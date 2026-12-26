@@ -16,11 +16,14 @@ impl WorkspaceRuntimeEntity {
         if !self.reconnect_enabled {
             return;
         }
-        self.pending_reconnect_node_ids.insert(node_id);
+        if !self.pending_reconnect_node_ids.insert(node_id)
+            || self.reconnect_debounce_task.is_some()
+        {
+            return;
+        }
+        // Bound the batch window even if the network keeps flapping.
         self.reconnect_debounce_generation = self.reconnect_debounce_generation.wrapping_add(1);
         let generation = self.reconnect_debounce_generation;
-        // Retaining the latest debounce task cancels superseded timers and
-        // prevents their async wake from escaping the runtime entity lifetime.
         self.reconnect_debounce_task = Some(cx.spawn(async move |entity, cx| {
             Timer::after(RECONNECT_DEBOUNCE_DELAY).await;
             let _ = entity.update(cx, |entity, cx| {
@@ -29,7 +32,7 @@ impl WorkspaceRuntimeEntity {
         }));
     }
 
-    pub(super) fn cancel_queued_reconnects(&mut self, node_ids: &[NodeId]) {
+    pub(super) fn cancel_queued_reconnects(&mut self, node_ids: &[NodeId], cx: &mut Context<Self>) {
         self.pending_reconnect_node_ids
             .retain(|node_id| !node_ids.contains(node_id));
         self.runtime_effects
@@ -39,6 +42,8 @@ impl WorkspaceRuntimeEntity {
             self.cancel_reconnect_grace_probe(node_id);
             self.cancel_node_transport_attempt(node_id);
             self.clear_reconnect_restore_state(node_id);
+            self.release_reconnect_pipeline(node_id, cx);
+            self.schedule_next_reconnect_cascade(node_id, cx);
         }
     }
 
@@ -46,78 +51,55 @@ impl WorkspaceRuntimeEntity {
         &mut self,
         node_id: &NodeId,
         expected_connection_id: Option<String>,
-        cx: &mut Context<Self>,
     ) -> ReconnectPipelineClaim {
-        if self
-            .reconnect_pipeline_active_node
-            .as_ref()
-            .is_some_and(|active_node_id| active_node_id != node_id)
-        {
-            let requeue_state = self
-                .reconnect_requeue_states
-                .entry(node_id.clone())
-                .and_modify(|state| {
-                    state.attempt = state.attempt.saturating_add(1);
-                    state.generation = state.generation.wrapping_add(1);
-                })
-                .or_insert(ReconnectRequeueState {
-                    attempt: 1,
-                    generation: 1,
-                });
-            if requeue_state.attempt > RECONNECT_MAX_REQUEUE {
-                self.reconnect_requeue_states.remove(node_id);
-                self.reconnect_requeue_tasks.remove(node_id);
-                return ReconnectPipelineClaim::Exhausted;
-            }
-            let generation = requeue_state.generation;
-            let retry_node_id = node_id.clone();
-            let retry_delay = self.reconnect_orchestrator.retry_delay_for_attempt(1);
-            let task = cx.spawn(async move |entity, cx| {
-                Timer::after(retry_delay).await;
-                let _ = entity.update(cx, |entity, cx| {
-                    let retry_is_current = entity
-                        .reconnect_requeue_states
-                        .get(&retry_node_id)
-                        .is_some_and(|state| state.generation == generation);
-                    if retry_is_current {
-                        entity.push_reconnect_schedule_action(
-                            ReconnectScheduleAction::StartReconnectPipeline {
-                                node_id: retry_node_id,
-                                expected_connection_id,
-                            },
-                            cx,
-                        );
-                    }
-                });
-            });
-            // Each node owns at most one delayed requeue; replacement cancels
-            // the previous timer instead of leaving a stale async wake behind.
-            self.reconnect_requeue_tasks.insert(node_id.clone(), task);
+        if self.reconnect_roots.contains(node_id) {
             return ReconnectPipelineClaim::Requeued;
         }
-
-        self.reconnect_pipeline_active_node = Some(node_id.clone());
-        self.reconnect_requeue_states.remove(node_id);
-        self.reconnect_requeue_tasks.remove(node_id);
+        if self.reconnect_roots.len() >= RECONNECT_PARALLELISM {
+            if self
+                .reconnect_waiting_connections
+                .insert(node_id.clone(), expected_connection_id)
+                .is_none()
+            {
+                self.reconnect_waiters.push_back(node_id.clone());
+            }
+            return ReconnectPipelineClaim::Requeued;
+        }
+        self.reconnect_waiting_connections.remove(node_id);
+        self.reconnect_roots.insert(node_id.clone());
         ReconnectPipelineClaim::Acquired
     }
 
-    pub fn release_reconnect_pipeline(&mut self, node_id: &NodeId) {
-        if self
-            .reconnect_pipeline_active_node
-            .as_ref()
-            .is_some_and(|active_node_id| active_node_id == node_id)
-        {
-            self.reconnect_pipeline_active_node = None;
+    pub fn release_reconnect_pipeline(&mut self, node_id: &NodeId, cx: &mut Context<Self>) {
+        if self.reconnect_roots.remove(node_id) {
+            self.wake_reconnect_waiter(cx);
         }
-        self.reconnect_requeue_states.remove(node_id);
-        self.reconnect_requeue_tasks.remove(node_id);
     }
 
-    fn cancel_reconnect_retry(&mut self, node_id: &NodeId) {
-        self.reconnect_requeue_states.remove(node_id);
-        self.reconnect_requeue_tasks.remove(node_id);
-        self.cancel_node_transport_attempt(node_id);
+    fn wake_reconnect_waiter(&mut self, cx: &mut Context<Self>) {
+        while self.reconnect_enabled && self.reconnect_roots.len() < RECONNECT_PARALLELISM {
+            let Some(id) = self.reconnect_waiters.pop_front() else {
+                break;
+            };
+            let Some(expected) = self.reconnect_waiting_connections.remove(&id) else {
+                continue;
+            };
+            if expected.is_some() && self.node_router.connection_id_for_node(&id) != expected {
+                continue;
+            }
+            if self.has_active_reconnect_job(&id) || self.has_active_reconnect_job_for_ancestor(&id)
+            {
+                continue;
+            }
+            self.push_reconnect_schedule_action(
+                ReconnectScheduleAction::StartReconnectPipeline {
+                    node_id: id,
+                    expected_connection_id: expected,
+                },
+                cx,
+            );
+            break;
+        }
     }
 
     pub fn replace_reconnect_cascade(
@@ -125,7 +107,11 @@ impl WorkspaceRuntimeEntity {
         root: &NodeId,
         node_ids: impl IntoIterator<Item = NodeId>,
     ) {
-        let pending = node_ids
+        self.pending_reconnect_cascade_nodes
+            .retain(|step| &step.root != root);
+        self.reconnect_cascade_in_flight
+            .retain(|_, owner| owner != root);
+        let pending: Vec<_> = node_ids
             .into_iter()
             .map(|node_id| {
                 let parent_id = self
@@ -140,56 +126,37 @@ impl WorkspaceRuntimeEntity {
                             .lease_connection_handoff(&parent.connection_id)
                     });
                 QueuedCascadeNode {
+                    root: root.clone(),
                     node_id,
                     parent_id,
                     parent_handoff,
                 }
             })
             .collect();
-        self.clear_reconnect_cascade();
-        self.pending_reconnect_cascade_nodes = pending;
-        if !self.pending_reconnect_cascade_nodes.is_empty() {
-            self.reconnect_cascade_in_flight = Some(root.clone());
+        if !pending.is_empty() {
+            self.reconnect_cascade_in_flight
+                .insert(root.clone(), root.clone());
+            self.pending_reconnect_cascade_nodes.extend(pending);
         }
     }
 
     pub(super) fn clear_reconnect_cascade(&mut self) {
         self.pending_reconnect_cascade_nodes.clear();
-        self.reconnect_cascade_in_flight = None;
-        // Invalidate a delayed continuation when its owning cascade is cleared.
+        self.reconnect_cascade_in_flight.clear();
         self.reconnect_cascade_generation = self.reconnect_cascade_generation.wrapping_add(1);
-        self.reconnect_cascade_task = None;
     }
 
-    pub fn schedule_next_reconnect_cascade(
-        &mut self,
-        completed: &NodeId,
-        delay: Duration,
-        cx: &mut Context<Self>,
-    ) {
-        if self.reconnect_cascade_in_flight.as_ref() != Some(completed) {
-            return;
+    pub fn schedule_next_reconnect_cascade(&mut self, completed: &NodeId, cx: &mut Context<Self>) {
+        if self.reconnect_cascade_in_flight.remove(completed).is_some()
+            && !self.pending_reconnect_cascade_nodes.is_empty()
+        {
+            self.push_runtime_effect(
+                WorkspaceRuntimeEffect::ContinueReconnectCascade {
+                    generation: self.reconnect_cascade_generation,
+                },
+                cx,
+            );
         }
-        self.reconnect_cascade_in_flight = None;
-        if self.pending_reconnect_cascade_nodes.is_empty() {
-            return;
-        }
-        self.reconnect_cascade_generation = self.reconnect_cascade_generation.wrapping_add(1);
-        let generation = self.reconnect_cascade_generation;
-        let timer = cx.background_executor().timer(delay);
-        self.reconnect_cascade_task = Some(cx.spawn(async move |entity, cx| {
-            timer.await;
-            let _ = entity.update(cx, |entity, cx| {
-                if entity.reconnect_cascade_generation == generation
-                    && !entity.pending_reconnect_cascade_nodes.is_empty()
-                {
-                    entity.push_runtime_effect(
-                        WorkspaceRuntimeEffect::ContinueReconnectCascade { generation },
-                        cx,
-                    );
-                }
-            });
-        }));
     }
 
     pub(super) fn take_next_reconnect_cascade_node(
@@ -199,9 +166,39 @@ impl WorkspaceRuntimeEntity {
         if generation != self.reconnect_cascade_generation {
             return None;
         }
-        let step = self.pending_reconnect_cascade_nodes.pop_front();
-        self.reconnect_cascade_in_flight = step.as_ref().map(|step| step.node_id.clone());
-        step.map(|step| (step.node_id, step.parent_handoff))
+        // Root attempts have a separate budget. A slow subtree must not strand
+        // ready siblings, and a child cannot start before its actual parent.
+        if self
+            .reconnect_cascade_in_flight
+            .iter()
+            .filter(|(id, root)| id != root)
+            .count()
+            >= RECONNECT_PARALLELISM
+        {
+            return None;
+        }
+        // Each tree is queued parent-first. Only a skipped predecessor can
+        // still own a parent's place, so no nested search of the queue is needed.
+        let mut blocked = HashSet::new();
+        let mut position = None;
+        for (index, step) in self.pending_reconnect_cascade_nodes.iter().enumerate() {
+            if self.reconnect_cascade_in_flight.contains_key(&step.root)
+                || step.parent_id.as_ref().is_some_and(|parent| {
+                    self.reconnect_cascade_in_flight.contains_key(parent)
+                        || blocked.contains(parent)
+                })
+            {
+                blocked.insert(&step.node_id);
+                continue;
+            }
+            position = Some(index);
+            break;
+        }
+        let position = position?;
+        let step = self.pending_reconnect_cascade_nodes.remove(position)?;
+        self.reconnect_cascade_in_flight
+            .insert(step.node_id.clone(), step.root);
+        Some((step.node_id, step.parent_handoff))
     }
 
     pub fn schedule_reconnect_action(
@@ -225,34 +222,20 @@ impl WorkspaceRuntimeEntity {
     }
 
     fn cancel_reconnect_scheduler_nodes(&mut self, node_ids: &[NodeId]) {
-        if let Some(chain) = &mut self.active_connection_chain
-            && chain
+        if let Some(chain) = &mut self.active_connection_chain {
+            chain
                 .waiting_reconnect
-                .as_ref()
-                .is_some_and(|(id, _)| node_ids.contains(id))
-        {
-            chain.waiting_reconnect = None;
+                .retain(|id, _| !node_ids.contains(id));
         }
-        self.reconnect_requeue_states
-            .retain(|node_id, _| !node_ids.contains(node_id));
-        self.reconnect_requeue_tasks
-            .retain(|node_id, _| !node_ids.contains(node_id));
+        self.reconnect_waiters.retain(|id| !node_ids.contains(id));
+        self.reconnect_waiting_connections
+            .retain(|id, _| !node_ids.contains(id));
         self.pending_reconnect_cascade_nodes
-            .retain(|step| !node_ids.contains(&step.node_id));
+            .retain(|step| !node_ids.contains(&step.node_id) && !node_ids.contains(&step.root));
         self.reconnect_schedule_tasks
             .retain(|scheduled| !node_ids.contains(&scheduled.node_id));
         self.runtime_effects
             .retain(|effect| !runtime_effect_is_reconnect_schedule_for_nodes(effect, node_ids));
-        if self
-            .reconnect_pipeline_active_node
-            .as_ref()
-            .is_some_and(|active_node_id| node_ids.contains(active_node_id))
-        {
-            self.reconnect_pipeline_active_node = None;
-        }
-        if self.pending_reconnect_cascade_nodes.is_empty() {
-            self.clear_reconnect_cascade();
-        }
     }
 
     fn push_reconnect_schedule_action(
@@ -280,7 +263,6 @@ impl WorkspaceRuntimeEntity {
                 if expected_connection_id.as_ref().is_some_and(|expected| {
                     self.node_router.connection_id_for_node(&node_id).as_ref() != Some(expected)
                 }) {
-                    self.cancel_reconnect_retry(&node_id);
                     None
                 } else {
                     Some(WorkspaceRuntimeEffect::StartReconnectPipeline { node_id })
@@ -335,6 +317,7 @@ impl WorkspaceRuntimeEntity {
         if generation != self.reconnect_debounce_generation {
             return;
         }
+        self.reconnect_debounce_task = None;
         if !self.reconnect_enabled {
             self.pending_reconnect_node_ids.clear();
             return;
@@ -365,7 +348,7 @@ impl WorkspaceRuntimeEntity {
     pub fn claim_grace_reconnect(
         &mut self,
         node_id: &NodeId,
-        cx: &mut Context<Self>,
+        _cx: &mut Context<Self>,
     ) -> GraceClaim {
         if self
             .node_router
@@ -383,8 +366,7 @@ impl WorkspaceRuntimeEntity {
         {
             return GraceClaim::Skip;
         }
-        let expected_connection_id = self.node_router.connection_id_for_node(node_id);
-        match self.claim_reconnect_pipeline(node_id, expected_connection_id, cx) {
+        match self.claim_reconnect_pipeline(node_id, Some(connection_id.clone())) {
             ReconnectPipelineClaim::Acquired => {
                 let mut affected_nodes = self.node_router.subtree_postorder(node_id);
                 affected_nodes.reverse();
@@ -394,7 +376,6 @@ impl WorkspaceRuntimeEntity {
                 }
             }
             ReconnectPipelineClaim::Requeued => GraceClaim::Skip,
-            ReconnectPipelineClaim::Exhausted => GraceClaim::Exhausted,
         }
     }
 
@@ -457,6 +438,7 @@ impl WorkspaceRuntimeEntity {
                     .discovery_origin(&node_id)
                     .is_some()
             {
+                self.reconnect_cascade_in_flight.remove(&node_id);
                 continue;
             }
             let parent_ready = self
@@ -465,6 +447,7 @@ impl WorkspaceRuntimeEntity {
                 .and_then(|snapshot| snapshot.parent_id)
                 .is_some_and(|parent_id| self.node_ready(&parent_id));
             if !parent_ready {
+                self.reconnect_cascade_in_flight.remove(&node_id);
                 continue;
             }
             return Some((node_id, handoff));

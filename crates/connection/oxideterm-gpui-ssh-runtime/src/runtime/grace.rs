@@ -15,28 +15,99 @@ impl WorkspaceRuntimeEntity {
             let ReconnectGraceProbeRequest {
                 node_id,
                 connection_id,
-                affected_transfer_nodes,
                 old_connections_by_node,
                 old_connection_count,
                 progress_store,
                 job_id,
             } = request;
-            let mut transfers_by_node = Vec::new();
-            for (affected_node_id, old_connection_id) in affected_transfer_nodes {
-                if let Ok(transfers) = progress_store.list_incomplete(&old_connection_id).await {
-                    let transfer_ids = transfers
-                        .into_iter()
-                        .filter(StoredTransferProgress::is_incomplete)
-                        .map(|transfer| transfer.transfer_id)
-                        .collect::<Vec<_>>();
-                    if !transfer_ids.is_empty() {
-                        transfers_by_node.push(ReconnectNodeTransferSnapshot {
-                            node_id: affected_node_id.0,
-                            transfer_ids,
-                        });
+            use futures_util::{StreamExt, stream};
+            // Both operations belong to this cancellable probe. Publish the inventory
+            // before the outcome, even when the first round trip completes early.
+            let inventory = async {
+                stream::iter(0..old_connections_by_node.len())
+                    .map(|index| {
+                        let old = &old_connections_by_node[index];
+                        let progress_store = &progress_store;
+                        async move {
+                            let transfer_ids = progress_store
+                                .list_incomplete(&old.old_connection_id)
+                                .await
+                                .ok()?
+                                .into_iter()
+                                .filter(StoredTransferProgress::is_incomplete)
+                                .map(|item| item.transfer_id)
+                                .collect::<Vec<_>>();
+                            (!transfer_ids.is_empty()).then(|| ReconnectNodeTransferSnapshot {
+                                node_id: old.node_id.clone(),
+                                transfer_ids,
+                            })
+                        }
+                    })
+                    .buffered(RECONNECT_PARALLELISM)
+                    .filter_map(std::future::ready)
+                    .collect::<Vec<_>>()
+                    .await
+            };
+            let probe = async {
+                let deadline = tokio::time::Instant::now() + timing.grace_period;
+                loop {
+                    match registry
+                        .probe_single_connection(&connection_id, timing.proactive_keepalive_timeout)
+                        .await
+                    {
+                        ProbeConnectionStatus::Alive => {
+                            let recovered = stream::iter(0..old_connections_by_node.len())
+                                .map(|index| {
+                                    let old = &old_connections_by_node[index];
+                                    let registry = &registry;
+                                    let root = &node_id;
+                                    async move {
+                                        if old.node_id == root.0 {
+                                            return None;
+                                        }
+                                        matches!(
+                                            registry
+                                                .probe_single_connection(
+                                                    &old.old_connection_id,
+                                                    timing.proactive_keepalive_timeout
+                                                )
+                                                .await,
+                                            ProbeConnectionStatus::Alive
+                                        )
+                                        .then(|| {
+                                            (
+                                                NodeId::new(old.node_id.clone()),
+                                                old.old_connection_id.clone(),
+                                            )
+                                        })
+                                    }
+                                })
+                                .buffered(RECONNECT_PARALLELISM)
+                                .filter_map(std::future::ready)
+                                .collect::<Vec<_>>()
+                                .await;
+                            break Ok(recovered);
+                        }
+                        ProbeConnectionStatus::NotFound => {
+                            break Err(format!(
+                                "connection {connection_id} is unavailable for grace probe"
+                            ));
+                        }
+                        ProbeConnectionStatus::Dead | ProbeConnectionStatus::NotApplicable => {
+                            let now = tokio::time::Instant::now();
+                            if now >= deadline {
+                                break Err(format!(
+                                    "connection {connection_id} did not recover within {:?}",
+                                    timing.grace_period
+                                ));
+                            }
+                            tokio::time::sleep_until(deadline.min(now + Duration::from_secs(3)))
+                                .await;
+                        }
                     }
                 }
-            }
+            };
+            let (transfers_by_node, outcome) = tokio::join!(inventory, probe);
             let transfer_count = transfers_by_node
                 .iter()
                 .map(|entry| entry.transfer_ids.len())
@@ -50,70 +121,20 @@ impl WorkspaceRuntimeEntity {
                 job_id: job_id.clone(),
             });
 
-            let started_at = tokio::time::Instant::now();
-            loop {
-                match registry
-                    .probe_single_connection(&connection_id, timing.proactive_keepalive_timeout)
-                    .await
-                {
-                    ProbeConnectionStatus::Alive => {
-                        let mut recovered_connections = Vec::new();
-                        for old_connection in &old_connections_by_node {
-                            if old_connection.node_id == node_id.0 {
-                                continue;
-                            }
-                            if matches!(
-                                registry
-                                    .probe_single_connection(
-                                        &old_connection.old_connection_id,
-                                        timing.proactive_keepalive_timeout,
-                                    )
-                                    .await,
-                                ProbeConnectionStatus::Alive
-                            ) {
-                                recovered_connections.push((
-                                    NodeId::new(old_connection.node_id.clone()),
-                                    old_connection.old_connection_id.clone(),
-                                ));
-                            }
-                        }
-                        let _ = reconnect_tx.send(ReconnectWorkerResult::GraceRecovered {
-                            node_id,
-                            connection_id,
-                            recovered_connections,
-                            job_id,
-                        });
-                        return;
-                    }
-                    ProbeConnectionStatus::NotFound => {
-                        let detail =
-                            format!("connection {connection_id} is unavailable for grace probe");
-                        let _ = reconnect_tx.send(ReconnectWorkerResult::GraceExpired {
-                            node_id,
-                            connection_id,
-                            detail,
-                            job_id,
-                        });
-                        return;
-                    }
-                    ProbeConnectionStatus::Dead | ProbeConnectionStatus::NotApplicable => {
-                        if started_at.elapsed() >= timing.grace_period {
-                            let detail = format!(
-                                "connection {connection_id} did not recover within {:?}",
-                                timing.grace_period
-                            );
-                            let _ = reconnect_tx.send(ReconnectWorkerResult::GraceExpired {
-                                node_id,
-                                connection_id,
-                                detail,
-                                job_id,
-                            });
-                            return;
-                        }
-                        tokio::time::sleep(Duration::from_secs(3)).await;
-                    }
-                }
-            }
+            let _ = reconnect_tx.send(match outcome {
+                Ok(recovered_connections) => ReconnectWorkerResult::GraceRecovered {
+                    node_id,
+                    connection_id,
+                    recovered_connections,
+                    job_id,
+                },
+                Err(detail) => ReconnectWorkerResult::GraceExpired {
+                    node_id,
+                    connection_id,
+                    detail,
+                    job_id,
+                },
+            });
         });
         // A reconnect probe can outlive its initiating UI action, so the
         // runtime owner retains cancellation until the terminal result arrives.

@@ -4,7 +4,7 @@
 use std::{
     collections::{BTreeMap, HashMap},
     fmt,
-    sync::LazyLock,
+    sync::{Arc, LazyLock},
     time::{Duration, SystemTime},
 };
 
@@ -192,7 +192,7 @@ pub struct ReconnectJob {
     pub started_at: SystemTime,
     pub ended_at: Option<SystemTime>,
     pub error: Option<String>,
-    pub snapshot: ReconnectSnapshot,
+    pub snapshot: Arc<ReconnectSnapshot>,
     pub restored_count: u32,
     pub phase_history: Vec<PhaseEvent>,
 }
@@ -276,7 +276,7 @@ impl ReconnectOrchestratorStore {
             started_at: SystemTime::now(),
             ended_at: None,
             error: None,
-            snapshot,
+            snapshot: Arc::new(snapshot),
             restored_count: 0,
             phase_history: Vec::new(),
         };
@@ -610,7 +610,7 @@ impl ReconnectOrchestratorStore {
         F: FnOnce(&mut ReconnectSnapshot),
     {
         let mut job = self.jobs.get_mut(node_id)?;
-        update(&mut job.snapshot);
+        update(Arc::make_mut(&mut job.snapshot));
         Some(())
     }
 

@@ -8469,6 +8469,7 @@ name = "oxideterm-gpui-ssh-runtime"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "futures-util",
  "gpui",
  "oxideterm-ai",
  "oxideterm-connections",

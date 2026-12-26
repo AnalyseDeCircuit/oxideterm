@@ -27,7 +27,7 @@ impl WorkspaceRuntimeEntity {
         let Some(job_id) = self.reconnect_orchestrator.active_job_id(&node_id.0) else {
             return false;
         };
-        chain.waiting_reconnect = Some((node_id.clone(), job_id));
+        chain.waiting_reconnect.insert(node_id.clone(), job_id);
         true
     }
 
@@ -85,7 +85,7 @@ impl WorkspaceRuntimeEntity {
             parent_handoff: None,
             trace_plan: Arc::new(trace_plan),
             progress,
-            waiting_reconnect: None,
+            waiting_reconnect: HashMap::new(),
         });
         true
     }
@@ -148,13 +148,17 @@ impl WorkspaceRuntimeEntity {
         failed: &NodeId,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.connection_chain_contains(failed)
-            && self
+        if self.connection_chain_contains(failed) {
+            let roots = self
                 .reconnect_cascade_in_flight
-                .as_ref()
-                .is_some_and(|waiting| self.connection_chain_contains(waiting))
-        {
-            self.clear_reconnect_cascade();
+                .iter()
+                .filter(|(id, _)| self.connection_chain_contains(id))
+                .map(|(_, root)| root.clone())
+                .collect::<HashSet<_>>();
+            self.pending_reconnect_cascade_nodes
+                .retain(|step| !roots.contains(&step.root));
+            self.reconnect_cascade_in_flight
+                .retain(|_, root| !roots.contains(root));
         }
         self.abort_connection_chain_for_node(failed, cx)
     }
@@ -176,7 +180,7 @@ impl WorkspaceRuntimeEntity {
             for node_id in &run.trace_plan.node_ids {
                 self.connecting_node_locks.remove(node_id);
             }
-            if let Some((node_id, job_id)) = run.waiting_reconnect {
+            for (node_id, job_id) in run.waiting_reconnect {
                 self.push_runtime_effect(
                     WorkspaceRuntimeEffect::ResumeReconnectAfterChain { node_id, job_id },
                     cx,

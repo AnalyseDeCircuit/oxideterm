@@ -719,40 +719,30 @@ impl NodeRuntimeStore {
         &self,
         candidate_node_ids: impl IntoIterator<Item = NodeId>,
     ) -> Vec<NodeId> {
-        let mut candidates = candidate_node_ids
+        let candidates = candidate_node_ids
             .into_iter()
-            .filter(|node_id| self.nodes.contains_key(node_id))
-            .collect::<Vec<_>>();
-        candidates.sort_by_key(|node_id| {
-            self.node_ref(node_id)
-                .map(|node| (node.depth, node_id.0.clone()))
-                .unwrap_or((u32::MAX, node_id.0.clone()))
-        });
-
+            .filter(|id| self.nodes.contains_key(id))
+            .collect::<HashSet<_>>();
         let mut roots = Vec::new();
-        for node_id in candidates {
-            if roots
-                .iter()
-                .any(|root_id| self.node_is_descendant_or_same(&node_id, root_id))
-            {
+        for id in &candidates {
+            let Some((depth, mut parent)) = self
+                .node_ref(id)
+                .map(|node| (node.depth, node.parent_id.clone()))
+            else {
                 continue;
+            };
+            while let Some(next) = &parent {
+                if candidates.contains(next) {
+                    break;
+                }
+                parent = self.node_ref(next).and_then(|node| node.parent_id.clone());
             }
-            roots.push(node_id);
-        }
-        roots
-    }
-
-    fn node_is_descendant_or_same(&self, node_id: &NodeId, ancestor_id: &NodeId) -> bool {
-        let mut current_id = Some(node_id.clone());
-        while let Some(candidate_id) = current_id {
-            if &candidate_id == ancestor_id {
-                return true;
+            if parent.is_none() {
+                roots.push((depth, id.clone()));
             }
-            current_id = self
-                .node_ref(&candidate_id)
-                .and_then(|node| node.parent_id.clone());
         }
-        false
+        roots.sort_unstable_by(|(a, left), (b, right)| a.cmp(b).then_with(|| left.0.cmp(&right.0)));
+        roots.into_iter().map(|(_, id)| id).collect()
     }
 
     pub fn metadata_snapshots(&self) -> Vec<NodeMetadataSnapshot> {

@@ -9,6 +9,7 @@ version = "0.1.0"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 anyhow.workspace = true
+futures-util.workspace = true
 gpui.workspace = true
 oxideterm-ai.workspace = true
 oxideterm-connections.workspace = true

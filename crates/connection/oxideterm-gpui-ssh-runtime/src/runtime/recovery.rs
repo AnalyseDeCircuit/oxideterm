@@ -314,17 +314,24 @@ impl WorkspaceRuntimeEntity {
         node_id: &NodeId,
         affected_nodes: &[NodeId],
     ) -> ReconnectSnapshot {
+        let mut grouped: HashMap<_, Vec<_>> =
+            affected_nodes.iter().map(|id| (id, Vec::new())).collect();
+        for (session, node) in &self.terminal_ssh_nodes {
+            if let Some(ids) = grouped.get_mut(node) {
+                ids.push(session.0);
+            }
+        }
         let terminal_sessions_by_node = affected_nodes
             .iter()
-            .filter_map(|affected_node_id| {
-                let terminal_ids = self
-                    .ssh_terminal_session_ids_for_node(affected_node_id)
-                    .into_iter()
-                    .map(|session_id| session_id.0.to_string())
-                    .collect::<Vec<_>>();
-                (!terminal_ids.is_empty()).then_some(ReconnectNodeTerminalSnapshot {
-                    node_id: affected_node_id.0.clone(),
-                    old_terminal_session_ids: terminal_ids,
+            .filter_map(|id| {
+                let mut ids = grouped.remove(id)?;
+                if ids.is_empty() {
+                    return None;
+                }
+                ids.sort_unstable();
+                Some(ReconnectNodeTerminalSnapshot {
+                    node_id: id.0.clone(),
+                    old_terminal_session_ids: ids.into_iter().map(|id| id.to_string()).collect(),
                 })
             })
             .collect::<Vec<_>>();

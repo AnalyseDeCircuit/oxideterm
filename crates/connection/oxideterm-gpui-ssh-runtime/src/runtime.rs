@@ -53,7 +53,7 @@ mod transport;
 const ACTIVE_PROBE_START_DELAY: Duration = Duration::from_millis(530);
 const IMMEDIATE_ACTIVE_PROBE_COOLDOWN: Duration = Duration::from_secs(2);
 const RECONNECT_DEBOUNCE_DELAY: Duration = Duration::from_millis(500);
-const RECONNECT_MAX_REQUEUE: u32 = 120;
+const RECONNECT_PARALLELISM: usize = 4;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum WorkspaceRuntimeEvent {
@@ -256,7 +256,6 @@ pub enum ReconnectScheduleAction {
 pub enum ReconnectPipelineClaim {
     Acquired,
     Requeued,
-    Exhausted,
 }
 
 #[derive(Debug)]
@@ -292,7 +291,6 @@ struct NodeTransportAttempt {
 pub struct ReconnectGraceProbeRequest {
     pub node_id: NodeId,
     pub connection_id: String,
-    pub affected_transfer_nodes: Vec<(NodeId, String)>,
     pub old_connections_by_node: Vec<ReconnectNodeConnectionSnapshot>,
     pub old_connection_count: usize,
     pub progress_store: Arc<dyn ProgressStore>,
@@ -303,12 +301,6 @@ pub struct ReconnectGraceProbeRequest {
 pub struct ReconnectTransferResumeCompletion {
     pub node_id: NodeId,
     pub resumed: u32,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct ReconnectRequeueState {
-    attempt: u32,
-    generation: u64,
 }
 
 struct ScheduledReconnectTask {
@@ -336,11 +328,11 @@ struct ConnectionChainRun {
     parent_handoff: Option<ConnectionConsumerLease>,
     trace_plan: Arc<ConnectionTracePlan>,
     progress: Option<tokio::sync::watch::Sender<oxideterm_ssh::ConnectionChainProgress>>,
-    // The reconnect pipeline has one owner; wake it when this chain releases its locks.
-    waiting_reconnect: Option<(NodeId, String)>,
+    waiting_reconnect: HashMap<NodeId, String>,
 }
 
 struct QueuedCascadeNode {
+    root: NodeId,
     node_id: NodeId,
     parent_id: Option<NodeId>,
     // The child may wait behind its siblings after the reconnected jump host loses its UI owner.
@@ -377,13 +369,12 @@ pub struct WorkspaceRuntimeEntity {
     pending_reconnect_node_ids: HashSet<NodeId>,
     reconnect_debounce_generation: u64,
     reconnect_debounce_task: Option<Task<()>>,
-    reconnect_pipeline_active_node: Option<NodeId>,
-    reconnect_requeue_states: HashMap<NodeId, ReconnectRequeueState>,
-    reconnect_requeue_tasks: HashMap<NodeId, Task<()>>,
+    reconnect_roots: HashSet<NodeId>,
+    reconnect_waiters: VecDeque<NodeId>,
+    reconnect_waiting_connections: HashMap<NodeId, Option<String>>,
     pending_reconnect_cascade_nodes: VecDeque<QueuedCascadeNode>,
-    reconnect_cascade_in_flight: Option<NodeId>,
+    reconnect_cascade_in_flight: HashMap<NodeId, NodeId>,
     reconnect_cascade_generation: u64,
-    reconnect_cascade_task: Option<Task<()>>,
     reconnect_schedule_tasks: Vec<ScheduledReconnectTask>,
     // Restore bookkeeping survives page changes and is cancelled only by node lifecycle actions.
     pending_reconnect_transfer_resumes: HashMap<NodeId, HashSet<String>>,
@@ -564,13 +555,12 @@ impl WorkspaceRuntimeEntity {
             pending_reconnect_node_ids: HashSet::new(),
             reconnect_debounce_generation: 0,
             reconnect_debounce_task: None,
-            reconnect_pipeline_active_node: None,
-            reconnect_requeue_states: HashMap::new(),
-            reconnect_requeue_tasks: HashMap::new(),
+            reconnect_roots: HashSet::new(),
+            reconnect_waiters: VecDeque::new(),
+            reconnect_waiting_connections: HashMap::new(),
             pending_reconnect_cascade_nodes: VecDeque::new(),
-            reconnect_cascade_in_flight: None,
+            reconnect_cascade_in_flight: HashMap::new(),
             reconnect_cascade_generation: 0,
-            reconnect_cascade_task: None,
             reconnect_schedule_tasks: Vec::new(),
             pending_reconnect_transfer_resumes: HashMap::new(),
             reconnect_transfer_resume_successes: HashMap::new(),
@@ -619,6 +609,8 @@ impl WorkspaceRuntimeEntity {
         self.reconnect_enabled = reconnect_enabled;
         if !reconnect_enabled {
             self.pending_reconnect_node_ids.clear();
+            self.reconnect_waiters.clear();
+            self.reconnect_waiting_connections.clear();
             // Invalidate timers scheduled under the previous settings.
             self.reconnect_debounce_generation = self.reconnect_debounce_generation.wrapping_add(1);
             self.reconnect_debounce_task = None;
@@ -663,10 +655,10 @@ impl WorkspaceRuntimeEntity {
         self.active_probe_immediate_scheduled = false;
         self.last_immediate_active_probe_at = None;
         self.pending_reconnect_node_ids.clear();
-        self.reconnect_requeue_states.clear();
-        self.reconnect_requeue_tasks.clear();
+        self.reconnect_waiters.clear();
+        self.reconnect_waiting_connections.clear();
         self.reconnect_schedule_tasks.clear();
-        self.reconnect_pipeline_active_node = None;
+        self.reconnect_roots.clear();
         self.active_connection_chain = None;
         self.connecting_node_locks.clear();
         self.connection_trace_state = ConnectionTraceState::default();
@@ -935,7 +927,6 @@ pub enum GraceClaim {
         connection_id: String,
         affected_nodes: Vec<NodeId>,
     },
-    Exhausted,
 }
 pub enum ChainStart {
     Unavailable,
