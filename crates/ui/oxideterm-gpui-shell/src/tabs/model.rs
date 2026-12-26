@@ -3,7 +3,6 @@ use oxideterm_workspace::{
     TerminalSessionId,
 };
 use std::{
-    cell::Cell,
     collections::{HashMap, HashSet},
     hash::Hash,
 };
@@ -122,7 +121,7 @@ pub struct TabLayout<A = (), M = ()> {
     right_tabs: HashSet<TabId>,
     selected: [Option<TabId>; 2],
     active_tab_id: Option<TabId>,
-    active_tab_index_cache: Cell<Option<(TabId, usize)>>,
+    tab_positions: HashMap<TabId, usize>,
     next_tab_id: u64,
     next_pane_id: u64,
     tab_mounts: HashMap<TabId, M>,
@@ -146,7 +145,7 @@ impl<A: Eq + Hash + Clone, M> Default for TabLayout<A, M> {
             affinities: HashMap::new(),
             affinities_dirty: true,
             history: HashMap::new(),
-            active_tab_index_cache: Cell::new(None),
+            tab_positions: HashMap::new(),
             next_tab_id: 1,
             next_pane_id: 1,
             tab_mounts: HashMap::new(),
@@ -349,24 +348,21 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
     }
 
     pub fn active_tab_index(&self) -> Option<usize> {
-        let active_tab_id = self.active_tab_id?;
-        if let Some((cached_tab_id, cached_index)) = self.active_tab_index_cache.get()
-            && cached_tab_id == active_tab_id
-            && self
-                .tabs
-                .get(cached_index)
-                .is_some_and(|tab| tab.id == active_tab_id)
-        {
-            return Some(cached_index);
-        }
-        let index = self.tabs.iter().position(|tab| tab.id == active_tab_id)?;
-        self.active_tab_index_cache
-            .set(Some((active_tab_id, index)));
-        Some(index)
+        self.tab_index_by_id(self.active_tab_id?)
     }
 
     pub fn tab_index_by_id(&self, tab_id: TabId) -> Option<usize> {
-        self.tabs.iter().position(|tab| tab.id == tab_id)
+        self.tab_positions.get(&tab_id).copied()
+    }
+
+    fn reindex_tabs(&mut self) {
+        self.tab_positions.clear();
+        self.tab_positions
+            .extend(self.tabs.iter().enumerate().map(|(i, tab)| (tab.id, i)));
+    }
+
+    pub fn detached_tab_ids(&self) -> impl Iterator<Item = TabId> + '_ {
+        self.tab_mounts.keys().copied()
     }
 
     pub fn tab_by_id(&self, tab_id: TabId) -> Option<&Tab> {
@@ -428,9 +424,9 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
         if right {
             self.right_tabs.insert(tab.id);
         }
+        self.tab_positions.insert(tab.id, self.tabs.len());
         self.tabs.push(tab);
         self.invalidate_affinities();
-        self.active_tab_index_cache.set(None);
     }
 
     pub fn insert_and_select_group_terminal(&mut self, tab: Tab, right: bool) -> Option<TabId> {
@@ -469,6 +465,7 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
         }
         let previous_active_tab_id = self.active_tab_id;
         let tab = self.tabs.remove(index);
+        self.reindex_tabs();
         let right = self.right_tabs.remove(&tab.id);
         self.tabs_with_unread_terminal_output.remove(&tab.id);
         self.tabs_with_bell_highlight.remove(&tab.id);
@@ -520,8 +517,9 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
             for (slot, id) in visible_slots.into_iter().zip(visible_tab_ids) {
                 let index = self.tab_index_by_id(id).unwrap();
                 self.tabs.swap(slot, index);
+                self.tab_positions.insert(self.tabs[slot].id, slot);
+                self.tab_positions.insert(self.tabs[index].id, index);
             }
-            self.active_tab_index_cache.set(None);
             return true;
         }
         visible_tab_ids.retain(|id| *id != tab_id);
@@ -532,6 +530,7 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
             .and_then(|index| visible_tab_ids.get(index).copied());
 
         let moved_tab = self.tabs.remove(source_index);
+        self.reindex_tabs();
         let insertion_index = anchor_tab_id
             .and_then(|anchor_id| self.tab_index_by_id(anchor_id))
             .or_else(|| {
@@ -543,7 +542,7 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
             .min(self.tabs.len());
         let changed = insertion_index != source_index.min(self.tabs.len());
         self.tabs.insert(insertion_index, moved_tab);
-        self.active_tab_index_cache.set(None);
+        self.reindex_tabs();
         changed
     }
 
@@ -767,6 +766,7 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
             .filter(|id| !pages.contains(id))
             .collect::<Vec<_>>();
         self.tabs.retain(|tab| !removed.contains(&tab.id));
+        self.reindex_tabs();
         for old in &removed {
             self.zoomed_panes.remove(old);
             self.tabs_with_unread_terminal_output.remove(old);
@@ -864,6 +864,7 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
             }
         }
         self.tabs.retain(|tab| !removed.contains(&tab.id));
+        self.reindex_tabs();
         for old in &removed {
             self.tabs_with_unread_terminal_output.remove(old);
             self.tabs_with_bell_highlight.remove(old);
@@ -1092,7 +1093,6 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
             self.tabs_with_unread_terminal_output.remove(&tab_id);
             self.tabs_with_bell_highlight.remove(&tab_id);
         }
-        self.active_tab_index_cache.set(None);
         self.observe_active_tab(active_tab_id);
         previous_active_tab_id
     }

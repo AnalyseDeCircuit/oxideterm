@@ -114,19 +114,19 @@ impl WorkspaceApp {
         if self.focus_detached_tab_window(tab_id, cx) {
             return;
         }
-        if self.tabs(cx).iter().any(|tab| {
-            tab.id == tab_id
-                && !self
-                    .tab_host
-                    .read(cx)
-                    .is_outside_main_window(self.tab_host.read(cx).container_tab_id(tab.id))
-        }) {
+        let host = self.tab_host.read(cx);
+        if let Some(tab) = host.tab_by_id(tab_id)
+            && !host.is_outside_main_window(host.container_tab_id(tab_id))
+        {
+            if host.active_tab_id() == Some(tab_id)
+                && self.active_content_tab_id(cx) == Some(tab_id)
+            {
+                self.focus_active_tab_keyboard_owner(window, cx);
+                self.reveal_active_tab(window, cx);
+                return;
+            }
             if self.active_tab_id(cx) != Some(tab_id) {
-                let kind = self
-                    .tabs(cx)
-                    .iter()
-                    .find(|tab| tab.id == tab_id)
-                    .map(|tab| tab.kind.clone());
+                let kind = &tab.kind;
                 tracing::debug!(
                     previous_tab_id = ?self.active_tab_id(cx),
                     tab_id = ?tab_id,
@@ -142,12 +142,18 @@ impl WorkspaceApp {
                 // on the remote host while the user works elsewhere.
                 self.release_remote_desktop_inputs_for_tab(previous_tab_id, cx);
             }
+            let previous = self.active_tab_id(cx);
             self.set_main_window_active_tab(Some(tab_id), cx);
             self.sync_active_tab_surface(cx);
             self.needs_active_pane_focus = self
                 .active_tab(cx)
                 .is_some_and(|tab| is_terminal_tab_kind(&tab.kind));
-            self.focus_active_tab_keyboard_owner(window, cx);
+            if previous != self.active_tab_id(cx) && self.active_remote_desktop_tab_id(cx).is_none()
+            {
+                self.focus_active_pane_inner(window, cx);
+            } else {
+                self.focus_active_tab_keyboard_owner(window, cx);
+            }
             self.reveal_active_tab(window, cx);
             cx.notify();
         }
@@ -336,6 +342,13 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn focus_active_pane(&mut self, window: &mut Window, cx: &mut App) {
+        self.focus_active_pane_inner(window, cx);
+        self.sync_active_terminal_metadata_context(cx);
+        self.sync_active_terminal_recording_elapsed_tick(cx);
+        self.sync_active_privilege_prompt_inline_hint(cx);
+    }
+
+    fn focus_active_pane_inner(&mut self, window: &mut Window, cx: &mut App) {
         self.blur_terminal_quick_commands_input(cx);
         self.blur_host_tools_input(cx);
         if self.search.blur() {
@@ -357,9 +370,6 @@ impl WorkspaceApp {
         } else {
             window.focus(&self.focus_handle, cx);
         }
-        self.sync_active_terminal_metadata_context(cx);
-        self.sync_active_terminal_recording_elapsed_tick(cx);
-        self.sync_active_privilege_prompt_inline_hint(cx);
     }
 
     pub(super) fn focus_active_tab_keyboard_owner(

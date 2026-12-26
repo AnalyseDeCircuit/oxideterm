@@ -16,6 +16,7 @@ pub(in crate::workspace) struct WorkspaceTabHostEntity {
     next_session_id: u64,
     panes: HashMap<PaneId, Entity<TerminalPane>>,
     presented_panes: HashSet<PaneId>,
+    warm_pane: Option<PaneId>,
     pane_subscriptions: HashMap<PaneId, Subscription>,
     pane_window_affinities: HashMap<PaneId, TerminalPaneWindowAffinity>,
     terminal_locations: HashMap<TerminalSessionId, TerminalLocation>,
@@ -163,6 +164,7 @@ impl WorkspaceTabHostEntity {
             next_session_id: 1,
             panes: HashMap::new(),
             presented_panes: HashSet::new(),
+            warm_pane: None,
             pane_subscriptions: HashMap::new(),
             pane_window_affinities: HashMap::new(),
             terminal_locations: HashMap::new(),
@@ -473,6 +475,9 @@ impl WorkspaceTabHostEntity {
         }
         self.pane_window_affinities.remove(&pane_id);
         self.presented_panes.remove(&pane_id);
+        if self.warm_pane == Some(pane_id) {
+            self.warm_pane = None;
+        }
         self.panes.remove(&pane_id)
     }
 
@@ -512,35 +517,58 @@ impl WorkspaceTabHostEntity {
         unlocked: bool,
         cx: &mut App,
     ) {
-        let mut visible = Vec::new();
+        let mut next = HashSet::new();
         if unlocked {
-            let other = self.group_selection(!self.right_focused());
-            for tab in self.tabs() {
-                if (Some(tab.id) == self.active_tab_id()
-                    || Some(tab.id) == other
-                    || self.is_detached(tab.id))
-                    && let Some(root) = &tab.root_pane
-                {
-                    if let Some(pane) = self.zoomed_pane(tab.id) {
-                        visible.push(pane);
-                    } else {
-                        root.collect_pane_ids(&mut visible);
-                    }
+            let ids = [
+                self.active_tab_id(),
+                self.group_selection(!self.right_focused()),
+            ];
+            let mut panes = Vec::new();
+            for id in ids.into_iter().flatten().chain(self.detached_tab_ids()) {
+                if let Some(zoomed) = self.zoomed_pane(id) {
+                    next.insert(zoomed);
+                } else if let Some(root) = self.tab_by_id(id).and_then(|t| t.root_pane.as_ref()) {
+                    root.collect_pane_ids(&mut panes);
                 }
             }
+            next.extend(panes);
         }
-        // Zoom hides sibling rendering without releasing their terminal sessions.
-        for (id, pane) in &self.panes {
-            let active = visible.contains(id);
-            if pane.read(cx).render_cache_visible() != active {
-                if active {
-                    self.presented_panes.insert(*id);
-                } else {
-                    self.presented_panes.remove(id);
-                }
-                pane.update(cx, |pane, cx| pane.set_render_cache_visible(active, cx));
+        // Retain at most one recently hidden layout. Paint and image resources
+        // always belong to the active window; locking evicts the last layout too.
+        if let Some(id) = self.warm_pane
+            && next.contains(&id)
+        {
+            self.warm_pane = None;
+        }
+        let warm = if unlocked {
+            self.presented_panes
+                .difference(&next)
+                .copied()
+                .next()
+                .or(self.warm_pane)
+        } else {
+            None
+        };
+        if let Some(id) = self.warm_pane
+            && Some(id) != warm
+            && let Some(pane) = self.panes.get(&id)
+        {
+            pane.update(cx, |pane, _| pane.discard_hidden_layout());
+        }
+        self.warm_pane = warm;
+        for id in self.presented_panes.difference(&next) {
+            if let Some(pane) = self.panes.get(id) {
+                pane.update(cx, |pane, cx| pane.hide_render_cache(Some(*id) == warm, cx));
             }
         }
+        for id in &next {
+            if let Some(pane) = self.panes.get(id)
+                && !pane.read(cx).render_cache_visible()
+            {
+                pane.update(cx, |pane, cx| pane.set_render_cache_visible(true, cx));
+            }
+        }
+        self.presented_panes = next;
     }
 
     pub(in crate::workspace) fn terminal_session_id_for_pane(

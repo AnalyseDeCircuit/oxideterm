@@ -123,6 +123,9 @@ impl WorkspaceApp {
             .update(cx, |host, _| host.synced_main_tabs = visible);
         self.sync_terminal_render_caches(cx);
         // Moving focus between two mounted surfaces must not pause either one.
+        let mut resync_forwards = false;
+        let mut resync_graphics = false;
+        let mut resync_knowledge = false;
         for id in previous.into_iter().chain(visible).flatten() {
             if previous.contains(&Some(id)) == visible.contains(&Some(id)) {
                 continue;
@@ -136,14 +139,34 @@ impl WorkspaceApp {
             {
                 root.collect_page_ids(&mut pages);
             }
-            for page in pages {
-                self.sync_remote_desktop_frame_visibility(page, cx);
+            for page in std::iter::once(id).chain(pages) {
+                if page != id {
+                    self.sync_remote_desktop_frame_visibility(page, cx);
+                }
+                match self.tab_by_id(page, cx).map(|t| &t.kind) {
+                    Some(TabKind::Forwards) => resync_forwards = true,
+                    Some(TabKind::Graphics) => resync_graphics = true,
+                    Some(TabKind::Knowledge) => resync_knowledge = true,
+                    // A removed container can no longer describe the pages that it hid.
+                    None => {
+                        resync_forwards = true;
+                        resync_graphics = true;
+                        resync_knowledge = true;
+                    }
+                    _ => {}
+                }
             }
         }
         self.sync_host_tools_lifecycle(false, cx);
-        self.sync_forwarding_sampling_visibility(cx);
-        self.sync_graphics_surface_visibility(cx);
-        self.sync_knowledge_cache_visibility(cx);
+        if resync_forwards {
+            self.sync_forwarding_sampling_visibility(cx);
+        }
+        if resync_graphics {
+            self.sync_graphics_surface_visibility(cx);
+        }
+        if resync_knowledge {
+            self.sync_knowledge_cache_visibility(cx);
+        }
     }
 
     pub(in crate::workspace) fn sync_terminal_render_caches(&self, cx: &mut App) {

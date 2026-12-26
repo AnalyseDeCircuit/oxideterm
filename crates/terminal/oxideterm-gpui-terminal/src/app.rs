@@ -1861,7 +1861,7 @@ impl TerminalPane {
         cx.on_release(|pane, cx| {
             // Drop any remaining atlas textures if the pane entity is released
             // without first transitioning through hidden-tab suspension.
-            let images = pane.suspend_render_caches();
+            let images = pane.suspend_render_caches(false);
             if !images.is_empty() {
                 cx.defer(move |cx| {
                     for image in images {
@@ -1948,12 +1948,17 @@ impl TerminalPane {
         self.render_cache_visible
     }
 
-    fn suspend_render_caches(&mut self) -> Vec<Arc<gpui::RenderImage>> {
+    fn suspend_render_caches(&mut self, keep_layout: bool) -> Vec<Arc<gpui::RenderImage>> {
         // Protocol pixels and animation clocks survive; display resources can be rebuilt.
-        self.layout_cache.borrow_mut().clear();
+        if keep_layout {
+            self.layout_cache.borrow_mut().release_paint();
+        } else {
+            self.layout_cache.borrow_mut().clear();
+        }
         self.cursor_layer = None;
         self.snapshot_deferred_since = None;
         self.smooth_scroll_snapshot_cache = None;
+        self.visible_timestamps = None;
         self.command_folding.release_snapshot();
         if !self.command_marks_render_cache.is_empty() {
             self.command_marks_render_cache = Arc::from([]);
@@ -1979,11 +1984,28 @@ impl TerminalPane {
         }
         self.render_cache_visible = visible;
         if self.window_visible {
-            self.presentation_changed(cx);
+            self.presentation_changed(false, cx);
         }
     }
 
-    fn presentation_changed(&mut self, cx: &mut Context<Self>) {
+    pub fn discard_hidden_layout(&mut self) {
+        if !self.is_presented() {
+            self.layout_cache.borrow_mut().clear();
+            self.memory_stats_dirty = true;
+        }
+    }
+
+    pub fn hide_render_cache(&mut self, keep_layout: bool, cx: &mut Context<Self>) {
+        if !self.render_cache_visible {
+            return;
+        }
+        self.render_cache_visible = false;
+        if self.window_visible {
+            self.presentation_changed(keep_layout, cx);
+        }
+    }
+
+    fn presentation_changed(&mut self, keep_layout: bool, cx: &mut Context<Self>) {
         let presented = self.is_presented();
         if !presented {
             self.close_suggestion_popup();
@@ -1994,7 +2016,9 @@ impl TerminalPane {
         self.wake_terminal_scheduler();
         if presented {
             // A background SSH redraw may still be pending when the tab is selected.
-            if self.session_kind == TerminalSessionKind::SshPty {
+            if self.session_kind == TerminalSessionKind::SshPty
+                && self.terminal.lock().has_pending_display_change()
+            {
                 self.snapshot_dirty = true;
             }
             self.schedule_search_refresh(cx);
@@ -2004,7 +2028,7 @@ impl TerminalPane {
             // The grid has already scrolled. A hidden pane needs no more
             // interpolation frames, but retains unsent touchpad input.
             self.clear_smooth_scroll_animation();
-            let images = self.suspend_render_caches();
+            let images = self.suspend_render_caches(keep_layout);
             if !images.is_empty() {
                 // Defer until the current window is back in App.windows too.
                 cx.defer(move |cx| {
@@ -6301,7 +6325,7 @@ impl TerminalPane {
         }
         self.reset_cursor_blink(cx);
         if was_presented != self.is_presented() {
-            self.presentation_changed(cx);
+            self.presentation_changed(false, cx);
         } else if self.is_presented() {
             self.wake_terminal_scheduler();
             cx.notify();
