@@ -15,7 +15,10 @@ use crate::{
     theme_picker::SettingsThemePickerFrame,
 };
 use gpui::WeakEntity;
-use oxideterm_gpui_ui::{motion::ExitPhase, slider::slider_pointer_percent};
+use oxideterm_gpui_ui::{
+    motion::ExitPhase,
+    slider::{slider_pointer_percent, slider_thumb_width},
+};
 use oxideterm_settings_model::{
     ThemeEditorSection, app_ui_colors_to_colors, editor_terminal_theme, terminal_theme_to_colors,
 };
@@ -333,9 +336,7 @@ pub(super) fn window_dispatch(
 impl PageState {
     fn move_slider(&mut self, x: f32, dark: bool, cx: &mut Context<Self>) {
         let Some(slider) = self.slider else { return };
-        let thumb = pages::tokens(&self.settings, dark)
-            .metrics
-            .ui_slider_thumb_size;
+        let thumb = slider_thumb_width(&pages::tokens(&self.settings, dark));
         if slider == SettingsSlider::AppearanceBackgroundOpacity {
             let Some(anchor) = self
                 .anchors

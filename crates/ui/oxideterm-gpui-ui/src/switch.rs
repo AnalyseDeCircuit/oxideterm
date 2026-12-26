@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use gpui::{
     AnimationExt, BoxShadow, CursorStyle, Div, ElementId, InteractiveElement, ParentElement,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, div, point, px, rgb, rgba,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, div, point, prelude::FluentBuilder,
+    px, rgb, rgba,
 };
 use oxideterm_theme::ThemeTokens;
 
@@ -17,6 +18,14 @@ const SWITCH_THUMB_SIZE: f32 = 16.0;
 const SWITCH_THUMB_INSET: f32 = 1.0;
 const SWITCH_THUMB_TRAVEL: f32 =
     SWITCH_TRACK_WIDTH - 2.0 - SWITCH_THUMB_SIZE - SWITCH_THUMB_INSET * 2.0;
+// Modern elongated pill-thumb switch proportions (38x20 track with 21x16 capsule thumb).
+const MODERN_SWITCH_TRACK_WIDTH: f32 = 38.0;
+const MODERN_SWITCH_TRACK_HEIGHT: f32 = 20.0;
+const MODERN_SWITCH_THUMB_WIDTH: f32 = 21.0;
+const MODERN_SWITCH_THUMB_HEIGHT: f32 = 16.0;
+const MODERN_SWITCH_THUMB_INSET: f32 = 1.0;
+const MODERN_SWITCH_THUMB_TRAVEL: f32 =
+    MODERN_SWITCH_TRACK_WIDTH - 2.0 - MODERN_SWITCH_THUMB_WIDTH - MODERN_SWITCH_THUMB_INSET * 2.0;
 const SWITCH_UNCHECKED_BG_ALPHA: u32 = 0x24;
 const SWITCH_UNCHECKED_DARK_BORDER_ALPHA: u32 = 0x99;
 const SWITCH_UNCHECKED_LIGHT_BORDER_ALPHA: u32 = 0x2e;
@@ -66,13 +75,39 @@ pub fn switch_with(
     let id = id.into();
     let thumb_id = ElementId::NamedChild(Arc::new(id.clone()), "switch-thumb".into());
 
+    let modern = tokens.is_modern_shell();
+    let (track_width, track_height, thumb_width, thumb_height, thumb_inset, thumb_travel) =
+        if modern {
+            (
+                MODERN_SWITCH_TRACK_WIDTH,
+                MODERN_SWITCH_TRACK_HEIGHT,
+                MODERN_SWITCH_THUMB_WIDTH,
+                MODERN_SWITCH_THUMB_HEIGHT,
+                MODERN_SWITCH_THUMB_INSET,
+                MODERN_SWITCH_THUMB_TRAVEL,
+            )
+        } else {
+            (
+                SWITCH_TRACK_WIDTH,
+                SWITCH_TRACK_HEIGHT,
+                SWITCH_THUMB_SIZE,
+                SWITCH_THUMB_SIZE,
+                SWITCH_THUMB_INSET,
+                SWITCH_THUMB_TRAVEL,
+            )
+        };
+
     let track_bg = if checked {
         rgba((theme.accent << 8) | 0xff)
+    } else if modern {
+        rgba((theme.text << 8) | if theme.is_light() { 0x22 } else { 0x28 })
     } else {
         rgba((theme.text << 8) | SWITCH_UNCHECKED_BG_ALPHA)
     };
     let track_border = if checked {
         rgba((theme.accent << 8) | 0xff)
+    } else if modern {
+        rgba((theme.text << 8) | if theme.is_light() { 0x18 } else { 0x1f })
     } else if theme.is_light() {
         // Light glass cards over bright wallpaper wash out `theme.border`; a low-alpha
         // ink hairline keeps the off-track silhouette crisp without darkening the well.
@@ -81,29 +116,58 @@ pub fn switch_with(
         rgba((theme.border << 8) | SWITCH_UNCHECKED_DARK_BORDER_ALPHA)
     };
 
+    let thumb_shadows = if modern {
+        vec![
+            BoxShadow {
+                color: rgba(0x0000001a).into(),
+                offset: point(px(0.0), px(0.5)),
+                blur_radius: px(1.0),
+                spread_radius: px(0.0),
+                inset: false,
+            },
+            BoxShadow {
+                color: rgba(0x0000002e).into(),
+                offset: point(px(0.0), px(1.0)),
+                blur_radius: px(2.5),
+                spread_radius: px(0.0),
+                inset: false,
+            },
+        ]
+    } else {
+        vec![
+            BoxShadow {
+                color: rgba(SWITCH_THUMB_RIM_SHADOW_ALPHA).into(),
+                offset: point(px(0.0), px(0.0)),
+                blur_radius: px(0.5),
+                spread_radius: px(0.5),
+                inset: false,
+            },
+            BoxShadow {
+                color: rgba(SWITCH_THUMB_DROP_SHADOW_ALPHA).into(),
+                offset: point(px(0.0), px(1.0)),
+                blur_radius: px(2.0),
+                spread_radius: px(0.0),
+                inset: false,
+            },
+        ]
+    };
+
     let thumb = crate::surface::opaque_control_surface(
         div()
             .relative()
             .flex_none()
-            .size(px(SWITCH_THUMB_SIZE))
+            .w(px(thumb_width))
+            .h(px(thumb_height))
             .rounded_full()
             .bg(rgb(SWITCH_THUMB_COLOR))
-            .shadow(vec![
-                BoxShadow {
-                    color: rgba(SWITCH_THUMB_RIM_SHADOW_ALPHA).into(),
-                    offset: point(px(0.0), px(0.0)),
-                    blur_radius: px(0.5),
-                    spread_radius: px(0.5),
-                    inset: false,
-                },
-                BoxShadow {
-                    color: rgba(SWITCH_THUMB_DROP_SHADOW_ALPHA).into(),
-                    offset: point(px(0.0), px(1.0)),
-                    blur_radius: px(2.0),
-                    spread_radius: px(0.0),
-                    inset: false,
-                },
-            ])
+            .when(modern, |thumb| {
+                thumb.border_1().border_color(if theme.is_light() {
+                    rgba(0x00000018)
+                } else {
+                    rgba(0xffffff28)
+                })
+            })
+            .shadow(thumb_shadows)
             .with_spring(
                 thumb_id,
                 spatial_spring(
@@ -113,8 +177,8 @@ pub fn switch_with(
                 ),
                 move |thumb, progress| {
                     let left = lerp(
-                        SWITCH_THUMB_INSET,
-                        SWITCH_THUMB_INSET + SWITCH_THUMB_TRAVEL,
+                        thumb_inset,
+                        thumb_inset + thumb_travel,
                         progress.clamp(0.0, 1.0),
                     );
                     thumb.left(px(left))
@@ -126,8 +190,8 @@ pub fn switch_with(
         .flex()
         .items_center()
         .flex_none()
-        .w(px(SWITCH_TRACK_WIDTH))
-        .h(px(SWITCH_TRACK_HEIGHT))
+        .w(px(track_width))
+        .h(px(track_height))
         .rounded_full()
         .border_1()
         .border_color(track_border)

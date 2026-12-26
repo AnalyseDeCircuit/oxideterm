@@ -19,7 +19,10 @@ use {
         entity::SettingsWorkspaceEntity,
     },
     gpui::Context,
-    oxideterm_gpui_ui::{select::OverlayAnchor, slider::slider_pointer_percent},
+    oxideterm_gpui_ui::{
+        select::OverlayAnchor,
+        slider::{slider_pointer_percent, slider_thumb_width},
+    },
     oxideterm_settings::{
         MAX_TERMINAL_BACKGROUND_OPACITY, MIN_TERMINAL_BACKGROUND_OPACITY, PersistedSettings,
     },
@@ -70,7 +73,7 @@ impl SettingsWorkspaceEntity {
         let position = slider_pointer_percent(
             x - f32::from(anchor.bounds.left()),
             width,
-            tokens.metrics.ui_slider_thumb_size,
+            slider_thumb_width(tokens),
         );
         let scale = |min: f32, max: f32| (min + position * (max - min)).round();
         let dark = Some(self.appearance_edit_dark.unwrap_or(false));

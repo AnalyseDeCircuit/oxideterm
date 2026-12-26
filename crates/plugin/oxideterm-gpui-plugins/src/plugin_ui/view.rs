@@ -840,7 +840,11 @@ impl ControlPanel {
             return;
         };
         let width = f32::from(bounds.size.width).max(1.0);
-        let fraction = (f32::from(pointer_x - bounds.left()) / width).clamp(0.0, 1.0);
+        let fraction = oxideterm_gpui_ui::slider::slider_pointer_percent(
+            f32::from(pointer_x - bounds.left()),
+            width,
+            oxideterm_gpui_ui::slider::slider_thumb_width(&self.tokens),
+        );
         let raw = min + (max - min) * fraction;
         let value = min + ((raw - min) / step).round() * step;
         self.set_native_plugin_ui_control_value(
