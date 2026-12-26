@@ -136,10 +136,10 @@ jobs:
         with:
           script: |
             const packageTargets = [
-              { label: 'macos-arm64', os: 'macos-15', target: 'aarch64-apple-darwin', xcode: '26.3' },
+              { label: 'macos-arm64', os: 'macos-26', target: 'aarch64-apple-darwin', xcode: '26.6' },
               // Cross-compile on Apple Silicon with the universal Xcode macOS SDK;
               // GitHub's hosted Intel runner is much slower for ThinLTO release builds.
-              { label: 'macos-x64', os: 'macos-15', target: 'x86_64-apple-darwin', xcode: '26.3' },
+              { label: 'macos-x64', os: 'macos-26', target: 'x86_64-apple-darwin', xcode: '26.6' },
               { label: 'windows-x64', os: 'windows-latest', target: 'x86_64-pc-windows-msvc' },
               { label: 'windows-arm64', os: 'windows-latest', target: 'aarch64-pc-windows-msvc' },
             ];

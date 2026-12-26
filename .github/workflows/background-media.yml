@@ -39,8 +39,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { platform: macos-arm64, runner: macos-15 }
-          - { platform: macos-x64, runner: macos-15-intel }
+          - { platform: macos-arm64, runner: macos-26 }
+          - { platform: macos-x64, runner: macos-26-intel }
           - { platform: windows-x64, runner: windows-latest }
           - { platform: windows-arm64, runner: windows-11-arm }
           - { platform: linux-x64, runner: ubuntu-22.04 }

@@ -10,7 +10,7 @@ on:
         type: choice
         options:
           - ubuntu-22.04
-          - macos-15
+          - macos-26
       limit:
         description: Number of top crates and functions to display
         required: false
