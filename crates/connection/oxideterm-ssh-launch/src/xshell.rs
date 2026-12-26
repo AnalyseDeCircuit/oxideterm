@@ -118,6 +118,7 @@ pub fn parse_xshell_session_content(
                 })
                 .ok_or(ParseConnectionUriError::MissingUsername)?;
             Ok(NativeConnectionLaunch::Ssh(TemporarySshLaunch {
+                name: None,
                 username,
                 host,
                 port: explicit_port.unwrap_or(DEFAULT_SSH_PORT),

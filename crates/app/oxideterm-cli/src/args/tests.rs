@@ -14,6 +14,9 @@ fn parses_launch_commands_and_redacts_uri_passwords() {
     assert_eq!(args.target, "alice@example.com");
     assert_eq!(args.port, Some(2222));
     assert!(!args.password_stdin);
+    assert!(args.name.is_none());
+    let named = Cli::parse_from(["oxideterm", "ssh", "alice@example.com", "--name", "测试 A"]);
+    assert!(matches!(named.command, Command::Ssh(args) if args.name.as_deref() == Some("测试 A")));
 
     let open_uri = Cli::parse_from(["oxideterm", "open", "ssh://alice:uri-password@example.com"]);
     assert!(matches!(open_uri.command, Command::Open(_)));

@@ -29,6 +29,8 @@ use crate::error::{CliError, CliResult};
 pub struct SshLaunchArgs {
     #[arg(help = "SSH target in user@host form")]
     pub target: String,
+    #[arg(long, help = "Display name only; defaults to user@host")]
+    pub name: Option<String>,
     #[arg(short = 'p', long, value_parser = clap::value_parser!(u16).range(1..))]
     pub port: Option<u16>,
     #[arg(long, help = "Read the SSH password from stdin")]
@@ -80,6 +82,7 @@ fn build_launch(args: SshLaunchArgs) -> CliResult<TemporarySshLaunch> {
         if args.password_stdin {
             launch.password = Some(read_password_from_stdin()?);
         }
+        launch.name = args.name;
         return Ok(launch);
     }
     let (username, host) = parse_user_host_target(&args.target, default_username.as_deref())
@@ -96,6 +99,7 @@ fn build_launch(args: SshLaunchArgs) -> CliResult<TemporarySshLaunch> {
         None
     };
     Ok(TemporarySshLaunch {
+        name: args.name,
         username,
         host,
         port: args.port.unwrap_or(22),

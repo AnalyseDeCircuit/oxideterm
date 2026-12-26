@@ -40,10 +40,13 @@ OXIDETERM_CONFIG_DIR=<path> oxideterm <command>
 oxideterm terminal --cwd ~/project
 oxideterm terminal --cwd ~/project -- python3 -i
 oxideterm ssh alice@example.com -p 2222
+oxideterm ssh alice@example.com --name '生产网关'
 oxideterm open 'rdp://alice@desktop.example.com'
 oxideterm open 'vnc://desktop.example.com:5901'
 oxideterm open 'spice://vm.example.com:5900'
 ```
+
+`ssh --name` 只设置临时 SSH 连接的显示名称，不改变用户名、主机、端口或认证方式。省略名称或传入空白名称时，仍显示 `用户名@主机`。名称会显示在侧栏和命令行输出中，请勿填写敏感信息。
 
 省略 `--cwd` 时，本地终端从发起命令的 Shell 当前目录打开。要在新标签页运行程序，把程序及其参数放在 `--` 后。需要管道等 Shell 语法时，显式启动 Shell，例如 `-- /bin/sh -lc 'git log --oneline | head'`。
 
