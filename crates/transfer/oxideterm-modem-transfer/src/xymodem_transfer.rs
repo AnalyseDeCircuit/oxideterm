@@ -124,27 +124,28 @@ where
     W: Write,
 {
     let mut received = Vec::new();
+    let mut retries = 0;
     loop {
         io.write_all(&[WANT_CRC])?;
-        let header_block = read_xymodem_block(io, true)?;
-        if header_block.number != 0 {
-            io.write_all(&[NAK])?;
-            continue;
-        }
+        let header_block = match read_xymodem_packet(io, true)? {
+            XymodemPacket::Block(block) if block.number == 0 => block,
+            _ if retries < XYMODEM_RETRIES => {
+                retries += 1;
+                io.write_all(&[NAK])?;
+                continue;
+            }
+            _ => return Err(ModemTransferError::UnexpectedFrame),
+        };
+        retries = 0;
+        let header = YmodemFileHeader::parse_block0_payload(&header_block.payload)?;
         io.write_all(&[ACK])?;
-
-        let Some(header) = YmodemFileHeader::parse_block0_payload(&header_block.payload)? else {
+        let Some(header) = header else {
             break;
         };
 
         io.write_all(&[WANT_CRC])?;
         let mut writer = open_writer(&header)?;
-        let bytes = receive_xymodem_blocks(io, &mut writer, true, header.file_size, true)?;
-        if let Some(size) = header.file_size {
-            if bytes < size {
-                return Err(ModemTransferError::UnexpectedFrame);
-            }
-        }
+        receive_xymodem_blocks(io, &mut writer, true, header.file_size, true)?;
         received.push(header);
     }
     Ok(received)
@@ -185,6 +186,9 @@ fn receive_xymodem_blocks<I: ModemIo, W: Write>(
     loop {
         match read_xymodem_packet(io, use_crc) {
             Ok(XymodemPacket::EndOfTransmission) => {
+                if expected_size.is_some_and(|size| total != size) {
+                    return Err(ModemTransferError::UnexpectedFrame);
+                }
                 if use_ymodem_eot_handshake {
                     // YMODEM confirms EOT with NAK/EOT/ACK, unlike XMODEM's
                     // single EOT/ACK exchange.
@@ -196,8 +200,11 @@ fn receive_xymodem_blocks<I: ModemIo, W: Write>(
                 return Ok(total);
             }
             Ok(XymodemPacket::Block(block)) => {
-                retries = 0;
                 if block.number == expected {
+                    if expected_size == Some(total) {
+                        return Err(ModemTransferError::UnexpectedFrame);
+                    }
+                    retries = 0;
                     let write_len = expected_size
                         .map(|size| size.saturating_sub(total).min(block.payload.len() as u64))
                         .unwrap_or(block.payload.len() as u64)
@@ -207,19 +214,24 @@ fn receive_xymodem_blocks<I: ModemIo, W: Write>(
                         total += write_len as u64;
                     }
                     expected = expected.wrapping_add(1);
-                } else if block.number != expected.wrapping_sub(1) {
-                    io.write_all(&[NAK])?;
-                    continue;
+                } else {
+                    // A lost ACK warrants another ACK, not another write or a renewed budget.
+                    if retries >= XYMODEM_RETRIES {
+                        return Err(ModemTransferError::UnexpectedFrame);
+                    }
+                    retries += 1;
+                    if block.number != expected.wrapping_sub(1) {
+                        io.write_all(&[NAK])?;
+                        continue;
+                    }
                 }
                 io.write_all(&[ACK])?;
             }
             Err(ModemTransferError::Cancelled) => return Err(ModemTransferError::Cancelled),
-            Err(error) if retries < XYMODEM_RETRIES => {
+            Err(error @ ModemTransferError::InputBufferOverflow(_)) => return Err(error),
+            Err(_) if retries < XYMODEM_RETRIES => {
                 retries += 1;
                 io.write_all(&[NAK])?;
-                if matches!(error, ModemTransferError::UnexpectedByte(EOT)) {
-                    return Err(error);
-                }
             }
             Err(error) => return Err(error),
         }
@@ -256,25 +268,6 @@ fn send_xymodem_block<I: ModemIo>(
     Err(ModemTransferError::Timeout)
 }
 
-fn read_xymodem_block<I: ModemIo>(
-    io: &mut I,
-    use_crc: bool,
-) -> Result<XyBlock, ModemTransferError> {
-    let marker = io.read_byte(XYMODEM_TIMEOUT)?;
-    let size =
-        XyBlockSize::from_marker(marker).ok_or(ModemTransferError::UnexpectedByte(marker))?;
-    let mut raw = vec![marker];
-    let check_len = if use_crc { 2 } else { 1 };
-    for _ in 0..(2 + size.len() + check_len) {
-        raw.push(io.read_byte(XYMODEM_TIMEOUT)?);
-    }
-    if use_crc {
-        Ok(XyBlock::parse_crc(&raw)?)
-    } else {
-        Ok(XyBlock::parse_checksum(&raw)?)
-    }
-}
-
 enum XymodemPacket {
     Block(XyBlock),
     EndOfTransmission,
@@ -297,10 +290,15 @@ fn read_xymodem_packet<I: ModemIo>(
         marker => {
             let size = XyBlockSize::from_marker(marker)
                 .ok_or(ModemTransferError::UnexpectedByte(marker))?;
-            let mut raw = vec![marker];
-            let check_len = if use_crc { 2 } else { 1 };
-            for _ in 0..(2 + size.len() + check_len) {
-                raw.push(io.read_byte(XYMODEM_TIMEOUT)?);
+            let frame_len = 3 + size.len() + if use_crc { 2 } else { 1 };
+            let mut raw = Vec::with_capacity(frame_len);
+            raw.push(marker);
+            while raw.len() < frame_len {
+                let remaining = frame_len - raw.len();
+                io.read_buffered(&mut raw, remaining, |_| false);
+                if raw.len() < frame_len {
+                    raw.push(io.read_byte(XYMODEM_TIMEOUT)?);
+                }
             }
             let block = if use_crc {
                 XyBlock::parse_crc(&raw)?
@@ -557,7 +555,8 @@ mod tests {
                 .encode_crc(),
         );
 
-        let mut io = MemoryModemIo::with_input(input);
+        input.extend(b"prompt");
+        let mut io = crate::ModemTransfer::new(&input);
         let output = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let writer = SharedWriter(output.clone());
         let received = receive_ymodem(&mut io, |_header| {
@@ -567,7 +566,35 @@ mod tests {
 
         assert_eq!(received.len(), 1);
         assert_eq!(&*output.borrow(), b"hello");
-        assert!(io.take_output().windows(2).any(|bytes| bytes == [NAK, ACK]));
+        let replies: Vec<_> = std::iter::from_fn(|| io.take_server_write())
+            .flatten()
+            .collect();
+        assert!(replies.windows(2).any(|bytes| bytes == [NAK, ACK]));
+        assert_eq!(io.drain_remote_output(), b"prompt");
+    }
+
+    #[test]
+    fn ymodem_rejects_short_files_before_ack_and_bounds_repeated_blocks() {
+        let mut io = MemoryModemIo::with_input([EOT, EOT]);
+        assert!(matches!(
+            receive_xymodem_blocks(&mut io, &mut Vec::new(), true, Some(1), true),
+            Err(ModemTransferError::UnexpectedFrame)
+        ));
+        assert!(!io.take_output().contains(&ACK));
+
+        let first = XyBlock::new(1, XyBlockSize::Bytes128, b"ok")
+            .unwrap()
+            .encode_crc();
+        let mut input = first.repeat(XYMODEM_RETRIES + 2);
+        input.extend([EOT, EOT]);
+        let mut io = MemoryModemIo::with_input(input);
+        let mut out = Vec::new();
+        assert!(matches!(
+            receive_xymodem_blocks(&mut io, &mut out, true, Some(2), true),
+            Err(ModemTransferError::UnexpectedFrame)
+        ));
+        assert_eq!(out, b"ok");
+        assert_eq!(io.take_output(), vec![ACK; XYMODEM_RETRIES + 1]);
     }
 
     #[test]

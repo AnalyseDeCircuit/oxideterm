@@ -12,6 +12,14 @@ pub trait ModemIo {
         false
     }
     fn read_byte(&mut self, timeout: Duration) -> Result<u8, ModemTransferError>;
+    /// Drain only an already buffered prefix. Leave framing bytes and the next
+    /// packet in the transport, so cancellation and terminal handoff stay ordered.
+    fn read_buffered(&mut self, _out: &mut Vec<u8>, _limit: usize, _stop: impl Fn(u8) -> bool)
+    where
+        Self: Sized,
+    {
+    }
+
     fn write_all(&mut self, bytes: &[u8]) -> Result<(), ModemTransferError>;
 }
 

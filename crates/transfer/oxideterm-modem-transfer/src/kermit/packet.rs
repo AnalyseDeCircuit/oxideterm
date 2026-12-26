@@ -197,6 +197,10 @@ pub fn read_packet<I: ModemIo>(
                 continue 'frame;
             }
             raw.push(byte);
+            let remaining = header.end - raw.len();
+            if remaining > 0 {
+                io.read_buffered(&mut raw, remaining, |byte| byte == mark);
+            }
         }
         return Ok(header.verify(&raw)?);
     }
@@ -280,7 +284,7 @@ mod tests {
     #[test]
     fn stream_honors_custom_marker_resyncs_on_mark_and_rejects_oversize_before_body() {
         // A truncated marker followed immediately by a real packet must resync on the new MARK.
-        let mut io = MemoryModemIo::with_input(b"noise\x02\x02$#DaO\r\x02  D! (".to_vec());
+        let mut io = crate::ModemTransfer::new(b"noise\x02\x02) Dab\x02$#DaO\r\x02  D! (");
         let packet = read_packet(&mut io, Duration::ZERO, None, Type1, 94, 2).unwrap();
         assert_eq!(
             packet,

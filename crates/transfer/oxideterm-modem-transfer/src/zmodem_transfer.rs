@@ -797,10 +797,15 @@ fn read_zmodem_data<I: ModemIo>(
     use_crc32: bool,
     max_payload: usize,
 ) -> Result<ZDataFrame, ModemTransferError> {
-    let mut next = || io.read_byte(ZMODEM_TIMEOUT);
     let mut payload = Vec::new();
     let end = loop {
-        let byte = next()?;
+        let room = max_payload - payload.len();
+        if room > 0 {
+            io.read_buffered(&mut payload, room, |byte| {
+                matches!(byte, ZDLE | XON | 0x13 | 0x91 | 0x93)
+            });
+        }
+        let byte = io.read_byte(ZMODEM_TIMEOUT)?;
         if matches!(byte, XON | 0x13 | 0x91 | 0x93) {
             continue;
         }
@@ -811,6 +816,7 @@ fn read_zmodem_data<I: ModemIo>(
             payload.push(byte);
             continue;
         }
+        let mut next = || io.read_byte(ZMODEM_TIMEOUT);
         let escaped = next()?;
         if let Some(end) = ZDataEnd::from_marker(escaped) {
             break end;
@@ -821,6 +827,7 @@ fn read_zmodem_data<I: ModemIo>(
         payload.push(decode_zescaped_followup(&mut next, escaped)?);
     };
 
+    let mut next = || io.read_byte(ZMODEM_TIMEOUT);
     if use_crc32 {
         let mut crc_bytes = [0u8; 4];
         for byte in &mut crc_bytes {
@@ -1239,12 +1246,14 @@ mod tests {
         ));
         input.extend_from_slice(b"OO");
 
-        let mut io = MemoryModemIo::with_input(input);
+        let mut io = crate::ModemTransfer::new(&input);
         let received = receive_zmodem(&mut io, |_header| {
             Ok::<Vec<u8>, ModemTransferError>(Vec::new())
         })
         .unwrap();
-        let replies = io.take_output();
+        let replies: Vec<_> = std::iter::from_fn(|| io.take_server_write())
+            .flatten()
+            .collect();
         let expected_ack = encode_hex_header(ZFrameType::ZAck, position_header(3), false);
 
         assert_eq!(received.len(), 1);

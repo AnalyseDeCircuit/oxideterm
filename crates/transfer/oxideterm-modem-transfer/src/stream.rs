@@ -212,7 +212,13 @@ impl ModemTransfer {
         state.server_write_in_flight_bytes = state
             .server_write_in_flight_bytes
             .saturating_sub(bytes.len());
-        state.server_writes.push_front(bytes);
+        // The transport retries one write at a time. A stop between dequeue
+        // and retry supersedes that payload, but the abort itself is retryable.
+        if state.stopped && (!state.server_writes.is_empty() || bytes != state.cancellation_bytes) {
+            state.server_write_bytes = state.server_write_bytes.saturating_sub(bytes.len());
+        } else {
+            state.server_writes.push_front(bytes);
+        }
         self.inner.available.notify_all();
     }
 
@@ -343,6 +349,27 @@ impl ModemIo for ModemTransfer {
         }
     }
 
+    fn read_buffered(&mut self, out: &mut Vec<u8>, limit: usize, stop: impl Fn(u8) -> bool) {
+        let mut state = self.inner.state.lock().expect("modem transfer state");
+        let queue = &mut state.remote_output;
+        let mut remaining = limit.min(queue.len());
+        while remaining > 0 {
+            let front = queue.as_slices().0;
+            let part = &front[..remaining.min(front.len())];
+            let count = part
+                .iter()
+                .position(|&byte| stop(byte))
+                .unwrap_or(part.len());
+            let stopped = count < part.len();
+            out.extend_from_slice(&part[..count]);
+            queue.drain(..count);
+            if stopped {
+                break;
+            }
+            remaining -= count;
+        }
+    }
+
     fn write_all(&mut self, bytes: &[u8]) -> Result<(), ModemTransferError> {
         if bytes.is_empty() {
             return Ok(());
@@ -393,11 +420,18 @@ mod tests {
     fn stop_replaces_unsent_payload_with_protocol_cancellation() {
         let mut transfer = ModemTransfer::new_with_wake_and_cancel(b"", None, b"cancel");
         transfer.write_all(b"payload").unwrap();
+        let in_flight = transfer.take_server_write().unwrap();
+        transfer.write_all(b"queued").unwrap();
 
         transfer.stop();
-
+        transfer.restore_server_write(in_flight);
+        let retry = transfer.take_server_write().unwrap();
+        assert_eq!(retry, b"cancel");
+        transfer.restore_server_write(retry);
         let cancellation = transfer.take_server_write().expect("cancellation bytes");
         assert_eq!(cancellation, b"cancel");
+        transfer.complete_server_write(cancellation.len());
+        assert!(transfer.server_writes_drained());
         assert!(matches!(
             transfer.read_byte(Duration::from_millis(1)),
             Err(ModemTransferError::Cancelled)
