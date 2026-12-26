@@ -71,7 +71,7 @@ pub struct TriggerScheduler {
     generation: u64,
     next_action_id: u64,
     session_overrides: HashMap<TerminalSessionId, HashMap<String, bool>>,
-    delayed_tasks: HashMap<u64, Task<()>>,
+    delayed_tasks: HashMap<u64, (TerminalSessionId, Task<()>)>,
     process_tasks: HashMap<u64, LocalTriggerProcessTask>,
     rules: TriggerRuleCache,
 }
@@ -133,6 +133,8 @@ impl TriggerScheduler {
     }
     pub fn clear_session(&mut self, session_id: TerminalSessionId) {
         self.session_overrides.remove(&session_id);
+        self.delayed_tasks
+            .retain(|_, (owner, _)| *owner != session_id);
     }
 
     pub fn rules_for(
@@ -177,6 +179,7 @@ impl TriggerScheduler {
             let action_id = scheduler.next_terminal_trigger_action_id();
             let delay = Duration::from_millis(matched.delay_ms());
             let target = target.clone();
+            let owner = target.session_id;
             let task = cx.spawn(async move |weak, cx| {
                 Timer::after(delay).await;
                 let _ = weak.update(cx, |workspace, cx| {
@@ -184,7 +187,7 @@ impl TriggerScheduler {
                     workspace.scheduler().delayed_tasks.remove(&action_id);
                 });
             });
-            scheduler.delayed_tasks.insert(action_id, task);
+            scheduler.delayed_tasks.insert(action_id, (owner, task));
         }
     }
 
