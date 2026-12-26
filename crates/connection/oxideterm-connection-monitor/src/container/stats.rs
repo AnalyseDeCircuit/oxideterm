@@ -219,18 +219,16 @@ fn fill_sort_values(stat: &mut ContainerStat) {
 }
 
 fn parse_stat(object: &Map<String, Value>) -> ContainerStat {
+    let object = super::parse::Fields::new(object);
     let field = |names: &[&str]| -> String {
         names
             .iter()
             .find_map(|name| {
-                object
-                    .iter()
-                    .find(|(key, _)| key.eq_ignore_ascii_case(name))
-                    .and_then(|(_, value)| match value {
-                        Value::String(text) => Some(text.clone()),
-                        Value::Number(number) => Some(number.to_string()),
-                        _ => None,
-                    })
+                object.get(name).and_then(|value| match value {
+                    Value::String(text) => Some(text.clone()),
+                    Value::Number(number) => Some(number.to_string()),
+                    _ => None,
+                })
             })
             .unwrap_or_default()
     };

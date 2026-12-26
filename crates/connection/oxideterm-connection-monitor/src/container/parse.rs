@@ -131,47 +131,95 @@ pub fn parse_snapshot(output: &str) -> ContainerSnapshot {
     let mut container_rows = 0usize;
     let mut parsed_containers = 0usize;
     for (kind, payloads) in buckets {
-        for (json, extra) in record_payloads(&payloads) {
+        let mut add = |object: &Map<String, Value>, extra: &str| {
+            let fields = Fields::new(object);
             match kind {
                 RowKind::Container => {
-                    container_rows += 1;
-                    if let Some(container) = parse_container(&json, &extra) {
+                    if let Some(container) = parse_container(&fields, extra) {
                         parsed_containers += 1;
                         snapshot.containers.push(container);
                     }
                 }
                 RowKind::Image => {
-                    if let Some(image) = parse_image(&json) {
+                    if let Some(image) = parse_image(&fields) {
                         snapshot.images.push(image);
                     }
                 }
                 RowKind::Volume => {
-                    if let Some(volume) = parse_volume(&json) {
+                    if let Some(volume) = parse_volume(&fields) {
                         snapshot.volumes.push(volume);
                     }
                 }
                 RowKind::Network => {
-                    if let Some(network) = parse_network(&json) {
+                    if let Some(network) = parse_network(&fields) {
                         snapshot.networks.push(network);
                     }
                 }
                 RowKind::Pod => {
-                    if let Some(pod) = parse_pod(&json, &extra) {
+                    if let Some(pod) = parse_pod(&fields, extra) {
                         snapshot.pods.push(pod);
                     }
+                }
+            }
+        };
+        // Warnings may precede or follow one pretty-printed JSON array.
+        if let Some(start) = payloads
+            .iter()
+            .position(|p| p.trim_start().starts_with('['))
+        {
+            let joined = payloads[start..].join("\n");
+            if let Some(end) = joined.rfind(']')
+                && let Ok(entries) = serde_json::from_str::<Vec<Value>>(&joined[..=end])
+            {
+                for entry in &entries {
+                    if let Some(object) = entry.as_object() {
+                        if kind == RowKind::Container {
+                            container_rows += 1;
+                        }
+                        add(object, "");
+                    }
+                }
+                continue;
+            }
+        }
+        for payload in payloads {
+            if let Some((json, rest)) = split_json_prefix(payload) {
+                if kind == RowKind::Container {
+                    container_rows += 1;
+                }
+                if let Ok(Value::Object(object)) = serde_json::from_str::<Value>(json) {
+                    add(&object, rest.trim_start_matches('\t'));
                 }
             }
         }
     }
 
+    let mut by_prefix = std::collections::HashMap::new();
+    for (id, pid) in host_pids {
+        by_prefix
+            .entry(id_prefix(id))
+            .or_insert_with(Vec::new)
+            .push((id, pid));
+    }
     for container in &mut snapshot.containers {
         if container.pid.is_some() {
             continue;
         }
-        container.pid = host_pids
-            .iter()
-            .find(|(id, _)| container_id_matches(&container.id, id))
-            .map(|(_, pid)| *pid);
+        if let Some(bucket) = by_prefix.get(&id_prefix(&container.id)) {
+            let mut matches = bucket
+                .iter()
+                .filter(|(id, _)| container_id_matches(&container.id, id));
+            if let Some(first) = matches.next() {
+                container.pid = if matches.next().is_none() {
+                    Some(first.1)
+                } else {
+                    bucket
+                        .iter()
+                        .find(|(id, _)| id.eq_ignore_ascii_case(&container.id))
+                        .map(|(_, pid)| *pid)
+                };
+            }
+        }
     }
 
     snapshot.status = if let Some(message) = section_error {
@@ -188,43 +236,12 @@ pub fn parse_snapshot(output: &str) -> ContainerSnapshot {
     snapshot
 }
 
-/// Parses one section's payload lines.
-///
-/// Docker and `wslc` print one JSON object per line (plus optional tab columns
-/// for appended fields); Podman prints a single JSON array. Engine warnings
-/// share the stream, so anything that is not part of the JSON payload is
-/// dropped instead of being counted as a broken row.
-fn record_payloads(payloads: &[&str]) -> Vec<(String, String)> {
-    // Array mode only when the section itself starts with `[`; a JSON object
-    // legitimately contains arrays (Names, Labels, subnets), and treating
-    // those as the section payload would silently drop every row.
-    let array_start = payloads
-        .iter()
-        .position(|payload| payload.trim_start().starts_with('['));
-    let joined = array_start
-        .map(|start| payloads[start..].join("\n"))
-        .unwrap_or_default();
-    if let (Some(start), Some(end)) = (joined.find('['), joined.rfind(']'))
-        && start < end
-    {
-        if let Ok(serde_json::Value::Array(entries)) =
-            serde_json::from_str::<serde_json::Value>(&joined[start..=end])
-        {
-            return entries
-                .into_iter()
-                .filter(|entry| entry.is_object())
-                .filter_map(|entry| serde_json::to_string(&entry).ok())
-                .map(|json| (json, String::new()))
-                .collect();
-        }
+fn id_prefix(id: &str) -> [u8; 12] {
+    let mut key = [0; 12];
+    for (byte, src) in key.iter_mut().zip(id.trim().bytes()) {
+        *byte = src.to_ascii_lowercase();
     }
-    payloads
-        .iter()
-        .filter_map(|payload| {
-            let (json, rest) = split_json_prefix(payload)?;
-            Some((json.to_string(), rest.trim_start_matches('\t').to_string()))
-        })
-        .collect()
+    key
 }
 
 fn error_snapshot(message: &str) -> ContainerSnapshot {
@@ -297,11 +314,13 @@ fn container_id_matches(left: &str, right: &str) -> bool {
     left.eq_ignore_ascii_case(right)
         || (left.len() >= 12
             && right.len() >= 12
-            && (left.starts_with(right) || right.starts_with(left)))
+            && left
+                .bytes()
+                .zip(right.bytes())
+                .all(|(l, r)| l.eq_ignore_ascii_case(&r)))
 }
 
-fn parse_container(json: &str, extra: &str) -> Option<Container> {
-    let value = parse_object(json)?;
+fn parse_container(value: &Fields<'_>, extra: &str) -> Option<Container> {
     let extra: Vec<&str> = extra.split('\t').collect();
     let id = string_field(&value, &["ID", "Id"])?;
     let name = first_string_field(&value, &["Names", "Name"])?;
@@ -376,8 +395,7 @@ fn state_from_status(status: &str) -> String {
     }
 }
 
-fn parse_image(json: &str) -> Option<Image> {
-    let value = parse_object(json)?;
+fn parse_image(value: &Fields<'_>) -> Option<Image> {
     let id = string_field(&value, &["ID", "Id"])?;
     let mut repository = string_field(&value, &["Repository", "repository"]).unwrap_or_default();
     let mut tag = string_field(&value, &["Tag", "tag"]).unwrap_or_default();
@@ -427,8 +445,7 @@ fn parse_image(json: &str) -> Option<Image> {
     })
 }
 
-fn parse_volume(json: &str) -> Option<Volume> {
-    let value = parse_object(json)?;
+fn parse_volume(value: &Fields<'_>) -> Option<Volume> {
     let name = string_field(&value, &["Name", "name"])?;
     let driver = string_field(&value, &["Driver", "driver"]).unwrap_or_default();
     let mount_point =
@@ -440,8 +457,7 @@ fn parse_volume(json: &str) -> Option<Volume> {
     })
 }
 
-fn parse_network(json: &str) -> Option<Network> {
-    let value = parse_object(json)?;
+fn parse_network(value: &Fields<'_>) -> Option<Network> {
     let name = string_field(&value, &["Name", "name"])?;
     let id = string_field(&value, &["ID", "Id", "id"]).unwrap_or_default();
     let driver = string_field(&value, &["Driver", "driver"]).unwrap_or_default();
@@ -472,8 +488,7 @@ fn parse_network(json: &str) -> Option<Network> {
     })
 }
 
-fn parse_pod(json: &str, extra: &str) -> Option<Pod> {
-    let value = parse_object(json)?;
+fn parse_pod(value: &Fields<'_>, extra: &str) -> Option<Pod> {
     let id = string_field(&value, &["Id", "ID"])?;
     let name = string_field(&value, &["Name"])?;
     let status = string_field(&value, &["Status"]).unwrap_or_default();
@@ -500,30 +515,40 @@ fn parse_pod(json: &str, extra: &str) -> Option<Pod> {
     })
 }
 
-fn parse_object(json: &str) -> Option<Map<String, Value>> {
-    match serde_json::from_str::<Value>(json).ok()? {
-        Value::Object(object) => Some(object),
-        _ => None,
+pub(super) struct Fields<'a> {
+    values: &'a Map<String, Value>,
+    folded: std::cell::OnceCell<std::collections::HashMap<String, &'a Value>>,
+}
+impl<'a> Fields<'a> {
+    pub(super) fn new(values: &'a Map<String, Value>) -> Self {
+        Self {
+            values,
+            folded: Default::default(),
+        }
+    }
+    pub(super) fn get(&self, name: &str) -> Option<&'a Value> {
+        self.values.get(name).or_else(|| {
+            self.folded
+                .get_or_init(|| {
+                    let mut index = std::collections::HashMap::with_capacity(self.values.len());
+                    for (k, v) in self.values {
+                        index.entry(k.to_ascii_lowercase()).or_insert(v);
+                    }
+                    index
+                })
+                .get(&name.to_ascii_lowercase())
+                .copied()
+        })
     }
 }
 
-fn field<'a>(object: &'a Map<String, Value>, names: &[&str]) -> Option<&'a Value> {
-    // Names are ordered by preference: `RunningFor` must win over `CreatedAt`
-    // no matter how the engine sorts its JSON keys.
-    names.iter().find_map(|name| {
-        object
-            .iter()
-            .find(|(key, _)| key.eq_ignore_ascii_case(name))
-            .map(|(_, value)| value)
-    })
+fn field<'a>(object: &Fields<'a>, names: &[&str]) -> Option<&'a Value> {
+    names.iter().find_map(|name| object.get(name))
 }
 
-fn first_non_empty_string(object: &Map<String, Value>, names: &[&str]) -> Option<String> {
+fn first_non_empty_string(object: &Fields<'_>, names: &[&str]) -> Option<String> {
     names.iter().find_map(|name| {
-        let value = object
-            .iter()
-            .find(|(key, _)| key.eq_ignore_ascii_case(name))
-            .map(|(_, value)| value)?;
+        let value = object.get(name)?;
         let text = match value {
             Value::String(text) => text.clone(),
             Value::Number(number) => number.to_string(),
@@ -535,12 +560,9 @@ fn first_non_empty_string(object: &Map<String, Value>, names: &[&str]) -> Option
 
 /// Reads a numeric field that engines emit either as a JSON number or as a
 /// bare digit string.
-fn numeric_field(object: &Map<String, Value>, names: &[&str]) -> Option<u64> {
+fn numeric_field(object: &Fields<'_>, names: &[&str]) -> Option<u64> {
     names.iter().find_map(|name| {
-        let value = object
-            .iter()
-            .find(|(key, _)| key.eq_ignore_ascii_case(name))
-            .map(|(_, value)| value)?;
+        let value = object.get(name)?;
         match value {
             Value::Number(number) => number.as_u64(),
             Value::String(text) => text.trim().parse().ok(),
@@ -724,7 +746,7 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> Option<i64> {
         .checked_sub(719_468)
 }
 
-fn string_field(object: &Map<String, Value>, names: &[&str]) -> Option<String> {
+fn string_field(object: &Fields<'_>, names: &[&str]) -> Option<String> {
     field(object, names).and_then(|value| match value {
         Value::String(text) => Some(text.clone()),
         Value::Number(number) => Some(number.to_string()),
@@ -732,7 +754,7 @@ fn string_field(object: &Map<String, Value>, names: &[&str]) -> Option<String> {
     })
 }
 
-fn first_string_field(object: &Map<String, Value>, names: &[&str]) -> Option<String> {
+fn first_string_field(object: &Fields<'_>, names: &[&str]) -> Option<String> {
     let value = field(object, names)?;
     match value {
         Value::String(text) => Some(text.clone()),
@@ -993,9 +1015,15 @@ mod tests {
             "PID\taaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\t4242\n",
             // Podman reports the pid in the ps template's extra column.
             "CTR\t{\"Id\":\"bbbbbbbbbbbb\",\"Name\":\"api\",\"Image\":\"app\"}\tUp\t\t\t777\n",
+            "CTR\t{\"ID\":\"cccccccccccc\",\"Names\":\"ambiguous\"}\n",
+            "CTR\t{\"ID\":\"cccccccccccc1234\",\"Names\":\"exact\"}\n",
+            "PID\tcccccccccccc5678\t812\n",
+            "PID\tcccccccccccc1234\t910\n",
             "===CONTAINER_END===",
         );
         let snapshot = parse_snapshot(output);
+        assert_eq!(snapshot.containers[2].pid, None);
+        assert_eq!(snapshot.containers[3].pid, Some(910));
         assert_eq!(snapshot.containers[0].pid, Some(4242));
         assert_eq!(snapshot.containers[1].pid, Some(777));
     }

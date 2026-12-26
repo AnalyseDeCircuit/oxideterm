@@ -113,6 +113,13 @@ fn posix_snapshot(instance: &ContainerInstance, prefix: &str) -> String {
     script
 }
 
+/// Drain the whole pipe to preserve exit status but retain only the bounded prefix.
+fn capped_capture(command: &str, variable: &str, limit: usize) -> String {
+    format!(
+        r#"oxide_{variable}=$( ( {command} 2>/dev/null; oxide_{variable}_rc=$?; printf '\n:%s\n' "$oxide_{variable}_rc" ) | LC_ALL=C awk 'NR>1 && NR<={limit}+1 && length(last)>0 {{n+=length(last)+1; if(n<=2097152) print last; else overflow=1}} {{last=$0}} END {{if (overflow) print ":125"; else print last}}' ); oxide_{variable}_rc=${{oxide_{variable}##*:}}; oxide_{variable}=${{oxide_{variable}%:*}}; "#
+    )
+}
+
 /// The container section shared by the full snapshot and the sampling command.
 fn container_section(instance: &ContainerInstance, prefix: &str) -> String {
     let program = instance.engine.program();
@@ -121,13 +128,13 @@ fn container_section(instance: &ContainerInstance, prefix: &str) -> String {
     // One compact object per line keeps the 500-row cap from cutting a record;
     // Podman adds status, ports and the running age because its `{{json .}}`
     // leaves them empty.
-    script.push_str(&format!(
-        "if command -v {program} >/dev/null 2>&1; then \
-         oxide_ctr=$({prefix} ps -a --no-trunc {} 2>/dev/null); oxide_ctr_rc=$?; \
-         if [ \"$oxide_ctr_rc\" -eq 0 ]; then \
-         printf '%s\\n' \"$oxide_ctr\" | head -n 500 | awk '{{print \"CTR\\t\" $0}}'; ",
-        row_format(instance),
+    script.push_str(&format!("if command -v {program} >/dev/null 2>&1; then "));
+    script.push_str(&capped_capture(
+        &format!("{prefix} ps -a --no-trunc {}", row_format(instance)),
+        "ctr",
+        500,
     ));
+    script.push_str("if [ \"$oxide_ctr_rc\" -eq 0 ]; then printf '%s' \"$oxide_ctr\" | awk 'NF {print \"CTR\\t\" $0}'; ");
     if !instance.engine.supports_pods() {
         // Docker's `ps` context has no host PID; one batched `inspect` maps the
         // listed ids. It is best effort: a CLI without `inspect --format`
@@ -155,13 +162,17 @@ fn list_section(
     name: &str,
 ) -> String {
     let variable = row.to_ascii_lowercase();
-    format!(
-        "oxide_{variable}=$({prefix} {command} {projection} 2>/dev/null); oxide_{variable}_rc=$?; \
-         if [ \"$oxide_{variable}_rc\" -eq 0 ]; then \
-         if [ -n \"$oxide_{variable}\" ]; then \
-         printf '%s\\n' \"$oxide_{variable}\" | head -n {limit} | awk '{{print \"{row}\\t\" $0}}'; fi; \
-         else printf 'SECERR\\t{name}\\t%s\\n' \"$oxide_{variable}_rc\"; fi; ",
-    )
+    let mut script = capped_capture(
+        &format!("{prefix} {command} {projection}"),
+        &variable,
+        limit,
+    );
+    script.push_str(&format!(
+        "if [ \"$oxide_{variable}_rc\" -eq 0 ]; then \
+         printf '%s' \"$oxide_{variable}\" | awk 'NF {{print \"{row}\\t\" $0}}'; \
+         else printf 'SECERR\\t{name}\\t%s\\n' \"$oxide_{variable}_rc\"; fi; "
+    ));
+    script
 }
 
 /// Podman projects empty `Status`/`Ports` through `{{json .}}`, so the extra
@@ -200,8 +211,7 @@ fn pod_format() -> &'static str {
 /// ids are inspected in one call and `0` (stopped containers) is dropped.
 fn pid_section(prefix: &str) -> String {
     format!(
-        "oxide_pids=$({prefix} inspect --format '{{{{.Id}}}} {{{{.State.Pid}}}}' $({prefix} ps -aq 2>/dev/null | head -n 500) 2>/dev/null); \
-         printf '%s\\n' \"$oxide_pids\" | head -n 500 | awk 'NF >= 2 && $2 != 0 {{print \"PID\\t\" $1 \"\\t\" $2}}'; "
+        r#"oxide_ids=$(printf '%s' "$oxide_ctr" | awk -F'"' '{{for (i=2;i+2<=NF;i+=2) if (tolower($i)=="id" && $(i+1) ~ /^[[:space:]]*:[[:space:]]*$/ && $(i+2) ~ /^[0-9a-fA-F]+$/ && length($(i+2))>=12 && length($(i+2))<=64) {{print $(i+2);break}}}}'); if [ -n "$oxide_ids" ]; then {prefix} inspect --format '{{{{.Id}}}} {{{{.State.Pid}}}}' $oxide_ids 2>/dev/null | awk 'NR<=500 && NF >= 2 && $2 != 0 {{print "PID\t" $1 "\t" $2}}'; fi; "#
     )
 }
 
@@ -226,6 +236,7 @@ mod tests {
         );
         assert!(script.contains("inspect --format '{{.Id}} {{.State.Pid}}'"));
         assert!(script.contains("PID\\t"));
+        assert!(!script.contains("ps -aq"));
         // Podman reads the pid from the ps template instead of inspecting.
         let podman = crate::shell::decoded_posix_script(
             &snapshot_command(
@@ -262,6 +273,37 @@ mod tests {
         // pipe, which always succeeds.
         assert!(script.contains("oxide_img_rc=$?"));
         assert!(script.contains("oxide_vol_rc=$?"));
+        #[cfg(unix)]
+        {
+            let fixture = r#"docker() {
+                case "$1" in
+                    ps) printf '%s\n' '{"ID":"123456789abc","Names":"web"}' ;;
+                    inspect) [ "$4" = 123456789abc ] && printf '123456789abc 42\n' ;;
+                    images) return 17 ;;
+                    volume) awk 'BEGIN{for(i=1;i<=600;i++) print i}' ;;
+                    network) printf 'bridge' ;;
+                esac
+            }"#;
+            let result = std::process::Command::new("sh")
+                .arg("-c")
+                .arg(format!(
+                    "{fixture}\n{}",
+                    crate::shell::decoded_posix_script(&script)
+                ))
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            let rows = String::from_utf8(result.stdout).unwrap();
+            assert!(rows.lines().any(|row| row == "PID\t123456789abc\t42"));
+            assert!(rows.lines().any(|row| row == "SECERR\timages\t17"));
+            assert!(rows.lines().any(|row| row == "NET\tbridge"));
+            assert!(rows.lines().any(|row| row == "VOL\t300"));
+            assert!(!rows.lines().any(|row| row == "VOL\t301"));
+        }
         // The single round trip is preserved: one section pair only.
         assert_eq!(script.matches("===CONTAINER===").count(), 1);
         assert_eq!(script.matches("===CONTAINER_END===").count(), 1);
@@ -405,7 +447,7 @@ sudo() {
             &instance(ContainerEngine::Podman, ContainerTransport::Cli),
         )
         .unwrap();
-        assert!(script.contains("oxide_ctr=$(podman ps -a"));
+        assert!(script.contains("oxide_ctr=$( ( podman ps -a"));
         assert!(!script.contains("--url"));
     }
 
