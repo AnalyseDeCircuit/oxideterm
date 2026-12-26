@@ -164,6 +164,46 @@ pub async fn read_container_file(
     }
 }
 
+// Use positional arguments only. EOF on an interrupted exec pipe is not proof
+// of a complete write. Keep the old inode visible until size and metadata match.
+const POD_WRITE_FILE: &str = r#"
+set -eu
+target=$1
+if [ -L "$target" ]; then
+    target=$(readlink -f "$target") || exit 1
+    [ -f "$target" ] || exit 1
+fi
+case "$target" in /*) ;; *) exit 1 ;; esac
+parent=${target%/*}
+stage=$(mktemp -d "$parent/.oxideterm.XXXXXXXX") || exit 1
+trap 'rm -f "$stage/data"; rmdir "$stage"' EXIT
+trap 'exit 1' HUP INT TERM
+identity() {
+    stat -c '%d:%i:%h:%u:%g:%a' "$1" 2>/dev/null || stat -f '%d:%i:%l:%u:%g:%Lp' "$1"
+}
+original=
+if [ -e "$target" ]; then
+    [ -f "$target" ] && [ -w "$target" ] && [ ! -L "$target" ] || exit 1
+    original=$(identity "$target")
+    case "${original#*:*:}" in 1:*:*:*) ;; *) exit 1 ;; esac
+    cp -p "$target" "$stage/data"
+fi
+cat > "$stage/data"
+[ "$(wc -c < "$stage/data")" -eq "$2" ] || exit 1
+if [ "$target" != "$1" ]; then
+    [ -L "$1" ] && [ "$(readlink -f "$1")" = "$target" ] || exit 1
+fi
+if [ -n "$original" ]; then
+    staged=$(identity "$stage/data")
+    [ "${staged#*:*:}" = "${original#*:*:}" ] || exit 1
+    [ ! -L "$target" ] && [ "$(identity "$target")" = "$original" ] || exit 1
+    mv -f "$stage/data" "$target"
+else
+    [ ! -e "$target" ] && [ ! -L "$target" ] || exit 1
+    ln "$stage/data" "$target"
+fi
+"#;
+
 pub async fn write_container_file(
     config: &ContainerConnectionConfig,
     path: &str,
@@ -188,8 +228,14 @@ pub async fn write_container_file(
                 .map_err(|error| ContainerError::Exec(error.to_string()))
         }
         EngineTarget::Kube { .. } => {
-            let _ = exec_shell_script(config, "cat > \"$1\"", &[&target], Some(bytes), 64 * 1024)
-                .await?;
+            let _ = exec_shell_script(
+                config,
+                POD_WRITE_FILE,
+                &[&target, &bytes.len().to_string()],
+                Some(bytes),
+                64 * 1024,
+            )
+            .await?;
             Ok(())
         }
     }
@@ -576,6 +622,40 @@ crw-rw-rw- 1 root root 1, 3 Dec  4 10:04 null
             safe_tar_extract_path(dest, Path::new("top/../../evil.txt"), true),
             None
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pod_save_keeps_previous_file_on_short_input_and_preserves_symlink() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        use std::process::{Command, Stdio};
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("config 'main'");
+        let link = directory.path().join("linked config");
+        std::fs::write(&file, b"previous").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+        symlink(&file, &link).unwrap();
+        let save = |length: &str| {
+            let mut child = Command::new("/bin/sh")
+                .args(["-c", POD_WRITE_FILE, "--"])
+                .arg(&link)
+                .arg(length)
+                .stdin(Stdio::piped())
+                .spawn()
+                .unwrap();
+            std::io::Write::write_all(&mut child.stdin.take().unwrap(), b"new").unwrap();
+            child.wait().unwrap().success()
+        };
+        assert!(!save("4"));
+        assert_eq!(std::fs::read(&file).unwrap(), b"previous");
+        assert!(save("3"));
+        assert!(link.is_symlink());
+        assert_eq!(std::fs::read(&file).unwrap(), b"new");
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 2);
     }
 
     #[test]

@@ -212,7 +212,8 @@ pub async fn upload_with_progress(
     let target = normalize_container_path(remote);
     let cancel = CancellationToken::new();
     let _guard = cancel.clone().drop_guard();
-    if tokio::fs::metadata(local).await.map_err(fail)?.is_dir() != dir {
+    let metadata = tokio::fs::metadata(local).await.map_err(fail)?;
+    if metadata.is_dir() != dir {
         return Err(fail("Local transfer source changed"));
     }
     let (mut tx, mut rx) = tokio::io::duplex(PIPE);
@@ -260,12 +261,14 @@ pub async fn upload_with_progress(
                 let script = if dir {
                     r#"mkdir -p -- "$1" && tar -xf - -C "$1""#
                 } else {
-                    r#"cat > "$1""#
+                    POD_WRITE_FILE
                 };
+                let size = metadata.len().to_string();
+                let args = [target.as_str(), size.as_str()];
                 kube_stream(
                     config,
                     script,
-                    &[&target],
+                    if dir { &args[..1] } else { &args },
                     Some(&mut rx),
                     &mut tokio::io::sink(),
                     65536,
