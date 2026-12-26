@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/media/readme-header/en.png" alt="OxideTerm — высокопроизводительный эмулятор терминала и нативный SSH-клиент." width="920">
+<img src="https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm/main/docs/media/readme-header/en.png" alt="OxideTerm — высокопроизводительный эмулятор терминала и нативный SSH-клиент." width="920">
 
 ---
 
@@ -20,7 +20,7 @@
 
 [English](README.md) | [简体中文](docs/readme/README.zh-Hans.md) | [繁體中文](docs/readme/README.zh-Hant.md) | [日本語](docs/readme/README.ja.md) | [한국어](docs/readme/README.ko.md) | [Français](docs/readme/README.fr.md) | [Deutsch](docs/readme/README.de.md) | [Español](docs/readme/README.es.md) | [Italiano](docs/readme/README.it.md) | [Português](docs/readme/README.pt-BR.md) | [Tiếng Việt](docs/readme/README.vi.md) | [Bahasa Indonesia](docs/readme/README.id.md) | [Türkçe](docs/readme/README.tr.md)
 
-<img src="docs/screenshots/dashboard.png" alt="Панель топологии подключений со статистикой локального пула и активными узлами SSH, Mosh и RDP" width="920">
+<img src="https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm/main/docs/screenshots/dashboard.png" alt="Панель топологии подключений со статистикой локального пула и активными узлами SSH, Mosh и RDP" width="920">
 
 </div>
 
@@ -50,7 +50,7 @@ OxideTerm — бесплатный нативный SSH-клиент с откр
 | macOS | 318.7 МБ | 81.3 МБ | 74% |
 | Windows | 182.4 МБ | 23.5 МБ | 87% |
 
-![Потребление памяти OxideTerm 1.x и 2.0 в простое в системных мониторах процессов](docs/screenshots/oxideterm-memory-comparison.png)
+![Потребление памяти OxideTerm 1.x и 2.0 в простое в системных мониторах процессов](https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm/main/docs/screenshots/oxideterm-memory-comparison.png)
 
 </details>
 
@@ -59,7 +59,7 @@ OxideTerm — бесплатный нативный SSH-клиент с откр
 
 Для 20 терминалов с миллионом строк в каждом история вывода заняла бы **3.28 ГиБ** в OxideTerm против **26.82 ГиБ** в xterm.js — на **87.8% меньше**.
 
-![Оценка объёма для 20 миллионов строк: 26.82 ГиБ в xterm.js и 3.28 ГиБ в OxideTerm, снижение на 87.8%.](docs/screenshots/oxideterm-scrollback-comparison.png)
+![Оценка объёма для 20 миллионов строк: 26.82 ГиБ в xterm.js и 3.28 ГиБ в OxideTerm, снижение на 87.8%.](https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm/main/docs/screenshots/oxideterm-scrollback-comparison.png)
 
 - **xterm.js 6.0.0** · [три 32-битных целых числа на ячейку](https://github.com/xtermjs/xterm.js/blob/6.0.0/src/common/buffer/BufferLine.ts#L18-L61) · `120 × 3 × 4 = 1,440 B`
 - **OxideTerm 2.5.3** · [56 байт заголовка строки](https://github.com/AnalyseDeCircuit/oxideterm/blob/v2.5.3/crates/alacritty-terminal/src/grid/row.rs#L14-L34) + [120 байт текста](https://github.com/AnalyseDeCircuit/oxideterm/blob/v2.5.3/crates/alacritty-terminal/src/term/cell/history.rs#L321-L335) · `56 + 120 = 176 B`
@@ -78,66 +78,66 @@ OxideTerm — бесплатный нативный SSH-клиент с откр
 
 Возобновите сохранённое подключение, откройте локальный терминал или импортируйте подключения с начального экрана.
 
-![Начальный экран OxideTerm с сохранёнными подключениями и быстрыми действиями](docs/screenshots/welcome.png)
+![Начальный экран OxideTerm с сохранёнными подключениями и быстрыми действиями](https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm/main/docs/screenshots/welcome.png)
 
 ### Смешанное рабочее пространство
 
 SSH-терминал, локальный терминал, заметки Markdown и SFTP в одной вкладке. Размещайте страницы разных серверов и своего компьютера в рабочем пространстве — до 16 панелей.
 
-![Рабочее пространство из четырёх панелей: SSH, локальный терминал, заметки и SFTP](docs/screenshots/mixed-workspace.png)
+![Рабочее пространство из четырёх панелей: SSH, локальный терминал, заметки и SFTP](https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm/main/docs/screenshots/mixed-workspace.png)
 
 ### Менеджер подключений
 
 Объединяйте сохранённые подключения в группы и импортируйте их из конфигурации SSH или других клиентов.
 
-![Менеджер подключений с демонстрационными подключениями, объединёнными в группы](docs/screenshots/session-manager.png)
+![Менеджер подключений с демонстрационными подключениями, объединёнными в группы](https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm/main/docs/screenshots/session-manager.png)
 
 ### Терминал
 
 Сессия SSH. На боковой панели доступны инструменты сервера: дополнительные терминалы, SFTP, IDE и проброс Port.
 
-![SSH-терминал с цветным выводом и действиями подключения на боковой панели](docs/screenshots/terminal/SSHTERMINAL.png)
+![SSH-терминал с цветным выводом и действиями подключения на боковой панели](https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm/main/docs/screenshots/terminal/SSHTERMINAL.png)
 
 ### Файлы
 
 Локальные и удалённые папки рядом, очередь передач — внизу.
 
-![Двухпанельный файловый менеджер SFTP с очередью передач](docs/screenshots/sftp/sftp.png)
+![Двухпанельный файловый менеджер SFTP с очередью передач](https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm/main/docs/screenshots/sftp/sftp.png)
 
 ### IDE
 
 Откройте удалённый проект и редактируйте его файлы во вкладках.
 
-![Удалённый проект во встроенной IDE](docs/screenshots/miniIDE/miniide.png)
+![Удалённый проект во встроенной IDE](https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm/main/docs/screenshots/miniIDE/miniide.png)
 
 ### Проброс Port
 
 OxideTerm показывает список Port, прослушиваемых на сервере. Настройте проброс любого из них одним нажатием или используйте готовые настройки для инструментов вроде Jupyter.
 
-![Страница проброса Port с готовыми настройками и списком прослушиваемых Port на сервере](docs/screenshots/PORTFORWARD/PORTFORWARD.png)
+![Страница проброса Port с готовыми настройками и списком прослушиваемых Port на сервере](https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm/main/docs/screenshots/PORTFORWARD/PORTFORWARD.png)
 
 ### Удалённый рабочий стол
 
 Откройте рабочий стол RDP во вкладке рабочего пространства. Настройки размера экрана и переподключения находятся внизу.
 
-![Рабочий стол RDP внутри рабочего пространства OxideTerm](docs/screenshots/rdp-desktop.png)
+![Рабочий стол RDP внутри рабочего пространства OxideTerm](https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm/main/docs/screenshots/rdp-desktop.png)
 
 ### Менеджер плагинов
 
 Управляйте установленными плагинами и просматривайте каталог.
 
-![Менеджер плагинов с установленными плагинами и фильтрами по категориям](docs/screenshots/plugin-manager.png)
+![Менеджер плагинов с установленными плагинами и фильтрами по категориям](https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm/main/docs/screenshots/plugin-manager.png)
 
 ### Облачная синхронизация
 
 Проверяйте состояние и историю зашифрованной синхронизации на собственной инфраструктуре.
 
-![Обзор Oxide Cloud Sync с демонстрационными сведениями о версии и последними действиями](docs/screenshots/cloud-sync.png)
+![Обзор Oxide Cloud Sync с демонстрационными сведениями о версии и последними действиями](https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm/main/docs/screenshots/cloud-sync.png)
 
 <details>
 <summary><b>Посмотрите, как редактировать файл в контейнере Docker</b></summary>
 
-![Редактирование и сохранение файла в контейнере Docker через OxideTerm](docs/media/container-file-edit.gif)
+![Редактирование и сохранение файла в контейнере Docker через OxideTerm](https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm/main/docs/media/container-file-edit.gif)
 
 </details>
 
