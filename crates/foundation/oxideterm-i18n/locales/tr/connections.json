@@ -1,0 +1,93 @@
+{
+  "connections": {
+    "state": {
+      "connecting": "Bağlanıyor...",
+      "active": "Etkin",
+      "idle": "Boşta",
+      "disconnecting": "Bağlantı kesiliyor...",
+      "disconnected": "Bağlantı kesildi",
+      "error": "Hata: {{error}}"
+    },
+    "events": {
+      "connection_lost_reconnecting": "Bağlantı kesildi - yeniden bağlanıyor...",
+      "connection_closed": "Bağlantı kapatıldı"
+    },
+    "time": {
+      "just_now": "Az önce",
+      "mins_ago": "{{count}} dk önce",
+      "hrs_ago": "{{count}} sa önce"
+    },
+    "panel": {
+      "title": "Arka Plan SSH Bağlantıları",
+      "description": "Etkin SSH bağlantılarını ve canlı tutma ayarlarını yönetin",
+      "refresh": "Yenile",
+      "no_connections": "Etkin SSH bağlantısı yok",
+      "no_connections_hint": "Yeni bağlantılar burada görünür",
+      "terminals": "{{count}} Terminal",
+      "sftp": "{{count}} SFTP",
+      "forwards": "{{count}} Yönlendirme",
+      "created": "Oluşturulma: {{time}}",
+      "idle_hint": "Boşta - {{keepAlive}}",
+      "keep_alive_enabled": "Canlı Tut",
+      "disconnect_in": "{{min}} dk içinde kesilir"
+    },
+    "keep_alive": {
+      "enable_tooltip": "Canlı Tutmayı Etkinleştir (Bağlantı hiç kesilmez)",
+      "disable_tooltip": "Canlı Tutmayı Devre Dışı Bırak ({{min}} dk boşta kalınca kesilir)",
+      "legend_enabled": "Canlı Tut: Otomatik bağlantı kesilmez",
+      "legend_disabled": "Standart: {{min}} dk boşta kalınca otomatik kesilir",
+      "global_never_tooltip": "Genel ayar: hiç zaman aşımına uğramaz"
+    },
+    "monitor": {
+      "title": "Bağlantı Havuzu",
+      "loading": "İstatistikler yükleniyor...",
+      "idle_timeout": "Boşta: {{min}} dk",
+      "idle_timeout_immediate": "Boşta: Hemen kes",
+      "idle_timeout_never": "Boşta: Hiçbir zaman",
+      "active": "Etkin",
+      "idle": "Boşta",
+      "reconnecting": "Yeniden bağlanıyor",
+      "link_down": "Bağlantı Koptu",
+      "terminals": "Terminaller",
+      "sftp": "SFTP",
+      "forwards": "Yönlendirmeler",
+      "summary": "Toplam: {{total}} bağlantı • Başvuru: {{refs}}",
+      "live": "Canlı",
+      "overview_pool_usage": "Havuz kullanımı",
+      "overview_consumers": "Tüketiciler",
+      "overview_attention": "Dikkat gerektirir",
+      "overview_healthy": "Yeniden bağlanan veya kopuk bağlantı yok",
+      "overview_error": "Hata",
+      "overview_refresh_interval": "Her {{seconds}} saniyede bir güncellenir",
+      "topology_nodes_edges": "Düğüm: {{nodes}} • Kenar: {{edges}}",
+      "topology_roots_children": "{{roots}} kök / {{children}} alt",
+      "ide": "IDE"
+    },
+    "status": {
+      "reconnecting_title": "Yeniden Bağlanıyor",
+      "reconnecting_wait": "Bağlantı geri yükleniyor. Lütfen bekleyip tekrar deneyin.",
+      "reconnect_unstable": "Bağlantı Kararsız",
+      "try_again_later": "Bağlantı henüz kararlı hale gelmedi. Lütfen daha sonra tekrar deneyin.",
+      "connection_failed": "Bağlantı Başarısız",
+      "no_connection_id": "Yeniden bağlandıktan sonra bağlantı kimliği atanmadı."
+    },
+    "failedFetchStats": "İstatistikler alınamadı",
+    "ble": {
+      "resolve": {
+        "no_adapters": "kullanılabilir Bluetooth bağdaştırıcısı yok",
+        "adapter_open_failed": "BLE bağdaştırıcısı açılamadı: {error}",
+        "device_enumeration_failed": "BLE cihazları listelenemedi: {error}",
+        "scan_failed": "BLE taraması başarısız: {error}",
+        "no_device_matched": "menzildeki hiçbir BLE cihazı profille eşleşmedi ({identity})",
+        "ambiguous_device": "Birden fazla BLE cihazı {identity} ile eşleşiyor; yeni bir taramadan cihaz seçin.",
+        "device_busy": "Bu BLE cihazı ({device}) zaten açık; tekrar açmadan önce terminalini kapatın.",
+        "cancelled": "BLE bağlantısı iptal edildi",
+        "connect_failed": "BLE bağlantısı başarısız: {error}",
+        "service_discovery_failed": "hizmet keşfi başarısız: {error}",
+        "service_mismatch": "cihaz eşleşti ancak hedef {uuid} hizmetini duyurmuyor",
+        "direct_connect_failed": "{identity} cihazına doğrudan bağlantı başarısız: {reason}. Tekrar deneyin veya yeni bir bağlantı üzerinden cihazı tarayın.",
+        "invalid_service_uuid": "geçersiz hizmet UUID'si: {uuid}"
+      }
+    }
+  }
+}

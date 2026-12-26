@@ -13,7 +13,7 @@ use serde_json::Value;
 const ABSENT_ENTRY_LEN: u32 = u32::MAX;
 
 const LOCALES: &[&str] = &[
-    "de", "en", "es-ES", "fr-FR", "it", "ja", "ko", "pt-BR", "vi", "zh-CN", "zh-TW",
+    "de", "en", "es-ES", "fr-FR", "id", "it", "ja", "ko", "pt-BR", "tr", "vi", "zh-CN", "zh-TW",
 ];
 
 const PARTS: &[&str] = &[

@@ -1,0 +1,30 @@
+{
+  "menu": {
+    "app": "OxideTerm",
+    "services": "Layanan",
+    "new_terminal": "Terminal Baru",
+    "close_tab": "Tutup Tab",
+    "show_main_window": "Tampilkan Jendela Utama",
+    "hide_main_window": "Sembunyikan Jendela Utama",
+    "quit": "Keluar dari OxideTerm",
+    "confirm_quit": "Keluar dari OxideTerm? Semua sesi terminal dan koneksi aktif akan ditutup.",
+    "unlock_to_finish_quit": "Buka kunci untuk menyimpan atau membuang perubahan Anda sebelum keluar.",
+    "edit": "Edit",
+    "cut": "Potong",
+    "copy": "Salin",
+    "paste": "Tempel",
+    "find": "Cari",
+    "find_next": "Cari Berikutnya",
+    "find_previous": "Cari Sebelumnya",
+    "terminal": "Terminal",
+    "split_horizontal": "Pisah Horizontal",
+    "split_vertical": "Pisah Vertikal",
+    "close_pane": "Tutup Panel",
+    "window": "Jendela",
+    "next_tab": "Tab Berikutnya",
+    "previous_tab": "Tab Sebelumnya",
+    "language": "Bahasa",
+    "settings": "Pengaturan",
+    "view": "Tampilan"
+  }
+}

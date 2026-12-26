@@ -39,12 +39,16 @@ pub enum Language {
     EsEs,
     #[serde(rename = "pt-BR")]
     PtBr,
+    #[serde(rename = "tr")]
+    Tr,
     #[serde(rename = "vi")]
     Vi,
     #[serde(rename = "ko")]
     Ko,
     #[serde(rename = "de")]
     De,
+    #[serde(rename = "id")]
+    Id,
     #[serde(rename = "it")]
     It,
     #[serde(rename = "zh-TW")]
@@ -61,9 +65,11 @@ impl Language {
             Self::Ja => "ja",
             Self::EsEs => "es-ES",
             Self::PtBr => "pt-BR",
+            Self::Tr => "tr",
             Self::Vi => "vi",
             Self::Ko => "ko",
             Self::De => "de",
+            Self::Id => "id",
             Self::It => "it",
             Self::ZhTw => "zh-TW",
         }
@@ -105,11 +111,13 @@ impl Language {
             "en" => Some(Self::En),
             "fr" => Some(Self::FrFr),
             "pt" => Some(Self::PtBr),
+            "tr" => Some(Self::Tr),
             "es" => Some(Self::EsEs),
             "ja" => Some(Self::Ja),
             "ko" => Some(Self::Ko),
             "vi" => Some(Self::Vi),
             "de" => Some(Self::De),
+            "id" | "in" => Some(Self::Id),
             "it" => Some(Self::It),
             _ => None,
         }
@@ -492,10 +500,13 @@ mod locale_tests {
             ("es-MX", Some(Language::EsEs)),
             ("es-419", Some(Language::EsEs)),
             ("de-AT", Some(Language::De)),
+            ("id-ID", Some(Language::Id)),
+            ("in-ID", Some(Language::Id)),
             ("it-CH", Some(Language::It)),
             ("ja-JP", Some(Language::Ja)),
             ("ko-KR", Some(Language::Ko)),
             ("vi-VN", Some(Language::Vi)),
+            ("tr-TR", Some(Language::Tr)),
             ("en-GB", Some(Language::En)),
             ("zh-CN", Some(Language::ZhCn)),
             ("zh-Hans-SG", Some(Language::ZhCn)),

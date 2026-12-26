@@ -18,7 +18,7 @@
 [**FAQ**](#faq) ·
 [**Informar de un problema**](https://github.com/AnalyseDeCircuit/oxideterm/issues)
 
-[English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md)
+[English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md) | [Bahasa Indonesia](README.id.md) | [Türkçe](README.tr.md)
 
 <img src="../../docs/screenshots/dashboard.png" alt="Panel de topología de conexiones en vivo con estadísticas del grupo local y nodos SSH, Mosh y RDP activos" width="920">
 
@@ -295,7 +295,7 @@ Las funciones marcadas como *(plugin)* se instalan desde el mercado de plugins d
 - Pilas de fuentes con CJK, ligaduras y grosores independientes, y tipografía propia del editor
 - Escala de interfaz, estilo de cursor, relleno y animaciones
 - Atajos personalizados y ajustes con búsqueda y organización modificable
-- 11 idiomas, entrada IME y texto bidireccional
+- 13 idiomas, entrada IME y texto bidireccional
 
 ### Plugins
 
@@ -459,7 +459,7 @@ crates/
 ├── oxideterm-gpui-ide/        # Remote IDE
 ├── oxideterm-ai/              # OxideSens: providers, MCP, RAG
 ├── oxideterm-cli/             # The oxideterm command
-├── oxideterm-i18n/            # Locale catalogs for the 11 interface languages
+├── oxideterm-i18n/            # Locale catalogs for the 13 interface languages
 └── gpui/                      # Patched Zed GPUI and Linux XIM
 ```
 

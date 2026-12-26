@@ -5,7 +5,7 @@ use flate2::read::ZlibDecoder;
 include!(concat!(env!("OUT_DIR"), "/catalogs.rs"));
 
 const ABSENT_ENTRY_LEN: u32 = u32::MAX;
-const LOCALE_COUNT: usize = 11;
+const LOCALE_COUNT: usize = 13;
 
 static KEY_TABLE: OnceLock<StringTable> = OnceLock::new();
 static LOCALE_TABLES: [OnceLock<StringTable>; LOCALE_COUNT] =
@@ -125,10 +125,12 @@ pub enum Locale {
     En,
     EsEs,
     FrFr,
+    Id,
     It,
     Ja,
     Ko,
     PtBr,
+    Tr,
     Vi,
     ZhCn,
     ZhTw,
@@ -141,13 +143,15 @@ impl Locale {
             Self::En => 1,
             Self::EsEs => 2,
             Self::FrFr => 3,
-            Self::It => 4,
-            Self::Ja => 5,
-            Self::Ko => 6,
-            Self::PtBr => 7,
-            Self::Vi => 8,
-            Self::ZhCn => 9,
-            Self::ZhTw => 10,
+            Self::Id => 4,
+            Self::It => 5,
+            Self::Ja => 6,
+            Self::Ko => 7,
+            Self::PtBr => 8,
+            Self::Tr => 9,
+            Self::Vi => 10,
+            Self::ZhCn => 11,
+            Self::ZhTw => 12,
         }
     }
 
@@ -157,10 +161,12 @@ impl Locale {
             Self::En => EN_BLOB,
             Self::EsEs => ES_ES_BLOB,
             Self::FrFr => FR_FR_BLOB,
+            Self::Id => ID_BLOB,
             Self::It => IT_BLOB,
             Self::Ja => JA_BLOB,
             Self::Ko => KO_BLOB,
             Self::PtBr => PT_BR_BLOB,
+            Self::Tr => TR_BLOB,
             Self::Vi => VI_BLOB,
             Self::ZhCn => ZH_CN_BLOB,
             Self::ZhTw => ZH_TW_BLOB,
@@ -284,10 +290,12 @@ mod tests {
             Locale::En,
             Locale::EsEs,
             Locale::FrFr,
+            Locale::Id,
             Locale::It,
             Locale::Ja,
             Locale::Ko,
             Locale::PtBr,
+            Locale::Tr,
             Locale::Vi,
             Locale::ZhCn,
             Locale::ZhTw,
@@ -327,16 +335,20 @@ mod tests {
             ("language.korean", "한국어"),
             ("language.portuguese_brazil", "Português (Brasil)"),
             ("language.vietnamese", "Tiếng Việt"),
+            ("language.indonesian", "Bahasa Indonesia"),
+            ("language.turkish", "Türkçe"),
         ];
         let locales = [
             Locale::De,
             Locale::En,
             Locale::EsEs,
             Locale::FrFr,
+            Locale::Id,
             Locale::It,
             Locale::Ja,
             Locale::Ko,
             Locale::PtBr,
+            Locale::Tr,
             Locale::Vi,
             Locale::ZhCn,
             Locale::ZhTw,

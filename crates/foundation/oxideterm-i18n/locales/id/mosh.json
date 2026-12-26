@@ -1,0 +1,47 @@
+{
+  "terminal": {
+    "typeMosh": "Mosh"
+  },
+  "modals": {
+    "new_connection": {
+      "transport_mosh": "Mosh"
+    }
+  },
+  "mosh": {
+    "form": {
+      "title": "Koneksi Mosh Baru",
+      "description": "Buka terminal UTF-8 dengan dukungan jelajah jaringan. SSH hanya digunakan untuk memulai mosh-server; alat SSH tidak tersedia.",
+      "advanced": "Pengaturan Mosh",
+      "capability_hint": "Satu koneksi membuka satu terminal. SFTP, IDE, penerusan port, dan penyambungan ulang SSH tidak tersedia.",
+      "jump_route_hint": "Host lompatan hanya digunakan untuk bootstrap SSH. Host dan port UDP Mosh harus tetap dapat dijangkau langsung dari perangkat ini.",
+      "server_executable": "File eksekusi mosh-server",
+      "server_executable_required": "File eksekusi mosh-server wajib diisi",
+      "udp_host": "Penggantian host UDP",
+      "udp_host_placeholder": "Host publik atau IP opsional",
+      "udp_port": "Port atau rentang UDP",
+      "udp_port_placeholder": "Otomatis, 60001, atau 60000:61000",
+      "udp_port_hint": "Biarkan kosong agar mosh-server memilih port UDP secara otomatis.",
+      "invalid_udp_port": "Masukkan port UDP atau rentang naik yang valid",
+      "locale": "Lokal jarak jauh",
+      "locale_placeholder": "Opsional, misalnya en_US.UTF-8",
+      "ip_family": "Keluarga IP",
+      "ip_auto": "Otomatis",
+      "ipv4": "IPv4",
+      "ipv6": "IPv6",
+      "prediction": "Prediksi lokal",
+      "prediction_adaptive": "Adaptif",
+      "prediction_always": "Selalu",
+      "prediction_never": "Tidak pernah",
+      "save_failed": "Gagal menyimpan profil Mosh",
+      "missing_credentials": "Kredensial Mosh tidak ditemukan"
+    }
+  },
+  "sessionManager": {
+    "mosh_profiles": {
+      "delete": "Hapus",
+      "delete_failed": "Gagal menghapus profil Mosh",
+      "confirm_delete": "Hapus profil Mosh \"{{name}}\"?",
+      "missing_credentials": "Profil Mosh ini tidak memiliki kredensial tersimpan"
+    }
+  }
+}

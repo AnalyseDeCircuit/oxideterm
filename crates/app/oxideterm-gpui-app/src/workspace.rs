@@ -242,10 +242,11 @@ use crate::{
     PaletteHealthCheck, PaletteReconnectAll, PaletteResetPanes, Paste, PrevTab, Quit,
     ShellLauncher, ShowShortcuts, SplitHorizontal, SplitNavLeft, SplitNavRight, SplitVertical,
     SwitchLocaleChinese, SwitchLocaleEnglish, SwitchLocaleFrench, SwitchLocaleGerman,
-    SwitchLocaleItalian, SwitchLocaleJapanese, SwitchLocaleKorean, SwitchLocalePortugueseBrazil,
-    SwitchLocaleSpanish, SwitchLocaleTraditionalChinese, SwitchLocaleVietnamese, TerminalAiPanel,
-    TerminalClearScreen, TerminalFreeTypeMode, TerminalRecording, ToggleFullscreen,
-    TogglePrivacyMode, ToggleSidebar, ZenMode,
+    SwitchLocaleIndonesian, SwitchLocaleItalian, SwitchLocaleJapanese, SwitchLocaleKorean,
+    SwitchLocalePortugueseBrazil, SwitchLocaleSpanish, SwitchLocaleTraditionalChinese,
+    SwitchLocaleTurkish, SwitchLocaleVietnamese, TerminalAiPanel, TerminalClearScreen,
+    TerminalFreeTypeMode, TerminalRecording, ToggleFullscreen, TogglePrivacyMode, ToggleSidebar,
+    ZenMode,
 };
 use crate::{assets::LucideIcon, bundled_fonts};
 use oxideterm_gpui_connections::form_state::TerminalLaunchOrigin;

@@ -1,0 +1,1214 @@
+{
+  "sidebar": {
+    "background_tasks": {
+      "summary": "Tugas latar belakang: {{count}}",
+      "search": "Cari tugas latar belakang…",
+      "transferring": "Mentransfer",
+      "reconnecting": "Menghubungkan ulang"
+    },
+    "tab_scope": {
+      "show_all": "Tampilkan semua",
+      "count_all": "· {{total}}",
+      "count_filtered": "· {{visible}}/{{total}}",
+      "all_tooltip": "Tampilkan semua {{total}} tab di jendela ini.",
+      "filtered_tooltip": "Hanya menampilkan tab di “{{scope}}” ({{visible}}/{{total}}). Tab lain tetap terbuka.",
+      "all": "Semua tab",
+      "global": "Halaman global",
+      "local": "Terminal lokal",
+      "connection": "Koneksi",
+      "empty": "Tidak ada tab dalam cakupan ini",
+      "search": "Cari cakupan tab…",
+      "categories": "Kategori",
+      "connections": "Koneksi",
+      "hint": "↑↓ Pilih · Enter Terapkan · Esc Batal"
+    },
+    "search": {
+      "title": "Cari sesi",
+      "placeholder": "Cari sesi…",
+      "empty": "Tidak ada sesi yang cocok"
+    },
+    "sort": {
+      "title": "Urutkan sesi",
+      "default": "Urutan bawaan",
+      "name_ascending": "Nama: A–Z",
+      "name_descending": "Nama: Z–A",
+      "connected_first": "Terhubung lebih dulu"
+    },
+    "actions": {
+      "swap_sides": "Tukar Posisi Bilah Samping",
+      "enter_zen": "Masuk ke mode Zen",
+      "show_left": "Tampilkan bilah samping kiri",
+      "hide_left": "Sembunyikan bilah samping kiri",
+      "show_right": "Tampilkan bilah samping kanan",
+      "hide_right": "Sembunyikan bilah samping kanan",
+      "attention": "Perlu perhatian",
+      "pin": "Sematkan bilah samping",
+      "float": "Beralih ke mode hamparan",
+      "save_failed": "Tidak dapat menyimpan tata letak ruang kerja",
+      "expand": "Perluas Bilah Samping",
+      "collapse": "Ciutkan Bilah Samping",
+      "new_local_terminal": "Terminal Lokal Baru",
+      "open_pylance_guide": "Buka Panduan Pylance"
+    },
+    "panels": {
+      "sessions": "Sesi Aktif",
+      "sessions_header": "Sesi",
+      "connections_header": "Koneksi",
+      "saved": "Koneksi Tersimpan",
+      "saved_title": "Koneksi Tersimpan",
+      "sftp": "SFTP",
+      "sftp_sessions": "Sesi SFTP",
+      "files": "Manajer File",
+      "forwards": "Penerusan Port",
+      "forwards_title": "Penerusan Port",
+      "runtime": "Dasbor",
+      "runtime_description": "Pantau penggunaan koneksi dan topologi",
+      "runtime_overview": "Ringkasan",
+      "connection_pool": "Kumpulan Koneksi",
+      "connection_matrix": "Matriks Koneksi",
+      "ai": "OxideSens",
+      "ai_assistant": "OxideSens (Segera Hadir)",
+      "settings": "Pengaturan",
+      "no_saved_connections": "Belum ada koneksi tersimpan",
+      "no_active_sessions": "Tidak ada sesi aktif",
+      "no_connected_sessions": "Tidak ada sesi terhubung",
+      "import_tooltip": "Impor dari file .oxide",
+      "export_tooltip": "Ekspor ke file .oxide",
+      "host_tools": "Alat Host",
+      "more_tools": "Alat lainnya",
+      "knowledge": "Pengetahuan",
+      "host_monitor": "Pemantau",
+      "gpu": "GPU / NPU",
+      "processes": "Proses",
+      "services": "Layanan",
+      "logs": "Log",
+      "tmux": "Multiplekser terminal",
+      "tmux_management": "Multiplekser terminal",
+      "session_manager": "Manajer Koneksi",
+      "open_session_manager": "Buka Manajer Koneksi",
+      "plugins": "Plugin",
+      "activity": "Aktivitas",
+      "event_log": "Audit",
+      "notifications": "Notifikasi & Audit",
+      "saved_connections": "Koneksi Tersimpan",
+      "forwarding": "Penerusan Port",
+      "ports": "Port",
+      "schedules": "Jadwal",
+      "filesystems": "Disk",
+      "packages": "Paket",
+      "redis": "Redis",
+      "container": "Kontainer"
+    },
+    "tooltips": {
+      "switch_to_light": "Beralih ke tema terang",
+      "switch_to_dark": "Beralih ke tema gelap",
+      "settings": "Pengaturan",
+      "ai_hint": "OxideSens",
+      "ai_disabled": "OxideSens (Nonaktif — klik untuk info pengaturan)",
+      "switch_tree": "Beralih ke Tampilan Pohon",
+      "switch_host": "Beralih ke Tampilan Host",
+      "new_connection": "Koneksi Baru",
+      "open_in_tab": "Buka di Tab",
+      "sort": "Urutkan",
+      "lock_app": "Kunci OxideTerm",
+      "setup_app_lock": "Atur Kunci Aplikasi",
+      "collapse": "Ciutkan",
+      "privacy_mode_enable": "Aktifkan Mode Privasi (sembunyikan alamat host)",
+      "privacy_mode_disable": "Nonaktifkan Mode Privasi (tampilkan alamat host)"
+    },
+    "active_sessions": "Sesi Aktif",
+    "session_removed_count": "{{count}} dihapus",
+    "session_removed_count_skipped": "Dihapus {{removed}} · Dilewati {{skipped}}",
+    "no_sessions": "Tidak Ada Sesi",
+    "add_new_connection": "Klik + untuk menambahkan koneksi baru",
+    "host_connection": {
+      "local_machine": "Mesin ini"
+    },
+    "host_monitor": {
+      "sampling": {
+        "interval": "{{seconds}} dtk",
+        "interval_tooltip": "Segarkan pemantau sistem setiap {{seconds}} detik. Klik untuk mengubah."
+      }
+    },
+    "host_gpu": {
+      "count_suffix": "akselerator",
+      "sampling": {
+        "loading": "Mengambil sampel perangkat GPU / NPU...",
+        "interval": "{{seconds}} dtk",
+        "interval_tooltip": "Interval penyegaran GPU / NPU: {{seconds}} dtk. Klik untuk mengubah."
+      },
+      "unavailable": "Tidak ditemukan alat pemantauan GPU / NPU yang didukung pada host ini.",
+      "unsupported": "Pemantauan GPU / NPU tidak didukung pada sistem operasi ini.",
+      "no_devices": "Tidak ditemukan perangkat GPU / NPU yang didukung.",
+      "error": "Tidak dapat memuat data GPU / NPU",
+      "actions": {
+        "refresh": "Segarkan data GPU / NPU"
+      },
+      "summary": {
+        "utilization": "Penggunaan rata-rata",
+        "memory": "Memori perangkat",
+        "shared_memory": "Memori bersama terpakai",
+        "temperature": "Suhu maksimum",
+        "power": "Daya total"
+      },
+      "columns": {
+        "device": "Perangkat",
+        "utilization": "Penggunaan",
+        "memory": "Memori"
+      },
+      "details": {
+        "uuid": "UUID",
+        "driver": "Driver",
+        "performance_state": "Performa",
+        "health": "Kesehatan",
+        "temperature": "Suhu",
+        "power": "Daya",
+        "fan": "Kipas"
+      },
+      "processes": {
+        "unavailable": "Metrik proses tidak tersedia untuk perangkat ini.",
+        "title": "Proses komputasi",
+        "empty": "Tidak ada proses komputasi yang menggunakan perangkat ini."
+      }
+    },
+    "host_processes": {
+      "search_placeholder": "Cari proses...",
+      "count_suffix": "proses",
+      "sampling": "Mengambil sampel proses...",
+      "empty": "Tidak ada proses cocok",
+      "unknown": "Tidak diketahui",
+      "elapsed": "Berjalan",
+      "filters": {
+        "all": "Semua",
+        "running": "Berjalan",
+        "high_cpu": "CPU Tinggi",
+        "high_memory": "Memori Tinggi"
+      },
+      "sort": {
+        "cpu": "CPU",
+        "memory": "Memori",
+        "pid": "PID",
+        "command": "Perintah",
+        "user": "Pengguna"
+      },
+      "states": {
+        "running": "Berjalan",
+        "sleeping": "Tidur",
+        "waiting": "Menunggu",
+        "stopped": "Terhenti",
+        "zombie": "Zombie",
+        "idle": "Menganggur",
+        "unknown": "Tidak diketahui"
+      },
+      "actions": {
+        "column": "Tindakan",
+        "term": "Akhiri",
+        "kill": "Paksa henti",
+        "stop": "Jeda",
+        "cont": "Lanjutkan",
+        "renice": "Prioritas",
+        "apply": "Atur",
+        "renice_placeholder": "nice"
+      },
+      "confirm": {
+        "title": "Konfirmasi tindakan proses",
+        "cancel": "Batal",
+        "term_desc": "Kirim TERM ke PID {{pid}} ({{command}})?",
+        "kill_desc": "Hentikan paksa PID {{pid}} ({{command}}) dengan KILL. Tindakan ini tidak dapat dibatalkan.",
+        "stop_desc": "Jeda PID {{pid}} ({{command}}) dengan STOP?",
+        "cont_desc": "Lanjutkan PID {{pid}} ({{command}}) dengan CONT?",
+        "renice_desc": "Ubah prioritas untuk PID {{pid}} ({{command}})?"
+      },
+      "toast": {
+        "invalid_nice": "Masukkan prioritas antara -20 hingga 19.",
+        "action_succeeded": "Tindakan proses selesai untuk PID {{pid}}."
+      },
+      "sampling_interval": "{{seconds}} dtk",
+      "sampling_interval_tooltip": "Segarkan proses setiap {{seconds}} detik. Klik untuk mengubah."
+    },
+    "host_docker": {
+      "toast": {
+        "action_succeeded": "Tindakan Docker selesai untuk {{name}}."
+      }
+    },
+    "host_container": {
+      "stats_failed": "Tidak dapat membaca penggunaan sumber daya kontainer",
+      "sudo": {
+        "denied": "Izin ditolak untuk Docker",
+        "daemon": "Tidak dapat terhubung ke Docker",
+        "missing": "Alat Docker tidak ditemukan",
+        "failed": "Tidak dapat memantau Docker",
+        "retry": "Coba lagi dengan sudo",
+        "prompt": "Gunakan sudo untuk membaca daftar kontainer Docker dan penggunaan sumber daya pada host ini. Kata sandi tidak disimpan.",
+        "password": "Kata sandi sudo jarak jauh",
+        "active": "Docker · sudo · Hanya-baca",
+        "auth_failed": "Otorisasi sudo gagal atau dibatalkan",
+        "expired": "Otorisasi sudo kedaluwarsa. Penyegaran dijeda.",
+        "reauthorize": "Otorisasi ulang",
+        "stop": "Hentikan pemantauan sudo"
+      },
+      "sampling": {
+        "interval": "{{seconds}} dtk",
+        "interval_tooltip": "Segarkan kontainer setiap {{seconds}} detik. Klik untuk mengubah."
+      },
+      "engines": {
+        "docker": "Docker",
+        "nerdctl": "nerdctl",
+        "podman": "Podman",
+        "wslc": "wslc"
+      },
+      "transports": {
+        "socket": "Soket",
+        "tcp": "TCP",
+        "cli": "CLI"
+      },
+      "tabs": {
+        "containers": "Kontainer",
+        "images": "Citra",
+        "volumes": "Volume",
+        "networks": "Jaringan",
+        "pods": "Pod",
+        "registries": "Registri"
+      },
+      "search_placeholder": "Cari",
+      "loading": "Memuat…",
+      "unavailable": "Tidak ada mesin kontainer yang dapat dijangkau.",
+      "error": "Tidak dapat memuat data kontainer",
+      "counts": {
+        "containers": "kontainer",
+        "images": "citra",
+        "volumes": "volume",
+        "networks": "jaringan",
+        "pods": "pod",
+        "registries": "Registri"
+      },
+      "pod_containers": "{{count}} kontainer",
+      "empty": {
+        "discovery_failed": "Deteksi mesin kontainer gagal",
+        "containers": "Tidak ada kontainer",
+        "images": "Tidak ada citra",
+        "volumes": "Tidak ada volume",
+        "networks": "Tidak ada jaringan",
+        "pods": "Tidak ada pod",
+        "no_engine": "Mesin kontainer tidak terdeteksi",
+        "registries": "Tidak ada registri terautentikasi"
+      },
+      "states": {
+        "running": "Berjalan",
+        "exited": "Keluar",
+        "created": "Dibuat",
+        "paused": "Dijeda",
+        "restarting": "Memulai ulang",
+        "removing": "Menghapus",
+        "stopped": "Terhenti",
+        "dead": "Mati",
+        "degraded": "Menurun",
+        "unknown": "Tidak diketahui"
+      },
+      "actions": {
+        "kill": "Hentikan paksa",
+        "prune_containers": "Hapus kontainer terhenti",
+        "disk_usage": "Penggunaan disk",
+        "start": "Mulai",
+        "stop": "Hentikan",
+        "restart": "Mulai ulang",
+        "pause": "Jeda",
+        "unpause": "Lanjutkan",
+        "remove": "Hapus",
+        "prune": "Bersihkan",
+        "inspect": "Periksa",
+        "logs": "Log",
+        "follow_logs": "Ikuti log",
+        "exec": "Shell",
+        "refresh": "Segarkan",
+        "history": "Riwayat",
+        "run": "Jalankan",
+        "pull": "Tarik",
+        "push": "Dorong",
+        "build": "Bangun",
+        "login": "Masuk",
+        "create": "Buat",
+        "tag": "Beri tag",
+        "save": "Simpan",
+        "usage": "Digunakan oleh",
+        "rename": "Ubah nama",
+        "attach": "Sambungkan",
+        "prune_unused": "Bersihkan tak terpakai",
+        "load": "Muat",
+        "import": "Impor",
+        "export": "Ekspor",
+        "copy": "Salin",
+        "copy_id": "Salin ID",
+        "manifest": "Manifes"
+      },
+      "sort": {
+        "cpu": "CPU",
+        "memory": "Memori",
+        "size": "Ukuran",
+        "time": "Waktu"
+      },
+      "confirm": {
+        "title": "Konfirmasi tindakan",
+        "cancel": "Batal"
+      },
+      "confirms": {
+        "kill": "Hentikan paksa {{name}}? Data yang belum disimpan akan hilang.",
+        "prune_containers": "Hapus semua kontainer yang terhenti?",
+        "start": "Mulai {{name}}?",
+        "stop": "Hentikan {{name}}?",
+        "restart": "Mulai ulang {{name}}?",
+        "pause": "Jeda {{name}}?",
+        "unpause": "Lanjutkan {{name}}?",
+        "remove": "Hapus {{name}}? Tindakan ini tidak dapat dibatalkan.",
+        "remove_image": "Hapus citra {{name}}? Tindakan ini tidak dapat dibatalkan.",
+        "prune_images": "Hapus semua citra tanpa tag (dangling)?",
+        "prune_all_images": "Hapus semua citra yang tidak terpakai?",
+        "remove_volume": "Hapus volume {{name}}? Data yang tersimpan akan terhapus.",
+        "prune_volumes": "Hapus semua volume yang tidak terpakai?",
+        "remove_network": "Hapus jaringan {{name}}?",
+        "prune_networks": "Hapus semua jaringan yang tidak terpakai?",
+        "pod_start": "Mulai pod {{name}}?",
+        "pod_stop": "Hentikan pod {{name}}?",
+        "pod_restart": "Mulai ulang pod {{name}}?",
+        "pod_remove": "Hapus pod {{name}}? Tindakan ini tidak dapat dibatalkan.",
+        "pod_pause": "Jeda pod {{name}}?",
+        "pod_unpause": "Lanjutkan pod {{name}}?"
+      },
+      "captures": {
+        "failed": "Tidak dapat memuat detail kontainer",
+        "loading": "Memuat…",
+        "close": "Tutup",
+        "empty": "Tidak ada yang ditampilkan.",
+        "truncated": "{{count}} baris lainnya disembunyikan."
+      },
+      "toast": {
+        "action_succeeded": "{{name}} berhasil.",
+        "capture_failed": "Tidak dapat mengambil informasi kontainer",
+        "terminal_opened": "Terminal dibuka.",
+        "copied": "Disalin: {{name}}"
+      },
+      "columns": {
+        "pid": "PID",
+        "name": "Nama",
+        "cpu": "CPU",
+        "memory": "Memori"
+      },
+      "inputs": {
+        "run_name_placeholder": "Nama kontainer (opsional)",
+        "run_ports_placeholder": "Port (satu per baris): 8080:80",
+        "run_volumes_placeholder": "Volume (satu per baris): /host:/ctr:ro",
+        "run_command_placeholder": "Perintah: /bin/sh",
+        "run_detached": "-d latar belakang",
+        "run_interactive": "-it interaktif",
+        "run_auto_remove": "--rm hapus saat keluar",
+        "run_title": "Jalankan kontainer",
+        "run_placeholder": "citra [perintah]",
+        "pull_title": "Tarik citra",
+        "registry_placeholder": "Registri (bawaan: docker.io)",
+        "pull_placeholder": "nginx:alpine",
+        "push_title": "Dorong citra",
+        "push_placeholder": "my-app:latest",
+        "build_title": "Bangun citra",
+        "build_placeholder": "-t nama:tag .",
+        "tag_title": "Beri tag citra",
+        "tag_placeholder": "registri/citra:tag",
+        "save_title": "Simpan citra",
+        "save_placeholder": "/jalur/citra.tar",
+        "load_title": "Muat citra",
+        "load_placeholder": "/jalur/citra.tar",
+        "import_title": "Impor citra",
+        "import_placeholder": "/jalur/rootfs.tar nama:tag",
+        "export_title": "Ekspor kontainer",
+        "export_placeholder": "/jalur/rootfs.tar",
+        "copy_title": "Salin file",
+        "copy_placeholder": "/sumber /tujuan",
+        "volume_title": "Buat volume",
+        "volume_placeholder": "nama",
+        "network_title": "Buat jaringan",
+        "network_placeholder": "nama [driver]",
+        "pod_title": "Buat pod",
+        "pod_placeholder": "nama",
+        "rename_title": "Ubah nama kontainer",
+        "rename_placeholder": "nama baru",
+        "login_title": "Masuk ke registri",
+        "login_placeholder": "registri"
+      },
+      "sources": {
+        "docker": "Docker",
+        "podman": "Podman"
+      }
+    },
+    "host_redis": {
+      "keys_failed": "Tidak dapat memuat kunci Redis",
+      "read_failed": "Tidak dapat membaca nilai Redis",
+      "permission_denied": "Akun ini tidak memiliki izin untuk melakukan operasi ini.",
+      "select_endpoint": "Pilih layanan Redis",
+      "loading": "Memeriksa Redis...",
+      "unavailable": "Alat Redis tidak tersedia pada host ini.",
+      "no_endpoint": "Tidak ada server Redis atau kontainer Redis yang berjalan.",
+      "auth_required": "Masukkan kata sandi Redis untuk menelusuri kunci.",
+      "password_placeholder": "Kata sandi (opsional)",
+      "search_placeholder": "Cari kunci",
+      "keys_empty": "Kunci tidak ditemukan.",
+      "key_count": "{{count}} kunci",
+      "endpoint_hint": "Titik akhir",
+      "browse_unsupported": "Host ini tidak mendukung penelusuran kunci Redis.",
+      "tree_current": "{current}",
+      "filter_all_databases": "Tampilkan semua basis data",
+      "filter_only_with_keys": "Hanya tampilkan basis data dengan kunci",
+      "value": {
+        "confirm": "OK",
+        "cancel": "Batal",
+        "ttl_placeholder": "Detik",
+        "ttl_never_action": "Tidak pernah",
+        "truncated": "Menampilkan {{count}} baris pertama.",
+        "edit_conflict": "Nilai berubah di server. Muat ulang sebelum menyimpan.",
+        "edit_unsupported": "Nilai ini berisi byte atau jeda baris yang tidak dapat disunting dengan aman.",
+        "type": "Tipe",
+        "size": "Ukuran",
+        "ttl": "TTL",
+        "ttl_never": "Tidak kedaluwarsa",
+        "ttl_missing": "Kunci sudah tidak ada",
+        "ttl_seconds": "{{seconds}} dtk",
+        "loading": "Memuat nilai...",
+        "empty": "Nilai kosong",
+        "unsupported": "Nilai bertipe {{type}} tidak ditampilkan.",
+        "view_text": "Teks",
+        "view_json": "JSON",
+        "edit_capped": "Koleksi terlalu besar untuk disunting dengan aman"
+      },
+      "rename": {
+        "placeholder": "Nama kunci baru",
+        "invalid": "Masukkan nama kunci yang berbeda."
+      },
+      "set_value": {
+        "format_json": "Format",
+        "key": "{{db}} · {{key}}",
+        "json_hint": "Tampilan JSON: nilai harus berupa JSON yang valid.",
+        "text_hint": "Tampilan teks: nilai apa pun diterima.",
+        "confirm": "Atur",
+        "invalid_json": "JSON tidak valid pada baris {{line}}, kolom {{column}}"
+      },
+      "create_key": {
+        "ttl": "TTL",
+        "ttl_expires": "Kedaluwarsa",
+        "member_placeholder": "Anggota",
+        "score_placeholder": "Skor",
+        "invalid_score": "Masukkan skor berupa angka.",
+        "title": "Kunci baru",
+        "name_placeholder": "nama:kunci:baru",
+        "type": "Tipe",
+        "types": {
+          "string": "string",
+          "hash": "hash",
+          "list": "list",
+          "set": "set",
+          "sorted_set": "sorted set",
+          "json": "json"
+        },
+        "ttl_never": "Tidak kedaluwarsa",
+        "ttl_placeholder": "TTL (detik)",
+        "value_placeholder": "Nilai",
+        "value_hint": "Nilai ditulis apa adanya.",
+        "json_hint": "Nilai harus berupa JSON yang valid.",
+        "field_placeholder": "Bidang",
+        "element_placeholder": "Nilai / elemen",
+        "add_entry": "Tambah",
+        "remove_entry": "Hapus",
+        "entries_empty": "Belum ada entri.",
+        "hash_hint": "Setiap entri ditambahkan dengan HSET field value.",
+        "list_hint": "Setiap entri ditambahkan ke akhir dengan RPUSH.",
+        "set_hint": "Setiap entri ditambahkan dengan SADD.",
+        "zset_hint": "Setiap anggota ditambahkan dengan ZADD member score.",
+        "confirm": "Buat",
+        "cancel": "Batal",
+        "invalid_name": "Masukkan nama kunci yang valid.",
+        "invalid_ttl": "Masukkan TTL dalam bilangan bulat detik lebih dari 0.",
+        "invalid_field": "Masukkan nama bidang tanpa karakter tab.",
+        "empty_entries": "Tambahkan setidaknya satu entri.",
+        "exists": "Kunci tersebut sudah ada."
+      },
+      "delete": {
+        "loaded_only": "Hanya {{loaded}} kunci yang dimuat di sini yang dihapus; basis data berisi total {{total}} kunci.",
+        "title": "Hapus kunci",
+        "description": "Hapus {{key}}? Tindakan ini tidak dapat dibatalkan.",
+        "confirm": "Hapus",
+        "cancel": "Batal",
+        "prefix_description": "Hapus semua {{count}} kunci di bawah {{prefix}}?",
+        "more": "+{{count}} lainnya"
+      },
+      "error": "Deteksi Redis gagal",
+      "actions": {
+        "refresh": "Periksa Redis",
+        "new_key": "Buat kunci",
+        "copy_key": "Salin kunci",
+        "copy_value": "Salin nilai",
+        "rename": "Ubah nama kunci",
+        "set_value": "Atur nilai",
+        "delete": "Hapus kunci",
+        "close": "Tutup",
+        "delete_prefix": "Hapus subpohon"
+      },
+      "toast": {
+        "ttl_updated": "TTL diperbarui: {{key}}",
+        "key_copied": "Kunci disalin: {{key}}",
+        "value_copied": "Nilai disalin: {{key}}",
+        "value_copy_failed": "Gagal menyalin nilai dari {{key}}.",
+        "value_set": "Nilai diganti: {{key}}",
+        "key_deleted": "Kunci dihapus: {{key}}",
+        "key_renamed": "Nama kunci diubah menjadi {{key}}",
+        "key_created": "Kunci dibuat: {{key}}",
+        "prefix_delete_incomplete": "Daftar kunci tidak lengkap, sehingga subpohon tidak dihapus."
+      }
+    },
+    "host_services": {
+      "search_placeholder": "Cari layanan...",
+      "count_suffix": "layanan",
+      "sampling": "Mengambil sampel layanan...",
+      "empty": "Tidak ada layanan cocok",
+      "unavailable": "Pengelola layanan tidak tersedia pada host ini.",
+      "error": "Tidak dapat memuat daftar layanan",
+      "capability": {
+        "full": "Dukungan penuh",
+        "partial": "Dukungan sebagian",
+        "unknown": "Dukungan tidak diketahui"
+      },
+      "columns": {
+        "service": "Layanan",
+        "state": "Status",
+        "enabled": "Aktif",
+        "pid": "PID",
+        "description": "Deskripsi",
+        "load": "Muat",
+        "sub_state": "Sub-status"
+      },
+      "states": {
+        "running": "Berjalan",
+        "stopped": "Terhenti",
+        "failed": "Gagal",
+        "activating": "Mengaktifkan",
+        "deactivating": "Menonaktifkan",
+        "reloading": "Memuat ulang",
+        "unknown": "Tidak diketahui"
+      },
+      "enabled": {
+        "enabled": "Aktif",
+        "disabled": "Nonaktif",
+        "masked": "Masked",
+        "static": "Statis",
+        "unknown": "Tidak diketahui"
+      },
+      "actions": {
+        "refresh": "Segarkan layanan",
+        "logs": "Lihat log",
+        "follow_logs": "Ikuti log",
+        "start": "Mulai",
+        "stop": "Hentikan",
+        "restart": "Mulai ulang",
+        "reload": "Muat ulang",
+        "enable": "Aktifkan",
+        "disable": "Nonaktifkan"
+      },
+      "follow_title": "Log layanan: {{name}}",
+      "logs": {
+        "title": "Log: {{name}}",
+        "loading": "Memuat log...",
+        "empty": "Tidak ada log terbaru.",
+        "close": "Tutup log"
+      },
+      "confirm": {
+        "title": "Konfirmasi tindakan layanan",
+        "cancel": "Batal",
+        "start_desc": "Mulai layanan {{id}} ({{name}})?",
+        "stop_desc": "Hentikan layanan {{id}} ({{name}})? Proses yang sedang berjalan mungkin terputus.",
+        "restart_desc": "Mulai ulang layanan {{id}} ({{name}})? Proses yang sedang berjalan akan terputus.",
+        "reload_desc": "Muat ulang layanan {{id}} ({{name}})?",
+        "enable_desc": "Aktifkan layanan {{id}} ({{name}}) saat mulai sistem?",
+        "disable_desc": "Nonaktifkan layanan {{id}} ({{name}}) saat mulai sistem?"
+      },
+      "toast": {
+        "logs_failed": "Gagal memuat log layanan.",
+        "follow_opened": "Mengikuti log untuk {{name}}.",
+        "action_succeeded": "Tindakan layanan selesai untuk {{name}}."
+      }
+    },
+    "host_logs": {
+      "search_placeholder": "Cari log...",
+      "count_suffix": "log",
+      "loading": "Memuat log...",
+      "empty": "Tidak ada log yang cocok",
+      "unavailable": "Log host tidak tersedia pada host ini.",
+      "error": "Tidak dapat memuat log host",
+      "capability": {
+        "full": "Dukungan penuh",
+        "partial": "Dukungan sebagian",
+        "unknown": "Dukungan tidak diketahui"
+      },
+      "presets": {
+        "all": "Semua",
+        "errors": "Kesalahan",
+        "auth": "SSH/Auth",
+        "kernel": "Kernel",
+        "system": "Sistem"
+      },
+      "columns": {
+        "time": "Waktu",
+        "level": "Tingkat",
+        "source": "Sumber",
+        "unit": "Unit",
+        "message": "Pesan"
+      },
+      "levels": {
+        "error": "Kesalahan",
+        "warning": "Peringatan",
+        "info": "Info",
+        "debug": "Debug",
+        "unknown": "Tidak diketahui"
+      },
+      "actions": {
+        "refresh": "Segarkan log",
+        "follow": "Ikuti log"
+      },
+      "follow_title": "Log host: {{preset}}",
+      "toast": {
+        "snapshot_loaded": "Memuat {{count}} entri log.",
+        "follow_opened": "Mengikuti log {{preset}}."
+      }
+    },
+    "multiplexer": {
+      "refresh": "Segarkan sesi",
+      "open": "Buka terminal",
+      "focus": "Fokus",
+      "new_workspace": "Ruang kerja baru",
+      "new_tab": "Tab baru",
+      "split": "Belah panel",
+      "loading": "Memuat…",
+      "empty": "Tidak ada sesi yang cocok",
+      "unavailable": "Multiplekser ini belum terpasang pada host yang dipilih.",
+      "failed": "Tidak dapat mengambil informasi sesi",
+      "server_not_running": "Server multiplekser tidak berjalan. Gunakan tombol sambungkan untuk menjalankannya.",
+      "sampling": "Mengambil sampel sesi multiplekser…",
+      "error": "Tidak dapat memuat sesi",
+      "sessions_title": "Sesi",
+      "search_empty": "Tidak ada hasil yang cocok",
+      "search_child_empty": "Tidak ada objek yang cocok dalam sesi ini",
+      "workspace_empty": "Tidak ada ruang kerja dalam sesi ini",
+      "last_refreshed": "Diperbarui",
+      "attach_title": "Multiplekser",
+      "focused": "terfokus",
+      "restore_error": "kesalahan pemulihan",
+      "orphan_agent": "agen tidak tertaut",
+      "row_space": "ruang kerja",
+      "row_tab": "tab",
+      "row_pane": "panel",
+      "tabs_suffix": "tab",
+      "tabs_suffix_one": "tab",
+      "panes_suffix": "panel",
+      "panes_suffix_one": "panel",
+      "status": {
+        "working": "bekerja",
+        "blocked": "terblokir",
+        "idle": "menganggur",
+        "done": "selesai",
+        "unknown": "tidak diketahui"
+      },
+      "actions": {
+        "refresh": "Segarkan",
+        "agent_attach": "Sambungkan ke agen",
+        "session_attach": "Sambungkan ke sesi",
+        "session_stop": "Hentikan sesi",
+        "session_delete": "Hapus sesi",
+        "new_session": "Sesi baru",
+        "new_workspace": "Ruang kerja baru",
+        "rename": "Ubah nama",
+        "close": "Tutup",
+        "send": "Jalankan perintah",
+        "read": "Baca keluaran"
+      },
+      "confirm": {
+        "title": "Konfirmasi tindakan multiplekser",
+        "cancel": "Batal",
+        "run": "Konfirmasi",
+        "close_workspace": "Tutup ruang kerja {{name}} ({{target}}) di sesi {{session}}? Semua tab dan panel di dalamnya akan berhenti.",
+        "close_tab": "Tutup tab {{name}} ({{target}}) di sesi {{session}}? Semua panel di dalamnya akan berhenti.",
+        "close_pane": "Tutup panel {{name}} ({{target}}) di sesi {{session}}? Pekerjaan di dalamnya akan berhenti.",
+        "stop_session": "Hentikan sesi {{name}}? Semua ruang kerja dan agen dalam sesi akan berhenti.",
+        "delete_session": "Hapus sesi terhenti {{name}}? Status tersimpannya akan dihapus."
+      },
+      "inputs": {
+        "new_session": "Sesi baru",
+        "new_session_hint": "Nama sesi",
+        "new_workspace": "Ruang kerja baru",
+        "new_workspace_hint": "nama [/jalur/jarak-jauh]",
+        "rename_workspace": "Ubah nama ruang kerja",
+        "rename_tab": "Ubah nama tab",
+        "rename_pane": "Ubah nama panel",
+        "rename_hint": "Nama baru",
+        "run_pane": "Jalankan perintah di panel",
+        "run_pane_hint": "Perintah yang akan diketik ke dalam panel",
+        "error_required": "Masukkan nilai terlebih dahulu.",
+        "error_rejected": "Multiplekser menolak nilai ini."
+      },
+      "read": {
+        "title": "Keluaran: {{pane}}",
+        "loading": "Memuat keluaran…",
+        "empty": "Tidak ada keluaran.",
+        "close": "Tutup"
+      },
+      "toast": {
+        "action_succeeded": "Tindakan multiplekser selesai untuk {{target}}.",
+        "read_failed": "Gagal membaca keluaran panel.",
+        "attach_opened": "Multiplekser dibuka di jendela terminal."
+      }
+    },
+    "host_tmux": {
+      "search_placeholder": "Cari sesi…",
+      "count_suffix": "sesi",
+      "loading": "Memuat sesi tmux...",
+      "empty": "Tidak ada sesi tmux yang cocok",
+      "unavailable": "tmux tidak tersedia pada host ini.",
+      "error": "Tidak dapat memuat sesi tmux",
+      "capability": {
+        "full": "Dukungan penuh",
+        "partial": "Dukungan sebagian",
+        "unknown": "Dukungan tidak diketahui"
+      },
+      "columns": {
+        "session": "Sesi",
+        "attached": "Tersambung",
+        "windows": "Jendela",
+        "panes": "Panel",
+        "activity": "Aktivitas",
+        "created": "Dibuat"
+      },
+      "attached": {
+        "yes": "Tersambung",
+        "no": "Terlepas"
+      },
+      "actions": {
+        "new_session": "Sesi baru",
+        "refresh": "Segarkan tmux",
+        "attach": "Sambungkan",
+        "kill_session": "Hentikan sesi",
+        "rename_session": "Ubah nama sesi",
+        "rename_window": "Ubah nama jendela",
+        "kill_window": "Hentikan jendela",
+        "kill_pane": "Hentikan panel",
+        "send_command": "Kirim perintah"
+      },
+      "active_window": "Aktif #{{index}} {{name}}",
+      "no_active_window": "Tidak ada jendela aktif",
+      "attach_title": "tmux: {{name}}",
+      "new_session_title": "Sesi tmux baru",
+      "new_session_name": "sesi baru",
+      "confirm": {
+        "title": "Konfirmasi tindakan tmux",
+        "cancel": "Batal",
+        "kill_session_desc": "Hentikan sesi tmux {{id}} ({{name}})? Semua jendela dan panel dalam sesi ini akan dihentikan.",
+        "kill_window_desc": "Hentikan jendela tmux {{target}} di sesi {{name}}? Semua panel di jendela ini akan dihentikan.",
+        "kill_pane_desc": "Hentikan panel tmux {{target}} di sesi {{name}}? Perintah yang sedang berjalan akan dihentikan.",
+        "action_desc": "Jalankan tindakan tmux pada {{target}} di sesi {{name}}?"
+      },
+      "toast": {
+        "snapshot_loaded": "Memuat {{count}} sesi tmux.",
+        "attach_opened": "Menyambungkan ke {{name}}.",
+        "new_session_opened": "Membuka {{name}}.",
+        "action_succeeded": "Tindakan tmux selesai untuk {{target}}.",
+        "input_required": "Masukkan nilai sebelum melanjutkan."
+      },
+      "input": {
+        "rename_session_title": "Ubah nama sesi",
+        "rename_window_title": "Ubah nama jendela",
+        "send_command_title": "Kirim perintah ke panel",
+        "rename_session_desc": "Atur nama baru untuk sesi {{target}}.",
+        "rename_window_desc": "Atur nama baru untuk jendela {{target}} di sesi {{name}}.",
+        "send_command_desc": "Kirim satu perintah diikuti Enter ke panel {{target}} di sesi {{name}}.",
+        "rename_session_placeholder": "Nama sesi",
+        "rename_window_placeholder": "Nama jendela",
+        "send_command_placeholder": "Perintah yang akan dikirim"
+      }
+    },
+    "host_schedules": {
+      "search_placeholder": "Cari jadwal...",
+      "count_suffix": "tugas",
+      "loading": "Memindai jadwal...",
+      "empty": "Tidak ada tugas terjadwal yang cocok",
+      "unavailable": "Alat tugas terjadwal tidak tersedia pada host ini.",
+      "error": "Tidak dapat memuat tugas terjadwal",
+      "capability": {
+        "full": "Dukungan penuh",
+        "partial": "Dukungan sebagian",
+        "unknown": "Dukungan tidak diketahui"
+      },
+      "filters": {
+        "all": "Semua",
+        "enabled": "Aktif",
+        "disabled": "Nonaktif",
+        "systemd": "systemd",
+        "cron": "cron",
+        "launchd": "launchd",
+        "windows": "Windows",
+        "failed": "Gagal"
+      },
+      "sources": {
+        "systemd": "systemd",
+        "cron": "cron",
+        "anacron": "anacron",
+        "at": "at",
+        "launchd": "launchd",
+        "windows": "Windows",
+        "unknown": "Tidak diketahui"
+      },
+      "enabled": {
+        "enabled": "Aktif",
+        "disabled": "Nonaktif",
+        "static": "Statis",
+        "masked": "Masked",
+        "unknown": "Tidak diketahui"
+      },
+      "active": {
+        "active": "Aktif",
+        "inactive": "Tidak aktif",
+        "failed": "Gagal",
+        "unknown": "Tidak diketahui"
+      },
+      "columns": {
+        "task": "Tugas",
+        "source": "Sumber",
+        "state": "Status",
+        "enabled": "Aktif",
+        "next": "Berikutnya",
+        "last": "Terakhir",
+        "user": "Pengguna",
+        "schedule": "Jadwal",
+        "command": "Perintah",
+        "result": "Hasil",
+        "description": "Deskripsi",
+        "unit": "Unit"
+      },
+      "actions": {
+        "refresh": "Segarkan jadwal",
+        "diagnostic": "Buka terminal diagnostik",
+        "logs": "Lihat log",
+        "follow_logs": "Ikuti log",
+        "enable": "Aktifkan",
+        "disable": "Nonaktifkan",
+        "run_now": "Jalankan sekarang"
+      },
+      "diagnostic_title": "Diagnostik jadwal",
+      "follow_title": "Log jadwal: {{name}}",
+      "logs": {
+        "title": "Log: {{name}}",
+        "loading": "Memuat log...",
+        "empty": "Tidak ada log terbaru.",
+        "close": "Tutup log"
+      },
+      "confirm": {
+        "title": "Konfirmasi tindakan tugas terjadwal",
+        "cancel": "Batal",
+        "enable_desc": "Aktifkan tugas terjadwal {{name}}? Unit: {{unit}}.",
+        "disable_desc": "Nonaktifkan tugas terjadwal {{name}}? Unit: {{unit}}. Eksekusi mendatang mungkin berhenti.",
+        "run_now_desc": "Jalankan tugas terjadwal {{name}} sekarang? Unit: {{unit}}."
+      },
+      "toast": {
+        "snapshot_loaded": "Memuat {{count}} tugas terjadwal.",
+        "diagnostic_opened": "Diagnostik jadwal dibuka.",
+        "follow_opened": "Mengikuti log jadwal untuk {{name}}.",
+        "logs_failed": "Gagal memuat log jadwal.",
+        "enable_succeeded": "{{name}} diaktifkan.",
+        "disable_succeeded": "{{name}} dinonaktifkan.",
+        "run_now_started": "{{name}} dimulai."
+      }
+    },
+    "host_ports": {
+      "search_placeholder": "Cari port...",
+      "count_suffix": "port",
+      "loading": "Memindai port...",
+      "empty": "Tidak ada port yang cocok",
+      "unavailable": "Informasi port tidak tersedia pada host ini.",
+      "error": "Tidak dapat memuat daftar port",
+      "capability": {
+        "full": "Dukungan penuh",
+        "partial": "Dukungan sebagian",
+        "unknown": "Dukungan tidak diketahui"
+      },
+      "filters": {
+        "all": "Semua",
+        "listening": "Mendengarkan",
+        "connected": "Terhubung",
+        "tcp": "TCP",
+        "udp": "UDP",
+        "risky": "Risiko tinggi"
+      },
+      "columns": {
+        "local": "Alamat lokal",
+        "protocol": "Protokol",
+        "state": "Status",
+        "pid": "PID",
+        "process": "Proses",
+        "remote": "Alamat jarak jauh",
+        "user": "Pengguna",
+        "command": "Perintah",
+        "source": "Sumber",
+        "inode": "Inode"
+      },
+      "states": {
+        "listening": "Mendengarkan",
+        "established": "Terhubung",
+        "open": "Terbuka",
+        "time_wait": "Time wait",
+        "close_wait": "Close wait",
+        "unknown": "Tidak diketahui"
+      },
+      "actions": {
+        "refresh": "Segarkan port",
+        "diagnostic": "Buka terminal diagnostik",
+        "kill_process": "Hentikan proses",
+        "copy_kill_command": "Salin perintah henti",
+        "copy_endpoint": "Salin alamat",
+        "jump_process": "Cari proses"
+      },
+      "diagnostic_title": "Diagnostik port",
+      "toast": {
+        "snapshot_loaded": "Memuat {{count}} port.",
+        "diagnostic_opened": "Diagnostik port dibuka.",
+        "copied_endpoint": "Disalin: {{endpoint}}.",
+        "kill_command_copied": "Disalin: {{command}}"
+      }
+    },
+    "host_filesystems": {
+      "search_placeholder": "Cari sistem berkas...",
+      "count_suffix": "item",
+      "loading": "Memindai disk...",
+      "empty": "Tidak ada entri sistem berkas yang cocok",
+      "unavailable": "Alat sistem berkas tidak tersedia pada host ini.",
+      "error": "Tidak dapat memuat daftar sistem berkas",
+      "capability": {
+        "full": "Dukungan penuh",
+        "partial": "Dukungan sebagian",
+        "unknown": "Dukungan tidak diketahui"
+      },
+      "filters": {
+        "all": "Semua",
+        "mounts": "Titik kait",
+        "read_only": "Hanya-baca",
+        "high_usage": "Penggunaan tinggi",
+        "inode_pressure": "Tekanan inode",
+        "large_items": "Item besar",
+        "blocks": "Blok",
+        "attention": "Perhatian",
+        "inode_hotspots": "Inode / jumlah file"
+      },
+      "columns": {
+        "path": "Jalur",
+        "kind": "Jenis",
+        "usage": "Penggunaan",
+        "inode": "Inode",
+        "fs": "FS",
+        "size": "Ukuran",
+        "read_only": "RO",
+        "device": "Perangkat",
+        "used_available": "Terpakai / tersedia",
+        "source": "Sumber",
+        "detail": "Detail",
+        "options": "Opsi",
+        "attention": "Perhatian"
+      },
+      "kinds": {
+        "mount": "Titik kait",
+        "large_dir": "Direktori besar",
+        "large_file": "File besar",
+        "block": "Blok",
+        "unknown": "Tidak diketahui",
+        "inode_dir": "Titik panas inode",
+        "count_dir": "Titik panas jumlah file"
+      },
+      "read_only": {
+        "yes": "Ya",
+        "no": "Tidak"
+      },
+      "actions": {
+        "refresh": "Segarkan disk",
+        "diagnostic": "Buka terminal diagnostik",
+        "copy_path": "Salin jalur"
+      },
+      "diagnostic_title": "Diagnostik disk",
+      "toast": {
+        "snapshot_loaded": "Memuat {{count}} entri sistem berkas.",
+        "diagnostic_opened": "Diagnostik disk dibuka.",
+        "copied_path": "Disalin: {{path}}."
+      },
+      "attention": {
+        "critical_usage": "Penggunaan kritis",
+        "high_usage": "Penggunaan tinggi",
+        "critical_inode": "Inode kritis",
+        "inode_pressure": "Tekanan inode",
+        "low_free_space": "Ruang kosong rendah",
+        "read_only": "Hanya-baca",
+        "large_item": "Item besar",
+        "inode_hotspot": "Titik panas inode",
+        "file_count_hotspot": "Titik panas jumlah file"
+      },
+      "values": {
+        "inode_count": "{{count}} inode",
+        "file_count": "{{count}} file"
+      }
+    },
+    "host_packages": {
+      "search_placeholder": "Cari paket...",
+      "count_suffix": "paket",
+      "loading": "Memindai paket...",
+      "empty": "Tidak ada paket yang cocok",
+      "unavailable": "Alat paket tidak tersedia pada host ini.",
+      "error": "Tidak dapat memuat daftar paket",
+      "query_hint": {
+        "cache_missing": "Cache repositori tidak tersedia. Minta administrator untuk memperbarui cache, lalu segarkan daftar.",
+        "permission_denied": "Akun ini tidak memiliki izin untuk memeriksa paket. Minta administrator untuk memeriksa izinnya.",
+        "unsupported_option": "Pengelola paket tidak mendukung opsi ini. Periksa versinya di terminal.",
+        "failed": "Tidak dapat memeriksa pembaruan paket. Jalankan perintah di bawah di terminal dengan akun yang sama untuk melihat kesalahannya.",
+        "winget": "Tidak dapat membaca daftar paket dari winget. Jalankan perintah di bawah di terminal untuk memeriksa keluarannya."
+      },
+      "capability": {
+        "full": "Dukungan penuh",
+        "partial": "Dukungan hanya-baca",
+        "unknown": "Dukungan tidak diketahui"
+      },
+      "filters": {
+        "all": "Semua",
+        "upgradable": "Dapat diperbarui",
+        "installed": "Terpasang",
+        "services": "Layanan",
+        "apt": "apt",
+        "dnf": "dnf",
+        "yum": "yum",
+        "pacman": "pacman",
+        "brew": "Homebrew",
+        "winget": "winget"
+      },
+      "columns": {
+        "package": "Paket",
+        "status": "Status",
+        "installed": "Terpasang",
+        "candidate": "Kandidat",
+        "manager": "Pengelola",
+        "service": "Layanan",
+        "arch": "Arsitektur",
+        "repository": "Repositori",
+        "summary": "Ringkasan",
+        "source": "Sumber",
+        "owner_paths": "Jalur pemilik"
+      },
+      "status": {
+        "upgradable": "Dapat diperbarui",
+        "installed": "Terpasang",
+        "unknown": "Tidak diketahui"
+      },
+      "actions": {
+        "refresh": "Segarkan paket",
+        "uninstall": "Copot paket",
+        "upgrade": "Perbarui paket",
+        "inspect": "Buka detail paket",
+        "copy_id": "Salin ID paket",
+        "copy_name": "Salin nama paket"
+      },
+      "confirm": {
+        "uninstall_title": "Copot paket",
+        "uninstall_description": "Copot {{name}}? winget akan menghapusnya dari host ini.",
+        "uninstall": "Copot"
+      },
+      "inspect_title": "Detail paket",
+      "toast": {
+        "snapshot_loaded": "Memuat {{count}} paket.",
+        "inspect_unsupported": "Detail paket belum didukung untuk {{manager}}.",
+        "inspect_opened": "Detail dibuka untuk {{name}}.",
+        "copied_name": "Disalin: {{name}}.",
+        "copied_id": "Disalin: {{id}}.",
+        "uninstall_opened": "Mencopot {{name}} di terminal.",
+        "uninstall_unsupported": "Pencopotan melalui {{manager}} tidak didukung.",
+        "upgrade_opened": "Memperbarui {{name}}.",
+        "upgrade_unsupported": "Pembaruan paket {{manager}} belum didukung."
+      }
+    },
+    "session_footer_counts": "Aktif: {{active}} · Dipilih: {{selected}}",
+    "host_tools_polling": {
+      "connection_missing": "Koneksi sudah tidak tersedia",
+      "busy": "Operasi lain sedang berlangsung",
+      "refreshing": "Penyegaran sedang berlangsung. Harap tunggu.",
+      "action_failed": "Operasi gagal pada {{tool}}",
+      "load_failed": "Tidak dapat memuat data untuk {{tool}}",
+      "terminal_failed": "Tidak dapat membuka terminal",
+      "input_not_sent": "Operasi dibatalkan karena masukan tidak dapat dikirim dengan aman.",
+      "action_outcome_unknown": "Hasil tidak diketahui. Segarkan untuk memeriksa hasilnya.",
+      "enabled_field": "Status aktif",
+      "interval_field": "Interval",
+      "inherit": "Gunakan bawaan global",
+      "save_failed": "Tidak dapat menyimpan preferensi alat host",
+      "choose_host": "Pilih host",
+      "tool_disabled": "Alat ini dinonaktifkan",
+      "enable_tool": "Aktifkan alat ini",
+      "inherit_interval": "Gunakan interval global",
+      "inherit_value": "Gunakan bawaan global ({{value}})",
+      "fix_value": "Pertahankan nilai saat ini ({{value}})",
+      "retry_partial": "Coba lagi pemeriksaan yang terhenti",
+      "fixed": "Tetap",
+      "interval_source": "Interval {{value}} · {{source}}",
+      "retry_delay": "{{failures}} kegagalan beruntun. Coba lagi dalam {{seconds}} dtk.",
+      "retry": "Coba lagi",
+      "refresh_partial": "Segarkan item yang tersedia. Klik kanan untuk mencoba lagi pemeriksaan yang terhenti.",
+      "refresh": "Segarkan",
+      "turn_off": "Nonaktifkan {{tool}} di “{{host}}”",
+      "turn_on": "Aktifkan {{tool}} di “{{host}}”",
+      "container_dependency": "Titik akhir Redis di dalam kontainer juga tidak akan tersedia.",
+      "manual": "Manual",
+      "interval": "{{seconds}} dtk",
+      "manual_tooltip": "Hanya segarkan manual. Klik untuk mengaktifkan pembaruan otomatis.",
+      "interval_tooltip": "Segarkan otomatis setiap {{seconds}} detik. Klik untuk mengubah."
+    }
+  },
+  "sessions": {
+    "tree": {
+      "terminal": "Terminal #{{number}}",
+      "no_sessions": "Tidak Ada Sesi",
+      "click_to_add": "Klik + untuk menambahkan koneksi baru",
+      "actions": {
+        "open_session": "Buka Sesi",
+        "new_terminal": "Terminal Baru",
+        "sftp": "SFTP",
+        "sftp_console": "Konsol SFTP",
+        "port_forwarding": "Penerusan Port",
+        "disconnect": "Putuskan",
+        "reconnect": "Hubungkan Ulang",
+        "edit_and_reconnect": "Sunting & Hubungkan Ulang",
+        "remove_session": "Hapus Sesi",
+        "remove_selected": "Hapus yang Dipilih",
+        "cancel_reconnect": "Batalkan Hubung Ulang",
+        "drill_in": "Masuk (Hop Berikutnya)",
+        "saved_next_hop": "Gunakan Hop Berikutnya Tersimpan...",
+        "connect": "Hubungkan",
+        "save_as_connection": "Simpan sebagai Koneksi..."
+      }
+    },
+    "actions": {
+      "connect": "Hubungkan",
+      "new_terminal": "Terminal Baru",
+      "sftp_explorer": "Penjelajah SFTP",
+      "port_forwarding": "Penerusan Port",
+      "disconnect": "Putuskan",
+      "reconnect": "Hubungkan Ulang",
+      "drill_in": "Masuk (Hop Berikutnya)",
+      "saved_next_hop": "Gunakan Hop Berikutnya Tersimpan...",
+      "save_as_connection": "Simpan sebagai Koneksi..."
+    },
+    "saved_next_hop": {
+      "title": "Gunakan Koneksi Tersimpan sebagai Hop Berikutnya",
+      "description": "Pilih koneksi tersimpan untuk ditautkan di bawah {{host}}.",
+      "empty": "Tidak ada koneksi tersimpan yang tersedia.",
+      "cancel": "Batal",
+      "proxy_chain_badge": "{{count}} hop",
+      "parent_not_ready": "Hubungkan simpul induk sebelum menambahkan hop berikutnya tersimpan.",
+      "not_found": "Koneksi tersimpan tidak ditemukan.",
+      "missing_credentials": "Koneksi tersimpan ini kekurangan kredensial yang diperlukan untuk terhubung.",
+      "materialize_failed": "Tidak dapat menambahkan koneksi tersimpan ke pohon sesi."
+    }
+  }
+}

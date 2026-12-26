@@ -18,7 +18,7 @@
 [**FAQ**](#faq) ·
 [**문제 보고**](https://github.com/AnalyseDeCircuit/oxideterm/issues)
 
-[English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md)
+[English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md) | [Bahasa Indonesia](README.id.md) | [Türkçe](README.tr.md)
 
 <img src="../../docs/screenshots/dashboard.png" alt="로컬 연결 풀 통계와 활성 SSH, Mosh, RDP 노드를 보여 주는 연결 토폴로지 대시보드" width="920">
 
@@ -295,7 +295,7 @@ SSH 세션 화면입니다. 사이드바에서 이 서버의 추가 터미널, S
 - 독립 CJK 글꼴, 합자, 굵기를 지원하는 글꼴 스택과 편집기별 글자 설정
 - UI 배율, 커서, 여백, 동작 설정
 - 사용자 지정 단축키와 검색 및 재배열 가능한 설정
-- 11개 UI 언어, IME 입력, 양방향 텍스트
+- 13개 UI 언어, IME 입력, 양방향 텍스트
 
 ### 플러그인
 
@@ -459,7 +459,7 @@ crates/
 ├── oxideterm-gpui-ide/        # Remote IDE
 ├── oxideterm-ai/              # OxideSens: providers, MCP, RAG
 ├── oxideterm-cli/             # The oxideterm command
-├── oxideterm-i18n/            # Locale catalogs for the 11 interface languages
+├── oxideterm-i18n/            # Locale catalogs for the 13 interface languages
 └── gpui/                      # Patched Zed GPUI and Linux XIM
 ```
 

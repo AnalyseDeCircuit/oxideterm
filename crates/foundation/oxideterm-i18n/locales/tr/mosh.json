@@ -1,0 +1,47 @@
+{
+  "terminal": {
+    "typeMosh": "Mosh"
+  },
+  "modals": {
+    "new_connection": {
+      "transport_mosh": "Mosh"
+    }
+  },
+  "mosh": {
+    "form": {
+      "title": "Yeni Mosh Bağlantısı",
+      "description": "Dolaşım destekli bir UTF-8 terminali açın. SSH yalnızca mosh-server başlatmak için kullanılır; SSH araçları kullanılamaz.",
+      "advanced": "Mosh Ayarları",
+      "capability_hint": "Bir bağlantı tek bir terminal açar. SFTP, IDE, port yönlendirme ve SSH yeniden bağlanma kullanılamaz.",
+      "jump_route_hint": "Atlama sunucuları yalnızca SSH önyüklemesi için kullanılır. Mosh UDP sunucusu ve portu bu cihazdan doğrudan erişilebilir olmalıdır.",
+      "server_executable": "mosh-server yürütülebilir dosyası",
+      "server_executable_required": "mosh-server yürütülebilir dosyası gereklidir",
+      "udp_host": "UDP sunucu geçersiz kılması",
+      "udp_host_placeholder": "İsteğe bağlı genel sunucu veya IP",
+      "udp_port": "UDP portu veya aralığı",
+      "udp_port_placeholder": "Otomatik, 60001 veya 60000:61000",
+      "udp_port_hint": "mosh-server'ın bir UDP portu seçmesi için boş bırakın.",
+      "invalid_udp_port": "Geçerli bir UDP portu veya artan aralık girin",
+      "locale": "Uzak yerel ayar",
+      "locale_placeholder": "İsteğe bağlı, örneğin en_US.UTF-8",
+      "ip_family": "IP ailesi",
+      "ip_auto": "Otomatik",
+      "ipv4": "IPv4",
+      "ipv6": "IPv6",
+      "prediction": "Yerel tahmin",
+      "prediction_adaptive": "Uyarlanabilir",
+      "prediction_always": "Her zaman",
+      "prediction_never": "Hiçbir zaman",
+      "save_failed": "Mosh profili kaydedilemedi",
+      "missing_credentials": "Mosh kimlik bilgileri eksik"
+    }
+  },
+  "sessionManager": {
+    "mosh_profiles": {
+      "delete": "Sil",
+      "delete_failed": "Mosh profili silinemedi",
+      "confirm_delete": "\"{{name}}\" Mosh profili silinsin mi?",
+      "missing_credentials": "Bu Mosh profilinde kayıtlı kimlik bilgisi yok"
+    }
+  }
+}

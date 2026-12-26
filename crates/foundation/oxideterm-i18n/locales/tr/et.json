@@ -1,0 +1,60 @@
+{
+  "terminal": {
+    "typeEt": "Eternal Terminal"
+  },
+  "modals": {
+    "new_connection": {
+      "transport_et": "Eternal Terminal"
+    }
+  },
+  "et": {
+    "form": {
+      "title": "Yeni Eternal Terminal Bağlantısı",
+      "description": "IP değişiklikleri ve uyku modunda otomatik yeniden bağlanan kalıcı bir TCP terminali açın. SSH yalnızca etterminal önyüklemesi için kullanılır.",
+      "advanced": "Eternal Terminal Ayarları",
+      "capability_hint": "Otomatik yeniden bağlanma, geri kaydırma, tmux -CC ve ET port yönlendirmesini (-t/-r) destekler. SFTP ve IDE kullanılamaz.",
+      "jump_route_hint": "SSH atlama sunucuları yalnızca önyükleme sırasında kullanılır. Hedef ET TCP portuna doğrudan erişilemiyorsa aşağıda bir ET Atlama Sunucusu yapılandırın.",
+      "et_port": "ET portu",
+      "et_port_placeholder": "2022",
+      "invalid_et_port": "Geçerli bir ET TCP portu girin (1-65535)",
+      "et_host": "ET sunucu geçersiz kılması",
+      "et_host_placeholder": "İsteğe bağlı doğrudan TCP sunucusu veya IP",
+      "server_executable": "etterminal yürütülebilir dosyası",
+      "server_executable_required": "etterminal yürütülebilir dosyası gereklidir",
+      "server_fifo": "Sunucu FIFO yolu",
+      "server_fifo_placeholder": "İsteğe bağlı --serverfifo yolu",
+      "ip_family": "IP ailesi",
+      "ip_auto": "Otomatik",
+      "ipv4": "IPv4",
+      "ipv6": "IPv6",
+      "disconnect_timeout": "Bağlantı kesme zaman aşımı (saniye)",
+      "disconnect_timeout_placeholder": "İsteğe bağlı, ör. 60",
+      "invalid_disconnect_timeout": "Saniye cinsinden pozitif bir bağlantı kesme zaman aşımı girin",
+      "tunnels": "Yerel tüneller (-t)",
+      "tunnels_placeholder": "Virgülle ayrılmış, ör. 8080:80, 127.0.0.1:5432:5432",
+      "reverse_tunnels": "Ters tüneller (-r)",
+      "reverse_tunnels_placeholder": "Virgülle ayrılmış, ör. 9000:3000, /tmp/a.sock:/tmp/b.sock",
+      "tunnels_hint": "TCP portlarını veya Unix soketlerini ET bağlantısı üzerinden yönlendirin.",
+      "invalid_tunnel": "Geçersiz ET tünel kuralı (yerel:uzak, sunucu:port:sunucu:port veya /unix:/unix kullanın)",
+      "jumphost_enabled": "ET atlama sunucusu kullan",
+      "jumphost_host": "Atlama sunucusu",
+      "jumphost_host_placeholder": "bastion.example.com",
+      "jumphost_ssh_port": "Atlama sunucusu SSH portu",
+      "jumphost_et_port": "Atlama sunucusu ET portu",
+      "jumphost_username": "Atlama sunucusu kullanıcı adı",
+      "jumphost_server_executable": "Atlama sunucusu etterminal yürütülebilir dosyası",
+      "jumphost_server_fifo": "Atlama sunucusu FIFO yolu",
+      "jumphost_required": "ET atlama sunucusu etkinleştirildiğinde atlama sunucusu ve kullanıcı adı gereklidir",
+      "save_failed": "Eternal Terminal profili kaydedilemedi",
+      "missing_credentials": "Eternal Terminal kimlik bilgileri eksik"
+    }
+  },
+  "sessionManager": {
+    "et_profiles": {
+      "delete": "Sil",
+      "delete_failed": "Eternal Terminal profili silinemedi",
+      "confirm_delete": "\"{{name}}\" Eternal Terminal profili silinsin mi?",
+      "missing_credentials": "Bu Eternal Terminal profilinde kayıtlı kimlik bilgisi yok"
+    }
+  }
+}

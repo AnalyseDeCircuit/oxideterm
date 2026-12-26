@@ -18,7 +18,7 @@
 [**FAQ**](#faq) ·
 [**Báo cáo sự cố**](https://github.com/AnalyseDeCircuit/oxideterm/issues)
 
-[English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md)
+[English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md) | [Bahasa Indonesia](README.id.md) | [Türkçe](README.tr.md)
 
 <img src="../../docs/screenshots/dashboard.png" alt="Bảng điều khiển cấu trúc kết nối trực tiếp hiển thị thống kê pool cục bộ và các nút SSH, Mosh, RDP đang hoạt động" width="920">
 
@@ -295,7 +295,7 @@ Các mục đánh dấu *(plugin)* được cài từ chợ plugin trong ứng d
 - Danh sách phông với CJK, chữ ghép và độ đậm riêng; kiểu chữ trình soạn thảo độc lập
 - Tỷ lệ giao diện, kiểu con trỏ, khoảng đệm và chuyển động
 - Phím tắt tùy chỉnh và cài đặt tìm kiếm/sắp xếp lại được
-- 11 ngôn ngữ giao diện, nhập IME và văn bản hai chiều
+- 13 ngôn ngữ giao diện, nhập IME và văn bản hai chiều
 
 ### Plugin
 
@@ -459,7 +459,7 @@ crates/
 ├── oxideterm-gpui-ide/        # Remote IDE
 ├── oxideterm-ai/              # OxideSens: providers, MCP, RAG
 ├── oxideterm-cli/             # The oxideterm command
-├── oxideterm-i18n/            # Locale catalogs for the 11 interface languages
+├── oxideterm-i18n/            # Locale catalogs for the 13 interface languages
 └── gpui/                      # Patched Zed GPUI and Linux XIM
 ```
 

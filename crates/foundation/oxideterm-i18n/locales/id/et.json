@@ -1,0 +1,60 @@
+{
+  "terminal": {
+    "typeEt": "Eternal Terminal"
+  },
+  "modals": {
+    "new_connection": {
+      "transport_et": "Eternal Terminal"
+    }
+  },
+  "et": {
+    "form": {
+      "title": "Koneksi Eternal Terminal Baru",
+      "description": "Buka terminal TCP persisten yang terhubung kembali secara otomatis saat IP berubah atau perangkat tidur. SSH hanya digunakan untuk bootstrap etterminal.",
+      "advanced": "Pengaturan Eternal Terminal",
+      "capability_hint": "Mendukung penyambungan ulang otomatis, scrollback, tmux -CC, dan penerusan port ET (-t/-r). SFTP dan IDE tidak tersedia.",
+      "jump_route_hint": "Host lompatan SSH hanya digunakan saat bootstrap. Konfigurasikan Jumphost ET di bawah jika port TCP ET tujuan tidak dapat dijangkau langsung.",
+      "et_port": "Port ET",
+      "et_port_placeholder": "2022",
+      "invalid_et_port": "Masukkan port TCP ET yang valid (1-65535)",
+      "et_host": "Penggantian host ET",
+      "et_host_placeholder": "Host TCP langsung atau IP opsional",
+      "server_executable": "File eksekusi etterminal",
+      "server_executable_required": "File eksekusi etterminal wajib diisi",
+      "server_fifo": "Jalur FIFO server",
+      "server_fifo_placeholder": "Jalur --serverfifo opsional",
+      "ip_family": "Keluarga IP",
+      "ip_auto": "Otomatis",
+      "ipv4": "IPv4",
+      "ipv6": "IPv6",
+      "disconnect_timeout": "Batas waktu putus koneksi (detik)",
+      "disconnect_timeout_placeholder": "Opsional, mis. 60",
+      "invalid_disconnect_timeout": "Masukkan batas waktu putus koneksi positif dalam detik",
+      "tunnels": "Terowongan lokal (-t)",
+      "tunnels_placeholder": "Dipisahkan koma, mis. 8080:80, 127.0.0.1:5432:5432",
+      "reverse_tunnels": "Terowongan balik (-r)",
+      "reverse_tunnels_placeholder": "Dipisahkan koma, mis. 9000:3000, /tmp/a.sock:/tmp/b.sock",
+      "tunnels_hint": "Teruskan port TCP atau soket Unix melalui koneksi ET.",
+      "invalid_tunnel": "Aturan terowongan ET tidak valid (gunakan local:remote, host:port:host:port, atau /unix:/unix)",
+      "jumphost_enabled": "Gunakan jumphost ET",
+      "jumphost_host": "Jumphost",
+      "jumphost_host_placeholder": "bastion.example.com",
+      "jumphost_ssh_port": "Port SSH jumphost",
+      "jumphost_et_port": "Port ET jumphost",
+      "jumphost_username": "Nama pengguna jumphost",
+      "jumphost_server_executable": "File eksekusi etterminal jumphost",
+      "jumphost_server_fifo": "Jalur FIFO server jumphost",
+      "jumphost_required": "Host dan nama pengguna jumphost wajib diisi saat jumphost ET diaktifkan",
+      "save_failed": "Gagal menyimpan profil Eternal Terminal",
+      "missing_credentials": "Kredensial Eternal Terminal tidak ditemukan"
+    }
+  },
+  "sessionManager": {
+    "et_profiles": {
+      "delete": "Hapus",
+      "delete_failed": "Gagal menghapus profil Eternal Terminal",
+      "confirm_delete": "Hapus profil Eternal Terminal \"{{name}}\"?",
+      "missing_credentials": "Profil Eternal Terminal ini tidak memiliki kredensial tersimpan"
+    }
+  }
+}

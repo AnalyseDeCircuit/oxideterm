@@ -1,0 +1,25 @@
+{
+  "settings": {
+    "title": "Ayarlar",
+    "general": {
+      "title": "Genel",
+      "language": "Dil",
+      "theme": "Tema"
+    },
+    "terminal": {
+      "title": "Terminal",
+      "font_size": "Yazı Tipi Boyutu",
+      "font_family": "Yazı Tipi Ailesi",
+      "selection_copy": "Seçildiğinde Kopyala",
+      "paste_protection": "Yapıştırma Koruması"
+    },
+    "sidebar_ui": {
+      "title": "Kenar Çubuğu Arayüzü",
+      "width": "Genişlik"
+    },
+    "toast": {
+      "renderer_changed": "İşleyici değiştirildi",
+      "renderer_changed_desc": "Terminal işleyicisi {{renderer}} olarak değiştirildi. Yeni terminaller bu işleyiciyi kullanacak, mevcut olanlar etkilenmeyecektir."
+    }
+  }
+}

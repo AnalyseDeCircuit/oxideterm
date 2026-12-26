@@ -1,0 +1,1214 @@
+{
+  "sidebar": {
+    "background_tasks": {
+      "summary": "Arka plan görevleri: {{count}}",
+      "search": "Arka plan görevlerini ara…",
+      "transferring": "Aktarılıyor",
+      "reconnecting": "Yeniden bağlanıyor"
+    },
+    "tab_scope": {
+      "show_all": "Tümünü göster",
+      "count_all": "· {{total}}",
+      "count_filtered": "· {{visible}}/{{total}}",
+      "all_tooltip": "Bu penceredeki {{total}} sekmenin tümünü göster.",
+      "filtered_tooltip": "Yalnızca “{{scope}}” kapsamındaki sekmeler gösteriliyor ({{visible}}/{{total}}). Diğer sekmeler açık kalır.",
+      "all": "Tüm sekmeler",
+      "global": "Genel sayfalar",
+      "local": "Yerel terminaller",
+      "connection": "Bağlantı",
+      "empty": "Bu kapsamda sekme yok",
+      "search": "Sekme kapsamlarını ara…",
+      "categories": "Kategoriler",
+      "connections": "Bağlantılar",
+      "hint": "↑↓ Seç · Enter Uygula · Esc İptal"
+    },
+    "search": {
+      "title": "Oturumları ara",
+      "placeholder": "Oturumları ara…",
+      "empty": "Eşleşen oturum yok"
+    },
+    "sort": {
+      "title": "Oturumları sırala",
+      "default": "Varsayılan sıra",
+      "name_ascending": "Ad: A–Z",
+      "name_descending": "Ad: Z–A",
+      "connected_first": "Önce bağlı olanlar"
+    },
+    "actions": {
+      "swap_sides": "Kenar Çubuklarının Yerini Değiştir",
+      "enter_zen": "Zen moduna geç",
+      "show_left": "Sol kenar çubuğunu göster",
+      "hide_left": "Sol kenar çubuğunu gizle",
+      "show_right": "Sağ kenar çubuğunu göster",
+      "hide_right": "Sağ kenar çubuğunu gizle",
+      "attention": "Dikkat gerekiyor",
+      "pin": "Kenar çubuğunu sabitle",
+      "float": "Yüzer moda geç",
+      "save_failed": "Çalışma alanı düzeni kaydedilemedi",
+      "expand": "Kenar Çubuğunu Genişlet",
+      "collapse": "Kenar Çubuğunu Daralt",
+      "new_local_terminal": "Yeni Yerel Terminal",
+      "open_pylance_guide": "Pylance Kılavuzunu Aç"
+    },
+    "panels": {
+      "sessions": "Etkin Oturumlar",
+      "sessions_header": "Oturumlar",
+      "connections_header": "Bağlantılar",
+      "saved": "Kayıtlı Bağlantılar",
+      "saved_title": "Kayıtlı Bağlantılar",
+      "sftp": "SFTP",
+      "sftp_sessions": "SFTP Oturumları",
+      "files": "Dosya Yöneticisi",
+      "forwards": "Port Yönlendirme",
+      "forwards_title": "Port Yönlendirme",
+      "runtime": "Kontrol Paneli",
+      "runtime_description": "Bağlantı kullanımını ve topolojisini izleyin",
+      "runtime_overview": "Genel Bakış",
+      "connection_pool": "Bağlantı Havuzu",
+      "connection_matrix": "Bağlantı Matrisi",
+      "ai": "OxideSens",
+      "ai_assistant": "OxideSens (Yakında)",
+      "settings": "Ayarlar",
+      "no_saved_connections": "Kayıtlı bağlantı yok",
+      "no_active_sessions": "Etkin oturum yok",
+      "no_connected_sessions": "Bağlı oturum yok",
+      "import_tooltip": ".oxide dosyasından içe aktar",
+      "export_tooltip": ".oxide dosyasına dışa aktar",
+      "host_tools": "Sunucu Araçları",
+      "more_tools": "Diğer araçlar",
+      "knowledge": "Bilgi Tabanı",
+      "host_monitor": "İzleyici",
+      "gpu": "GPU / NPU",
+      "processes": "İşlemler",
+      "services": "Hizmetler",
+      "logs": "Günlükler",
+      "tmux": "Terminal çoklayıcılar",
+      "tmux_management": "Terminal çoklayıcılar",
+      "session_manager": "Bağlantı Yöneticisi",
+      "open_session_manager": "Bağlantı Yöneticisini Aç",
+      "plugins": "Eklentiler",
+      "activity": "Etkinlik",
+      "event_log": "Denetim",
+      "notifications": "Bildirimler ve Denetim",
+      "saved_connections": "Kayıtlı Bağlantılar",
+      "forwarding": "Port Yönlendirme",
+      "ports": "Portlar",
+      "schedules": "Zamanlamalar",
+      "filesystems": "Diskler",
+      "packages": "Paketler",
+      "redis": "Redis",
+      "container": "Konteyner"
+    },
+    "tooltips": {
+      "switch_to_light": "Açık temaya geç",
+      "switch_to_dark": "Koyu temaya geç",
+      "settings": "Ayarlar",
+      "ai_hint": "OxideSens",
+      "ai_disabled": "OxideSens (Devre dışı — kurulum bilgisi için tıklayın)",
+      "switch_tree": "Ağaç Görünümüne Geç",
+      "switch_host": "Sunucu Görünümüne Geç",
+      "new_connection": "Yeni Bağlantı",
+      "open_in_tab": "Sekmede Aç",
+      "sort": "Sırala",
+      "lock_app": "OxideTerm'i Kilitle",
+      "setup_app_lock": "Uygulama Kilidini Ayarla",
+      "collapse": "Daralt",
+      "privacy_mode_enable": "Gizlilik Modunu Aç (sunucu adreslerini gizle)",
+      "privacy_mode_disable": "Gizlilik Modunu Kapat (sunucu adreslerini göster)"
+    },
+    "active_sessions": "Etkin Oturumlar",
+    "session_removed_count": "{{count}} kaldırıldı",
+    "session_removed_count_skipped": "{{removed}} kaldırıldı · {{skipped}} atlandı",
+    "no_sessions": "Oturum Yok",
+    "add_new_connection": "Yeni bağlantı eklemek için + düğmesine tıklayın",
+    "host_connection": {
+      "local_machine": "Bu makine"
+    },
+    "host_monitor": {
+      "sampling": {
+        "interval": "{{seconds}}sn",
+        "interval_tooltip": "Sistem izleyiciyi her {{seconds}} saniyede bir yenile. Değiştirmek için tıklayın."
+      }
+    },
+    "host_gpu": {
+      "count_suffix": "hızlandırıcı",
+      "sampling": {
+        "loading": "GPU / NPU aygıtları taranıyor...",
+        "interval": "{{seconds}}sn",
+        "interval_tooltip": "GPU / NPU yenileme aralığı: {{seconds}} sn. Değiştirmek için tıklayın."
+      },
+      "unavailable": "Bu sunucuda desteklenen bir GPU / NPU izleme aracı bulunamadı.",
+      "unsupported": "GPU / NPU izleme bu işletim sisteminde desteklenmiyor.",
+      "no_devices": "Desteklenen GPU / NPU aygıtı bulunamadı.",
+      "error": "GPU / NPU verileri yüklenemedi",
+      "actions": {
+        "refresh": "GPU / NPU verilerini yenile"
+      },
+      "summary": {
+        "utilization": "Ortalama kullanım",
+        "memory": "Aygıt belleği",
+        "shared_memory": "Kullanılan paylaşımlı bellek",
+        "temperature": "En yüksek sıcaklık",
+        "power": "Toplam güç"
+      },
+      "columns": {
+        "device": "Aygıt",
+        "utilization": "Kullanım",
+        "memory": "Bellek"
+      },
+      "details": {
+        "uuid": "UUID",
+        "driver": "Sürücü",
+        "performance_state": "Performans",
+        "health": "Sağlık",
+        "temperature": "Sıcaklık",
+        "power": "Güç",
+        "fan": "Fan"
+      },
+      "processes": {
+        "unavailable": "Bu aygıt için işlem metrikleri kullanılamıyor.",
+        "title": "Hesaplama işlemleri",
+        "empty": "Bu aygıtı kullanan hesaplama işlemi yok."
+      }
+    },
+    "host_processes": {
+      "search_placeholder": "İşlemleri ara...",
+      "count_suffix": "işlem",
+      "sampling": "İşlemler taranıyor...",
+      "empty": "Eşleşen işlem yok",
+      "unknown": "Bilinmiyor",
+      "elapsed": "Geçen süre",
+      "filters": {
+        "all": "Tümü",
+        "running": "Çalışıyor",
+        "high_cpu": "Yüksek CPU",
+        "high_memory": "Yüksek Bellek"
+      },
+      "sort": {
+        "cpu": "CPU",
+        "memory": "Bellek",
+        "pid": "PID",
+        "command": "Komut",
+        "user": "Kullanıcı"
+      },
+      "states": {
+        "running": "Çalışıyor",
+        "sleeping": "Uyuyor",
+        "waiting": "Bekliyor",
+        "stopped": "Durduruldu",
+        "zombie": "Zombi",
+        "idle": "Boşta",
+        "unknown": "Bilinmiyor"
+      },
+      "actions": {
+        "column": "Eylemler",
+        "term": "Sonlandır",
+        "kill": "Öldür",
+        "stop": "Duraklat",
+        "cont": "Sürdür",
+        "renice": "Öncelik",
+        "apply": "Ayarla",
+        "renice_placeholder": "nice"
+      },
+      "confirm": {
+        "title": "İşlem eylemini onayla",
+        "cancel": "İptal",
+        "term_desc": "PID {{pid}} ({{command}}) işlemine TERM sinyali gönderilsin mi?",
+        "kill_desc": "PID {{pid}} ({{command}}) işlemi KILL ile zorla sonlandırılsın mı? Bu işlem geri alınamaz.",
+        "stop_desc": "PID {{pid}} ({{command}}) işlemi STOP ile duraklatılsın mı?",
+        "cont_desc": "PID {{pid}} ({{command}}) işlemi CONT ile sürdürülsün mü?",
+        "renice_desc": "PID {{pid}} ({{command}}) işleminin önceliği değiştirilsin mi?"
+      },
+      "toast": {
+        "invalid_nice": "-20 ile 19 arasında bir öncelik değeri girin.",
+        "action_succeeded": "PID {{pid}} için işlem eylemi tamamlandı."
+      },
+      "sampling_interval": "{{seconds}}sn",
+      "sampling_interval_tooltip": "İşlemleri her {{seconds}} saniyede bir yenile. Değiştirmek için tıklayın."
+    },
+    "host_docker": {
+      "toast": {
+        "action_succeeded": "{{name}} için Docker eylemi tamamlandı."
+      }
+    },
+    "host_container": {
+      "stats_failed": "Konteyner kaynak kullanımı okunamadı",
+      "sudo": {
+        "denied": "Docker için izin reddedildi",
+        "daemon": "Docker'a bağlanılamadı",
+        "missing": "Docker araçları bulunamadı",
+        "failed": "Docker izlenemedi",
+        "retry": "sudo ile yeniden dene",
+        "prompt": "Bu sunucuda Docker konteyner listesini ve kaynak kullanımını okumak için sudo kullanın. Parola kaydedilmez.",
+        "password": "Uzak sudo parolası",
+        "active": "Docker · sudo · Salt okunur",
+        "auth_failed": "sudo yetkilendirmesi başarısız oldu veya iptal edildi",
+        "expired": "sudo yetkilendirmesinin süresi doldu. Yenileme duraklatıldı.",
+        "reauthorize": "Yeniden yetkilendir",
+        "stop": "sudo izlemeyi durdur"
+      },
+      "sampling": {
+        "interval": "{{seconds}}sn",
+        "interval_tooltip": "Konteynerleri her {{seconds}} saniyede bir yenile. Değiştirmek için tıklayın."
+      },
+      "engines": {
+        "docker": "Docker",
+        "nerdctl": "nerdctl",
+        "podman": "Podman",
+        "wslc": "wslc"
+      },
+      "transports": {
+        "socket": "Soket",
+        "tcp": "TCP",
+        "cli": "CLI"
+      },
+      "tabs": {
+        "containers": "Konteynerler",
+        "images": "İmajlar",
+        "volumes": "Birimler",
+        "networks": "Ağlar",
+        "pods": "Podlar",
+        "registries": "Kayıt Defterleri"
+      },
+      "search_placeholder": "Ara",
+      "loading": "Yükleniyor…",
+      "unavailable": "Ulaşılabilir konteyner motoru yok.",
+      "error": "Konteyner verileri yüklenemedi",
+      "counts": {
+        "containers": "konteyner",
+        "images": "imaj",
+        "volumes": "birim",
+        "networks": "ağ",
+        "pods": "pod",
+        "registries": "Kayıt Defterleri"
+      },
+      "pod_containers": "{{count}} konteyner",
+      "empty": {
+        "discovery_failed": "Konteyner motoru algılanamadı",
+        "containers": "Konteyner yok",
+        "images": "İmaj yok",
+        "volumes": "Birim yok",
+        "networks": "Ağ yok",
+        "pods": "Pod yok",
+        "no_engine": "Konteyner motoru algılanmadı",
+        "registries": "Kimliği doğrulanmış kayıt defteri yok"
+      },
+      "states": {
+        "running": "Çalışıyor",
+        "exited": "Çıkış yaptı",
+        "created": "Oluşturuldu",
+        "paused": "Duraklatıldı",
+        "restarting": "Yeniden başlıyor",
+        "removing": "Kaldırılıyor",
+        "stopped": "Durduruldu",
+        "dead": "Ölü",
+        "degraded": "Bozulmuş",
+        "unknown": "Bilinmiyor"
+      },
+      "actions": {
+        "kill": "Zorla kapat",
+        "prune_containers": "Durmuş konteynerleri sil",
+        "disk_usage": "Disk kullanımı",
+        "start": "Başlat",
+        "stop": "Durdur",
+        "restart": "Yeniden başlat",
+        "pause": "Duraklat",
+        "unpause": "Sürdür",
+        "remove": "Kaldır",
+        "prune": "Temizle",
+        "inspect": "İncele",
+        "logs": "Günlükler",
+        "follow_logs": "Günlükleri izle",
+        "exec": "Kabuk",
+        "refresh": "Yenile",
+        "history": "Geçmiş",
+        "run": "Çalıştır",
+        "pull": "Çek",
+        "push": "Gönder",
+        "build": "Derle",
+        "login": "Oturum aç",
+        "create": "Oluştur",
+        "tag": "Etiketle",
+        "save": "Kaydet",
+        "usage": "Kullananlar",
+        "rename": "Yeniden adlandır",
+        "attach": "Bağlan",
+        "prune_unused": "Kullanılmayanları temizle",
+        "load": "Yükle",
+        "import": "İçe aktar",
+        "export": "Dışa aktar",
+        "copy": "Kopyala",
+        "copy_id": "Kimliği kopyala",
+        "manifest": "Manifest"
+      },
+      "sort": {
+        "cpu": "CPU",
+        "memory": "Bellek",
+        "size": "Boyut",
+        "time": "Zaman"
+      },
+      "confirm": {
+        "title": "Eylemi onayla",
+        "cancel": "İptal"
+      },
+      "confirms": {
+        "kill": "{{name}} zorla kapatılsın mı? Kaydedilmemiş veriler kaybolur.",
+        "prune_containers": "Durdurulmuş tüm konteynerler kaldırılsın mı?",
+        "start": "{{name}} başlatılsın mı?",
+        "stop": "{{name}} durdurulsun mu?",
+        "restart": "{{name}} yeniden başlatılsın mı?",
+        "pause": "{{name}} duraklatılsın mı?",
+        "unpause": "{{name}} sürdürülsün mü?",
+        "remove": "{{name}} kaldırılsın mı? Bu işlem geri alınamaz.",
+        "remove_image": "{{name}} imajı kaldırılsın mı? Bu işlem geri alınamaz.",
+        "prune_images": "Askıda kalan tüm imajlar kaldırılsın mı?",
+        "prune_all_images": "Kullanılmayan tüm imajlar kaldırılsın mı?",
+        "remove_volume": "{{name}} birimi kaldırılsın mı? Depolanan veriler silinir.",
+        "prune_volumes": "Kullanılmayan tüm birimler kaldırılsın mı?",
+        "remove_network": "{{name}} ağı kaldırılsın mı?",
+        "prune_networks": "Kullanılmayan tüm ağlar kaldırılsın mı?",
+        "pod_start": "{{name}} podu başlatılsın mı?",
+        "pod_stop": "{{name}} podu durdurulsun mu?",
+        "pod_restart": "{{name}} podu yeniden başlatılsın mı?",
+        "pod_remove": "{{name}} podu kaldırılsın mı? Bu işlem geri alınamaz.",
+        "pod_pause": "{{name}} podu duraklatılsın mı?",
+        "pod_unpause": "{{name}} podu sürdürülsün mü?"
+      },
+      "captures": {
+        "failed": "Konteyner ayrıntıları yüklenemedi",
+        "loading": "Yükleniyor…",
+        "close": "Kapat",
+        "empty": "Gösterilecek öğe yok.",
+        "truncated": "{{count}} satır daha gizlendi."
+      },
+      "toast": {
+        "action_succeeded": "{{name}} başarılı oldu.",
+        "capture_failed": "Konteyner bilgileri alınamadı",
+        "terminal_opened": "Terminal açıldı.",
+        "copied": "Kopyalandı: {{name}}"
+      },
+      "columns": {
+        "pid": "PID",
+        "name": "Ad",
+        "cpu": "CPU",
+        "memory": "Bellek"
+      },
+      "inputs": {
+        "run_name_placeholder": "Konteyner adı (isteğe bağlı)",
+        "run_ports_placeholder": "Portlar (satır başına bir): 8080:80",
+        "run_volumes_placeholder": "Birimler (satır başına bir): /host:/ctr:ro",
+        "run_command_placeholder": "Komut: /bin/sh",
+        "run_detached": "-d arka planda",
+        "run_interactive": "-it etkileşimli",
+        "run_auto_remove": "--rm çıkışta sil",
+        "run_title": "Konteyner çalıştır",
+        "run_placeholder": "imaj [komut]",
+        "pull_title": "İmaj çek",
+        "registry_placeholder": "Kayıt defteri (varsayılan: docker.io)",
+        "pull_placeholder": "nginx:alpine",
+        "push_title": "İmaj gönder",
+        "push_placeholder": "my-app:latest",
+        "build_title": "İmaj derle",
+        "build_placeholder": "-t ad:etiket .",
+        "tag_title": "İmajı etiketle",
+        "tag_placeholder": "kayıt-defteri/imaj:etiket",
+        "save_title": "İmajı kaydet",
+        "save_placeholder": "/yol/imaj.tar",
+        "load_title": "İmaj yükle",
+        "load_placeholder": "/yol/imaj.tar",
+        "import_title": "İmaj içe aktar",
+        "import_placeholder": "/yol/rootfs.tar ad:etiket",
+        "export_title": "Konteyneri dışa aktar",
+        "export_placeholder": "/yol/rootfs.tar",
+        "copy_title": "Dosyaları kopyala",
+        "copy_placeholder": "/kaynak /hedef",
+        "volume_title": "Birim oluştur",
+        "volume_placeholder": "ad",
+        "network_title": "Ağ oluştur",
+        "network_placeholder": "ad [sürücü]",
+        "pod_title": "Pod oluştur",
+        "pod_placeholder": "ad",
+        "rename_title": "Konteyneri yeniden adlandır",
+        "rename_placeholder": "yeni ad",
+        "login_title": "Kayıt defterinde oturum aç",
+        "login_placeholder": "kayıt defteri"
+      },
+      "sources": {
+        "docker": "Docker",
+        "podman": "Podman"
+      }
+    },
+    "host_redis": {
+      "keys_failed": "Redis anahtarları yüklenemedi",
+      "read_failed": "Redis değeri okunamadı",
+      "permission_denied": "Bu hesap söz konusu işlemi gerçekleştirmek için izne sahip değil.",
+      "select_endpoint": "Bir Redis hizmeti seçin",
+      "loading": "Redis algılanıyor...",
+      "unavailable": "Bu sunucuda Redis araçları kullanılamıyor.",
+      "no_endpoint": "Çalışan Redis sunucusu veya Redis konteyneri yok.",
+      "auth_required": "Anahtarlara göz atmak için Redis parolasını girin.",
+      "password_placeholder": "Parola (isteğe bağlı)",
+      "search_placeholder": "Anahtar ara",
+      "keys_empty": "Anahtar bulunamadı.",
+      "key_count": "{{count}} anahtar",
+      "endpoint_hint": "Uç noktalar",
+      "browse_unsupported": "Bu sunucu Redis anahtarlarına göz atmayı desteklemiyor.",
+      "tree_current": "{current}",
+      "filter_all_databases": "Tüm veritabanlarını göster",
+      "filter_only_with_keys": "Yalnızca anahtar içeren veritabanlarını göster",
+      "value": {
+        "confirm": "Tamam",
+        "cancel": "İptal",
+        "ttl_placeholder": "Saniye",
+        "ttl_never_action": "Süresiz",
+        "truncated": "İlk {{count}} satır gösteriliyor.",
+        "edit_conflict": "Değer sunucuda değişti. Kaydetmeden önce yeniden yükleyin.",
+        "edit_unsupported": "Bu değer güvenli şekilde düzenlenemeyen baytlar veya satır sonları içeriyor.",
+        "type": "Tür",
+        "size": "Boyut",
+        "ttl": "TTL",
+        "ttl_never": "Süresiz",
+        "ttl_missing": "Anahtar artık mevcut değil",
+        "ttl_seconds": "{{seconds}}sn",
+        "loading": "Değer yükleniyor...",
+        "empty": "Boş değer",
+        "unsupported": "{{type}} türündeki değerler gösterilmiyor.",
+        "view_text": "Metin",
+        "view_json": "JSON",
+        "edit_capped": "Koleksiyon güvenli şekilde düzenlemek için çok büyük"
+      },
+      "rename": {
+        "placeholder": "Yeni anahtar adı",
+        "invalid": "Farklı bir anahtar adı girin."
+      },
+      "set_value": {
+        "format_json": "Biçimlendir",
+        "key": "{{db}} · {{key}}",
+        "json_hint": "JSON görünümü: değer geçerli JSON olmalıdır.",
+        "text_hint": "Metin görünümü: her değer kabul edilir.",
+        "confirm": "Ayarla",
+        "invalid_json": "Satır {{line}}, sütun {{column}} konumunda geçersiz JSON"
+      },
+      "create_key": {
+        "ttl": "TTL",
+        "ttl_expires": "Süreli",
+        "member_placeholder": "Üye",
+        "score_placeholder": "Puan",
+        "invalid_score": "Sayısal bir puan girin.",
+        "title": "Yeni anahtar",
+        "name_placeholder": "yeni:anahtar:adı",
+        "type": "Tür",
+        "types": {
+          "string": "string",
+          "hash": "hash",
+          "list": "list",
+          "set": "set",
+          "sorted_set": "sorted set",
+          "json": "json"
+        },
+        "ttl_never": "Süresiz",
+        "ttl_placeholder": "TTL (saniye)",
+        "value_placeholder": "Değer",
+        "value_hint": "Değer olduğu gibi yazılır.",
+        "json_hint": "Değer geçerli JSON olmalıdır.",
+        "field_placeholder": "Alan",
+        "element_placeholder": "Değer / öğe",
+        "add_entry": "Ekle",
+        "remove_entry": "Kaldır",
+        "entries_empty": "Henüz kayıt yok.",
+        "hash_hint": "Her kayıt HSET alan değer komutuyla eklenir.",
+        "list_hint": "Her kayıt RPUSH komutuyla sona eklenir.",
+        "set_hint": "Her kayıt SADD komutuyla eklenir.",
+        "zset_hint": "Her üye ZADD üye puan komutuyla eklenir.",
+        "confirm": "Oluştur",
+        "cancel": "İptal",
+        "invalid_name": "Geçerli bir anahtar adı girin.",
+        "invalid_ttl": "0'dan büyük tam saniye cinsinden bir TTL girin.",
+        "invalid_field": "Sekme karakteri içermeyen bir alan adı girin.",
+        "empty_entries": "En az bir kayıt ekleyin.",
+        "exists": "Bu anahtar zaten mevcut."
+      },
+      "delete": {
+        "loaded_only": "Yalnızca burada yüklenen {{loaded}} anahtar silinir; veritabanında toplam {{total}} anahtar vardır.",
+        "title": "Anahtarı sil",
+        "description": "{{key}} silinsin mi? Bu işlem geri alınamaz.",
+        "confirm": "Sil",
+        "cancel": "İptal",
+        "prefix_description": "{{prefix}} altındaki {{count}} anahtarın tümü silinsin mi?",
+        "more": "+{{count}} daha"
+      },
+      "error": "Redis algılaması başarısız oldu",
+      "actions": {
+        "refresh": "Redis'i tara",
+        "new_key": "Anahtar oluştur",
+        "copy_key": "Anahtarı kopyala",
+        "copy_value": "Değeri kopyala",
+        "rename": "Yeniden adlandır",
+        "set_value": "Değeri ayarla",
+        "delete": "Anahtarı sil",
+        "close": "Kapat",
+        "delete_prefix": "Alt ağacı sil"
+      },
+      "toast": {
+        "ttl_updated": "TTL güncellendi: {{key}}",
+        "key_copied": "Anahtar kopyalandı: {{key}}",
+        "value_copied": "Değer kopyalandı: {{key}}",
+        "value_copy_failed": "{{key}} değeri kopyalanamadı.",
+        "value_set": "Değer değiştirildi: {{key}}",
+        "key_deleted": "Anahtar silindi: {{key}}",
+        "key_renamed": "Anahtar adı {{key}} olarak değiştirildi",
+        "key_created": "Anahtar oluşturuldu: {{key}}",
+        "prefix_delete_incomplete": "Anahtar listesi eksik olduğu için alt ağaç silinmedi."
+      }
+    },
+    "host_services": {
+      "search_placeholder": "Hizmetleri ara...",
+      "count_suffix": "hizmet",
+      "sampling": "Hizmetler taranıyor...",
+      "empty": "Eşleşen hizmet yok",
+      "unavailable": "Bu sunucuda hizmet yöneticisi kullanılamıyor.",
+      "error": "Hizmet listesi yüklenemedi",
+      "capability": {
+        "full": "Tam destek",
+        "partial": "Kısmi destek",
+        "unknown": "Destek bilinmiyor"
+      },
+      "columns": {
+        "service": "Hizmet",
+        "state": "Durum",
+        "enabled": "Etkin",
+        "pid": "PID",
+        "description": "Açıklama",
+        "load": "Yükleme",
+        "sub_state": "Alt durum"
+      },
+      "states": {
+        "running": "Çalışıyor",
+        "stopped": "Durduruldu",
+        "failed": "Başarısız",
+        "activating": "Başlatılıyor",
+        "deactivating": "Durduruluyor",
+        "reloading": "Yeniden yükleniyor",
+        "unknown": "Bilinmiyor"
+      },
+      "enabled": {
+        "enabled": "Etkin",
+        "disabled": "Devre dışı",
+        "masked": "Maskeli",
+        "static": "Statik",
+        "unknown": "Bilinmiyor"
+      },
+      "actions": {
+        "refresh": "Hizmetleri yenile",
+        "logs": "Günlükleri gör",
+        "follow_logs": "Günlükleri izle",
+        "start": "Başlat",
+        "stop": "Durdur",
+        "restart": "Yeniden başlat",
+        "reload": "Yeniden yükle",
+        "enable": "Etkinleştir",
+        "disable": "Devre dışı bırak"
+      },
+      "follow_title": "Hizmet günlükleri: {{name}}",
+      "logs": {
+        "title": "Günlükler: {{name}}",
+        "loading": "Günlükler yükleniyor...",
+        "empty": "Son günlük kaydı yok.",
+        "close": "Günlükleri kapat"
+      },
+      "confirm": {
+        "title": "Hizmet eylemini onayla",
+        "cancel": "İptal",
+        "start_desc": "{{id}} ({{name}}) hizmeti başlatılsın mı?",
+        "stop_desc": "{{id}} ({{name}}) hizmeti durdurulsun mu? Çalışan işlemler kesintiye uğrayabilir.",
+        "restart_desc": "{{id}} ({{name}}) hizmeti yeniden başlatılsın mı? Çalışan işlemler kesintiye uğrar.",
+        "reload_desc": "{{id}} ({{name}}) hizmeti yeniden yüklensin mi?",
+        "enable_desc": "{{id}} ({{name}}) hizmeti başlangıçta etkinleştirilsin mi?",
+        "disable_desc": "{{id}} ({{name}}) hizmeti başlangıçta devre dışı bırakılsın mı?"
+      },
+      "toast": {
+        "logs_failed": "Hizmet günlükleri yüklenemedi.",
+        "follow_opened": "{{name}} günlükleri izleniyor.",
+        "action_succeeded": "{{name}} için hizmet eylemi tamamlandı."
+      }
+    },
+    "host_logs": {
+      "search_placeholder": "Günlüklerde ara...",
+      "count_suffix": "günlük",
+      "loading": "Günlükler yükleniyor...",
+      "empty": "Eşleşen günlük yok",
+      "unavailable": "Bu sunucuda sistem günlükleri kullanılamıyor.",
+      "error": "Sistem günlükleri yüklenemedi",
+      "capability": {
+        "full": "Tam destek",
+        "partial": "Kısmi destek",
+        "unknown": "Destek bilinmiyor"
+      },
+      "presets": {
+        "all": "Tümü",
+        "errors": "Hatalar",
+        "auth": "SSH/Kimlik",
+        "kernel": "Çekirdek",
+        "system": "Sistem"
+      },
+      "columns": {
+        "time": "Zaman",
+        "level": "Düzey",
+        "source": "Kaynak",
+        "unit": "Birim",
+        "message": "Mesaj"
+      },
+      "levels": {
+        "error": "Hata",
+        "warning": "Uyarı",
+        "info": "Bilgi",
+        "debug": "Hata ayıklama",
+        "unknown": "Bilinmiyor"
+      },
+      "actions": {
+        "refresh": "Günlükleri yenile",
+        "follow": "Günlükleri izle"
+      },
+      "follow_title": "Sistem günlükleri: {{preset}}",
+      "toast": {
+        "snapshot_loaded": "{{count}} günlük kaydı yüklendi.",
+        "follow_opened": "{{preset}} günlükleri izleniyor."
+      }
+    },
+    "multiplexer": {
+      "refresh": "Oturumları yenile",
+      "open": "Terminali aç",
+      "focus": "Odakla",
+      "new_workspace": "Yeni çalışma alanı",
+      "new_tab": "Yeni sekme",
+      "split": "Bölmeyi ayır",
+      "loading": "Yükleniyor…",
+      "empty": "Eşleşen oturum yok",
+      "unavailable": "Bu çoklayıcı seçili sunucuda yüklü değil.",
+      "failed": "Oturum bilgileri alınamadı",
+      "server_not_running": "Çoklayıcı sunucusu çalışmıyor. Başlatmak için bağlan düğmesini kullanın.",
+      "sampling": "Çoklayıcı oturumları taranıyor…",
+      "error": "Oturumlar yüklenemedi",
+      "sessions_title": "Oturumlar",
+      "search_empty": "Eşleşme yok",
+      "search_child_empty": "Bu oturumda eşleşen nesne yok",
+      "workspace_empty": "Bu oturumda çalışma alanı yok",
+      "last_refreshed": "Güncellendi",
+      "attach_title": "Çoklayıcı",
+      "focused": "odaklı",
+      "restore_error": "geri yükleme hatası",
+      "orphan_agent": "bağlantısız aracı",
+      "row_space": "çalışma alanı",
+      "row_tab": "sekme",
+      "row_pane": "bölme",
+      "tabs_suffix": "sekme",
+      "tabs_suffix_one": "sekme",
+      "panes_suffix": "bölme",
+      "panes_suffix_one": "bölme",
+      "status": {
+        "working": "çalışıyor",
+        "blocked": "engellendi",
+        "idle": "boşta",
+        "done": "tamamlandı",
+        "unknown": "bilinmiyor"
+      },
+      "actions": {
+        "refresh": "Yenile",
+        "agent_attach": "Aracıya bağlan",
+        "session_attach": "Oturuma bağlan",
+        "session_stop": "Oturumu durdur",
+        "session_delete": "Oturumu sil",
+        "new_session": "Yeni oturum",
+        "new_workspace": "Yeni çalışma alanı",
+        "rename": "Yeniden adlandır",
+        "close": "Kapat",
+        "send": "Komut çalıştır",
+        "read": "Çıktıyı oku"
+      },
+      "confirm": {
+        "title": "Çoklayıcı eylemini onayla",
+        "cancel": "İptal",
+        "run": "Onayla",
+        "close_workspace": "{{session}} oturumundaki {{name}} ({{target}}) çalışma alanı kapatılsın mı? İçindeki tüm sekmeler ve bölmeler durdurulur.",
+        "close_tab": "{{session}} oturumundaki {{name}} ({{target}}) sekmesi kapatılsın mı? İçindeki tüm bölmeler durdurulur.",
+        "close_pane": "{{session}} oturumundaki {{name}} ({{target}}) bölmesi kapatılsın mı? İçindeki çalışma durdurulur.",
+        "stop_session": "{{name}} oturumu durdurulsun mu? Oturumdaki tüm çalışma alanları ve aracılar durdurulur.",
+        "delete_session": "Durdurulmuş {{name}} oturumu silinsin mi? Kayıtlı durumu kaldırılır."
+      },
+      "inputs": {
+        "new_session": "Yeni oturum",
+        "new_session_hint": "Oturum adı",
+        "new_workspace": "Yeni çalışma alanı",
+        "new_workspace_hint": "ad [/uzak/yol]",
+        "rename_workspace": "Çalışma alanını yeniden adlandır",
+        "rename_tab": "Sekmeyi yeniden adlandır",
+        "rename_pane": "Bölmeyi yeniden adlandır",
+        "rename_hint": "Yeni ad",
+        "run_pane": "Bölmede komut çalıştır",
+        "run_pane_hint": "Bölmeye yazılacak komut",
+        "error_required": "Önce bir değer girin.",
+        "error_rejected": "Çoklayıcı bu değeri reddetti."
+      },
+      "read": {
+        "title": "Çıktı: {{pane}}",
+        "loading": "Çıktı yükleniyor…",
+        "empty": "Çıktı yok.",
+        "close": "Kapat"
+      },
+      "toast": {
+        "action_succeeded": "{{target}} için çoklayıcı eylemi tamamlandı.",
+        "read_failed": "Bölme çıktısı okunamadı.",
+        "attach_opened": "Çoklayıcı bir terminal penceresinde açıldı."
+      }
+    },
+    "host_tmux": {
+      "search_placeholder": "Oturumları ara…",
+      "count_suffix": "oturum",
+      "loading": "tmux oturumları yükleniyor...",
+      "empty": "Eşleşen tmux oturumu yok",
+      "unavailable": "Bu sunucuda tmux kullanılamıyor.",
+      "error": "tmux oturumları yüklenemedi",
+      "capability": {
+        "full": "Tam destek",
+        "partial": "Kısmi destek",
+        "unknown": "Destek bilinmiyor"
+      },
+      "columns": {
+        "session": "Oturum",
+        "attached": "Bağlı",
+        "windows": "Pencereler",
+        "panes": "Bölmeler",
+        "activity": "Etkinlik",
+        "created": "Oluşturulma"
+      },
+      "attached": {
+        "yes": "Bağlı",
+        "no": "Ayrılmış"
+      },
+      "actions": {
+        "new_session": "Yeni oturum",
+        "refresh": "tmux'ı yenile",
+        "attach": "Bağlan",
+        "kill_session": "Oturumu sonlandır",
+        "rename_session": "Oturumu yeniden adlandır",
+        "rename_window": "Pencereyi yeniden adlandır",
+        "kill_window": "Pencereyi sonlandır",
+        "kill_pane": "Bölmeyi sonlandır",
+        "send_command": "Komut gönder"
+      },
+      "active_window": "Etkin #{{index}} {{name}}",
+      "no_active_window": "Etkin pencere yok",
+      "attach_title": "tmux: {{name}}",
+      "new_session_title": "Yeni tmux oturumu",
+      "new_session_name": "yeni oturum",
+      "confirm": {
+        "title": "tmux eylemini onayla",
+        "cancel": "İptal",
+        "kill_session_desc": "{{id}} ({{name}}) tmux oturumu sonlandırılsın mı? Bu oturumdaki tüm pencereler ve bölmeler kapatılacak.",
+        "kill_window_desc": "{{name}} oturumundaki {{target}} tmux penceresi sonlandırılsın mı? Bu penceredeki tüm bölmeler kapatılacak.",
+        "kill_pane_desc": "{{name}} oturumundaki {{target}} tmux bölmesi sonlandırılsın mı? Çalışan komutu sonlandırılacak.",
+        "action_desc": "{{name}} oturumundaki {{target}} üzerinde tmux eylemi çalıştırılsın mı?"
+      },
+      "toast": {
+        "snapshot_loaded": "{{count}} tmux oturumu yüklendi.",
+        "attach_opened": "{{name}} oturumuna bağlanılıyor.",
+        "new_session_opened": "{{name}} açılıyor.",
+        "action_succeeded": "{{target}} için tmux eylemi tamamlandı.",
+        "input_required": "Devam etmeden önce bir değer girin."
+      },
+      "input": {
+        "rename_session_title": "Oturumu yeniden adlandır",
+        "rename_window_title": "Pencereyi yeniden adlandır",
+        "send_command_title": "Bölmeye komut gönder",
+        "rename_session_desc": "{{target}} oturumu için yeni bir ad belirleyin.",
+        "rename_window_desc": "{{name}} oturumundaki {{target}} penceresi için yeni bir ad belirleyin.",
+        "send_command_desc": "{{name}} oturumundaki {{target}} bölmesine sonunda Enter olacak şekilde bir komut gönderin.",
+        "rename_session_placeholder": "Oturum adı",
+        "rename_window_placeholder": "Pencere adı",
+        "send_command_placeholder": "Gönderilecek komut"
+      }
+    },
+    "host_schedules": {
+      "search_placeholder": "Zamanlamaları ara...",
+      "count_suffix": "görev",
+      "loading": "Zamanlamalar taranıyor...",
+      "empty": "Eşleşen zamanlanmış görev yok",
+      "unavailable": "Bu sunucuda zamanlanmış görev araçları kullanılamıyor.",
+      "error": "Zamanlanmış görevler yüklenemedi",
+      "capability": {
+        "full": "Tam destek",
+        "partial": "Kısmi destek",
+        "unknown": "Destek bilinmiyor"
+      },
+      "filters": {
+        "all": "Tümü",
+        "enabled": "Etkin",
+        "disabled": "Devre dışı",
+        "systemd": "systemd",
+        "cron": "cron",
+        "launchd": "launchd",
+        "windows": "Windows",
+        "failed": "Başarısız"
+      },
+      "sources": {
+        "systemd": "systemd",
+        "cron": "cron",
+        "anacron": "anacron",
+        "at": "at",
+        "launchd": "launchd",
+        "windows": "Windows",
+        "unknown": "Bilinmiyor"
+      },
+      "enabled": {
+        "enabled": "Etkin",
+        "disabled": "Devre dışı",
+        "static": "Statik",
+        "masked": "Maskeli",
+        "unknown": "Bilinmiyor"
+      },
+      "active": {
+        "active": "Etkin",
+        "inactive": "Pasif",
+        "failed": "Başarısız",
+        "unknown": "Bilinmiyor"
+      },
+      "columns": {
+        "task": "Görev",
+        "source": "Kaynak",
+        "state": "Durum",
+        "enabled": "Etkin",
+        "next": "Sonraki",
+        "last": "Son",
+        "user": "Kullanıcı",
+        "schedule": "Zamanlama",
+        "command": "Komut",
+        "result": "Sonuç",
+        "description": "Açıklama",
+        "unit": "Birim"
+      },
+      "actions": {
+        "refresh": "Zamanlamaları yenile",
+        "diagnostic": "Tanılama terminalini aç",
+        "logs": "Günlükleri gör",
+        "follow_logs": "Günlükleri izle",
+        "enable": "Etkinleştir",
+        "disable": "Devre dışı bırak",
+        "run_now": "Şimdi çalıştır"
+      },
+      "diagnostic_title": "Zamanlama tanılaması",
+      "follow_title": "Zamanlama günlükleri: {{name}}",
+      "logs": {
+        "title": "Günlükler: {{name}}",
+        "loading": "Günlükler yükleniyor...",
+        "empty": "Son günlük kaydı yok.",
+        "close": "Günlükleri kapat"
+      },
+      "confirm": {
+        "title": "Zamanlanmış görev eylemini onayla",
+        "cancel": "İptal",
+        "enable_desc": "{{name}} zamanlanmış görevi etkinleştirilsin mi? Birim: {{unit}}.",
+        "disable_desc": "{{name}} zamanlanmış görevi devre dışı bırakılsın mı? Birim: {{unit}}. Gelecek çalıştırmalar durabilir.",
+        "run_now_desc": "{{name}} zamanlanmış görevi şimdi çalıştırılsın mı? Birim: {{unit}}."
+      },
+      "toast": {
+        "snapshot_loaded": "{{count}} zamanlanmış görev yüklendi.",
+        "diagnostic_opened": "Zamanlama tanılaması açıldı.",
+        "follow_opened": "{{name}} için zamanlama günlüğü izleme açıldı.",
+        "logs_failed": "Zamanlama günlükleri yüklenemedi.",
+        "enable_succeeded": "{{name}} etkinleştirildi.",
+        "disable_succeeded": "{{name}} devre dışı bırakıldı.",
+        "run_now_started": "{{name}} başlatıldı."
+      }
+    },
+    "host_ports": {
+      "search_placeholder": "Portları ara...",
+      "count_suffix": "port",
+      "loading": "Portlar taranıyor...",
+      "empty": "Eşleşen port yok",
+      "unavailable": "Bu sunucuda port bilgileri kullanılamıyor.",
+      "error": "Port listesi yüklenemedi",
+      "capability": {
+        "full": "Tam destek",
+        "partial": "Kısmi destek",
+        "unknown": "Destek bilinmiyor"
+      },
+      "filters": {
+        "all": "Tümü",
+        "listening": "Dinlemede",
+        "connected": "Bağlı",
+        "tcp": "TCP",
+        "udp": "UDP",
+        "risky": "Yüksek risk"
+      },
+      "columns": {
+        "local": "Yerel adres",
+        "protocol": "Protokol",
+        "state": "Durum",
+        "pid": "PID",
+        "process": "İşlem",
+        "remote": "Uzak adres",
+        "user": "Kullanıcı",
+        "command": "Komut",
+        "source": "Kaynak",
+        "inode": "Inode"
+      },
+      "states": {
+        "listening": "Dinlemede",
+        "established": "Kurulu",
+        "open": "Açık",
+        "time_wait": "Zaman bekleme",
+        "close_wait": "Kapanış bekleme",
+        "unknown": "Bilinmiyor"
+      },
+      "actions": {
+        "refresh": "Portları yenile",
+        "diagnostic": "Tanılama terminalini aç",
+        "kill_process": "İşlemi durdur",
+        "copy_kill_command": "Durdurma komutunu kopyala",
+        "copy_endpoint": "Adresi kopyala",
+        "jump_process": "İşlemi bul"
+      },
+      "diagnostic_title": "Port tanılaması",
+      "toast": {
+        "snapshot_loaded": "{{count}} port yüklendi.",
+        "diagnostic_opened": "Port tanılaması açıldı.",
+        "copied_endpoint": "{{endpoint}} kopyalandı.",
+        "kill_command_copied": "Kopyalandı: {{command}}"
+      }
+    },
+    "host_filesystems": {
+      "search_placeholder": "Dosya sistemlerini ara...",
+      "count_suffix": "öğe",
+      "loading": "Diskler taranıyor...",
+      "empty": "Eşleşen dosya sistemi girdisi yok",
+      "unavailable": "Bu sunucuda dosya sistemi araçları kullanılamıyor.",
+      "error": "Dosya sistemi listesi yüklenemedi",
+      "capability": {
+        "full": "Tam destek",
+        "partial": "Kısmi destek",
+        "unknown": "Destek bilinmiyor"
+      },
+      "filters": {
+        "all": "Tümü",
+        "mounts": "Bağlamalar",
+        "read_only": "Salt okunur",
+        "high_usage": "Yüksek kullanım",
+        "inode_pressure": "Inode baskısı",
+        "large_items": "Büyük öğeler",
+        "blocks": "Bloklar",
+        "attention": "Dikkat",
+        "inode_hotspots": "Inode / dosya sayısı"
+      },
+      "columns": {
+        "path": "Yol",
+        "kind": "Tür",
+        "usage": "Kullanım",
+        "inode": "Inode",
+        "fs": "FS",
+        "size": "Boyut",
+        "read_only": "RO",
+        "device": "Aygıt",
+        "used_available": "Kullanılan / boş",
+        "source": "Kaynak",
+        "detail": "Ayrıntı",
+        "options": "Seçenekler",
+        "attention": "Dikkat"
+      },
+      "kinds": {
+        "mount": "Bağlama",
+        "large_dir": "Büyük dizin",
+        "large_file": "Büyük dosya",
+        "block": "Blok",
+        "unknown": "Bilinmiyor",
+        "inode_dir": "Inode yoğunluğu",
+        "count_dir": "Dosya yoğunluğu"
+      },
+      "read_only": {
+        "yes": "Evet",
+        "no": "Hayır"
+      },
+      "actions": {
+        "refresh": "Diskleri yenile",
+        "diagnostic": "Tanılama terminalini aç",
+        "copy_path": "Yolu kopyala"
+      },
+      "diagnostic_title": "Disk tanılaması",
+      "toast": {
+        "snapshot_loaded": "{{count}} dosya sistemi girdisi yüklendi.",
+        "diagnostic_opened": "Disk tanılaması açıldı.",
+        "copied_path": "{{path}} kopyalandı."
+      },
+      "attention": {
+        "critical_usage": "Kritik kullanım",
+        "high_usage": "Yüksek kullanım",
+        "critical_inode": "Kritik inode",
+        "inode_pressure": "Inode baskısı",
+        "low_free_space": "Az boş alan",
+        "read_only": "Salt okunur",
+        "large_item": "Büyük öğe",
+        "inode_hotspot": "Inode yoğunluğu",
+        "file_count_hotspot": "Dosya yoğunluğu"
+      },
+      "values": {
+        "inode_count": "{{count}} inode",
+        "file_count": "{{count}} dosya"
+      }
+    },
+    "host_packages": {
+      "search_placeholder": "Paketleri ara...",
+      "count_suffix": "paket",
+      "loading": "Paketler taranıyor...",
+      "empty": "Eşleşen paket yok",
+      "unavailable": "Bu sunucuda paket araçları kullanılamıyor.",
+      "error": "Paket listesi yüklenemedi",
+      "query_hint": {
+        "cache_missing": "Depo önbelleği yok. Bir yöneticiden önbelleği güncellemesini isteyin, ardından listeyi yenileyin.",
+        "permission_denied": "Bu hesabın paketleri sorgulama izni yok. Bir yöneticiden izinleri kontrol etmesini isteyin.",
+        "unsupported_option": "Paket yöneticisi bu seçeneği desteklemiyor. Terminalde sürümünü kontrol edin.",
+        "failed": "Paket güncellemeleri denetlenemedi. Hatayı görmek için aşağıdaki komutu terminalde aynı hesapla çalıştırın.",
+        "winget": "winget'ten paket listesi okunamadı. Çıktıyı kontrol etmek için aşağıdaki komutu terminalde çalıştırın."
+      },
+      "capability": {
+        "full": "Tam destek",
+        "partial": "Salt okunur destek",
+        "unknown": "Destek bilinmiyor"
+      },
+      "filters": {
+        "all": "Tümü",
+        "upgradable": "Güncellenebilir",
+        "installed": "Yüklü",
+        "services": "Hizmetler",
+        "apt": "apt",
+        "dnf": "dnf",
+        "yum": "yum",
+        "pacman": "pacman",
+        "brew": "Homebrew",
+        "winget": "winget"
+      },
+      "columns": {
+        "package": "Paket",
+        "status": "Durum",
+        "installed": "Yüklü",
+        "candidate": "Aday",
+        "manager": "Yönetici",
+        "service": "Hizmet",
+        "arch": "Mimari",
+        "repository": "Depo",
+        "summary": "Özet",
+        "source": "Kaynak",
+        "owner_paths": "Sahip yollar"
+      },
+      "status": {
+        "upgradable": "Güncellenebilir",
+        "installed": "Yüklü",
+        "unknown": "Bilinmiyor"
+      },
+      "actions": {
+        "refresh": "Paketleri yenile",
+        "uninstall": "Paketi kaldır",
+        "upgrade": "Paketi güncelle",
+        "inspect": "Paket ayrıntılarını aç",
+        "copy_id": "Paket kimliğini kopyala",
+        "copy_name": "Paket adını kopyala"
+      },
+      "confirm": {
+        "uninstall_title": "Paketi kaldır",
+        "uninstall_description": "{{name}} kaldırılsın mı? winget bu paketi sunucudan kaldırır.",
+        "uninstall": "Kaldır"
+      },
+      "inspect_title": "Paket ayrıntıları",
+      "toast": {
+        "snapshot_loaded": "{{count}} paket yüklendi.",
+        "inspect_unsupported": "{{manager}} için paket ayrıntıları henüz desteklenmiyor.",
+        "inspect_opened": "{{name}} ayrıntıları açıldı.",
+        "copied_name": "{{name}} kopyalandı.",
+        "copied_id": "{{id}} kopyalandı.",
+        "uninstall_opened": "{{name}} bir terminalde kaldırılıyor.",
+        "uninstall_unsupported": "{{manager}} üzerinden kaldırma desteklenmiyor.",
+        "upgrade_opened": "{{name}} güncelleniyor.",
+        "upgrade_unsupported": "{{manager}} paketlerini güncelleme henüz desteklenmiyor."
+      }
+    },
+    "session_footer_counts": "Etkin: {{active}} · Seçili: {{selected}}",
+    "host_tools_polling": {
+      "connection_missing": "Bağlantı artık kullanılamıyor",
+      "busy": "Zaten bir işlem devam ediyor",
+      "refreshing": "Yenileme sürüyor. Lütfen bekleyin.",
+      "action_failed": "{{tool}} içinde işlem başarısız oldu",
+      "load_failed": "{{tool}} verileri yüklenemedi",
+      "terminal_failed": "Terminal açılamadı",
+      "input_not_sent": "Girdi güvenli şekilde gönderilemediği için işlem iptal edildi.",
+      "action_outcome_unknown": "Sonuç bilinmiyor. Durumu görmek için yenileyin.",
+      "enabled_field": "Etkin durumu",
+      "interval_field": "Aralık",
+      "inherit": "Genel varsayılanı kullan",
+      "save_failed": "Sunucu aracı tercihleri kaydedilemedi",
+      "choose_host": "Bir sunucu seçin",
+      "tool_disabled": "Bu araç devre dışı",
+      "enable_tool": "Bu aracı etkinleştir",
+      "inherit_interval": "Genel aralığı kullan",
+      "inherit_value": "Genel varsayılanı kullan ({{value}})",
+      "fix_value": "Geçerli değeri koru ({{value}})",
+      "retry_partial": "Duran denetimleri yeniden dene",
+      "fixed": "Sabit",
+      "interval_source": "Aralık {{value}} · {{source}}",
+      "retry_delay": "Art arda {{failures}} hata. {{seconds}} sn sonra yeniden denenecek.",
+      "retry": "Yeniden dene",
+      "refresh_partial": "Kullanılabilir öğeleri yenile. Duran denetimleri yeniden denemek için sağ tıklayın.",
+      "refresh": "Yenile",
+      "turn_off": "“{{host}}” üzerinde {{tool}} aracını devre dışı bırak",
+      "turn_on": "“{{host}}” üzerinde {{tool}} aracını etkinleştir",
+      "container_dependency": "Konteynerlerdeki Redis uç noktaları da kullanılamaz hale gelir.",
+      "manual": "Elle",
+      "interval": "{{seconds}}sn",
+      "manual_tooltip": "Yalnızca elle yenileme. Otomatik yoklamayı açmak için tıklayın.",
+      "interval_tooltip": "Her {{seconds}} saniyede bir otomatik yenile. Değiştirmek için tıklayın."
+    }
+  },
+  "sessions": {
+    "tree": {
+      "terminal": "Terminal #{{number}}",
+      "no_sessions": "Oturum Yok",
+      "click_to_add": "Yeni bağlantı eklemek için + düğmesine tıklayın",
+      "actions": {
+        "open_session": "Oturumu Aç",
+        "new_terminal": "Yeni Terminal",
+        "sftp": "SFTP",
+        "sftp_console": "SFTP Konsolu",
+        "port_forwarding": "Port Yönlendirme",
+        "disconnect": "Bağlantıyı Kes",
+        "reconnect": "Yeniden Bağlan",
+        "edit_and_reconnect": "Düzenle ve Yeniden Bağlan",
+        "remove_session": "Oturumu Kaldır",
+        "remove_selected": "Seçilileri Sil",
+        "cancel_reconnect": "Yeniden Bağlanmayı İptal Et",
+        "drill_in": "Sonraki Atlamaya Geç",
+        "saved_next_hop": "Kayıtlı Sonraki Atlama...",
+        "connect": "Bağlan",
+        "save_as_connection": "Bağlantı Olarak Kaydet..."
+      }
+    },
+    "actions": {
+      "connect": "Bağlan",
+      "new_terminal": "Yeni Terminal",
+      "sftp_explorer": "SFTP Gezgini",
+      "port_forwarding": "Port Yönlendirme",
+      "disconnect": "Bağlantıyı Kes",
+      "reconnect": "Yeniden Bağlan",
+      "drill_in": "Sonraki Atlamaya Geç",
+      "saved_next_hop": "Kayıtlı Sonraki Atlama...",
+      "save_as_connection": "Bağlantı Olarak Kaydet..."
+    },
+    "saved_next_hop": {
+      "title": "Kayıtlı Bağlantıyı Sonraki Atlama Olarak Kullan",
+      "description": "{{host}} altına bağlanacak kayıtlı bir bağlantı seçin.",
+      "empty": "Kullanılabilir kayıtlı bağlantı yok.",
+      "cancel": "İptal",
+      "proxy_chain_badge": "{{count}} atlama",
+      "parent_not_ready": "Kayıtlı bir sonraki atlama eklemeden önce üst düğümü bağlayın.",
+      "not_found": "Kayıtlı bağlantı bulunamadı.",
+      "missing_credentials": "Bu kayıtlı bağlantıda bağlanmak için gereken kimlik bilgileri eksik.",
+      "materialize_failed": "Kayıtlı bağlantı oturum ağacına eklenemedi."
+    }
+  }
+}

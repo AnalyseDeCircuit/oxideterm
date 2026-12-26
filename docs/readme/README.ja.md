@@ -18,7 +18,7 @@
 [**FAQ**](#faq) ·
 [**問題を報告**](https://github.com/AnalyseDeCircuit/oxideterm/issues)
 
-[English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md)
+[English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md) | [Bahasa Indonesia](README.id.md) | [Türkçe](README.tr.md)
 
 <img src="../../docs/screenshots/dashboard.png" alt="ローカル接続プールの統計と稼働中の SSH・Mosh・RDP ノードを表示するダッシュボード" width="920">
 
@@ -295,7 +295,7 @@ SSH セッションの画面です。サイドバーから同じサーバーの�
 - 独立 CJK フォント、合字、ウェイトのフォントスタックと、エディター固有の組版
 - UI 倍率、カーソル、余白、動きの設定
 - 独自ショートカット、検索・並べ替え可能な設定
-- 11 言語、IME 入力、双方向テキスト
+- 13 言語、IME 入力、双方向テキスト
 
 ### プラグイン
 
@@ -459,7 +459,7 @@ crates/
 ├── oxideterm-gpui-ide/        # Remote IDE
 ├── oxideterm-ai/              # OxideSens: providers, MCP, RAG
 ├── oxideterm-cli/             # The oxideterm command
-├── oxideterm-i18n/            # Locale catalogs for the 11 interface languages
+├── oxideterm-i18n/            # Locale catalogs for the 13 interface languages
 └── gpui/                      # Patched Zed GPUI and Linux XIM
 ```
 

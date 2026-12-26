@@ -18,7 +18,7 @@
 [**FAQ**](#faq) ·
 [**Report an issue**](https://github.com/AnalyseDeCircuit/oxideterm/issues)
 
-[English](README.md) | [简体中文](docs/readme/README.zh-Hans.md) | [繁體中文](docs/readme/README.zh-Hant.md) | [日本語](docs/readme/README.ja.md) | [한국어](docs/readme/README.ko.md) | [Français](docs/readme/README.fr.md) | [Deutsch](docs/readme/README.de.md) | [Español](docs/readme/README.es.md) | [Italiano](docs/readme/README.it.md) | [Português](docs/readme/README.pt-BR.md) | [Tiếng Việt](docs/readme/README.vi.md)
+[English](README.md) | [简体中文](docs/readme/README.zh-Hans.md) | [繁體中文](docs/readme/README.zh-Hant.md) | [日本語](docs/readme/README.ja.md) | [한국어](docs/readme/README.ko.md) | [Français](docs/readme/README.fr.md) | [Deutsch](docs/readme/README.de.md) | [Español](docs/readme/README.es.md) | [Italiano](docs/readme/README.it.md) | [Português](docs/readme/README.pt-BR.md) | [Tiếng Việt](docs/readme/README.vi.md) | [Bahasa Indonesia](docs/readme/README.id.md) | [Türkçe](docs/readme/README.tr.md)
 
 <img src="docs/screenshots/dashboard.png" alt="Live connection topology dashboard showing local pool stats and active SSH, Mosh and RDP nodes" width="920">
 
@@ -295,7 +295,7 @@ Items marked *(plugin)* are installed from the Plugin Marketplace inside the app
 - Font stacks with separate CJK fonts, ligatures and weights, and separate editor typography
 - Interface scaling, cursor style, padding and motion settings
 - Custom keyboard shortcuts, and searchable settings you can rearrange
-- 11 interface languages, IME input and bidirectional text
+- 13 interface languages, IME input and bidirectional text
 
 ### Plugins
 
@@ -453,7 +453,7 @@ crates/
 ├── oxideterm-gpui-ide/        # Remote IDE
 ├── oxideterm-ai/              # OxideSens: providers, MCP, RAG
 ├── oxideterm-cli/             # The oxideterm command
-├── oxideterm-i18n/            # Locale catalogs for the 11 interface languages
+├── oxideterm-i18n/            # Locale catalogs for the 13 interface languages
 └── gpui/                      # Patched Zed GPUI and Linux XIM
 ```
 

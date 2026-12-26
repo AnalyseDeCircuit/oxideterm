@@ -1,0 +1,30 @@
+{
+  "menu": {
+    "app": "OxideTerm",
+    "services": "Servisler",
+    "new_terminal": "Yeni Terminal",
+    "close_tab": "Sekmeyi Kapat",
+    "show_main_window": "Ana Pencereyi Göster",
+    "hide_main_window": "Ana Pencereyi Gizle",
+    "quit": "OxideTerm'den Çık",
+    "confirm_quit": "OxideTerm'den çıkılsın mı? Tüm etkin terminal oturumları ve bağlantılar kapatılacak.",
+    "unlock_to_finish_quit": "Çıkmadan önce değişikliklerinizi kaydetmek veya atmak için kilidi açın.",
+    "edit": "Düzenle",
+    "cut": "Kes",
+    "copy": "Kopyala",
+    "paste": "Yapıştır",
+    "find": "Bul",
+    "find_next": "Sonrakini Bul",
+    "find_previous": "Öncekini Bul",
+    "terminal": "Terminal",
+    "split_horizontal": "Yatay Böl",
+    "split_vertical": "Dikey Böl",
+    "close_pane": "Bölmeyi Kapat",
+    "window": "Pencere",
+    "next_tab": "Sonraki Sekme",
+    "previous_tab": "Önceki Sekme",
+    "language": "Dil",
+    "settings": "Ayarlar",
+    "view": "Görünüm"
+  }
+}

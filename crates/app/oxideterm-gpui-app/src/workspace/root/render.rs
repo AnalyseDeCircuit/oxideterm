@@ -1155,6 +1155,11 @@ impl WorkspaceApp {
         .on_action(cx.listener(|this, _: &SwitchLocaleFrench, _window, cx| {
             this.switch_locale(Locale::FrFr, cx);
         }))
+        .on_action(
+            cx.listener(|this, _: &SwitchLocaleIndonesian, _window, cx| {
+                this.switch_locale(Locale::Id, cx);
+            }),
+        )
         .on_action(cx.listener(|this, _: &SwitchLocaleItalian, _window, cx| {
             this.switch_locale(Locale::It, cx);
         }))
@@ -1169,6 +1174,9 @@ impl WorkspaceApp {
                 this.switch_locale(Locale::PtBr, cx);
             }),
         )
+        .on_action(cx.listener(|this, _: &SwitchLocaleTurkish, _window, cx| {
+            this.switch_locale(Locale::Tr, cx);
+        }))
         .on_action(
             cx.listener(|this, _: &SwitchLocaleVietnamese, _window, cx| {
                 this.switch_locale(Locale::Vi, cx);

@@ -1,0 +1,25 @@
+{
+  "settings": {
+    "title": "Pengaturan",
+    "general": {
+      "title": "Umum",
+      "language": "Bahasa",
+      "theme": "Tema"
+    },
+    "terminal": {
+      "title": "Terminal",
+      "font_size": "Ukuran Font",
+      "font_family": "Jenis Font",
+      "selection_copy": "Salin saat Dipilih",
+      "paste_protection": "Proteksi Tempel"
+    },
+    "sidebar_ui": {
+      "title": "Antarmuka Bilah Samping",
+      "width": "Lebar"
+    },
+    "toast": {
+      "renderer_changed": "Renderer diubah",
+      "renderer_changed_desc": "Renderer terminal dialihkan ke {{renderer}}. Terminal baru akan menggunakan renderer ini, sedangkan terminal yang sudah terbuka tidak terpengaruh."
+    }
+  }
+}

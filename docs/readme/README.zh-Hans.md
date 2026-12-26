@@ -18,7 +18,7 @@
 [**常见问题**](#faq) ·
 [**报告问题**](https://github.com/AnalyseDeCircuit/oxideterm/issues)
 
-[English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md)
+[English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md) | [Bahasa Indonesia](README.id.md) | [Türkçe](README.tr.md)
 
 <img src="../../docs/screenshots/dashboard.png" alt="展示本地连接池统计和活跃 SSH、Mosh 与 RDP 节点的实时连接拓扑仪表盘" width="920">
 
@@ -295,7 +295,7 @@ OxideTerm 会列出服务器上正在监听的端口。点一下就能转发其�
 - 字体栈，支持单独的中日韩字体、连字和字重；编辑器排版可以单独设置
 - 界面缩放、光标样式、内边距和动效设置
 - 自定义快捷键；设置项可以搜索，页面布局可以重新排列
-- 11 种界面语言，支持输入法和双向文本
+- 13 种界面语言，支持输入法和双向文本
 
 ### 插件
 
@@ -459,7 +459,7 @@ crates/
 ├── oxideterm-gpui-ide/        # Remote IDE
 ├── oxideterm-ai/              # OxideSens: providers, MCP, RAG
 ├── oxideterm-cli/             # The oxideterm command
-├── oxideterm-i18n/            # Locale catalogs for the 11 interface languages
+├── oxideterm-i18n/            # Locale catalogs for the 13 interface languages
 └── gpui/                      # Patched Zed GPUI and Linux XIM
 ```
 

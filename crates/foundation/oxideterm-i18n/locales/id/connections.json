@@ -1,0 +1,93 @@
+{
+  "connections": {
+    "state": {
+      "connecting": "Menyambungkan...",
+      "active": "Aktif",
+      "idle": "Diam",
+      "disconnecting": "Memutuskan...",
+      "disconnected": "Terputus",
+      "error": "Kesalahan: {{error}}"
+    },
+    "events": {
+      "connection_lost_reconnecting": "Koneksi terputus - menyambung ulang...",
+      "connection_closed": "Koneksi ditutup"
+    },
+    "time": {
+      "just_now": "Baru saja",
+      "mins_ago": "{{count}} menit lalu",
+      "hrs_ago": "{{count}} jam lalu"
+    },
+    "panel": {
+      "title": "Koneksi SSH Latar Belakang",
+      "description": "Kelola koneksi SSH aktif dan pengaturan keep-alive",
+      "refresh": "Segarkan",
+      "no_connections": "Tidak ada koneksi SSH aktif",
+      "no_connections_hint": "Koneksi baru akan muncul di sini",
+      "terminals": "{{count}} Terminal",
+      "sftp": "{{count}} SFTP",
+      "forwards": "{{count}} Penerusan",
+      "created": "Dibuat: {{time}}",
+      "idle_hint": "Diam - {{keepAlive}}",
+      "keep_alive_enabled": "Keep Alive",
+      "disconnect_in": "Putus dalam {{min}} mnt"
+    },
+    "keep_alive": {
+      "enable_tooltip": "Aktifkan Keep Alive (Jangan pernah putuskan)",
+      "disable_tooltip": "Nonaktifkan Keep Alive (Putuskan setelah {{min}} mnt diam)",
+      "legend_enabled": "Keep Alive: Tidak pernah putus otomatis",
+      "legend_disabled": "Standar: Putus otomatis setelah {{min}} menit diam",
+      "global_never_tooltip": "Pengaturan global: tidak pernah habis waktu"
+    },
+    "monitor": {
+      "title": "Pool Koneksi",
+      "loading": "Memuat statistik...",
+      "idle_timeout": "Diam: {{min}} mnt",
+      "idle_timeout_immediate": "Diam: Putuskan segera",
+      "idle_timeout_never": "Diam: Tidak pernah",
+      "active": "Aktif",
+      "idle": "Diam",
+      "reconnecting": "Menyambung ulang",
+      "link_down": "Tautan Terputus",
+      "terminals": "Terminal",
+      "sftp": "SFTP",
+      "forwards": "Penerusan",
+      "summary": "Total: {{total}} koneksi • Referensi: {{refs}}",
+      "live": "Langsung",
+      "overview_pool_usage": "Penggunaan pool",
+      "overview_consumers": "Konsumen",
+      "overview_attention": "Perlu perhatian",
+      "overview_healthy": "Tidak ada koneksi yang menyambung ulang atau bermasalah",
+      "overview_error": "Kesalahan",
+      "overview_refresh_interval": "Diperbarui setiap {{seconds}} detik",
+      "topology_nodes_edges": "Simpul: {{nodes}} • Sisi: {{edges}}",
+      "topology_roots_children": "{{roots}} akar / {{children}} turunan",
+      "ide": "IDE"
+    },
+    "status": {
+      "reconnecting_title": "Menyambung Ulang Koneksi",
+      "reconnecting_wait": "Koneksi sedang dipulihkan. Silakan tunggu dan coba lagi.",
+      "reconnect_unstable": "Koneksi Tidak Stabil",
+      "try_again_later": "Koneksi belum stabil. Silakan coba lagi nanti.",
+      "connection_failed": "Koneksi Gagal",
+      "no_connection_id": "Tidak ada ID koneksi yang ditetapkan setelah menyambung ulang."
+    },
+    "failedFetchStats": "Gagal mengambil statistik",
+    "ble": {
+      "resolve": {
+        "no_adapters": "tidak ada adaptor Bluetooth yang tersedia",
+        "adapter_open_failed": "gagal membuka adaptor BLE: {error}",
+        "device_enumeration_failed": "gagal mendata perangkat BLE: {error}",
+        "scan_failed": "pemindaian BLE gagal: {error}",
+        "no_device_matched": "tidak ada perangkat BLE dalam jangkauan yang cocok dengan profil ({identity})",
+        "ambiguous_device": "Beberapa perangkat BLE cocok dengan {identity}; pilih perangkat dari pemindaian baru.",
+        "device_busy": "Perangkat BLE ini ({device}) sudah terbuka; tutup terminalnya sebelum membukanya lagi.",
+        "cancelled": "koneksi BLE dibatalkan",
+        "connect_failed": "koneksi BLE gagal: {error}",
+        "service_discovery_failed": "penemuan layanan gagal: {error}",
+        "service_mismatch": "perangkat cocok tetapi tidak menyiarkan layanan target {uuid}",
+        "direct_connect_failed": "Koneksi langsung ke {identity} gagal: {reason}. Coba lagi, atau pindai perangkat melalui koneksi baru.",
+        "invalid_service_uuid": "UUID layanan tidak valid: {uuid}"
+      }
+    }
+  }
+}

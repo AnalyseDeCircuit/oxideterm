@@ -88,7 +88,9 @@
     "japanese": "日本語",
     "korean": "한국어",
     "portuguese_brazil": "Português (Brasil)",
-    "vietnamese": "Tiếng Việt"
+    "vietnamese": "Tiếng Việt",
+    "indonesian": "Bahasa Indonesia",
+    "turkish": "Türkçe"
   },
   "markdown": {
     "mermaid_unsupported": "Diagramma Mermaid non supportato",
