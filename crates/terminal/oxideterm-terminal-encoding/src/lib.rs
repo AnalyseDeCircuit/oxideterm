@@ -8,7 +8,7 @@ use std::{borrow::Cow, fmt};
 use encoding_rs::{
     BIG5, EUC_JP, EUC_KR, EncoderResult, Encoding, GB18030, GBK, SHIFT_JIS, UTF_8, WINDOWS_1252,
 };
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroize;
 
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum TerminalEncoding {
@@ -103,12 +103,17 @@ impl fmt::Display for TerminalEncoding {
 pub struct TerminalOutputDecoder {
     encoding: TerminalEncoding,
     decoder: Option<encoding_rs::Decoder>,
+    scratch: String,
 }
 
 impl TerminalOutputDecoder {
     pub fn new(encoding: TerminalEncoding) -> Self {
         let decoder = (!encoding.is_utf8()).then(|| encoding.encoding_rs().new_decoder());
-        Self { encoding, decoder }
+        Self {
+            encoding,
+            decoder,
+            scratch: String::new(),
+        }
     }
 
     pub fn encoding(&self) -> TerminalEncoding {
@@ -133,13 +138,23 @@ impl TerminalOutputDecoder {
         let decoder = self
             .decoder
             .get_or_insert_with(|| self.encoding.encoding_rs().new_decoder());
-        let mut output = String::new();
+        let mut output = std::mem::take(&mut self.scratch);
         let reserve = decoder
             .max_utf8_buffer_length(bytes.len())
             .unwrap_or(bytes.len().saturating_mul(3).saturating_add(16));
         output.reserve(reserve);
         let (_result, _read, _replaced) = decoder.decode_to_string(bytes, &mut output, false);
         Cow::Owned(output.into_bytes())
+    }
+    /// Reclaim the conversion buffer after all consumers of the segment have returned.
+    pub fn recycle(&mut self, bytes: Cow<'_, [u8]>) {
+        if let Cow::Owned(mut bytes) = bytes {
+            bytes.as_mut_slice().zeroize();
+            bytes.clear();
+            if bytes.capacity() <= 1024 * 1024 {
+                self.scratch = String::from_utf8(bytes).expect("empty buffer");
+            }
+        }
     }
 }
 
@@ -173,21 +188,35 @@ impl TerminalInputEncoder {
     }
 
     pub fn encode_paste(self, text: &str, bracketed: bool) -> Vec<u8> {
-        let prepared = prepare_paste_text(text, bracketed);
-        let mut encoded = self.encode_text(&prepared);
-
-        if !bracketed {
-            return encoded.into_owned();
+        let legacy = !self.encoding.is_utf8() && !text.is_ascii();
+        let mut encoder = legacy.then(|| self.encoding.encoding_rs().new_encoder());
+        let capacity = encoder
+            .as_ref()
+            .and_then(|e| e.max_buffer_length_from_utf8_without_replacement(text.len()))
+            .unwrap_or(text.len());
+        let mut bytes = Vec::with_capacity(capacity.saturating_add(12));
+        if bracketed {
+            bytes.extend_from_slice(b"\x1b[200~");
         }
-
-        // Every paste needs boundaries so applications can distinguish text from key events.
-        let mut bytes = Vec::with_capacity(encoded.len() + 12);
-        bytes.extend_from_slice(b"\x1b[200~");
-        bytes.extend_from_slice(&encoded);
-        bytes.extend_from_slice(b"\x1b[201~");
-        // Legacy encodings may allocate a second temporary copy of clipboard text.
-        if let Cow::Owned(encoded) = &mut encoded {
-            encoded.zeroize();
+        let mut start = 0;
+        for (index, byte) in text.bytes().enumerate() {
+            if index < start
+                || !(matches!(byte, b'\r' | b'\n') || bracketed && matches!(byte, 3 | 27))
+            {
+                continue;
+            }
+            append_encoded(&mut encoder, &text[start..index], &mut bytes);
+            start = index + 1;
+            if matches!(byte, b'\r' | b'\n') {
+                if byte == b'\r' && text.as_bytes().get(start) == Some(&b'\n') {
+                    start += 1;
+                }
+                bytes.push(if bracketed { b'\n' } else { b'\r' });
+            }
+        }
+        append_encoded(&mut encoder, &text[start..], &mut bytes);
+        if bracketed {
+            bytes.extend_from_slice(b"\x1b[201~");
         }
         bytes
     }
@@ -200,18 +229,27 @@ impl TerminalInputEncoder {
 /// remote shell would receive as typed text. The buffer is sized for the
 /// worst case up front so pasted secrets are not left behind by reallocation.
 fn encode_without_html_references(encoding: &'static Encoding, text: &str) -> Vec<u8> {
-    let mut encoder = encoding.new_encoder();
+    let encoder = encoding.new_encoder();
     let worst_case = encoder
         .max_buffer_length_from_utf8_without_replacement(text.len())
         .unwrap_or(text.len().saturating_mul(4));
     let mut bytes = Vec::with_capacity(worst_case);
+    append_encoded(&mut Some(encoder), text, &mut bytes);
+    bytes
+}
+// All supported legacy encodings are stateless for ASCII delimiters.
+fn append_encoded(encoder: &mut Option<encoding_rs::Encoder>, text: &str, bytes: &mut Vec<u8>) {
+    let Some(encoder) = encoder else {
+        bytes.extend_from_slice(text.as_bytes());
+        return;
+    };
     let mut remaining = text;
     loop {
         let (result, read) =
-            encoder.encode_from_utf8_to_vec_without_replacement(remaining, &mut bytes, true);
+            encoder.encode_from_utf8_to_vec_without_replacement(remaining, bytes, false);
         remaining = &remaining[read..];
         match result {
-            EncoderResult::InputEmpty => return bytes,
+            EncoderResult::InputEmpty => return,
             EncoderResult::Unmappable(_) => bytes.push(b'?'),
             EncoderResult::OutputFull => bytes.reserve(remaining.len().saturating_mul(4)),
         }
@@ -423,28 +461,6 @@ fn score_decoded_text(encoding: TerminalEncoding, sample: &[u8]) -> i32 {
         }
     }
     score
-}
-
-fn prepare_paste_text(text: &str, bracketed: bool) -> Zeroizing<String> {
-    let mut normalized = Zeroizing::new(String::with_capacity(text.len()));
-    // Bracketed content is text; plain terminal input retains shell submission semantics.
-    let newline = if bracketed { '\n' } else { '\r' };
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '\r' => {
-                normalized.push(newline);
-                if chars.peek() == Some(&'\n') {
-                    chars.next();
-                }
-            }
-            '\n' => normalized.push(newline),
-            // ESC can terminate the paste, and Ctrl-C can interrupt its application-side reader.
-            '\x1b' | '\x03' if bracketed => {}
-            _ => normalized.push(ch),
-        }
-    }
-    normalized
 }
 
 #[cfg(test)]

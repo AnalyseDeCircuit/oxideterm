@@ -154,7 +154,11 @@ impl SessionDisplay<'_> {
                     if let Some((ingress, ending)) = &mut self.line_endings
                         && *ending != SerialLineEnding::None
                     {
-                        decoded = Cow::Owned(ingress.normalize(&decoded, *ending));
+                        let normalized = ingress.normalize(&decoded, *ending);
+                        if let Some((_, decoder)) = &mut self.decoder {
+                            decoder.recycle(decoded);
+                        }
+                        decoded = Cow::Owned(normalized);
                         valid = None;
                     }
                     let input = oxideterm_terminal_engine::ShellInput::new(&decoded, valid, proof);
@@ -172,6 +176,9 @@ impl SessionDisplay<'_> {
                         self.capture.printable,
                         &mut delivery,
                     );
+                    if let Some((_, decoder)) = &mut self.decoder {
+                        decoder.recycle(decoded);
+                    }
                     if !output.is_empty() {
                         record(&output);
                         if self.capture.raw {

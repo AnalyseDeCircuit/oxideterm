@@ -238,7 +238,7 @@ where
         } else {
             crate::output::prepare_output(&mut state.engine, bytes, checked)
         };
-        let prepared = matches!(&input, Input::Prepared(_)).then(|| {
+        let mut prepared = matches!(&input, Input::Prepared(_)).then(|| {
             let (hint, valid) = state
                 .encoding_detector
                 .observe_with_text(bytes, checked.map(crate::output::ScannedText::text));
@@ -278,21 +278,18 @@ where
                         proof,
                     } => {
                         parsed_bytes += terminal_bytes.len();
-                        let decoded_late;
-                        let (decoded, valid) = if let Some((decoded, valid)) = &prepared {
-                            (decoded.as_ref(), *valid)
+                        let (decoded, valid) = if let Some((decoded, valid)) = prepared.take() {
+                            (decoded, valid)
                         } else {
                             let (hint, valid) =
                                 state.encoding_detector.observe_checked(terminal_bytes);
                             if let Some(hint) = hint {
                                 delivery.emit(TerminalEvent::EncodingHint(hint));
                             }
-                            decoded_late = output_decoder.decode_to_utf8_bytes(terminal_bytes);
-
-                            (decoded_late.as_ref(), valid)
+                            (output_decoder.decode_to_utf8_bytes(terminal_bytes), valid)
                         };
                         let input =
-                            oxideterm_terminal_engine::ShellInput::new(decoded, valid, proof);
+                            oxideterm_terminal_engine::ShellInput::new(&decoded, valid, proof);
                         let recordable = shell_integration.advance_display(
                             parser,
                             terminal,
@@ -302,6 +299,7 @@ where
                             state.output_capture.printable,
                             &mut delivery,
                         );
+                        output_decoder.recycle(decoded);
                         if !recordable.is_empty() {
                             if let Some(pending) = &recording_pending {
                                 pending.borrow_mut().output(&recordable);

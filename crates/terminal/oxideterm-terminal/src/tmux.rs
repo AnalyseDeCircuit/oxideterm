@@ -1858,6 +1858,7 @@ impl TmuxController {
                                 }
                             }),
                         );
+                        decoder.recycle(decoded);
                         if !recordable.is_empty() {
                             emit(TerminalEvent::Output(recordable));
                         }
