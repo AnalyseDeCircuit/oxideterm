@@ -5,9 +5,9 @@ impl GraphicsIngress {
         placement: u32,
     ) -> Option<&TerminalImagePlacement> {
         self.kitty_placements
-            .iter()
-            .rev()
-            .find(|p| p.id == image && p.kitty.as_ref().is_some_and(|k| k.id == placement))
+            .latest
+            .get(&(image, placement))
+            .map(|&i| &self.kitty_placements[i])
     }
 
     fn kitty_parent(
@@ -75,15 +75,7 @@ impl GraphicsIngress {
                 col.saturating_add(i64::from(horizontal)),
             ))
         } else if kitty.virtual_placement {
-            let mut locations = self.placeholder_rendered.values().filter(|p| {
-                p.id == placement.id && p.kitty.as_ref().is_some_and(|k| k.id == kitty.id)
-            });
-            let first = locations.next()?;
-            Some(
-                locations.fold((first.line, first.col as i64), |(line, col), p| {
-                    (line.min(p.line), col.min(p.col as i64))
-                }),
-            )
+            self.placeholder_rendered.origin(placement.id, kitty.id)
         } else {
             Some((placement.line, placement.col as i64 + kitty.column_offset))
         }
@@ -104,49 +96,70 @@ impl GraphicsIngress {
     }
 
     fn refresh_relatives(&mut self, events: &mut Vec<TerminalGraphicsEvent>) {
-        for index in 0..self.kitty_placements.len() {
-            if self.kitty_placements[index]
-                .kitty
-                .as_ref()
-                .is_none_or(|k| k.parent.is_none())
-            {
-                continue;
-            }
+        for i in 0..self.kitty_placements.relatives.len() {
+            let index = self.kitty_placements.relatives[i];
             let mut next = self.kitty_placements[index].clone();
             self.resolve_placement(&mut next);
             if next != self.kitty_placements[index] {
-                self.kitty_placements[index] = next.clone();
+                self.kitty_placements.rows[index] = next.clone();
                 events.push(TerminalGraphicsEvent::Place(next));
             }
         }
     }
 
     fn cascade_missing_parents(&mut self, events: &mut Vec<TerminalGraphicsEvent>) {
-        loop {
-            let missing =
-                self.kitty_placements
-                    .iter()
-                    .find(|p| {
-                        p.kitty.as_ref().and_then(|k| k.parent).is_some_and(
-                            |(id, placement, _, _)| self.parent_placement(id, placement).is_none(),
-                        )
-                    })
-                    .cloned();
-            let Some(placement) = missing else { break };
-            let serial = placement.kitty.as_ref().unwrap().serial;
-            self.kitty_placements
-                .retain(|p| p.kitty.as_ref().unwrap().serial != serial);
-            if let Some(grid) = &self.grid_events {
-                grid.set_anchor(placement.alternate_screen, serial, None);
+        if !std::mem::take(&mut self.kitty_placements.removed)
+            || self.kitty_placements.relatives.is_empty()
+        {
+            return;
+        }
+        let mut children: HashMap<PlacementKey, Vec<usize>> = HashMap::new();
+        let mut counts = HashMap::<PlacementKey, usize>::new();
+        let mut missing = VecDeque::new();
+        for (index, p) in self.kitty_placements.iter().enumerate() {
+            let k = p.kitty.as_ref().unwrap();
+            *counts.entry((p.id, k.id)).or_default() += 1;
+            if let Some((parent, id, ..)) = k.parent {
+                if self.kitty_placements.latest.contains_key(&(parent, id)) {
+                    children.entry((parent, id)).or_default().push(index);
+                } else {
+                    missing.push_back(index);
+                }
             }
-            events.push(TerminalGraphicsEvent::DeletePlacement { serial });
-            if self.kitty_placements.iter().all(|p| p.id != placement.id) {
-                self.account_image_event(&TerminalGraphicsEvent::Delete {
-                    id: Some(placement.id),
-                });
-                events.push(TerminalGraphicsEvent::Delete {
-                    id: Some(placement.id),
-                });
+        }
+        // Anonymous placements can share a key. A child becomes orphaned only
+        // when the last occurrence of its parent is gone.
+        let mut removed = std::collections::HashSet::new();
+        let mut affected = std::collections::HashSet::new();
+        while let Some(index) = missing.pop_front() {
+            let p = &self.kitty_placements[index];
+            let k = p.kitty.as_ref().unwrap();
+            removed.insert(k.serial);
+            affected.insert(p.id);
+            if let Some(grid) = &self.grid_events {
+                grid.set_anchor(p.alternate_screen, k.serial, None);
+            }
+            events.push(TerminalGraphicsEvent::DeletePlacement { serial: k.serial });
+            let key = (p.id, k.id);
+            let count = counts.get_mut(&key).unwrap();
+            *count -= 1;
+            if *count == 0
+                && let Some(next) = children.remove(&key)
+            {
+                missing.extend(next);
+            }
+        }
+        if removed.is_empty() {
+            return;
+        }
+        self.kitty_placements
+            .retain(|p| !removed.contains(&p.kitty.as_ref().unwrap().serial));
+        self.kitty_placements.removed = false;
+        for id in affected {
+            if !self.kitty_placements.counts.contains_key(&id) {
+                let event = TerminalGraphicsEvent::Delete { id: Some(id) };
+                self.account_image_event(&event);
+                events.push(event);
             }
         }
     }

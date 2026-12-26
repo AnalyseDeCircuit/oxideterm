@@ -22,6 +22,7 @@ use zeroize::Zeroizing;
 // Protocol pieces stay in the crate root module to preserve the public API
 // while separating model types, ingress state, decoding, parsing, and tests.
 include!("graphics/types.rs");
+include!("graphics/index.rs");
 include!("graphics/ingress.rs");
 include!("graphics/decode.rs");
 include!("graphics/sixel.rs");

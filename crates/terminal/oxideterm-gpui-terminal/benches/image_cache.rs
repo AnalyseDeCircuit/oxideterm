@@ -90,7 +90,7 @@ fn main() {
                 width: 512,
                 height: 256,
                 rgba: frames.first().map_or(pixels, |frame| frame.rgba.clone()),
-                frames,
+                frames: frames.into(),
                 animation: TerminalImageAnimationState {
                     running: count > 1,
                     ..Default::default()

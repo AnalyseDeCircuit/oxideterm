@@ -474,7 +474,7 @@ mod tests {
                 width: 2,
                 height: 1,
                 rgba: vec![255, 0, 0, 255, 0, 0, 255, 255].into(),
-                frames: Vec::new(),
+                frames: Default::default(),
                 animation: TerminalImageAnimationState::default(),
                 name: None,
             })),
@@ -537,7 +537,8 @@ mod tests {
                         delay_ms_denominator: 1,
                         gapless: false,
                     },
-                ],
+                ]
+                .into(),
                 animation: TerminalImageAnimationState {
                     running: true,
                     loading: false,
@@ -639,7 +640,7 @@ mod tests {
                 width: 1,
                 height: 1,
                 rgba: vec![255, 0, 0, 255].into(),
-                frames: Vec::new(),
+                frames: Default::default(),
                 animation: TerminalImageAnimationState::default(),
                 name: None,
             })),

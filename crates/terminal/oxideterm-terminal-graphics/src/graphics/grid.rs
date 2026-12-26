@@ -66,6 +66,7 @@ impl GraphicsIngress {
                     self.kitty_numbers.clear();
                     self.kitty_wire_ids.clear();
                     self.image_order.clear();
+                    self.clear_image_indexes();
                     self.storage_bytes = 0;
                     self.alternate_screen = false;
                     events.push(TerminalGraphicsEvent::Delete { id: None });

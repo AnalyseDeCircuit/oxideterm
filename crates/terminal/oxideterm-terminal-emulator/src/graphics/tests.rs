@@ -59,7 +59,7 @@ fn graphics_state_retransmission_removes_placements_but_updates_preserve_them() 
         width: 1,
         height: 1,
         rgba: Vec::from(rgba).into(),
-        frames: Vec::new(),
+        frames: Default::default(),
         animation: TerminalImageAnimationState::default(),
         name: None,
     };
@@ -114,7 +114,7 @@ fn graphics_state_uses_monotonic_versions_across_deleted_image_ids() {
         width: 1,
         height: 1,
         rgba: vec![0, 0, 0, 255].into(),
-        frames: Vec::new(),
+        frames: Default::default(),
         animation: TerminalImageAnimationState::default(),
         name: None,
     };
@@ -149,7 +149,7 @@ fn image_snapshots_share_terminal_image_data() {
         width: 1,
         height: 1,
         rgba: vec![0, 0, 0, 255].into(),
-        frames: Vec::new(),
+        frames: Default::default(),
         animation: TerminalImageAnimationState::default(),
         name: None,
     }));
@@ -1440,6 +1440,29 @@ fn kitty_unicode_rows_drive_virtual_parents_without_changing_text() {
         &mut parser,
         &mut graphics,
         "\x1b[2;4H\x1b[38;2;0;0;42;58;2;0;0;7m\u{10eeee}\u{305}\u{305}\x1b[0m".as_bytes(),
+        size,
+    );
+    let images = graphics.view().visible_images(0, 6);
+    let child = images.iter().find(|p| p.id == TerminalImageId(43)).unwrap();
+    assert_eq!((child.row, child.col), (2, 2));
+    // The topmost and leftmost cells need not belong to the same row.
+    feed_kitty_grid(
+        &mut ingress,
+        &term,
+        &mut parser,
+        &mut graphics,
+        format!("\x1b[4;2H{text}").as_bytes(),
+        size,
+    );
+    let images = graphics.view().visible_images(0, 6);
+    let child = images.iter().find(|p| p.id == TerminalImageId(43)).unwrap();
+    assert_eq!((child.row, child.col), (2, 0));
+    feed_kitty_grid(
+        &mut ingress,
+        &term,
+        &mut parser,
+        &mut graphics,
+        b"\x1b[4;1H\x1b[2K",
         size,
     );
     let images = graphics.view().visible_images(0, 6);

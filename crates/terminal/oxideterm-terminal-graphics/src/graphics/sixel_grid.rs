@@ -97,22 +97,19 @@ impl GraphicsIngress {
             }
             _ => HashMap::new(),
         };
-        let old_ids = self
-            .sixel_placements
-            .iter()
-            .map(|p| p.id)
-            .collect::<std::collections::HashSet<_>>();
-        let mut updated = Vec::new();
-        for mut p in std::mem::take(&mut self.sixel_placements) {
+        let mut removed = std::collections::HashSet::new();
+        let mut updated = std::mem::take(&mut self.sixel_spare);
+        for mut p in self.sixel_placements.drain(..) {
             let original = p.clone();
             let meta = p.sixel.as_mut().unwrap();
             let serial = meta.serial;
             let mut remove = false;
             match change {
                 GraphicsGridChange::Reset | GraphicsGridChange::DropImages { .. } => remove = true,
-                GraphicsGridChange::Screen { clear_alternate: true, .. } if p.alternate_screen => {
-                    remove = true
-                }
+                GraphicsGridChange::Screen {
+                    clear_alternate: true,
+                    ..
+                } if p.alternate_screen => remove = true,
                 GraphicsGridChange::Clear { alternate, .. } if p.alternate_screen == *alternate => {
                     remove = p
                         .line
@@ -200,6 +197,7 @@ impl GraphicsIngress {
                 _ => {}
             }
             if remove {
+                removed.insert(p.id);
                 grid.set_anchor(p.alternate_screen, serial, None);
                 events.push(TerminalGraphicsEvent::DeletePlacement { serial });
             } else {
@@ -210,29 +208,28 @@ impl GraphicsIngress {
                 updated.push(p);
             }
         }
-        self.sixel_placements = updated;
-        self.retire_sixel_images(old_ids, events);
+        self.sixel_spare = std::mem::replace(&mut self.sixel_placements, updated);
+        self.retire_sixel_images(removed, events);
     }
 
     fn retire_sixel_images(
         &mut self,
-        old_ids: std::collections::HashSet<TerminalImageId>,
+        mut removed: std::collections::HashSet<TerminalImageId>,
         events: &mut Vec<TerminalGraphicsEvent>,
     ) {
-        let remaining = self
-            .sixel_placements
-            .iter()
-            .map(|p| p.id)
-            .collect::<std::collections::HashSet<_>>();
-        for id in old_ids {
-            if !remaining.contains(&id) {
-                self.account_image_event(&TerminalGraphicsEvent::Delete { id: Some(id) });
+        if !removed.is_empty() {
+            for p in &self.sixel_placements {
+                removed.remove(&p.id);
+            }
+            for id in removed {
+                self.storage_bytes -= self.image_order.remove(id);
                 events.push(TerminalGraphicsEvent::Delete { id: Some(id) });
             }
         }
         for id in self.evict_images_over_budget() {
             events.push(TerminalGraphicsEvent::Delete { id: Some(id) });
         }
+        self.track_sixel_screens();
     }
 
     fn edit_sixel_cells(
@@ -249,13 +246,15 @@ impl GraphicsIngress {
         }) {
             return;
         }
-        let old_ids = self.sixel_placements.iter().map(|p| p.id).collect();
-        let mut updated = Vec::new();
-        for p in std::mem::take(&mut self.sixel_placements) {
+        let mut removed = std::collections::HashSet::new();
+        let mut updated = std::mem::take(&mut self.sixel_spare);
+        for p in self.sixel_placements.drain(..) {
             let visible = SixelCellRect::visible(&p);
             let overlap = visible.intersection(area);
-            if p.alternate_screen != alternate || overlap.is_none()
-                || (delta.1 != 0 && p.sixel.as_ref().is_some_and(|s| s.fixed)) {
+            if p.alternate_screen != alternate
+                || overlap.is_none()
+                || (delta.1 != 0 && p.sixel.as_ref().is_some_and(|s| s.fixed))
+            {
                 updated.push(p);
                 continue;
             }
@@ -326,13 +325,14 @@ impl GraphicsIngress {
                 retained = true;
             }
             if !retained {
+                removed.insert(p.id);
                 let serial = p.sixel.as_ref().unwrap().serial;
                 grid.set_anchor(p.alternate_screen, serial, None);
                 events.push(TerminalGraphicsEvent::DeletePlacement { serial });
             }
         }
-        self.sixel_placements = updated;
-        self.retire_sixel_images(old_ids, events);
+        self.sixel_spare = std::mem::replace(&mut self.sixel_placements, updated);
+        self.retire_sixel_images(removed, events);
     }
 }
 

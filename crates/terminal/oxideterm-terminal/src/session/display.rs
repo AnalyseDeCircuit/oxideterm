@@ -120,9 +120,8 @@ impl SessionDisplay<'_> {
         } else {
             input
         };
-        let mut term = grid.lock();
-        engine.dispatch(
-            &mut term,
+        let term = engine.dispatch_locked(
+            || grid.lock(),
             size,
             input,
             GraphicsTarget::Direct(self.graphics),

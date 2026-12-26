@@ -501,6 +501,17 @@ mod tests {
         assert!(controlled.animation.running);
         assert!(!controlled.animation.loading);
         assert_eq!(controlled.animation.loop_limit, Some(1));
+
+        // Replacing a frame must not change a snapshot still queued for display.
+        let replacement = format!("\x1b_Ga=f,f=32,s=1,v=1,i=42,r=2;{base_payload}\x1b\\");
+        ingress.advance(replacement.as_bytes(), cursor());
+        assert_eq!(updated.frames[1].rgba.as_ref(), &[0, 255, 0, 255]);
+        assert_eq!(
+            ingress.kitty_images[&TerminalImageId(42)].frames[1]
+                .rgba
+                .as_ref(),
+            &[255, 0, 0, 255]
+        );
     }
 
     #[test]

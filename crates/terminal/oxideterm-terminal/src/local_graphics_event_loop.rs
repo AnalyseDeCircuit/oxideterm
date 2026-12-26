@@ -249,10 +249,7 @@ where
 
             (decoded, valid)
         });
-        let lock_started = Instant::now();
-        let mut guard = self.terminal.lock();
-        *lock_wait += lock_started.elapsed();
-        let terminal = &mut *guard;
+        let guard;
         let mut parsed_bytes = 0usize;
         let mut graphics_events = Vec::new();
         let mut priority_writes = Vec::new();
@@ -265,8 +262,13 @@ where
                 || output_events_enabled
                 || recording_sink.is_some_and(oxideterm_audit::RecordingSink::is_enabled);
             let shell_integration = &mut state.shell_integration;
-            state.engine.dispatch(
-                terminal,
+            guard = state.engine.dispatch_locked(
+                || {
+                    let started = Instant::now();
+                    let guard = self.terminal.lock();
+                    *lock_wait += started.elapsed();
+                    guard
+                },
                 size,
                 input,
                 GraphicsTarget::Deferred(&mut graphics_events),
@@ -312,6 +314,12 @@ where
                                     .recycle_capture(state.manual.output_owned(recordable));
                             }
                         }
+                        if delivery.prompt_changes != 0 {
+                            self.prompt_changes.fetch_add(
+                                std::mem::take(&mut delivery.prompt_changes),
+                                std::sync::atomic::Ordering::Release,
+                            );
+                        }
                         priority_writes.extend(protocol.drain(terminal, size));
                     }
                     Dispatch::Flush { parser, term } => {
@@ -350,7 +358,7 @@ where
         }
 
         self.published_mode
-            .store(terminal.mode().bits(), std::sync::atomic::Ordering::Release);
+            .store(guard.mode().bits(), std::sync::atomic::Ordering::Release);
         drop(guard);
         delivery.finish();
         state.push_priority_writes(priority_writes);

@@ -663,15 +663,19 @@ impl GraphicsIngress {
             }
         };
         let outcome = self.execute_kitty(command, decoded, cursor, result);
-        if matches!(
-            params.get("a").map(String::as_str).unwrap_or("t"),
-            "t" | "T" | "p" | "d"
-        ) {
-            self.placeholders_changed = true;
+        if std::mem::take(&mut self.kitty_placements.parent_replaced)
+            || self.kitty_placements.removed
+            || self.kitty_placements.virtual_changed
+        {
+            if std::mem::take(&mut self.kitty_placements.virtual_changed)
+                && !self.placeholder_rows.is_empty()
+            {
+                self.placeholders_changed = true;
+            }
+            self.cascade_missing_parents(&mut result.events);
+            self.refresh_placeholders(&mut result.events);
+            self.refresh_relatives(&mut result.events);
         }
-        self.refresh_placeholders(&mut result.events);
-        self.cascade_missing_parents(&mut result.events);
-        self.refresh_relatives(&mut result.events);
         match outcome {
             Ok(reply_params) => self.kitty_reply(&reply_params, Ok(()), result),
             Err(error) => {
@@ -773,11 +777,10 @@ impl GraphicsIngress {
         let KittyCommand { action, mut params } = command;
         match action {
             KittyAction::Delete => {
-                let wire = self.kitty_resource(&params).ok().and_then(|id| {
-                    self.kitty_wire_ids
-                        .iter()
-                        .find_map(|((_, wire), resource)| (*resource == id).then_some(*wire))
-                });
+                let wire = self
+                    .kitty_resource(&params)
+                    .ok()
+                    .and_then(|id| self.wire_by_image.get(&id).map(|entry| entry.1));
                 self.kitty_chunks = None;
                 self.delete_kitty(&params, cursor, result)?;
                 if let Some(wire) = wire {
@@ -790,11 +793,7 @@ impl GraphicsIngress {
             | KittyAction::Frame => {
                 let mut reply = params.clone();
                 let id = self.kitty_resource(&params)?;
-                if let Some(wire) = self
-                    .kitty_wire_ids
-                    .iter()
-                    .find_map(|((_, wire), resource)| (*resource == id).then_some(*wire))
-                {
+                if let Some(wire) = self.wire_by_image.get(&id).map(|entry| entry.1) {
                     reply.insert("i".into(), wire.to_string());
                 }
                 params.insert("i".into(), id.0.to_string());
@@ -826,13 +825,16 @@ impl GraphicsIngress {
                 let wire_id = if let Some(id) = parse_u32(params.get("i")).filter(|id| *id != 0) {
                     id
                 } else if parse_u32(params.get("I")).is_some_and(|i| i > 0) {
-                    let id = (1..=u32::MAX)
-                        .find(|id| {
-                            !self
-                                .kitty_wire_ids
-                                .contains_key(&(self.alternate_screen, *id))
-                        })
-                        .ok_or(GraphicsError::StorageLimitExceeded)?;
+                    let first = &mut self.next_wire[self.alternate_screen as usize];
+                    while self
+                        .kitty_wire_ids
+                        .contains_key(&(self.alternate_screen, *first))
+                    {
+                        *first = first
+                            .checked_add(1)
+                            .ok_or(GraphicsError::StorageLimitExceeded)?;
+                    }
+                    let id = *first;
                     params.insert("i".into(), id.to_string());
                     id
                 } else {
@@ -849,6 +851,8 @@ impl GraphicsIngress {
                     TerminalImageId(u64::from(wire_id))
                 };
                 if wire_id != 0 {
+                    self.wire_by_image
+                        .insert(id, (self.alternate_screen, wire_id));
                     self.kitty_wire_ids
                         .insert((self.alternate_screen, wire_id), id);
                 }
@@ -859,22 +863,25 @@ impl GraphicsIngress {
                     None,
                 );
                 if let Some(number) = parse_u32(params.get("I")).filter(|number| *number > 0) {
+                    self.number_by_image
+                        .insert(id, (self.alternate_screen, number));
                     self.kitty_numbers
                         .entry((self.alternate_screen, number))
                         .or_default()
                         .push(id);
                 }
-                self.kitty_placements.retain(|p| {
-                    if p.id == id {
-                        result.events.push(TerminalGraphicsEvent::DeletePlacement {
-                            serial: p.kitty.as_ref().unwrap().serial,
-                        });
-                    }
-                    p.id != id
-                });
-                self.cascade_missing_parents(&mut result.events);
+                if self.kitty_placements.counts.contains_key(&id) {
+                    self.kitty_placements.retain(|p| {
+                        if p.id == id {
+                            result.events.push(TerminalGraphicsEvent::DeletePlacement {
+                                serial: p.kitty.as_ref().unwrap().serial,
+                            });
+                        }
+                        p.id != id
+                    });
+                }
                 self.kitty_images.insert(id, image.clone());
-                self.placeholder_rendered.retain(|_, p| p.id != id);
+                self.placeholder_rendered.forget_image(id);
                 result.events.push(TerminalGraphicsEvent::ImageReady(image));
                 if action == KittyAction::Display {
                     let mut placement_params = params.clone();
@@ -939,29 +946,22 @@ impl GraphicsIngress {
             .saturating_mul(std::mem::size_of::<TerminalImagePlacement>() * 2);
         enforce_storage_limit(metadata, MAX_GRAPHICS_METADATA_MB)?;
         let (mut placement, _) = self.place_kitty_image(params, cursor)?;
-        let named_image = self.kitty_wire_ids.values().any(|id| *id == placement.id);
+        let named_image = self.wire_by_image.contains_key(&placement.id);
         let wire_id = if named_image {
             parse_u32(params.get("p")).unwrap_or(0)
         } else {
             0
         };
         let parent = self.kitty_parent(placement.id, wire_id, params)?;
-        if wire_id != 0 {
-            let replaced = self
-                .kitty_placements
-                .iter()
-                .filter(|p| {
-                    p.id == placement.id && p.kitty.as_ref().is_some_and(|k| k.id == wire_id)
-                })
-                .filter_map(|p| p.kitty.as_ref().map(|k| k.serial))
-                .collect::<Vec<_>>();
-            for serial in replaced {
-                self.kitty_placements
-                    .retain(|p| p.kitty.as_ref().is_none_or(|k| k.serial != serial));
-                result
-                    .events
-                    .push(TerminalGraphicsEvent::DeletePlacement { serial });
-            }
+        if wire_id != 0
+            && let Some(&index) = self.kitty_placements.latest.get(&(placement.id, wire_id))
+        {
+            let serial = self.kitty_placements[index].kitty.as_ref().unwrap().serial;
+            self.kitty_placements
+                .retain(|p| p.kitty.as_ref().unwrap().serial != serial);
+            result
+                .events
+                .push(TerminalGraphicsEvent::DeletePlacement { serial });
         }
         placement.kitty = Some(KittyPlacement {
             serial: self.next_placement_serial,
@@ -975,10 +975,9 @@ impl GraphicsIngress {
             clip_top: 0,
             clip_bottom: 0,
             image_id: self
-                .kitty_wire_ids
-                .iter()
-                .find_map(|((_, id), resource)| (*resource == placement.id).then_some(*id))
-                .unwrap_or(0),
+                .wire_by_image
+                .get(&placement.id)
+                .map_or(0, |entry| entry.1),
             column_offset: 0,
             hidden: false,
             unicode: None,
@@ -1036,16 +1035,18 @@ impl GraphicsIngress {
             .is_some_and(|b| b.is_ascii_uppercase());
         let selector = selector.to_ascii_lowercase();
         let image = self.kitty_resource(params).ok();
-        let range_ids = self
-            .kitty_wire_ids
-            .iter()
-            .filter_map(|((screen, wire), resource)| {
-                (*screen == self.alternate_screen
-                    && *wire >= parse_u32(params.get("x")).unwrap_or(0)
-                    && *wire <= parse_u32(params.get("y")).unwrap_or(u32::MAX))
-                .then_some(*resource)
-            })
-            .collect::<std::collections::HashSet<_>>();
+        let mut range_ids = std::collections::HashSet::new();
+        if selector == "r" {
+            let bounds = parse_u32(params.get("x")).unwrap_or(0)
+                ..=parse_u32(params.get("y")).unwrap_or(u32::MAX);
+            range_ids.extend(
+                self.kitty_wire_ids
+                    .iter()
+                    .filter_map(|((screen, wire), id)| {
+                        (*screen == self.alternate_screen && bounds.contains(wire)).then_some(*id)
+                    }),
+            );
+        }
         let point_x = parse_u32(params.get("x")).unwrap_or(1).saturating_sub(1) as usize;
         let point_y = i64::from(parse_u32(params.get("y")).unwrap_or(1).saturating_sub(1));
         let z = params
@@ -1124,7 +1125,7 @@ impl GraphicsIngress {
         affected.dedup();
         if free_data {
             for id in affected {
-                if self.kitty_placements.iter().all(|p| p.id != id) {
+                if !self.kitty_placements.counts.contains_key(&id) {
                     self.kitty_images.remove(&id);
                     result
                         .events

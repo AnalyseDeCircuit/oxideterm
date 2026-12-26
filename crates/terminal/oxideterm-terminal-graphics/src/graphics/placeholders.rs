@@ -23,11 +23,12 @@ impl GraphicsIngress {
             return;
         }
         if let Some(old) = self.placeholder_rows.remove(&(alternate, line)) {
+            self.placeholder_count = self.placeholder_count.saturating_sub(old.len());
             for item in old {
                 if let Some(grid) = &self.grid_events {
                     grid.set_anchor(alternate, item.serial, None);
                 }
-                if self.placeholder_rendered.remove(&item.serial).is_some() {
+                if self.placeholder_rendered.remove(item.serial) {
                     events.push(TerminalGraphicsEvent::DeletePlacement {
                         serial: item.serial,
                     });
@@ -35,6 +36,7 @@ impl GraphicsIngress {
             }
         }
         if !runs.is_empty() {
+            self.placeholder_count += runs.len();
             let indexed = runs
                 .into_iter()
                 .map(|run| {
@@ -55,7 +57,7 @@ impl GraphicsIngress {
                 .collect();
             self.placeholder_rows.insert((alternate, line), indexed);
         }
-        self.placeholders_changed = true;
+        self.dirty_rows.insert((alternate, line));
     }
 
     fn placeholder_placement(
@@ -65,13 +67,10 @@ impl GraphicsIngress {
         item: &IndexedPlaceholder,
     ) -> Option<TerminalImagePlacement> {
         let id = *self.kitty_wire_ids.get(&(alternate, item.run.image))?;
-        let prototype = self.kitty_placements.iter().rev().find(|p| {
-            p.id == id
-                && p.alternate_screen == alternate
-                && p.kitty.as_ref().is_some_and(|k| {
-                    k.virtual_placement && (item.run.placement == 0 || k.id == item.run.placement)
-                })
-        })?;
+        let prototype = &self.kitty_placements[*self
+            .kitty_placements
+            .prototypes
+            .get(&(id, item.run.placement))?];
         if item.run.image_col >= prototype.cols || item.run.image_row >= prototype.rows {
             return None;
         }
@@ -91,43 +90,60 @@ impl GraphicsIngress {
     }
 
     fn refresh_placeholders(&mut self, events: &mut Vec<TerminalGraphicsEvent>) {
-        if !self.placeholders_changed {
+        let full = std::mem::take(&mut self.placeholders_changed);
+        if !full && self.dirty_rows.is_empty() {
             return;
         }
-        self.placeholders_changed = false;
-        let metadata = self
-            .placeholder_rows
-            .values()
-            .map(|runs| {
-                runs.len()
-                    * (std::mem::size_of::<IndexedPlaceholder>()
-                        + std::mem::size_of::<TerminalImagePlacement>() * 3)
-            })
-            .sum::<usize>();
+        if full {
+            self.placeholder_count = self.placeholder_rows.values().map(Vec::len).sum();
+        }
+        let metadata = self.placeholder_count.saturating_mul(
+            std::mem::size_of::<IndexedPlaceholder>()
+                + std::mem::size_of::<TerminalImagePlacement>() * 3,
+        );
         if enforce_storage_limit(metadata, MAX_GRAPHICS_METADATA_MB).is_err() {
             self.drop_kitty_resources(events);
             return;
         }
         let mut retained = std::collections::HashSet::new();
-        for ((alternate, line), runs) in &self.placeholder_rows {
-            for run in runs {
-                if let Some(placement) = self.placeholder_placement(*alternate, *line, run) {
-                    retained.insert(run.serial);
-                    if self.placeholder_rendered.get(&run.serial) != Some(&placement) {
-                        events.push(TerminalGraphicsEvent::Place(placement.clone()));
-                        self.placeholder_rendered.insert(run.serial, placement);
+        let changed = std::mem::take(&mut self.dirty_rows);
+        let mut update = |this: &mut Self, alternate: bool, line: i32| {
+            if let Some(runs) = this.placeholder_rows.get(&(alternate, line)) {
+                for run in runs {
+                    if let Some(placement) = this.placeholder_placement(alternate, line, run) {
+                        if full {
+                            retained.insert(run.serial);
+                        }
+                        if this.placeholder_rendered.runs.get(&run.serial) != Some(&placement) {
+                            events.push(TerminalGraphicsEvent::Place(placement.clone()));
+                            this.placeholder_rendered.insert(run.serial, placement);
+                        }
                     }
                 }
             }
-        }
-        self.placeholder_rendered.retain(|serial, _| {
-            if !retained.contains(serial) {
-                events.push(TerminalGraphicsEvent::DeletePlacement { serial: *serial });
-                false
-            } else {
-                true
+        };
+        if full {
+            for (screen, line) in self.placeholder_rows.keys().copied().collect::<Vec<_>>() {
+                update(self, screen, line);
             }
-        });
+        } else {
+            for (screen, line) in changed {
+                update(self, screen, line);
+            }
+        }
+        if full {
+            let stale: Vec<_> = self
+                .placeholder_rendered
+                .runs
+                .keys()
+                .copied()
+                .filter(|serial| !retained.contains(serial))
+                .collect();
+            for serial in stale {
+                self.placeholder_rendered.remove(serial);
+                events.push(TerminalGraphicsEvent::DeletePlacement { serial });
+            }
+        }
     }
 
     fn drop_kitty_resources(&mut self, events: &mut Vec<TerminalGraphicsEvent>) {
@@ -144,6 +160,8 @@ impl GraphicsIngress {
         }
         self.placeholder_rows.clear();
         self.placeholder_rendered.clear();
+        self.placeholder_count = 0;
+        self.dirty_rows.clear();
         self.placeholder_index_incomplete = true;
     }
 

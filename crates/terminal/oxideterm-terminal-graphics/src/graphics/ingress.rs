@@ -131,7 +131,7 @@ fn terminal_image_data_from_decoded(
         width: decoded.width,
         height: decoded.height,
         rgba,
-        frames,
+        frames: frames.into(),
         animation,
         name,
     }
@@ -169,17 +169,23 @@ impl GraphicsIngress {
             kitty_images: HashMap::new(),
             kitty_numbers: HashMap::new(),
             kitty_wire_ids: HashMap::new(),
-            kitty_placements: Vec::new(),
+            kitty_placements: Default::default(),
+            wire_by_image: HashMap::new(),
+            next_wire: [1; 2],
+            number_by_image: HashMap::new(),
+            placeholder_count: 0,
+            dirty_rows: Default::default(),
+            sixel_spare: Vec::new(),
             sixel_placements: Vec::new(),
             sixel_state: None,
             next_placement_serial: 1,
             grid_events: None,
             alternate_screen: false,
             placeholder_rows: HashMap::new(),
-            placeholder_rendered: HashMap::new(),
+            placeholder_rendered: RenderedPlaceholders::default(),
             placeholders_changed: false,
             placeholder_index_incomplete: false,
-            image_order: VecDeque::new(),
+            image_order: Default::default(),
             storage_bytes: 0,
             sync_buffer: None,
             sync_deadline: None,
@@ -313,10 +319,21 @@ impl GraphicsIngress {
         Some(proof)
     }
 
+    /// Synchronized frames must remain under one guard, including split markers.
+    pub fn can_release_grid(&self, bytes: &[u8]) -> bool {
+        self.options.enabled
+            && self.sync_buffer.is_none()
+            && !matches!(self.state, ParserState::SyncStart(_) | ParserState::Esc)
+            && sync_marker(&[], bytes).is_none()
+    }
+
     /// A failed preflight left the stream untouched; resume ordered parsing
     /// directly rather than running the same probe again under the grid lock.
     pub fn advance_after_probe(
-        &mut self, bytes: &[u8], emit: &mut OrderedEmit<'_>, mut cursor: impl FnMut() -> GraphicsCursor,
+        &mut self,
+        bytes: &[u8],
+        emit: &mut OrderedEmit<'_>,
+        mut cursor: impl FnMut() -> GraphicsCursor,
     ) {
         self.advance_ordered_inner(bytes, emit, &mut cursor, true);
     }
@@ -513,52 +530,21 @@ impl GraphicsIngress {
             }
             TerminalGraphicsEvent::ImageReady(image)
             | TerminalGraphicsEvent::ImageUpdated(image) => {
-                let bytes = if image.frames.is_empty() {
-                    image.rgba.len()
-                } else {
-                    image.frames.iter().map(|frame| frame.rgba.len()).sum()
-                };
-                if let Some(entry) = self.image_order.iter_mut().find(|(id, _)| *id == image.id) {
-                    self.storage_bytes -= entry.1;
-                    entry.1 = bytes;
-                    if matches!(event, TerminalGraphicsEvent::ImageReady(_)) {
-                        self.image_order.retain(|(id, _)| *id != image.id);
-                        self.image_order.push_back((image.id, bytes));
-                    }
-                } else {
-                    self.image_order.push_back((image.id, bytes));
-                }
+                // All decoded animation frames use the full image canvas.
+                let bytes = image.rgba.len().saturating_mul(image.frames.len().max(1));
+                self.storage_bytes -= self.image_order.update(
+                    image.id,
+                    bytes,
+                    matches!(event, TerminalGraphicsEvent::ImageReady(_)),
+                );
                 self.storage_bytes += bytes;
+                if image.protocol == TerminalImageProtocol::Kitty {
+                    self.kitty_placements.changed.insert(image.id);
+                }
             }
             TerminalGraphicsEvent::Delete { id: Some(id) } => {
-                self.sixel_placements.retain(|p| {
-                    if p.id == *id
-                        && let Some(grid) = &self.grid_events
-                    {
-                        grid.set_anchor(p.alternate_screen, p.sixel.as_ref().unwrap().serial, None);
-                    }
-                    p.id != *id
-                });
-                self.track_sixel_screens();
-                if let Some(grid) = &self.grid_events {
-                    for placement in self.kitty_placements.iter().filter(|p| p.id == *id) {
-                        grid.set_anchor(
-                            placement.alternate_screen,
-                            placement.kitty.as_ref().unwrap().serial,
-                            None,
-                        );
-                    }
-                }
-                if let Some(index) = self.image_order.iter().position(|(entry, _)| entry == id) {
-                    self.storage_bytes -= self.image_order.remove(index).unwrap().1;
-                }
-                self.kitty_images.remove(id);
-                self.kitty_wire_ids.retain(|_, resource| resource != id);
-                self.kitty_placements.retain(|p| p.id != *id);
-                self.kitty_numbers.retain(|_, ids| {
-                    ids.retain(|entry| entry != id);
-                    !ids.is_empty()
-                });
+                self.storage_bytes -= self.image_order.remove(*id);
+                self.forget_image(*id);
             }
             TerminalGraphicsEvent::Delete { id: None } => {
                 if let Some(grid) = &self.grid_events {
@@ -569,6 +555,7 @@ impl GraphicsIngress {
                 self.sixel_placements.clear();
                 self.track_sixel_screens();
                 self.image_order.clear();
+                self.clear_image_indexes();
                 self.storage_bytes = 0;
                 self.kitty_images.clear();
                 self.kitty_placements.clear();
@@ -579,9 +566,64 @@ impl GraphicsIngress {
         }
     }
 
+    fn clear_image_indexes(&mut self) {
+        self.next_wire = [1; 2];
+        self.number_by_image.clear();
+        self.wire_by_image.clear();
+        self.placeholder_rendered.clear();
+        self.dirty_rows.clear();
+        self.placeholder_count = self.placeholder_rows.values().map(Vec::len).sum();
+    }
+    fn forget_image(&mut self, id: TerminalImageId) {
+        self.kitty_images.remove(&id);
+        if let Some((screen, wire)) = self.wire_by_image.remove(&id) {
+            self.kitty_wire_ids.remove(&(screen, wire));
+            let next = &mut self.next_wire[screen as usize];
+            *next = (*next).min(wire);
+        }
+        if let Some(number) = self.number_by_image.remove(&id)
+            && let Some(ids) = self.kitty_numbers.get_mut(&number)
+        {
+            ids.retain(|entry| *entry != id);
+            if ids.is_empty() {
+                self.kitty_numbers.remove(&number);
+            }
+        }
+        if self.kitty_placements.counts.contains_key(&id) {
+            self.kitty_placements.retain(|p| {
+                if p.id == id
+                    && let Some(grid) = &self.grid_events
+                {
+                    grid.set_anchor(p.alternate_screen, p.kitty.as_ref().unwrap().serial, None);
+                }
+                p.id != id
+            });
+        }
+        self.placeholder_rendered.forget_image(id);
+        if !self.sixel_placements.is_empty() {
+            self.sixel_placements.retain(|p| {
+                if p.id == id
+                    && let Some(grid) = &self.grid_events
+                {
+                    grid.set_anchor(p.alternate_screen, p.sixel.as_ref().unwrap().serial, None);
+                }
+                p.id != id
+            });
+            self.track_sixel_screens();
+        }
+    }
     fn evict_images_over_budget(&mut self) -> Vec<TerminalImageId> {
         let limit = self.options.storage_limit_mb.max(1) as usize * 1024 * 1024;
         let mut evicted = Vec::new();
+        for id in self.kitty_placements.changed.drain() {
+            if let Some(&(slot, _)) = self.image_order.by_id.get(&id) {
+                if self.kitty_placements.counts.contains_key(&id) {
+                    self.image_order.unplaced.remove(&slot);
+                } else {
+                    self.image_order.unplaced.insert(slot, id);
+                }
+            }
+        }
         while self.storage_bytes > limit
             || self
                 .sixel_placements
@@ -595,44 +637,19 @@ impl GraphicsIngress {
                 .saturating_mul(std::mem::size_of::<TerminalImageData>() * 2)
                 > MAX_GRAPHICS_METADATA_MB as usize * 1024 * 1024
         {
-            let unplaced = self.image_order.iter().position(|(id, _)| {
-                self.kitty_images.contains_key(id)
-                    && self.kitty_placements.iter().all(|p| p.id != *id)
-            });
-            let Some((id, bytes)) = unplaced
-                .and_then(|index| self.image_order.remove(index))
-                .or_else(|| self.image_order.pop_front())
+            let Some(id) = self
+                .image_order
+                .unplaced
+                .first_key_value()
+                .map(|(_, id)| *id)
+                .or_else(|| self.image_order.oldest.first_key_value().map(|(_, id)| *id))
             else {
                 break;
             };
-            self.storage_bytes -= bytes;
-            self.sixel_placements.retain(|p| {
-                if p.id == id
-                    && let Some(grid) = &self.grid_events
-                {
-                    grid.set_anchor(p.alternate_screen, p.sixel.as_ref().unwrap().serial, None);
-                }
-                p.id != id
-            });
-            self.kitty_images.remove(&id);
-            self.kitty_wire_ids.retain(|_, resource| *resource != id);
-            if let Some(grid) = &self.grid_events {
-                for placement in self.kitty_placements.iter().filter(|p| p.id == id) {
-                    grid.set_anchor(
-                        placement.alternate_screen,
-                        placement.kitty.as_ref().unwrap().serial,
-                        None,
-                    );
-                }
-            }
-            self.kitty_placements.retain(|p| p.id != id);
-            self.kitty_numbers.retain(|_, ids| {
-                ids.retain(|entry| *entry != id);
-                !ids.is_empty()
-            });
+            self.storage_bytes -= self.image_order.remove(id);
+            self.forget_image(id);
             evicted.push(id);
         }
-        self.track_sixel_screens();
         evicted
     }
 
@@ -1056,7 +1073,7 @@ impl GraphicsIngress {
             width,
             height,
             rgba: decoded.pixels.into(),
-            frames: Vec::new(),
+            frames: Default::default(),
             animation: TerminalImageAnimationState::default(),
             name: None,
         };
@@ -1164,46 +1181,25 @@ impl GraphicsIngress {
             )?;
         }
         let canvas_bytes = image.width as usize * image.height as usize * 4;
-        let memory = reserve_pixels(canvas_bytes)?;
-        let _workspace = reserve_decode_workspace(canvas_bytes)?;
         ensure_kitty_animation_root(image);
-        let mut canvas = if let Some(target_frame) = target_frame {
-            image
-                .frames
-                .get(target_frame)
-                .map(|frame| frame.rgba.to_vec())
-                .ok_or(GraphicsError::UnsupportedImage)?
-        } else if let Some(base_frame) = parse_kitty_frame_index(params.get("c")) {
-            image
-                .frames
-                .get(base_frame)
-                .map(|frame| frame.rgba.to_vec())
-                .ok_or(GraphicsError::UnsupportedImage)?
-        } else if let Some(color) = parse_kitty_rgba_color(params.get("Y")) {
-            filled_rgba_canvas(image.width, image.height, color)
-        } else {
-            vec![0; image.width as usize * image.height as usize * 4]
-        };
-        let replace = params.get("X").is_some_and(|value| value == "1");
-        blend_protocol_rgba_rect(
-            &mut canvas,
-            image.width,
-            &decoded.rgba,
-            decoded.width,
-            decoded.height,
-            dest_x,
-            dest_y,
-            replace,
-        );
-
         let gap = parse_kitty_frame_gap(params.get("z"));
+        let replace = params.get("X").is_some_and(|value| value == "1");
+        let width = image.width;
+        let paint = |canvas: &mut [u8]| {
+            blend_protocol_rgba_rect(
+                canvas,
+                width,
+                &decoded.rgba,
+                decoded.width,
+                decoded.height,
+                dest_x,
+                dest_y,
+                replace,
+            )
+        };
         let frame_index = if let Some(target_frame) = target_frame {
-            let frame = image
-                .frames
-                .get_mut(target_frame)
-                .ok_or(GraphicsError::UnsupportedImage)?;
-            frame.rgba = canvas.into();
-            frame.memory = Some(memory);
+            let frame = writable_frame(image, target_frame)?;
+            paint(Arc::make_mut(&mut frame.rgba));
             if let Some((delay_ms, gapless)) = gap {
                 frame.delay_ms_numerator = delay_ms;
                 frame.delay_ms_denominator = 1;
@@ -1211,10 +1207,20 @@ impl GraphicsIngress {
             }
             target_frame
         } else {
+            let memory = reserve_pixels(canvas_bytes)?;
+            let mut canvas: Arc<[u8]> = if let Some(base) = parse_kitty_frame_index(params.get("c"))
+            {
+                image.frames[base].rgba.clone()
+            } else if let Some(color) = parse_kitty_rgba_color(params.get("Y")) {
+                filled_rgba_canvas(image.width, image.height, color).into()
+            } else {
+                vec![0; canvas_bytes].into()
+            };
+            paint(Arc::make_mut(&mut canvas));
             let (delay_ms, gapless) = gap.unwrap_or((40, false));
             image.frames.push(TerminalImageFrame {
                 memory: Some(memory),
-                rgba: canvas.into(),
+                rgba: canvas,
                 delay_ms_numerator: delay_ms,
                 delay_ms_denominator: 1,
                 gapless,
@@ -1331,11 +1337,7 @@ impl GraphicsIngress {
             return Err(GraphicsError::UnsupportedImage);
         }
 
-        let canvas_bytes = image.width as usize * image.height as usize * 4;
-        let memory = reserve_pixels(canvas_bytes)?;
-        let _workspace = reserve_decode_workspace(
-            canvas_bytes.saturating_add(width as usize * height as usize * 4),
-        )?;
+        let _workspace = reserve_decode_workspace(width as usize * height as usize * 4)?;
         ensure_kitty_animation_root(image);
         let source_rect = copy_protocol_rgba_rect(
             &image.frames[source_frame].rgba,
@@ -1346,14 +1348,11 @@ impl GraphicsIngress {
             height,
         );
         let replace = params.get("C").is_some_and(|value| value == "1");
-        let dest = image
-            .frames
-            .get_mut(dest_frame)
-            .ok_or(GraphicsError::UnsupportedImage)?;
-        let mut dest_rgba = dest.rgba.to_vec();
+        let dest_width = image.width;
+        let dest = writable_frame(image, dest_frame)?;
         blend_protocol_rgba_rect(
-            &mut dest_rgba,
-            image.width,
+            Arc::make_mut(&mut dest.rgba),
+            dest_width,
             &source_rect,
             width,
             height,
@@ -1361,11 +1360,9 @@ impl GraphicsIngress {
             dest_y,
             replace,
         );
-        dest.rgba = dest_rgba.into();
-        dest.memory = Some(memory);
         if dest_frame == 0 {
-            image.rgba = dest.rgba.clone();
-            image.memory = dest.memory.clone();
+            image.rgba = image.frames[0].rgba.clone();
+            image.memory = image.frames[0].memory.clone();
         }
         Ok(image.clone())
     }
@@ -1599,6 +1596,25 @@ fn kitty_loop_limit(value: Option<&String>) -> Option<u32> {
     }
 }
 
+// Root pixels are also referenced by the static view. Release that alias
+// before copy-on-write and admit a second canvas only for external readers.
+fn writable_frame(
+    image: &mut TerminalImageData,
+    index: usize,
+) -> Result<&mut TerminalImageFrame, GraphicsError> {
+    let frame = image
+        .frames
+        .get_mut(index)
+        .ok_or(GraphicsError::ImageNotFound)?;
+    let root = index == 0 && Arc::ptr_eq(&frame.rgba, &image.rgba);
+    if Arc::strong_count(&frame.rgba) > 1 + usize::from(root) {
+        frame.memory = Some(reserve_pixels(frame.rgba.len())?);
+    }
+    if root {
+        image.rgba = Arc::default();
+    }
+    Ok(frame)
+}
 fn ensure_kitty_animation_root(image: &mut TerminalImageData) {
     if image.frames.is_empty() {
         image.frames.push(TerminalImageFrame {

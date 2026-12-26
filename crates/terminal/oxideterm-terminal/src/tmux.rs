@@ -1817,24 +1817,22 @@ impl TmuxController {
         let (graphics_commands, before, after) = {
             let pane_state = self.ensure_pane_preserving_layout(pane);
             let before = pane_state.engine.sync_deadline();
-            let mut term = pane_state.term.lock();
+            let term = pane_state.term.lock();
             let pane_size = TerminalSize {
                 cols: term.columns(),
                 rows: term.screen_lines(),
                 ..configured_size
             };
-            let mut graphics = pane_state
-                .graphics
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut initial = Some(term);
+            let mut updates = Vec::new();
             let decoder = &mut pane_state.decoder;
             let shell_integration = &mut pane_state.shell_integration;
             let mut graphics_commands = Vec::new();
-            pane_state.engine.dispatch(
-                &mut term,
+            let _guard = pane_state.engine.dispatch_locked(
+                || initial.take().unwrap_or_else(|| pane_state.term.lock()),
                 pane_size,
                 input,
-                GraphicsTarget::Direct(&mut graphics),
+                GraphicsTarget::Deferred(&mut updates),
                 |segment| match segment {
                     Dispatch::Text {
                         parser,
@@ -1883,6 +1881,15 @@ impl TmuxController {
                     }
                 },
             );
+            if !updates.is_empty() {
+                pane_state
+                    .graphics
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .handle_event(oxideterm_terminal_graphics::TerminalGraphicsEvent::Batch(
+                        updates,
+                    ));
+            }
             (graphics_commands, before, pane_state.engine.sync_deadline())
         };
         self.update_deadline(pane, before, after);

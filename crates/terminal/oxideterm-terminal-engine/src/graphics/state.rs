@@ -63,6 +63,7 @@ pub struct TerminalGraphicsState {
     images: HashMap<TerminalImageId, Arc<TerminalImageData>>,
     next_image_version: u64,
     placements: Vec<TerminalImagePlacement>,
+    newest_serial: u64,
     alternate_screen: bool,
 }
 
@@ -73,6 +74,7 @@ impl Default for TerminalGraphicsState {
             images: HashMap::new(),
             next_image_version: 1,
             placements: Vec::new(),
+            newest_serial: 0,
             alternate_screen: false,
         }
     }
@@ -95,7 +97,9 @@ impl TerminalGraphicsState {
             TerminalGraphicsEvent::MoveCursor { .. }
             | TerminalGraphicsEvent::SixelCursor { .. } => None,
             TerminalGraphicsEvent::ImageReady(mut image) => {
-                self.placements.retain(|placement| placement.id != image.id);
+                if self.images.contains_key(&image.id) {
+                    self.placements.retain(|placement| placement.id != image.id);
+                }
                 image.version = self.allocate_image_version();
                 self.images.insert(image.id, Arc::new(image));
                 None
@@ -106,7 +110,10 @@ impl TerminalGraphicsState {
                 None
             }
             TerminalGraphicsEvent::Place(placement) => {
-                if let Some(sixel) = &placement.sixel {
+                let serial = placement_serial(&placement);
+                if serial.is_some_and(|s| s > self.newest_serial) {
+                    self.newest_serial = serial.unwrap();
+                } else if let Some(sixel) = &placement.sixel {
                     self.placements
                         .retain(|old| old.sixel.as_ref().is_none_or(|s| s.serial != sixel.serial));
                 } else if let Some(kitty) = &placement.kitty {
@@ -148,17 +155,63 @@ impl TerminalGraphicsState {
             }
             TerminalGraphicsEvent::Batch(events) => {
                 let mut responses = Vec::new();
+                let mut updates = Vec::new();
                 for event in events {
-                    if let Some(response) = self.handle_event(event) {
-                        responses.extend(response);
+                    match event {
+                        TerminalGraphicsEvent::Place(ref p) if placement_serial(p).is_some() => {
+                            updates.push(event)
+                        }
+                        TerminalGraphicsEvent::DeletePlacement { .. } => updates.push(event),
+                        other => {
+                            self.flush_placements(&mut updates);
+                            if let Some(response) = self.handle_event(other) {
+                                responses.extend(response);
+                            }
+                        }
                     }
                 }
+                self.flush_placements(&mut updates);
                 (!responses.is_empty()).then_some(responses)
             }
             TerminalGraphicsEvent::Respond(bytes) => Some(bytes),
             TerminalGraphicsEvent::Error(error) => {
                 (self.report_error)(&error);
                 None
+            }
+        }
+    }
+
+    fn flush_placements(&mut self, events: &mut Vec<TerminalGraphicsEvent>) {
+        if events.len() < 2 {
+            if let Some(one) = events.pop() {
+                self.handle_event(one);
+            }
+            return;
+        }
+        // Replacing a placement moves it to the end. Only its last event in this
+        // uninterrupted run matters, but keep the wire order of those last events.
+        let mut last = HashMap::with_capacity(events.len());
+        let mut existing = false;
+        for (i, event) in events.iter().enumerate() {
+            let serial = match event {
+                TerminalGraphicsEvent::Place(p) => placement_serial(p).unwrap(),
+                TerminalGraphicsEvent::DeletePlacement { serial } => *serial,
+                _ => unreachable!(),
+            };
+            existing |= serial <= self.newest_serial;
+            last.insert(serial, i);
+        }
+        if existing {
+            self.placements
+                .retain(|p| placement_serial(p).is_none_or(|s| !last.contains_key(&s)));
+        }
+        for (i, event) in events.drain(..).enumerate() {
+            if let TerminalGraphicsEvent::Place(p) = event {
+                let serial = placement_serial(&p).unwrap();
+                if last[&serial] == i {
+                    self.newest_serial = self.newest_serial.max(serial);
+                    self.placements.push(p);
+                }
             }
         }
     }
@@ -211,6 +264,13 @@ impl TerminalGraphicsState {
     }
 }
 
+fn placement_serial(p: &TerminalImagePlacement) -> Option<u64> {
+    p.kitty
+        .as_ref()
+        .map(|k| k.serial)
+        .or_else(|| p.sixel.as_ref().map(|s| s.serial))
+}
+
 impl GraphicsView<'_> {
     pub fn visible_images(&self, display_offset: usize, rows: usize) -> Vec<TerminalImageSnapshot> {
         self.placements
@@ -243,6 +303,7 @@ impl GraphicsView<'_> {
                     return None;
                 }
                 let row = signed_row.max(0) as usize;
+                let data = self.images.get(&placement.id);
                 Some(TerminalImageSnapshot {
                     id: placement.id,
                     protocol: placement.protocol,
@@ -261,12 +322,8 @@ impl GraphicsView<'_> {
                     kitty: placement.kitty.clone(),
                     sixel: placement.sixel.clone(),
                     clipped_rows: signed_row.saturating_neg().max(0) as usize,
-                    version: self
-                        .images
-                        .get(&placement.id)
-                        .map(|image| image.version)
-                        .unwrap_or_default(),
-                    data: self.images.get(&placement.id).cloned(),
+                    version: data.map_or(0, |image| image.version),
+                    data: data.cloned(),
                 })
             })
             .collect()
