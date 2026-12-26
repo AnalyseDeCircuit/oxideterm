@@ -132,7 +132,6 @@ impl WorkspaceApp {
         env: &ShellEnvironment,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = self.tokens.ui;
         let floating = self.rails.right.floating();
         let tools = self.render_context_tool_buttons(window, cx);
         let lock = self
@@ -146,7 +145,7 @@ impl WorkspaceApp {
             });
         let body = activity::right_body(
             &self.tokens,
-            self.rail_surface_background(RailSide::Right, theme.shell_bg()),
+            self.rail_surface_background(RailSide::Right, self.context_sidebar_base_color()),
             tools,
             lock,
         );

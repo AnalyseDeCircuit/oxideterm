@@ -513,7 +513,7 @@ impl RailState {
             let context_in_sheet = side == RailSide::Right
                 && modern_context_panel_in_sheet(&env.tokens, env.zen_mode, self.floating);
             let sheet_top_inset = if env.titlebar_visible {
-                2.0
+                0.0
             } else {
                 MODERN_SHEET_GUTTER
             };
@@ -570,10 +570,11 @@ impl RailState {
                 move |edge, animated_width| {
                     let seam = base + animated_width;
                     let offset = px(if context_in_sheet {
-                        // The docked context drawer sits inside the sheet, inset by
-                        // `MODERN_SHEET_GUTTER` from the outer rail; center the 9px
-                        // hotzone directly over that internal 1px split hairline.
-                        seam + MODERN_SHEET_GUTTER - SIDEBAR_RESIZE_HOTZONE_WIDTH * 0.5
+                        // The docked context drawer and rail live inside the sheet,
+                        // inset by `MODERN_SHEET_GUTTER` from the window edge (plus
+                        // the 1px internal hairline beside the rail); center the 9px
+                        // hotzone directly over the drawer split hairline.
+                        seam + MODERN_SHEET_GUTTER + 1.0 - SIDEBAR_RESIZE_HOTZONE_WIDTH * 0.5
                     } else if modern_docked {
                         modern_sidebar_resize_hotzone_origin(seam)
                     } else {
@@ -1411,6 +1412,18 @@ fn rail_panel_toggle<H: ShellHost>(
         RailSide::Left => "activity-rail-panel-toggle",
         RailSide::Right => "context-rail-panel-toggle",
     };
+    let in_sheet =
+        side == RailSide::Right && modern_context_panel_in_sheet(&t, env.zen_mode, false);
+    let cell_bg = if in_sheet {
+        if env.chrome_background.a >= 0.99 {
+            rgb(t.ui.bg)
+        } else {
+            let alpha = (env.chrome_background.a.clamp(0.0, 1.0) * 255.0).round() as u32;
+            rgba((t.ui.bg << 8) | alpha)
+        }
+    } else {
+        env.chrome_background
+    };
     div()
         .flex_none()
         .w(px(t.metrics.activity_bar_width))
@@ -1419,10 +1432,9 @@ fn rail_panel_toggle<H: ShellHost>(
         .items_center()
         .justify_center()
         .when(env.tabbar_visible, |cell| {
-            cell.bg(env.chrome_background)
-                .when(!t.is_modern_shell(), |cell| {
-                    cell.border_b_1().border_color(env.divider)
-                })
+            cell.bg(cell_bg).when(!t.is_modern_shell(), |cell| {
+                cell.border_b_1().border_color(env.divider)
+            })
         })
         .child(
             icon_button(
@@ -1436,6 +1448,7 @@ fn rail_panel_toggle<H: ShellHost>(
                 },
             )
             .id(id)
+            .active(|style| style.opacity(0.76))
             .debug_selector(move || id.into())
             .role(gpui::Role::Button)
             .aria_label(label.clone())

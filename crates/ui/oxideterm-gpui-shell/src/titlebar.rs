@@ -335,7 +335,15 @@ impl WorkspaceTitlebar {
                 .text_size(px(tokens.metrics.titlebar_label_font_size))
                 .text_color(rgb(text))
                 .child(left_cluster)
-                .child(div().flex_1().min_w_0().h_full().child(tabs))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .child(tabs),
+                )
                 .child(
                     div()
                         .flex_none()

@@ -18,6 +18,7 @@ pub struct ToolRail<'a> {
     pub tokens: &'a ThemeTokens,
     pub header_height: f32,
     pub inset: f32,
+    pub edge_inset: f32,
     pub lock_visible: bool,
 }
 
@@ -163,7 +164,7 @@ impl ToolRail<'_> {
                 cx.stop_propagation();
                 cx.notify();
             };
-        let edge = px(metrics.activity_bar_width + 4.0);
+        let edge = px(metrics.activity_bar_width + self.edge_inset + 4.0);
         Some(
             popover_backdrop()
                 .on_mouse_down(MouseButton::Left, cx.listener(dismiss))

@@ -33,6 +33,15 @@ fn context_host_tools_in_focus(
 
 impl WorkspaceApp {
     fn tool_rail(&self, window: &Window) -> ToolRail<'_> {
+        let edge_inset = if oxideterm_gpui_shell::modern_context_panel_in_sheet(
+            &self.tokens,
+            self.settings_store.settings().sidebar_ui.zen_mode,
+            self.rails.right.floating(),
+        ) {
+            oxideterm_gpui_shell::MODERN_SHEET_GUTTER
+        } else {
+            0.0
+        };
         ToolRail {
             order: ToolOrder::new(
                 &self
@@ -45,6 +54,7 @@ impl WorkspaceApp {
             tokens: &self.tokens,
             header_height: self.window_titlebar_height(window) + self.tokens.metrics.tabbar_height,
             inset: PRIMARY_SIDEBAR_CONTENT_TOP_INSET,
+            edge_inset,
             lock_visible: self.settings_store.settings().sidebar_ui.show_app_lock_icon,
         }
     }

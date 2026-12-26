@@ -140,21 +140,27 @@ impl Render for WorkspaceShell {
         let sheet_radius = oxideterm_gpui_ui::surface::modern_workspace_sheet_radius(&env.tokens);
         let title_row = slots.title_row.filter(|_| !env.zen_mode);
         let top_gutter = if title_row.is_some() {
-            2.0
+            0.0
         } else {
             crate::rails::MODERN_SHEET_GUTTER
         };
         let bottom_gutter = crate::rails::MODERN_SHEET_GUTTER;
         let left_gutter = crate::rails::MODERN_SHEET_GUTTER;
         let right_gutter = crate::rails::MODERN_SHEET_GUTTER;
-        // In Modern mode, dock the context sidebar (AI / Host Tools) inside the
-        // rounded workbench sheet alongside the main canvas (separated by a 1px
-        // internal hairline), while navigation remains on the outer matte chrome.
+        // In Modern mode, dock the context sidebar and its tool rail inside the
+        // rounded workbench sheet alongside the main canvas (separated by 1px
+        // internal hairlines), while navigation remains on the outer matte chrome.
+        let sheet_left_rail = (use_sheet && env.swap_sidebars && !left.floating)
+            .then(|| left_rail.take())
+            .flatten();
         let sheet_left_drawer = (use_sheet && env.swap_sidebars && !left.floating)
             .then(|| left.drawer.take())
             .flatten();
         let sheet_right_drawer = (use_sheet && !env.swap_sidebars && !right.floating)
             .then(|| right.drawer.take())
+            .flatten();
+        let sheet_right_rail = (use_sheet && !env.swap_sidebars && !right.floating)
+            .then(|| right_rail.take())
             .flatten();
         let sheet_bg = gpui::rgb(env.tokens.ui.bg);
         let (sheet_border, internal_seam) = {
@@ -222,6 +228,16 @@ impl Render for WorkspaceShell {
                 .border_1()
                 .border_color(sheet_border)
                 .shadow(oxideterm_gpui_ui::surface::modern_sheet_shadow(&env.tokens))
+                .when_some(chrome(sheet_left_rail), |sheet, rail| {
+                    sheet.child(
+                        div()
+                            .flex_none()
+                            .h_full()
+                            .border_r_1()
+                            .border_color(internal_seam)
+                            .child(rail),
+                    )
+                })
                 .when_some(chrome(sheet_left_drawer), |sheet, drawer| {
                     sheet.child(
                         div()
@@ -241,6 +257,16 @@ impl Render for WorkspaceShell {
                             .border_l_1()
                             .border_color(internal_seam)
                             .child(drawer),
+                    )
+                })
+                .when_some(chrome(sheet_right_rail), |sheet, rail| {
+                    sheet.child(
+                        div()
+                            .flex_none()
+                            .h_full()
+                            .border_l_1()
+                            .border_color(internal_seam)
+                            .child(rail),
                     )
                 });
             div()

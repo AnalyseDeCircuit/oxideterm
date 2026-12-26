@@ -381,6 +381,16 @@ impl Workspace {
 
     fn tool_rail(&self, cx: &App) -> ToolRail<'_> {
         let m = self.tokens.metrics;
+        let zen = self.settings.read(cx).settings(cx).sidebar_ui.zen_mode;
+        let edge_inset = if oxideterm_gpui_shell::modern_context_panel_in_sheet(
+            &self.tokens,
+            zen,
+            self.rails.right.floating(),
+        ) {
+            oxideterm_gpui_shell::MODERN_SHEET_GUTTER
+        } else {
+            0.0
+        };
         ToolRail {
             order: ToolOrder::new(
                 &self
@@ -398,6 +408,7 @@ impl Workspace {
                 m.titlebar_height
             } + m.tabbar_height,
             inset: PRIMARY_SIDEBAR_CONTENT_TOP_INSET,
+            edge_inset,
             lock_visible: false,
         }
     }
@@ -500,9 +511,22 @@ impl Workspace {
                 })
             },
         );
+        let zen = self.settings.read(cx).settings(cx).sidebar_ui.zen_mode;
+        let in_sheet = oxideterm_gpui_shell::modern_context_panel_in_sheet(
+            &self.tokens,
+            zen,
+            self.rails.right.floating(),
+        );
         let body = activity::right_body(
             &self.tokens,
-            self.rail_fill(RailSide::Right, self.tokens.ui.shell_bg()),
+            self.rail_fill(
+                RailSide::Right,
+                if in_sheet {
+                    self.tokens.ui.bg
+                } else {
+                    self.tokens.ui.shell_bg()
+                },
+            ),
             tools,
             None,
         );
