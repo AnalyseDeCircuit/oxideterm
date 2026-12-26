@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use super::{GridCell, Row, row::RowData};
 use crate::index::Line;
 
-/// Maximum number of buffered lines outside of the grid for performance optimization.
-const MAX_CACHE_SIZE: usize = 1_000;
+// A short session should not reserve an archive page on its first scroll.
+const INITIAL_CACHE_SIZE: usize = 32;
 
 // A mutable row borrow may even replace the whole row. Charge its final capacity
 // on the next exclusive access, or read the outstanding delta during a sample.
@@ -137,7 +137,7 @@ impl<T: GridCell> Storage<T> {
         self.len -= shrinkage;
 
         // Free memory.
-        if self.inner.len() > self.len + MAX_CACHE_SIZE {
+        if self.inner.len() > self.len + super::archive::PAGE_ROWS * 2 {
             self.truncate();
         }
     }
@@ -158,9 +158,7 @@ impl<T: GridCell> Storage<T> {
     #[inline]
     pub fn shrink_capacity(&mut self) {
         self.truncate();
-        if self.inner.capacity() > self.len.saturating_add(MAX_CACHE_SIZE) {
-            self.inner.shrink_to_fit();
-        }
+        self.inner.shrink_to_fit();
     }
 
     /// Dynamically grow the storage buffer at runtime.
@@ -172,8 +170,21 @@ impl<T: GridCell> Storage<T> {
         if self.len + additional_rows > self.inner.len() {
             self.rezero();
 
-            let realloc_size = self.inner.len() + max(additional_rows, MAX_CACHE_SIZE);
             let old_len = self.inner.len();
+            let history = old_len.saturating_sub(self.visible_lines);
+            let growth = history.clamp(INITIAL_CACHE_SIZE, super::archive::PAGE_ROWS);
+            // The archive detaches a page once the ring reaches two pages. Allow
+            // one viewport of overshoot for a batch crossing that threshold.
+            let hot_limit = super::archive::PAGE_ROWS * 2 + self.visible_lines;
+            let target = if history < hot_limit {
+                self.visible_lines + (history + growth).min(hot_limit)
+            } else {
+                old_len + growth
+            };
+            let realloc_size = max(self.len + additional_rows, target);
+            if history < hot_limit {
+                self.inner.reserve_exact(realloc_size - old_len);
+            }
             self.inner.resize_with(realloc_size, || Row::spare(columns));
             if let Some(sample) = self.sample.get_mut() {
                 sample.total += self.inner.range(old_len..).map(Row::heap_bytes).sum::<usize>();
@@ -196,6 +207,7 @@ impl<T: GridCell> Storage<T> {
         self.inner.swap(a, b);
     }
 
+    #[inline]
     pub fn compact_history<D>(&mut self, history: Line, screen: Line, template: &T,
         pack: impl FnOnce(&mut Row<T>, Option<T::History>) -> Option<(RowData<T>, usize)>)
     where T: crate::screen::cell::ResetDiscriminant<D>, D: PartialEq {
@@ -264,11 +276,12 @@ impl<T: GridCell> Storage<T> {
         debug_assert!(out.is_empty());
         out.reserve_exact(count);
         self.sample.take();
-        let end = self.len;
         self.len -= count;
-        for slot in self.len..end {
-            let index = (self.zero + slot) % self.inner.len();
-            out.push(mem::replace(&mut self.inner[index], Row::spare(columns)));
+        // Split once at the logical wrap instead of dividing for every retired row.
+        let start = (self.zero + self.len) % self.inner.len();
+        let first = count.min(self.inner.len() - start);
+        for range in [start..start + first, 0..count - first] {
+            out.extend(self.inner.range_mut(range).map(|row| mem::replace(row, Row::spare(columns))));
         }
         out
     }
@@ -367,7 +380,7 @@ impl<T: GridCell> IndexMut<Line> for Storage<T> {
 mod tests {
     use crate::grid::GridCell;
     use crate::grid::row::Row;
-    use crate::grid::storage::{MAX_CACHE_SIZE, Storage};
+    use crate::grid::storage::{INITIAL_CACHE_SIZE, Storage};
     use crate::index::{Column, Line};
     use crate::screen::cell::Flags;
 
@@ -448,7 +461,7 @@ mod tests {
     ///   2: -
     ///   3: \0
     ///   ...
-    ///   MAX_CACHE_SIZE: \0
+    ///   INITIAL_CACHE_SIZE: \0
     #[test]
     fn grow_after_zero() {
         // Setup storage area.
@@ -471,7 +484,7 @@ mod tests {
             visible_lines: 4,
             len: 4,
         };
-        expected.inner.extend(vec![filled_row('\0'); MAX_CACHE_SIZE]);
+        expected.inner.extend(vec![filled_row('\0'); INITIAL_CACHE_SIZE]);
 
         assert_eq!(storage.visible_lines, expected.visible_lines);
         assert_eq!(storage.inner, expected.inner);
@@ -491,7 +504,7 @@ mod tests {
     ///   2: -
     ///   3: \0
     ///   ...
-    ///   MAX_CACHE_SIZE: \0
+    ///   INITIAL_CACHE_SIZE: \0
     #[test]
     fn grow_before_zero() {
         // Setup storage area.
@@ -514,7 +527,7 @@ mod tests {
             visible_lines: 4,
             len: 4,
         };
-        expected.inner.extend(vec![filled_row('\0'); MAX_CACHE_SIZE]);
+        expected.inner.extend(vec![filled_row('\0'); INITIAL_CACHE_SIZE]);
 
         assert_eq!(storage.visible_lines, expected.visible_lines);
         assert_eq!(storage.inner, expected.inner);
@@ -859,7 +872,7 @@ mod tests {
             filled_row('4'),
             filled_row('5'),
         ];
-        let expected_init_size = std::cmp::max(init_size, MAX_CACHE_SIZE);
+        let expected_init_size = std::cmp::max(init_size, INITIAL_CACHE_SIZE);
         expected_inner.append(&mut vec![filled_row('\0'); expected_init_size]);
         let expected_storage = Storage { sample: Default::default(), inner: expected_inner.into(), zero: 0, visible_lines: 0, len: 9 };
 
@@ -920,7 +933,12 @@ mod tests {
         storage.shrink_capacity();
 
         assert_eq!(storage.len(), 24);
-        assert!(storage.inner.capacity() <= 24 + MAX_CACHE_SIZE);
+        assert_eq!(storage.inner.capacity(), 24);
+        storage.initialize(1, 4);
+        assert!(storage.inner.capacity() <= 24 + INITIAL_CACHE_SIZE);
+        storage.shrink_lines(1);
+        storage.shrink_capacity();
+        assert_eq!(storage.inner.capacity(), 24);
     }
 
     fn filled_row(content: char) -> Row<char> {

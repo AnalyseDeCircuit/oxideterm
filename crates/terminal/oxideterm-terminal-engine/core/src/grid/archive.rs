@@ -13,7 +13,8 @@ use super::{CellView, Dimensions, Grid, GridCell, HistoryStorage, Row};
 use crate::index::{Column, Line, Point};
 use crate::screen::cell::Flags;
 
-const PAGE_ROWS: usize = 256;
+pub(super) const PAGE_ROWS: usize = 256;
+const SEGMENT_CACHE_BYTES: usize = 256 * 1024;
 
 fn wraps<T: GridCell>(row: &Row<T>) -> bool {
     row.last().is_some_and(|cell| cell.flags().contains(Flags::WRAPLINE))
@@ -126,7 +127,8 @@ impl Summary {
             return prefix + row.len() - usize::from(spacer);
         }
         let used = if let Some((text, _)) = plain {
-            let tail = text.len() - text.trim_end_matches([' ', '\t']).len();
+            // Both tail markers are single-byte scalars, including on UTF-8 rows.
+            let tail = text.as_bytes().iter().rev().take_while(|&&b| matches!(b, b' ' | b'\t')).count();
             if tail == 0 { row.len() } else { row.stored_columns() - tail }
         } else if row.last().is_some_and(|cell| !cell.is_empty()) {
             row.len()
@@ -381,13 +383,27 @@ pub(super) struct Archive<T: GridCell> {
     pages: VecDeque<Page<T>>,
     // At most one retired page and one page of writer buffers per grid.
     spare_rows: Vec<Row<T>>,
-    pub(super) segments: Vec<std::sync::Arc<OnceLock<String>>>,
+    segments: Vec<std::sync::Arc<OnceLock<String>>>,
+    segment_bytes: usize,
     first: usize,
     end: usize,
 }
 
 impl<T: GridCell> Archive<T> {
     pub(super) fn len(&self) -> usize { self.end - self.first }
+
+    pub(super) fn take_segment(&mut self) -> Option<std::sync::Arc<OnceLock<String>>> {
+        let segment = self.segments.pop()?;
+        self.segment_bytes -= segment.get().map_or(0, String::capacity);
+        Some(segment)
+    }
+
+    pub(super) fn shrink_capacity(&mut self) {
+        self.segments = Vec::new();
+        self.segment_bytes = 0;
+        self.spare_rows = Vec::new();
+        self.pages.shrink_to_fit();
+    }
 
     fn locate(&self, distance: usize) -> (usize, usize) {
         assert!(distance <= self.len());
@@ -461,7 +477,7 @@ impl<T: GridCell> Grid<T> {
             let page = archive.pages.pop_front().unwrap();
             // Never materialize a deferred reflow just to recycle its storage.
             if let Some(mut rows) = page.current.into_inner()
-                && rows.capacity() <= PAGE_ROWS * 2
+                && rows.capacity() <= PAGE_ROWS
             {
                 // Rows can span two directory pages. Only the final owner may
                 // recycle the backing segment, never a clone or pinned reader.
@@ -469,8 +485,9 @@ impl<T: GridCell> Grid<T> {
                     if let Some(mut page) = row.take_history().and_then(HistoryStorage::into_page)
                         && archive.segments.len() < PAGE_ROWS
                         && let Some(bytes) = std::sync::Arc::get_mut(&mut page).and_then(OnceLock::get_mut)
-                        && bytes.capacity() <= 256 * 1024
+                        && bytes.capacity() <= SEGMENT_CACHE_BYTES - archive.segment_bytes
                     {
+                        archive.segment_bytes += bytes.capacity();
                         bytes.clear();
                         archive.segments.push(page);
                     }
@@ -595,7 +612,7 @@ impl<T: GridCell + Default> Grid<T> {
             else { break };
             let archive = self.archive.get_or_insert_with(|| Box::new(Archive {
                 pages: VecDeque::new(), first: 0, end: 0, spare_rows: Vec::new(),
-                segments: Vec::new(),
+                segments: Vec::new(), segment_bytes: 0,
             }));
             let rows = self.raw.detach_oldest(count, self.columns, mem::take(&mut archive.spare_rows));
             // A resize, restore, row edit or delayed hard break may invalidate

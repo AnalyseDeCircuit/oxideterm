@@ -214,7 +214,12 @@ impl<T: GridCell + Default> Grid<T> {
             self.scrolled_out_lines = self.scrolled_out_lines
                 .wrapping_add(current_history_size - history_size);
             self.discard_oldest(current_history_size - history_size);
+        }
+        if history_size < self.max_scroll_limit || current_history_size > history_size {
             self.raw.shrink_capacity();
+            if let Some(archive) = &mut self.archive {
+                archive.shrink_capacity();
+            }
         }
         self.display_offset = min(self.display_offset, history_size);
         self.max_scroll_limit = history_size;
@@ -423,7 +428,11 @@ impl<T: GridCell + Default> Grid<T> {
         // Publish once per scroll. No immutable row view escapes until
         // the shared segment has its final bytes.
         let retiring = region.start == 0 && positions != 0 && self.raw.len() > self.lines;
-        let segment = if retiring { self.archive.as_mut().and_then(|a| a.segments.pop()) } else { None };
+        let segment = if retiring && positions > 1 {
+            self.archive.as_mut().and_then(|a| a.take_segment())
+        } else {
+            None
+        };
         let mut writer = crate::history::PageWriter::begin(segment, positions);
         for i in (region.end.0 - positions as i32..region.end.0).map(Line::from) {
             // Compact only rows crossing into retained history. Hand their dense allocations
@@ -521,8 +530,9 @@ impl Grid<crate::screen::cell::Cell> {
         text_at: impl Fn(usize) -> Option<&'a str>,
     ) {
         self.prepare_scroll_up(region, positions);
+        let blank = crate::screen::cell::Cell::from(style.bg);
         self.scroll_up_packing(region, positions, |row, reuse, index, writer| match text_at(index) {
-            Some(line) => Some(row.pack_ascii(line, style, reuse, writer)),
+            Some(line) => Some(row.pack_ascii_with_blank(line, style, &blank, reuse, writer)),
             None => row.compact_into(reuse, Some(writer)),
         });
     }

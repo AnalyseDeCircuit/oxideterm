@@ -288,7 +288,7 @@ impl Row<Cell> {
     }
 
     #[inline]
-    fn pack_ascii_with_blank(
+    pub(super) fn pack_ascii_with_blank(
         &mut self, line: &str, style: &Cell, blank: &Cell, reuse: Option<PackedHistory>, writer: &mut PageWriter,
     ) -> (RowData<Cell>, usize) {
         debug_assert_eq!(self.occ, 0);
@@ -825,6 +825,7 @@ impl<T: GridCell> Row<T> {
         true
     }
 
+    #[inline]
     pub fn reset<D>(&mut self, template: &T)
     where
         T: ResetDiscriminant<D>,
@@ -861,6 +862,7 @@ impl<T: GridCell> Row<T> {
         self.occ = 0;
     }
 
+    #[inline]
     pub(super) fn recycle<D>(&mut self, buffer: RowData<T>, occ: usize, template: &T)
     where
         T: ResetDiscriminant<D>,
@@ -1194,6 +1196,11 @@ mod tests {
             _ => panic!("expected a writable screen buffer"),
         };
         let mut grid = Grid::<Cell>::new(3, 400, 20);
+        for line in [Line(0), Line(1)] {
+            assert_eq!(grid[line].heap_bytes(), 0);
+            grid[line].write_fresh_ascii(0, "seed", &Cell::default());
+            assert_eq!(grid[line].heap_bytes(), 400 * 16);
+        }
         for line in 0..80 {
             grid[Line(2)].cell_mut(Column(0)).c = char::from(b'A' + (line % 26) as u8);
             let leaving_identity = grid[Line(0)].identity();
@@ -1336,6 +1343,8 @@ mod tests {
             assert_eq!(row.occupied_len(), 120);
         }
         let row = &mut grid[Line(0)];
+        assert_eq!(row.heap_bytes(), 0, "direct history writes need no visible cell buffer");
+        row.write_fresh_ascii(0, "x", &style);
         assert_eq!(row.heap_bytes(), 120 * 16);
         for (dst, byte) in row.cells_mut(0..120).iter_mut().zip(line(3_150).bytes()) {
             dst.c = char::from(byte);

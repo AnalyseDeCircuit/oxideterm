@@ -159,7 +159,55 @@ fn batch_lines() {
     }
 }
 
+// Each sample has its own parser and both screen buffers. Keep input construction
+// and printing out of the live-allocation interval.
+fn resident() {
+    let line = b"INFO request completed path=/api/sessions status=200 elapsed_ms=12\r\n";
+    let input = line.repeat(10_000);
+    println!("chunk,sample,empty,first_scroll,retained,peak,fill_us,limited,cleared,refill_us,cleared_again");
+    for chunk in [1, 256] {
+        for sample in 0..6 {
+            let before = LIVE.load(Relaxed);
+            let mut term = Term::new(
+                Config { scrolling_history: 10_000, ..Config::default() },
+                &Size(120),
+                VoidListener,
+            );
+            let mut parser: Processor = Processor::new();
+            let live = || LIVE.load(Relaxed) - before;
+            let empty = live();
+            parser.advance(&mut term, &input[..40 * line.len()]);
+            let first = live();
+            let fill = |term: &mut Term<VoidListener>, parser: &mut Processor| {
+                let start = Instant::now();
+                for block in input.chunks(chunk * line.len()) {
+                    parser.advance(term, block);
+                }
+                start.elapsed().as_micros()
+            };
+            PEAK.store(LIVE.load(Relaxed), Relaxed);
+            let elapsed = fill(&mut term, &mut parser);
+            assert_eq!(term.grid().history_size(), 10_000);
+            let retained = live();
+            let peak = PEAK.load(Relaxed) - before;
+            term.grid_mut().update_history(64);
+            let limited = live();
+            term.grid_mut().clear_history();
+            let cleared = live();
+            term.grid_mut().update_history(10_000);
+            let refill = fill(&mut term, &mut parser);
+            term.grid_mut().clear_history();
+            let again = live();
+            black_box((&term, &parser));
+            println!("{chunk},{sample},{empty},{first},{retained},{peak},{elapsed},{limited},{cleared},{refill},{again}");
+        }
+    }
+}
+
 fn main() {
+    if std::env::args().any(|arg| arg == "--resident") {
+        return resident();
+    }
     if std::env::args().any(|arg| arg == "--batch-lines") {
         return batch_lines();
     }
