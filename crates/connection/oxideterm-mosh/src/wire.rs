@@ -63,25 +63,22 @@ pub enum Event {
 
 // Input and output stay raw bytes; JSON is used only for small control frames.
 pub trait Frame: Sized + Serialize + for<'de> Deserialize<'de> {
-    fn raw(&self) -> Option<(u8, Zeroizing<Vec<u8>>)>;
-    fn from_raw(kind: u8, bytes: &[u8]) -> io::Result<Self>;
+    fn raw(&self) -> Option<(u8, Option<u64>, &[u8])>;
+    fn from_raw(kind: u8, bytes: Zeroizing<Vec<u8>>) -> io::Result<Self>;
 }
 
 impl Frame for Request {
-    fn raw(&self) -> Option<(u8, Zeroizing<Vec<u8>>)> {
-        if let Self::Input {
-            prediction_id,
-            bytes,
-        } = self
-        {
-            let mut payload = Zeroizing::new(prediction_id.to_be_bytes().to_vec());
-            payload.extend_from_slice(bytes);
-            Some((1, payload))
-        } else {
-            None
+    fn raw(&self) -> Option<(u8, Option<u64>, &[u8])> {
+        match self {
+            Self::Input {
+                prediction_id,
+                bytes,
+            } => Some((1, Some(*prediction_id), bytes)),
+            _ => None,
         }
     }
-    fn from_raw(kind: u8, bytes: &[u8]) -> io::Result<Self> {
+
+    fn from_raw(kind: u8, bytes: Zeroizing<Vec<u8>>) -> io::Result<Self> {
         if kind != 1 || bytes.len() < 8 {
             return Err(invalid());
         }
@@ -93,18 +90,17 @@ impl Frame for Request {
 }
 
 impl Frame for Event {
-    fn raw(&self) -> Option<(u8, Zeroizing<Vec<u8>>)> {
-        if let Self::Output(bytes) = self {
-            Some((2, bytes.clone()))
-        } else {
-            None
+    fn raw(&self) -> Option<(u8, Option<u64>, &[u8])> {
+        match self {
+            Self::Output(bytes) => Some((2, None, bytes)),
+            _ => None,
         }
     }
-    fn from_raw(kind: u8, bytes: &[u8]) -> io::Result<Self> {
+    fn from_raw(kind: u8, bytes: Zeroizing<Vec<u8>>) -> io::Result<Self> {
         if kind != 2 {
             return Err(invalid());
         }
-        Ok(Self::Output(Zeroizing::new(bytes.to_vec())))
+        Ok(Self::Output(bytes))
     }
 }
 
@@ -116,19 +112,31 @@ pub async fn write_frame<W: AsyncWrite + Unpin, T: Frame>(
     writer: &mut W,
     value: &T,
 ) -> io::Result<()> {
-    let (kind, bytes) = match value.raw() {
+    let json;
+    let (kind, prediction, bytes) = match value.raw() {
         Some(raw) => raw,
-        None => (
-            0,
-            Zeroizing::new(serde_json::to_vec(value).map_err(|_| invalid())?),
-        ),
+        None => {
+            json = Zeroizing::new(serde_json::to_vec(value).map_err(|_| invalid())?);
+            (0, None, json.as_slice())
+        }
     };
-    if bytes.len() > MAX_FRAME_BYTES {
+    let length = bytes
+        .len()
+        .saturating_add(if prediction.is_some() { 8 } else { 0 });
+    if length > MAX_FRAME_BYTES {
         return Err(invalid());
     }
-    writer.write_u8(kind).await?;
-    writer.write_u32(bytes.len() as u32).await?;
-    writer.write_all(&bytes).await?;
+    let mut header = [0; 13];
+    header[0] = kind;
+    header[1..5].copy_from_slice(&(length as u32).to_be_bytes());
+    let end = if let Some(id) = prediction {
+        header[5..].copy_from_slice(&id.to_be_bytes());
+        13
+    } else {
+        5
+    };
+    writer.write_all(&header[..end]).await?;
+    writer.write_all(bytes).await?;
     writer.flush().await
 }
 
@@ -143,7 +151,7 @@ pub async fn read_frame<R: AsyncRead + Unpin, T: Frame>(reader: &mut R) -> io::R
     if kind == 0 {
         serde_json::from_slice(&bytes).map_err(|_| invalid())
     } else {
-        T::from_raw(kind, &bytes)
+        T::from_raw(kind, bytes)
     }
 }
 

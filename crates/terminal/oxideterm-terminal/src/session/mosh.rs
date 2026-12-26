@@ -28,6 +28,7 @@ pub struct MoshTerminalSession {
     resize: TerminalResize,
     lifecycle: TerminalLifecycle,
     command_tx: tokio::sync::mpsc::Sender<MoshTerminalCommand>,
+    shutdown_tx: Option<tokio::sync::oneshot::Sender<()>>,
     startup_cancellation: Option<oxideterm_mosh::MoshSessionCancellation>,
     connection_status: MoshConnectionStatus,
     engine: TerminalEngine,
@@ -45,9 +46,14 @@ pub struct MoshTerminalSession {
 }
 
 enum MoshTerminalCommand {
-    Data { prediction_id: u64, bytes: Vec<u8> },
-    Resize { columns: u16, rows: u16 },
-    Close,
+    Data {
+        prediction_id: u64,
+        bytes: zeroize::Zeroizing<Vec<u8>>,
+    },
+    Resize {
+        columns: u16,
+        rows: u16,
+    },
 }
 
 impl fmt::Debug for MoshTerminalCommand {
@@ -66,7 +72,6 @@ impl fmt::Debug for MoshTerminalCommand {
                 .field("columns", columns)
                 .field("rows", rows)
                 .finish(),
-            Self::Close => formatter.write_str("Close"),
         }
     }
 }
@@ -75,7 +80,7 @@ impl fmt::Debug for MoshTerminalCommand {
 enum MoshTerminalWorkerEvent {
     Connected,
     ConnectionState(MoshConnectionStatus),
-    Output(Vec<u8>),
+    Output(zeroize::Zeroizing<Vec<u8>>),
     RemoteResize { columns: u16, rows: u16 },
     RoundTripEstimate(u16),
     PredictionAcknowledged(u64),
@@ -105,6 +110,7 @@ impl MoshTerminalSession {
             crate::backpressure::TRANSPORT_OUTPUT_BACKLOG_BYTES,
             listener.activity_sender(),
         );
+        let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
         let (command_tx, command_rx) = tokio::sync::mpsc::channel(MOSH_COMMAND_CHANNEL_CAPACITY);
         let term = Arc::new(FairMutex::new(Term::new(
             interactive_terminal_config(scrollback_lines),
@@ -143,6 +149,7 @@ impl MoshTerminalSession {
             config.bootstrap_context,
             resize,
             command_rx,
+            shutdown_rx,
             worker_tx,
         ));
 
@@ -160,6 +167,7 @@ impl MoshTerminalSession {
             resize,
             lifecycle: TerminalLifecycle::Running,
             command_tx,
+            shutdown_tx: Some(shutdown_tx),
             startup_cancellation,
             connection_status: MoshConnectionStatus::Connecting,
             engine: TerminalEngine::new(graphics_options),
@@ -494,7 +502,7 @@ impl MoshTerminalSession {
         let prediction_id = self.next_prediction_id;
         self.send_command(MoshTerminalCommand::Data {
             prediction_id,
-            bytes: bytes.to_vec(),
+            bytes: zeroize::Zeroizing::new(bytes.to_vec()),
         })?;
         self.next_prediction_id = self.next_prediction_id.saturating_add(1);
         let context = self.prediction_context();
@@ -1000,7 +1008,9 @@ impl TerminalSessionBackend for MoshTerminalSession {
             }
             self.connected = false;
         }
-        let _ = self.send_command(MoshTerminalCommand::Close);
+        if let Some(shutdown) = self.shutdown_tx.take() {
+            let _ = shutdown.send(());
+        }
         self.lifecycle = TerminalLifecycle::Closed;
     }
 }
@@ -1012,6 +1022,7 @@ async fn run_mosh_terminal_worker(
     bootstrap_context: oxideterm_mosh::MoshBootstrapContext,
     initial_resize: TerminalResize,
     mut command_rx: tokio::sync::mpsc::Receiver<MoshTerminalCommand>,
+    shutdown_rx: tokio::sync::oneshot::Receiver<()>,
     worker_tx: crate::backpressure::ByteBoundedSender<MoshTerminalWorkerEvent>,
 ) {
     bootstrap.terminal_columns = u16::try_from(initial_resize.cols).unwrap_or(u16::MAX);
@@ -1056,94 +1067,94 @@ async fn run_mosh_terminal_worker(
         }
     };
     let _ = worker_tx.send_control(MoshTerminalWorkerEvent::Connected);
-    let mut owner = Some(owner);
-    let mut pending_output: Option<std::pin::Pin<Box<_>>> = None;
+    // Shutdown must also interrupt an in-flight write to a full plugin mailbox.
+    let forward = async {
+        let mut accepting_commands = true;
+        let mut pending_output: Option<std::pin::Pin<Box<_>>> = None;
 
-    loop {
-        tokio::select! {
-            biased;
-            command = command_rx.recv() => {
-                match command {
-                    Some(MoshTerminalCommand::Data { prediction_id, bytes }) => {
-                        if client.send_input_for_prediction(prediction_id, bytes).await.is_err() {
-                            let _ = worker_tx.send_control(MoshTerminalWorkerEvent::Failed(
-                                "Mosh input transport failed".to_string()));
-                            return;
-                        }
+        loop {
+            tokio::select! {
+                command = command_rx.recv(), if accepting_commands => {
+                    let result = match command {
+                        Some(MoshTerminalCommand::Data { prediction_id, mut bytes }) =>
+                            client.send_input_for_prediction(prediction_id, std::mem::take(&mut *bytes)).await,
+                        Some(MoshTerminalCommand::Resize { columns, rows }) =>
+                            client.resize(columns, rows).await,
+                        None => return,
+                    };
+                    if result.is_err() {
+                        // The supervisor still owns the ordered output tail and failure reason.
+                        accepting_commands = false;
+                        command_rx.close();
                     }
-                    Some(MoshTerminalCommand::Resize { columns, rows }) => {
-                        let _ = client.resize(columns, rows).await;
+                }
+                sent = async {
+                    match &mut pending_output {
+                        Some(send) => send.await,
+                        None => std::future::pending::<std::result::Result<(), MoshTerminalWorkerEvent>>().await,
                     }
-                    Some(MoshTerminalCommand::Close) => {
-                        if let Some(owner) = owner.take() {
-                            // Explicit cancellation abandons the display tail, but
-                            // keeps consuming protocol events until shutdown completes.
-                            let shutdown = owner.shutdown();
-                            tokio::pin!(shutdown);
-                            loop {
-                                tokio::select! {
-                                    () = &mut shutdown => break,
-                                    event = client.next_event() => if event.is_none() { break; },
-                                }
-                            }
-                        }
+                } => {
+                    pending_output = None;
+                    if sent.is_err() { return; }
+                }
+                event = client.next_event(), if pending_output.is_none() => {
+                    let Some(event) = event else {
                         let _ = worker_tx.send_control(MoshTerminalWorkerEvent::Closed(false));
                         return;
+                    };
+                    match event {
+                        oxideterm_mosh::MoshSessionEvent::Output(bytes) => {
+                            let byte_len = bytes.len();
+                            pending_output = Some(Box::pin(worker_tx.send_async(MoshTerminalWorkerEvent::Output(zeroize::Zeroizing::new(bytes)), byte_len)));
+                        }
+                        oxideterm_mosh::MoshSessionEvent::RemoteResize { columns, rows } => {
+                            let _ = worker_tx.send_control(MoshTerminalWorkerEvent::RemoteResize { columns, rows });
+                        }
+                        oxideterm_mosh::MoshSessionEvent::ConnectionStateChanged(state) => {
+                            let status = match state {
+                                oxideterm_mosh::MoshConnectionState::Connecting => MoshConnectionStatus::Connecting,
+                                oxideterm_mosh::MoshConnectionState::Connected => MoshConnectionStatus::Connected,
+                                oxideterm_mosh::MoshConnectionState::Interrupted => MoshConnectionStatus::Interrupted,
+                            };
+                            let _ = worker_tx.send_control(MoshTerminalWorkerEvent::ConnectionState(status));
+                        }
+                        oxideterm_mosh::MoshSessionEvent::Closed(outcome) => {
+                            let confirmed = !matches!(outcome, oxideterm_mosh::ShutdownOutcome::TimedOut);
+                            let _ = worker_tx.send_control(MoshTerminalWorkerEvent::Closed(confirmed));
+                            return;
+                        }
+                        oxideterm_mosh::MoshSessionEvent::Failed(error) => {
+                            let _ = worker_tx.send_control(MoshTerminalWorkerEvent::Failed(error));
+                            return;
+                        }
+                        oxideterm_mosh::MoshSessionEvent::RoundTripEstimate(milliseconds) => {
+                            let _ = worker_tx.send_control(MoshTerminalWorkerEvent::RoundTripEstimate(milliseconds));
+                        }
+                        oxideterm_mosh::MoshSessionEvent::PredictionAcknowledged(frame_id) => {
+                            let _ = worker_tx.send_control(MoshTerminalWorkerEvent::PredictionAcknowledged(frame_id));
+                        }
+                        oxideterm_mosh::MoshSessionEvent::RemoteStateAdvanced(_) => {}
                     }
-                    None => return,
-                }
-            }
-            sent = async {
-                match &mut pending_output {
-                    Some(send) => send.await,
-                    None => std::future::pending::<std::result::Result<(), MoshTerminalWorkerEvent>>().await,
-                }
-            } => {
-                pending_output = None;
-                if sent.is_err() { return; }
-            }
-            event = client.next_event(), if pending_output.is_none() => {
-                let Some(event) = event else {
-                    let _ = worker_tx.send_control(MoshTerminalWorkerEvent::Closed(false));
-                    return;
-                };
-                match event {
-                    oxideterm_mosh::MoshSessionEvent::Output(bytes) => {
-                        let byte_len = bytes.len();
-                        pending_output = Some(Box::pin(worker_tx.send_async(MoshTerminalWorkerEvent::Output(bytes), byte_len)));
-                    }
-                    oxideterm_mosh::MoshSessionEvent::RemoteResize { columns, rows } => {
-                        let _ = worker_tx.send_control(MoshTerminalWorkerEvent::RemoteResize { columns, rows });
-                    }
-                    oxideterm_mosh::MoshSessionEvent::ConnectionStateChanged(state) => {
-                        let status = match state {
-                            oxideterm_mosh::MoshConnectionState::Connecting => MoshConnectionStatus::Connecting,
-                            oxideterm_mosh::MoshConnectionState::Connected => MoshConnectionStatus::Connected,
-                            oxideterm_mosh::MoshConnectionState::Interrupted => MoshConnectionStatus::Interrupted,
-                        };
-                        let _ = worker_tx.send_control(MoshTerminalWorkerEvent::ConnectionState(status));
-                    }
-                    oxideterm_mosh::MoshSessionEvent::Closed(outcome) => {
-                        owner.take();
-                        let confirmed = !matches!(outcome, oxideterm_mosh::ShutdownOutcome::TimedOut);
-                        let _ = worker_tx.send_control(MoshTerminalWorkerEvent::Closed(confirmed));
-                        return;
-                    }
-                    oxideterm_mosh::MoshSessionEvent::Failed(error) => {
-                        let _ = worker_tx.send_control(MoshTerminalWorkerEvent::Failed(error));
-                        return;
-                    }
-                    oxideterm_mosh::MoshSessionEvent::RoundTripEstimate(milliseconds) => {
-                        let _ = worker_tx.send_control(MoshTerminalWorkerEvent::RoundTripEstimate(milliseconds));
-                    }
-                    oxideterm_mosh::MoshSessionEvent::PredictionAcknowledged(frame_id) => {
-                        let _ = worker_tx.send_control(MoshTerminalWorkerEvent::PredictionAcknowledged(frame_id));
-                    }
-                    oxideterm_mosh::MoshSessionEvent::RemoteStateAdvanced(_) => {}
                 }
             }
         }
+    };
+    tokio::select! {
+        biased;
+        _ = shutdown_rx => {},
+        () = forward => return,
     }
+    drop(command_rx);
+    // Drain while the owner drives its bounded graceful shutdown.
+    let drain = async {
+        while let Some(event) = client.next_event().await {
+            if let oxideterm_mosh::MoshSessionEvent::Output(mut bytes) = event {
+                zeroize::Zeroize::zeroize(&mut bytes);
+            }
+        }
+    };
+    tokio::join!(owner.shutdown(), drain);
+    let _ = worker_tx.send_control(MoshTerminalWorkerEvent::Closed(false));
 }
 
 fn prediction_action_from_input(bytes: &[u8]) -> PredictionAction {

@@ -150,6 +150,16 @@ pub struct EtSessionClient {
 impl EtSessionClient {
     pub async fn send_input(&self, bytes: Vec<u8>) -> Result<(), EtSessionCommandError> {
         let bytes = Zeroizing::new(bytes);
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        if bytes.len() <= wire::MAX_FRAME_BYTES {
+            return self
+                .commands
+                .send(Request::Input(bytes))
+                .await
+                .map_err(|_| EtSessionCommandError);
+        }
         for chunk in bytes.chunks(wire::MAX_FRAME_BYTES) {
             self.commands
                 .send(Request::Input(Zeroizing::new(chunk.to_vec())))
@@ -266,7 +276,12 @@ pub async fn start_et_session(
         jumphost: config.jumphost,
     };
     let (commands, mut command_rx) = mpsc::channel(16);
-    let (event_tx, events) = mpsc::channel(16);
+    let (event_tx, events) = mpsc::channel(17);
+    // Reserve one FIFO slot for a terminal failure, even under output backpressure.
+    let failure = event_tx
+        .clone()
+        .try_reserve_owned()
+        .expect("new ET mailbox");
     let (ready_tx, ready) = oneshot::channel();
     let owner = EtSessionOwner {
         commands: commands.clone(),
@@ -338,8 +353,7 @@ pub async fn start_et_session(
                 let _ = child.wait().await;
             }
             if result.is_err() {
-                let _ =
-                    event_tx.try_send(EtSessionEvent::Failed("ET plugin transport failed".into()));
+                failure.send(EtSessionEvent::Failed("ET plugin transport failed".into()));
             }
         })),
     };

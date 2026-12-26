@@ -158,6 +158,19 @@ impl MoshSessionClient {
         bytes: Vec<u8>,
     ) -> Result<(), MoshSessionCommandError> {
         let bytes = zeroize::Zeroizing::new(bytes);
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        if bytes.len() <= wire::MAX_FRAME_BYTES - 8 {
+            return self
+                .command_tx
+                .send(Request::Input {
+                    prediction_id,
+                    bytes,
+                })
+                .await
+                .map_err(|_| MoshSessionCommandError::Closed);
+        }
         for chunk in bytes.chunks(wire::MAX_FRAME_BYTES - 8) {
             self.command_tx
                 .send(Request::Input {
@@ -321,7 +334,12 @@ pub async fn start_mosh_session(
     );
     let (command_tx, mut commands) = mpsc::channel::<Request>(64);
     // 16 frames capped at 64 KiB bound the queued terminal output to 1 MiB.
-    let (event_tx, event_rx) = mpsc::channel(16);
+    let (event_tx, event_rx) = mpsc::channel(17);
+    // Only the supervisor may use the last slot, after the relay has stopped.
+    let failure = event_tx
+        .clone()
+        .try_reserve_owned()
+        .expect("new Mosh mailbox");
     let (cancel, mut cancelled) = watch::channel(false);
     let task = tokio::spawn(async move {
         let _registration = registration;
@@ -340,7 +358,7 @@ pub async fn start_mosh_session(
                 error = %error,
                 "Mosh plugin relay terminated with transport error"
             );
-            let _ = event_tx.try_send(QueuedEvent(MoshSessionEvent::Failed(
+            failure.send(QueuedEvent(MoshSessionEvent::Failed(
                 "Mosh plugin transport failed".into(),
             )));
         } else {
@@ -379,7 +397,7 @@ async fn relay(
                 Event::Ready { .. } | Event::Failed => {
                     return Err(std::io::Error::other("Mosh engine failed"));
                 }
-                Event::Output(bytes) => MoshSessionEvent::Output(bytes.to_vec()),
+                Event::Output(mut bytes) => MoshSessionEvent::Output(std::mem::take(&mut *bytes)),
                 Event::RemoteResize { columns, rows } => {
                     MoshSessionEvent::RemoteResize { columns, rows }
                 }
