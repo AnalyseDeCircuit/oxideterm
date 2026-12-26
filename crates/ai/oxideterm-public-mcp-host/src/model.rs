@@ -284,7 +284,7 @@ pub(crate) struct PublicMcpCommandRecord {
     pub(crate) cancellation: CancellationToken,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, PartialEq, Serialize)]
 pub(crate) struct PublicConnectionDirectoryEntry {
     pub(crate) connection_ref: ConnectionRef,
     pub(crate) name: String,
