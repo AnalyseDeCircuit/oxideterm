@@ -19,6 +19,8 @@ pub struct PluginTextWorkbench {
     selected: usize,
     error: Option<String>,
     loading: bool,
+    #[cfg(feature = "plugin-wasm-runtime")]
+    compiled: oxideterm_plugin_host_api::runtime::WasmModuleCache,
     job: Option<tokio::task::AbortHandle>,
     delivery: Option<gpui::Task<()>>,
 }
@@ -50,6 +52,19 @@ impl PluginTextWorkbench {
             }
             self.tokens = tokens;
             self.i18n = i18n;
+        }
+        #[cfg(feature = "plugin-wasm-runtime")]
+        if self.plugin.manifest.id != plugin.manifest.id
+            || self.plugin.manifest.version != plugin.manifest.version
+            || self.plugin.install_dir != plugin.install_dir
+            || self.plugin.runtime_plan != plugin.runtime_plan
+        {
+            if let Some(job) = self.job.take() {
+                job.abort();
+            }
+            self.delivery = None;
+            self.loading = false;
+            self.compiled = Default::default();
         }
         self.plugin = plugin;
         self.control = control;
@@ -105,6 +120,8 @@ impl PluginTextWorkbench {
             selected: 0,
             error: None,
             loading: false,
+            #[cfg(feature = "plugin-wasm-runtime")]
+            compiled: Default::default(),
             job: None,
             delivery: None,
         }
@@ -189,9 +206,19 @@ impl PluginTextWorkbench {
         let plugin = self.plugin.clone();
         self.error = None;
         self.loading = true;
-        let task = self
-            .runtime
-            .spawn(async move { transform(plugin, command, input, parameter).await });
+        #[cfg(feature = "plugin-wasm-runtime")]
+        let compiled = self.compiled.clone();
+        let task = self.runtime.spawn(async move {
+            transform(
+                plugin,
+                command,
+                input,
+                parameter,
+                #[cfg(feature = "plugin-wasm-runtime")]
+                compiled,
+            )
+            .await
+        });
         self.job = Some(task.abort_handle());
         self.delivery = Some(cx.spawn(async move |view, cx| {
             let result = task.await.unwrap_or(Err(("failed".into(), 0, 0)));
@@ -460,6 +487,7 @@ async fn transform(
     command: String,
     input: Zeroizing<String>,
     parameter: Zeroizing<String>,
+    compiled: oxideterm_plugin_host_api::runtime::WasmModuleCache,
 ) -> Result<Zeroizing<String>, (String, u64, u64)> {
     use oxideterm_plugin_host_api::runtime::{
         NativeWasmPluginRuntime, PluginActivateRequest, PluginPermissionSet, PluginRequest,
@@ -474,7 +502,8 @@ async fn transform(
         plugin.install_dir,
         entry,
         Duration::from_secs(5),
-    );
+    )
+    .with_module_cache(compiled);
     runtime
         .activate(PluginActivateRequest {
             request_id: "text-activate".into(),

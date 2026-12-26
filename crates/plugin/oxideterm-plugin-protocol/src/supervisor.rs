@@ -9,7 +9,7 @@ use crate::{
     error::PluginError,
     event::PluginEvent,
     message::{PluginOutboundMessage, PluginRegistration, PluginRuntimeLogLevel},
-    runtime_state::{PluginRuntimeHealth, PluginRuntimeLifecycleState, PluginRuntimeLogEntry},
+    runtime_state::{PluginRuntimeHealth, PluginRuntimeLifecycleState},
     sensitive::PluginHostCallSensitivity,
 };
 
@@ -24,7 +24,7 @@ pub struct PluginRuntimeSupervisorState {
     error_count: u32,
     last_error: Option<PluginError>,
     registrations: HashMap<String, PluginRegistration>,
-    logs: Vec<PluginRuntimeLogEntry>,
+    log_count: usize,
 }
 
 impl PluginRuntimeSupervisorState {
@@ -37,7 +37,7 @@ impl PluginRuntimeSupervisorState {
             error_count: 0,
             last_error: None,
             registrations: HashMap::new(),
-            logs: Vec::new(),
+            log_count: 0,
         }
     }
 
@@ -77,14 +77,19 @@ impl PluginRuntimeSupervisorState {
     }
 
     pub fn record_registration(&mut self, registration: PluginRegistration) -> Result<(), String> {
+        self.validate_registration(&registration)?;
+        self.registrations
+            .insert(registration.registration_id.clone(), registration);
+        Ok(())
+    }
+
+    pub fn validate_registration(&self, registration: &PluginRegistration) -> Result<(), String> {
         if registration.plugin_id != self.plugin_id {
             return Err(format!(
                 "Registration \"{}\" belongs to plugin \"{}\", expected \"{}\"",
                 registration.registration_id, registration.plugin_id, self.plugin_id
             ));
         }
-        self.registrations
-            .insert(registration.registration_id.clone(), registration);
         Ok(())
     }
 
@@ -113,15 +118,14 @@ impl PluginRuntimeSupervisorState {
         self.registrations.len()
     }
 
-    pub fn record_log(&mut self, level: PluginRuntimeLogLevel, message: impl Into<String>) {
-        self.logs.push(PluginRuntimeLogEntry {
-            level,
-            message: message.into(),
-        });
+    pub fn record_log(&mut self, _level: PluginRuntimeLogLevel, _message: impl Into<String>) {
+        // The delivery owns the diagnostic. Retaining plugin text here would grow for the
+        // entire lifetime of the instance even though health only needs a total.
+        self.log_count = self.log_count.saturating_add(1);
     }
 
     pub fn log_count(&self) -> usize {
-        self.logs.len()
+        self.log_count
     }
 
     pub fn record_error(&mut self, error: PluginError) {

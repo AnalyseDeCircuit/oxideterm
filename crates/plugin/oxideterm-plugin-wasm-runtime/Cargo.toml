@@ -10,6 +10,7 @@ version = "0.1.0"
 oxideterm-plugin-protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tokio.workspace = true
 tracing.workspace = true
 wasmtime.workspace = true
 wasmtime-wasi.workspace = true
@@ -17,5 +18,4 @@ zeroize.workspace = true
 
 [dev-dependencies]
 oxideterm-plugin-manifest.workspace = true
-tokio.workspace = true
 wat = "1.250.0"

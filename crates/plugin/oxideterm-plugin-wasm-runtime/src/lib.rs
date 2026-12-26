@@ -9,6 +9,7 @@
 //! connection models, so it can be reused by both the main app and the optional
 //! sidecar binary.
 
+mod execution;
 mod index;
 mod paths;
 mod runtime;
@@ -18,7 +19,7 @@ pub use index::{
     WasmRuntimeSupport,
 };
 pub use paths::resolve_wasm_runtime_entry;
-pub use runtime::NativeWasmPluginRuntime;
+pub use runtime::{NativeWasmPluginRuntime, WasmModuleCache};
 
 #[cfg(test)]
 mod tests;

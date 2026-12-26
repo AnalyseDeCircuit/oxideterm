@@ -21,6 +21,7 @@ pub struct NativePluginRegistry {
     // Discovery fixes the order; activation and permission changes update entries in place.
     security_key_index: Option<usize>,
     diagnostics: Vec<NativePluginDiagnostic>,
+    manager_diagnostics: usize,
     contributions: NativePluginContributionStore,
     config: NativePluginGlobalConfig,
     config_path: PathBuf,
@@ -1053,7 +1054,19 @@ impl NativePluginRegistry {
         }
     }
 
-    pub fn record_manager_error(&mut self, plugin_id: String, message: String) {
+    pub fn record_manager_error(&mut self, plugin_id: String, mut message: String) {
+        // Discovery diagnostics precede the rolling runtime suffix and must survive it.
+        const MAX_RUNTIME_DIAGNOSTICS: usize = 128;
+        const MAX_DIAGNOSTIC_BYTES: usize = 4096;
+        if message.len() > MAX_DIAGNOSTIC_BYTES {
+            message = message[..message.floor_char_boundary(MAX_DIAGNOSTIC_BYTES)].to_owned();
+        }
+        if self.manager_diagnostics == MAX_RUNTIME_DIAGNOSTICS {
+            self.diagnostics
+                .remove(self.diagnostics.len() - self.manager_diagnostics);
+        } else {
+            self.manager_diagnostics += 1;
+        }
         // Manager-side persistence failures should be visible in the same
         // diagnostics stream as manifest validation failures instead of being
         // lost in stdout/stderr.

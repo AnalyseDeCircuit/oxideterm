@@ -190,6 +190,7 @@ pub struct PluginWorkspaceEntity {
     #[cfg(windows)]
     x11_reapers: Vec<std::thread::JoinHandle<()>>,
     runtime_hosts: plugin_runtime::NativePluginRuntimeHosts,
+    wasm_queues: HashMap<String, activation::WasmQueue>,
     runtime_delivery_tx: delivery::ActiveDeliverySender<NativePluginRuntimeDelivery>,
     runtime_delivery_rx: std::sync::mpsc::Receiver<NativePluginRuntimeDelivery>,
     runtime_intents: VecDeque<PluginRuntimeIntent>,
@@ -285,6 +286,7 @@ impl PluginWorkspaceEntity {
             #[cfg(windows)]
             x11_reapers: Vec::new(),
             runtime_hosts: Default::default(),
+            wasm_queues: Default::default(),
             runtime_delivery_tx,
             runtime_delivery_rx,
             runtime_intents: VecDeque::new(),
@@ -760,6 +762,11 @@ impl PluginWorkspaceEntity {
         let stale_runtime_plugin_ids = self
             .active_runtime_plugin_ids
             .iter()
+            .chain(
+                self.wasm_queues
+                    .keys()
+                    .filter(|id| !self.active_runtime_plugin_ids.contains(*id)),
+            )
             .filter(|plugin_id| !enabled_runtime_plugin_ids.contains(plugin_id.as_str()))
             .cloned()
             .collect::<Vec<_>>();

@@ -4,14 +4,14 @@
 //! WASI/Wasmtime runtime bridge for native Wasm plugins.
 
 use std::{
-    collections::VecDeque,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
 use oxideterm_plugin_protocol::{
     PluginActivateRequest, PluginError, PluginEvent, PluginOutboundEffect, PluginOutboundMessage,
-    PluginRequest, PluginRequestKind, PluginResponse, PluginRuntimeHealth,
+    PluginPermissionSet, PluginRequest, PluginRequestKind, PluginResponse, PluginRuntimeHealth,
     PluginRuntimeSupervisorState,
 };
 use serde::Deserialize;
@@ -22,23 +22,97 @@ use wasmtime::{
 use wasmtime_wasi::{WasiCtxBuilder, p1::WasiP1Ctx};
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::resolve_wasm_runtime_entry;
+use crate::execution;
+
+// A cache owns code, never a store, host authority or guest memory. A busy
+// engine cannot be shared: its epoch is the interrupt domain for one store.
+#[derive(Clone, Default)]
+pub struct WasmModuleCache(Arc<Mutex<Option<CachedModule>>>);
+
+struct CachedModule {
+    path: PathBuf,
+    bytes: Vec<u8>,
+    compiled: Arc<CompiledModule>,
+}
+
+struct CompiledModule {
+    engine: WasmEngine,
+    pre: wasmtime::InstancePre<GuestState>,
+}
+
+struct GuestState {
+    wasi: WasiP1Ctx,
+    limits: wasmtime::StoreLimits,
+}
+
+type Handler = wasmtime::TypedFunc<(i32, i32), i64>;
+type Validator = fn(&[PluginOutboundMessage], &PluginPermissionSet) -> Result<(), PluginError>;
 
 pub struct NativeWasmPluginRuntime {
     plugin_dir: PathBuf,
     entry: String,
     supervisor: PluginRuntimeSupervisorState,
-    instance: Option<NativeWasmPluginInstance>,
-    outbound_messages: VecDeque<PluginOutboundMessage>,
-    outbound_effects: VecDeque<PluginOutboundEffect>,
-    active: bool,
+    instance: Option<Arc<Mutex<NativeWasmPluginInstance>>>,
+    outbound_messages: Vec<PluginOutboundMessage>,
+    outbound_effects: Vec<PluginOutboundEffect>,
+    validator: Option<Validator>,
+    permissions: PluginPermissionSet,
+    cache: Option<WasmModuleCache>,
 }
 
 struct NativeWasmPluginInstance {
-    engine: WasmEngine,
-    store: WasmStore<WasiP1Ctx>,
+    _compiled: Arc<CompiledModule>,
+    store: WasmStore<GuestState>,
     instance: WasmInstance,
     memory: WasmMemory,
+    alloc: Option<wasmtime::TypedFunc<i32, i32>>,
+    command: Option<Handler>,
+    event: Option<Handler>,
+}
+
+struct OwnedRequest(PluginRequest);
+
+impl Drop for OwnedRequest {
+    fn drop(&mut self) {
+        self.0.zeroize_sensitive_host_call_args();
+    }
+}
+
+#[derive(Default)]
+struct PendingMessages(Vec<PluginOutboundMessage>);
+
+impl<'de> Deserialize<'de> for PendingMessages {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Batch;
+        impl<'de> serde::de::Visitor<'de> for Batch {
+            type Value = PendingMessages;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a bounded Wasm message batch")
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut pending = PendingMessages::default();
+                while let Some(message) = seq.next_element()? {
+                    pending.0.push(message);
+                    if pending.0.len() > 4096 {
+                        return Err(serde::de::Error::custom("Too many Wasm outbound messages"));
+                    }
+                }
+                Ok(pending)
+            }
+        }
+        deserializer.deserialize_seq(Batch)
+    }
+}
+
+impl Drop for PendingMessages {
+    fn drop(&mut self) {
+        for message in &mut self.0 {
+            message.zeroize_sensitive_host_call_args();
+        }
+    }
 }
 
 impl Drop for NativeWasmPluginInstance {
@@ -55,13 +129,13 @@ enum NativeWasmGuestResponse {
     Envelope {
         response: PluginResponse,
         #[serde(default)]
-        messages: Vec<PluginOutboundMessage>,
+        messages: PendingMessages,
     },
 }
 
 struct WasmGuestCallResult {
     response: PluginResponse,
-    messages: Vec<PluginOutboundMessage>,
+    messages: PendingMessages,
 }
 
 impl NativeWasmPluginRuntime {
@@ -76,73 +150,88 @@ impl NativeWasmPluginRuntime {
             entry: entry.into(),
             supervisor: PluginRuntimeSupervisorState::new(plugin_id, lifecycle_timeout),
             instance: None,
-            outbound_messages: VecDeque::new(),
-            outbound_effects: VecDeque::new(),
-            active: false,
+            outbound_messages: Vec::new(),
+            outbound_effects: Vec::new(),
+            validator: None,
+            permissions: PluginPermissionSet::default(),
+            cache: None,
         }
     }
 
+    pub fn with_module_cache(mut self, cache: WasmModuleCache) -> Self {
+        self.cache = Some(cache);
+        self
+    }
+
+    pub fn with_outbound_validator(mut self, validate: Validator) -> Self {
+        self.validator = Some(validate);
+        self
+    }
+
     pub fn drain_outbound_messages(&mut self) -> Vec<PluginOutboundMessage> {
-        self.outbound_messages.drain(..).collect()
+        std::mem::take(&mut self.outbound_messages)
     }
 
     pub fn drain_outbound_effects(&mut self) -> Vec<PluginOutboundEffect> {
-        self.outbound_effects.drain(..).collect()
+        std::mem::take(&mut self.outbound_effects)
     }
 
     pub async fn activate(
         &mut self,
         request: PluginActivateRequest,
     ) -> Result<PluginResponse, PluginError> {
+        if self.instance.is_some() {
+            self.deactivate().await?;
+        }
         self.supervisor.start_activation();
-        match instantiate_wasi_preview1_plugin(
-            &request.manifest.id,
-            &self.plugin_dir,
-            &self.entry,
-            self.supervisor.lifecycle_timeout(),
-        ) {
+        let plugin_id = request.manifest.id;
+        let dir = self.plugin_dir.clone();
+        let entry = self.entry.clone();
+        let cache = self.cache.clone();
+        let timeout = self.supervisor.lifecycle_timeout();
+        let result = execution::run(move |execution| {
+            let compiled = compile_plugin(&plugin_id, &dir, &entry, cache)?;
+            instantiate_wasi_preview1_plugin(&plugin_id, &entry, compiled, timeout, execution)
+        })
+        .await;
+        let result = result.and_then(|(instance, messages)| {
+            self.permissions = request.permissions;
+            self.capture_wasm_outbound_messages(messages)?;
+            Ok(instance)
+        });
+        match result {
             Ok(instance) => {
-                self.instance = Some(instance);
-                let messages = self.drain_wasm_guest_outbound()?;
-                self.capture_wasm_outbound_messages(messages)?;
-                self.active = true;
+                self.instance = Some(Arc::new(Mutex::new(instance)));
                 self.supervisor.mark_active();
-                tracing::info!(
-                    plugin_id = %request.manifest.id,
-                    entry = %self.entry,
-                    "Activated native Wasm plugin"
-                );
                 Ok(PluginResponse::ok(
                     request.request_id,
                     serde_json::json!({
-                        "state": "active",
-                        "runtime": "wasm",
-                        "wasi": "preview1",
+                        "state": "active", "runtime": "wasm", "wasi": "preview1",
                     }),
                 ))
             }
             Err(error) => {
-                tracing::error!(
-                    plugin_id = %request.manifest.id,
-                    entry = %self.entry,
-                    code = %error.code,
-                    message = %error.message,
-                    "Failed to activate native Wasm plugin"
-                );
-                self.instance = None;
-                self.active = false;
+                self.permissions = PluginPermissionSet::default();
                 self.supervisor.record_error(error.clone());
+                tracing::error!(code = %error.code, "Failed to activate native Wasm plugin");
                 Err(error)
             }
         }
     }
 
     pub async fn deactivate(&mut self) -> Result<PluginResponse, PluginError> {
-        tracing::debug!(entry = %self.entry, "Deactivating native Wasm plugin");
         self.supervisor.start_deactivation();
-        self.instance = None;
-        self.active = false;
+        self.outbound_messages.clear();
+        self.outbound_effects.clear();
+        self.permissions = PluginPermissionSet::default();
         self.supervisor.kill();
+        if let Some(instance) = self.instance.take() {
+            execution::run(move |_| {
+                drop(instance);
+                Ok(())
+            })
+            .await?;
+        }
         Ok(PluginResponse::ok(
             "wasm.deactivate",
             serde_json::json!({ "state": "inactive" }),
@@ -150,27 +239,43 @@ impl NativeWasmPluginRuntime {
     }
 
     pub async fn call(&mut self, request: PluginRequest) -> Result<PluginResponse, PluginError> {
-        self.call_wasm_guest(request, "oxideterm_plugin_command")
-            .inspect_err(|error| {
-                tracing::warn!(
-                    entry = %self.entry,
-                    code = %error.code,
-                    message = %error.message,
-                    "Native Wasm plugin command call failed"
-                );
-            })
+        let timeout = request
+            .timeout_ms
+            .map(Duration::from_millis)
+            .unwrap_or_else(|| self.supervisor.lifecycle_timeout());
+        self.execute(OwnedRequest(request), "oxideterm_plugin_command", timeout)
+            .await
+            .map(|(response, _)| response)
+            .inspect_err(
+                |error| tracing::warn!(code = %error.code, "Native Wasm plugin command failed"),
+            )
     }
 
     pub async fn send_event(&mut self, event: PluginEvent) -> Result<PluginResponse, PluginError> {
-        let request_id = format!("event:{}", event.name);
-        self.call_wasm_guest(
-            PluginRequest {
-                request_id,
-                kind: PluginRequestKind::SendEvent { event },
-                timeout_ms: None,
-            },
-            "oxideterm_plugin_event",
-        )
+        self.dispatch_event(event, self.supervisor.lifecycle_timeout())
+            .await
+            .map(|(response, _)| response)
+    }
+
+    pub async fn dispatch_event(
+        &mut self,
+        event: PluginEvent,
+        timeout: Duration,
+    ) -> Result<(PluginResponse, PluginEvent), PluginError> {
+        let request = OwnedRequest(PluginRequest {
+            request_id: format!("event:{}", event.name),
+            kind: PluginRequestKind::SendEvent { event },
+            timeout_ms: None,
+        });
+        let (response, mut request) = self
+            .execute(request, "oxideterm_plugin_event", timeout)
+            .await?;
+        let PluginRequestKind::SendEvent { event } =
+            std::mem::replace(&mut request.0.kind, PluginRequestKind::Health)
+        else {
+            unreachable!("the guest receives only serialized input");
+        };
+        Ok((response, event))
     }
 
     pub async fn kill(&mut self) -> Result<PluginResponse, PluginError> {
@@ -181,107 +286,111 @@ impl NativeWasmPluginRuntime {
         Ok(self.supervisor.health())
     }
 
-    fn call_wasm_guest(
+    async fn execute(
         &mut self,
-        mut request: PluginRequest,
-        export_name: &str,
-    ) -> Result<PluginResponse, PluginError> {
-        let request_id = request.request_id.clone();
-        let timeout = request
-            .timeout_ms
-            .map(Duration::from_millis)
-            .unwrap_or_else(|| self.supervisor.lifecycle_timeout());
-        let result = self
-            .instance
-            .as_mut()
-            .ok_or_else(|| {
-                PluginError::runtime(
-                    "wasm_runtime_not_active",
-                    "Native WASM plugin runtime is not active",
-                )
-            })
-            .and_then(|instance| {
-                instance.reset_epoch_deadline(timeout);
-                instance.call_json_request(export_name, &request)
-            });
-        if let PluginRequestKind::DispatchCommand { args, .. } = &mut request.kind {
-            oxideterm_plugin_protocol::zeroize_json_value(args);
-        }
-        let guest_response = result?;
-        self.capture_wasm_outbound_messages(guest_response.messages)?;
-        let response = guest_response.response;
-        if response.request_id != request_id {
-            return Err(PluginError::protocol(
-                "wasm_response_request_mismatch",
-                format!(
-                    "Native WASM plugin response request id mismatch; expected \"{request_id}\""
-                ),
-            ));
-        }
-        Ok(response)
-    }
-
-    fn drain_wasm_guest_outbound(&mut self) -> Result<Vec<PluginOutboundMessage>, PluginError> {
-        let Some(instance) = self.instance.as_mut() else {
-            return Ok(Vec::new());
-        };
-        instance.drain_outbound_messages()
+        request: OwnedRequest,
+        export_name: &'static str,
+        timeout: Duration,
+    ) -> Result<(PluginResponse, OwnedRequest), PluginError> {
+        let instance = self.instance.clone().ok_or_else(|| {
+            PluginError::runtime(
+                "wasm_runtime_not_active",
+                "Native WASM plugin runtime is not active",
+            )
+        })?;
+        let (response, messages, request) = execution::run(move |execution| {
+            // A cancelled terminal hook can still be unwinding on a blocking worker.
+            let mut instance = instance.lock().map_err(|_| {
+                PluginError::runtime("wasm_instance_failed", "Wasm instance unavailable")
+            })?;
+            let _deadline = execution.arm(&mut instance.store, timeout)?;
+            let result = instance.call_json_request(export_name, &request.0)?;
+            let messages = result.messages;
+            if result.response.request_id != request.0.request_id {
+                return Err(PluginError::protocol(
+                    "wasm_response_request_mismatch",
+                    "Native WASM plugin response request id mismatch",
+                ));
+            }
+            Ok((result.response, messages, request))
+        })
+        .await?;
+        self.capture_wasm_outbound_messages(messages)?;
+        Ok((response, request))
     }
 
     fn capture_wasm_outbound_messages(
         &mut self,
-        messages: Vec<PluginOutboundMessage>,
+        mut pending: PendingMessages,
     ) -> Result<(), PluginError> {
-        let mut messages = messages;
-        if messages
-            .iter()
-            .any(|message| message.host_call_sensitivity().is_sensitive())
-        {
-            for message in &mut messages {
-                message.zeroize_sensitive_host_call_args();
+        // Check every rejection path before mutating registrations, health or queues.
+        for message in &pending.0 {
+            if message.host_call_sensitivity().is_sensitive() {
+                return Err(PluginError::protocol(
+                    "wasm_sensitive_host_call_unsupported",
+                    "Wasm runtime cannot emit a sensitive host call",
+                ));
             }
-            return Err(PluginError::protocol(
-                "wasm_sensitive_host_call_unsupported",
-                "Wasm runtime cannot emit a sensitive host call",
-            ));
+            if let PluginOutboundMessage::RegisterContribution { registration } = message {
+                self.supervisor
+                    .validate_registration(registration)
+                    .map_err(|_| {
+                        PluginError::protocol(
+                            "wasm_outbound_rejected",
+                            "Invalid Wasm registration owner",
+                        )
+                    })?;
+            }
         }
-        for message in messages {
-            let supervisor_message = message.clone_public().ok_or_else(|| {
-                PluginError::protocol(
-                    "sensitive_host_call_clone_rejected",
-                    "Sensitive host calls cannot enter the Wasm audit path",
-                )
-            })?;
-            let effect = self
-                .supervisor
-                .handle_outbound_message(supervisor_message)
-                .map_err(|error| {
-                    PluginError::protocol(
-                        "wasm_outbound_rejected",
-                        format!(
-                            "Native WASM plugin outbound frame rejected: {}",
-                            error.message
-                        ),
-                    )
-                })?;
-            self.outbound_messages.push_back(message);
-            self.outbound_effects.push_back(effect);
+        if let Some(validate) = self.validator {
+            validate(&pending.0, &self.permissions)?;
+        }
+        for message in std::mem::take(&mut pending.0) {
+            let effect = if let PluginOutboundMessage::Log { level, message } = &message {
+                self.supervisor.record_log(*level, message);
+                PluginOutboundEffect::None
+            } else {
+                self.supervisor
+                    .handle_outbound_message(message.clone_public().ok_or_else(|| {
+                        PluginError::protocol(
+                            "wasm_outbound_rejected",
+                            "Sensitive host call rejected",
+                        )
+                    })?)?
+            };
+            self.outbound_messages.push(message);
+            self.outbound_effects.push(effect);
         }
         Ok(())
     }
 }
 
 impl NativeWasmPluginInstance {
-    fn reset_epoch_deadline(&mut self, timeout: Duration) {
-        self.store.set_epoch_deadline(1);
-        schedule_wasm_epoch_timeout(self.engine.clone(), timeout);
-    }
-
     fn call_json_request(
         &mut self,
         export_name: &str,
         request: &PluginRequest,
     ) -> Result<WasmGuestCallResult, PluginError> {
+        let slot = if export_name == "oxideterm_plugin_command" {
+            &mut self.command
+        } else {
+            &mut self.event
+        };
+        let handler = if let Some(handler) = slot.as_ref() {
+            handler.clone()
+        } else {
+            let handler = self
+                .instance
+                .get_typed_func::<(i32, i32), i64>(&mut self.store, export_name)
+                .map_err(|error| {
+                    PluginError::protocol(
+                        "wasm_handler_missing",
+                        format!("Native WASM plugin must export {export_name}: {error}"),
+                    )
+                })?;
+            *slot = Some(handler.clone());
+            handler
+        };
         let request_bytes = Zeroizing::new(serde_json::to_vec(request).map_err(|error| {
             PluginError::protocol(
                 "wasm_request_encode_failed",
@@ -295,15 +404,6 @@ impl NativeWasmPluginInstance {
                 PluginError::runtime(
                     "wasm_request_write_failed",
                     format!("Cannot write native WASM plugin request into guest memory: {error}"),
-                )
-            })?;
-        let handler = self
-            .instance
-            .get_typed_func::<(i32, i32), i64>(&mut self.store, export_name)
-            .map_err(|error| {
-                PluginError::protocol(
-                    "wasm_handler_missing",
-                    format!("Native WASM plugin must export {export_name}: {error}"),
                 )
             })?;
         let packed = handler
@@ -322,13 +422,13 @@ impl NativeWasmPluginInstance {
         self.read_guest_call_result(packed)
     }
 
-    fn drain_outbound_messages(&mut self) -> Result<Vec<PluginOutboundMessage>, PluginError> {
+    fn drain_outbound_messages(&mut self) -> Result<PendingMessages, PluginError> {
         let Some(drain) = self
             .instance
             .get_typed_func::<(), i64>(&mut self.store, "oxideterm_plugin_drain_outbound")
             .ok()
         else {
-            return Ok(Vec::new());
+            return Ok(PendingMessages::default());
         };
         let packed = drain.call(&mut self.store, ()).map_err(|error| {
             wasm_execution_error(
@@ -339,10 +439,10 @@ impl NativeWasmPluginInstance {
             )
         })?;
         if packed == 0 {
-            return Ok(Vec::new());
+            return Ok(PendingMessages::default());
         }
         let bytes = self.read_guest_bytes(packed, "wasm_outbound_read_failed")?;
-        serde_json::from_slice::<Vec<PluginOutboundMessage>>(&bytes).map_err(|error| {
+        serde_json::from_slice::<PendingMessages>(bytes).map_err(|error| {
             PluginError::protocol(
                 "wasm_outbound_decode_failed",
                 format!("Cannot decode native WASM plugin outbound messages: {error}"),
@@ -351,9 +451,8 @@ impl NativeWasmPluginInstance {
     }
 
     fn read_guest_call_result(&self, packed: i64) -> Result<WasmGuestCallResult, PluginError> {
-        let response_bytes =
-            Zeroizing::new(self.read_guest_bytes(packed, "wasm_response_read_failed")?);
-        let guest_response = serde_json::from_slice::<NativeWasmGuestResponse>(&response_bytes)
+        let response_bytes = self.read_guest_bytes(packed, "wasm_response_read_failed")?;
+        let guest_response = serde_json::from_slice::<NativeWasmGuestResponse>(response_bytes)
             .map_err(|error| {
                 PluginError::protocol(
                     "wasm_response_decode_failed",
@@ -363,7 +462,7 @@ impl NativeWasmPluginInstance {
         Ok(match guest_response {
             NativeWasmGuestResponse::Response(response) => WasmGuestCallResult {
                 response,
-                messages: Vec::new(),
+                messages: PendingMessages::default(),
             },
             NativeWasmGuestResponse::Envelope { response, messages } => {
                 WasmGuestCallResult { response, messages }
@@ -375,18 +474,19 @@ impl NativeWasmPluginInstance {
         &self,
         packed: i64,
         error_code: &'static str,
-    ) -> Result<Vec<u8>, PluginError> {
+    ) -> Result<&[u8], PluginError> {
+        const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
         let (ptr, len) = wasm_unpack_ptr_len(packed)?;
-        let mut bytes = vec![0; len];
+        let invalid = || PluginError::protocol(error_code, "Invalid Wasm response buffer");
+        if len > MAX_RESPONSE_BYTES {
+            return Err(invalid());
+        }
+        // The immutable store borrow prevents guest execution or growth during decoding.
+        let end = ptr.checked_add(len).ok_or_else(invalid)?;
         self.memory
-            .read(&self.store, ptr, &mut bytes)
-            .map_err(|error| {
-                PluginError::protocol(
-                    error_code,
-                    format!("Cannot read native WASM plugin memory buffer: {error}"),
-                )
-            })?;
-        Ok(bytes)
+            .data(&self.store)
+            .get(ptr..end)
+            .ok_or_else(invalid)
     }
 
     fn guest_alloc(&mut self, len: usize) -> Result<usize, PluginError> {
@@ -396,15 +496,21 @@ impl NativeWasmPluginInstance {
                 "Native WASM plugin request is too large for the ABI",
             ));
         }
-        let alloc = self
-            .instance
-            .get_typed_func::<i32, i32>(&mut self.store, "oxideterm_plugin_alloc")
-            .map_err(|error| {
-                PluginError::protocol(
-                    "wasm_alloc_missing",
-                    format!("Native WASM plugin must export oxideterm_plugin_alloc: {error}"),
-                )
-            })?;
+        let alloc = if let Some(alloc) = &self.alloc {
+            alloc.clone()
+        } else {
+            let alloc = self
+                .instance
+                .get_typed_func::<i32, i32>(&mut self.store, "oxideterm_plugin_alloc")
+                .map_err(|error| {
+                    PluginError::protocol(
+                        "wasm_alloc_missing",
+                        format!("Native WASM plugin must export oxideterm_plugin_alloc: {error}"),
+                    )
+                })?;
+            self.alloc = Some(alloc.clone());
+            alloc
+        };
         let ptr = alloc.call(&mut self.store, len as i32).map_err(|error| {
             wasm_execution_error(
                 "wasm_alloc_failed",
@@ -423,22 +529,32 @@ impl NativeWasmPluginInstance {
     }
 }
 
-fn instantiate_wasi_preview1_plugin(
+fn compile_plugin(
     plugin_id: &str,
     plugin_dir: &Path,
     entry: &str,
-    lifecycle_timeout: Duration,
-) -> Result<NativeWasmPluginInstance, PluginError> {
-    let module_path = resolve_wasm_runtime_entry(plugin_dir, entry)?;
+    cache: Option<WasmModuleCache>,
+) -> Result<Arc<CompiledModule>, PluginError> {
+    let (path, bytes) = crate::paths::read_wasm_entry(plugin_dir, entry)?;
+    if let Some(cache) = &cache {
+        let cached = cache.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(item) = cached.as_ref()
+            && item.path == path
+            && item.bytes == bytes
+            && Arc::strong_count(&item.compiled) == 1
+        {
+            return Ok(item.compiled.clone());
+        }
+    }
     let engine = wasm_runtime_engine()?;
-    let module = wasmtime::Module::from_file(&engine, &module_path).map_err(|error| {
+    let module = wasmtime::Module::from_binary(&engine, &bytes).map_err(|error| {
         PluginError::runtime(
             "wasm_module_load_failed",
             format!("Cannot load native WASM plugin module \"{entry}\": {error}"),
         )
     })?;
-    let mut linker: WasmLinker<WasiP1Ctx> = WasmLinker::new(&engine);
-    wasmtime_wasi::p1::add_to_linker_sync(&mut linker, |ctx| ctx).map_err(|error| {
+    let mut linker: WasmLinker<GuestState> = WasmLinker::new(&engine);
+    wasmtime_wasi::p1::add_to_linker_sync(&mut linker, |ctx| &mut ctx.wasi).map_err(|error| {
         PluginError::runtime(
             "wasi_link_failed",
             format!("Cannot link WASIp1 imports for native WASM plugin \"{plugin_id}\": {error}"),
@@ -450,37 +566,40 @@ fn instantiate_wasi_preview1_plugin(
             format!("Cannot pre-instantiate native WASM plugin \"{plugin_id}\": {error}"),
         )
     })?;
+    let compiled = Arc::new(CompiledModule { engine, pre });
+    if let Some(cache) = cache {
+        *cache.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(CachedModule {
+            path,
+            bytes,
+            compiled: compiled.clone(),
+        });
+    }
+    Ok(compiled)
+}
 
-    let wasi_args = vec![entry.to_string()];
-    let mut wasi_builder = WasiCtxBuilder::new();
-    wasi_builder.args(&wasi_args);
-    let wasi_ctx = wasi_builder.build_p1();
-    let mut store = wasmtime::Store::new(&engine, wasi_ctx);
-    store.set_epoch_deadline(1);
+fn instantiate_wasi_preview1_plugin(
+    plugin_id: &str,
+    entry: &str,
+    compiled: Arc<CompiledModule>,
+    lifecycle_timeout: Duration,
+    execution: &execution::Execution,
+) -> Result<(NativeWasmPluginInstance, PendingMessages), PluginError> {
+    let wasi = WasiCtxBuilder::new().arg(entry).build_p1();
+    let limits = wasmtime::StoreLimitsBuilder::new()
+        .memory_size(256 * 1024 * 1024)
+        .memories(1)
+        .tables(16)
+        .table_elements(262_144)
+        .build();
+    let mut store = WasmStore::new(&compiled.engine, GuestState { wasi, limits });
+    store.limiter(|state| &mut state.limits);
     store.epoch_deadline_trap();
-    schedule_wasm_epoch_timeout(engine.clone(), lifecycle_timeout);
-
-    let instance = pre.instantiate(&mut store).map_err(|error| {
+    let _deadline = execution.arm(&mut store, lifecycle_timeout)?;
+    let instance = compiled.pre.instantiate(&mut store).map_err(|error| {
         wasm_execution_error(
             "wasm_instantiate_failed",
             plugin_id,
             "instantiate native WASM plugin",
-            error,
-        )
-    })?;
-    let start = instance
-        .get_typed_func::<(), ()>(&mut store, "_start")
-        .map_err(|error| {
-            PluginError::protocol(
-                "wasm_start_missing",
-                format!("Native WASM plugin \"{plugin_id}\" must export WASIp1 _start: {error}"),
-            )
-        })?;
-    start.call(&mut store, ()).map_err(|error| {
-        wasm_execution_error(
-            "wasm_start_failed",
-            plugin_id,
-            "execute native WASM plugin _start",
             error,
         )
     })?;
@@ -490,13 +609,34 @@ fn instantiate_wasi_preview1_plugin(
             format!("Native WASM plugin \"{plugin_id}\" must export memory"),
         )
     })?;
-
-    Ok(NativeWasmPluginInstance {
-        engine,
+    let mut guest = NativeWasmPluginInstance {
+        _compiled: compiled.clone(),
         store,
         instance,
         memory,
-    })
+        alloc: None,
+        command: None,
+        event: None,
+    };
+    let start = guest
+        .instance
+        .get_typed_func::<(), ()>(&mut guest.store, "_start")
+        .map_err(|error| {
+            PluginError::protocol(
+                "wasm_start_missing",
+                format!("Native WASM plugin \"{plugin_id}\" must export WASIp1 _start: {error}"),
+            )
+        })?;
+    start.call(&mut guest.store, ()).map_err(|error| {
+        wasm_execution_error(
+            "wasm_start_failed",
+            plugin_id,
+            "execute native WASM plugin _start",
+            error,
+        )
+    })?;
+    let messages = guest.drain_outbound_messages()?;
+    Ok((guest, messages))
 }
 
 fn wasm_runtime_engine() -> Result<WasmEngine, PluginError> {
@@ -511,13 +651,6 @@ fn wasm_runtime_engine() -> Result<WasmEngine, PluginError> {
             format!("Cannot create native WASM runtime engine: {error}"),
         )
     })
-}
-
-fn schedule_wasm_epoch_timeout(engine: WasmEngine, timeout: Duration) {
-    std::thread::spawn(move || {
-        std::thread::sleep(timeout);
-        engine.increment_epoch();
-    });
 }
 
 fn wasm_unpack_ptr_len(packed: i64) -> Result<(usize, usize), PluginError> {

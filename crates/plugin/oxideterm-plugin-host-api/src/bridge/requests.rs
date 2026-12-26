@@ -14,6 +14,11 @@ use zeroize::Zeroizing;
 use crate::runtime as plugin_runtime;
 
 pub enum NativePluginRuntimeDelivery {
+    Wasm {
+        plugin_id: String,
+        lifetime: tokio_util::sync::CancellationToken,
+        delivery: Box<NativePluginRuntimeDelivery>,
+    },
     ConnectionClose {
         plugin_id: String,
         generation: u64,

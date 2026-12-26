@@ -154,10 +154,35 @@ async fn wasm_runtime_dispatches_command_and_event_over_memory_abi() {
     let temp_dir = unique_temp_dir("plugin-wasm-dispatch");
     let plugin_dir = temp_dir.join("plugin");
     fs::create_dir_all(&plugin_dir).unwrap();
-    fs::write(plugin_dir.join("plugin.wasm"), wasm_dispatch_module()).unwrap();
+    let module = plugin_dir.join("plugin.wasm");
+    let denied = r#"[{"type":"runtimeReady"},{"type":"callHostApi","requestId":"denied","namespace":"ui","method":"notify","args":{}}]"#;
+    fs::write(&module, wasm_dispatch_module(denied)).unwrap();
 
-    let mut host = NativePluginRuntimeHost::default();
+    let mut hosts = NativePluginRuntimeHosts::default();
+    hosts.prepare_wasm("com.example.runtime");
+    hosts.prepare_wasm("com.example.other");
+    let shared = hosts.shared();
+    let other = hosts.for_plugin("com.example.other");
+    let _busy_shared = shared.lock().await;
+    let _busy_other = other.try_lock().expect("independent Wasm host");
+    let target = hosts.for_plugin("com.example.runtime");
+    let mut host = target
+        .try_lock()
+        .expect("unrelated plugins cannot block this activation");
     let manifest = sample_manifest();
+    let error = host
+        .activate_wasm_plugin(
+            manifest.clone(),
+            plugin_dir.clone(),
+            "plugin.wasm".into(),
+            PluginPermissionSet::default(),
+            Duration::from_millis(250),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "host_api_not_allowed");
+    let log = r#"[{"type":"log","level":"info","message":"wasm activated"}]"#;
+    fs::write(&module, wasm_dispatch_module(log)).unwrap();
     let activation = host
         .activate_wasm_plugin(
             manifest,
@@ -210,10 +235,9 @@ async fn wasm_runtime_dispatches_command_and_event_over_memory_abi() {
 }
 
 #[cfg(feature = "wasm-runtime")]
-fn wasm_dispatch_module() -> Vec<u8> {
+fn wasm_dispatch_module(drain_response: &str) -> Vec<u8> {
     let command_response = r#"{"requestId":"command:com.example.runtime:demo.run","result":{"status":"ok","value":{"handled":true}}}"#;
     let event_response = r#"{"requestId":"event:demo.event","result":{"status":"ok","value":{"eventHandled":true}}}"#;
-    let drain_response = r#"[{"type":"log","level":"info","message":"wasm activated"}]"#;
     let command_data = wat_data_string(command_response);
     let event_data = wat_data_string(event_response);
     let drain_data = wat_data_string(drain_response);

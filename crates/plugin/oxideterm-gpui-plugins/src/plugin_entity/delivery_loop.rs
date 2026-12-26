@@ -101,6 +101,7 @@ impl PluginWorkspaceEntity {
             return false;
         }
         self.release_shutdown_started = true;
+        self.wasm_queues.clear();
         for (_, live) in self.discovery_lifetimes.drain() {
             live.cancel();
         }
@@ -502,6 +503,32 @@ impl PluginWorkspaceEntity {
         delivery: NativePluginRuntimeDelivery,
     ) -> PluginRuntimeIntent {
         match delivery {
+            NativePluginRuntimeDelivery::Wasm {
+                plugin_id,
+                lifetime,
+                delivery,
+            } => {
+                if lifetime.is_cancelled() {
+                    return PluginRuntimeIntent::StateChanged;
+                }
+                let activation =
+                    matches!(&*delivery, NativePluginRuntimeDelivery::Activation { .. });
+                let mut intent = self.apply_runtime_delivery(*delivery);
+                if activation && !self.active_runtime_plugin_ids.contains(&plugin_id) {
+                    self.wasm_queues.remove(&plugin_id);
+                } else {
+                    if let PluginRuntimeIntent::ApplyEffects {
+                        source_action_authority,
+                        ..
+                    } = &mut intent
+                    {
+                        *source_action_authority = Some(lifetime);
+                    }
+                    // The next invocation cannot finish ahead of the UI accepting this one.
+                    self.finish_wasm(&plugin_id);
+                }
+                intent
+            }
             NativePluginRuntimeDelivery::ConnectionClose {
                 plugin_id,
                 generation,
@@ -574,6 +601,9 @@ impl PluginWorkspaceEntity {
                 self.apply_activation_result(plugin_id, result)
             }
             NativePluginRuntimeDelivery::Deactivation { plugin_id, result } => {
+                if self.wasm_queues.contains_key(&plugin_id) {
+                    return PluginRuntimeIntent::StateChanged;
+                }
                 self.apply_deactivation_result(plugin_id, result)
             }
             NativePluginRuntimeDelivery::CommandDispatch {

@@ -11,6 +11,13 @@ use std::{
 use oxideterm_plugin_protocol::PluginError;
 
 pub fn resolve_wasm_runtime_entry(plugin_dir: &Path, entry: &str) -> Result<PathBuf, PluginError> {
+    read_wasm_entry(plugin_dir, entry).map(|(path, _)| path)
+}
+
+pub(super) fn read_wasm_entry(
+    plugin_dir: &Path,
+    entry: &str,
+) -> Result<(PathBuf, Vec<u8>), PluginError> {
     validate_plugin_relative_path(entry).map_err(|error| {
         PluginError::protocol(
             "invalid_wasm_entry",
@@ -50,7 +57,7 @@ pub fn resolve_wasm_runtime_entry(plugin_dir: &Path, entry: &str) -> Result<Path
             format!("Native plugin WASM entry \"{entry}\" is not a WebAssembly module"),
         ));
     }
-    Ok(module)
+    Ok((module, bytes))
 }
 
 fn validate_plugin_relative_path(relative_path: &str) -> Result<(), String> {

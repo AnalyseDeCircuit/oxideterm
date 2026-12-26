@@ -12,6 +12,78 @@ impl Drop for ConnectionArguments {
     }
 }
 
+use tokio_util::sync::CancellationToken;
+
+enum Invocation {
+    Command(String, ConnectionArguments),
+    Event(plugin_runtime::PluginEvent),
+}
+
+struct Pending {
+    invocation: Invocation,
+    audit: Option<oxideterm_audit::AuditContext>,
+}
+
+impl Pending {
+    fn replaces(&self, previous: &Self) -> bool {
+        // Only consecutive snapshots for the same subscription can supersede one
+        // another. Commands, audited calls and incremental events are barriers.
+        if self.audit.is_some() || previous.audit.is_some() {
+            return false;
+        }
+        let (Invocation::Event(new), Invocation::Event(old)) =
+            (&self.invocation, &previous.invocation)
+        else {
+            return false;
+        };
+        if new.name != old.name {
+            return false;
+        }
+        let same = |key: &str| {
+            new.payload
+                .get(key)
+                .and_then(|v| v.as_str())
+                .is_some_and(|id| old.payload.get(key).and_then(|v| v.as_str()) == Some(id))
+        };
+        same("registrationId")
+            && match new.name.as_str() {
+                oxideterm_plugin_registry::NATIVE_PLUGIN_UI_LAYOUT_CHANGED_EVENT => true,
+                oxideterm_plugin_registry::NATIVE_PLUGIN_PROFILER_METRICS_EVENT => same("nodeId"),
+                oxideterm_plugin_registry::NATIVE_PLUGIN_TRANSFER_PROGRESS_EVENT => same("id"),
+                _ => false,
+            }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct WasmQueue {
+    lifetime: CancellationToken,
+    pending: VecDeque<Pending>,
+    busy: bool,
+}
+
+impl WasmQueue {
+    fn push(&mut self, pending: Pending) -> bool {
+        const CAPACITY: usize = 64;
+        if let Some(last) = self.pending.back_mut()
+            && pending.replaces(last)
+        {
+            *last = pending;
+        } else if self.pending.len() < CAPACITY {
+            self.pending.push_back(pending);
+        } else {
+            return false;
+        }
+        true
+    }
+}
+
+impl Drop for WasmQueue {
+    fn drop(&mut self) {
+        self.lifetime.cancel();
+    }
+}
+
 impl PluginWorkspaceEntity {
     pub fn set_plugin_setting_value(
         &mut self,
@@ -91,7 +163,21 @@ impl PluginWorkspaceEntity {
             self.runtime_hosts.prepare_process(&plan.manifest);
             let _ = self.registry_mut().mark_runtime_loading(&plan.plugin_id);
         }
+        let mut wasm_lifetimes = Vec::with_capacity(wasm_plans.len());
         for plan in &wasm_plans {
+            if self.wasm_queues.contains_key(&plan.plugin_id) {
+                self.start_runtime_deactivation(plan.plugin_id.clone(), RuntimeStop::Disabled);
+                self.registry_mut()
+                    .cleanup_runtime_plugin_contributions(&plan.plugin_id);
+            }
+            self.runtime_hosts.prepare_wasm(&plan.plugin_id);
+            let queue = WasmQueue {
+                busy: true,
+                pending: VecDeque::new(),
+                lifetime: CancellationToken::new(),
+            };
+            wasm_lifetimes.push(queue.lifetime.clone());
+            self.wasm_queues.insert(plan.plugin_id.clone(), queue);
             let _ = self.registry_mut().mark_runtime_loading(&plan.plugin_id);
         }
 
@@ -127,29 +213,26 @@ impl PluginWorkspaceEntity {
                     return;
                 }
             }
-            let shared = hosts.shared();
-            let mut host = shared.lock().await;
-            host.set_host_api_resolver(host_api_resolver);
-            for plan in wasm_plans {
+            for (plan, lifetime) in wasm_plans.into_iter().zip(wasm_lifetimes) {
                 let plugin_id = plan.plugin_id.clone();
+                let host = hosts.for_plugin(&plugin_id);
+                let mut host = host.lock().await;
+                if lifetime.is_cancelled() { continue; }
                 let result = match oxideterm_plugin_host_api::bridge::native_plugin_permissions(
                     &plan.manifest,
                     false,
                 ) {
                     Ok(permissions) => {
-                        host.activate_wasm_plugin(
-                            plan.manifest,
-                            plan.install_dir,
-                            plan.entry,
-                            permissions,
-                            NATIVE_PLUGIN_LIFECYCLE_TIMEOUT,
-                        )
-                        .await
+                        tokio::select! {
+                            biased;
+                            _ = lifetime.cancelled() => continue,
+                            result = host.activate_wasm_plugin(plan.manifest, plan.install_dir, plan.entry, permissions, NATIVE_PLUGIN_LIFECYCLE_TIMEOUT) => result,
+                        }
                     }
                     Err(error) => Err(error),
                 };
                 if delivery_tx
-                    .send(NativePluginRuntimeDelivery::Activation { plugin_id, result })
+                    .send(NativePluginRuntimeDelivery::Wasm { plugin_id: plugin_id.clone(), lifetime, delivery: Box::new(NativePluginRuntimeDelivery::Activation { plugin_id, result }) })
                     .is_err()
                 {
                     return;
@@ -160,7 +243,7 @@ impl PluginWorkspaceEntity {
     }
 
     pub fn start_runtime_command(
-        &self,
+        &mut self,
         plugin_id: String,
         command: String,
         host_api_resolver: plugin_runtime::NativeHostApiResolver,
@@ -236,67 +319,144 @@ impl PluginWorkspaceEntity {
     }
 
     pub fn start_runtime_command_with_arguments(
-        &self,
+        &mut self,
         plugin_id: String,
         command: String,
         arguments: serde_json::Value,
         host_api_resolver: plugin_runtime::NativeHostApiResolver,
-    ) {
-        if self.release_shutdown_started {
-            return;
-        }
-        let host = self.runtime_hosts.for_plugin(&plugin_id);
-        let delivery_tx = self.runtime_delivery_tx.clone();
-        let audit_context = plugin_request_audit_context(&plugin_id);
-        let scoped_context = audit_context.clone();
-        self.spawn_owned_task(oxideterm_audit::AuditContext::scope_optional(
-            scoped_context,
-            async move {
-                let mut host = host.lock().await;
-                host.set_host_api_resolver(host_api_resolver);
-                let result = host
-                    .dispatch_command(
-                        &plugin_id,
-                        command,
-                        arguments,
-                        NATIVE_PLUGIN_LIFECYCLE_TIMEOUT,
-                    )
-                    .await;
-                let _ = delivery_tx.send(NativePluginRuntimeDelivery::CommandDispatch {
-                    plugin_id,
-                    audit_context,
-                    result,
-                });
-            },
-        ));
+    ) -> bool {
+        self.enqueue_invocation(
+            plugin_id,
+            Invocation::Command(command, ConnectionArguments(arguments)),
+            host_api_resolver,
+        )
     }
 
     pub fn start_runtime_event(
-        &self,
+        &mut self,
         plugin_id: String,
         event: plugin_runtime::PluginEvent,
         host_api_resolver: plugin_runtime::NativeHostApiResolver,
     ) {
+        self.enqueue_invocation(plugin_id, Invocation::Event(event), host_api_resolver);
+    }
+
+    fn enqueue_invocation(
+        &mut self,
+        plugin_id: String,
+        invocation: Invocation,
+        resolver: plugin_runtime::NativeHostApiResolver,
+    ) -> bool {
         if self.release_shutdown_started {
+            return false;
+        }
+        let pending = Pending {
+            invocation,
+            audit: plugin_request_audit_context(&plugin_id),
+        };
+        if let Some(queue) = self.wasm_queues.get_mut(&plugin_id) {
+            // The Wasm bridge returns effects to the workspace; it never installs a
+            // process callback. Do not hold workspace snapshots in the pending queue.
+            if !queue.push(pending) {
+                self.registry_mut().record_manager_error(
+                    plugin_id,
+                    NATIVE_PLUGIN_RUNTIME_FAILURE_DIAGNOSTIC.into(),
+                );
+                return false;
+            }
+            self.start_next_wasm(&plugin_id);
+        } else {
+            self.dispatch_invocation(plugin_id, pending, Some(resolver), None);
+        }
+        true
+    }
+
+    pub(super) fn start_next_wasm(&mut self, plugin_id: &str) {
+        let Some(queue) = self.wasm_queues.get_mut(plugin_id) else {
+            return;
+        };
+        if queue.busy {
             return;
         }
+        let Some(pending) = queue.pending.pop_front() else {
+            return;
+        };
+        queue.busy = true;
+        let lifetime = queue.lifetime.clone();
+        self.dispatch_invocation(plugin_id.to_string(), pending, None, Some(lifetime));
+    }
+
+    pub(super) fn finish_wasm(&mut self, plugin_id: &str) {
+        if let Some(queue) = self.wasm_queues.get_mut(plugin_id) {
+            queue.busy = false;
+            self.start_next_wasm(plugin_id);
+        }
+    }
+
+    fn dispatch_invocation(
+        &self,
+        plugin_id: String,
+        pending: Pending,
+        resolver: Option<plugin_runtime::NativeHostApiResolver>,
+        lifetime: Option<CancellationToken>,
+    ) {
         let host = self.runtime_hosts.for_plugin(&plugin_id);
         let delivery_tx = self.runtime_delivery_tx.clone();
-        let audit_context = plugin_request_audit_context(&plugin_id);
-        let scoped_context = audit_context.clone();
+        let Pending {
+            invocation,
+            audit: audit_context,
+        } = pending;
         self.spawn_owned_task(oxideterm_audit::AuditContext::scope_optional(
-            scoped_context,
+            audit_context.clone(),
             async move {
-                let mut host = host.lock().await;
-                host.set_host_api_resolver(host_api_resolver);
-                let result = host
-                    .dispatch_event(&plugin_id, event, NATIVE_PLUGIN_LIFECYCLE_TIMEOUT)
-                    .await;
-                let _ = delivery_tx.send(NativePluginRuntimeDelivery::EventDispatch {
-                    plugin_id,
-                    audit_context,
-                    result,
-                });
+                let dispatch = async {
+                    let mut host = host.lock().await;
+                    if let Some(resolver) = resolver {
+                        host.set_host_api_resolver(resolver);
+                    }
+                    match invocation {
+                        Invocation::Command(command, mut args) => {
+                            let result = host
+                                .dispatch_command(
+                                    &plugin_id,
+                                    command,
+                                    args.0.take(),
+                                    NATIVE_PLUGIN_LIFECYCLE_TIMEOUT,
+                                )
+                                .await;
+                            NativePluginRuntimeDelivery::CommandDispatch {
+                                plugin_id: plugin_id.clone(),
+                                audit_context,
+                                result,
+                            }
+                        }
+                        Invocation::Event(event) => {
+                            let result = host
+                                .dispatch_event(&plugin_id, event, NATIVE_PLUGIN_LIFECYCLE_TIMEOUT)
+                                .await;
+                            NativePluginRuntimeDelivery::EventDispatch {
+                                plugin_id: plugin_id.clone(),
+                                audit_context,
+                                result,
+                            }
+                        }
+                    }
+                };
+                let delivery = if let Some(lifetime) = lifetime {
+                    let result = tokio::select! {
+                        biased;
+                        _ = lifetime.cancelled() => return,
+                        result = dispatch => result,
+                    };
+                    NativePluginRuntimeDelivery::Wasm {
+                        plugin_id,
+                        lifetime,
+                        delivery: Box::new(result),
+                    }
+                } else {
+                    dispatch.await
+                };
+                let _ = delivery_tx.send(delivery);
             },
         ));
     }
@@ -374,6 +534,7 @@ impl PluginWorkspaceEntity {
     }
 
     pub(super) fn start_runtime_deactivation(&mut self, plugin_id: String, stop: RuntimeStop) {
+        self.wasm_queues.remove(&plugin_id);
         if let Some(live) = self.discovery_lifetimes.remove(&plugin_id) {
             live.cancel();
             self.discovery_catalog_changed = true;
@@ -422,5 +583,54 @@ impl PluginWorkspaceEntity {
             }
         }
         intents
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wasm_queue_coalesces_only_adjacent_snapshots_and_rejects_overflow() {
+        let mut queue = WasmQueue::default();
+        let event = |subscription: &str, seq: usize| Pending {
+            invocation: Invocation::Event(plugin_runtime::PluginEvent {
+                name: "ui.layoutChanged".into(),
+                payload: serde_json::json!({"registrationId":subscription, "sequence":seq}),
+            }),
+            audit: None,
+        };
+        assert!(queue.push(event("a", 1)));
+        assert!(queue.push(event("a", 2)));
+        assert!(queue.push(event("b", 3)));
+        assert!(queue.push(Pending {
+            invocation: Invocation::Command(
+                "save".into(),
+                ConnectionArguments(serde_json::Value::Null)
+            ),
+            audit: None,
+        }));
+        assert!(queue.push(event("b", 4)));
+        let order = queue
+            .pending
+            .iter()
+            .map(|pending| match &pending.invocation {
+                Invocation::Event(event) => event.payload["sequence"].to_string(),
+                Invocation::Command(name, _) => name.clone(),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(order, ["2", "3", "save", "4"]);
+        for i in 4..64 {
+            assert!(queue.push(event(if i % 2 == 0 { "a" } else { "b" }, i + 1)));
+        }
+        assert!(!queue.push(event("a", 65)));
+        assert!(queue.push(event("b", 66)));
+        let Invocation::Event(event) = &queue.pending.back().unwrap().invocation else {
+            panic!("missing snapshot")
+        };
+        assert_eq!(event.payload["sequence"], 66);
+        let lifetime = queue.lifetime.clone();
+        drop(queue);
+        assert!(lifetime.is_cancelled());
     }
 }

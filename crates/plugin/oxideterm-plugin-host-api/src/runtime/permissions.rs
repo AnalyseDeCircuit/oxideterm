@@ -36,6 +36,37 @@ pub(super) fn install_process_host_call_handler(
     }));
 }
 
+#[cfg(feature = "wasm-runtime")]
+pub(super) fn validate_wasm_batch(
+    messages: &[PluginOutboundMessage],
+    permissions: &PluginPermissionSet,
+) -> Result<(), PluginError> {
+    validate_outbound_message_permissions(messages, permissions, &[])?;
+    for message in messages {
+        if let PluginOutboundMessage::CallHostApi {
+            namespace, method, ..
+        } = message
+        {
+            validate_host_call(permissions, namespace, method)?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_host_call(
+    permissions: &PluginPermissionSet,
+    namespace: &str,
+    method: &str,
+) -> Result<(), PluginError> {
+    if !host_api_allowed(permissions, namespace, method) {
+        return Err(PluginError::protocol(
+            "host_api_not_allowed",
+            format!("Native plugin host call \"{namespace}.{method}\" is not allowed"),
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn validate_outbound_effect_permissions(
     effects: &[PluginOutboundEffect],
     permissions: &PluginPermissionSet,
@@ -47,12 +78,7 @@ pub(super) fn validate_outbound_effect_permissions(
         else {
             continue;
         };
-        if !host_api_allowed(permissions, namespace, method) {
-            return Err(PluginError::protocol(
-                "host_api_not_allowed",
-                format!("Native plugin host call \"{namespace}.{method}\" is not allowed"),
-            ));
-        }
+        validate_host_call(permissions, namespace, method)?;
     }
     Ok(())
 }

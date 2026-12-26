@@ -110,7 +110,7 @@ pub type SharedRuntimeHost = Arc<tokio::sync::Mutex<NativePluginRuntimeHost>>;
 #[derive(Clone, Default)]
 pub struct NativePluginRuntimeHosts {
     shared: SharedRuntimeHost,
-    discovery: Arc<HashMap<String, SharedRuntimeHost>>,
+    isolated: Arc<HashMap<String, SharedRuntimeHost>>,
 }
 
 impl NativePluginRuntimeHosts {
@@ -119,7 +119,12 @@ impl NativePluginRuntimeHosts {
     }
 
     pub fn for_plugin(&self, id: &str) -> SharedRuntimeHost {
-        self.discovery.get(id).unwrap_or(&self.shared).clone()
+        self.isolated.get(id).unwrap_or(&self.shared).clone()
+    }
+
+    // A new activation must never inherit a previous instance's pending hooks.
+    pub fn prepare_wasm(&mut self, id: &str) {
+        Arc::make_mut(&mut self.isolated).insert(id.to_owned(), SharedRuntimeHost::default());
     }
 
     pub fn prepare_process(&mut self, manifest: &NativePluginManifest) {
@@ -128,17 +133,17 @@ impl NativePluginRuntimeHosts {
             .as_ref()
             .is_some_and(|c| !c.discovery_providers.is_empty())
         {
-            Arc::make_mut(&mut self.discovery)
+            Arc::make_mut(&mut self.isolated)
                 .entry(manifest.id.clone())
                 .or_default();
-        } else if self.discovery.contains_key(&manifest.id) {
-            Arc::make_mut(&mut self.discovery).remove(&manifest.id);
+        } else if self.isolated.contains_key(&manifest.id) {
+            Arc::make_mut(&mut self.isolated).remove(&manifest.id);
         }
     }
 
     pub fn retain_installed<'a>(&mut self, ids: impl Iterator<Item = &'a str>) {
         let installed = ids.collect::<std::collections::HashSet<_>>();
-        Arc::make_mut(&mut self.discovery).retain(|id, _| installed.contains(id.as_str()));
+        Arc::make_mut(&mut self.isolated).retain(|id, _| installed.contains(id.as_str()));
     }
 }
 
@@ -149,8 +154,6 @@ pub struct NativePluginRuntimeHost {
     process_permissions: HashMap<String, PluginPermissionSet>,
     #[cfg(feature = "wasm-runtime")]
     wasm_runtimes: HashMap<String, NativeWasmPluginRuntime>,
-    #[cfg(feature = "wasm-runtime")]
-    wasm_permissions: HashMap<String, PluginPermissionSet>,
     host_api_resolver: Option<NativeHostApiResolver>,
 }
 
@@ -500,23 +503,21 @@ impl NativePluginRuntimeHost {
                 plugin_dir,
                 entry,
                 lifecycle_timeout,
-            );
+            )
+            .with_outbound_validator(permissions::validate_wasm_batch);
             let response = runtime
                 .activate(PluginActivateRequest {
                     request_id: format!("activate:{plugin_id}"),
                     manifest,
-                    permissions: permissions.clone(),
+                    permissions,
                     timeout_ms: lifecycle_timeout.as_millis() as u64,
                 })
                 .await?;
             let messages = runtime.drain_outbound_messages();
             let effects = runtime.drain_outbound_effects();
-            validate_outbound_message_permissions(&messages, &permissions, &[])?;
-            validate_outbound_effect_permissions(&effects, &permissions)?;
 
             if matches!(response.result, PluginResponseResult::Ok { .. }) {
                 self.wasm_runtimes.insert(plugin_id.clone(), runtime);
-                self.wasm_permissions.insert(plugin_id.clone(), permissions);
             }
 
             Ok(NativePluginRuntimeActivation {
@@ -538,11 +539,6 @@ impl NativePluginRuntimeHost {
     ) -> Result<NativePluginRuntimeCommandDispatch, PluginError> {
         #[cfg(feature = "wasm-runtime")]
         if let Some(runtime) = self.wasm_runtimes.get_mut(plugin_id) {
-            let permissions = self
-                .wasm_permissions
-                .get(plugin_id)
-                .cloned()
-                .unwrap_or_default();
             let response = runtime
                 .call(PluginRequest {
                     request_id: format!("command:{plugin_id}:{command}"),
@@ -555,8 +551,6 @@ impl NativePluginRuntimeHost {
                 .await?;
             let messages = runtime.drain_outbound_messages();
             let effects = runtime.drain_outbound_effects();
-            validate_outbound_message_permissions(&messages, &permissions, &[])?;
-            validate_outbound_effect_permissions(&effects, &permissions)?;
             return Ok(NativePluginRuntimeCommandDispatch {
                 plugin_id: plugin_id.to_string(),
                 command,
@@ -621,17 +615,9 @@ impl NativePluginRuntimeHost {
     ) -> Result<NativePluginRuntimeEventDispatch, PluginError> {
         #[cfg(feature = "wasm-runtime")]
         if let Some(runtime) = self.wasm_runtimes.get_mut(plugin_id) {
-            let permissions = self
-                .wasm_permissions
-                .get(plugin_id)
-                .cloned()
-                .unwrap_or_default();
-            let response = runtime.send_event(event.clone()).await?;
+            let (response, event) = runtime.dispatch_event(event, timeout).await?;
             let messages = runtime.drain_outbound_messages();
             let effects = runtime.drain_outbound_effects();
-            validate_outbound_message_permissions(&messages, &permissions, &[])?;
-            validate_outbound_effect_permissions(&effects, &permissions)?;
-            let _ = timeout;
             return Ok(NativePluginRuntimeEventDispatch {
                 plugin_id: plugin_id.to_string(),
                 event,
@@ -739,8 +725,7 @@ impl NativePluginRuntimeHost {
         // Permission snapshots must not outlive the runtime even when its
         // deactivation callback reports an error.
         self.process_permissions.remove(plugin_id);
-        #[cfg(feature = "wasm-runtime")]
-        self.wasm_permissions.remove(plugin_id);
+
         response
     }
 }
@@ -751,7 +736,9 @@ mod permissions;
 mod process;
 
 #[cfg(feature = "wasm-runtime")]
-pub use oxideterm_plugin_wasm_runtime::{NativeWasmPluginRuntime, resolve_wasm_runtime_entry};
+pub use oxideterm_plugin_wasm_runtime::{
+    NativeWasmPluginRuntime, WasmModuleCache, resolve_wasm_runtime_entry,
+};
 pub use paths::resolve_process_runtime_entry;
 use permissions::{
     install_process_host_call_handler, validate_outbound_effect_permissions,

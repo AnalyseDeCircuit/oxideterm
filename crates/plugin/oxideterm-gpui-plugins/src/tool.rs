@@ -113,7 +113,7 @@ pub trait PluginToolHost: Sized + 'static {
                 arguments: command_arguments,
             } => {
                 let host_api_resolver = self.tool_resolver(cx);
-                self.tool_plugins().update(cx, |plugins, _cx| {
+                let accepted = self.tool_plugins().update(cx, |plugins, _cx| {
                     plugins.start_runtime_command_with_arguments(
                         plugin_id.to_string(),
                         command_id.to_string(),
@@ -121,6 +121,11 @@ pub trait PluginToolHost: Sized + 'static {
                         host_api_resolver,
                     )
                 });
+                if !accepted {
+                    return Err(
+                        crate::plugin_entity::NATIVE_PLUGIN_RUNTIME_FAILURE_DIAGNOSTIC.into(),
+                    );
+                }
             }
             AiPluginAction::Configure {
                 plugin_id,

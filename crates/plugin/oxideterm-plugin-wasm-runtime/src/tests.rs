@@ -132,6 +132,22 @@ async fn wasm_runtime_dispatches_command_and_event_over_memory_abi() {
             if message == "wasm activated"
     ));
 
+    let _ = runtime.drain_outbound_effects();
+    // The fixture always responds to demo.run. A request for another command
+    // must not leave its log behind for the real call.
+    let rejected = runtime
+        .call(PluginRequest {
+            request_id: "command:com.example.runtime:other".into(),
+            kind: PluginRequestKind::DispatchCommand {
+                command: "other".into(),
+                args: serde_json::Value::Null,
+            },
+            timeout_ms: Some(250),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(rejected.code, "wasm_response_request_mismatch");
+
     let command = runtime
         .call(PluginRequest {
             request_id: "command:com.example.runtime:demo.run".to_string(),
@@ -150,6 +166,14 @@ async fn wasm_runtime_dispatches_command_and_event_over_memory_abi() {
         }
     );
 
+    assert!(matches!(
+        runtime.drain_outbound_messages().as_slice(),
+        [PluginOutboundMessage::Log { message, .. }] if message == "accepted command"
+    ));
+    assert!(matches!(
+        runtime.drain_outbound_effects().as_slice(),
+        [oxideterm_plugin_protocol::PluginOutboundEffect::None]
+    ));
     let event = runtime
         .send_event(PluginEvent {
             name: "demo.event".to_string(),
@@ -163,6 +187,102 @@ async fn wasm_runtime_dispatches_command_and_event_over_memory_abi() {
             value: serde_json::json!({ "eventHandled": true })
         }
     );
+}
+
+#[tokio::test]
+async fn wasm_runtime_rejects_bad_activation_buffers_and_reloads_replaced_code() {
+    let dir = unique_temp_dir("reload");
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("plugin.wasm");
+    let cache = WasmModuleCache::default();
+    let mut runtime = NativeWasmPluginRuntime::new(
+        "com.example.runtime",
+        &dir,
+        "plugin.wasm",
+        Duration::from_secs(2),
+    )
+    .with_module_cache(cache);
+    let activate = PluginActivateRequest {
+        request_id: "load".into(),
+        manifest: sample_manifest(),
+        permissions: PluginPermissionSet::default(),
+        timeout_ms: 2000,
+    };
+    fs::write(&file, wasm_noop_start_module()).unwrap();
+    runtime.activate(activate.clone()).await.unwrap();
+    runtime.deactivate().await.unwrap();
+    // Same path and version, different module. The declared span crosses page 1.
+    fs::write(
+        &file,
+        wat::parse_str(
+            r#"(module
+        (memory (export "memory") 1)
+        (func (export "_start"))
+        (func (export "oxideterm_plugin_drain_outbound") (result i64)
+          i64.const 65535 i64.const 32 i64.shl i64.const 2 i64.or))"#,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        runtime.activate(activate.clone()).await.unwrap_err().code,
+        "wasm_outbound_read_failed"
+    );
+    assert_eq!(
+        runtime.health().await.unwrap().state,
+        PluginRuntimeLifecycleState::Error
+    );
+    let event = PluginEvent {
+        name: "demo.event".into(),
+        payload: serde_json::Value::Null,
+    };
+    assert_eq!(
+        runtime.send_event(event.clone()).await.unwrap_err().code,
+        "wasm_runtime_not_active"
+    );
+    fs::write(&file, wasm_dispatch_module()).unwrap();
+    runtime.activate(activate).await.unwrap();
+    assert_eq!(
+        runtime.send_event(event).await.unwrap().result,
+        PluginResponseResult::Ok {
+            value: serde_json::json!({"eventHandled": true})
+        }
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn wasm_runtime_expired_alarm_cannot_interrupt_the_next_call() {
+    let mut config = wasmtime::Config::new();
+    config.epoch_interruption(true);
+    let engine = wasmtime::Engine::new(&config).unwrap();
+    let binary =
+        wat::parse_str(r#"(module (func (export "read") (result i32) i32.const 73))"#).unwrap();
+    let module = wasmtime::Module::from_binary(&engine, &binary).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    store.epoch_deadline_trap();
+    store.set_epoch_deadline(1);
+    let instance = wasmtime::Instance::new(&mut store, &module, &[]).unwrap();
+    let read = instance
+        .get_typed_func::<(), i32>(&mut store, "read")
+        .unwrap();
+    let first = crate::execution::Execution::default();
+    let previous = first.arm(&mut store, Duration::from_millis(20)).unwrap();
+    assert_eq!(read.call(&mut store, ()).unwrap(), 73);
+    drop(previous);
+    let current = crate::execution::Execution::default();
+    let active = current.arm(&mut store, Duration::from_secs(5)).unwrap();
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    assert_eq!(read.call(&mut store, ()).unwrap(), 73);
+    drop(active);
+    let last = crate::execution::Execution::default();
+    let _deadline = last.arm(&mut store, Duration::from_millis(5)).unwrap();
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    let trap = read.call(&mut store, ()).unwrap_err();
+    assert!(matches!(
+        trap.downcast_ref::<wasmtime::Trap>(),
+        Some(wasmtime::Trap::Interrupt)
+    ));
 }
 
 #[test]
@@ -202,7 +322,7 @@ fn wasm_noop_start_module() -> Vec<u8> {
 }
 
 fn wasm_dispatch_module() -> Vec<u8> {
-    let command_response = r#"{"requestId":"command:com.example.runtime:demo.run","result":{"status":"ok","value":{"handled":true}}}"#;
+    let command_response = r#"{"response":{"requestId":"command:com.example.runtime:demo.run","result":{"status":"ok","value":{"handled":true}}},"messages":[{"type":"log","level":"info","message":"accepted command"}]}"#;
     let event_response = r#"{"requestId":"event:demo.event","result":{"status":"ok","value":{"eventHandled":true}}}"#;
     let drain_response = r#"[{"type":"log","level":"info","message":"wasm activated"}]"#;
     let command_data = wat_data_string(command_response);
