@@ -282,7 +282,7 @@ impl ConnectionCanvasView {
     pub(super) fn render_canvas_zoom_bar(
         &self,
         zoom_k: f32,
-        full_layout: &ConnectionCanvasLayout,
+        full_layout: &std::rc::Rc<ConnectionCanvasLayout>,
         frame: &CanvasFrameInput,
         cx: &mut Context<Self>,
     ) -> AnyElement {

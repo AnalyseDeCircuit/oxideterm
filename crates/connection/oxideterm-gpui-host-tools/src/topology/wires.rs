@@ -197,7 +197,7 @@ pub fn runtime_canvas_backdrop_and_wires(
     tokens: &ThemeTokens,
     has_background: bool,
     transform: TopologyTransform,
-    layout: &ConnectionCanvasLayout,
+    layout: &Rc<ConnectionCanvasLayout>,
     selected_node_id: Option<&str>,
     hovered_node_id: Option<&str>,
     hovered_forward_id: Option<&str>,
@@ -206,7 +206,7 @@ pub fn runtime_canvas_backdrop_and_wires(
 ) -> AnyElement {
     let theme = tokens.ui;
     let motion_enabled = tokens.motion.enabled;
-    let wires = layout.wires.clone();
+    let layout = Rc::clone(layout);
     let selected = selected_node_id.map(ToOwned::to_owned);
     let hovered_node = hovered_node_id.map(ToOwned::to_owned);
     let hovered_fwd = hovered_forward_id.map(ToOwned::to_owned);
@@ -269,9 +269,23 @@ pub fn runtime_canvas_backdrop_and_wires(
             let offset_y = origin_y + transform.y;
             let k = transform.k;
 
-            for wire in &wires {
+            for wire in &layout.wires {
                 let (p0, c1, c2, p3) = wire_control_points(wire, k, offset_x, offset_y);
 
+                // A cubic lies inside its control hull, even if both endpoints are offscreen.
+                let hull = [p0, c1, c2, p3];
+                let margin = 16.0 * k.max(1.0);
+                if hull.iter().all(|p| f32::from(p.x) < origin_x - margin)
+                    || hull
+                        .iter()
+                        .all(|p| f32::from(p.x) > origin_x + width + margin)
+                    || hull.iter().all(|p| f32::from(p.y) < origin_y - margin)
+                    || hull
+                        .iter()
+                        .all(|p| f32::from(p.y) > origin_y + height + margin)
+                {
+                    continue;
+                }
                 let is_wire_focused = match &wire.kind {
                     CanvasWireKind::Forward { forward_id, .. } => {
                         hovered_fwd.as_deref() == Some(forward_id.as_str())
@@ -443,7 +457,7 @@ pub fn render_canvas_minimap(
     has_background: bool,
     transform: TopologyTransform,
     viewport_size: Option<(f32, f32)>,
-    layout: &ConnectionCanvasLayout,
+    layout: &Rc<ConnectionCanvasLayout>,
     on_jump: impl Fn(f32, f32, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     const MAP_W: f32 = 156.0;
@@ -466,19 +480,7 @@ pub fn render_canvas_minimap(
         layout.local.width,
         layout.local.height,
     );
-    let host_rects: Vec<(f32, f32, f32, f32, u32)> = layout
-        .hosts
-        .iter()
-        .map(|h| {
-            (
-                h.x,
-                h.y,
-                h.width,
-                h.height,
-                canvas_view_status_color(h.view_status, &theme),
-            )
-        })
-        .collect();
+    let layout = Rc::clone(layout);
 
     let origin_paint = origin_cell.clone();
     let paint_canvas = canvas(
@@ -510,14 +512,16 @@ pub fn render_canvas_minimap(
             ));
 
             // Host markers
-            for (hx, hy, hw, hh, color) in &host_rects {
+            for host in &layout.hosts {
+                let (hx, hy, hw, hh) = (host.x, host.y, host.width, host.height);
+                let color = canvas_view_status_color(host.view_status, &theme);
                 window.paint_quad(gpui::quad(
                     gpui::Bounds {
                         origin: point(px(ox + map_ox + hx * scale), px(oy + map_oy + hy * scale)),
                         size: gpui::size(px((hw * scale).max(6.0)), px((hh * scale).max(4.0))),
                     },
                     px(2.0),
-                    rgba((*color << 8) | 0xaa),
+                    rgba((color << 8) | 0xaa),
                     gpui::Edges::default(),
                     gpui::transparent_black(),
                     gpui::BorderStyle::default(),

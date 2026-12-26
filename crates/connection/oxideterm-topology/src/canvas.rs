@@ -153,6 +153,8 @@ pub struct CanvasHostNode {
     pub ref_count: u64,
     pub consumers: ConnectionTopologyConsumerSummary,
     pub ide_count: usize,
+    base_x: f32,
+    base_y: f32,
     pub x: f32,
     pub y: f32,
     pub width: f32,
@@ -221,10 +223,19 @@ impl ConnectionCanvasLayout {
         host_meta: &HashMap<String, CanvasHostMeta>,
         drag_offsets: &HashMap<String, (f32, f32)>,
     ) -> Self {
+        Self::build_matching(snapshot, host_meta, drag_offsets, |_| true)
+    }
+
+    pub fn build_matching(
+        snapshot: &ConnectionTopologySnapshot,
+        host_meta: &HashMap<String, CanvasHostMeta>,
+        drag_offsets: &HashMap<String, (f32, f32)>,
+        include: impl Fn(&str) -> bool,
+    ) -> Self {
         let mut visible_nodes: Vec<&ConnectionTopologyNode> = snapshot
             .nodes
             .iter()
-            .filter(|node| runtime_canvas_visible(node.status))
+            .filter(|node| runtime_canvas_visible(node.status) && include(&node.connection_id))
             .collect();
 
         visible_nodes.sort_by(|left, right| {
@@ -278,19 +289,11 @@ impl ConnectionCanvasLayout {
             *y -= total_span_h * 0.5;
         }
 
-        let local_offset = drag_offsets
-            .get(CANVAS_LOCAL_NODE_ID)
-            .copied()
-            .unwrap_or((0.0, 0.0));
-        let local_x = local_offset.0;
-        let local_center_x = local_x + CANVAS_LOCAL_WIDTH * 0.5;
-
         let mut active_forward_count = 0usize;
         let mut total_forward_count = 0usize;
         let mut attention_count = 0usize;
 
         let mut hosts = Vec::with_capacity(visible_nodes.len());
-        let mut host_index_by_id: HashMap<String, usize> = HashMap::new();
 
         for node in &visible_nodes {
             let meta = host_meta.get(&node.connection_id);
@@ -301,19 +304,6 @@ impl ConnectionCanvasLayout {
                 0.0,
                 height,
             ));
-            let drag = drag_offsets
-                .get(&node.connection_id)
-                .copied()
-                .unwrap_or((0.0, 0.0));
-            let x = base_x + drag.0;
-            let y = base_y + drag.1;
-            let host_center_x = x + CANVAS_HOST_WIDTH * 0.5;
-            let facing_local_side = if host_center_x < local_center_x {
-                CanvasSide::Right
-            } else {
-                CanvasSide::Left
-            };
-
             let view_status = matrix_view_status(node.status);
             if matches!(
                 node.status,
@@ -350,7 +340,7 @@ impl ConnectionCanvasLayout {
                         active_connections: fwd.active_connections,
                         row_y_offset,
                         port_anchor_y,
-                        host_side: facing_local_side,
+                        host_side: CanvasSide::Left,
                     });
                 }
             }
@@ -362,7 +352,6 @@ impl ConnectionCanvasLayout {
                 .map(ToOwned::to_owned)
                 .unwrap_or_else(|| node.host.clone());
 
-            host_index_by_id.insert(node.connection_id.clone(), hosts.len());
             hosts.push(CanvasHostNode {
                 connection_id: node.connection_id.clone(),
                 parent_connection_id: node.parent_connection_id.clone(),
@@ -380,13 +369,95 @@ impl ConnectionCanvasLayout {
                 ref_count: node.ref_count,
                 consumers: node.consumers.clone(),
                 ide_count: meta.map(|m| m.ide_count).unwrap_or(0),
-                x,
-                y,
+                base_x,
+                base_y,
+                x: base_x,
+                y: base_y,
                 width: CANVAS_HOST_WIDTH,
                 height,
-                facing_local_side,
+                facing_local_side: CanvasSide::Left,
                 forwards,
             });
+        }
+
+        Self::route(
+            hosts,
+            drag_offsets,
+            active_forward_count,
+            total_forward_count,
+            attention_count,
+        )
+    }
+
+    /// Drag offsets never affect the underlying jump tree or its row heights.
+    pub fn reposition(&mut self, offsets: &HashMap<String, (f32, f32)>) {
+        *self = Self::route(
+            std::mem::take(&mut self.hosts),
+            offsets,
+            self.active_forward_count,
+            self.total_forward_count,
+            self.attention_count,
+        );
+    }
+
+    /// Forward wires follow the same host/row order as their cards.
+    pub fn update_traffic(&mut self, meta: &HashMap<String, CanvasHostMeta>) {
+        let mut forwards = self
+            .wires
+            .iter_mut()
+            .filter_map(|wire| match &mut wire.kind {
+                CanvasWireKind::Forward {
+                    active_connections,
+                    bytes_total,
+                    ..
+                } => Some((active_connections, bytes_total)),
+                _ => None,
+            });
+        for host in &mut self.hosts {
+            let Some(current) = meta.get(&host.connection_id) else {
+                continue;
+            };
+            for (row, source) in host.forwards.iter_mut().zip(&current.forwards) {
+                row.active_connections = source.active_connections;
+                row.bytes_sent = source.bytes_sent;
+                row.bytes_received = source.bytes_received;
+                if let Some((active, total)) = forwards.next() {
+                    *active = source.active_connections;
+                    *total = source.bytes_sent.saturating_add(source.bytes_received);
+                }
+            }
+        }
+    }
+
+    fn route(
+        mut hosts: Vec<CanvasHostNode>,
+        drag_offsets: &HashMap<String, (f32, f32)>,
+        active_forward_count: usize,
+        total_forward_count: usize,
+        attention_count: usize,
+    ) -> Self {
+        let local_offset = drag_offsets
+            .get(CANVAS_LOCAL_NODE_ID)
+            .copied()
+            .unwrap_or_default();
+        let local_x = local_offset.0;
+        let local_center_x = local_x + CANVAS_LOCAL_WIDTH * 0.5;
+        let mut host_index_by_id = HashMap::with_capacity(hosts.len());
+        for host in &mut hosts {
+            let (dx, dy) = drag_offsets
+                .get(&host.connection_id)
+                .copied()
+                .unwrap_or_default();
+            host.x = host.base_x + dx;
+            host.y = host.base_y + dy;
+            host.facing_local_side = if host.x + host.width * 0.5 < local_center_x {
+                CanvasSide::Right
+            } else {
+                CanvasSide::Left
+            };
+            for row in &mut host.forwards {
+                row.host_side = host.facing_local_side;
+            }
         }
 
         // Order port anchors on Local Gateway edges by target row Y so wires stay untangled.
@@ -407,7 +478,8 @@ impl ConnectionCanvasLayout {
             CanvasForwardState,
         )> = Vec::new();
 
-        for host in &hosts {
+        for (index, host) in hosts.iter().enumerate() {
+            host_index_by_id.insert(host.connection_id.as_str(), index);
             let local_side = opposite_side(host.facing_local_side);
             for fwd in &host.forwards {
                 let target_y = host.y + fwd.port_anchor_y;
@@ -525,7 +597,7 @@ impl ConnectionCanvasLayout {
         let mut pending_tunnels = Vec::new();
         for host in &hosts {
             if let Some(parent_id) = &host.parent_connection_id
-                && let Some(&parent_idx) = host_index_by_id.get(parent_id)
+                && let Some(&parent_idx) = host_index_by_id.get(parent_id.as_str())
             {
                 let parent = &hosts[parent_idx];
                 let from_rect = host_rect(parent);
@@ -591,7 +663,7 @@ impl ConnectionCanvasLayout {
             entries.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
             let rect = if node_id == CANVAS_LOCAL_NODE_ID {
                 local_rect
-            } else if let Some(&host_idx) = host_index_by_id.get(&node_id) {
+            } else if let Some(&host_idx) = host_index_by_id.get(node_id.as_str()) {
                 host_rect(&hosts[host_idx])
             } else {
                 continue;
@@ -1105,6 +1177,22 @@ mod tests {
         assert_eq!(dragged_layout.hosts[0].facing_local_side, CanvasSide::Right);
         assert_eq!(dragged_layout.local.left_handles.len(), 1);
         assert!(dragged_layout.local.right_handles.is_empty());
+        let mut reused = default_layout;
+        reused.reposition(&offsets);
+        assert_eq!(reused, dragged_layout);
+        let row = &mut meta.get_mut("conn-a").unwrap().forwards[0];
+        row.bytes_received = 94;
+        row.active_connections = 3;
+        reused.update_traffic(&meta);
+        assert_eq!(reused.hosts[0].forwards[0].bytes_received, 94);
+        assert!(matches!(
+            reused.wires[0].kind,
+            CanvasWireKind::Forward {
+                bytes_total: 104,
+                active_connections: 3,
+                ..
+            }
+        ));
     }
 
     #[test]

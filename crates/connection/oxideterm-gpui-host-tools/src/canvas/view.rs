@@ -1,8 +1,6 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::rc::Rc;
-
 use gpui::{
     AnyElement, App, Context, CursorStyle, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PinchEvent, Render, ScrollEvent, SharedString, Window, div, prelude::*, px, rgb,
@@ -12,21 +10,19 @@ use oxideterm_gpui_ui::{
     icons::LucideIcon,
     motion::{MotionDuration, fade_in},
 };
-use oxideterm_topology::ConnectionCanvasLayout;
 
 use super::{
-    CanvasFrameInput, CanvasTopologyFrame, CanvasViewport, ConnectionCanvasView,
-    filter_topology_snapshot,
+    CanvasFrameInput, CanvasLayouts, CanvasTopologyFrame, CanvasViewport, ConnectionCanvasView,
 };
 use crate::{
-    CanvasLabels, HostToolsEntity, RuntimeCanvasFilter, connection_monitor_surface_bg,
-    host_tools_center_state, render_canvas_minimap, render_host_matrix_card, render_local_hub_card,
+    CanvasLabels, HostToolsEntity, connection_monitor_surface_bg, host_tools_center_state,
+    render_canvas_minimap, render_host_matrix_card, render_local_hub_card,
     runtime_canvas_backdrop_and_wires,
 };
 
 impl Render for ConnectionCanvasView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(frame) = (self.bindings.frame)(cx) else {
+        let Some(mut frame) = (self.bindings.frame)(cx) else {
             return div().into_any_element();
         };
         let window_id = window.window_handle().window_id();
@@ -34,10 +30,11 @@ impl Render for ConnectionCanvasView {
             self.window_id = Some(window_id);
             self.viewport = None;
         }
-        let content = if let Some(topology) = frame.topology.as_ref() {
+        let content = if let Some(topology) = frame.topology.take() {
             self.render_canvas(&frame, topology, cx)
         } else {
             self.layout = None;
+            self.layouts = None;
             self.render_loading(&frame, cx)
         };
 
@@ -102,7 +99,7 @@ impl ConnectionCanvasView {
     fn render_canvas(
         &mut self,
         frame: &CanvasFrameInput,
-        topology: &CanvasTopologyFrame,
+        mut topology: CanvasTopologyFrame,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = frame.tokens.ui;
@@ -126,34 +123,14 @@ impl ConnectionCanvasView {
         let fit_pending = canvas_state.fit_pending;
         let pulse_phase = host_tools.runtime_canvas_pulse_phase(frame.tokens.motion.enabled);
 
-        let full_layout = Rc::new(ConnectionCanvasLayout::build(
-            &topology.snapshot,
-            &topology.host_meta,
+        self.layout = None;
+        let (full_layout, layout) = CanvasLayouts::resolve(
+            &mut self.layouts,
+            &mut topology,
             &canvas_state.node_offsets,
-        ));
-        let layout = if filter == RuntimeCanvasFilter::All {
-            full_layout.clone()
-        } else {
-            let snapshot =
-                filter_topology_snapshot(&topology.snapshot, &topology.host_meta, filter);
-            Rc::new(ConnectionCanvasLayout::build(
-                &snapshot,
-                &topology.host_meta,
-                &canvas_state.node_offsets,
-            ))
-        };
+            filter,
+        );
         self.layout = Some(layout.clone());
-
-        let mut attention_connections: Vec<_> = topology.pool_entries.iter().collect();
-        attention_connections.sort_by(|left, right| {
-            let priority = |state: &ConnectionPoolEntryState| {
-                usize::from(matches!(state, ConnectionPoolEntryState::Reconnecting))
-            };
-            priority(&left.summary.state)
-                .cmp(&priority(&right.summary.state))
-                .then_with(|| left.summary.host.cmp(&right.summary.host))
-                .then_with(|| left.summary.port.cmp(&right.summary.port))
-        });
 
         let labels = CanvasLabels::from_i18n(&frame.i18n, self.workspace_preview);
         let actions = self.build_canvas_actions(cx);
@@ -292,6 +269,28 @@ impl ConnectionCanvasView {
             ));
 
         for host in &layout.hosts {
+            // Keep interactive targets alive while the pointer crosses the viewport.
+            if let Some(viewport) = self.viewport
+                && !fit_pending
+                && !node_dragging
+                && topology_menu.is_none()
+                && selected_node_id.as_deref() != Some(host.connection_id.as_str())
+                && hovered_node_id.as_deref() != Some(host.connection_id.as_str())
+                && !hovered_forward_id
+                    .as_ref()
+                    .is_some_and(|id| host.forwards.iter().any(|f| &f.id == id))
+            {
+                let x = host.x * transform.k + transform.x;
+                let y = host.y * transform.k + transform.y;
+                let margin = oxideterm_topology::CANVAS_MARGIN;
+                if x > viewport.size.0 + margin
+                    || y > viewport.size.1 + margin
+                    || x + host.width * transform.k < -margin
+                    || y + host.height * transform.k < -margin
+                {
+                    continue;
+                }
+            }
             let node_tools = host
                 .node_id
                 .as_ref()
@@ -322,6 +321,16 @@ impl ConnectionCanvasView {
         }
 
         if attention_open {
+            let mut attention_connections: Vec<_> = topology.pool_entries.iter().collect();
+            attention_connections.sort_by(|left, right| {
+                let priority = |state: &ConnectionPoolEntryState| {
+                    usize::from(matches!(state, ConnectionPoolEntryState::Reconnecting))
+                };
+                priority(&left.summary.state)
+                    .cmp(&priority(&right.summary.state))
+                    .then_with(|| left.summary.host.cmp(&right.summary.host))
+                    .then_with(|| left.summary.port.cmp(&right.summary.port))
+            });
             canvas_viewport = canvas_viewport.child(self.render_canvas_attention_popover(
                 frame,
                 &attention_connections,
@@ -377,7 +386,7 @@ impl ConnectionCanvasView {
                 frame,
                 topology.telemetry,
                 &full_layout,
-                &attention_connections,
+                &topology.pool_entries,
                 attention_open,
                 filter,
                 cx,

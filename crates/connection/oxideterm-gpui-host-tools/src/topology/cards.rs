@@ -84,8 +84,8 @@ pub struct CanvasActions {
     pub on_open_forwards: Rc<dyn Fn(NodeId, &mut Window, &mut App)>,
     pub on_open_ide: Rc<dyn Fn(NodeId, &mut Window, &mut App)>,
     pub on_focus_non_ssh_node: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_open_node_menu: Rc<dyn Fn(CanvasHostNode, &MouseDownEvent, &mut Window, &mut App)>,
-    pub on_toggle_forward: Rc<dyn Fn(CanvasHostNode, CanvasForwardRule, &mut Window, &mut App)>,
+    pub on_open_node_menu: Rc<dyn Fn(&str, &MouseDownEvent, &mut Window, &mut App)>,
+    pub on_toggle_forward: Rc<dyn Fn(NodeId, String, String, bool, &mut Window, &mut App)>,
 }
 
 fn scaled_px(value: f32, k: f32) -> f32 {
@@ -542,11 +542,10 @@ pub fn render_host_matrix_card(
         })
         .on_mouse_down(MouseButton::Right, {
             let conn_id = conn_id.clone();
-            let host_clone = host.clone();
             let on_open_node_menu = actions.on_open_node_menu.clone();
             move |event, window, cx| {
                 on_select(conn_id.clone(), cx);
-                on_open_node_menu(host_clone.clone(), event, window, cx);
+                on_open_node_menu(&conn_id, event, window, cx);
                 cx.stop_propagation();
             }
         })
@@ -717,10 +716,10 @@ pub fn render_host_matrix_card(
         gpui::ElementId::from((gpui::ElementId::from("canvas-menu"), conn_id.clone())),
         true,
         {
-            let host_clone = host.clone();
+            let conn_id = conn_id.clone();
             let on_open_node_menu = actions.on_open_node_menu.clone();
             move |event, window, cx| {
-                on_open_node_menu(host_clone.clone(), event, window, cx);
+                on_open_node_menu(&conn_id, event, window, cx);
                 cx.stop_propagation();
             }
         },
@@ -1133,8 +1132,13 @@ fn render_forward_row(
     };
 
     let toggle_disabled = !live && !can_start_forward;
-    let host_clone = host.clone();
-    let fwd_clone = fwd.clone();
+    let node_id = host
+        .node_id
+        .clone()
+        .or_else(|| (!fwd.session_id.is_empty()).then(|| fwd.session_id.clone()))
+        .map(NodeId::new);
+    let connection_id = host.connection_id.clone();
+    let toggle_id = fwd.id.clone();
     let toggle_btn = host_tools_scoped_tooltip_icon_button(
         tokens,
         toggle_icon,
@@ -1148,8 +1152,15 @@ fn render_forward_row(
         gpui::ElementId::from((gpui::ElementId::from("canvas-fwd-toggle"), fwd.id.clone())),
         true,
         move |_event, window, cx| {
-            if !toggle_disabled {
-                on_toggle_fwd(host_clone.clone(), fwd_clone.clone(), window, cx);
+            if !toggle_disabled && let Some(node) = &node_id {
+                on_toggle_fwd(
+                    node.clone(),
+                    connection_id.clone(),
+                    toggle_id.clone(),
+                    live,
+                    window,
+                    cx,
+                );
             }
             cx.stop_propagation();
         },

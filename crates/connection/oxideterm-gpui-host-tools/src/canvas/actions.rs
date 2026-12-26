@@ -4,7 +4,6 @@
 use std::rc::Rc;
 
 use gpui::Context;
-use oxideterm_topology::NodeId;
 
 use super::{CanvasWindowRequest, ConnectionCanvasView};
 use crate::CanvasActions;
@@ -25,19 +24,14 @@ impl ConnectionCanvasView {
                     if workspace_preview
                         && event.click_count == 2
                         && let Some(view) = view.upgrade()
-                        && let Some(host) = view
-                            .read(cx)
-                            .layout
-                            .as_ref()
-                            .and_then(|layout| {
-                                layout.hosts.iter().find(|h| h.connection_id == target_id)
-                            })
-                            .cloned()
+                        && let Some(layout) = view.read(cx).layout.clone()
+                        && let Some(host) =
+                            layout.hosts.iter().find(|h| h.connection_id == target_id)
                     {
                         let mount = (view.entity_id(), window.window_handle().window_id());
                         host_tools.update(cx, |tools, cx| {
                             tools.dismiss_canvas_overlays(cx);
-                            tools.open_canvas_node_menu(&host, mount, event, window, cx);
+                            tools.open_canvas_node_menu(host, mount, event, window, cx);
                         });
                         return;
                     }
@@ -109,32 +103,35 @@ impl ConnectionCanvasView {
                     dispatch(CanvasWindowRequest::FocusNonSsh(id), window, cx);
                 }
             }),
-            on_open_node_menu: Rc::new(move |host, event, window, cx| {
+            on_open_node_menu: Rc::new(move |connection_id, event, window, cx| {
                 let Some(view) = view.upgrade() else {
                     return;
                 };
                 let mount = (view.entity_id(), window.window_handle().window_id());
                 view.update(cx, |view, cx| {
+                    let Some(host) = view.layout.as_ref().and_then(|layout| {
+                        layout
+                            .hosts
+                            .iter()
+                            .find(|host| host.connection_id == connection_id)
+                    }) else {
+                        return;
+                    };
                     view.update_camera(cx, |host_tools, cx| {
                         host_tools.dismiss_canvas_overlays(cx);
-                        host_tools.open_canvas_node_menu(&host, mount, event, window, cx);
+                        host_tools.open_canvas_node_menu(host, mount, event, window, cx);
                     });
                 });
             }),
             on_toggle_forward: Rc::new({
                 let dispatch = dispatch.clone();
-                move |host, fwd, window, cx| {
-                    let Some(node_id) = host.node_id.map(NodeId::new).or_else(|| {
-                        (!fwd.session_id.is_empty()).then(|| NodeId::new(fwd.session_id))
-                    }) else {
-                        return;
-                    };
+                move |node_id, connection_id, forward_id, live, window, cx| {
                     dispatch(
                         CanvasWindowRequest::ToggleForward {
                             node_id,
-                            connection_id: host.connection_id,
-                            forward_id: fwd.id,
-                            live: fwd.state.is_live(),
+                            connection_id,
+                            forward_id,
+                            live,
                         },
                         window,
                         cx,
