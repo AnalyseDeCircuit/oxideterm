@@ -329,7 +329,7 @@ impl BleAdapterGuard {
         let peripherals = match self.adapter.peripherals().await {
             Ok(peripherals) => peripherals,
             Err(error) => {
-                self.mark_scan_stopped();
+                self.stop_scan().await;
                 tracing::warn!(
                     adapter_mac,
                     duration_ms,
@@ -411,15 +411,13 @@ impl BleAdapterGuard {
     /// Stops the discovery window the guard started. Safe to call when no
     /// scan is running.
     pub async fn stop_scan(&self) {
-        self.mark_scan_stopped();
-        let _ = self.adapter.stop_scan().await;
-    }
-
-    /// Clears the scan-active flag before (or without) issuing the async stop,
-    /// so a concurrent `Drop` never schedules a redundant cleanup task.
-    fn mark_scan_stopped(&self) {
-        self.scan_active
-            .store(false, std::sync::atomic::Ordering::Release);
+        // Keep the guard armed if the future is dropped or the adapter rejects the stop.
+        if self.scan_active.load(std::sync::atomic::Ordering::Acquire)
+            && self.adapter.stop_scan().await.is_ok()
+        {
+            self.scan_active
+                .store(false, std::sync::atomic::Ordering::Release);
+        }
     }
 }
 
