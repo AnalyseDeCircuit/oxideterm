@@ -90,7 +90,7 @@ impl RusshSigner for SecurityKeySigner {
         to_sign: Vec<u8>,
     ) -> impl Future<Output = Result<Vec<u8>, Self::Error>> + Send {
         async move {
-            use oxideterm_security_key::SecurityKeyRequest;
+            use oxideterm_security_key::SigningMessage;
             let (application, handle, required_flags) = match self.key.key_data() {
                 KeypairData::SkEd25519(key) => {
                     (key.public().application(), key.key_handle(), key.flags())
@@ -104,12 +104,12 @@ impl RusshSigner for SecurityKeySigner {
                     ));
                 }
             };
-            let request = SecurityKeyRequest::Sign {
+            let request = SigningMessage::Sign {
                 algorithm: self.key.algorithm().to_string(),
                 application: application.to_string(),
-                key_handle: Zeroizing::new(handle.to_vec()),
+                key_handle: handle,
                 flags: required_flags,
-                challenge: to_sign.clone(),
+                challenge: to_sign.as_slice(),
             };
             let response = self
                 .provider

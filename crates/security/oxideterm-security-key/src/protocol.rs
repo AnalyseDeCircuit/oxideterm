@@ -9,16 +9,18 @@ pub const SECURITY_KEY_PROTOCOL_VERSION: u32 = 1;
 pub const SECURITY_KEY_MAX_FRAME_BYTES: usize = 64 * 1024;
 pub const SECURITY_KEY_PLUGIN_ID: &str = "com.oxideterm.auth.fido2";
 
+pub type SecurityKeyRequest = SigningMessage<Zeroizing<Vec<u8>>, Vec<u8>>;
+
 // Do not derive Debug: handles and PINs are credential material, including in failures.
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
-pub enum SecurityKeyRequest {
+pub enum SigningMessage<H, C> {
     Sign {
         algorithm: String,
         application: String,
-        key_handle: Zeroizing<Vec<u8>>,
+        key_handle: H,
         flags: u8,
-        challenge: Vec<u8>,
+        challenge: C,
     },
     Pin {
         value: Zeroizing<String>,
@@ -96,13 +98,35 @@ impl SecurityKeyError {
 }
 
 pub fn encode_message(value: &impl Serialize) -> io::Result<Zeroizing<Vec<u8>>> {
-    let bytes = Zeroizing::new(
-        serde_json::to_vec(value).map_err(|_| io::Error::other("Invalid signing message"))?,
-    );
-    if bytes.len() > SECURITY_KEY_MAX_FRAME_BYTES {
-        return Err(io::Error::other("Signing message exceeds size limit"));
+    struct Frame(Zeroizing<Vec<u8>>);
+    impl Write for Frame {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            if bytes.len() > SECURITY_KEY_MAX_FRAME_BYTES - self.0.len() {
+                return Err(io::Error::other("Signing message exceeds size limit"));
+            }
+            // Grow without leaving a discarded allocation containing a handle or PIN.
+            let needed = self.0.len() + bytes.len();
+            if needed > self.0.capacity() {
+                let size = needed
+                    .max(self.0.capacity() * 2)
+                    .min(SECURITY_KEY_MAX_FRAME_BYTES);
+                let mut next = Zeroizing::new(Vec::with_capacity(size));
+                next.extend_from_slice(&self.0);
+                self.0 = next;
+            }
+            self.0.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
     }
-    Ok(bytes)
+
+    let mut frame = Frame(Zeroizing::new(Vec::with_capacity(512)));
+    serde_json::to_writer(&mut frame, value)
+        .map_err(|_| io::Error::other("Invalid or oversized signing message"))?;
+    Ok(frame.0)
 }
 
 pub fn read_message<T: serde::de::DeserializeOwned>(reader: &mut impl Read) -> io::Result<T> {

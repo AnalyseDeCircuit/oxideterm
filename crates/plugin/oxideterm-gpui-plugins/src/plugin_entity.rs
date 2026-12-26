@@ -184,6 +184,7 @@ pub struct PluginWorkspaceEntity {
     task_runtime: Arc<tokio::runtime::Runtime>,
     registry: Arc<plugin_host::NativePluginRegistry>,
     security_key_provider: Option<Arc<oxideterm_ssh::SecurityKeyProvider>>,
+    security_key_registry: std::sync::Weak<plugin_host::NativePluginRegistry>,
     #[cfg(windows)]
     x11_runtime: oxideterm_ssh::WindowsX11Runtime,
     #[cfg(windows)]
@@ -278,6 +279,7 @@ impl PluginWorkspaceEntity {
             task_runtime,
             registry: Arc::new(registry),
             security_key_provider: None,
+            security_key_registry: std::sync::Weak::new(),
             #[cfg(windows)]
             x11_runtime: Default::default(),
             #[cfg(windows)]
@@ -601,10 +603,27 @@ impl PluginWorkspaceEntity {
         {
             return None;
         }
-        let executable = self.registry.security_key_executable()?;
-        let provider = self
-            .security_key_provider
-            .get_or_insert_with(|| oxideterm_ssh::SecurityKeyProvider::new(executable));
+        // Arc::make_mut also invalidates weak references on in-place registry edits.
+        if let Some(provider) = &self.security_key_provider
+            && self
+                .security_key_registry
+                .ptr_eq(&Arc::downgrade(&self.registry))
+        {
+            return Some(Arc::clone(provider));
+        }
+        let paths = self.registry.security_key_paths();
+        if self.security_key_provider.as_ref().is_some_and(|provider| {
+            !paths.as_ref().is_some_and(|(source, executable)| {
+                provider.source() == Some(source.as_path()) && provider.executable() == executable
+            })
+        }) {
+            self.retire_security_key(None);
+        }
+        let (source, executable) = paths?;
+        self.security_key_registry = Arc::downgrade(&self.registry);
+        let provider = self.security_key_provider.get_or_insert_with(|| {
+            oxideterm_ssh::SecurityKeyProvider::from_plugin(source, executable)
+        });
         Some(Arc::clone(provider))
     }
 
@@ -617,7 +636,7 @@ impl PluginWorkspaceEntity {
         }
         self.security_key_provider
             .take()
-            .map(|provider| provider.retire())
+            .and_then(|provider| provider.retire())
     }
 
     pub fn remote_desktop_providers(

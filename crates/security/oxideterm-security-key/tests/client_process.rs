@@ -110,7 +110,16 @@ fn fixture() {
 
 async fn checks() {
     let executable = std::env::current_exe().unwrap();
-    let provider = SecurityKeyProvider::new(executable.clone());
+    let provider =
+        SecurityKeyProvider::from_plugin(executable.clone(), executable.canonicalize().unwrap());
+    let redirected = SecurityKeyProvider::from_plugin(
+        executable.parent().unwrap().into(),
+        executable.canonicalize().unwrap(),
+    );
+    assert!(matches!(
+        redirected.sign(request("pin"), interaction()).await,
+        Err(SecurityKeyError::Unavailable)
+    ));
     let prompts = interaction();
     let answer = provider
         .sign(request("pin"), prompts.clone())
@@ -135,6 +144,16 @@ async fn checks() {
         provider.sign(request("oversized"), interaction()).await,
         Err(SecurityKeyError::Incompatible)
     ));
+    let mut oversized = request("pin");
+    if let SecurityKeyRequest::Sign { challenge, .. } = &mut oversized {
+        challenge.resize(SECURITY_KEY_MAX_FRAME_BYTES, 255);
+    }
+    let missing = SecurityKeyProvider::new(executable.with_extension("missing"));
+    assert!(matches!(
+        missing.sign(oversized, interaction()).await,
+        Err(SecurityKeyError::InvalidRequest)
+    ));
+    assert!(missing.retire().is_none());
     for abort_caller in [false, true] {
         let provider = SecurityKeyProvider::new(executable.clone());
         let prompts = interaction();
@@ -152,14 +171,15 @@ async fn checks() {
         if abort_caller {
             task.abort();
         }
-        let worker = provider.retire();
-        tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            tokio::task::spawn_blocking(move || worker.join().unwrap()),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+        if let Some(worker) = provider.retire() {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                tokio::task::spawn_blocking(move || worker.join().unwrap()),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        }
         if abort_caller {
             assert!(matches!(task.await, Err(error) if error.is_cancelled()));
         } else {

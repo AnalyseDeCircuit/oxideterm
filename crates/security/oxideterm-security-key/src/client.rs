@@ -38,6 +38,7 @@ struct State {
     active: usize,
 }
 pub struct SecurityKeyProvider {
+    source: Option<PathBuf>,
     executable: PathBuf,
     state: Mutex<State>,
     idle: Condvar,
@@ -46,7 +47,16 @@ pub struct SecurityKeyProvider {
 
 impl SecurityKeyProvider {
     pub fn new(executable: PathBuf) -> Arc<Self> {
+        Self::create(None, executable)
+    }
+
+    pub fn from_plugin(source: PathBuf, executable: PathBuf) -> Arc<Self> {
+        Self::create(Some(source), executable)
+    }
+
+    fn create(source: Option<PathBuf>, executable: PathBuf) -> Arc<Self> {
         Arc::new(Self {
+            source,
             executable,
             state: Mutex::new(State {
                 retired: false,
@@ -57,31 +67,38 @@ impl SecurityKeyProvider {
         })
     }
 
+    pub fn source(&self) -> Option<&std::path::Path> {
+        self.source.as_deref()
+    }
+
     pub fn executable(&self) -> &std::path::Path {
         &self.executable
     }
 
-    pub fn retire(self: &Arc<Self>) -> std::thread::JoinHandle<()> {
+    pub fn retire(self: &Arc<Self>) -> Option<std::thread::JoinHandle<()>> {
         let provider = Arc::clone(self);
         {
             let mut state = provider.state.lock().unwrap_or_else(|e| e.into_inner());
             state.retired = true;
-            provider.shutdown.cancel();
+            if state.active == 0 {
+                return None;
+            }
         }
-        std::thread::spawn(move || {
+        provider.shutdown.cancel();
+        Some(std::thread::spawn(move || {
             let mut state = provider.state.lock().unwrap_or_else(|e| e.into_inner());
             while state.active != 0 {
                 state = provider.idle.wait(state).unwrap_or_else(|e| e.into_inner());
             }
-        })
+        }))
     }
 
-    pub async fn sign(
+    pub async fn sign<H: Serialize + AsRef<[u8]>, C: Serialize + AsRef<[u8]>>(
         self: &Arc<Self>,
-        request: SecurityKeyRequest,
+        request: SigningMessage<H, C>,
         interaction: Arc<dyn SecurityKeyInteraction>,
     ) -> Result<SecurityKeyResponse, SecurityKeyError> {
-        if !matches!(&request, SecurityKeyRequest::Sign { .. }) {
+        if !matches!(&request, SigningMessage::Sign { .. }) {
             return Err(SecurityKeyError::InvalidRequest);
         }
         let lease = {
@@ -92,6 +109,8 @@ impl SecurityKeyProvider {
             state.active += 1;
             Lease(Arc::clone(self))
         };
+        let frame = encode_message(&request).map_err(|_| SecurityKeyError::InvalidRequest)?;
+        drop(request);
         let cancel = CancellationToken::new();
         let _cancel_on_drop = CancelOnDrop(cancel.clone());
         let (sender, receiver) = tokio::sync::oneshot::channel();
@@ -99,7 +118,7 @@ impl SecurityKeyProvider {
         // cancels this worker without abandoning the process or its secret input.
         tokio::spawn(async move {
             let provider = Arc::clone(&lease.0);
-            let result = run_sign(&provider, request, interaction, cancel).await;
+            let result = run_sign(&provider, frame, interaction, cancel).await;
             drop(lease);
             let _ = sender.send(result);
         });
@@ -126,10 +145,23 @@ impl Drop for CancelOnDrop {
 
 async fn run_sign(
     provider: &SecurityKeyProvider,
-    request: SecurityKeyRequest,
+    frame: Zeroizing<Vec<u8>>,
     interaction: Arc<dyn SecurityKeyInteraction>,
     cancel: CancellationToken,
 ) -> Result<SecurityKeyResponse, SecurityKeyError> {
+    if cancel.is_cancelled() || provider.shutdown.is_cancelled() {
+        return Err(SecurityKeyError::Cancelled);
+    }
+    // A registry snapshot can outlive a symlink change. Never follow a new
+    // target with a key handle approved for a different executable.
+    if let Some(source) = &provider.source {
+        let resolved = tokio::fs::canonicalize(source)
+            .await
+            .map_err(|_| SecurityKeyError::Unavailable)?;
+        if resolved != provider.executable {
+            return Err(SecurityKeyError::Unavailable);
+        }
+    }
     let mut command = Command::new(&provider.executable);
     // The signer needs device access, not the application's model tokens or
     // agent environment. Bundled libraries resolve relative to its executable.
@@ -156,7 +188,13 @@ async fn run_sign(
         .kill_on_drop(true);
     #[cfg(windows)]
     command.creation_flags(0x08000000);
-    let mut child = command.spawn().map_err(|_| SecurityKeyError::Unavailable)?;
+    let mut child = {
+        let state = provider.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.retired || cancel.is_cancelled() {
+            return Err(SecurityKeyError::Cancelled);
+        }
+        command.spawn().map_err(|_| SecurityKeyError::Unavailable)?
+    };
     let result = tokio::select! {
         _ = cancel.cancelled() => Err(SecurityKeyError::Cancelled),
         _ = provider.shutdown.cancelled() => Err(SecurityKeyError::Cancelled),
@@ -167,8 +205,7 @@ async fn run_sign(
                 SecurityKeyResponse::Ready { protocol_version: SECURITY_KEY_PROTOCOL_VERSION } => {},
                 _ => return Err(SecurityKeyError::Incompatible),
             }
-            write_async(&mut input, &request).await?;
-            drop(request);
+            write_frame(&mut input, frame).await?;
             let mut touch = None;
             loop {
                 tokio::select! {
@@ -177,7 +214,9 @@ async fn run_sign(
                         SecurityKeyResponse::PinRequired { retry } => {
                             touch = None;
                             let value = interaction.pin(retry).await?;
-                            write_async(&mut input, &SecurityKeyRequest::Pin { value }).await?;
+                            let frame = encode_message(&SecurityKeyRequest::Pin { value })
+                                .map_err(|_| SecurityKeyError::InvalidRequest)?;
+                            write_frame(&mut input, frame).await?;
                         },
                         answer @ SecurityKeyResponse::Signature { .. } => return Ok(answer),
                         SecurityKeyResponse::Failure { code } => return Err(code),
@@ -215,11 +254,10 @@ async fn read_async<T: DeserializeOwned>(
     serde_json::from_slice(&bytes).map_err(|_| SecurityKeyError::Incompatible)
 }
 
-async fn write_async(
+async fn write_frame(
     writer: &mut (impl AsyncWrite + Unpin),
-    value: &impl Serialize,
+    bytes: Zeroizing<Vec<u8>>,
 ) -> Result<(), SecurityKeyError> {
-    let bytes = encode_message(value).map_err(|_| SecurityKeyError::InvalidRequest)?;
     writer
         .write_u32(bytes.len() as u32)
         .await
