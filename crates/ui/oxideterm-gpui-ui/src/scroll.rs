@@ -451,6 +451,11 @@ where
     E: InteractiveElement + Styled + ParentElement + Element + 'static,
 {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // Hoist both style and interactivity (`.occlude()`, `.on_mouse_down()`,
+        // `.on_scroll()` from `overlay_content_boundary`, etc.) onto the outer
+        // wrapper so inner scroll-area wheel handling is never occluded or
+        // preempted by a child's bubble listener.
+        let mut outer_interactivity = std::mem::take(self.element.interactivity());
         let scroll_handle = match self.external_scroll_handle {
             Some(handle) => handle,
             None => window
@@ -458,18 +463,18 @@ where
                 .read(cx)
                 .clone(),
         };
-        let mut style = self.element.style().clone();
+        let mut style = std::mem::take(&mut outer_interactivity.base_style);
         let restrict_scroll_to_axis = style.restrict_scroll_to_axis == Some(true);
         let auto_height_popup = self.axis == ScrollbarAxis::Vertical
             && style.size.height.is_none()
             && style.max_size.height.is_some();
-        *self.element.style() = StyleRefinement::default();
 
-        let mut root = if auto_height_popup {
-            div().id(self.id).relative()
-        } else {
-            div().id(self.id).size_full().relative()
-        };
+        let mut root = div();
+        outer_interactivity.element_id = Some(self.id);
+        *root.interactivity() = outer_interactivity;
+        if !auto_height_popup {
+            root = root.size_full();
+        }
         let popup_max_h = if auto_height_popup {
             // Keep inner padding and child flex layout on the scrolling content so
             // short popups size naturally while the scrollbar stays pinned to the frame.
@@ -1334,6 +1339,7 @@ mod tests {
     struct MaxHeightPopupHarness {
         scroll: ScrollHandle,
         item_count: usize,
+        parent_wheel_hits: Rc<Cell<usize>>,
     }
 
     impl Render for MaxHeightPopupHarness {
@@ -1345,11 +1351,20 @@ mod tests {
                 .debug_selector(|| "max-height-popup-inner".into())
                 .overflow_y_scrollbar()
                 .id("max-height-popup")
-                .track_scroll(&self.scroll);
+                .track_scroll(&self.scroll)
+                .stop_scroll_propagation();
             for index in 0..self.item_count {
                 popup = popup.child(div().h(px(24.0)).w_full().child(format!("Item {index}")));
             }
-            div().size_full().flex().items_start().child(popup)
+            let parent_wheel_hits = self.parent_wheel_hits.clone();
+            div()
+                .size_full()
+                .flex()
+                .items_start()
+                .on_scroll(move |_, _, _| {
+                    parent_wheel_hits.set(parent_wheel_hits.get() + 1);
+                })
+                .child(crate::modal::overlay_content_boundary(popup))
         }
     }
 
@@ -1358,9 +1373,11 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         let scroll = ScrollHandle::new();
+        let parent_wheel_hits = Rc::new(Cell::new(0));
         let (view, cx) = cx.add_window_view(|_, _| MaxHeightPopupHarness {
             scroll: scroll.clone(),
             item_count: 2,
+            parent_wheel_hits: parent_wheel_hits.clone(),
         });
         cx.simulate_resize(size(px(240.0), px(240.0)));
         for _ in 0..2 {
@@ -1371,7 +1388,8 @@ mod tests {
         assert_eq!(short_bounds.size.height, px(56.0));
         assert_eq!(scroll.max_offset().y, px(0.0));
 
-        // Expanding to 20 rows must cap viewport height at max_h (120px) and allow track-click jump.
+        // Expanding to 20 rows must cap viewport height at max_h (120px) and scroll via mouse wheel
+        // even when wrapped in `overlay_content_boundary`, without leaking wheel events to parent.
         view.update(cx, |this, cx| {
             this.item_count = 20;
             cx.notify();
@@ -1381,6 +1399,23 @@ mod tests {
         }
         assert_eq!(scroll.bounds().size.height, px(120.0));
         assert!(scroll.max_offset().y > px(300.0));
+
+        cx.simulate_event(gpui::ScrollEvent {
+            position: point(px(60.0), px(60.0)),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-72.0))),
+            ..Default::default()
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            scroll.offset().y < px(-40.0),
+            "mouse wheel over an overlay-bounded dropdown must scroll its list, got {:?}",
+            scroll.offset().y
+        );
+        assert_eq!(
+            parent_wheel_hits.get(),
+            0,
+            "dropdown wheel events must not leak to the underlying container"
+        );
 
         cx.simulate_mouse_down(
             point(px(176.0), px(105.0)),
