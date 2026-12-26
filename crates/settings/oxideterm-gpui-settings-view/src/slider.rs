@@ -36,6 +36,7 @@ pub enum SliderEdit {
 #[cfg(not(target_family = "wasm"))]
 impl SettingsWorkspaceEntity {
     pub fn set_slider_drag(&mut self, active: Option<SettingsSlider>) {
+        self.pending_slider_position = None;
         self.slider_drag = active;
     }
 

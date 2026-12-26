@@ -15,6 +15,7 @@ pub(in crate::workspace) struct WorkspaceTabHostEntity {
     pub(super) synced_main_tabs: [Option<TabId>; 2],
     next_session_id: u64,
     panes: HashMap<PaneId, Entity<TerminalPane>>,
+    presented_panes: HashSet<PaneId>,
     pane_subscriptions: HashMap<PaneId, Subscription>,
     pane_window_affinities: HashMap<PaneId, TerminalPaneWindowAffinity>,
     terminal_locations: HashMap<TerminalSessionId, TerminalLocation>,
@@ -161,6 +162,7 @@ impl WorkspaceTabHostEntity {
             synced_main_tabs: [None; 2],
             next_session_id: 1,
             panes: HashMap::new(),
+            presented_panes: HashSet::new(),
             pane_subscriptions: HashMap::new(),
             pane_window_affinities: HashMap::new(),
             terminal_locations: HashMap::new(),
@@ -434,7 +436,25 @@ impl WorkspaceTabHostEntity {
             });
         });
         self.pane_subscriptions.insert(pane_id, subscription);
+        if pane.read(cx).render_cache_visible() {
+            self.presented_panes.insert(pane_id);
+        } else {
+            self.presented_panes.remove(&pane_id);
+        }
         self.panes.insert(pane_id, pane);
+    }
+
+    pub(in crate::workspace) fn presented_terminals(
+        &self,
+        cx: &App,
+    ) -> Vec<(PaneId, Entity<TerminalPane>)> {
+        self.presented_panes
+            .iter()
+            .filter_map(|id| {
+                let pane = self.panes.get(id)?;
+                pane.read(cx).is_presented().then(|| (*id, pane.clone()))
+            })
+            .collect()
     }
 
     pub(in crate::workspace) fn take_missed_output(&mut self, pane: PaneId) -> bool {
@@ -452,6 +472,7 @@ impl WorkspaceTabHostEntity {
             self.local_sessions.remove(&session_id);
         }
         self.pane_window_affinities.remove(&pane_id);
+        self.presented_panes.remove(&pane_id);
         self.panes.remove(&pane_id)
     }
 
@@ -486,7 +507,11 @@ impl WorkspaceTabHostEntity {
             })
     }
 
-    pub(in crate::workspace) fn sync_terminal_render_caches(&self, unlocked: bool, cx: &mut App) {
+    pub(in crate::workspace) fn sync_terminal_render_caches(
+        &mut self,
+        unlocked: bool,
+        cx: &mut App,
+    ) {
         let mut visible = Vec::new();
         if unlocked {
             let other = self.group_selection(!self.right_focused());
@@ -508,6 +533,11 @@ impl WorkspaceTabHostEntity {
         for (id, pane) in &self.panes {
             let active = visible.contains(id);
             if pane.read(cx).render_cache_visible() != active {
+                if active {
+                    self.presented_panes.insert(*id);
+                } else {
+                    self.presented_panes.remove(id);
+                }
                 pane.update(cx, |pane, cx| pane.set_render_cache_visible(active, cx));
             }
         }

@@ -21,12 +21,113 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         let locale_changed = previous_settings.general.language != settings.general.language;
-        let terminal_changed = previous_settings.terminal != settings.terminal;
+        let before = &previous_settings.terminal;
+        let after = &settings.terminal;
+        let old_bar = &before.command_bar;
+        let bar = &after.command_bar;
+        macro_rules! changed {
+            ($($field:ident),+ $(,)?) => { $(before.$field != after.$field)||+ };
+        }
         let appearance_changed = previous_settings.appearance != settings.appearance
             || previous_settings.custom_themes != settings.custom_themes;
-        // Terminal background opacity also changes application theme tokens.
-        let visual = appearance_changed || terminal_changed;
-        let bar_changed = previous_settings.terminal.command_bar != settings.terminal.command_bar;
+        // Backgrounds also feed the shared window tokens. Toolbar-only changes do not.
+        let visual = appearance_changed
+            || changed!(
+                theme,
+                system_themes,
+                background_enabled,
+                background_image,
+                background_opacity,
+                background_blur,
+                background_fit,
+                background_alignment,
+                background_effect,
+                background_readability,
+                background_surface_opacity,
+                background_pause_on_input,
+                background_parallax,
+                background_camera,
+                background_day_cycle,
+                system_backgrounds,
+                background_max_width,
+                background_max_height,
+                background_max_fps,
+                background_scope,
+                background_enabled_tabs,
+            );
+        let typography = changed!(
+            font_family,
+            custom_font_family,
+            cjk_font_family,
+            font_size,
+            font_weight,
+            line_height
+        );
+        let awareness_changed =
+            old_bar.current_directory_awareness != bar.current_directory_awareness;
+        let pane_changed = visual
+            || typography
+            || awareness_changed
+            || before.autosuggest.enabled != after.autosuggest.enabled
+            || before.autosuggest.ssh_client_side_history_fallback
+                != after.autosuggest.ssh_client_side_history_fallback
+            || changed!(
+                font_ligatures,
+                character_spacing,
+                padding_horizontal,
+                padding_vertical,
+                cursor_style,
+                cursor_blink,
+                cursor_trail,
+                scrollback,
+                smooth_scroll,
+                optical_bloom,
+                crt_effect,
+                bell_style,
+                terminal_encoding,
+                backspace_sequence,
+                delete_sequence,
+                show_fps_overlay,
+                paste_protection,
+                smart_copy,
+                osc52_clipboard,
+                osc52_clipboard_read,
+                osc_notifications,
+                osc_png_read,
+                osc_png_write,
+                local_resume,
+                copy_on_select,
+                middle_click_paste,
+                right_click_paste,
+                right_click_paste_respects_mouse_tracking,
+                open_links_with_modifier,
+                detect_file_paths_as_links,
+                timestamp_hover,
+                application_mouse_first,
+                selection_requires_shift,
+                free_type_mode,
+                session_log,
+                command_marks,
+                semantic_coloring,
+                selection_highlighting,
+                semantic_scheme,
+                semantic_custom_scheme,
+                custom_semantic_schemes,
+                highlight_rules,
+                highlight_rule_sets,
+                default_highlight_rule_set,
+                in_band_transfer,
+                terminal_drop_fallback,
+                xmodem_block_size,
+                kermit,
+                graphics,
+                unicode,
+            );
+        let bar_enabled_changed = old_bar.enabled != bar.enabled;
+        let metadata_changed = bar_enabled_changed
+            || awareness_changed
+            || old_bar.git_status != bar.git_status
+            || old_bar.project_tasks != bar.project_tasks;
         let sidebar_changed = previous_settings.sidebar_ui != settings.sidebar_ui;
         if previous_settings.diagnostics.log_level != settings.diagnostics.log_level {
             crate::logging::set_log_level(settings.diagnostics.log_level, settings);
@@ -225,7 +326,7 @@ impl WorkspaceApp {
                 sender.set_visible(show_command_sender, cx);
             });
         }
-        if bar_changed {
+        if metadata_changed || old_bar.show_current_directory != bar.show_current_directory {
             if !settings.terminal.command_bar.enabled
                 || !settings.terminal.command_bar.project_tasks
             {
@@ -278,10 +379,13 @@ impl WorkspaceApp {
             != settings.terminal.remote_shell_integration_mode
             || previous_settings.terminal.remote_shell_integration_deferred
                 != settings.terminal.remote_shell_integration_deferred
-            || bar_changed;
-        if bar_changed || previous_settings.reconnect != settings.reconnect || shell_changed {
+            || awareness_changed;
+        let latency_changed = (old_bar.enabled && old_bar.ssh_latency)
+            != (bar.enabled && bar.ssh_latency)
+            || old_bar.ssh_latency_interval_secs != bar.ssh_latency_interval_secs;
+        if latency_changed || previous_settings.reconnect != settings.reconnect || shell_changed {
             self.workspace_runtime.update(cx, |runtime, cx| {
-                if bar_changed {
+                if latency_changed {
                     runtime.configure_ssh_latency(
                         settings.terminal.command_bar.enabled
                             && settings.terminal.command_bar.ssh_latency,
@@ -356,7 +460,7 @@ impl WorkspaceApp {
             self.restore_sidebar_layout(cx);
         }
         if connections_changed
-            || visual
+            || pane_changed
             || locale_changed
             || previous_settings.local_terminal != settings.local_terminal
             || previous_settings.buffer != settings.buffer
@@ -373,7 +477,7 @@ impl WorkspaceApp {
         {
             self.sync_plugin_overlay_visibility(cx);
         }
-        if visual || locale_changed || previous_settings.ide != settings.ide {
+        if visual || typography || locale_changed || previous_settings.ide != settings.ide {
             self.apply_ide_runtime_settings_to_surfaces(cx);
         }
         if visual
@@ -385,11 +489,18 @@ impl WorkspaceApp {
                 desktops.notify_panels(cx);
             });
         }
-        if visual || locale_changed {
+        if visual
+            || typography
+            || locale_changed
+            || bar_enabled_changed
+            || old_bar.quick_commands_enabled != bar.quick_commands_enabled
+        {
             self.sync_terminal_command_sender_appearance(cx);
+        }
+        if visual || locale_changed {
             self.sync_search_editor_appearance(cx);
         }
-        if connections_changed || bar_changed || sidebar_changed {
+        if connections_changed || metadata_changed || sidebar_changed {
             self.sync_active_terminal_metadata_context(cx);
         }
     }
@@ -430,17 +541,31 @@ impl WorkspaceApp {
         &mut self,
         cx: &mut Context<Self>,
     ) {
-        let panes = self
-            .tab_host
-            .read(cx)
-            .panes()
-            .iter()
-            .map(|(pane_id, pane)| (*pane_id, pane.clone()))
-            .collect::<Vec<_>>();
+        self.refresh_terminal_panes(false, cx);
+    }
+
+    pub(in crate::workspace) fn refresh_terminal_panes(
+        &mut self,
+        preview: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let host = self.tab_host.read(cx);
+        let panes = if preview {
+            host.presented_terminals(cx)
+        } else {
+            host.panes()
+                .iter()
+                .map(|(id, pane)| (*id, pane.clone()))
+                .collect()
+        };
         if panes.is_empty() {
             return;
         }
-        let mut batch = self.terminal_preference_batch(cx);
+        let mut batch = if preview {
+            super::init::TerminalPreferenceBatch::default()
+        } else {
+            self.terminal_preference_batch(cx)
+        };
         for (pane_id, pane) in panes {
             let (preferences, session_id) = batch.for_pane(self, pane_id, cx);
             let retained_overrides = pane.read(cx).preference_overrides_snapshot();

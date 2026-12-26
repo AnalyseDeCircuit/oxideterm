@@ -461,6 +461,7 @@ pub struct SettingsWorkspaceEntity {
     pub(crate) command_specs: Option<crate::command_specs::CommandSpecsDraft>,
     pub appearance_edit_dark: Option<bool>,
     pub(crate) slider_drag: Option<SettingsSlider>,
+    pub pending_slider_position: Option<f32>,
     /// The first pointer change owns a rollback snapshot until the drag ends.
     pub slider_baseline: Option<Arc<oxideterm_settings::PersistedSettings>>,
     external_store_watch: Option<ExternalStoreWatch>,
@@ -712,6 +713,7 @@ impl SettingsWorkspaceEntity {
             command_specs: None,
             appearance_edit_dark: None,
             slider_drag: None,
+            pending_slider_position: None,
             slider_baseline: None,
             external_store_watch: None,
             external_store_watch_task: None,

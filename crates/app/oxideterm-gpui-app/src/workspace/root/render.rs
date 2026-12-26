@@ -1030,7 +1030,7 @@ impl WorkspaceApp {
             this.update_terminal_quick_commands_resize(event, cx);
             this.update_group_resize(event, cx);
             this.update_split_drag(event, window, cx);
-            this.update_settings_slider_drag(event, cx);
+            this.update_settings_slider_drag(event, window, cx);
             this.update_terminal_cast_seek_drag(event, cx);
             if this.read_only_selection_drag_active() && !event.dragging() {
                 // A platform capture loss can omit the matching mouse-up. The

@@ -98,7 +98,7 @@ impl WorkspaceApp {
                     app.settings_workspace.update(cx, |settings, _| settings.set_slider_drag(Some(slider)));
                     app.apply_settings_slider_from_position(slider, position, cx);
                 }
-                SettingsWindowRequest::MoveSlider(event) => app.update_settings_slider_drag(&event, cx),
+                SettingsWindowRequest::MoveSlider(event) => app.update_settings_slider_drag(&event, window, cx),
                 SettingsWindowRequest::FinishSlider => app.finish_settings_slider_drag(cx),
                 SettingsWindowRequest::PickSessionLogDirectory => app.pick_terminal_session_log_directory(cx),
             });

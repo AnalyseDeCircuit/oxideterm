@@ -395,7 +395,7 @@ impl WorkspaceApp {
             // An external replacement owns the new preferences. Never write a stale
             // preview over it when the pointer is released.
             self.settings_workspace.update(cx, |state, _| {
-                if state.slider_baseline.take().is_some() {
+                if state.slider_baseline.take().is_some() || state.slider_drag().is_some() {
                     state.set_slider_drag(None);
                 }
             });

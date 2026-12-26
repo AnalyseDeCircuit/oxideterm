@@ -44,6 +44,12 @@ impl WorkspaceApp {
             );
         }
 
+        if !oxideterm_plugin_host_api::bridge::subscriptions::has_subscribers(
+            &self.plugin_entity.read(cx).registry_snapshot(),
+            plugin_host::NATIVE_PLUGIN_APP_SETTINGS_CHANGED_EVENT,
+        ) {
+            return;
+        }
         let previous_value =
             serde_json::to_value(previous_settings).unwrap_or_else(|_| serde_json::json!({}));
         let current_value =

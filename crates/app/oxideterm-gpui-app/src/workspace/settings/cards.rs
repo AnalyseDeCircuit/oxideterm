@@ -70,10 +70,39 @@ impl WorkspaceApp {
     pub(in crate::workspace) fn update_settings_slider_drag(
         &mut self,
         event: &MouseMoveEvent,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(slider) = self.settings_workspace.read(cx).slider_drag() {
-            self.apply_settings_slider_from_position(slider, f32::from(event.position.x), cx);
+        if self.settings_workspace.read(cx).slider_drag().is_none() {
+            return;
+        }
+        if self.settings_workspace.update(cx, |state, _| {
+            state
+                .pending_slider_position
+                .replace(f32::from(event.position.x))
+                .is_none()
+        }) {
+            // on_next_frame wakes the platform without requiring a rendering view.
+            let workspace = cx.weak_entity();
+            window.on_next_frame(move |_, cx| {
+                let _ = workspace.update(cx, |app, cx| app.flush_slider_position(cx));
+            });
+        }
+    }
+
+    fn flush_slider_position(&mut self, cx: &mut Context<Self>) {
+        if self
+            .settings_workspace
+            .read(cx)
+            .pending_slider_position
+            .is_some()
+            && let Some((slider, x)) = self.settings_workspace.update(cx, |state, _| {
+                state
+                    .slider_drag()
+                    .zip(state.pending_slider_position.take())
+            })
+        {
+            self.apply_settings_slider_from_position(slider, x, cx);
         }
     }
 
@@ -166,7 +195,7 @@ impl WorkspaceApp {
         // Keep the live previews, but do not restart services, notify plugins
         // or serialize the settings envelope on every pointer movement.
         if !chrome_only {
-            self.apply_terminal_preferences_to_panes(cx);
+            self.refresh_terminal_panes(true, cx);
             self.apply_ide_runtime_settings_to_surfaces(cx);
             self.sync_terminal_command_sender_appearance(cx);
             self.sync_search_editor_appearance(cx);
@@ -176,6 +205,8 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn finish_settings_slider_drag(&mut self, cx: &mut Context<Self>) {
+        // Mouse-up, focus loss and quit can all precede the scheduled preview.
+        self.flush_slider_position(cx);
         let state = self.settings_workspace.read(cx);
         if state.slider_drag().is_none() && state.slider_baseline.is_none() {
             return;
@@ -184,10 +215,13 @@ impl WorkspaceApp {
             state.finish_slider_drag(cx);
             state.slider_baseline.take()
         });
-        if let Some(previous) = baseline
-            && self.settings_store.settings() != previous.as_ref()
-        {
-            self.commit_settings_edit(previous, true, cx);
+        if let Some(previous) = baseline {
+            if self.settings_store.settings() != previous.as_ref() {
+                self.commit_settings_edit(previous, true, cx);
+            } else {
+                // A pane previewed earlier may now be hidden behind another tab.
+                self.apply_terminal_preferences_to_panes(cx);
+            }
         }
         cx.notify();
     }
@@ -354,9 +388,26 @@ mod tests {
                     .font_size,
                 8
             );
-            workspace.update(cx, |app, cx| {
-                app.apply_settings_slider_from_position(slider, 200., cx)
-            });
+            for x in [100., 200.] {
+                dispatch(
+                    SettingsWindowRequest::MoveSlider(gpui::MouseMoveEvent {
+                        position: gpui::point(px(x), px(0.)),
+                        ..Default::default()
+                    }),
+                    window,
+                    cx,
+                );
+            }
+            assert_eq!(
+                workspace
+                    .read(cx)
+                    .settings_store
+                    .settings()
+                    .terminal
+                    .font_size,
+                8
+            );
+            workspace.update(cx, |app, cx| app.flush_slider_position(cx));
             assert_eq!(
                 workspace
                     .read(cx)
@@ -377,7 +428,15 @@ mod tests {
                 32
             );
 
-            dispatch(SettingsWindowRequest::BeginSlider(slider, 0.), window, cx);
+            dispatch(SettingsWindowRequest::BeginSlider(slider, 100.), window, cx);
+            dispatch(
+                SettingsWindowRequest::MoveSlider(gpui::MouseMoveEvent {
+                    position: gpui::point(px(0.), px(0.)),
+                    ..Default::default()
+                }),
+                window,
+                cx,
+            );
             workspace.update(cx, |app, cx| {
                 app.handle_window_activation_change(false, true, cx)
             });
@@ -395,6 +454,7 @@ mod tests {
                         position: gpui::point(px(200.), px(0.)),
                         ..Default::default()
                     },
+                    window,
                     cx,
                 )
             });

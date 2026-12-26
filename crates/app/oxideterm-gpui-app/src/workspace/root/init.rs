@@ -3,6 +3,7 @@ use oxideterm_terminal::TerminalSessionKind;
 
 // Keep lookup and style reuse local to a single synchronous refresh. Mixed
 // splits use the pane's actual protocol; a detached tree still owns its IDs.
+#[derive(Default)]
 pub(super) struct TerminalPreferenceBatch {
     locations: HashMap<PaneId, (TabKind, Option<TerminalSessionId>)>,
     bases: HashMap<&'static str, TerminalUiPreferences>,
@@ -14,10 +15,13 @@ impl TerminalPreferenceBatch {
         pane_id: PaneId,
         cx: &App,
     ) -> (TerminalUiPreferences, Option<TerminalSessionId>) {
-        let (kind, session_id) = self
-            .locations
-            .remove(&pane_id)
-            .unwrap_or((TabKind::LocalTerminal, None));
+        let (kind, session_id) = self.locations.remove(&pane_id).unwrap_or_else(|| {
+            (
+                app.terminal_tab_kind_for_pane(pane_id, cx)
+                    .unwrap_or(TabKind::LocalTerminal),
+                app.tab_host.read(cx).terminal_session_id_for_pane(pane_id),
+            )
+        });
         let key = tab_background_key(&kind);
         let base = self
             .bases

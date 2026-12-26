@@ -167,7 +167,7 @@ impl Render for DetachedTabWindow {
             .on_mouse_move(cx.listener(|detached, event: &MouseMoveEvent, window, cx| {
                 detached.session.update(cx, |session, cx| {
                     session.update_file_manager_bookmarks_resize(event, window, cx);
-                    session.update_settings_slider_drag(event, cx);
+                    session.update_settings_slider_drag(event, window, cx);
                     session.update_ime_selection_drag_from_mouse_move(event, window, cx);
                     session.update_detached_tab_return_drag(detached.tab_id, event, window, cx);
                     if session.split_drag_belongs_to_tab(detached.tab_id) {
