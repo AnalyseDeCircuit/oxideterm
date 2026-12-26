@@ -369,6 +369,31 @@ pub fn built_in_theme_exists(id: &str) -> bool {
     BUILT_IN_THEMES.iter().any(|theme| theme.id == id)
 }
 
+pub(crate) struct BuiltInThemeOrder {
+    pub by_name: Vec<&'static str>,
+    pub oxide: Vec<&'static str>,
+    pub classic: Vec<&'static str>,
+}
+
+pub(crate) static BUILT_IN_THEME_ORDER: std::sync::LazyLock<BuiltInThemeOrder> =
+    std::sync::LazyLock::new(|| {
+        let mut by_name: Vec<_> = BUILT_IN_THEMES.iter().map(|theme| theme.id).collect();
+        by_name.sort_unstable();
+        BuiltInThemeOrder {
+            oxide: OXIDE_THEME_IDS
+                .iter()
+                .copied()
+                .filter(|id| built_in_theme_exists(id))
+                .collect(),
+            classic: by_name
+                .iter()
+                .copied()
+                .filter(|id| !is_oxide_theme(id))
+                .collect(),
+            by_name,
+        }
+    });
+
 pub fn set_terminal_scrollback(settings: &mut PersistedSettings, value: i64) {
     settings.terminal.scrollback = value;
 }

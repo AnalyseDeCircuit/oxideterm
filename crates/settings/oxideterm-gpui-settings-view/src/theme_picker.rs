@@ -13,11 +13,10 @@ use oxideterm_settings::PersistedSettings;
 use oxideterm_settings_model::{
     SettingsSelect, ThemeTarget, custom_theme_display_name, parse_color_hex, theme_ui_colors,
 };
-use oxideterm_theme::{AppUiColors, BUILT_IN_THEMES, TerminalTheme, ThemeTokens, theme_by_id};
+use oxideterm_theme::{AppUiColors, TerminalTheme, ThemeTokens, theme_by_id};
 
 use crate::{
-    OXIDE_THEME_IDS, built_in_theme_exists, is_oxide_theme, settings_application_palette_swatch,
-    settings_theme_palette_swatch,
+    BUILT_IN_THEME_ORDER, settings_application_palette_swatch, settings_theme_palette_swatch,
 };
 
 enum ThemeSelectEntry {
@@ -51,23 +50,19 @@ fn appearance_theme_entries(settings: &PersistedSettings) -> Vec<ThemeSelectEntr
         "settings_view.appearance.theme_group_oxide",
     ));
     entries.extend(
-        OXIDE_THEME_IDS
+        BUILT_IN_THEME_ORDER
+            .oxide
             .iter()
-            .filter(|id| built_in_theme_exists(id))
-            .map(|id| theme_entry((*id).to_string())),
+            .map(|id| theme_entry((*id).to_owned())),
     );
     entries.push(ThemeSelectEntry::Group(
         "settings_view.appearance.theme_group_classic",
     ));
-    let mut classic: Vec<_> = BUILT_IN_THEMES
-        .iter()
-        .filter(|theme| !is_oxide_theme(theme.id))
-        .collect();
-    classic.sort_by_key(|theme| theme.id);
     entries.extend(
-        classic
-            .into_iter()
-            .map(|theme| theme_entry(theme.id.to_string())),
+        BUILT_IN_THEME_ORDER
+            .classic
+            .iter()
+            .map(|id| theme_entry((*id).to_owned())),
     );
     entries
 }
@@ -77,29 +72,28 @@ fn next_theme_option<'a>(
     current: Option<&str>,
     key: &str,
 ) -> Option<(usize, &'a str)> {
-    let options: Vec<_> = entries
+    let mut options = entries
         .iter()
         .enumerate()
-        .filter_map(|(index, entry)| {
-            if let ThemeSelectEntry::Theme { id, .. } = entry {
-                Some((index, id.as_str()))
-            } else {
-                None
-            }
-        })
-        .collect();
-    let current = options
-        .iter()
-        .position(|(_, id)| Some(*id) == current)
-        .unwrap_or(0);
-    let next = match key {
-        "up" | "arrowup" => current.saturating_sub(1),
-        "home" => 0,
-        "end" => options.len().saturating_sub(1),
-        "down" | "arrowdown" => (current + 1).min(options.len().saturating_sub(1)),
-        _ => return None,
-    };
-    options.get(next).copied()
+        .filter_map(|(index, entry)| match entry {
+            ThemeSelectEntry::Theme { id, .. } => Some((index, id.as_str())),
+            ThemeSelectEntry::Group(_) => None,
+        });
+    let current_row = options
+        .clone()
+        .find(|(_, id)| Some(*id) == current)
+        .or_else(|| options.clone().next())?;
+    match key {
+        "home" => options.next(),
+        "end" => options.next_back(),
+        "up" | "arrowup" => options
+            .rfind(|(row, _)| *row < current_row.0)
+            .or(Some(current_row)),
+        "down" | "arrowdown" => options
+            .find(|(row, _)| *row > current_row.0)
+            .or(Some(current_row)),
+        _ => None,
+    }
 }
 
 pub fn appearance_theme_palette(settings: &PersistedSettings, id: &str) -> TerminalTheme {

@@ -12,7 +12,7 @@ use oxideterm_settings::{
     ConnectionPoolSettings, Language, NO_TIMEOUT_SECS, PersistedSettings,
     SettingsApplicationProxyMode, SettingsUpstreamProxyProtocol, SftpPresentationPreference,
 };
-use oxideterm_theme::{BUILT_IN_THEMES, ThemeTokens};
+use oxideterm_theme::ThemeTokens;
 use std::rc::Rc;
 
 mod network;
@@ -184,19 +184,16 @@ impl<S: CoreSelectOwner> CoreSelectMenu<'_, S> {
                     width,
                     self.tokens.metrics.settings_theme_select_popup_max_height,
                 );
-                let mut themes: Vec<_> = BUILT_IN_THEMES.iter().collect();
-                themes.sort_by_key(|theme| theme.id);
-                for theme in themes {
-                    let theme_id = theme.id.to_string();
-                    let selected = self.owner.read(cx).duplicate_id() == Some(theme_id.as_str());
+                for &theme_id in &BUILT_IN_THEME_ORDER.by_name {
+                    let selected = self.owner.read(cx).duplicate_id() == Some(theme_id);
                     popup = popup.child(select_option_action(
-                        select_option(&self.tokens, theme_display_name(theme.id), selected),
+                        select_option(&self.tokens, theme_display_name(theme_id), selected),
                         false,
                         false,
                         self.action(move |this, _event, _window, cx| {
                             this.send(SelectMenuRequest::Close, _window, cx);
                             this.owner.update(cx, |settings, cx| {
-                                settings.duplicate(&theme_id, cx);
+                                settings.duplicate(theme_id, cx);
                             });
                             cx.stop_propagation();
                         }),

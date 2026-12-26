@@ -449,6 +449,7 @@ impl PageState {
                 oxideterm_settings::AppearanceScheme::from_dark(d),
                 dark,
             ),
+            AppearanceAction::UiStyle(style) => self.settings.appearance.ui_style = style,
             AppearanceAction::Corner(style) => self.settings.appearance.corner_style = style,
             AppearanceAction::Icon(variant) => self.settings.appearance.app_icon = variant,
             AppearanceAction::ZenModeKeepTabbar(keep) => {

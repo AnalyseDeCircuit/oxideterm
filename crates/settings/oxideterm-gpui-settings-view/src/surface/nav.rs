@@ -188,7 +188,7 @@ impl<T: SettingsRouteOwner> Sidebar<'_, T> {
                 rgb(theme.shell_bg())
             })
             .border_r_1()
-            .border_color(rgb(theme.border));
+            .border_color(rgba((theme.border << 8) | 0x45));
 
         nav = nav.child(
             div()
@@ -203,7 +203,7 @@ impl<T: SettingsRouteOwner> Sidebar<'_, T> {
                 .items_center()
                 .justify_between()
                 .border_b_1()
-                .border_color(rgb(theme.border))
+                .border_color(rgba((theme.border << 8) | 0x45))
                 .text_size(px(frame.tokens.metrics.ui_text_sm))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(rgb(theme.text_heading))

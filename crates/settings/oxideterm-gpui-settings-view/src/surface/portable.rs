@@ -828,6 +828,7 @@ impl PageState {
                 self.i18n.locale().hash(&mut h);
                 self.settings.appearance.ui_font_size.hash(&mut h);
                 self.settings.appearance.ui_font_family.hash(&mut h);
+                (self.settings.appearance.ui_style as u8).hash(&mut h);
                 (self.settings.appearance.ui_density as u8).hash(&mut h);
                 match section {
                     Some(

@@ -11,7 +11,9 @@ use oxideterm_gpui_ui::{
     select::SelectAnchorId,
     switch::switch,
 };
-use oxideterm_settings::{AppIconVariant, AppearanceScheme, CornerStyle, PersistedSettings};
+use oxideterm_settings::{
+    AppIconVariant, AppearanceScheme, CornerStyle, PersistedSettings, UiStyle,
+};
 use oxideterm_settings_model::{ThemeTarget, custom_theme_display_name, is_custom_theme_id};
 use std::rc::Rc;
 #[cfg(not(target_family = "wasm"))]
@@ -34,6 +36,7 @@ pub enum AppearanceAction {
     Export(ThemeTarget),
     Edit(ThemeTarget),
     New(ThemeTarget),
+    UiStyle(UiStyle),
     Corner(CornerStyle),
     Icon(AppIconVariant),
     SystemTitlebar(bool),
@@ -258,10 +261,11 @@ impl CoreAppearancePage<'_> {
             (_, None) => select,
         };
         let icon_color = rgb(self.tokens.ui.text_secondary);
+        let action_size = (self.tokens.metrics.ui_control_height - 6.0).max(24.0);
         let icon_opts = oxideterm_gpui_ui::button::IconButtonOptions {
             hover_background: Some(rgb(self.tokens.ui.bg_hover)),
             ..oxideterm_gpui_ui::button::IconButtonOptions::opaque_toolbar(
-                self.tokens.metrics.ui_control_height,
+                action_size,
                 ButtonRadius::Sm,
             )
         };
@@ -270,7 +274,7 @@ impl CoreAppearancePage<'_> {
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(self.tokens.spacing.one))
+            .gap(px(self.tokens.spacing.two))
             .child(self.appearance_select_control(
                 select,
                 custom_theme_display_name(settings, selected_id),
@@ -278,8 +282,16 @@ impl CoreAppearancePage<'_> {
                 cx,
             ));
         if !self.onboarding {
+            // Group theme CRUD/transfer icons inside one soft-fill cluster that
+            // matches the adjacent select trigger's height, border, and radius.
             let mut actions = div()
                 .flex_none()
+                .h(px(self.tokens.metrics.ui_control_height))
+                .px(px(2.0))
+                .rounded(px(self.tokens.radii.md))
+                .border_1()
+                .border_color(oxideterm_gpui_ui::control_border_color(self.tokens))
+                .bg(oxideterm_gpui_ui::control_soft_fill_color(self.tokens))
                 .flex()
                 .flex_row()
                 .items_center()
@@ -287,7 +299,7 @@ impl CoreAppearancePage<'_> {
                 .child(oxideterm_gpui_ui::button::icon_button_with_tooltip(
                     self.tokens,
                     "lucide/plus.svg",
-                    14.0,
+                    13.0,
                     icon_color,
                     icon_opts,
                     self.i18n.t("settings_view.custom_theme.create"),
@@ -299,7 +311,7 @@ impl CoreAppearancePage<'_> {
                 actions = actions.child(oxideterm_gpui_ui::button::icon_button_with_tooltip(
                     self.tokens,
                     "lucide/pencil.svg",
-                    14.0,
+                    13.0,
                     icon_color,
                     icon_opts,
                     self.i18n.t("settings_view.custom_theme.edit"),
@@ -313,7 +325,7 @@ impl CoreAppearancePage<'_> {
                     .child(oxideterm_gpui_ui::button::icon_button_with_tooltip(
                         self.tokens,
                         "lucide/upload.svg",
-                        14.0,
+                        13.0,
                         icon_color,
                         icon_opts,
                         self.i18n.t("settings_view.appearance.theme_import"),
@@ -324,7 +336,7 @@ impl CoreAppearancePage<'_> {
                     .child(oxideterm_gpui_ui::button::icon_button_with_tooltip(
                         self.tokens,
                         "lucide/download.svg",
-                        14.0,
+                        13.0,
                         icon_color,
                         icon_opts,
                         self.i18n.t("settings_view.appearance.theme_export"),
@@ -336,6 +348,28 @@ impl CoreAppearancePage<'_> {
             control = control.child(actions);
         }
         self.appearance_row(title_key, hint_key, control.into_any_element())
+    }
+
+    fn appearance_ui_style_control(&self, selected: UiStyle, _cx: &App) -> AnyElement {
+        oxideterm_gpui_ui::tabs::tabs_list(&self.tokens)
+            .children(
+                [
+                    (UiStyle::Classic, "settings_view.appearance.ui_style_classic"),
+                    (UiStyle::Modern, "settings_view.appearance.ui_style_modern"),
+                ]
+                .into_iter()
+                .enumerate()
+                .map(|(index, (style, key))| {
+                    oxideterm_gpui_ui::tabs::tabs_trigger(
+                        &self.tokens,
+                        self.i18n.t(key),
+                        selected == style,
+                    )
+                    .id(("appearance-ui-style", index))
+                    .on_click(self.click(AppearanceAction::UiStyle(style)))
+                }),
+            )
+            .into_any_element()
     }
 
     fn appearance_corner_style_control(
@@ -374,6 +408,11 @@ impl CoreAppearancePage<'_> {
     pub fn appearance_layout_card(&self, settings: &PersistedSettings, cx: &App) -> AnyElement {
         let keep_tabbar = settings.appearance.zen_mode_keep_tabbar;
         let rows = vec![
+            self.appearance_row(
+                "settings_view.appearance.ui_style",
+                "settings_view.appearance.ui_style_hint",
+                self.appearance_ui_style_control(settings.appearance.ui_style, cx),
+            ),
             self.appearance_row(
                 "settings_view.appearance.density",
                 "settings_view.appearance.density_hint",
@@ -652,12 +691,12 @@ impl CoreAppearancePage<'_> {
             .flex_col()
             .gap(px(14.0));
         for group in AppIconGroup::ALL {
-            let group_variants: Vec<AppIconVariant> = icon_variants
+            let mut group_variants = icon_variants
                 .iter()
                 .copied()
                 .filter(|&variant| AppIconGroup::for_variant(variant) == group)
-                .collect();
-            if group_variants.is_empty() {
+                .peekable();
+            if group_variants.peek().is_none() {
                 continue;
             }
             let mut picker = div()

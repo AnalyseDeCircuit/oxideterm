@@ -106,6 +106,9 @@ impl SettingsWorkspaceEntity {
                 self.open_theme_editor(editor, cx);
                 AppearanceEffect::EditorOpened
             }
+            UiStyle(style) => {
+                AppearanceEffect::Edit(Box::new(move |s| s.appearance.ui_style = style))
+            }
             Corner(style) => {
                 AppearanceEffect::Edit(Box::new(move |s| s.appearance.corner_style = style))
             }

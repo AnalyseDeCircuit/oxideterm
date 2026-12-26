@@ -573,6 +573,9 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
             SettingsSectionId::AppearanceLayout,
             "settings_view.appearance.layout",
             &[
+                "settings_view.appearance.ui_style",
+                "settings_view.appearance.ui_style_classic",
+                "settings_view.appearance.ui_style_modern",
                 "settings_view.appearance.density",
                 "settings_view.appearance.border_radius",
                 "settings_view.appearance.corner_style",

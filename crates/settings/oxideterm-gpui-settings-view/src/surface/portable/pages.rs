@@ -20,6 +20,10 @@ pub(super) fn tokens(settings: &PersistedSettings, dark: bool) -> ThemeTokens {
     tokens.ui = oxideterm_settings_model::theme_ui_colors(settings, app);
     tokens.terminal = crate::theme_picker::appearance_theme_palette(settings, terminal);
     tokens.refresh_palette_metrics();
+    tokens.shell_style = match settings.appearance.ui_style {
+        oxideterm_settings::UiStyle::Classic => oxideterm_theme::UiShellStyle::Classic,
+        oxideterm_settings::UiStyle::Modern => oxideterm_theme::UiShellStyle::Modern,
+    };
     let radius = settings.appearance.border_radius as f32;
     tokens.radii = UiRadii {
         xs: (radius - 4.0).max(0.0),
