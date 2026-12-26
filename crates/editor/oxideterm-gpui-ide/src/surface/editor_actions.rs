@@ -70,21 +70,18 @@ impl IdeSurface {
     }
 
     pub fn plugin_snapshot(&self) -> Option<IdePluginSnapshot> {
-        let snapshot = self.workspace.snapshot().ok()?;
-        let (node_id, root_path) = match &snapshot.project.root {
+        let (node_id, root_path) = match self.workspace.project_root()? {
             IdeLocation::Remote { node_id, path } => (node_id.clone(), path.clone()),
             IdeLocation::Local { .. } => return None,
         };
-        let open_files = snapshot
-            .tabs
+        let open_files = self
+            .workspace
+            .tabs()
             .iter()
             .map(|tab| {
                 // Tauri exposes tab metadata only; native keeps file text inside
                 // buffers and projects just language/dirty state into this API.
-                let buffer = snapshot
-                    .buffers
-                    .iter()
-                    .find(|buffer| buffer.tab_id == tab.id);
+                let buffer = self.workspace.buffer(tab.id);
                 let language = buffer
                     .and_then(|buffer| language_for_location(&tab.location, &buffer.text))
                     .map(|language| format!("{language:?}"))
@@ -93,12 +90,8 @@ impl IdeSurface {
                     path: ide_plugin_file_path(&tab.location),
                     name: tab.title.clone(),
                     language,
-                    is_dirty: buffer.is_some_and(|buffer| {
-                        buffer.revision != buffer.saved_revision
-                            || buffer.text != buffer.saved_text
-                            || buffer.format != buffer.saved_format
-                    }),
-                    is_active: snapshot.active_tab == Some(tab.id),
+                    is_dirty: buffer.is_some_and(|buffer| buffer.is_dirty()),
+                    is_active: self.workspace.active_tab() == Some(tab.id),
                     is_pinned: tab.is_pinned,
                 }
             })
@@ -108,7 +101,7 @@ impl IdeSurface {
             project: IdePluginProjectSnapshot {
                 node_id,
                 root_path,
-                name: snapshot.project.title,
+                name: self.workspace.project_title()?.to_owned(),
                 is_git_repo: self.git_branch.is_some(),
                 git_branch: self.git_branch.clone(),
             },
@@ -370,11 +363,28 @@ impl IdeSurface {
         source: Option<FileOrigin>,
         cx: &mut Context<Self>,
     ) {
+        self.request_directory(directory, source, true, cx);
+    }
+
+    fn request_directory(
+        &mut self,
+        directory: IdeLocation,
+        source: Option<FileOrigin>,
+        expand: bool,
+        cx: &mut Context<Self>,
+    ) {
         if !self.ensure_remote_actions_ready(cx) {
             return;
         }
         let key = directory.stable_key();
+        if expand {
+            self.expand_after_load.insert(key.clone());
+        }
         if self.loading_paths.contains(&key) {
+            // A watch event can postdate the in-flight directory snapshot.
+            if !expand {
+                self.watch_reload.insert(key);
+            }
             return;
         }
         self.loading_paths.insert(key.clone());
@@ -398,14 +408,23 @@ impl IdeSurface {
                     return;
                 }
                 this.loading_paths.remove(&key);
+                let expand = this.expand_after_load.remove(&key);
+                let retry = this.watch_reload.remove(&key).then(|| directory.clone());
                 match result {
                     Ok(children) => {
-                        let _ = this.workspace.set_tree_expanded(&directory, true);
+                        if expand {
+                            let _ = this.workspace.set_tree_expanded(&directory, true);
+                        }
                         let _ = this.workspace.set_tree_children(directory, children);
                     }
                     Err(error) => this.last_error = Some(error.message),
                 }
-                if this.pending_reconnect_restore_files_remaining > 0 {
+                if let Some(directory) = retry
+                    && this.mount.is_visible()
+                {
+                    this.request_directory(directory, None, false, cx);
+                }
+                if expand && this.pending_reconnect_restore_files_remaining > 0 {
                     this.pending_reconnect_restore_files_remaining -= 1;
                 }
                 this.finish_pending_reconnect_file_restore_if_needed(cx);
@@ -765,22 +784,21 @@ impl IdeSurface {
         cx: &mut Context<Self>,
     ) {
         if modifiers.platform || modifiers.control || modifiers.shift {
-            let Some(root) = self
-                .workspace
-                .snapshot()
-                .ok()
-                .map(|snapshot| snapshot.project.root)
-            else {
-                return;
+            let rows = if modifiers.shift {
+                let Some(root) = self.workspace.project_root().cloned() else {
+                    return;
+                };
+                Some(self.flatten_tree_rows(root))
+            } else {
+                None
             };
-            let visible = self
-                .flatten_tree_rows(root)
+            let visible = rows
                 .iter()
-                .map(|row| row.entry.location.clone())
-                .collect::<Vec<_>>();
+                .flat_map(|rows| rows.iter())
+                .map(|row| &row.entry.location);
             let _ = self.workspace.select_tree_entries(
                 entry.location,
-                &visible,
+                visible,
                 modifiers.platform || modifiers.control,
                 modifiers.shift,
             );
@@ -800,6 +818,7 @@ impl IdeSurface {
         match entry.kind {
             FileKind::Directory => {
                 if self.workspace.file_tree().is_expanded(&entry.location) {
+                    self.expand_after_load.remove(&entry.location.stable_key());
                     let _ = self.workspace.set_tree_expanded(&entry.location, false);
                     cx.notify();
                 } else {
@@ -1197,12 +1216,7 @@ impl IdeSurface {
     ) -> Vec<FileTreeEntry> {
         let tree = self.workspace.file_tree();
         let mut entries = if tree.selection().contains(&location) {
-            tree.snapshot()
-                .directories
-                .into_iter()
-                .flat_map(|directory| directory.children)
-                .filter(|entry| tree.selection().contains(&entry.location))
-                .collect::<Vec<_>>()
+            tree.selected_entries()
         } else {
             Vec::new()
         };
@@ -1220,30 +1234,41 @@ impl IdeSurface {
             });
         }
         // A selected directory already owns its descendants during copy, move and delete.
-        let parents = entries
+        let mut remote = HashMap::<String, HashSet<String>>::new();
+        let mut local = HashSet::new();
+        for entry in entries
             .iter()
             .filter(|entry| entry.kind == FileKind::Directory)
-            .map(|entry| entry.location.clone())
-            .collect::<Vec<_>>();
-        entries.retain(|entry| {
-            !parents.iter().any(|parent| {
-                parent != &entry.location
-                    && match (parent, &entry.location) {
-                        (
-                            IdeLocation::Remote {
-                                node_id: parent_node,
-                                path: parent_path,
-                            },
-                            IdeLocation::Remote { node_id, path },
-                        ) => parent_node == node_id && remote_path_contains_path(parent_path, path),
-                        (IdeLocation::Local { path: parent }, IdeLocation::Local { path }) => {
-                            path.starts_with(parent)
-                        }
-                        _ => false,
-                    }
-            })
+        {
+            match &entry.location {
+                IdeLocation::Remote { node_id, path } => {
+                    remote
+                        .entry(node_id.clone())
+                        .or_default()
+                        .insert(normalize_remote_path(path));
+                }
+                IdeLocation::Local { path } => {
+                    local.insert(path.clone());
+                }
+            }
+        }
+        // Only strict component ancestors on the same node can own an operation.
+        entries.retain(|entry| match &entry.location {
+            IdeLocation::Remote { node_id, path } => {
+                let Some(parents) = remote.get(node_id) else {
+                    return true;
+                };
+                let path = normalize_remote_path(path);
+                !path.match_indices('/').any(|(end, _)| {
+                    let prefix = &path[..end.max(1)];
+                    prefix != path && parents.contains(prefix)
+                })
+            }
+            IdeLocation::Local { path } => !path
+                .ancestors()
+                .skip(1)
+                .any(|parent| local.contains(parent)),
         });
-        entries.sort_by_key(|entry| entry.location.stable_key());
         entries
     }
 
@@ -3354,7 +3379,12 @@ mod shared_text_tests {
             );
             assert!(surface.saving_tabs.contains(&draft_tab));
             assert_eq!(
-                surface.workspace.buffer(draft_tab).unwrap().text.to_string(),
+                surface
+                    .workspace
+                    .buffer(draft_tab)
+                    .unwrap()
+                    .text
+                    .to_string(),
                 "!draft"
             );
         });

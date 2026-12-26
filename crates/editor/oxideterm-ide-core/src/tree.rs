@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 use crate::model::{FileTreeEntry, IdeLocation};
 
@@ -25,6 +26,7 @@ pub struct FileTreeState {
     expanded: HashSet<String>,
     selected: Option<IdeLocation>,
     selection: Vec<IdeLocation>,
+    selected_locations: Arc<HashSet<IdeLocation>>,
     selection_anchor: Option<IdeLocation>,
     directories: HashMap<String, DirectoryState>,
     // Structural revision for GPUI virtualization caches. Selection is not
@@ -61,6 +63,7 @@ impl FileTreeState {
 
     pub fn set_selected(&mut self, location: Option<IdeLocation>) {
         self.selection = location.iter().cloned().collect();
+        self.selected_locations = Arc::new(location.iter().cloned().collect());
         self.selection_anchor = location.clone();
         self.selected = location;
     }
@@ -69,34 +72,52 @@ impl FileTreeState {
         &self.selection
     }
 
-    pub fn select_entry(
+    pub fn selected_locations(&self) -> &Arc<HashSet<IdeLocation>> {
+        &self.selected_locations
+    }
+
+    pub fn select_entry<'a>(
         &mut self,
         location: IdeLocation,
-        visible: &[IdeLocation],
+        visible: impl IntoIterator<Item = &'a IdeLocation> + Clone,
         additive: bool,
         range: bool,
     ) {
         if range
             && let Some(anchor) = self.selection_anchor.as_ref()
             && let (Some(start), Some(end)) = (
-                visible.iter().position(|entry| entry == anchor),
-                visible.iter().position(|entry| entry == &location),
+                visible
+                    .clone()
+                    .into_iter()
+                    .position(|entry| entry == anchor),
+                visible
+                    .clone()
+                    .into_iter()
+                    .position(|entry| entry == &location),
             )
         {
             if !additive {
                 self.selection.clear();
+                self.selected_locations = Arc::default();
             }
-            for entry in &visible[start.min(end)..=start.max(end)] {
-                if !self.selection.contains(entry) {
+            let selected = Arc::make_mut(&mut self.selected_locations);
+            for entry in visible
+                .into_iter()
+                .skip(start.min(end))
+                .take(start.abs_diff(end) + 1)
+            {
+                if selected.insert(entry.clone()) {
                     self.selection.push(entry.clone());
                 }
             }
             self.selected = Some(location);
         } else if additive {
             if let Some(index) = self.selection.iter().position(|entry| entry == &location) {
+                Arc::make_mut(&mut self.selected_locations).remove(&location);
                 self.selection.remove(index);
                 self.selected = self.selection.last().cloned();
             } else {
+                Arc::make_mut(&mut self.selected_locations).insert(location.clone());
                 self.selection.push(location.clone());
                 self.selected = Some(location.clone());
             }
@@ -130,6 +151,19 @@ impl FileTreeState {
         self.revision = self.revision.saturating_add(1);
     }
 
+    pub fn selected_entries(&self) -> Vec<FileTreeEntry> {
+        let selected = &self.selected_locations;
+        let mut entries = self
+            .directories
+            .values()
+            .flat_map(|directory| &directory.children)
+            .filter(|entry| selected.contains(&entry.location))
+            .cloned()
+            .collect::<Vec<_>>();
+        entries.sort_by_cached_key(|entry| entry.location.stable_key());
+        entries
+    }
+
     pub fn children(&self, directory: &IdeLocation) -> Option<&[FileTreeEntry]> {
         self.directories
             .get(&directory.stable_key())
@@ -146,6 +180,7 @@ impl FileTreeState {
         self.expanded.clear();
         self.selected = None;
         self.selection.clear();
+        self.selected_locations = Arc::default();
         self.selection_anchor = None;
         self.directories.clear();
         self.bump_revision();
@@ -187,6 +222,7 @@ impl FileTreeState {
         Self {
             expanded: snapshot.expanded.into_iter().collect(),
             // Multi-selection is transient; the saved primary row remains the restore contract.
+            selected_locations: Arc::new(snapshot.selected.iter().cloned().collect()),
             selection: snapshot.selected.iter().cloned().collect(),
             selection_anchor: snapshot.selected.clone(),
             selected: snapshot.selected,

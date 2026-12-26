@@ -79,8 +79,8 @@ use oxideterm_gpui_ui::file_icons;
 const IDE_TREE_DEFAULT_WIDTH: f32 = 280.0;
 const IDE_TREE_MIN_WIDTH: f32 = 200.0;
 const IDE_TREE_MAX_WIDTH: f32 = 500.0;
-// The project header and editor tab strip share one workspace chrome baseline.
-const IDE_WORKSPACE_HEADER_HEIGHT: f32 = 36.0;
+// The project header and editor tab strip align with the main shell tabbar height.
+const IDE_WORKSPACE_HEADER_HEIGHT: f32 = 34.0;
 const IDE_TAB_PADDING_X: f32 = 12.0;
 const IDE_TAB_PADDING_Y: f32 = 6.0;
 const IDE_ICON_SIZE: f32 = 16.0;
@@ -423,6 +423,8 @@ pub struct IdeSurface {
     editors: HashMap<EditorTabId, Entity<TextEditorView>>,
     markdown_previews: HashMap<EditorTabId, MarkdownPreviewState>,
     loading_paths: HashSet<String>,
+    watch_reload: HashSet<String>,
+    expand_after_load: HashSet<String>,
     loading_file_tabs: HashSet<EditorTabId>,
     saving_tabs: HashSet<EditorTabId>,
     pending_saves: HashMap<EditorTabId, PendingFileSave>,

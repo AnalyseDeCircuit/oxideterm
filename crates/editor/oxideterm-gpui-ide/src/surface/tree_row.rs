@@ -1,11 +1,13 @@
 fn render_tree_row_virtual(
-    row: TreeRenderRow,
+    rows: &Arc<Vec<TreeRenderRow>>,
+    index: usize,
     selected_locations: &HashSet<IdeLocation>,
     loading_paths: &HashSet<String>,
     tokens: &ThemeTokens,
     entity: Entity<IdeSurface>,
 ) -> AnyElement {
-    let entry = row.entry;
+    let row = &rows[index];
+    let entry = &row.entry;
     let selected = selected_locations.contains(&entry.location);
     let is_dir = matches!(entry.kind, FileKind::Directory);
     let path_key = entry.location.stable_key();
@@ -21,8 +23,8 @@ fn render_tree_row_virtual(
     } else {
         rgba(0x00000000)
     };
-    let left_entry = entry.clone();
-    let right_entry = entry.clone();
+    let left_rows = rows.clone();
+    let right_rows = rows.clone();
     let context_menu_entity = entity.clone();
 
     div()
@@ -43,7 +45,7 @@ fn render_tree_row_virtual(
                 let _ = entity.update(cx, |this, cx| {
                     window.focus(&this.focus_handle, cx);
                     this.tree_context_menu = None;
-                    this.select_tree_row(left_entry.clone(), event.modifiers, cx);
+                    this.select_tree_row(left_rows[index].entry.clone(), event.modifiers, cx);
                     cx.stop_propagation();
                 });
             }
@@ -52,6 +54,7 @@ fn render_tree_row_virtual(
             move |event: &MouseDownEvent, window, cx| {
                 let _ = context_menu_entity.update(cx, |this, cx| {
                     window.focus(&this.focus_handle, cx);
+                    let right_entry = &right_rows[index].entry;
                     this.open_tree_context_menu(
                         right_entry.location.clone(),
                         matches!(right_entry.kind, FileKind::Directory),
@@ -103,7 +106,7 @@ fn render_tree_row_virtual(
                 } else {
                     tokens.ui.text_muted
                 }))
-                .child(entry.name),
+                .child(entry.name.clone()),
         )
         .into_any_element()
 }

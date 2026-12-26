@@ -110,6 +110,10 @@ impl IdeWorkspace {
         self.project.as_ref().map(|project| &project.root)
     }
 
+    pub fn project_title(&self) -> Option<&str> {
+        self.project.as_ref().map(|project| project.title.as_str())
+    }
+
     pub fn set_active_tab(&mut self, tab_id: EditorTabId) -> Result<(), WorkspaceError> {
         if self.tabs.iter().any(|tab| tab.id == tab_id) {
             self.active_tab = Some(tab_id);
@@ -164,10 +168,10 @@ impl IdeWorkspace {
         Ok(())
     }
 
-    pub fn select_tree_entries(
+    pub fn select_tree_entries<'a>(
         &mut self,
         location: IdeLocation,
-        visible: &[IdeLocation],
+        visible: impl IntoIterator<Item = &'a IdeLocation> + Clone,
         additive: bool,
         range: bool,
     ) -> Result<(), WorkspaceError> {

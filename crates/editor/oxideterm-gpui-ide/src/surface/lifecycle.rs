@@ -37,6 +37,8 @@ impl IdeSurface {
             editors: HashMap::new(),
             markdown_previews: HashMap::new(),
             loading_paths: HashSet::new(),
+            watch_reload: HashSet::new(),
+            expand_after_load: HashSet::new(),
             loading_file_tabs: HashSet::new(),
             saving_tabs: HashSet::new(),
             pending_saves: HashMap::new(),
@@ -246,6 +248,9 @@ impl IdeSurface {
         self.last_error = None;
         self.conflict_state = None;
         self.loading_paths.clear();
+        self.watch_reload.clear();
+        self.expand_after_load.clear();
+        self.tree_rows_cache = None;
         self.loading_file_tabs.clear();
         self.saving_tabs.clear();
         self.pending_saves.clear();

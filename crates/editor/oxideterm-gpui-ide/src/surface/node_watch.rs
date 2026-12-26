@@ -6,16 +6,18 @@ impl IdeSurface {
         let Some(node_id) = self.node_id.clone() else {
             return;
         };
-        let Some(root_path) = self.root_path.clone() else {
+        let Some(root) = self.desktop.watched_root_path.as_deref() else {
             return;
         };
-        let path = normalize_remote_path(&path);
-        let root_path = normalize_remote_path(&root_path);
-        if path != root_path && !path.starts_with(&format!("{}/", root_path.trim_end_matches('/')))
+        if path != root
+            && !path
+                .strip_prefix(root.trim_end_matches('/'))
+                .is_some_and(|rest| rest.starts_with('/'))
         {
             return;
         }
-        self.load_directory(IdeLocation::remote(node_id, path), None, cx);
+        self.clear_search_cache();
+        self.request_directory(IdeLocation::remote(node_id, path), None, false, cx);
     }
 
     fn start_agent_watch_if_ready(&mut self, cx: &mut Context<Self>) {
@@ -76,7 +78,6 @@ impl IdeSurface {
                                 {
                                     return false;
                                 }
-                                this.clear_search_cache();
                                 this.refresh_tree_for_watch_path(refresh_path, cx);
                                 true
                             })
@@ -125,6 +126,7 @@ impl IdeSurface {
 
     fn stop_agent_watch_with_restart(&mut self, restart_after_stop: bool, cx: &mut Context<Self>) {
         self.desktop.agent_watch_generation = self.desktop.agent_watch_generation.wrapping_add(1);
+        self.watch_reload.clear();
         self.desktop.agent_watch_task = None;
         self.desktop.agent_watch_retry_task = None;
         if let Some(abort_handle) = self.desktop.agent_watch_backend_abort.take() {

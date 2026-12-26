@@ -387,16 +387,10 @@ impl AsyncIdeFileSystem for NodeSftpIdeFileSystem {
                 Box::pin(async move {
                     let sftp = sftp.lock().await;
                     let entries = sftp
-                        .list_dir(
-                            &path,
-                            Some(ListFilter {
-                                show_hidden: true,
-                                pattern: None,
-                                sort: oxideterm_sftp::SortOrder::Name,
-                            }),
-                        )
+                        .list_dir_unsorted(&path)
                         .await
                         .map_err(map_sftp_error)?;
+                    drop(sftp);
                     Ok(entries
                         .into_iter()
                         .map(|entry| file_tree_entry(&node_id, entry))
@@ -543,7 +537,7 @@ async fn get_git_branch_inner(
 fn file_tree_entry(node_id: &NodeId, entry: FileInfo) -> FileTreeEntry {
     let version = version_from_remote(&entry);
     FileTreeEntry {
-        location: IdeLocation::remote(node_id.0.clone(), entry.path.clone()),
+        location: IdeLocation::remote(node_id.0.clone(), entry.path),
         is_symlink: entry.is_symlink,
         kind: match entry.file_type {
             FileType::File => FileKind::File,
