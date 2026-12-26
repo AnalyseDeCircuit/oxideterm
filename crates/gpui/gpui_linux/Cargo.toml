@@ -74,11 +74,10 @@ path = "src/gpui_platform_linux.rs"
 doctest = false
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.accesskit]
-version = "0.24.0"
-features = ["enumn"]
+workspace = true
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.accesskit_unix]
-version = "0.22"
+workspace = true
 optional = true
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.anyhow]

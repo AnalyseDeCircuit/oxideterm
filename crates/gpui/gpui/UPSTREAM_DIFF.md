@@ -5,10 +5,13 @@ against their pristine crates.io archives, not against the last OxideTerm
 commit or the old Longbridge tree. Paths below are relative to `crates/gpui/`.
 See the [patch ledger](OXIDETERM_PATCHES.md) for behavior and refresh instructions.
 
+The core, macOS, Windows and Linux manifests inherit AccessKit dependencies
+from the workspace so each native adapter uses the same tree types as GPUI.
+
 ## How to read the comparison
 
 - **Changed**, **Added** and **Omitted** refer to byte differences, local-only
-  files and archive-only files. Across `src/`, 95 published files differ,
+  files and archive-only files. Across `src/`, 96 published files differ,
   19 files are local additions (including two font fixtures), and none are
   missing. Manifests, build scripts and other non-example files are listed
   separately from that count in the same tables.
@@ -105,7 +108,8 @@ already modified file affect its maintenance contract.
 | `gpui/src/text_system/line_layout.rs` | Changed | Local: capacity accounting and layout reuse |
 | `gpui/src/text_system/line_wrapper.rs` | Changed | Mixed: letter spacing and wrapping metrics |
 | `gpui/src/transition.rs` | Added | CE: transition state and scheduling |
-| `gpui/src/window.rs` | Changed | Mixed: CE backdrop filter, local texture updates, drawing and input |
+| `gpui/src/window.rs` | Changed | Mixed: CE backdrop filter, local texture updates, drawing, input and AccessKit tree initialization |
+| `gpui/src/window/a11y.rs` | Changed | Compatibility: use AccessKit 0.25 TreeInfo for accessibility updates |
 | `gpui/src/window/animated_path.rs` | Added | Local: bounded path animation |
 | `gpui/src/window/animated_path/tests.rs` | Added | Local: path animation and reuse checks |
 | `gpui/src/window/prompts.rs` | Changed | Local: prompt ownership across asynchronous responses |

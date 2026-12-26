@@ -281,10 +281,10 @@ oxideterm-x11-forwarding = { path = "crates/connection/oxideterm-x11-forwarding"
 russh-sftp = { path = "crates/vendor/russh-sftp" }
 
 # External dependencies
-accesskit = { version = "0.24.0", features = ["enumn"] }
-accesskit_macos = "0.26.0"
-accesskit_unix = "0.22.0"
-accesskit_windows = "0.34"
+accesskit = { version = "0.25.2", features = ["enumn"] }
+accesskit_macos = "0.27.3"
+accesskit_unix = "0.24"
+accesskit_windows = "0.35"
 oxideterm-pty = { path = "crates/terminal/oxideterm-pty" }
 oxideterm-terminal-attributes = { path = "crates/terminal/oxideterm-terminal-engine/attributes", default-features = false }
 agent-client-protocol = { version = "=2.0.0", features = ["unstable"] }

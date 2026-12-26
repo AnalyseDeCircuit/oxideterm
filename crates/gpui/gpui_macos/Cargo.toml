@@ -55,11 +55,10 @@ default-features = false
 package = "gpui"
 
 [target.'cfg(target_os = "macos")'.dependencies.accesskit]
-version = "0.24.0"
-features = ["enumn"]
+workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies.accesskit_macos]
-version = "0.26.0"
+workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies.anyhow]
 version = "1.0.86"

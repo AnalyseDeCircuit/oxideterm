@@ -61,11 +61,10 @@ features = ["test-support"]
 package = "gpui"
 
 [target.'cfg(target_os = "windows")'.dependencies.accesskit]
-version = "0.24.0"
-features = ["enumn"]
+workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies.accesskit_windows]
-version = "0.34"
+workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies.anyhow]
 version = "1.0.86"

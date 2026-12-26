@@ -145,8 +145,7 @@ name = "eq_hash"
 path = "tests/eq_hash.rs"
 
 [dependencies.accesskit]
-version = "0.24.0"
-features = ["enumn"]
+workspace = true
 
 [dependencies.anyhow]
 version = "1.0.86"

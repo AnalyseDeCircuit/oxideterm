@@ -11,6 +11,13 @@ The local `gpui` manifest inherits `oxideterm-image-decoder` from
 `[workspace.dependencies]`. Keep that dependency when refreshing upstream;
 the decoder lives in `crates/media/oxideterm-image-decoder`.
 
+Keep the core and native backends on the workspace AccessKit versions from
+[GPUI #336](https://github.com/zed-industries/gpui/pull/336). The original
+0.3.0 manifests select `accesskit_macos` 0.26, which lacks the
+[macOS KVO fix](https://github.com/AccessKit/accesskit/pull/835)
+required when releasing a window observed by AppKit's Touch Bar. Preserve the
+explicit adapter drop in `MacWindow` to break the content-view retain cycle.
+
 [UPSTREAM_BASELINE.toml](./UPSTREAM_BASELINE.toml) records the eight registry
 checksums and each archive's original directory and revision from
 `.cargo_vcs_info.json`. The previous Longbridge snapshot was based on
