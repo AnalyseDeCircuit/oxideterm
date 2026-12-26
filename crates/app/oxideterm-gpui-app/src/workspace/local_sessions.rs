@@ -433,7 +433,7 @@ impl WorkspaceApp {
         (tokio_util::task::AbortOnDropHandle::new(worker), close)
     }
 
-    fn report_local_pre_connect_failure(
+    pub(in crate::workspace) fn report_local_pre_connect_failure(
         &mut self,
         failure: oxideterm_terminal::LocalCommandFailure,
         i18n: &oxideterm_i18n::I18n,

@@ -18,7 +18,6 @@ use std::time::SystemTime;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum IdeReconnectRestoreStatus {
     Skipped,
-    Restored,
     Pending,
 }
 
@@ -240,7 +239,7 @@ impl WorkspaceApp {
         &mut self,
         node_ids: &[NodeId],
         cx: &mut Context<Self>,
-    ) -> Option<ReconnectIdeSnapshot> {
+    ) -> Vec<(u64, ReconnectIdeSnapshot)> {
         self.ide_workspace.update(cx, |workspace, cx| {
             workspace.reconnect_snapshot_for_nodes(node_ids, cx)
         })
@@ -251,6 +250,32 @@ impl WorkspaceApp {
         node_id: &NodeId,
         cx: &mut Context<Self>,
     ) -> IdeReconnectRestoreStatus {
+        if let Some(job) = self.workspace_runtime.read(cx).recovery_job(node_id)
+            && !job.snapshot.ide_projects.is_empty()
+        {
+            if !self.node_allows_ide(node_id) {
+                return IdeReconnectRestoreStatus::Skipped;
+            }
+            let mut pending = false;
+            for (tab, snapshot) in &job.snapshot.ide_projects {
+                if snapshot.connection_id != node_id.0 {
+                    continue;
+                }
+                let token = format!("{}:{tab}", job.job_id);
+                if self.ide_workspace.update(cx, |workspace, cx| {
+                    workspace.restore_captured_project(*tab, token.clone(), snapshot.clone(), cx)
+                }) {
+                    self.workspace_runtime
+                        .update(cx, |runtime, _| runtime.await_project(node_id, *tab, token));
+                    pending = true;
+                }
+            }
+            return if pending {
+                IdeReconnectRestoreStatus::Pending
+            } else {
+                IdeReconnectRestoreStatus::Skipped
+            };
+        }
         let Some((ide_snapshot, snapshot_at)) = self
             .workspace_runtime
             .read(cx)
@@ -300,14 +325,11 @@ impl WorkspaceApp {
             )
         });
         self.invalidate_tab_affinities(cx);
-        let (tab_id, same_project_open) = match restore {
+        let tab_id = match restore {
             ExistingReconnectRestore::Suppressed | ExistingReconnectRestore::Failed => {
                 return IdeReconnectRestoreStatus::Skipped;
             }
-            ExistingReconnectRestore::Restored {
-                tab_id,
-                same_project_was_open,
-            } => (tab_id, same_project_was_open),
+            ExistingReconnectRestore::Restored { tab_id, .. } => tab_id,
             ExistingReconnectRestore::Missing(ide_snapshot) => {
                 let tab_id = self.alloc_tab_id(cx);
                 let tokens = self.tokens;
@@ -340,7 +362,7 @@ impl WorkspaceApp {
                     },
                     cx,
                 );
-                (tab_id, false)
+                tab_id
             }
         };
 
@@ -358,11 +380,7 @@ impl WorkspaceApp {
         // Re-register only after the real surface has restored its new node owner.
         self.register_ai_runtime_ide_surface_owner(tab_id, &target_node_id, cx);
         cx.notify();
-        if same_project_open {
-            IdeReconnectRestoreStatus::Restored
-        } else {
-            IdeReconnectRestoreStatus::Pending
-        }
+        IdeReconnectRestoreStatus::Pending
     }
 
     pub(super) fn mark_ide_interrupted_for_node(
@@ -551,6 +569,21 @@ impl WorkspaceApp {
                 self.register_ai_runtime_ide_surface_owner(*tab_id, node_id, cx);
             }
             IdeWorkspaceEvent::SurfaceClosed { tab_id } => {
+                if let Some(token) = self
+                    .workspace_runtime
+                    .read(cx)
+                    .closed_project_token(tab_id.0)
+                    && let Some((node, _, true)) = self
+                        .workspace_runtime
+                        .update(cx, |runtime, _| runtime.finish_project(&token, None))
+                {
+                    self.complete_pending_ide_reconnect_restore(
+                        &node,
+                        oxideterm_ssh::PhaseResult::Skipped,
+                        "IDE surface closed".into(),
+                        cx,
+                    );
+                }
                 self.ai
                     .authority
                     .update(cx, |runtime, _cx| runtime.revoke_ide_surface(*tab_id));
@@ -563,12 +596,42 @@ impl WorkspaceApp {
                 result,
                 message,
             } => {
-                self.complete_pending_ide_reconnect_restore(
-                    reconnect_node_id,
-                    *result,
-                    message.clone(),
-                    cx,
-                );
+                let ok = *result == oxideterm_ssh::PhaseResult::Ok;
+                let completed = self.workspace_runtime.update(cx, |runtime, _| {
+                    runtime.finish_project(&reconnect_node_id.0, Some(ok))
+                });
+                if let Some((node, tab, last)) = completed {
+                    if ok
+                        && self.ide_workspace.read(cx).node_for_tab(TabId(tab)) == Some(&node)
+                        && self.node_allows_ide(&node)
+                    {
+                        self.register_ai_runtime_ide_surface_owner(TabId(tab), &node, cx);
+                    }
+                    if !last {
+                        return;
+                    }
+                    self.complete_pending_ide_reconnect_restore(
+                        &node,
+                        *result,
+                        "IDE restore finished".into(),
+                        cx,
+                    );
+                } else if self
+                    .workspace_runtime
+                    .read(cx)
+                    .recovery_job(reconnect_node_id)
+                    .is_some_and(|job| {
+                        job.status == oxideterm_ssh::ReconnectPhase::RestoreIde
+                            && job.snapshot.ide_projects.is_empty()
+                    })
+                {
+                    self.complete_pending_ide_reconnect_restore(
+                        reconnect_node_id,
+                        *result,
+                        message.clone(),
+                        cx,
+                    );
+                }
             }
         }
     }

@@ -169,6 +169,7 @@ pub struct BleGattSharedState {
     /// Zero means the MTU has not been negotiated yet.
     negotiated_mtu: std::sync::atomic::AtomicU16,
     connected: std::sync::atomic::AtomicBool,
+    released: tokio_util::sync::CancellationToken,
 }
 
 impl BleGattSharedState {
@@ -186,6 +187,7 @@ impl BleGattSharedState {
             services: std::sync::Mutex::new(Vec::new()),
             negotiated_mtu: std::sync::atomic::AtomicU16::new(0),
             connected: std::sync::atomic::AtomicBool::new(false),
+            released: tokio_util::sync::CancellationToken::new(),
         }
     }
 
@@ -274,6 +276,10 @@ impl BleGattHandle {
         state: Arc<BleGattSharedState>,
     ) -> Self {
         Self { command_tx, state }
+    }
+
+    pub async fn wait_for_release(&self) {
+        self.state.released.cancelled().await;
     }
 
     pub fn shared_state(&self) -> &BleGattSharedState {
@@ -565,7 +571,8 @@ impl BleSession {
         let mut worker = None;
         if let Some(runtime) = runtime.as_ref() {
             let worker_config = config.clone();
-            worker = Some(runtime.spawn(run_ble_worker(
+            let released = gatt_state.released.clone().drop_guard();
+            let job = run_ble_worker(
                 worker_config,
                 adapter_guard,
                 resolved_link,
@@ -576,7 +583,11 @@ impl BleSession {
                 input_activity,
                 close_token.clone(),
                 i18n.clone(),
-            )));
+            );
+            worker = Some(runtime.spawn(async move {
+                job.await;
+                drop(released);
+            }));
         } else {
             let _ = worker_tx.send_control(BleWorkerEvent::Failed(
                 i18n.t("terminal.ble.runtime_init_failed"),

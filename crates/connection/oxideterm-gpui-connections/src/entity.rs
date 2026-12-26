@@ -137,6 +137,15 @@ pub enum KeyboardInteractiveSubmitResult {
 pub(crate) struct SftpOpen {
     pub(crate) ticket: std::sync::Weak<Option<u64>>,
     pub(crate) console: bool,
+    pub(crate) lifetime: OpenLifetime,
+}
+
+#[derive(Default)]
+pub(crate) struct OpenLifetime(pub(crate) tokio_util::sync::CancellationToken);
+impl Drop for OpenLifetime {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
 }
 
 impl ConnectionFlowEntity {
@@ -729,6 +738,17 @@ impl ConnectionFlowEntity {
         true
     }
 
+    pub fn cancel_saved_sftp_open(&mut self, id: &str) {
+        self.sftp_opens.remove(id);
+        self.pending_sftp_pair_launches
+            .retain(|_, launch| launch.saved_profile_id != id);
+    }
+
+    pub fn cancel_pending_sftp_opens(&mut self) {
+        self.sftp_opens.clear();
+        self.pending_sftp_pair_launches.clear();
+    }
+
     pub fn stage_sftp_pair_launch(&mut self, launch: PendingStandaloneSftpPairLaunch) -> String {
         let token = uuid::Uuid::new_v4().to_string();
         self.pending_sftp_pair_launches
@@ -785,7 +805,16 @@ impl ConnectionFlowEntity {
             return false;
         };
         // Pending endpoint configs still own credentials until the SFTP runtime adopts them.
-        self.pending_sftp_pair_launches.clear();
+        let mut closing = Vec::new();
+        self.sftp_opens.retain(|id, open| {
+            let draft = open.ticket.upgrade().is_some_and(|owner| owner.is_some());
+            if draft {
+                closing.push(id.clone());
+            }
+            !draft
+        });
+        self.pending_sftp_pair_launches
+            .retain(|_, launch| !closing.contains(&launch.saved_profile_id));
         self.form.close_select();
         self.password_load_task = None;
         if let Some(form) = self.form.form.as_mut() {

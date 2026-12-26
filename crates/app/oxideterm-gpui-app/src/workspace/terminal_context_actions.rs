@@ -111,6 +111,7 @@ impl WorkspaceApp {
             node_id,
             initial_discovery_channel,
             false,
+            None,
             cx,
         )
     }
@@ -121,15 +122,16 @@ impl WorkspaceApp {
         node_id: &NodeId,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.reconnect_ssh_terminal_session_inner(session_id, node_id, false, true, cx)
+        self.reconnect_ssh_terminal_session_inner(session_id, node_id, false, true, None, cx)
     }
 
-    fn reconnect_ssh_terminal_session_inner(
+    pub(in crate::workspace) fn reconnect_ssh_terminal_session_inner(
         &mut self,
         session_id: TerminalSessionId,
         node_id: &NodeId,
         initial_discovery_channel: bool,
         force_reopen: bool,
+        reply: Option<tokio::sync::oneshot::Sender<bool>>,
         cx: &mut Context<Self>,
     ) -> bool {
         if !self
@@ -168,6 +170,9 @@ impl WorkspaceApp {
             .map(|connection| connection.connection_id().to_string());
         if !force_reopen && reuse_connection_id.is_some() && pane.read(cx).lifecycle().is_running()
         {
+            if let Some(reply) = reply {
+                let _ = reply.send(pane.read(cx).shared_session().lock().ssh_shell_started());
+            }
             return false;
         }
         let term_type_override = pane
@@ -191,7 +196,11 @@ impl WorkspaceApp {
                     config
                 }
             })
-            .and_then(|config| pane.update(cx, |pane, cx| pane.reconnect_ssh(config, cx)));
+            .and_then(|config| {
+                pane.update(cx, |pane, cx| {
+                    pane.reconnect_ssh(config.with_shell_reply(reply), cx)
+                })
+            });
         if let Err(error) = result {
             pane.update(cx, |pane, cx| pane.set_ssh_reconnect_pending(false, cx));
             self.push_command_palette_toast(

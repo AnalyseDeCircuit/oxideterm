@@ -798,6 +798,7 @@ impl SftpWorkspaceEntity {
             } => {
                 if self.retry_local_collision(id, &remote_id, &transfer_id, effects, cx) {
                     effects.push_back(SftpWorkspaceEffect::TransferFinishedForReconnect {
+                        id,
                         remote_id,
                         transfer_id,
                         success: false,
@@ -826,6 +827,7 @@ impl SftpWorkspaceEntity {
             } => {
                 let success = result.is_ok();
                 effects.push_back(SftpWorkspaceEffect::TransferFinishedForReconnect {
+                    id,
                     remote_id: remote_id.clone(),
                     transfer_id,
                     success,
@@ -850,34 +852,6 @@ impl SftpWorkspaceEntity {
                     refresh.recovery = true;
                 }
                 self.reap_closed_elevations(effects);
-                true
-            }
-            SftpWorkerResult::ResumeIncompleteTransferLoaded {
-                remote_id,
-                transfer_id,
-                result,
-            } => {
-                let launch = match result {
-                    Ok(progress) if progress.is_incomplete() => {
-                        let show_in_current_view =
-                            self.current_remote_id.as_ref() == Some(&remote_id);
-                        self.prepare_reconnect_resume(
-                            remote_id.clone(),
-                            progress,
-                            show_in_current_view,
-                        )
-                    }
-                    Ok(_) | Err(_) => None,
-                };
-                if let Some(launch) = launch {
-                    effects.push_back(SftpWorkspaceEffect::StartTransfer(launch));
-                } else {
-                    effects.push_back(SftpWorkspaceEffect::TransferFinishedForReconnect {
-                        remote_id,
-                        transfer_id,
-                        success: false,
-                    });
-                }
                 true
             }
             SftpWorkerResult::RemoteMutationComplete {

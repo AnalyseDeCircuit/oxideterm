@@ -819,9 +819,14 @@ impl WorkspaceApp {
                 Some(BrowserEffect::Toast(title, description, variant)) => {
                     self.push_sftp_toast(title, description, variant, cx)
                 }
-                Some(BrowserEffect::Reconnect(id, transfer, success)) => {
-                    self.on_sftp_transfer_finished_for_reconnect(&id, &transfer, success, cx)
-                }
+                Some(BrowserEffect::Reconnect(id, transfer, id_no, success)) => self
+                    .on_sftp_transfer_finished_for_reconnect(
+                        &id,
+                        &transfer,
+                        Some(id_no),
+                        success,
+                        cx,
+                    ),
                 Some(BrowserEffect::Notice(notice)) => self.push_workspace_notice(notice, cx),
                 Some(BrowserEffect::ReloadPair) => self.request_sftp_pair_primary_load(cx),
                 None => {}

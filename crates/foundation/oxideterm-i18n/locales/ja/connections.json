@@ -101,6 +101,7 @@
     "reconnect": {
       "cancelled": "再接続がキャンセルされました",
       "completed": "接続が復元されました。{{count}} 個のサービスが回復しました",
+      "partial": "再接続しました。{{count}} 件のサービスを復元しましたが、一部は失敗しました。",
       "failed": "再接続に失敗しました: {{error}}",
       "recovered": "接続が回復しました — セッション保持",
       "ssh_restored": "SSH 接続が復元されました",

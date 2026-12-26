@@ -18,11 +18,12 @@ async fn run_gate(
     command: zeroize::Zeroizing<String>,
     tx: &ActiveDeliverySender<SshConnectionWorkerResult>,
     i18n: &oxideterm_i18n::I18n,
+    cancel: tokio_util::sync::CancellationToken,
 ) -> Result<(), String> {
     let wake = tx.wake();
     tokio::task::spawn_blocking(move || {
         run_pre_connect_command_cancellable(command.as_str(), PRE_CONNECT_COMMAND_TIMEOUT, || {
-            wake.is_stopped()
+            wake.is_stopped() || cancel.is_cancelled()
         })
     })
     .await
@@ -32,6 +33,7 @@ async fn run_gate(
 
 pub fn preflight(
     runtime: tokio::runtime::Handle,
+    cancel: tokio_util::sync::CancellationToken,
     mut config: SshConfig,
     title: String,
     mut intent: SshConnectionIntent,
@@ -57,116 +59,128 @@ pub fn preflight(
             .for_discovery_open(worker_config.discovery_origin.as_ref()),
     );
     runtime.spawn(async move {
-        let mut worker_config = worker_config;
-        if let Some(command) = worker_config.pre_connect_command.as_deref().filter(|_| {
-            !matches!(&intent, SshConnectionIntent::Et(_)) || !worker_config.pre_connect_completed
-        }) {
-            if let Err(message) =
-                run_gate(zeroize::Zeroizing::new(command.to_owned()), &tx, &i18n).await
-            {
-                if tx.wake().is_stopped() {
-                    return;
+        let gate_cancel = cancel.clone();
+        cancel
+            .run_until_cancelled(async move {
+                let mut worker_config = worker_config;
+                if let Some(command) = worker_config.pre_connect_command.as_deref().filter(|_| {
+                    !matches!(&intent, SshConnectionIntent::Et(_))
+                        || !worker_config.pre_connect_completed
+                }) {
+                    if let Err(message) = run_gate(
+                        zeroize::Zeroizing::new(command.to_owned()),
+                        &tx,
+                        &i18n,
+                        gate_cancel,
+                    )
+                    .await
+                    {
+                        if tx.wake().is_stopped() {
+                            return;
+                        }
+                        let _ = tx.send(SshConnectionWorkerResult::Preflight {
+                            config: worker_config,
+                            upstream_proxy,
+                            title: worker_title,
+                            intent,
+                            host,
+                            port,
+                            checked_hop: None,
+                            status: HostKeyStatus::Error { message },
+                        });
+                        return;
+                    }
+                    // Host-key preflight already satisfied the gate for this attempt;
+                    // the node transport starts without repeating it.
+                    worker_config.pre_connect_completed = true;
+                }
+                let (mut checked_host, mut checked_port, checked_hop, mut status) =
+                    if routed_preflight {
+                        // Keep the original launch available for the endpoint-specific approval prompt.
+                        let mut route_config = worker_config.clone();
+                        route_config.upstream_proxy = upstream_proxy.clone();
+                        SshTransportClient::new(route_config)
+                            .with_prompt_handler(prompt_handler)
+                            .with_managed_key_resolver(managed_key_resolver)
+                            .preflight_route_host_key_step()
+                            .await
+                    }
+                    // A direct ET endpoint accepted in the form is fingerprint-pinned for bootstrap.
+                    // Continue to its independent jumphost without re-prompting for the target.
+                    else if matches!(&intent, SshConnectionIntent::Et(_))
+                        && worker_config.expected_host_key_fingerprint.is_some()
+                    {
+                        (host.clone(), port, None, HostKeyStatus::Verified)
+                    } else if upstream_proxy.is_none()
+                        && matches!(
+                            &intent,
+                            SshConnectionIntent::Connect(_)
+                                | SshConnectionIntent::ConnectSaved { .. }
+                                | SshConnectionIntent::ConnectTemporary
+                                | SshConnectionIntent::Mosh(_)
+                                | SshConnectionIntent::Et(_)
+                                | SshConnectionIntent::StandaloneSftp { .. }
+                                | SshConnectionIntent::StandaloneSftpSecondary { .. }
+                        )
+                    {
+                        (
+                            host.clone(),
+                            port,
+                            None,
+                            worker_config.preflight_direct_terminal().await,
+                        )
+                    } else {
+                        (
+                            host.clone(),
+                            port,
+                            None,
+                            check_host_key_with_route(
+                                &host,
+                                port,
+                                connect_timeout_seconds,
+                                upstream_proxy.as_ref(),
+                                worker_config.proxy_command.as_ref(),
+                                worker_config.legacy_ssh_compatibility,
+                                &worker_config.ssh_algorithms,
+                            )
+                            .await,
+                        )
+                    };
+                if matches!(status, HostKeyStatus::Verified)
+                    && let SshConnectionIntent::Et(options) = &mut intent
+                    && let Some(jump) = &mut options.jumphost
+                    && jump.ssh.expected_host_key_fingerprint.is_none()
+                {
+                    // This check owns no connection lease; ET bootstrap owns both authenticated endpoints.
+                    checked_host = jump.ssh.host.clone();
+                    checked_port = jump.ssh.port;
+                    jump.checking_host_key = true;
+                    status = check_host_key_with_route(
+                        &checked_host,
+                        checked_port,
+                        jump.ssh.timeout_secs,
+                        None,
+                        None,
+                        jump.ssh.legacy_ssh_compatibility,
+                        &jump.ssh.ssh_algorithms,
+                    )
+                    .await;
+                    if matches!(status, HostKeyStatus::Verified) {
+                        jump.checking_host_key = false;
+                    }
                 }
                 let _ = tx.send(SshConnectionWorkerResult::Preflight {
                     config: worker_config,
                     upstream_proxy,
                     title: worker_title,
                     intent,
-                    host,
-                    port,
-                    checked_hop: None,
-                    status: HostKeyStatus::Error { message },
+                    host: checked_host,
+                    port: checked_port,
+                    checked_hop,
+                    status,
                 });
-                return;
-            }
-            // Host-key preflight already satisfied the gate for this attempt;
-            // the node transport starts without repeating it.
-            worker_config.pre_connect_completed = true;
-        }
-        let (mut checked_host, mut checked_port, checked_hop, mut status) = if routed_preflight {
-            // Keep the original launch available for the endpoint-specific approval prompt.
-            let mut route_config = worker_config.clone();
-            route_config.upstream_proxy = upstream_proxy.clone();
-            SshTransportClient::new(route_config)
-                .with_prompt_handler(prompt_handler)
-                .with_managed_key_resolver(managed_key_resolver)
-                .preflight_route_host_key_step()
-                .await
-        }
-        // A direct ET endpoint accepted in the form is fingerprint-pinned for bootstrap.
-        // Continue to its independent jumphost without re-prompting for the target.
-        else if matches!(&intent, SshConnectionIntent::Et(_))
-            && worker_config.expected_host_key_fingerprint.is_some()
-        {
-            (host.clone(), port, None, HostKeyStatus::Verified)
-        } else if upstream_proxy.is_none()
-            && matches!(
-                &intent,
-                SshConnectionIntent::Connect(_)
-                    | SshConnectionIntent::ConnectSaved { .. }
-                    | SshConnectionIntent::ConnectTemporary
-                    | SshConnectionIntent::Mosh(_)
-                    | SshConnectionIntent::Et(_)
-                    | SshConnectionIntent::StandaloneSftp { .. }
-                    | SshConnectionIntent::StandaloneSftpSecondary { .. }
-            )
-        {
-            (
-                host.clone(),
-                port,
-                None,
-                worker_config.preflight_direct_terminal().await,
-            )
-        } else {
-            (
-                host.clone(),
-                port,
-                None,
-                check_host_key_with_route(
-                    &host,
-                    port,
-                    connect_timeout_seconds,
-                    upstream_proxy.as_ref(),
-                    worker_config.proxy_command.as_ref(),
-                    worker_config.legacy_ssh_compatibility,
-                    &worker_config.ssh_algorithms,
-                )
-                .await,
-            )
-        };
-        if matches!(status, HostKeyStatus::Verified)
-            && let SshConnectionIntent::Et(options) = &mut intent
-            && let Some(jump) = &mut options.jumphost
-            && jump.ssh.expected_host_key_fingerprint.is_none()
-        {
-            // This check owns no connection lease; ET bootstrap owns both authenticated endpoints.
-            checked_host = jump.ssh.host.clone();
-            checked_port = jump.ssh.port;
-            jump.checking_host_key = true;
-            status = check_host_key_with_route(
-                &checked_host,
-                checked_port,
-                jump.ssh.timeout_secs,
-                None,
-                None,
-                jump.ssh.legacy_ssh_compatibility,
-                &jump.ssh.ssh_algorithms,
-            )
+            })
             .await;
-            if matches!(status, HostKeyStatus::Verified) {
-                jump.checking_host_key = false;
-            }
-        }
-        let _ = tx.send(SshConnectionWorkerResult::Preflight {
-            config: worker_config,
-            upstream_proxy,
-            title: worker_title,
-            intent,
-            host: checked_host,
-            port: checked_port,
-            checked_hop,
-            status,
-        });
     });
 }
 
@@ -202,7 +216,7 @@ pub fn preflight_tree_step(
         let _parent_handoff = parent_handoff;
         // A restored root may depend on a local command to establish its route.
         if let Some(command) = gate {
-            if let Err(message) = run_gate(command, &tx, &i18n).await {
+            if let Err(message) = run_gate(command, &tx, &i18n, Default::default()).await {
                 let _ = tx.send(SshConnectionWorkerResult::SessionTreePreflight {
                     context: preflight_context,
                     status: HostKeyStatus::Error { message },
@@ -286,19 +300,29 @@ pub fn test_ssh(
 }
 
 async fn open_sftp_endpoint(
+    cancel: &tokio_util::sync::CancellationToken,
     config: SshConfig,
     registry: &SshConnectionRegistry,
     consumer: &ConnectionConsumer,
     prompt: Arc<NativeSshPromptHandler>,
     resolver: ManagedKeyResolver,
 ) -> Result<oxideterm_ssh::SshConnectionHandle, String> {
-    let handle = SshTransportClient::new(config)
-        .with_prompt_handler(prompt)
-        .with_managed_key_resolver(resolver)
-        .connect_dedicated_node_with_registry(registry.clone(), consumer.clone())
+    let handle = cancel
+        .run_until_cancelled(
+            SshTransportClient::new(config)
+                .with_prompt_handler(prompt)
+                .with_managed_key_resolver(resolver)
+                .connect_dedicated_node_with_registry(registry.clone(), consumer.clone()),
+        )
         .await
+        .ok_or_else(|| "Open cancelled".to_owned())?
         .map_err(|error| error.to_string())?;
-    if let Err(error) = handle.acquire_sftp().await {
+    if let Err(error) = cancel
+        .run_until_cancelled(handle.acquire_sftp())
+        .await
+        .ok_or_else(|| "Open cancelled".to_owned())
+        .and_then(|result| result.map_err(|e| e.to_string()))
+    {
         registry.release(handle.connection_id(), consumer);
         return Err(error.to_string());
     }
@@ -306,6 +330,7 @@ async fn open_sftp_endpoint(
 }
 
 pub fn connect_standalone_sftp(
+    cancel: tokio_util::sync::CancellationToken,
     owner: Arc<Option<u64>>,
     config: SshConfig,
     endpoint_id: String,
@@ -320,7 +345,8 @@ pub fn connect_standalone_sftp(
     let consumer = ConnectionConsumer::Sftp(format!("standalone-tab:{endpoint_id}"));
     let prompt = Arc::new(NativeSshPromptHandler::new(tx.clone()));
     runtime.spawn(async move {
-        let result = open_sftp_endpoint(config, &registry, &consumer, prompt, resolver).await;
+        let result =
+            open_sftp_endpoint(&cancel, config, &registry, &consumer, prompt, resolver).await;
         let connection_id = result
             .as_ref()
             .ok()
@@ -346,6 +372,7 @@ pub fn connect_standalone_sftp(
 }
 
 pub fn connect_standalone_sftp_pair(
+    cancel: tokio_util::sync::CancellationToken,
     owner: Arc<Option<u64>>,
     primary: SshConfig,
     secondary: SshConfig,
@@ -366,13 +393,21 @@ pub fn connect_standalone_sftp_pair(
         // Both host keys have been approved. The shared prompt handler serializes interactions.
         let (left, right) = tokio::join!(
             open_sftp_endpoint(
+                &cancel,
                 primary,
                 &registry,
                 &primary_consumer,
                 prompt.clone(),
                 resolver.clone()
             ),
-            open_sftp_endpoint(secondary, &registry, &secondary_consumer, prompt, resolver)
+            open_sftp_endpoint(
+                &cancel,
+                secondary,
+                &registry,
+                &secondary_consumer,
+                prompt,
+                resolver
+            )
         );
         let result = match (left, right) {
             (Ok(a), Ok(b)) => Ok((a, b)),

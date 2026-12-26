@@ -82,6 +82,7 @@ impl WorkspaceApp {
             attempt_id = %connection_attempt_id,
             "reconnecting standalone connection"
         );
+        let mut retiring_ble = None;
         if let Some(surface) = surface {
             // CRT exit retains the old pane for animation, not the device lease.
             if matches!(&plan, StandaloneReconnectPlan::Serial { .. })
@@ -89,6 +90,13 @@ impl WorkspaceApp {
                 && let Some(pane) = self.terminal_pane_for_session(*session, cx)
                 && pane.read(cx).is_serial_transport()
             {
+                pane.update(cx, |pane, _| pane.shutdown());
+            }
+            if matches!(&plan, StandaloneReconnectPlan::Ble { .. })
+                && let StandaloneConnectionSurface::Terminal(session) = &surface
+                && let Some(pane) = self.terminal_pane_for_session(*session, cx)
+            {
+                retiring_ble = pane.read(cx).shared_session().lock().ble_gatt_handle();
                 pane.update(cx, |pane, _| pane.shutdown());
             }
             self.close_standalone_connection_surface(surface, window, cx);
@@ -330,43 +338,71 @@ impl WorkspaceApp {
                     })
                     .unwrap_or_default();
                 let mtu = saved_profile.and_then(|profile| profile.mtu);
-                self.start_ble_open_flow(
-                    BleOpenRequest {
-                        target: BleTraceTarget {
-                            node_id: connection_id.to_string(),
-                            label: title.clone(),
-                            endpoint: clues
-                                .device_name
-                                .clone()
-                                .or_else(|| clues.device_mac.clone()),
-                        },
-                        adapter_guard: None,
-                        selected_device: None,
-                        adapter_mac: clues.adapter_mac,
-                        device_mac: clues.device_mac,
-                        device_name: clues.device_name,
-                        platform_identifier: clues.platform_identifier,
-                        service_uuid: clues.service_uuid,
-                        title: format!("BLE {title}"),
-                        terminal_options,
-                        runtime_options,
-                        mtu,
-                        // Saved profiles carry the user's preference; unsaved
-                        // clues fall back to the lower-latency default.
-                        write_without_response: saved_profile
-                            .map(|profile| profile.write_without_response)
-                            .unwrap_or(true),
-                        pre_connect_command: saved_profile
-                            .and_then(|profile| profile.pre_connect_command.clone())
-                            .or_else(|| clues.pre_connect_command.clone()),
-                        profile_id: saved_profile_id,
-                        form_id: None,
-                        standalone: BleStandaloneTarget::Reconnect {
-                            attempt_id: connection_attempt_id.clone(),
-                        },
+                let request = BleOpenRequest {
+                    target: BleTraceTarget {
+                        node_id: connection_id.to_string(),
+                        label: title.clone(),
+                        endpoint: clues
+                            .device_name
+                            .clone()
+                            .or_else(|| clues.device_mac.clone()),
                     },
-                    cx,
-                );
+                    adapter_guard: None,
+                    selected_device: None,
+                    adapter_mac: clues.adapter_mac,
+                    device_mac: clues.device_mac,
+                    device_name: clues.device_name,
+                    platform_identifier: clues.platform_identifier,
+                    service_uuid: clues.service_uuid,
+                    title: format!("BLE {title}"),
+                    terminal_options,
+                    runtime_options,
+                    mtu,
+                    // Saved profiles carry the user's preference; unsaved
+                    // clues fall back to the lower-latency default.
+                    write_without_response: saved_profile
+                        .map(|profile| profile.write_without_response)
+                        .unwrap_or(true),
+                    pre_connect_command: saved_profile
+                        .and_then(|profile| profile.pre_connect_command.clone())
+                        .or_else(|| clues.pre_connect_command.clone()),
+                    profile_id: saved_profile_id,
+                    form_id: None,
+                    standalone: BleStandaloneTarget::Reconnect {
+                        attempt_id: connection_attempt_id.clone(),
+                    },
+                };
+                if let Some(retiring) = retiring_ble {
+                    let epoch = self.app_lock.lock_enter_gen;
+                    let expected = saved_profile.cloned();
+                    let owner = connection_attempt_id.clone();
+                    let task = cx.spawn(async move |weak, cx| {
+                        retiring.wait_for_release().await;
+                        let _ = weak.update(cx, |app, cx| {
+                            if !app.standalone_connections.is_connecting_attempt(&owner) {
+                                return;
+                            }
+                            if !app.accepts_launch(epoch, cx)
+                                || request.profile_id.as_ref().is_some_and(|id| {
+                                    app.connection_store
+                                        .ble_profiles()
+                                        .iter()
+                                        .find(|p| &p.id == id)
+                                        != expected.as_ref()
+                                })
+                            {
+                                app.standalone_connections.cancel_attempt(&owner);
+                                cx.notify();
+                                return;
+                            }
+                            app.start_ble_open_flow(request, cx);
+                        });
+                    });
+                    self.standalone_connections
+                        .track_start(Some(&connection_attempt_id), task);
+                } else {
+                    self.start_ble_open_flow(request, cx);
+                }
                 Ok(())
             }
             StandaloneReconnectPlan::MoshPreflight {
@@ -413,7 +449,7 @@ impl WorkspaceApp {
                 password,
                 ssh_gateway_connection_id,
             } => {
-                if ssh_gateway_connection_id.is_some() {
+                if profile.pre_connect_command.is_some() || ssh_gateway_connection_id.is_some() {
                     self.open_remote_desktop_connection_for_connection(
                         profile,
                         password,

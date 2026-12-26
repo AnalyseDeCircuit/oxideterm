@@ -18,35 +18,58 @@ impl WorkspaceRuntimeEntity {
                 old_connections_by_node,
                 old_connection_count,
                 progress_store,
+                transfers,
                 job_id,
             } = request;
             use futures_util::{StreamExt, stream};
             // Both operations belong to this cancellable probe. Publish the inventory
             // before the outcome, even when the first round trip completes early.
             let inventory = async {
-                stream::iter(0..old_connections_by_node.len())
-                    .map(|index| {
-                        let old = &old_connections_by_node[index];
-                        let progress_store = &progress_store;
+                let routes = old_connections_by_node
+                    .iter()
+                    .map(|s| (s.node_id.as_str(), s.old_connection_id.as_str()))
+                    .collect::<HashMap<_, _>>();
+                let candidates =
+                    transfers
+                        .recovery_candidates()
+                        .into_iter()
+                        .filter(|(_, node, old)| {
+                            routes.get(node.as_str()).copied() == Some(old.as_str())
+                        });
+                let mut pending = stream::iter(candidates)
+                    .map(|(id, node, old)| {
+                        let store = &progress_store;
+                        let manager = &transfers;
                         async move {
-                            let transfer_ids = progress_store
-                                .list_incomplete(&old.old_connection_id)
-                                .await
-                                .ok()?
-                                .into_iter()
-                                .filter(StoredTransferProgress::is_incomplete)
-                                .map(|item| item.transfer_id)
-                                .collect::<Vec<_>>();
-                            (!transfer_ids.is_empty()).then(|| ReconnectNodeTransferSnapshot {
-                                node_id: old.node_id.clone(),
-                                transfer_ids,
-                            })
+                            tokio::time::timeout(
+                                timing.proactive_keepalive_timeout,
+                                manager.wait_for_interrupted_transfer(&id),
+                            )
+                            .await
+                            .ok()?;
+                            if manager.get_control(&id).is_some()
+                                || !manager.owns_recovery(&id, &node, &old)
+                            {
+                                return None;
+                            }
+                            let item = store.load(&id).await.ok()??;
+                            (item.transfer_id == id && item.is_incomplete()).then_some((node, id))
                         }
                     })
-                    .buffered(RECONNECT_PARALLELISM)
-                    .filter_map(std::future::ready)
+                    .buffered(RECONNECT_PARALLELISM);
+                let mut grouped = HashMap::<String, Vec<String>>::new();
+                while let Some(entry) = pending.next().await {
+                    if let Some((node, id)) = entry {
+                        grouped.entry(node).or_default().push(id);
+                    }
+                }
+                grouped
+                    .into_iter()
+                    .map(|(node_id, transfer_ids)| ReconnectNodeTransferSnapshot {
+                        node_id,
+                        transfer_ids,
+                    })
                     .collect::<Vec<_>>()
-                    .await
             };
             let probe = async {
                 let deadline = tokio::time::Instant::now() + timing.grace_period;

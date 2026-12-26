@@ -479,6 +479,7 @@ impl SftpSession {
                     self.session_id.clone(),
                 )
             });
+            stored_progress.session_id.clone_from(&self.session_id);
             stored_progress.mark_active();
             stored_progress.transferred_bytes = offset;
 
@@ -554,32 +555,42 @@ impl SftpSession {
                 .map_err(SftpError::IoError)?;
             let total_bytes = metadata.len();
 
-            let stored = progress_store
-                .list_incomplete(&self.session_id)
-                .await?
-                .into_iter()
-                .find(|progress| {
-                    progress.transfer_type == TransferType::Upload
-                        && progress.source_path == std::path::Path::new(local_path)
-                        && progress.destination_path == canonical_remote
-                });
-            if let Some(progress) = stored.as_ref()
-                && progress.total_bytes != total_bytes
+            let stored = progress_store.load(&transfer_id).await?;
+            if let Some(progress) = &stored
+                && !(progress.transfer_id == transfer_id
+                    && progress.transfer_type == TransferType::Upload
+                    && progress.protocol == TransferProtocol::Sftp
+                    && progress.strategy == TransferStrategy::File
+                    && progress.source_path == std::path::Path::new(local_path)
+                    && progress.destination_path == std::path::Path::new(&canonical_remote)
+                    && progress.total_bytes == total_bytes
+                    && progress.is_incomplete())
             {
-                progress_store.delete(&progress.transfer_id).await?;
-                let _ = self.delete(&temp_remote).await;
+                return Err(SftpError::TransferError(
+                    "Persisted upload progress does not match the requested resume".into(),
+                ));
             }
-
-            let offset = match self.stat(&temp_remote).await {
-                Ok(info) if info.size >= total_bytes => {
-                    self.replace_remote_file(&temp_remote, &canonical_remote)
-                        .await?;
-                    progress_store.delete(&transfer_id).await?;
-                    return Ok(total_bytes);
+            // Never adopt an orphan or follow a link at the staging path.
+            let existing = match self
+                .run_metadata_rpc(
+                    "lstat",
+                    &temp_remote,
+                    self.sftp.symlink_metadata(&temp_remote),
+                )
+                .await
+            {
+                Ok(attrs)
+                    if stored.is_some()
+                        && attrs.is_regular()
+                        && attrs.size.is_some_and(|n| n <= total_bytes) =>
+                {
+                    attrs.size
                 }
-                Ok(info) => info.size,
-                Err(_) => 0,
+                Ok(_) => return Err(SftpError::Conflict(temp_remote)),
+                Err(SftpError::FileNotFound(_)) => None,
+                Err(error) => return Err(error),
             };
+            let offset = existing.unwrap_or_default();
 
             let mut stored_progress = StoredTransferProgress::new(
                 transfer_id.clone(),
@@ -590,8 +601,8 @@ impl SftpSession {
                 self.session_id.clone(),
             );
             stored_progress.transferred_bytes = offset;
-            progress_store.save(&stored_progress).await?;
 
+            let mut stage_opened = false;
             let result = self
                 .upload_file_resume_inner(
                     &UploadFileJob {
@@ -601,6 +612,8 @@ impl SftpSession {
                     },
                     &transfer_id,
                     offset,
+                    existing.is_some(),
+                    &mut stage_opened,
                     &progress_tx,
                     &transfer_manager,
                     progress_store.clone(),
@@ -610,15 +623,18 @@ impl SftpSession {
 
             match result {
                 Ok(transferred) => {
-                    self.replace_remote_file(&temp_remote, &canonical_remote)
-                        .await?;
                     progress_store.delete(&transfer_id).await?;
                     Ok(transferred)
                 }
                 Err(error)
-                    if should_retry_upload_without_temporary_file(&error, &temp_remote, offset) =>
+                    if existing.is_none()
+                        && !stage_opened
+                        && should_retry_upload_without_temporary_file(
+                            &error,
+                            &temp_remote,
+                            offset,
+                        ) =>
                 {
-                    let _ = self.delete(&temp_remote).await;
                     progress_store.delete(&transfer_id).await?;
 
                     // Some virtual SFTP gateways allow the requested destination
@@ -1582,6 +1598,8 @@ impl SftpSession {
         job: &UploadFileJob,
         transfer_id: &str,
         offset: u64,
+        existing: bool,
+        stage_opened: &mut bool,
         progress_tx: &Option<tokio::sync::mpsc::Sender<TransferProgress>>,
         transfer_manager: &Option<Arc<SftpTransferManager>>,
         progress_store: Arc<dyn ProgressStore>,
@@ -1596,7 +1614,7 @@ impl SftpSession {
                 .await
                 .map_err(SftpError::IoError)?;
         }
-        let remote_file = if offset > 0 {
+        let remote_file = if existing {
             self.sftp
                 .open_with_flags(&job.remote_path, OpenFlags::WRITE)
                 .await
@@ -1605,11 +1623,13 @@ impl SftpSession {
             self.sftp
                 .open_with_flags(
                     &job.remote_path,
-                    OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE,
+                    OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE,
                 )
                 .await
                 .map_err(|error| self.map_sftp_error(error, &job.remote_path))?
         };
+        *stage_opened = true;
+        progress_store.save(&stored_progress).await?;
         let mut remote_writer = remote_file
             .into_pipelined_uploader(
                 offset,
@@ -1686,8 +1706,25 @@ impl SftpSession {
         io.wait(remote_writer.shutdown())
             .await?
             .map_err(|error| self.map_sftp_error(error, &job.remote_path))?;
-        stored_progress.mark_completed();
-        progress_store.save(&stored_progress).await?;
+        let staged = self
+            .run_metadata_rpc(
+                "lstat",
+                &job.remote_path,
+                self.sftp.symlink_metadata(&job.remote_path),
+            )
+            .await?;
+        if transferred != job.total_bytes
+            || !staged.is_regular()
+            || staged.size != Some(transferred)
+        {
+            return Err(SftpError::WriteError("Incomplete upload".into()));
+        }
+        io.checkpoint().await?;
+        let target = stored_progress
+            .destination_path
+            .to_str()
+            .ok_or_else(|| SftpError::InvalidPath("Invalid upload destination".into()))?;
+        self.replace_remote_file(&job.remote_path, target).await?;
         send_transfer_progress(
             progress_tx,
             transfer_id,
@@ -1709,15 +1746,35 @@ impl SftpSession {
         source_path: &str,
         target_path: &str,
     ) -> Result<(), SftpError> {
-        if let Err(error) = self.sftp.remove_file(target_path).await
-            && !is_missing_file_error_message(&error.to_string())
-        {
-            return Err(self.map_sftp_error(error, target_path));
-        }
-        self.sftp
-            .rename(source_path, target_path)
+        if self
+            .sftp
+            .posix_rename(source_path, target_path)
             .await
-            .map_err(|error| self.map_sftp_error(error, target_path))
+            .map_err(|error| self.map_sftp_error(error, target_path))?
+        {
+            return Ok(());
+        }
+        match self
+            .run_metadata_rpc(
+                "lstat",
+                target_path,
+                self.sftp.symlink_metadata(target_path),
+            )
+            .await
+        {
+            Ok(attrs) if attrs.is_regular() => {
+                let backup = format!("{target_path}.{}.bak", uuid::Uuid::new_v4().simple());
+                self.replace_file_with_backup(source_path, target_path, &backup)
+                    .await
+            }
+            Ok(_) => Err(SftpError::Conflict(target_path.to_owned())),
+            Err(SftpError::FileNotFound(_)) => self
+                .sftp
+                .rename(source_path, target_path)
+                .await
+                .map_err(|error| self.map_sftp_error(error, target_path)),
+            Err(error) => Err(error),
+        }
     }
 }
 

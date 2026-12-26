@@ -91,6 +91,7 @@ impl StandaloneConnectionRegistry {
                 Some(StandaloneConnectionRecord {
                     pending_ble: None,
                     pending_start: None,
+                    preflight: None,
                     id: snapshot.id,
                     attempt_id: uuid::Uuid::new_v4().to_string(),
                     kind: snapshot.kind,

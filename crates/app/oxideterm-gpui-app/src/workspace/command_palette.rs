@@ -659,6 +659,8 @@ impl WorkspaceApp {
     }
 
     pub(super) fn cancel_all_reconnects_from_palette(&mut self, cx: &mut Context<Self>) {
+        self.workspace_runtime
+            .update(cx, |runtime, _| runtime.clear_reconnect_queue());
         let active_jobs = self.workspace_runtime.read(cx).active_reconnect_node_ids();
         for node_id in active_jobs {
             self.cancel_reconnect_for_node(&node_id, cx);

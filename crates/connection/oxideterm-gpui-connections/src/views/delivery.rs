@@ -46,12 +46,24 @@ impl ConnectionFlowEntity {
                 checked_hop,
                 status,
             } => {
-                if let crate::launch::SshConnectionIntent::StandaloneSftp { owner, .. }
-                | crate::launch::SshConnectionIntent::StandaloneSftpSecondary { owner, .. } =
-                    &intent
-                    && owner.is_some()
-                    && !self.owns_open_draft(**owner)
-                {
+                let stale_sftp = match &intent {
+                    crate::launch::SshConnectionIntent::StandaloneSftp {
+                        owner,
+                        saved_profile_id,
+                        ..
+                    } => !self.accepts_sftp_open(owner, saved_profile_id.as_deref()),
+                    crate::launch::SshConnectionIntent::StandaloneSftpSecondary {
+                        owner, ..
+                    } => {
+                        !self
+                            .sftp_opens
+                            .values()
+                            .any(|open| open.ticket.ptr_eq(&std::sync::Arc::downgrade(owner)))
+                            || (owner.is_some() && !self.owns_open_draft(**owner))
+                    }
+                    _ => false,
+                };
+                if stale_sftp {
                     if let Some(token) = intent.standalone_sftp_pair_launch_token() {
                         self.take_sftp_pair_launch(token);
                     }
@@ -139,6 +151,7 @@ impl ConnectionFlowEntity {
                     },
                     cx,
                 ),
+                Err(_) if !self.accepts_sftp_open(&owner, saved_profile_id.as_deref()) => None,
                 Err(error) if self.owns_open_draft(*owner) => self.worker_error(error, cx),
                 Err(error) if owner.is_none() => Some(Request::ConnectionStatus(Some(error))),
                 Err(_) => None,
@@ -182,10 +195,19 @@ impl ConnectionFlowEntity {
                     },
                     cx,
                 ),
+                Err(_) if !self.accepts_sftp_open(&owner, Some(&saved_profile_id)) => None,
                 Err(error) if self.owns_open_draft(*owner) => self.worker_error(error, cx),
                 Err(error) if owner.is_none() => Some(Request::ConnectionStatus(Some(error))),
                 Err(_) => None,
             },
+            Result::KeyboardInteractivePrompt { response_tx, .. }
+            | Result::SecurityKeyPrompt { response_tx, .. }
+                if response_tx.is_closed() =>
+            {
+                None
+            }
+            Result::PasswordPrompt { response_tx, .. } if response_tx.is_closed() => None,
+            Result::SecurityKeyProvider { response_tx } if response_tx.is_closed() => None,
             Result::KeyboardInteractivePrompt {
                 request,
                 response_tx,

@@ -276,7 +276,7 @@ pub enum SurfaceBinding {
 pub enum BrowserEffect {
     Bind(NodeId, String, String),
     Toast(String, Option<String>, TerminalNoticeVariant),
-    Reconnect(NodeId, String, bool),
+    Reconnect(NodeId, String, u64, bool),
     Notice(TerminalNotice),
     ReloadPair,
 }
@@ -521,6 +521,7 @@ impl SftpWorkers<'_> {
                 );
             }
             SftpWorkspaceEffect::TransferFinishedForReconnect {
+                id,
                 remote_id,
                 transfer_id,
                 success,
@@ -528,6 +529,7 @@ impl SftpWorkers<'_> {
                 return Some(BrowserEffect::Reconnect(
                     remote_id.node_id()?.clone(),
                     transfer_id,
+                    id,
                     success,
                 ));
             }

@@ -101,6 +101,7 @@
     "reconnect": {
       "cancelled": "Reconnexion annulée",
       "completed": "Connexion rétablie, {{count}} service(s) restauré(s)",
+      "partial": "Connexion rétablie. {{count}} service(s) restauré(s), certains ont échoué.",
       "failed": "Échec de la reconnexion : {{error}}",
       "recovered": "Connexion rétablie — session préservée",
       "ssh_restored": "Connexion SSH rétablie",

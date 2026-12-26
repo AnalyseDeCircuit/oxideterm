@@ -350,7 +350,12 @@ impl IdeSurface {
         }
         for path in pending_restore_files {
             if let Some(node_id) = node_id.clone() {
-                self.open_remote_file(IdeLocation::remote(node_id, path), None, cx);
+                let tab = self.open_remote_file(IdeLocation::remote(node_id, path), None, cx);
+                if !tab.is_some_and(|id| self.loading_file_tabs.contains(&id)) {
+                    self.pending_reconnect_restore_files_remaining = self
+                        .pending_reconnect_restore_files_remaining
+                        .saturating_sub(1);
+                }
             }
         }
         self.finish_pending_reconnect_file_restore_if_needed(cx);
@@ -424,10 +429,6 @@ impl IdeSurface {
                 {
                     this.request_directory(directory, None, false, cx);
                 }
-                if expand && this.pending_reconnect_restore_files_remaining > 0 {
-                    this.pending_reconnect_restore_files_remaining -= 1;
-                }
-                this.finish_pending_reconnect_file_restore_if_needed(cx);
                 cx.notify();
             });
         })
@@ -881,6 +882,9 @@ impl IdeSurface {
         let generation = self.generation;
         let jobs = self.file_jobs();
         let audit_request = FileRequest::capture(source);
+        let restore = source.is_none()
+            && self.pending_reconnect_restore_node_id.is_some()
+            && self.pending_reconnect_restore_files_remaining > 0;
         cx.notify();
 
         let encoding = remote_path(&location)
@@ -903,6 +907,12 @@ impl IdeSurface {
                 this.loading_paths.remove(&key);
                 this.loading_file_tabs.remove(&tab_id);
                 this.complete_file_open(tab_id, location, result, cx);
+                if restore {
+                    this.pending_reconnect_restore_files_remaining = this
+                        .pending_reconnect_restore_files_remaining
+                        .saturating_sub(1);
+                    this.finish_pending_reconnect_file_restore_if_needed(cx);
+                }
                 cx.notify();
             });
         })

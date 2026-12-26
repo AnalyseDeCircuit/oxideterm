@@ -73,12 +73,86 @@ pub struct ReconnectSnapshot {
     pub inflight_sftp_transfer_ids: Vec<String>,
     pub incomplete_sftp_transfers_by_node: Vec<ReconnectNodeTransferSnapshot>,
     pub ide_snapshot: Option<ReconnectIdeSnapshot>,
+    /// Tab identities are local to the running workspace, never persisted.
+    #[serde(skip)]
+    pub ide_projects: Vec<(u64, ReconnectIdeSnapshot)>,
     /// Tauri keeps oldConnectionIds as a nodeId -> connectionId map. Native
     /// retains the legacy flat list below for diagnostics, but reconnect
     /// grace-period recovery uses this node-scoped map.
     pub old_connections_by_node: Vec<ReconnectNodeConnectionSnapshot>,
     pub old_connection_ids: Vec<String>,
     pub snapshot_at: Option<SystemTime>,
+}
+
+impl ReconnectSnapshot {
+    pub fn for_node(&self, id: &str) -> Self {
+        let mut scoped = Self {
+            node_id: id.to_owned(),
+            snapshot_at: self.snapshot_at,
+            ..Self::default()
+        };
+        scoped.terminal_sessions_by_node = self
+            .terminal_sessions_by_node
+            .iter()
+            .filter(|s| s.node_id == id)
+            .cloned()
+            .collect();
+        scoped.old_terminal_session_ids =
+            if self.node_id == id && self.terminal_sessions_by_node.is_empty() {
+                self.old_terminal_session_ids.clone()
+            } else {
+                scoped
+                    .terminal_sessions_by_node
+                    .iter()
+                    .flat_map(|s| s.old_terminal_session_ids.iter().cloned())
+                    .collect()
+            };
+        scoped.forward_rules = self
+            .forward_rules
+            .iter()
+            .filter(|s| s.node_id == id)
+            .cloned()
+            .collect();
+        scoped.active_port_forward_ids = scoped
+            .forward_rules
+            .iter()
+            .flat_map(|s| s.rules.iter().map(|r| r.id.clone()))
+            .collect();
+        scoped.old_connections_by_node = self
+            .old_connections_by_node
+            .iter()
+            .filter(|s| s.node_id == id)
+            .cloned()
+            .collect();
+        scoped.old_connection_ids = scoped
+            .old_connections_by_node
+            .iter()
+            .map(|s| s.old_connection_id.clone())
+            .collect();
+        scoped.incomplete_sftp_transfers_by_node = self
+            .incomplete_sftp_transfers_by_node
+            .iter()
+            .filter(|s| s.node_id == id)
+            .cloned()
+            .collect();
+        scoped.inflight_sftp_transfer_ids = scoped
+            .incomplete_sftp_transfers_by_node
+            .iter()
+            .flat_map(|s| s.transfer_ids.iter().cloned())
+            .collect();
+        scoped.ide_snapshot = self
+            .ide_snapshot
+            .as_ref()
+            .filter(|s| s.connection_id == id)
+            .cloned();
+        scoped.ide_projects = self
+            .ide_projects
+            .iter()
+            .filter(|(_, s)| s.connection_id == id)
+            .cloned()
+            .collect();
+        scoped
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -384,14 +458,23 @@ impl ReconnectOrchestratorStore {
     }
 
     pub fn finish(&self, node_id: &str, result: Result<u32, String>) -> Option<ReconnectJob> {
-        self.finish_audit_phase(
-            node_id,
-            if result.is_ok() {
-                AuditOutcome::Succeeded
-            } else {
-                AuditOutcome::Failed
-            },
-        );
+        self.finish_recovery(node_id, result, false)
+    }
+
+    pub fn finish_recovery(
+        &self,
+        node_id: &str,
+        result: Result<u32, String>,
+        partial: bool,
+    ) -> Option<ReconnectJob> {
+        let outcome = if result.is_err() {
+            AuditOutcome::Failed
+        } else if partial {
+            AuditOutcome::Partial
+        } else {
+            AuditOutcome::Succeeded
+        };
+        self.finish_audit_phase(node_id, outcome);
         let mut job = self.jobs.get_mut(node_id)?;
         job.ended_at = Some(SystemTime::now());
         match result {
@@ -414,25 +497,9 @@ impl ReconnectOrchestratorStore {
         let finished = job.clone();
         drop(job);
         self.begin_audit_phase(node_id, &finished);
-        self.finish_audit_phase(
-            node_id,
-            if finished.status == ReconnectPhase::Done {
-                AuditOutcome::Succeeded
-            } else {
-                AuditOutcome::Failed
-            },
-        );
+        self.finish_audit_phase(node_id, outcome);
         if let Some(operation) = self.audit_jobs.lock().remove(node_id) {
-            operation.finish(
-                if finished.status == ReconnectPhase::Done {
-                    AuditOutcome::Succeeded
-                } else {
-                    AuditOutcome::Failed
-                },
-                AuditEvidence::Lifecycle,
-                None,
-                None,
-            );
+            operation.finish(outcome, AuditEvidence::Lifecycle, None, None);
         }
         self.remove_audit_context(node_id);
         Some(finished)
@@ -566,7 +633,13 @@ impl ReconnectOrchestratorStore {
                     .iter()
                     .find(|entry| entry.node_id == node_id)
                     .map(|entry| entry.old_terminal_session_ids.clone())
-                    .unwrap_or_else(|| job.snapshot.old_terminal_session_ids.clone())
+                    .unwrap_or_else(|| {
+                        if job.snapshot.terminal_sessions_by_node.is_empty() {
+                            job.snapshot.old_terminal_session_ids.clone()
+                        } else {
+                            Vec::new()
+                        }
+                    })
             })
             .unwrap_or_default()
     }
@@ -850,6 +923,16 @@ mod tests {
             }),
             ..ReconnectSnapshot::default()
         };
+        let scoped = snapshot.for_node("node-a");
+        assert_eq!(scoped.old_terminal_session_ids, ["terminal-a"]);
+        assert_eq!(scoped.inflight_sftp_transfer_ids, ["transfer-a"]);
+        let other = snapshot.for_node("node-b");
+        assert!(
+            other.old_terminal_session_ids.is_empty()
+                && other.inflight_sftp_transfer_ids.is_empty()
+                && other.forward_rules.is_empty()
+                && other.ide_snapshot.is_none()
+        );
         let job = store.schedule("node-a", "Node A", snapshot);
 
         assert!(store.is_active("node-a"));

@@ -487,26 +487,32 @@ impl WorkspaceApp {
             return;
         }
         if session_kind == oxideterm_terminal::TerminalSessionKind::LocalPty {
-            let source_instance = self
-                .tab_host
-                .read(cx)
-                .local_sessions
-                .get(&session_id)
-                .cloned();
-            let mut config = self.local_terminal_config();
-            if let Some(instance) = &source_instance {
-                config.shell = instance.shell.clone();
-                config.cwd = instance.cwd.clone();
-                config.remove_env = instance.remove_env.clone();
+            let Some(pane_id) = self.active_pane_id(cx) else {
+                return;
+            };
+            let (mut config, instance, _) =
+                self.duplicated_local_terminal_launch(pane_id, session_id, cx);
+            if instance.discovery.is_some() {
+                return;
             }
-            config
-                .env
-                .insert("TERM".to_string(), effective_term.clone());
-            let title = source_instance
+            let profile = instance
+                .profile_id
                 .as_ref()
-                .map(|instance| instance.title.clone())
-                .unwrap_or_else(|| self.local_terminal_tab_title());
-            let mut terminal_options = oxideterm_connections::ConnectionTerminalOptions::default();
+                .and_then(|id| {
+                    self.connection_store
+                        .local_terminal_profiles()
+                        .iter()
+                        .find(|p| &p.id == id)
+                })
+                .cloned();
+            if instance.profile_id.is_some() && profile.is_none() {
+                return;
+            }
+            let mut terminal_options = profile
+                .as_ref()
+                .map(|p| p.terminal.clone())
+                .unwrap_or_default();
+            config.env.insert("TERM".into(), effective_term.clone());
             terminal_options.term_type = Some(effective_term);
             terminal_options.emulation_mode = match emulation_mode {
                 oxideterm_terminal::TerminalEmulationMode::Auto => None,
@@ -526,19 +532,64 @@ impl WorkspaceApp {
                     Some(oxideterm_connections::ConnectionTerminalEmulationMode::Vt52)
                 }
             };
-            if self
-                .create_local_terminal_tab_with_terminal_options(
+            let source = pane.downgrade();
+            let launch = move |app: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                app.start_local_build(
                     config,
-                    title,
+                    instance,
                     Some(terminal_options),
+                    None,
+                    None,
                     window,
                     cx,
-                )
-                .is_ok()
+                    move |ws, instance, session, prefs, overrides, window, cx| {
+                        let profile = instance.profile_id.clone();
+                        let (id, _) = ws.mount_local_session(
+                            instance, None, session, prefs, overrides, window, cx,
+                        );
+                        ws.mark_manual_terminal_created(id, cx);
+                        if profile.is_some() {
+                            ws.bind_local_profile(id, profile, cx);
+                        }
+                        let _ = source.update(cx, |pane, cx| {
+                            pane.clear_term_type_override_pending_reconnect(cx)
+                        });
+                    },
+                );
+            };
+            if let Some(profile) = profile
+                && let Some(command) = profile.pre_connect_command.clone()
             {
-                pane.update(cx, |pane, cx| {
-                    pane.clear_term_type_override_pending_reconnect(cx);
+                let id = profile.id.clone();
+                let epoch = self.app_lock.lock_enter_gen;
+                let (gate, close) = self.spawn_window_pre_connect(command, window, cx);
+                let task = cx.spawn_in(window, async move |weak, cx| {
+                    let _close = close;
+                    let Ok(result) = gate.await else {
+                        return;
+                    };
+                    let _ = weak.update_in(cx, |app, window, cx| {
+                        if !app.accepts_launch(epoch, cx)
+                            || app.active_terminal_session_id(cx) != Some(session_id)
+                            || !app
+                                .connection_store
+                                .local_terminal_profiles()
+                                .iter()
+                                .any(|p| p == &profile)
+                        {
+                            return;
+                        }
+                        match result {
+                            Ok(()) => launch(app, window, cx),
+                            Err(failure) => {
+                                app.report_local_pre_connect_failure(failure, &app.i18n.clone(), cx)
+                            }
+                        }
+                    });
                 });
+                self.track_local_start(Some(id), task, cx);
+            } else {
+                launch(self, window, cx);
             }
         }
     }

@@ -133,6 +133,7 @@ impl ForwardStopRequest {
 #[derive(Default)]
 struct ForwardRestoreState {
     revision: u64,
+    sessions: HashSet<(NodeId, String)>,
     readers: BTreeSet<u64>,
     blocked: HashMap<String, ForwardIntent>,
     // Queued desktop requests suppress restoration immediately, but only an applied stop is durable intent.
@@ -244,6 +245,15 @@ impl ForwardingRuntimeService {
 
     pub fn registry(&self) -> &ForwardingRegistry {
         &self.registry
+    }
+
+    pub fn should_restore_rule(&self, rule: &oxideterm_ssh::ReconnectForwardRule) -> bool {
+        rule.status != "stopped"
+            && self.restore_block(&rule.id).is_none()
+            && rule
+                .description
+                .strip_prefix(REMOTE_DESKTOP_TUNNEL_DESCRIPTION_PREFIX)
+                .is_none_or(|lease| self.remote_desktop_tunnel_lease_is_active(lease))
     }
 
     pub fn track_forward_restore(&self) -> Arc<ForwardRestoreReader> {

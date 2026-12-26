@@ -1146,7 +1146,8 @@ impl WorkspaceApp {
             };
             (key, updated, secrets)
         });
-        cx.spawn_in(window, async move |weak, cx| {
+        let owner = attempt.clone();
+        let task = cx.spawn_in(window, async move |weak, cx| {
             let (key, updated, transport) = load.await;
             let _ = weak.update_in(cx, |this, window, cx| {
                 let id = key.as_str();
@@ -1206,8 +1207,9 @@ impl WorkspaceApp {
                     }
                 }
             });
-        })
-        .detach();
+        });
+        self.standalone_connections
+            .track_start(owner.as_deref(), task);
     }
     pub(in crate::workspace) fn start_ssh_preflight(
         &mut self,
@@ -1233,6 +1235,9 @@ impl WorkspaceApp {
             .map(|(id, name)| self.plugin_requirement_message(id, name, cx));
         self.connections.send_preflight(
             self.forwarding_runtime.handle().clone(),
+            intent
+                .standalone_attempt()
+                .and_then(|id| self.standalone_connections.preflight_cancellation(id)),
             config,
             title,
             intent,

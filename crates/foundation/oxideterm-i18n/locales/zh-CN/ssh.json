@@ -390,6 +390,7 @@
       "starting": "{{name}} 正在恢复连接...",
       "ssh_restored": "SSH 连接已恢复",
       "completed": "连接已恢复，{{count}} 个服务已重建",
+      "partial": "连接已恢复，已重建 {{count}} 个服务，部分服务恢复失败",
       "failed": "连接恢复失败: {{error}}",
       "cancelled": "已取消重连",
       "recovered": "连接已恢复 - 会话完整保留"

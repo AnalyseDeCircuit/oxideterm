@@ -57,6 +57,7 @@ pub fn forward_rule_from_reconnect_snapshot(rule: &ReconnectForwardRule) -> Opti
 
 pub fn forward_restore_key_for_rule(rule: &ForwardRule) -> String {
     [
+        rule.id.clone(),
         forward_type_to_snapshot(rule.forward_type).to_string(),
         rule.bind_address.clone(),
         rule.bind_port.to_string(),
@@ -68,6 +69,7 @@ pub fn forward_restore_key_for_rule(rule: &ForwardRule) -> String {
 
 pub fn forward_restore_key_for_snapshot_rule(rule: &ReconnectForwardRule) -> String {
     [
+        rule.id.clone(),
         rule.forward_type.clone(),
         rule.bind_address.clone(),
         rule.bind_port.to_string(),
@@ -110,9 +112,12 @@ pub fn forward_restore_result_detail(
     detail
 }
 
-pub fn forward_restore_phase_result(_failures: u32) -> PhaseResult {
-    // Forward restoration is best effort and does not abort later reconnect phases.
-    PhaseResult::Ok
+pub fn forward_restore_phase_result(failures: u32) -> PhaseResult {
+    if failures == 0 {
+        PhaseResult::Ok
+    } else {
+        PhaseResult::Failed
+    }
 }
 
 fn forward_type_to_snapshot(forward_type: ForwardType) -> &'static str {

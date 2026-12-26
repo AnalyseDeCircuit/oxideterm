@@ -84,11 +84,37 @@ impl ForwardingRuntimeService {
         if !self.node_has_restorable_rules(&node_id) {
             return;
         }
+        let Some(connection) = self.node_router.connection_id_for_node(&node_id) else {
+            return;
+        };
+        let key = (node_id.clone(), connection);
+        if !self
+            .suppressed_restores
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .sessions
+            .insert(key.clone())
+        {
+            return;
+        }
         let handoff = self.connection_handoff(&node_id);
         let service = self.clone();
         self.task_runtime.spawn(async move {
             let (_handoff, _reader) = (handoff, reader);
-            service.restore_session_for_node(&node_id).await;
+            if service
+                .node_router
+                .connection_id_for_node(&node_id)
+                .as_ref()
+                == Some(&key.1)
+            {
+                service.restore_session_for_node(&node_id).await;
+            }
+            service
+                .suppressed_restores
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .sessions
+                .remove(&key);
         });
     }
 
@@ -149,8 +175,11 @@ impl ForwardingRuntimeService {
         {
             let _ = manager
                 .restore_allowed_forwards(manager.ssh_connection_handle(), |rule| {
-                    self.allows_user_forwards(node_id)
-                        || Self::remote_desktop_tunnel_lease_id(rule).is_some()
+                    self.restore_block(&rule.id).is_none()
+                        && Self::remote_desktop_tunnel_lease_id(rule).map_or_else(
+                            || self.allows_user_forwards(node_id),
+                            |lease| self.remote_desktop_tunnel_lease_is_active(&lease),
+                        )
                 })
                 .await;
             for rule in manager.list_forwards() {
@@ -229,10 +258,46 @@ impl ForwardingRuntimeService {
                             .map(String::as_str),
                     )
                     .await;
+                if manager.ssh_connection_handle().connection_id() != lease.handle().connection_id()
+                    || service
+                        .node_router
+                        .connection_id_for_node(&entry_node_id)
+                        .as_deref()
+                        != Some(lease.handle().connection_id())
+                {
+                    failures += 1;
+                    continue;
+                }
+                let wanted = entry
+                    .rules
+                    .iter()
+                    .filter(|r| service.should_restore_rule(r))
+                    .map(forward_restore_key_for_snapshot_rule)
+                    .collect::<HashSet<_>>();
+                let resumed = manager
+                    .restore_allowed_forwards(lease.handle().clone(), |rule| {
+                        cancellation.load(Ordering::Acquire)
+                            && wanted.contains(&forward_restore_key_for_rule(rule))
+                            && service.restore_block(&rule.id).is_none()
+                            && Self::remote_desktop_tunnel_lease_id(rule).map_or_else(
+                                || service.allows_user_forwards(&entry_node_id),
+                                |id| service.remote_desktop_tunnel_lease_is_active(&id),
+                            )
+                    })
+                    .await;
+                for result in resumed {
+                    match result {
+                        Ok(rule) => {
+                            restored += 1;
+                            created_forwards.push((manager.clone(), rule.id));
+                        }
+                        Err(_) => failures += 1,
+                    }
+                }
                 let mut revision = None;
                 let mut live_keys = HashSet::new();
                 for snapshot_rule in entry.rules {
-                    if service.restore_block(&snapshot_rule.id).is_some() {
+                    if !service.should_restore_rule(&snapshot_rule) {
                         continue;
                     }
                     let remote_desktop_lease_id = snapshot_rule
@@ -255,14 +320,16 @@ impl ForwardingRuntimeService {
                     let current = manager.rules_revision();
                     if revision != Some(current) {
                         revision = Some(current);
+                        live_keys.clear();
                         live_keys.extend(
                             manager
                                 .unsorted_forwards()
                                 .iter()
+                                .filter(|rule| rule.status == ForwardStatus::Active)
                                 .map(forward_restore_key_for_rule),
                         );
                     }
-                    if live_keys.contains(&key) {
+                    if live_keys.contains(&key) || manager.has_rule(&snapshot_rule.id) {
                         continue;
                     }
                     if !cancellation.load(Ordering::Acquire) {
@@ -351,15 +418,24 @@ impl ForwardingRuntimeService {
                     }
                 }
             }
+            if !cancellation.load(Ordering::Acquire) {
+                cleanup_reconnect_created_forwards(&created_forwards).await;
+                return;
+            }
             let detail = forward_restore_result_detail(restored, failures, &failure_details);
-            let _ = worker_tx.send(ForwardingWorkerResult::ReconnectRestore {
+            if let Err(error) = worker_tx.send(ForwardingWorkerResult::ReconnectRestore {
                 node_id: root_node_id,
                 result: forward_restore_phase_result(failures),
                 restored,
                 detail,
                 job_id,
                 created_forwards,
-            });
+            }) && let ForwardingWorkerResult::ReconnectRestore {
+                created_forwards, ..
+            } = error.0
+            {
+                cleanup_reconnect_created_forwards(&created_forwards).await;
+            }
         });
     }
 

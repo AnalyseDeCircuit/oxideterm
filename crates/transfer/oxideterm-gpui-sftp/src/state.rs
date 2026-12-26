@@ -217,11 +217,6 @@ pub enum SftpWorkerResult {
         result: Result<(), String>,
         destination: Option<SftpDirectoryChange>,
     },
-    ResumeIncompleteTransferLoaded {
-        remote_id: SftpRemoteId,
-        transfer_id: String,
-        result: Result<StoredTransferProgress, String>,
-    },
     RemoteMutationComplete {
         result: Result<(), String>,
         changes: Vec<SftpDirectoryChange>,
@@ -349,6 +344,7 @@ pub enum SftpWorkspaceEffect {
         path: String,
     },
     TransferFinishedForReconnect {
+        id: u64,
         remote_id: SftpRemoteId,
         transfer_id: String,
         success: bool,

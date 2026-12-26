@@ -60,6 +60,12 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         for result in results {
+            if let SshConnectionWorkerResult::Preflight { intent, .. } = &result
+                && let Some(id) = intent.standalone_attempt()
+                && !self.standalone_connections.is_connecting_attempt(id)
+            {
+                continue;
+            }
             if let SshConnectionWorkerResult::Preflight { config, status, .. } = &result
                 && let Some(origin) = &config.discovery_origin
             {

@@ -277,7 +277,7 @@ impl SftpWorkspaceEntity {
         Some(progress)
     }
 
-    pub(crate) fn prepare_reconnect_resume(
+    pub fn prepare_reconnect_resume(
         &mut self,
         remote_id: SftpRemoteId,
         progress: StoredTransferProgress,

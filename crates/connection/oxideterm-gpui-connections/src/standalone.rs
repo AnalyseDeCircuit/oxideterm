@@ -118,6 +118,7 @@ pub enum StandaloneConnectionLaunch {
 pub struct StandaloneConnectionRecord {
     pending_ble: Option<crate::ble::BlePendingOpen>,
     pending_start: Option<gpui::Task<()>>,
+    preflight: Option<crate::entity::OpenLifetime>,
     pub id: StandaloneConnectionId,
     attempt_id: String,
     pub kind: StandaloneConnectionKind,
@@ -393,6 +394,20 @@ impl StandaloneConnectionRegistry {
                 ));
             }
         }
+        if let Some(id) = intent.standalone_attempt()
+            && let Some(record) = self.records.iter_mut().find(|r| r.attempt_id == id)
+        {
+            record.preflight = Some(Default::default());
+        }
+    }
+
+    pub fn preflight_cancellation(&self, id: &str) -> Option<tokio_util::sync::CancellationToken> {
+        self.records
+            .iter()
+            .find(|r| r.attempt_id == id)?
+            .preflight
+            .as_ref()
+            .map(|guard| guard.0.clone())
     }
     pub fn reconnect_plan(
         &self,
@@ -1027,6 +1042,7 @@ impl StandaloneConnectionRegistry {
         self.records.push(StandaloneConnectionRecord {
             pending_ble: None,
             pending_start: None,
+            preflight: None,
             id: id.clone(),
             attempt_id: id.clone(),
             kind,
@@ -1049,6 +1065,7 @@ impl StandaloneConnectionRegistry {
         self.records.push(StandaloneConnectionRecord {
             pending_ble: None,
             pending_start: None,
+            preflight: None,
             id: id.clone(),
             attempt_id: id.clone(),
             kind,
@@ -1080,6 +1097,7 @@ impl StandaloneConnectionRegistry {
         self.surface_revision = self.surface_revision.wrapping_add(1);
         record.pending_ble = None;
         record.pending_start = None;
+        record.preflight = None;
         record.readiness = ActiveSessionReadiness::Connecting;
         true
     }
@@ -1112,6 +1130,7 @@ impl StandaloneConnectionRegistry {
             record.readiness = ActiveSessionReadiness::Error;
             record.pending_ble = None;
             record.pending_start = None;
+            record.preflight = None;
         }
     }
 
@@ -1119,6 +1138,7 @@ impl StandaloneConnectionRegistry {
         if let Some(record) = self.record_mut(id) {
             record.pending_ble = None;
             record.pending_start = None;
+            record.preflight = None;
             record.surface = None;
             record.readiness = ActiveSessionReadiness::Disconnected;
         }
@@ -1148,7 +1168,7 @@ impl StandaloneConnectionRegistry {
 
     pub fn cancel_pending_starts(&mut self) {
         for record in &mut self.records {
-            if record.pending_start.take().is_some()
+            if (record.preflight.take().is_some() | record.pending_start.take().is_some())
                 && record.surface.is_none()
                 && record.readiness == ActiveSessionReadiness::Connecting
             {
@@ -1178,6 +1198,7 @@ impl StandaloneConnectionRegistry {
         {
             record.pending_ble = None;
             record.pending_start = None;
+            record.preflight = None;
             record.readiness = ActiveSessionReadiness::Disconnected;
         }
     }
@@ -1297,6 +1318,7 @@ impl StandaloneConnectionRegistry {
         let record = self.record_mut(id)?;
         record.pending_ble = None;
         record.pending_start = None;
+        record.preflight = None;
         let attempt_id = uuid::Uuid::new_v4().to_string();
         record.attempt_id = attempt_id.clone();
         record.surface = None;
@@ -1357,6 +1379,7 @@ impl StandaloneConnectionRegistry {
         self.surface_revision = self.surface_revision.wrapping_add(1);
         record.pending_ble = None;
         record.pending_start = None;
+        record.preflight = None;
         self.persist();
         self.flush();
         Some(record)

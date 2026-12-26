@@ -390,6 +390,7 @@
       "starting": "{{name}} is reconnecting...",
       "ssh_restored": "SSH connection restored",
       "completed": "Connection restored, {{count}} service(s) recovered",
+      "partial": "Connected. {{count}} service(s) restored; some could not be recovered.",
       "failed": "Reconnection failed: {{error}}",
       "cancelled": "Reconnection cancelled",
       "recovered": "Connection recovered - session preserved"

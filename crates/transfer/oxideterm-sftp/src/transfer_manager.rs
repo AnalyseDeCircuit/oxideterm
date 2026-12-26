@@ -200,6 +200,9 @@ pub struct SftpTransferManager {
     shutdown_state: AtomicU8,
     shutdown_notify: Arc<Notify>,
     background_transfers: RwLock<HashMap<String, BackgroundTransferSnapshot>>,
+    // A physical transport may serve several nodes. Only this process knows which
+    // non-elevated browser transfer initiated a particular resumable operation.
+    recovery_owners: RwLock<HashMap<String, (String, String, u64)>>,
     audit_transfers: RwLock<HashMap<String, AuditedTransfer>>,
     previous_attempts: RwLock<HashMap<String, String>>,
     background_notify: Arc<Notify>,
@@ -282,6 +285,7 @@ impl SftpTransferManager {
             shutdown_state: AtomicU8::new(TRANSFER_MANAGER_RUNNING),
             shutdown_notify: Arc::new(Notify::new()),
             background_transfers: RwLock::new(HashMap::new()),
+            recovery_owners: Default::default(),
             audit_transfers: RwLock::new(HashMap::new()),
             previous_attempts: RwLock::new(HashMap::new()),
             background_notify: Arc::new(Notify::new()),
@@ -471,15 +475,34 @@ impl SftpTransferManager {
         transfer_id: &str,
         node_id: Option<String>,
     ) -> Arc<SftpTransferControl> {
+        self.register_control(transfer_id, node_id, false)
+            .expect("nested registration always shares the control")
+    }
+    pub fn try_register_browser_transfer(
+        &self,
+        transfer_id: &str,
+        node_id: String,
+    ) -> Option<Arc<SftpTransferControl>> {
+        self.register_control(transfer_id, Some(node_id), true)
+    }
+    fn register_control(
+        &self,
+        transfer_id: &str,
+        node_id: Option<String>,
+        exclusive: bool,
+    ) -> Option<Arc<SftpTransferControl>> {
         let mut controls = self.controls.write();
         if let Some(registered) = controls.get_mut(transfer_id) {
+            if exclusive {
+                return None;
+            }
             // Nested transfer helpers share the task-level control so a queued
             // cancellation cannot be replaced when the data path starts.
             registered.owner_count += 1;
             if registered.node_id.is_none() {
                 registered.node_id = node_id;
             }
-            return registered.control.clone();
+            return Some(registered.control.clone());
         }
 
         let control = Arc::new(SftpTransferControl::new());
@@ -498,7 +521,69 @@ impl SftpTransferManager {
                 node_id,
             },
         );
-        control
+        Some(control)
+    }
+
+    pub fn remember_recovery_owner(&self, id: &str, node: &str, connection: &str) {
+        let mut owners = self.recovery_owners.write();
+        let now = now_ms();
+        owners.retain(|_, (_, _, ended)| {
+            *ended == 0 || now.saturating_sub(*ended) <= FINISHED_BACKGROUND_TRANSFER_RETENTION_MS
+        });
+        owners.insert(id.to_owned(), (node.to_owned(), connection.to_owned(), 0));
+    }
+
+    pub fn finish_recovery_owner(&self, id: &str, failed: bool) {
+        let mut owners = self.recovery_owners.write();
+        if failed {
+            if let Some((_, _, ended)) = owners.get_mut(id) {
+                *ended = now_ms();
+            }
+        } else {
+            owners.remove(id);
+        }
+    }
+
+    pub fn recovery_candidates(&self) -> Vec<(String, String, String)> {
+        let now = now_ms();
+        self.recovery_owners
+            .read()
+            .iter()
+            .filter(|(_, (_, _, end))| {
+                *end == 0 || now.saturating_sub(*end) <= FINISHED_BACKGROUND_TRANSFER_RETENTION_MS
+            })
+            .map(|(id, (node, connection, _))| (id.clone(), node.clone(), connection.clone()))
+            .collect()
+    }
+
+    pub fn owns_recovery(&self, id: &str, node: &str, connection: &str) -> bool {
+        self.recovery_owners
+            .read()
+            .get(id)
+            .is_some_and(|(owner, transport, _)| owner == node && transport == connection)
+    }
+
+    pub async fn wait_for_interrupted_transfer(&self, id: &str) {
+        let mut changed = self.subscribe_background_state_changes();
+        while self
+            .get_control(id)
+            .is_some_and(|control| control.interrupt_reason().is_some())
+        {
+            if changed.changed().await.is_err() {
+                break;
+            }
+        }
+    }
+
+    pub async fn acquire_browser_permit(
+        &self,
+        control: &SftpTransferControl,
+    ) -> Option<SftpTransferPermit> {
+        tokio::select! {
+            biased;
+            _=self.wait_for_stop(control)=>None,
+            permit=self.acquire_permit()=>Some(permit)
+        }
     }
 
     pub fn get_control(&self, transfer_id: &str) -> Option<Arc<SftpTransferControl>> {
@@ -1055,6 +1140,16 @@ mod tests {
     async fn nested_registration_preserves_queued_cancellation() {
         let manager = SftpTransferManager::new();
         let queued = manager.register_for_node("tx-1", "node-a");
+        assert!(
+            manager
+                .try_register_browser_transfer("tx-1", "node-b".into())
+                .is_none()
+        );
+        manager.remember_recovery_owner("tx-1", "node-a", "shared");
+        manager.finish_recovery_owner("tx-1", true);
+        assert!(manager.owns_recovery("tx-1", "node-a", "shared"));
+        assert!(!manager.owns_recovery("tx-1", "node-b", "shared"));
+        assert!(!manager.owns_recovery("tx-1", "node-a", "other"));
         queued.cancel();
         let nested = manager.register("tx-1");
 

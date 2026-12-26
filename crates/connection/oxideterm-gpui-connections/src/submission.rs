@@ -135,6 +135,7 @@ impl ConnectionFlowEntity {
             crate::entity::SftpOpen {
                 ticket: std::sync::Arc::downgrade(&ticket),
                 console: false,
+                lifetime: Default::default(),
             },
         );
         Ok(Some(SavedSftpOpen::Load(ticket)))
@@ -144,10 +145,6 @@ impl ConnectionFlowEntity {
         if let Some(open) = self.sftp_opens.get_mut(id) {
             open.console = true;
         }
-    }
-
-    pub fn cancel_saved_sftp_open(&mut self, id: &str) {
-        self.sftp_opens.remove(id);
     }
 
     pub fn finish_saved_sftp_open(

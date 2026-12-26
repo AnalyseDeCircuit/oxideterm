@@ -54,6 +54,13 @@ pub struct SshPreflightPlan {
 }
 
 impl SshConnectionIntent {
+    pub fn standalone_attempt(&self) -> Option<&str> {
+        match self {
+            Self::Mosh(o) => o.runtime_connection_attempt_id.as_deref(),
+            Self::Et(o) => o.runtime_connection_attempt_id.as_deref(),
+            _ => None,
+        }
+    }
     pub fn saved_preflight_target(&self) -> Option<NodeId> {
         match self {
             Self::ConnectSaved { id, .. } => Some(NodeId::new(format!("ssh-preflight-saved-{id}"))),
@@ -290,6 +297,17 @@ impl ConnectionFlowEntity {
         })
     }
 
+    pub(crate) fn sftp_cancellation(
+        &self,
+        owner: &std::sync::Arc<Option<u64>>,
+    ) -> tokio_util::sync::CancellationToken {
+        self.sftp_opens
+            .values()
+            .find(|open| open.ticket.ptr_eq(&std::sync::Arc::downgrade(owner)))
+            .map(|open| open.lifetime.0.clone())
+            .unwrap_or_default()
+    }
+
     pub(crate) fn accepts_sftp_open(
         &self,
         owner: &std::sync::Arc<Option<u64>>,
@@ -385,6 +403,7 @@ impl ConnectionFlowEntity {
                 if let Some(config) = self.accept_sftp_pair_primary(&token, config) {
                     crate::workers::preflight(
                         runtime.handle().clone(),
+                        self.sftp_cancellation(&owner),
                         config,
                         title,
                         SshConnectionIntent::StandaloneSftpSecondary {
@@ -427,6 +446,7 @@ impl ConnectionFlowEntity {
                     });
                 }
                 crate::workers::connect_standalone_sftp(
+                    self.sftp_cancellation(&owner),
                     owner,
                     config,
                     endpoint_id,
@@ -449,6 +469,7 @@ impl ConnectionFlowEntity {
                 }
                 let primary = launch.primary_config.take()?;
                 crate::workers::connect_standalone_sftp_pair(
+                    self.sftp_cancellation(&owner),
                     owner,
                     primary,
                     config,
@@ -538,6 +559,7 @@ impl ConnectionFlowEntity {
                     crate::entity::SftpOpen {
                         ticket,
                         console: false,
+                        lifetime: Default::default(),
                     },
                 );
             }

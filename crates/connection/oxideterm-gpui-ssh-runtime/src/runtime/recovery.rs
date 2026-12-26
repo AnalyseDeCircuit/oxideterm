@@ -81,7 +81,8 @@ impl WorkspaceRuntimeEntity {
         result: Result<u32, String>,
         verification_detail: Option<String>,
     ) -> Option<ReconnectJob> {
-        self.reconnect_forward_snapshot_readers.remove(node_id);
+        let partial = self.recovery_count(node_id).1;
+        self.clear_reconnect_restore_state(node_id);
         if result.is_ok()
             && let Some(detail) = verification_detail
         {
@@ -91,7 +92,9 @@ impl WorkspaceRuntimeEntity {
                 Some(detail),
             );
         }
-        let job = self.reconnect_orchestrator.finish(&node_id.0, result);
+        let job = self
+            .reconnect_orchestrator
+            .finish_recovery(&node_id.0, result, partial);
         self.reconnect_orchestrator
             .enforce_terminal_job_cap(MAX_RETAINED_RECONNECT_JOBS);
         job
@@ -175,14 +178,10 @@ impl WorkspaceRuntimeEntity {
         let _ = self
             .reconnect_orchestrator
             .complete_phase(&node_id.0, result, Some(detail));
-        if result == PhaseResult::Failed {
-            Some(ReconnectPhaseOutcome::Failed)
-        } else {
-            let _ = self
-                .reconnect_orchestrator
-                .advance(&node_id.0, ReconnectPhase::ResumeTransfers);
-            Some(ReconnectPhaseOutcome::Continue)
-        }
+        // Forward failures are reported in the job, but must not block SFTP or IDE.
+        self.reconnect_orchestrator
+            .advance(&node_id.0, ReconnectPhase::ResumeTransfers);
+        Some(ReconnectPhaseOutcome::Continue)
     }
 
     pub fn begin_reconnect_transfer_resumes(
@@ -200,7 +199,16 @@ impl WorkspaceRuntimeEntity {
             .entry(reconnect_node_id.clone())
             .or_default();
         let requests = candidates
-            .filter(|(_, transfer_id)| pending_transfer_ids.insert(transfer_id.clone()))
+            .filter(|(owner, id)| {
+                if let std::collections::hash_map::Entry::Vacant(slot) =
+                    pending_transfer_ids.entry((owner.clone(), id.clone()))
+                {
+                    slot.insert(None);
+                    true
+                } else {
+                    false
+                }
+            })
             .collect::<Vec<_>>();
         if requests.is_empty() {
             return requests;
@@ -210,47 +218,127 @@ impl WorkspaceRuntimeEntity {
         requests
     }
 
+    pub fn track_recovery_task(&mut self, node: &NodeId, task: Task<()>) {
+        let tasks = self.recovery_tasks.entry(node.clone()).or_default();
+        tasks.retain(|t| !t.is_ready());
+        tasks.push(task);
+    }
+
+    pub fn await_project(&mut self, node: &NodeId, tab: u64, token: String) {
+        self.ide_pending
+            .entry(node.clone())
+            .or_default()
+            .insert(token, tab);
+    }
+
+    pub fn finish_project(
+        &mut self,
+        token: &str,
+        success: Option<bool>,
+    ) -> Option<(NodeId, u64, bool)> {
+        let (node, tokens) = self
+            .ide_pending
+            .iter_mut()
+            .find(|(_, tokens)| tokens.contains_key(token))?;
+        let node = node.clone();
+        let tab = tokens.remove(token)?;
+        let last = tokens.is_empty();
+        if let Some(ok) = success {
+            self.record_recovery(&node, u32::from(ok), !ok);
+        }
+        if last {
+            self.ide_pending.remove(&node);
+        }
+        Some((node, tab, last))
+    }
+
+    pub fn closed_project_token(&self, tab: u64) -> Option<String> {
+        self.ide_pending
+            .values()
+            .flatten()
+            .find_map(|(token, id)| (*id == tab).then(|| token.clone()))
+    }
+
+    pub fn record_recovery(&mut self, node: &NodeId, count: u32, failed: bool) {
+        let state = self.recovery_counts.entry(node.clone()).or_default();
+        state.0 += count;
+        state.1 |= failed;
+    }
+
+    pub fn recovery_count(&self, node: &NodeId) -> (u32, bool) {
+        self.recovery_counts.get(node).copied().unwrap_or_default()
+    }
+
+    pub fn recovery_job(&self, node: &NodeId) -> Option<ReconnectJob> {
+        self.reconnect_orchestrator
+            .job(&node.0)
+            .filter(|job| self.reconnect_job_is_current(node, &job.job_id))
+    }
+
+    pub fn bind_resumed_transfer(
+        &mut self,
+        node: &NodeId,
+        transfer: &str,
+        id: u64,
+        control: Option<Arc<oxideterm_sftp::SftpTransferControl>>,
+    ) {
+        if let Some(slot) = self
+            .pending_reconnect_transfer_resumes
+            .get_mut(node)
+            .and_then(|items| items.get_mut(&(node.clone(), transfer.to_owned())))
+        {
+            *slot = Some(id);
+            if let Some(control) = control {
+                self.resumed_controls
+                    .entry(node.clone())
+                    .or_default()
+                    .push(Arc::downgrade(&control));
+            }
+        }
+    }
+
     pub fn finish_reconnect_transfer_resume(
         &mut self,
+        root: &NodeId,
+        owner: &NodeId,
         transfer_id: &str,
+        id: Option<u64>,
         success: bool,
     ) -> Vec<ReconnectTransferResumeCompletion> {
-        let reconnect_node_ids = self
-            .pending_reconnect_transfer_resumes
-            .iter()
-            .filter_map(|(node_id, pending)| {
-                pending.contains(transfer_id).then_some(node_id.clone())
-            })
-            .collect::<Vec<_>>();
         let mut completions = Vec::new();
-        for reconnect_node_id in reconnect_node_ids {
-            let Some(pending_transfer_ids) = self
-                .pending_reconnect_transfer_resumes
-                .get_mut(&reconnect_node_id)
-            else {
-                continue;
-            };
-            if success {
-                *self
-                    .reconnect_transfer_resume_successes
-                    .entry(reconnect_node_id.clone())
-                    .or_default() += 1;
-            }
-            pending_transfer_ids.remove(transfer_id);
-            if !pending_transfer_ids.is_empty() {
-                continue;
-            }
-            self.pending_reconnect_transfer_resumes
-                .remove(&reconnect_node_id);
-            let resumed = self
-                .reconnect_transfer_resume_successes
-                .remove(&reconnect_node_id)
-                .unwrap_or_default() as u32;
-            completions.push(ReconnectTransferResumeCompletion {
-                node_id: reconnect_node_id,
-                resumed,
-            });
+        let reconnect_node_id = root.clone();
+        let Some(pending_transfer_ids) = self.pending_reconnect_transfer_resumes.get_mut(root)
+        else {
+            return completions;
+        };
+        let key = (owner.clone(), transfer_id.to_owned());
+        if pending_transfer_ids.get(&key) != Some(&id) {
+            return completions;
         }
+        pending_transfer_ids.remove(&key);
+        if success {
+            *self
+                .reconnect_transfer_resume_successes
+                .entry(reconnect_node_id.clone())
+                .or_default() += 1;
+        }
+        let done = pending_transfer_ids.is_empty();
+        if !success {
+            self.record_recovery(root, 0, true);
+        }
+        if !done {
+            return completions;
+        }
+        self.pending_reconnect_transfer_resumes
+            .remove(&reconnect_node_id);
+        let resumed = self
+            .reconnect_transfer_resume_successes
+            .remove(&reconnect_node_id)
+            .unwrap_or_default() as u32;
+        completions.push(ReconnectTransferResumeCompletion {
+            node_id: reconnect_node_id,
+            resumed,
+        });
         completions
     }
 
@@ -301,6 +389,14 @@ impl WorkspaceRuntimeEntity {
     }
 
     pub(super) fn clear_reconnect_restore_state(&mut self, node_id: &NodeId) {
+        self.recovery_tasks.remove(node_id);
+        self.recovery_counts.remove(node_id);
+        self.ide_pending.remove(node_id);
+        if let Some(controls) = self.resumed_controls.remove(node_id) {
+            for control in controls.into_iter().filter_map(|weak| weak.upgrade()) {
+                control.interrupt("Reconnect cancelled");
+            }
+        }
         self.reconnect_forward_snapshot_readers.remove(node_id);
         self.pending_reconnect_transfer_resumes.remove(node_id);
         self.reconnect_transfer_resume_successes.remove(node_id);

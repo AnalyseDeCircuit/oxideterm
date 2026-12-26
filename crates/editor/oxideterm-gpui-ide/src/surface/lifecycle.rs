@@ -358,6 +358,13 @@ impl IdeSurface {
 
     #[cfg(not(target_family = "wasm"))]
     pub fn mark_connection_interrupted(&mut self, cx: &mut Context<Self>) {
+        self.cancel_backend_binding();
+        if let Some(reconnect_node_id) = self.pending_reconnect_restore_node_id.take() {
+            cx.emit(IdeSurfaceEvent::ReconnectRestoreProjectFailed {
+                reconnect_node_id,
+                message: String::new(),
+            });
+        }
         self.reset_quick_open();
         self.cancel_tree_transfer();
         self.cancel_agent_sampling();
@@ -371,7 +378,7 @@ impl IdeSurface {
         if let Some(node_id) = self.node_id.clone() {
             self.release_ide_node_after_watch_stop(node_id);
         }
-        if matches!(self.load_state, IdeLoadState::Ready) {
+        if matches!(self.load_state, IdeLoadState::Ready | IdeLoadState::Loading) {
             self.load_state = IdeLoadState::Disconnected;
             cx.notify();
         }
@@ -418,6 +425,7 @@ impl IdeSurface {
         let node = snapshot.connection_id.clone();
         self.node_id = Some(node.clone());
         self.cancel_backend_binding();
+        self.pending_reconnect_restore_node_id = Some(reconnect_node_id.clone());
         let generation = self.generation;
         let progress = self.track_agent_install(access, cx);
         let job = runtime.spawn(async move { fs.bind_node(&node, access, progress).await });
@@ -428,6 +436,7 @@ impl IdeSurface {
                 if this.generation != generation {
                     return;
                 }
+                this.pending_reconnect_restore_node_id = None;
                 this.desktop.backend_binding_abort = None;
                 this.desktop.agent_install_task = None;
                 this.desktop.agent_install_progress = None;
@@ -440,7 +449,12 @@ impl IdeSurface {
                                 NodeAgentMode::Enabled
                             };
                         this.fs = fs;
-                        this.apply_reconnect_snapshot(snapshot, reconnect_node_id, cx);
+                        if !this.apply_reconnect_snapshot(snapshot, reconnect_node_id.clone(), cx) {
+                            cx.emit(IdeSurfaceEvent::ReconnectRestoreProjectFailed {
+                                reconnect_node_id,
+                                message: String::new(),
+                            });
+                        }
                     }
                     Err(failure) => {
                         let message = if access == oxideterm_ide_fs::RemoteAccess::Sftp {
@@ -478,6 +492,15 @@ impl IdeSurface {
             return false;
         }
 
+        if same_project_open {
+            // The live buffers and focused tab may have changed since the outage.
+            self.load_state = IdeLoadState::Ready;
+            self.last_error = None;
+            self.resume_agent_sampling(cx);
+            cx.emit(IdeSurfaceEvent::ReconnectRestoreProjectOpened { reconnect_node_id });
+            cx.notify();
+            return true;
+        }
         self.pending_restore_dirty_contents = snapshot.dirty_contents;
         self.pending_restore_file_formats = snapshot
             .file_formats
@@ -499,23 +522,9 @@ impl IdeSurface {
                 ))
             })
             .collect();
-        if same_project_open {
-            self.load_state = IdeLoadState::Ready;
-            self.last_error = None;
-            self.resume_agent_sampling(cx);
-            for path in snapshot.tab_paths {
-                self.open_remote_file(
-                    IdeLocation::remote(snapshot.connection_id.clone(), path),
-                    None,
-                    cx,
-                );
-            }
-            cx.notify();
-        } else {
-            self.pending_reconnect_restore_node_id = Some(reconnect_node_id);
-            self.pending_restore_files = snapshot.tab_paths;
-            self.open_remote_project(snapshot.connection_id, snapshot.project_path, cx);
-        }
+        self.pending_reconnect_restore_node_id = Some(reconnect_node_id);
+        self.pending_restore_files = snapshot.tab_paths;
+        self.open_remote_project(snapshot.connection_id, snapshot.project_path, cx);
         true
     }
 

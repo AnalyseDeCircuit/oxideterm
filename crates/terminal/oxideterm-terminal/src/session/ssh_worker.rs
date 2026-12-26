@@ -642,7 +642,8 @@ fn run_worker(shared: &Shared, state: WorkerState) -> Option<Park> {
                 scratch_deadline = None;
             } else if core.parser_state.scratch_capacity() >= 16 * 1024 {
                 let now = Instant::now();
-                let deadline = *scratch_deadline.get_or_insert_with(|| now + Duration::from_secs(2));
+                let deadline =
+                    *scratch_deadline.get_or_insert_with(|| now + Duration::from_secs(2));
                 if now >= deadline {
                     core.parser_state.release_idle_scratch();
                     scratch_deadline = None;
@@ -840,6 +841,11 @@ fn publish(shared: &Shared, core: &mut SshPtyCore) -> (bool, TermMode) {
         status.lifecycle = core.lifecycle();
         status.interactive = core.is_interactive();
         status.shell_started = core.ssh_shell_started();
+        if (status.shell_started || !status.lifecycle.is_running())
+            && let Some(reply) = core.config.shell_reply.take()
+        {
+            let _ = reply.send(status.shell_started && status.lifecycle.is_running());
+        }
         let current = status.shell_readiness();
         if previous != current {
             urgent = true;

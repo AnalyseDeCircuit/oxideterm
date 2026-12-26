@@ -411,15 +411,36 @@ impl IdeWorkspaceEntity {
         &mut self,
         node_ids: &[NodeId],
         cx: &mut Context<Self>,
-    ) -> Option<ReconnectIdeSnapshot> {
+    ) -> Vec<(u64, ReconnectIdeSnapshot)> {
         self.surfaces_by_tab
-            .values()
-            .filter(|entry| node_ids.contains(&entry.node_id))
-            .find_map(|entry| {
+            .iter()
+            .filter(|(_, entry)| node_ids.contains(&entry.node_id))
+            .filter_map(|(id, entry)| {
                 entry
                     .surface
                     .update(cx, |surface, cx| surface.reconnect_snapshot(cx))
+                    .map(|snapshot| (*id, snapshot))
             })
+            .collect()
+    }
+
+    pub fn restore_captured_project(
+        &mut self,
+        tab: u64,
+        token: String,
+        snapshot: ReconnectIdeSnapshot,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(entry) = self.surfaces_by_tab.get(&tab) else {
+            return false;
+        };
+        if entry.node_id.0 != snapshot.connection_id {
+            return false;
+        }
+        entry.surface.update(cx, |surface, cx| {
+            surface.project_root_path().as_deref() == Some(snapshot.project_path.as_str())
+                && surface.restore_reconnect_snapshot(snapshot, token, cx)
+        })
     }
 
     pub fn restore_existing_for_reconnect(

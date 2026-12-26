@@ -204,6 +204,7 @@ impl ConnectionsViews {
     pub fn send_preflight(
         &self,
         runtime: tokio::runtime::Handle,
+        cancel: Option<tokio_util::sync::CancellationToken>,
         mut config: SshConfig,
         title: String,
         intent: SshConnectionIntent,
@@ -229,8 +230,16 @@ impl ConnectionsViews {
             });
             return;
         }
+        let cancel = match &intent {
+            SshConnectionIntent::StandaloneSftp { owner, .. }
+            | SshConnectionIntent::StandaloneSftpSecondary { owner, .. } => {
+                self.flow.read(cx).sftp_cancellation(owner)
+            }
+            _ => cancel.unwrap_or_default(),
+        };
         crate::workers::preflight(
             runtime,
+            cancel,
             config,
             title,
             intent,

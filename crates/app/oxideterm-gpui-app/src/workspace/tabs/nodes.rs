@@ -69,7 +69,7 @@ impl WorkspaceApp {
                 }
             }
             runtime_entity::WorkspaceRuntimeEffect::ContinueReconnectCascade { generation } => {
-                self.start_next_reconnect_cascade_node(generation, cx)
+                self.start_next_reconnect_cascade_node(generation, window, cx)
             }
             runtime_entity::WorkspaceRuntimeEffect::ResumeReconnectAfterChain {
                 node_id,
@@ -83,24 +83,34 @@ impl WorkspaceApp {
                 {
                     return false;
                 }
-                self.start_reconnect_cascade_after_grace_expired(&node_id, cx);
+                self.start_reconnect_cascade_after_grace_expired(&node_id, window, cx);
                 true
             }
             runtime_entity::WorkspaceRuntimeEffect::RetryNodeConnect {
                 node_id,
+                job_id,
                 attempt,
                 max_attempts,
             } => {
+                if !self.reconnect_worker_result_is_current(&node_id, &job_id, cx) {
+                    return false;
+                }
                 self.log_reconnect_phase(
                     &node_id,
                     ReconnectPhase::SshConnect,
                     Some(format!("starting retry {attempt}/{max_attempts}")),
                 );
-                self.start_reconnect_cascade_after_grace_expired(&node_id, cx);
+                self.start_reconnect_cascade_after_grace_expired(&node_id, window, cx);
                 true
             }
-            runtime_entity::WorkspaceRuntimeEffect::ReconnectRecoveredBeforeRetry { node_id } => {
-                self.finish_reconnect_job(&node_id, Ok(0), cx);
+            runtime_entity::WorkspaceRuntimeEffect::ReconnectRecoveredBeforeRetry {
+                node_id,
+                job_id,
+            } => {
+                if !self.reconnect_worker_result_is_current(&node_id, &job_id, cx) {
+                    return false;
+                }
+                self.start_reconnect_cascade_after_grace_expired(&node_id, window, cx);
                 true
             }
             runtime_entity::WorkspaceRuntimeEffect::ReconnectJobCleaned => true,
@@ -289,7 +299,6 @@ impl WorkspaceApp {
                     self.rebind_sftp_surfaces_for_node(&node_id, cx);
                     self.notify_sftp_consoles_for_node(&node_id, true);
                     self.public_mcp.rebind_node_leases(&node_id, connection_id);
-                    let mut resume_transfers_without_forwards = false;
                     if reconnecting {
                         self.log_connection_event(
                             &node_id,
@@ -300,28 +309,7 @@ impl WorkspaceApp {
                             "connect_node",
                         );
                         self.resolve_connection_notifications_for_node(&node_id);
-                        self.log_reconnect_phase(&node_id, ReconnectPhase::AwaitTerminal, None);
-                        let remounted =
-                            self.remount_terminal_panes_for_reconnect(&node_id, window, cx);
-                        let terminal_message =
-                            format!("fixed {remounted} terminal pane(s) through native remount");
-                        match self
-                            .workspace_runtime
-                            .read(cx)
-                            .complete_reconnect_terminal_remount(&node_id, terminal_message)
-                        {
-                            Some(runtime_entity::ReconnectPostTerminalAction::RestoreForwards) => {
-                                self.log_reconnect_phase(
-                                    &node_id,
-                                    ReconnectPhase::RestoreForwards,
-                                    None,
-                                );
-                            }
-                            Some(runtime_entity::ReconnectPostTerminalAction::ResumeTransfers) => {
-                                resume_transfers_without_forwards = true;
-                            }
-                            None => {}
-                        }
+                        self.start_bound_recovery(&node_id,window,cx);
                     }
                     let projected_readiness = self
                         .node_router
@@ -332,7 +320,9 @@ impl WorkspaceApp {
                         let became_ready = node_readiness_became_ready(Some(&node.readiness), &projected_readiness);
                         node.readiness = projected_readiness.clone();
                         if became_ready {
+                if !reconnecting {
                             self.restore_forwarding_session_for_node(&node_id, cx);
+                }
                         }
                     }
                     self.resume_forward_starts(&node_id, &projected_readiness, cx);
@@ -353,24 +343,6 @@ impl WorkspaceApp {
                         self.advance_active_proxy_connect_after_node_connected(
                             &node_id, window, cx,
                         );
-                    }
-                    self.restore_forwarding_rules_for_reconnect(&node_id, cx);
-                    if resume_transfers_without_forwards {
-                        self.log_reconnect_phase(
-                            &node_id,
-                            ReconnectPhase::ResumeTransfers,
-                            Some("no forward rules in snapshot".to_string()),
-                        );
-                        let queued = self.resume_sftp_transfers_for_reconnect(&node_id, cx);
-                        if queued == 0 {
-                            self.finish_reconnect_after_transfer_resume(
-                                &node_id,
-                                PhaseResult::Skipped,
-                                "no incomplete transfers in snapshot".to_string(),
-                                0,
-                                cx,
-                            );
-                        }
                     }
                     if !connection_chain_node {
                         let children_to_start = self
@@ -509,18 +481,10 @@ let cleanup_node_id=self.workspace_runtime.update(cx,|runtime,_|runtime.discard_
                     connection_id,
                     recovered_connections,
                 } => {
-                    self.finish_reconnect_job(&node_id, Ok(0), cx);
-                    self.push_reconnect_notice(
-                        self.i18n.t("connections.reconnect.recovered"),
-                        None,
-                        TerminalNoticeVariant::Success,
-                        cx,
-                    );
-                    self.resolve_connection_notifications_for_node(&node_id);
 self.workspace_runtime.update(cx, |runtime,cx|{
 runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections,&mut self.ssh_nodes,cx);
 });
-                    self.restore_forwarding_session_for_node(&node_id, cx);
+                    self.start_reconnect_cascade_after_grace_expired(&node_id,window,cx);
                     changed = true;
                 }
                 runtime_entity::ReconnectRuntimeEffect::GraceExpired { node_id, detail } => {
@@ -529,7 +493,7 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
                     // reconnectCascade(root): root reconnect first, and
                     // descendants marked link-down reconnect once their parent
                     // becomes Active.
-                    self.start_reconnect_cascade_after_grace_expired(&node_id, cx);
+                    self.start_reconnect_cascade_after_grace_expired(&node_id, window,cx);
                     changed = true;
                 }
                 runtime_entity::ReconnectRuntimeEffect::SftpTransfersSnapshotted {
@@ -691,6 +655,7 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
                 }
                 if matches!(state, NodeReadiness::Error | NodeReadiness::Disconnected) {
                     self.mark_ide_interrupted_for_node(&node_id, cx);
+                    self.notify_sftp_consoles_for_node(&node_id, false);
                     let message = if matches!(state, NodeReadiness::Disconnected) {
                         "Connection closed".to_string()
                     } else {
@@ -782,6 +747,7 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
                     && matches!(state, NodeReadiness::Error | NodeReadiness::Disconnected)
                 {
                     self.mark_ide_interrupted_for_node(&node_id, cx);
+                    self.notify_sftp_consoles_for_node(&node_id, false);
                     let affected_children = self.cascade_connection_status_to_runtime_children(
                         &node_id,
                         None,
@@ -1018,6 +984,7 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
                 runtime.revoke_node_connection(affected_node_id)
             });
             self.mark_ide_interrupted_for_node(affected_node_id, cx);
+            self.notify_sftp_consoles_for_node(affected_node_id, false);
             if let Some(node) = self.ssh_nodes.get_mut(affected_node_id) {
                 node.readiness = state.clone();
             }
@@ -1039,12 +1006,42 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
         affected.len()
     }
 
-    fn remount_terminal_panes_for_reconnect(
+    fn recover_ready_consumers(
         &mut self,
         node_id: &NodeId,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> usize {
+    ) {
+        if let Some(connection) = self.node_router.connection_id_for_node(node_id) {
+            self.rebind_sftp_surfaces_for_node(node_id, cx);
+            self.notify_sftp_consoles_for_node(node_id, true);
+            self.public_mcp.rebind_node_leases(node_id, &connection);
+            self.start_bound_recovery(node_id, window, cx);
+        }
+    }
+
+    fn start_bound_recovery(
+        &mut self,
+        node_id: &NodeId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(job) = self.workspace_runtime.read(cx).recovery_job(node_id) else {
+            return;
+        };
+        if !matches!(
+            job.status,
+            ReconnectPhase::SshConnect
+                | ReconnectPhase::GracePeriod
+                | ReconnectPhase::AwaitTerminal
+        ) {
+            return;
+        }
+        self.workspace_runtime
+            .read(cx)
+            .enter_recovered_node(node_id);
+        self.log_reconnect_phase(node_id, ReconnectPhase::AwaitTerminal, None);
+        let mut replies = Vec::new();
         let old_session_ids = self
             .workspace_runtime
             .read(cx)
@@ -1063,7 +1060,23 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
                 continue;
             };
             let old_session_id = TerminalSessionId(raw_old_session_id);
-            if self.reconnect_ssh_terminal_session(old_session_id, node_id, initial_only, cx) {
+            if !self
+                .workspace_runtime
+                .read(cx)
+                .ssh_terminal_session_belongs_to_node(old_session_id, node_id)
+            {
+                continue;
+            }
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            replies.push(rx);
+            if self.reconnect_ssh_terminal_session_inner(
+                old_session_id,
+                node_id,
+                initial_only,
+                false,
+                Some(tx),
+                cx,
+            ) {
                 remounted += 1;
             }
         }
@@ -1074,7 +1087,81 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
             self.focus_active_pane(window, cx);
             cx.notify();
         }
-        remounted
+        if replies.is_empty() {
+            self.after_shell_recovery(node_id, 0, 0, cx);
+            return;
+        }
+        let owner = node_id.clone();
+        let expected = self.node_router.connection_id_for_node(node_id);
+        let job_id = job.job_id;
+        let task = cx.spawn(async move |weak, cx| {
+            let total = replies.len();
+            let mut ready = 0;
+            let wait = async {
+                use futures_util::StreamExt;
+                let mut replies = replies
+                    .into_iter()
+                    .collect::<futures_util::stream::FuturesUnordered<_>>();
+                while let Some(reply) = replies.next().await {
+                    if matches!(reply, Ok(true)) {
+                        ready += 1;
+                    }
+                }
+            };
+            let _ = futures_util::future::select(
+                Box::pin(wait),
+                Box::pin(gpui::Timer::after(std::time::Duration::from_secs(60))),
+            )
+            .await;
+            let _ = weak.update(cx, |ws, cx| {
+                if !ws.reconnect_worker_result_is_current(&owner, &job_id, cx) {
+                    return;
+                }
+                if ws.node_router.connection_id_for_node(&owner) != expected {
+                    ws.finish_unstarted_reconnect(&owner, &owner, cx);
+                    return;
+                }
+                ws.after_shell_recovery(&owner, ready, total, cx);
+            });
+        });
+        self.workspace_runtime
+            .update(cx, |runtime, _| runtime.track_recovery_task(node_id, task));
+    }
+
+    fn after_shell_recovery(
+        &mut self,
+        node_id: &NodeId,
+        ready: usize,
+        total: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let next = self.workspace_runtime.update(cx, |runtime, _| {
+            runtime.record_recovery(node_id, ready as u32, ready != total);
+            runtime.complete_reconnect_terminal_remount(
+                node_id,
+                format!("{ready}/{total} terminal shells ready"),
+            )
+        });
+        match next {
+            Some(runtime_entity::ReconnectPostTerminalAction::RestoreForwards) => {
+                self.log_reconnect_phase(node_id, ReconnectPhase::RestoreForwards, None);
+                self.restore_forwarding_rules_for_reconnect(node_id, cx);
+            }
+            Some(runtime_entity::ReconnectPostTerminalAction::ResumeTransfers) => {
+                self.restore_forwarding_session_for_node(node_id, cx);
+                self.log_reconnect_phase(node_id, ReconnectPhase::ResumeTransfers, None);
+                if self.resume_sftp_transfers_for_reconnect(node_id, cx) == 0 {
+                    self.finish_reconnect_after_transfer_resume(
+                        node_id,
+                        PhaseResult::Skipped,
+                        "no incomplete transfers in snapshot".into(),
+                        0,
+                        cx,
+                    );
+                }
+            }
+            None => {}
+        }
     }
 
     fn resume_sftp_transfers_for_reconnect(
@@ -1088,7 +1175,10 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
             .reconnect_incomplete_sftp_transfers(node_id);
         let candidates = transfers_by_node
             .into_iter()
-            .filter(|entry| self.node_allows_sftp(&NodeId::new(entry.node_id.clone())))
+            .filter(|entry| {
+                entry.node_id == node_id.0
+                    && self.node_allows_sftp(&NodeId::new(entry.node_id.clone()))
+            })
             .flat_map(|entry| {
                 let entry_node_id = NodeId::new(entry.node_id);
                 entry
@@ -1108,13 +1198,20 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
 
     pub(in crate::workspace) fn on_sftp_transfer_finished_for_reconnect(
         &mut self,
-        _transfer_node_id: &NodeId,
+        transfer_node_id: &NodeId,
         transfer_id: &str,
+        id: Option<u64>,
         success: bool,
         cx: &mut Context<Self>,
     ) {
         let completions = self.workspace_runtime.update(cx, |runtime, _cx| {
-            runtime.finish_reconnect_transfer_resume(transfer_id, success)
+            runtime.finish_reconnect_transfer_resume(
+                transfer_node_id,
+                transfer_node_id,
+                transfer_id,
+                id,
+                success,
+            )
         });
         for completion in completions {
             self.finish_reconnect_after_transfer_resume(
@@ -1147,14 +1244,6 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
             runtime.remember_ide_restore_transfer_count(node_id.clone(), restored_transfers);
         });
         match self.restore_ide_for_reconnect(node_id, cx) {
-            super::ide::IdeReconnectRestoreStatus::Restored => {
-                self.complete_pending_ide_reconnect_restore(
-                    node_id,
-                    PhaseResult::Ok,
-                    "restored IDE project and open files".to_string(),
-                    cx,
-                );
-            }
             super::ide::IdeReconnectRestoreStatus::Pending => {}
             super::ide::IdeReconnectRestoreStatus::Skipped => {
                 self.complete_pending_ide_reconnect_restore(
@@ -1195,14 +1284,17 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
             Some(runtime_entity::ReconnectPhaseOutcome::Continue) => {}
         }
         self.log_reconnect_phase(node_id, ReconnectPhase::Verify, None);
-        let verification_detail = self.verify_forward_rules_for_reconnect(node_id, cx);
+        let (verification_detail, drift) = self.verify_forward_rules_for_reconnect(node_id, cx);
+        self.workspace_runtime
+            .update(cx, |r, _| r.record_recovery(node_id, 0, drift));
+        let (services, _) = self.workspace_runtime.read(cx).recovery_count(node_id);
         let (restored_forwards, restored_transfers) =
             self.workspace_runtime.update(cx, |runtime, _cx| {
                 runtime.complete_reconnect_restore_counts(node_id)
             });
         self.finish_reconnect_job_with_verification(
             node_id,
-            Ok(1 + restored_forwards + restored_transfers),
+            Ok(services + restored_forwards + restored_transfers),
             Some(verification_detail),
             cx,
         );
@@ -1261,6 +1353,7 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
             old_connections_by_node,
             old_connection_count,
             progress_store: self.sftp_progress_store.clone(),
+            transfers: self.sftp_transfer_manager.clone(),
             job_id: reconnect_job.job_id,
         };
         self.workspace_runtime.update(cx, |runtime, _cx| {
@@ -1283,7 +1376,7 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
         self.workspace_runtime.update(cx, |runtime, _| {
             runtime.record_forward_snapshot(node_id, &mut snapshot, rules, reader);
         });
-        snapshot.ide_snapshot = self.ide_snapshot_for_nodes(affected_nodes, cx);
+        snapshot.ide_projects = self.ide_snapshot_for_nodes(affected_nodes, cx);
         snapshot.snapshot_at = Some(SystemTime::now());
         snapshot
     }
@@ -1291,8 +1384,12 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
     fn start_reconnect_cascade_after_grace_expired(
         &mut self,
         root_node_id: &NodeId,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.has_active_reconnect_job(root_node_id, cx) {
+            return;
+        }
         let Some(cascade_node_ids) = self.workspace_runtime.update(cx, |runtime, _| {
             runtime.plan_reconnect_cascade(root_node_id)
         }) else {
@@ -1303,7 +1400,7 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
             self.workspace_runtime.update(cx, |runtime, _| {
                 runtime.replace_reconnect_cascade(root_node_id, cascade_node_ids)
             });
-            self.finish_reconnect_job(root_node_id, Ok(0), cx);
+            self.recover_ready_consumers(root_node_id, window, cx);
             self.schedule_next_reconnect_cascade_node(root_node_id, cx);
             return;
         }
@@ -1325,6 +1422,7 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
     fn start_next_reconnect_cascade_node(
         &mut self,
         generation: u64,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         let mut started = false;
@@ -1332,6 +1430,11 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
             .workspace_runtime
             .update(cx, |runtime, _cx| runtime.next_eligible_child(generation))
         {
+            if self.connection_trace_node_is_ready(&node_id) {
+                self.recover_ready_consumers(&node_id, window, cx);
+                self.schedule_next_reconnect_cascade_node(&node_id, cx);
+                continue;
+            }
             if self.ensure_node_connection_started_without_ancestors_with_mode(
                 &node_id,
                 ConnectionTraceMode::Reconnect,
@@ -1340,6 +1443,7 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
             ) {
                 started = true;
             } else {
+                self.finish_unstarted_reconnect(&node_id, &node_id, cx);
                 self.schedule_next_reconnect_cascade_node(&node_id, cx);
             }
         }
@@ -1365,7 +1469,17 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
         self.workspace_runtime.update(cx, |runtime, _cx| {
             runtime.cancel_forward_restore(node_id);
         });
+        let partial = self.workspace_runtime.read(cx).recovery_count(node_id).1;
         let notice = match &result {
+            Ok(count) if partial => Some((
+                self.i18n_with(
+                    "connections.reconnect.partial",
+                    &[("count", count.to_string())],
+                ),
+                TerminalNoticeVariant::Warning,
+                ReconnectPhase::Done,
+                None,
+            )),
             Ok(restored_count) => Some((
                 self.i18n_with(
                     "connections.reconnect.completed",
@@ -1459,6 +1573,7 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
         }
         self.workspace_runtime.update(cx, |runtime, _cx| {
             runtime.complete_forward_restore(&node_id, restored);
+            runtime.record_recovery(&node_id, 0, result == PhaseResult::Failed);
         });
         match self
             .workspace_runtime
@@ -1805,6 +1920,14 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
     }
 
     fn restore_forwarding_session_for_node(&mut self, node_id: &NodeId, cx: &mut Context<Self>) {
+        if self
+            .workspace_runtime
+            .read(cx)
+            .forward_snapshot_reader(node_id)
+            .is_some()
+        {
+            return;
+        }
         self.forwarding.update(cx, |forwarding, _cx| {
             forwarding.request_session_restore(node_id.clone());
         });
@@ -1886,18 +2009,23 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
             .collect()
     }
 
-    fn verify_forward_rules_for_reconnect(&self, node_id: &NodeId, cx: &App) -> String {
+    fn verify_forward_rules_for_reconnect(&self, node_id: &NodeId, cx: &App) -> (String, bool) {
         let forward_rule_snapshots = self
             .workspace_runtime
             .read(cx)
             .reconnect_forward_rule_snapshots(node_id);
         if forward_rule_snapshots.is_empty() {
-            return "native node reconnect verified".to_string();
+            return ("native node reconnect verified".to_string(), false);
         }
         let mut drifts = Vec::new();
         for entry in forward_rule_snapshots {
             let entry_node_id = NodeId::new(entry.node_id.clone());
-            let expected = entry.rules.len();
+            let expected = entry
+                .rules
+                .iter()
+                .filter(|rule| self.forwarding_service.should_restore_rule(rule))
+                .map(|r| r.id.as_str())
+                .collect::<std::collections::HashSet<_>>();
             let live = self
                 .forwarding_service
                 .registry()
@@ -1907,22 +2035,28 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
                         .list_forwards()
                         .into_iter()
                         .filter(|rule| rule.status == ForwardStatus::Active)
+                        .filter(|rule| expected.contains(rule.id.as_str()))
                         .count()
                 })
                 .unwrap_or_default();
-            if expected > 0 && live < expected {
+            if live < expected.len() {
                 drifts.push(format!(
                     "{} forwards: live={}, snapshotExpected={}",
-                    entry.node_id, live, expected
+                    entry.node_id,
+                    live,
+                    expected.len()
                 ));
             }
         }
         if drifts.is_empty() {
-            "native node reconnect verified".to_string()
+            ("native node reconnect verified".to_string(), false)
         } else {
-            format!(
-                "native node reconnect verified with drift: {}",
-                drifts.join("; ")
+            (
+                format!(
+                    "native node reconnect verified with drift: {}",
+                    drifts.join("; ")
+                ),
+                true,
             )
         }
     }

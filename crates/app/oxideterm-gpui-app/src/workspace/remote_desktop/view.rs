@@ -35,10 +35,30 @@ impl WorkspaceApp {
     /// tunnels) open their tab later and return `None`.
     pub(in crate::workspace) fn open_remote_desktop_connection_for_connection(
         &mut self,
+        profile: RemoteDesktopConnectionProfile,
+        password: Option<RemoteDesktopSecret>,
+        ssh_gateway_connection_id: Option<String>,
+        connection_attempt_id: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<TabId> {
+        self.launch_remote_desktop(
+            profile,
+            password,
+            ssh_gateway_connection_id,
+            connection_attempt_id,
+            false,
+            window,
+            cx,
+        )
+    }
+    fn launch_remote_desktop(
+        &mut self,
         mut profile: RemoteDesktopConnectionProfile,
         password: Option<RemoteDesktopSecret>,
         ssh_gateway_connection_id: Option<String>,
         mut connection_attempt_id: Option<String>,
+        gate_passed: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<TabId> {
@@ -74,7 +94,7 @@ impl WorkspaceApp {
                 launch,
             ));
         }
-        if let Some(command) = profile.pre_connect_command.take() {
+        if !gate_passed && let Some(command) = profile.pre_connect_command.clone() {
             // The desktop provider must not open before the local precondition
             // succeeds; the attempt continues through the same path afterwards.
             let window_handle = window.window_handle();
@@ -115,11 +135,12 @@ impl WorkspaceApp {
                             cx.notify();
                             return;
                         }
-                        workspace.open_remote_desktop_connection_for_connection(
+                        workspace.launch_remote_desktop(
                             profile,
                             password,
                             ssh_gateway_connection_id,
                             connection_attempt_id,
+                            true,
                             window,
                             cx,
                         );
@@ -144,6 +165,8 @@ impl WorkspaceApp {
                 launch,
             );
         }
+        // The launch record owns the gate; it is never part of the provider payload.
+        profile.pre_connect_command = None;
         let Some(ssh_gateway_connection_id) = ssh_gateway_connection_id else {
             return self.open_remote_desktop_connection_tab_for_connection(
                 profile,

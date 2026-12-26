@@ -91,7 +91,7 @@ enum GraphicsWorkerResult {
         generation: u64,
         result: Result<WslGraphicsSession, String>,
     },
-    VncEvent(GraphicsVncWorkerEvent),
+    VncEvent(u64, GraphicsVncWorkerEvent),
 }
 
 fn coalesce_adjacent_graphics_frames(
@@ -100,23 +100,26 @@ fn coalesce_adjacent_graphics_frames(
     let mut coalesced = Vec::with_capacity(results.len());
     for result in results {
         match result {
-            GraphicsWorkerResult::VncEvent(GraphicsVncWorkerEvent::Frame { session_id, frame }) => {
-                let latest_frame = GraphicsWorkerResult::VncEvent(GraphicsVncWorkerEvent::Frame {
-                    session_id,
-                    frame,
-                });
+            GraphicsWorkerResult::VncEvent(
+                epoch,
+                GraphicsVncWorkerEvent::Frame { session_id, frame },
+            ) => {
+                let latest_frame = GraphicsWorkerResult::VncEvent(
+                    epoch,
+                    GraphicsVncWorkerEvent::Frame { session_id, frame },
+                );
                 let replaces_previous = matches!(
                     (coalesced.last(), &latest_frame),
                     (
-                        Some(GraphicsWorkerResult::VncEvent(GraphicsVncWorkerEvent::Frame {
+                        Some(GraphicsWorkerResult::VncEvent(prev, GraphicsVncWorkerEvent::Frame {
                             session_id: previous_session_id,
                             ..
                         })),
-                        GraphicsWorkerResult::VncEvent(GraphicsVncWorkerEvent::Frame {
+                        GraphicsWorkerResult::VncEvent(next, GraphicsVncWorkerEvent::Frame {
                             session_id: latest_session_id,
                             ..
                         })
-                    ) if previous_session_id == latest_session_id
+                    ) if prev == next && previous_session_id == latest_session_id
                 );
                 if replaces_previous {
                     // A full frame supersedes only an adjacent frame from the same session.
@@ -248,6 +251,7 @@ struct GraphicsWorkerDelivery {
     sender: mpsc::Sender<GraphicsWorkerResult>,
     wake: GraphicsWorkerWake,
     frame_slot: GraphicsFrameDeliverySlot,
+    epoch: u64,
 }
 
 impl GraphicsWorkerDelivery {
@@ -256,21 +260,25 @@ impl GraphicsWorkerDelivery {
             sender,
             wake: GraphicsWorkerWake::default(),
             frame_slot: GraphicsFrameDeliverySlot::default(),
+            epoch: 0,
         }
     }
 
     fn send(&self, result: GraphicsWorkerResult) {
         match result {
-            GraphicsWorkerResult::VncEvent(GraphicsVncWorkerEvent::Frame { session_id, frame }) => {
+            GraphicsWorkerResult::VncEvent(
+                _,
+                GraphicsVncWorkerEvent::Frame { session_id, frame },
+            ) => {
                 if self.frame_slot.push(session_id, frame) {
                     self.wake.mark();
                 }
             }
             other => {
-                if let GraphicsWorkerResult::VncEvent(GraphicsVncWorkerEvent::Disconnected {
-                    session_id,
-                    ..
-                }) = &other
+                if let GraphicsWorkerResult::VncEvent(
+                    _,
+                    GraphicsVncWorkerEvent::Disconnected { session_id, .. },
+                ) = &other
                 {
                     // A disconnect is a lifecycle boundary; never recover its preceding frame later.
                     self.frame_slot.clear_session(session_id);
@@ -296,6 +304,7 @@ pub struct GraphicsWorkspaceEntity {
     error: Option<String>,
     loading: bool,
     generation: u64,
+    reconnect_task: Option<tokio::task::JoinHandle<()>>,
     focused_input: Option<GraphicsInput>,
     session: Option<WslGraphicsSession>,
     vnc_session_id: Option<String>,
@@ -336,6 +345,7 @@ impl GraphicsWorkspaceEntity {
             error: None,
             loading: false,
             generation: 0,
+            reconnect_task: None,
             focused_input: None,
             session: None,
             vnc_session_id: None,
@@ -395,6 +405,9 @@ impl GraphicsWorkspaceEntity {
 
 impl Drop for GraphicsWorkspaceEntity {
     fn drop(&mut self) {
+        if let Some(task) = self.reconnect_task.take() {
+            task.abort();
+        }
         // Stop the foreground waiter even if background producers still hold sender clones.
         self.worker_delivery.wake.stop();
     }
@@ -507,6 +520,7 @@ impl GraphicsWorkspaceEntity {
                     if generation != self.generation {
                         continue;
                     }
+                    self.reconnect_task = None;
                     match result {
                         Ok(session) => {
                             self.reset_vnc_viewer(true);
@@ -523,8 +537,10 @@ impl GraphicsWorkspaceEntity {
                     }
                     changed = true;
                 }
-                GraphicsWorkerResult::VncEvent(event) => {
-                    changed |= self.apply_vnc_event(event);
+                GraphicsWorkerResult::VncEvent(epoch, event) => {
+                    if epoch == self.worker_delivery.epoch {
+                        changed |= self.apply_vnc_event(event);
+                    }
                 }
             }
         }
@@ -584,7 +600,7 @@ impl GraphicsWorkspaceEntity {
     }
 
     fn start_graphics_load_if_needed(&mut self, force: bool) {
-        if self.loading || (!force && !self.distros.is_empty()) {
+        if self.reconnect_task.is_some() || self.loading || (!force && !self.distros.is_empty()) {
             return;
         }
         self.generation = self.generation.saturating_add(1);
@@ -678,12 +694,17 @@ impl GraphicsWorkspaceEntity {
     }
 
     pub fn shutdown_graphics_session(&mut self, cx: &mut Context<Self>) {
+        if let Some(task) = self.reconnect_task.take() {
+            task.abort();
+        }
+        self.generation = self.generation.saturating_add(1);
+        self.status = GraphicsStatus::Disconnected;
+        self.loading = false;
         let Some(session_id) = self.session.as_ref().map(|session| session.id.clone()) else {
             self.reset_vnc_viewer(true);
             cx.notify();
             return;
         };
-        self.generation = self.generation.saturating_add(1);
         let generation = self.generation;
         self.reset_vnc_viewer(true);
         let delivery = self.worker_delivery.clone();
@@ -744,24 +765,14 @@ impl GraphicsWorkspaceEntity {
         let Some(session_id) = self.session.as_ref().map(|session| session.id.clone()) else {
             return;
         };
-        self.generation = self.generation.saturating_add(1);
-        let generation = self.generation;
-        self.status = GraphicsStatus::Starting;
-        self.error = None;
-        self.reset_vnc_viewer(true);
-        let delivery = self.worker_delivery.clone();
-        let backend = self.backend.clone();
-        self.runtime.spawn(async move {
-            let result = backend
-                .reconnect(&session_id)
-                .await
-                .map_err(|error| error.to_string());
-            delivery.send(GraphicsWorkerResult::Reconnect { generation, result });
-        });
-        cx.notify();
+        self.reconnect_graphics_session_id(session_id, cx);
     }
 
     fn reconnect_graphics_session_id(&mut self, session_id: String, cx: &mut Context<Self>) {
+        if self.reconnect_task.is_some() {
+            return;
+        }
+        self.loading = false;
         self.generation = self.generation.saturating_add(1);
         let generation = self.generation;
         self.status = GraphicsStatus::Starting;
@@ -769,13 +780,13 @@ impl GraphicsWorkspaceEntity {
         self.reset_vnc_viewer(true);
         let delivery = self.worker_delivery.clone();
         let backend = self.backend.clone();
-        self.runtime.spawn(async move {
+        self.reconnect_task = Some(self.runtime.spawn(async move {
             let result = backend
                 .reconnect(&session_id)
                 .await
                 .map_err(|error| error.to_string());
             delivery.send(GraphicsWorkerResult::Reconnect { generation, result });
-        });
+        }));
         cx.notify();
     }
 
@@ -850,6 +861,17 @@ impl GraphicsWorkspaceEntity {
         if let Some(stop) = self.vnc_stop.take() {
             let _ = stop.send(());
         }
+        if self.vnc_session_id.is_some() {
+            let delivery = &mut self.worker_delivery;
+            delivery.epoch = delivery.epoch.wrapping_add(1);
+            let visible = delivery
+                .frame_slot
+                .state
+                .lock()
+                .is_ok_and(|state| state.visible);
+            delivery.frame_slot = GraphicsFrameDeliverySlot::default();
+            delivery.frame_slot.set_visible(visible);
+        }
         self.vnc_session_id = None;
         self.vnc_input = None;
         self.vnc_button_mask = 0;
@@ -863,6 +885,9 @@ impl GraphicsWorkspaceEntity {
     }
 
     fn ensure_vnc_worker(&mut self) {
+        if self.reconnect_task.is_some() {
+            return;
+        }
         let Some(session) = self.session.clone() else {
             self.reset_vnc_viewer(true);
             return;
@@ -901,7 +926,8 @@ impl GraphicsWorkspaceEntity {
                 },
                 stop_rx,
                 move |event| {
-                    event_delivery.send(GraphicsWorkerResult::VncEvent(event));
+                    event_delivery
+                        .send(GraphicsWorkerResult::VncEvent(event_delivery.epoch, event));
                 },
             )
             .await;

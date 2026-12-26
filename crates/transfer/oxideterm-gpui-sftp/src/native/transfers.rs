@@ -199,48 +199,6 @@ impl SftpWorkers<'_> {
         });
     }
 
-    pub fn request_sftp_transfer_resume_for_node(
-        &self,
-        node_id: NodeId,
-        transfer_id: String,
-        router: NodeRouter,
-        tx: delivery::ActiveDeliverySender<SftpWorkerResult>,
-    ) {
-        let progress_store = self.progress.clone();
-
-        let runtime = self.runtime.clone();
-        runtime.spawn(async move {
-            if !router
-                .available_node_ssh_tools(&node_id)
-                .is_some_and(|tools| tools.sftp)
-            {
-                let _ = tx.send(SftpWorkerResult::ResumeIncompleteTransferLoaded {
-                    remote_id: SftpRemoteId::Node(node_id),
-                    transfer_id,
-                    result: Err("SFTP is disabled for this SSH node".into()),
-                });
-                return;
-            }
-            // Tauri's reconnect resume phase first best-effort opens SFTP for
-            // each affected node, then resumes transfers even if that init
-            // fails. Preserve that ordering so node runtime SFTP state is
-            // restored before file-only resumes take the transfer-only path.
-            let _ = router.acquire_sftp(&node_id).await;
-            let result = progress_store
-                .load(&transfer_id)
-                .await
-                .map_err(|error| error.to_string())
-                .and_then(|progress| {
-                    progress.ok_or_else(|| "Transfer not found in progress store".to_string())
-                });
-            let _ = tx.send(SftpWorkerResult::ResumeIncompleteTransferLoaded {
-                remote_id: SftpRemoteId::Node(node_id),
-                transfer_id,
-                result,
-            });
-        });
-    }
-
     pub fn spawn_sftp_relay_launch(
         &self,
         mut launch: SftpRelayLaunch,
@@ -362,6 +320,15 @@ impl SftpWorkers<'_> {
         launch: SftpTransferLaunch,
         tx: delivery::ActiveDeliverySender<SftpWorkerResult>,
     ) {
+        self.launch_transfer(launch, tx, None);
+    }
+
+    pub fn launch_transfer(
+        &self,
+        launch: SftpTransferLaunch,
+        tx: delivery::ActiveDeliverySender<SftpWorkerResult>,
+        expected_connection: Option<String>,
+    ) {
         let SftpTransferLaunch {
             id,
             transfer_id,
@@ -422,13 +389,25 @@ impl SftpWorkers<'_> {
             },
         };
         let remote_storage_key = remote_id.storage_key();
-        let _control = manager.register_for_node(&transfer_id, remote_storage_key.clone());
+        let Some(_control) =
+            manager.try_register_browser_transfer(&transfer_id, remote_storage_key.clone())
+        else {
+            let _ = tx.send(SftpWorkerResult::TransferComplete {
+                remote_id,
+                transfer_id,
+                id,
+                result: Err("Transfer already in progress".into()),
+                destination: None,
+            });
+            return;
+        };
+        manager.finish_recovery_owner(&transfer_id, false);
         let scoped_request = request_audit.clone();
         let task = async move {
             // The transfer lease keeps an independent SFTP endpoint alive after tab closure.
             let _standalone_lease = standalone_lease;
             let _control_guard = SftpTransferGuard::new(Some(&manager), transfer_id.clone());
-            let _permit = manager.acquire_permit().await;
+            let _permit = manager.acquire_browser_permit(&_control).await;
             if let Err(error) = manager
                 .check_browser_transfer_start(&transfer_id, progress_store.as_ref())
                 .await
@@ -512,6 +491,19 @@ impl SftpWorkers<'_> {
                 }
             };
             let resolved_connection_id = resolved_handle.connection_id().to_string();
+            if expected_connection
+                .as_ref()
+                .is_some_and(|expected| expected != &resolved_connection_id)
+            {
+                let _ = tx.send(SftpWorkerResult::TransferComplete {
+                    remote_id,
+                    transfer_id,
+                    id,
+                    result: Err("Transfer transport changed".into()),
+                    destination: None,
+                });
+                return;
+            }
             let transfer_audit = resolved_handle.audit_context().map(|context| {
                 let request = match &backend {
                     SftpRemoteBackend::Node {
@@ -543,12 +535,28 @@ impl SftpWorkers<'_> {
             } else {
                 preference
             };
+            if !elevated_sftp_only && let SftpRemoteId::Node(node) = &remote_id {
+                manager.remember_recovery_owner(&transfer_id, &node.0, &resolved_connection_id);
+            }
             let transfer = run_ssh_transfer(
                 manager.clone(),
                 progress_store,
                 &resolved_handle,
                 resolved_connection_id,
-                || backend.acquire_transfer_sftp(),
+                || async {
+                    let session = backend.acquire_transfer_sftp().await?;
+                    if let (
+                        Some(expected),
+                        SftpRemoteBackend::Node {
+                            router, node_id, ..
+                        },
+                    ) = (&expected_connection, &backend)
+                        && router.connection_id_for_node(node_id).as_ref() != Some(expected)
+                    {
+                        return Err("Transfer transport changed".into());
+                    }
+                    Ok(session)
+                },
                 SshTransferRequest {
                     transfer_id: transfer_id.clone(),
                     owner: remote_storage_key,
@@ -573,6 +581,10 @@ impl SftpWorkers<'_> {
                 },
             )
             .await;
+            manager.finish_recovery_owner(
+                &transfer_id,
+                matches!(&transfer, Err(SshTransferError::Transfer(_))),
+            );
             let started = matches!(transfer, Ok(()) | Err(SshTransferError::Transfer(_)));
             let result = match transfer {
                 Ok(()) => Ok(()),

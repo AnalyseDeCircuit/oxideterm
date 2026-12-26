@@ -1790,6 +1790,24 @@ fn grace_recovery_marks_only_connections_with_physical_transport_ready(cx: &mut 
                 .readiness,
             NodeReadiness::Ready
         );
+        let job = entity.start_reconnect_job(&root_id, "Root".into(), ReconnectSnapshot::default());
+        entity
+            .reconnect_orchestrator
+            .schedule_retry(&root_id.0)
+            .unwrap();
+        entity.schedule_reconnect_action(
+            ReconnectScheduleAction::RetryNodeConnect {
+                node_id: root_id.clone(),
+                job_id: job.job_id.clone(),
+            },
+            Duration::ZERO,
+            _cx,
+        );
+    });
+    cx.run_until_parked();
+    entity.update(cx,|entity,cx|{
+        assert!(entity.take_runtime_effects(cx).into_iter().any(|effect|matches!(effect,WorkspaceRuntimeEffect::ReconnectRecoveredBeforeRetry{node_id,job_id} if node_id==root_id && entity.reconnect_job_is_current(&node_id,&job_id))));
+        assert_eq!(entity.reconnect_active_progress(&root_id).unwrap().status,ReconnectPhase::SshConnect);
         entity.apply_grace_expiration(&root_connection_id);
     });
 
@@ -2233,14 +2251,23 @@ fn delayed_reconnect_actions_emit_without_worker_delivery(cx: &mut TestAppContex
             Duration::ZERO,
             cx,
         );
+        entity.schedule_reconnect_action(
+            ReconnectScheduleAction::StartReconnectPipeline {
+                node_id: NodeId::new("cancelled"),
+                expected_connection_id: None,
+            },
+            Duration::ZERO,
+            cx,
+        );
+        entity.clear_reconnect_queue();
     });
 
     cx.run_until_parked();
 
     entity.update(cx, |entity, cx| {
         assert!(matches!(
-            entity.take_runtime_effects(cx).first(),
-            Some(WorkspaceRuntimeEffect::ContinueConnectionChain { .. })
+            entity.take_runtime_effects(cx).as_slice(),
+            [WorkspaceRuntimeEffect::ContinueConnectionChain { .. }]
         ));
     });
     assert!(schedule_event_seen.load(Ordering::Acquire));
@@ -2257,17 +2284,51 @@ fn reconnect_transfer_resume_state_deduplicates_and_completes(cx: &mut TestAppCo
             [
                 (transfer_node_id.clone(), "transfer-a".to_string()),
                 (transfer_node_id.clone(), "transfer-a".to_string()),
-                (transfer_node_id, "transfer-b".to_string()),
+                (transfer_node_id.clone(), "transfer-b".to_string()),
             ],
         );
         assert_eq!(requests.len(), 2);
         assert!(
             entity
-                .finish_reconnect_transfer_resume("transfer-a", true)
+                .finish_reconnect_transfer_resume(
+                    &reconnect_node_id,
+                    &reconnect_node_id,
+                    "transfer-a",
+                    None,
+                    true
+                )
+                .is_empty()
+        );
+        assert!(
+            entity
+                .finish_reconnect_transfer_resume(
+                    &reconnect_node_id,
+                    &transfer_node_id,
+                    "transfer-a",
+                    Some(99),
+                    true
+                )
+                .is_empty()
+        );
+        assert!(
+            entity
+                .finish_reconnect_transfer_resume(
+                    &reconnect_node_id,
+                    &transfer_node_id,
+                    "transfer-a",
+                    None,
+                    true
+                )
                 .is_empty()
         );
         assert_eq!(
-            entity.finish_reconnect_transfer_resume("transfer-b", false),
+            entity.finish_reconnect_transfer_resume(
+                &reconnect_node_id,
+                &transfer_node_id,
+                "transfer-b",
+                None,
+                false
+            ),
             vec![ReconnectTransferResumeCompletion {
                 node_id: reconnect_node_id,
                 resumed: 1,

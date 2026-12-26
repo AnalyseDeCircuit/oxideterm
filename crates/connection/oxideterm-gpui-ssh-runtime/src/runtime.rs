@@ -14,7 +14,7 @@ use oxideterm_gpui_connections::{
 use oxideterm_gpui_settings_view::remote_shell as settings;
 use oxideterm_gpui_terminal::SharedTerminalSession;
 use oxideterm_settings::RemoteShellIntegrationMode;
-use oxideterm_sftp::{ProgressStore, StoredTransferProgress};
+use oxideterm_sftp::ProgressStore;
 use oxideterm_ssh::{
     ConnectionConsumer, ConnectionConsumerLease, ConnectionProgressReporter, ConnectionState,
     ConnectionTraceEvent, ConnectionTraceMode, ConnectionTracePlan, ConnectionTraceStage,
@@ -87,11 +87,13 @@ pub enum WorkspaceRuntimeEffect {
     },
     RetryNodeConnect {
         node_id: NodeId,
+        job_id: String,
         attempt: u32,
         max_attempts: u32,
     },
     ReconnectRecoveredBeforeRetry {
         node_id: NodeId,
+        job_id: String,
     },
     ReconnectJobCleaned,
     ConnectionTrace(ConnectionTraceEvent),
@@ -294,6 +296,7 @@ pub struct ReconnectGraceProbeRequest {
     pub old_connections_by_node: Vec<ReconnectNodeConnectionSnapshot>,
     pub old_connection_count: usize,
     pub progress_store: Arc<dyn ProgressStore>,
+    pub transfers: Arc<oxideterm_sftp::SftpTransferManager>,
     pub job_id: String,
 }
 
@@ -305,6 +308,7 @@ pub struct ReconnectTransferResumeCompletion {
 
 struct ScheduledReconnectTask {
     node_id: NodeId,
+    retry: bool,
     task: Task<()>,
 }
 
@@ -332,6 +336,7 @@ struct ConnectionChainRun {
 }
 
 struct QueuedCascadeNode {
+    recovery: Option<(ReconnectSnapshot, Option<Arc<ForwardRestoreReader>>)>,
     root: NodeId,
     node_id: NodeId,
     parent_id: Option<NodeId>,
@@ -379,7 +384,11 @@ pub struct WorkspaceRuntimeEntity {
     reconnect_cascade_generation: u64,
     reconnect_schedule_tasks: Vec<ScheduledReconnectTask>,
     // Restore bookkeeping survives page changes and is cancelled only by node lifecycle actions.
-    pending_reconnect_transfer_resumes: HashMap<NodeId, HashSet<String>>,
+    pending_reconnect_transfer_resumes: HashMap<NodeId, HashMap<(NodeId, String), Option<u64>>>,
+    recovery_tasks: HashMap<NodeId, Vec<Task<()>>>,
+    resumed_controls: HashMap<NodeId, Vec<std::sync::Weak<oxideterm_sftp::SftpTransferControl>>>,
+    recovery_counts: HashMap<NodeId, (u32, bool)>,
+    ide_pending: HashMap<NodeId, HashMap<String, u64>>,
     reconnect_transfer_resume_successes: HashMap<NodeId, usize>,
     pending_ide_restore_transfer_counts: HashMap<NodeId, u32>,
     reconnect_forward_restore_totals: HashMap<NodeId, u32>,
@@ -566,6 +575,10 @@ impl WorkspaceRuntimeEntity {
             reconnect_cascade_generation: 0,
             reconnect_schedule_tasks: Vec::new(),
             pending_reconnect_transfer_resumes: HashMap::new(),
+            recovery_tasks: HashMap::new(),
+            resumed_controls: HashMap::new(),
+            recovery_counts: HashMap::new(),
+            ide_pending: HashMap::new(),
             reconnect_transfer_resume_successes: HashMap::new(),
             pending_ide_restore_transfer_counts: HashMap::new(),
             reconnect_forward_restore_totals: HashMap::new(),
@@ -611,12 +624,26 @@ impl WorkspaceRuntimeEntity {
     ) {
         self.reconnect_enabled = reconnect_enabled;
         if !reconnect_enabled {
-            self.pending_reconnect_node_ids.clear();
-            self.reconnect_waiters.clear();
-            self.reconnect_waiting_connections.clear();
-            // Invalidate timers scheduled under the previous settings.
-            self.reconnect_debounce_generation = self.reconnect_debounce_generation.wrapping_add(1);
-            self.reconnect_debounce_task = None;
+            let waiting = self.active_reconnect_node_ids();
+            self.clear_reconnect_queue();
+            for node in waiting {
+                if !self.node_has_in_flight_connection(&node)
+                    && self.recovery_job(&node).is_some_and(|job| {
+                        matches!(
+                            job.status,
+                            ReconnectPhase::Queued
+                                | ReconnectPhase::Snapshot
+                                | ReconnectPhase::GracePeriod
+                                | ReconnectPhase::SshConnect
+                        )
+                    })
+                {
+                    self.cancel_reconnect_grace_probe(&node);
+                    self.clear_reconnect_restore_state(&node);
+                    self.reconnect_orchestrator.cancel(&node.0);
+                    self.release_reconnect_pipeline(&node, cx);
+                }
+            }
         }
         self.reconnect_orchestrator
             .configure(reconnect_timing, reconnect_max_attempts);
@@ -670,6 +697,16 @@ impl WorkspaceRuntimeEntity {
         self.connecting_node_locks.clear();
         self.connection_trace_state = ConnectionTraceState::default();
         self.reconnect_forward_snapshot_readers.clear();
+        self.recovery_tasks.clear();
+        self.ide_pending.clear();
+        self.recovery_counts.clear();
+        self.pending_reconnect_transfer_resumes.clear();
+        self.reconnect_transfer_resume_successes.clear();
+        for (_, controls) in self.resumed_controls.drain() {
+            for control in controls.into_iter().filter_map(|weak| weak.upgrade()) {
+                control.interrupt("Reconnect cancelled");
+            }
+        }
         for cancellation in self
             .reconnect_forward_restore_tokens
             .drain()
@@ -861,7 +898,7 @@ fn runtime_effect_is_reconnect_schedule_for_nodes(
         | WorkspaceRuntimeEffect::ContinueConnectionChain { node_id }
         | WorkspaceRuntimeEffect::StartReconnectPipeline { node_id }
         | WorkspaceRuntimeEffect::RetryNodeConnect { node_id, .. }
-        | WorkspaceRuntimeEffect::ReconnectRecoveredBeforeRetry { node_id } => {
+        | WorkspaceRuntimeEffect::ReconnectRecoveredBeforeRetry { node_id, .. } => {
             node_ids.contains(node_id)
         }
         _ => false,

@@ -54,19 +54,90 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn request_sftp_transfer_resume_for_node(
-        &self,
+        &mut self,
         node_id: NodeId,
         transfer_id: String,
-        cx: &App,
+        cx: &mut Context<Self>,
     ) {
-        // Reconnect auto-resume must never silently inherit an elevated sudo session.
-        self.sftp_workers_normal()
-            .request_sftp_transfer_resume_for_node(
-                node_id,
-                transfer_id,
-                self.node_router.clone(),
-                self.sftp_view().read(cx).worker_sender(),
-            );
+        let Some(job) = self.workspace_runtime.read(cx).recovery_job(&node_id) else {
+            return;
+        };
+        let old = job
+            .snapshot
+            .old_connections_by_node
+            .iter()
+            .find(|e| e.node_id == node_id.0)
+            .map(|e| e.old_connection_id.clone());
+        let Some(connection) = self.node_router.connection_id_for_node(&node_id) else {
+            self.on_sftp_transfer_finished_for_reconnect(&node_id, &transfer_id, None, false, cx);
+            return;
+        };
+        let store = self.sftp_progress_store.clone();
+        let router = self.node_router.clone();
+        let owner = node_id.clone();
+        let job_id = job.job_id;
+        let key = transfer_id.clone();
+        let load =
+            tokio_util::task::AbortOnDropHandle::new(self.forwarding_runtime.spawn(async move {
+                if !router
+                    .available_node_ssh_tools(&owner)
+                    .is_some_and(|t| t.sftp)
+                {
+                    return None;
+                }
+                let item = store.load(&key).await.ok()??;
+                if item.transfer_id != key || !item.is_incomplete() {
+                    return None;
+                }
+                let _ = router.acquire_sftp(&owner).await;
+                Some(item)
+            }));
+        let root = node_id.clone();
+        let task = cx.spawn(async move |weak, cx| {
+            let progress = load.await.ok().flatten();
+            let _ = weak.update(cx, |ws, cx| {
+                if !ws
+                    .workspace_runtime
+                    .read(cx)
+                    .reconnect_job_is_current(&node_id, &job_id)
+                {
+                    return;
+                }
+                if let Some(progress) = progress
+                    && ws.node_router.connection_id_for_node(&node_id).as_ref() == Some(&connection)
+                    && ws.node_allows_sftp(&node_id)
+                    && old.as_deref().is_some_and(|connection| {
+                        ws.sftp_transfer_manager
+                            .owns_recovery(&transfer_id, &node_id.0, connection)
+                    })
+                    && ws.sftp_transfer_manager.get_control(&transfer_id).is_none()
+                    && let Some(launch) = ws.sftp_view().update(cx, |view, _| {
+                        let remote = SftpRemoteId::Node(node_id.clone());
+                        let show = view.current_remote_id.as_ref() == Some(&remote);
+                        view.prepare_reconnect_resume(remote, progress, show)
+                    })
+                {
+                    let id = launch.id;
+                    let delivery = ws.sftp_view().read(cx).worker_sender();
+                    ws.sftp_workers_normal()
+                        .launch_transfer(launch, delivery, Some(connection));
+                    let control = ws.sftp_transfer_manager.get_control(&transfer_id);
+                    ws.workspace_runtime.update(cx, |runtime, _| {
+                        runtime.bind_resumed_transfer(&node_id, &transfer_id, id, control)
+                    });
+                } else {
+                    ws.on_sftp_transfer_finished_for_reconnect(
+                        &node_id,
+                        &transfer_id,
+                        None,
+                        false,
+                        cx,
+                    );
+                }
+            });
+        });
+        self.workspace_runtime
+            .update(cx, |runtime, _| runtime.track_recovery_task(&root, task));
     }
     pub(in crate::workspace::sftp) fn spawn_sftp_transfer_launch(
         &self,
