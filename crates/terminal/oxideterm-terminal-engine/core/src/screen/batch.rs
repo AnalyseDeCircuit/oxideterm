@@ -169,7 +169,7 @@ pub(super) fn write_measured_line(
     row: &mut crate::grid::Row<Cell>, start: usize, line: MeasuredLine<'_>, template: &Cell,
 ) {
     if line.wide_count == 0 && line.text().len() == line.cols && row.occupied_len() == start {
-        return row.write_fresh_ascii(start, line.text(), template);
+        return row.write_ascii(start, line.text(), template);
     }
     fn fill<C: SpanCell>(cells: &mut [C], line: MeasuredLine<'_>, template: &C) {
         let mut col = 0;

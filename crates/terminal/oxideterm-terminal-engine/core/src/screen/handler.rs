@@ -316,16 +316,14 @@ impl<T: EventListener> Handler for Term<T> {
             self.erase_sixel(line.0, line.0 + 1, left, right);
 
             let src = &bytes[processed..processed + write_len];
-            if let Some(mut core) = plain
+            if active_charset == StandardCharset::Ascii {
+                self.grid[line].write_ascii(start, &text[processed..processed + write_len], &template);
+            } else if let Some(mut core) = plain
                 && let Some(cells) = self.grid[line].core_cells_mut(start..end)
             {
-                if active_charset == StandardCharset::Ascii {
-                    crate::grid::Row::write_ascii_cores(cells, src, core);
-                } else {
-                    for (cell, &byte) in cells.iter_mut().zip(src) {
-                        core.c = active_charset.map(char::from(byte));
-                        *cell = core;
-                    }
+                for (cell, &byte) in cells.iter_mut().zip(src) {
+                    core.c = active_charset.map(char::from(byte));
+                    *cell = core;
                 }
             } else {
                 for (cell, &byte) in self.grid[line].cells_mut(start..end).iter_mut().zip(src) {

@@ -166,25 +166,37 @@ fn resident() {
     let input = line.repeat(10_000);
     println!("chunk,sample,empty,first_scroll,retained,peak,fill_us,limited,cleared,refill_us,cleared_again");
     for chunk in [1, 256] {
+        let new_term = || Term::new(
+            Config { scrolling_history: 10_000, ..Config::default() },
+            &Size(120),
+            VoidListener,
+        );
+        let fill = |term: &mut Term<VoidListener>, parser: &mut Processor| {
+            let start = Instant::now();
+            for block in input.chunks(chunk * line.len()) {
+                parser.advance(term, block);
+            }
+            start.elapsed().as_micros()
+        };
+        // A faster single-line run must not shorten the batch case's warm-up.
+        // Discard this grid before measuring fresh allocations and the first scroll.
+        {
+            let mut term = new_term();
+            let mut parser = Processor::new();
+            let start = Instant::now();
+            while start.elapsed() < std::time::Duration::from_millis(200) {
+                fill(&mut term, &mut parser);
+            }
+            black_box((&term, &parser));
+        }
         for sample in 0..6 {
             let before = LIVE.load(Relaxed);
-            let mut term = Term::new(
-                Config { scrolling_history: 10_000, ..Config::default() },
-                &Size(120),
-                VoidListener,
-            );
-            let mut parser: Processor = Processor::new();
+            let mut term = new_term();
+            let mut parser = Processor::new();
             let live = || LIVE.load(Relaxed) - before;
             let empty = live();
             parser.advance(&mut term, &input[..40 * line.len()]);
             let first = live();
-            let fill = |term: &mut Term<VoidListener>, parser: &mut Processor| {
-                let start = Instant::now();
-                for block in input.chunks(chunk * line.len()) {
-                    parser.advance(term, block);
-                }
-                start.elapsed().as_micros()
-            };
             PEAK.store(LIVE.load(Relaxed), Relaxed);
             let elapsed = fill(&mut term, &mut parser);
             assert_eq!(term.grid().history_size(), 10_000);

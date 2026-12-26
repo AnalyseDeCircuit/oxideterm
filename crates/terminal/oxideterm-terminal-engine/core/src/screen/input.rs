@@ -844,7 +844,7 @@ impl<T: EventListener> Term<T> {
                 let text = lines.get(start + i);
                 (text.len(), text)
             },
-            |row, text| row.write_fresh_ascii(0, text, &template),
+            |row, text| row.write_ascii(0, text, &template),
         );
     }
 
