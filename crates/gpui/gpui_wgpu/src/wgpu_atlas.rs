@@ -64,7 +64,21 @@ impl Drop for WgpuAtlas {
 
 struct PendingUpload {
     bounds: Bounds<DevicePixels>,
-    data: Vec<u8>,
+    data: UploadPixels,
+}
+
+enum UploadPixels {
+    Owned(Vec<u8>),
+    Shared(Arc<Vec<u8>>),
+}
+
+impl AsRef<[u8]> for UploadPixels {
+    fn as_ref(&self) -> &[u8] {
+        match self {
+            Self::Owned(data) => data,
+            Self::Shared(data) => data,
+        }
+    }
 }
 
 struct WgpuAtlasTextures {
@@ -332,6 +346,40 @@ impl PlatformAtlas for WgpuAtlas {
         Ok(())
     }
 
+    fn update_shared(
+        &self,
+        key: &AtlasKey,
+        bounds: Bounds<DevicePixels>,
+        bytes: &Arc<Vec<u8>>,
+    ) -> Result<()> {
+        let mut lock = self.state.lock();
+        let Some(tile) = lock.tile(key) else {
+            return Ok(());
+        };
+        lock.backend.validate_upload(tile, bounds, bytes)?;
+        let texture = lock
+            .backend
+            .storage
+            .get(tile.texture_id)
+            .context("missing atlas texture")?;
+        let data = match swizzle_upload_data(bytes, texture.format) {
+            Cow::Borrowed(_) => UploadPixels::Shared(bytes.clone()),
+            Cow::Owned(data) => UploadPixels::Owned(data),
+        };
+        lock.backend
+            .pending_uploads
+            .entry((tile.texture_id, tile.tile_id.0))
+            .or_default()
+            .push(PendingUpload {
+                bounds: Bounds {
+                    origin: tile.bounds.origin + bounds.origin,
+                    size: bounds.size,
+                },
+                data,
+            });
+        Ok(())
+    }
+
     fn remove(&self, key: &AtlasKey) {
         #[cfg(not(target_family = "wasm"))]
         let reclaim_targets = {
@@ -588,7 +636,10 @@ impl WgpuAtlasTextures {
         self.pending_uploads
             .entry((id, tile_id.0))
             .or_default()
-            .push(PendingUpload { bounds, data });
+            .push(PendingUpload {
+                bounds,
+                data: UploadPixels::Owned(data),
+            });
     }
 
     fn validate_upload(
@@ -661,7 +712,7 @@ impl WgpuAtlasTextures {
                         },
                         aspect: wgpu::TextureAspect::All,
                     },
-                    &upload.data,
+                    upload.data.as_ref(),
                     wgpu::TexelCopyBufferLayout {
                         offset: 0,
                         bytes_per_row: Some(
@@ -880,7 +931,13 @@ mod tests {
         atlas
             .get_or_insert_with(key.clone(), &mut build)?
             .expect("tile should be created");
+        let pixels = Arc::new(vec![1, 2, 3, 255]);
+        atlas.update_shared(&key, texture_bounds(0, 0, 1, 1), &pixels)?;
+        assert_eq!(Arc::strong_count(&pixels), 2);
         atlas.remove(&key);
+        // A closed window may never flush another frame. Its queued pixels
+        // must be available to the reader as soon as the tile is removed.
+        assert_eq!(Arc::try_unwrap(pixels), Ok(vec![1, 2, 3, 255]));
         atlas.before_frame();
         Ok(())
     }
@@ -944,7 +1001,7 @@ mod tests {
         let mut first_build = || Ok(Some((size, Cow::Borrowed(bytes.as_slice()))));
         let mut second_build = || Ok(Some((size, Cow::Borrowed(bytes.as_slice()))));
         let first_tile = atlas
-            .get_or_insert_with(first_key, &mut first_build)?
+            .get_or_insert_with(first_key.clone(), &mut first_build)?
             .expect("first dynamic texture should be allocated");
         let second_tile = atlas
             .get_or_insert_with(second_key, &mut second_build)?
@@ -954,7 +1011,13 @@ mod tests {
         assert_eq!(first_tile.bounds, texture_bounds(0, 0, 3, 2));
         assert_eq!(second_tile.bounds, texture_bounds(0, 0, 3, 2));
 
+        let shared = Arc::new(vec![7; 24]);
+        atlas.update_shared(&first_key, texture_bounds(0, 0, 3, 2), &shared)?;
         let lock = atlas.state.lock();
+        let upload = lock.backend.pending_uploads[&(first_tile.texture_id, first_tile.tile_id.0)]
+            .last()
+            .unwrap();
+        assert_eq!(upload.data.as_ref().as_ptr(), shared.as_ptr());
         let first_texture = lock
             .backend
             .storage
@@ -991,7 +1054,7 @@ mod tests {
             .expect("dirty upload should be queued");
         assert_eq!(upload.bounds, texture_bounds(1, 0, 1, 2));
         assert_eq!(
-            upload.data,
+            upload.data.as_ref(),
             vec![0x30, 0x20, 0x10, 0x40, 0xCC, 0xBB, 0xAA, 0xDD]
         );
         drop(lock);

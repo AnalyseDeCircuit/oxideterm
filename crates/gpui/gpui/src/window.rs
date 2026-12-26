@@ -6889,6 +6889,26 @@ impl Window {
         bounds: Bounds<DevicePixels>,
         bytes: &[u8],
     ) -> Result<()> {
+        self.update_dynamic_texture_inner(data, bounds, bytes, None)
+    }
+
+    /// Keep immutable pixels shared when the backend defers the upload.
+    pub fn update_dynamic_texture_shared(
+        &mut self,
+        data: &DynamicTexture,
+        bounds: Bounds<DevicePixels>,
+        bytes: &Arc<Vec<u8>>,
+    ) -> Result<()> {
+        self.update_dynamic_texture_inner(data, bounds, bytes, Some(bytes))
+    }
+
+    fn update_dynamic_texture_inner(
+        &mut self,
+        data: &DynamicTexture,
+        bounds: Bounds<DevicePixels>,
+        bytes: &[u8],
+        shared: Option<&Arc<Vec<u8>>>,
+    ) -> Result<()> {
         validate_dynamic_texture_update(data.size(), bounds, bytes)?;
 
         let key: crate::AtlasKey = DynamicTextureParams {
@@ -6896,13 +6916,24 @@ impl Window {
         }
         .into();
         let size = data.size();
+        let mut initialized = false;
         self.sprite_atlas
             .get_or_insert_with(key.clone(), &mut || {
-                // Updates may arrive before the first paint, so create the stable atlas entry.
+                if bounds.size == size {
+                    initialized = true;
+                    return Ok(Some((size, Cow::Borrowed(bytes))));
+                }
+                // A first partial write still needs a defined background.
                 Ok(Some((size, Cow::Owned(dynamic_texture_blank(size)?))))
             })?
             .expect("dynamic texture creation always returns an atlas entry");
-        self.sprite_atlas.update(&key, bounds, bytes)
+        if initialized {
+            Ok(())
+        } else if let Some(shared) = shared {
+            self.sprite_atlas.update_shared(&key, bounds, shared)
+        } else {
+            self.sprite_atlas.update(&key, bounds, bytes)
+        }
     }
 
     /// Upload a full streaming frame and track the actual renderer submission.

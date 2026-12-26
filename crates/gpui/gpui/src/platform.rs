@@ -2085,6 +2085,16 @@ pub trait PlatformAtlas {
         anyhow::bail!("dynamic texture updates are not supported by this platform atlas")
     }
 
+    /// Deferred backends can retain immutable bytes instead of copying them.
+    fn update_shared(
+        &self,
+        key: &AtlasKey,
+        bounds: Bounds<DevicePixels>,
+        bytes: &Arc<Vec<u8>>,
+    ) -> Result<()> {
+        self.update(key, bounds, bytes)
+    }
+
     /// Stream uploads may be staged into the command buffer instead of modifying an in-use texture.
     fn update_stream(
         &self,
