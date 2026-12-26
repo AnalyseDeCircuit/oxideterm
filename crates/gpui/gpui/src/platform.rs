@@ -2708,11 +2708,37 @@ impl PlatformInputHandler {
     /// returns `false` regardless of the handler's preference, because the next printable key may
     /// complete a binding whose prefix already bypassed the IME.
     pub fn query_prefers_ime_for_printable_keys(&mut self) -> bool {
+        self.prefers_ime(None)
+    }
+
+    /// Like [`Self::query_prefers_ime_for_printable_keys`], but gives a complete
+    /// binding priority over the IME. The platform decides which printable keys
+    /// qualify as shortcut candidates outside composition.
+    pub fn query_prefers_ime_for_keystroke(&mut self, keystroke: &Keystroke) -> bool {
+        self.prefers_ime(Some(keystroke))
+    }
+
+    fn prefers_ime(&mut self, keystroke: Option<&Keystroke>) -> bool {
         self.cx
             .update(|window, cx| {
-                // The next printable key may complete a chord whose prefix bypassed the IME.
-                !window.has_pending_keystrokes()
-                    && self.handler.prefers_ime_for_printable_keys(window, cx)
+                if window.has_pending_keystrokes()
+                    || !self.handler.prefers_ime_for_printable_keys(window, cx)
+                {
+                    return false;
+                }
+                let Some(key) = keystroke else {
+                    return true;
+                };
+                // Focus may have moved before the next paint installed a new handler.
+                // Let normal key dispatch refresh the window once this handler is back.
+                if self.focus_id.is_some_and(|id| !id.is_focused(window)) {
+                    return false;
+                }
+                let (bindings, _) = cx
+                    .keymap
+                    .borrow()
+                    .bindings_for_input(&[key], &window.context_stack());
+                bindings.is_empty()
             })
             .unwrap_or(false)
     }

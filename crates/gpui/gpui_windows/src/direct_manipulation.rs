@@ -25,6 +25,8 @@ pub(crate) struct DirectManipulationHandler {
     _handler_cookie: u32,
     window: HWND,
     scale_factor: Rc<Cell<f32>>,
+    /// Whether a touchpad interaction is between its begin and end.
+    interacting: Rc<Cell<bool>>,
     pending_events: Rc<RefCell<Vec<PlatformInput>>>,
 }
 
@@ -64,12 +66,14 @@ impl DirectManipulationHandler {
             viewport.Enable()?;
 
             let scale_factor = Rc::new(Cell::new(scale_factor));
+            let interacting = Rc::new(Cell::new(false));
             let pending_events = Rc::new(RefCell::new(Vec::new()));
 
             let event_handler: IDirectManipulationViewportEventHandler =
                 DirectManipulationEventHandler::new(
                     window,
                     Rc::clone(&scale_factor),
+                    Rc::clone(&interacting),
                     Rc::clone(&pending_events),
                 )
                 .into();
@@ -85,6 +89,7 @@ impl DirectManipulationHandler {
                 _handler_cookie: handler_cookie,
                 window,
                 scale_factor,
+                interacting,
                 pending_events,
             })
         }
@@ -111,6 +116,18 @@ impl DirectManipulationHandler {
         }
     }
 
+    /// Whether `update` must keep running every frame: during a touchpad
+    /// interaction, and while its inertia or the transform reset after it
+    /// runs.
+    pub(super) fn needs_updates(&self) -> bool {
+        // SAFETY: The viewport is live until this handler is dropped.
+        let status = unsafe { self.viewport.GetStatus() };
+        self.interacting.get()
+            || status.is_ok_and(|status| {
+                status == DIRECTMANIPULATION_RUNNING || status == DIRECTMANIPULATION_INERTIA
+            })
+    }
+
     pub fn drain_events(&self) -> Vec<PlatformInput> {
         std::mem::take(&mut *self.pending_events.borrow_mut())
     }
@@ -133,10 +150,14 @@ enum GestureKind {
     Pinch,
 }
 
-#[windows_core::implement(IDirectManipulationViewportEventHandler)]
+#[windows_core::implement(
+    IDirectManipulationViewportEventHandler,
+    IDirectManipulationInteractionEventHandler
+)]
 struct DirectManipulationEventHandler {
     window: HWND,
     scale_factor: Rc<Cell<f32>>,
+    interacting: Rc<Cell<bool>>,
     gesture_kind: Cell<GestureKind>,
     last_scale: Cell<f32>,
     last_x_offset: Cell<f32>,
@@ -149,11 +170,13 @@ impl DirectManipulationEventHandler {
     fn new(
         window: HWND,
         scale_factor: Rc<Cell<f32>>,
+        interacting: Rc<Cell<bool>>,
         pending_events: Rc<RefCell<Vec<PlatformInput>>>,
     ) -> Self {
         Self {
             window,
             scale_factor,
+            interacting,
             gesture_kind: Cell::new(GestureKind::None),
             last_scale: Cell::new(1.0),
             last_x_offset: Cell::new(0.0),
@@ -161,6 +184,16 @@ impl DirectManipulationEventHandler {
             scroll_phase: Cell::new(TouchPhase::Started),
             pending_events,
         }
+    }
+
+    /// Has the window paint soon, which runs `update` and dispatches the
+    /// queued events. Interactions and status changes can arrive outside
+    /// `update`, while the window is idle.
+    fn request_paint(&self) {
+        // SAFETY: The window owns the viewport that calls this handler.
+        unsafe { InvalidateRect(Some(self.window), None, false) }
+            .ok()
+            .log_err();
     }
 
     fn end_gesture(&self) {
@@ -214,6 +247,7 @@ impl IDirectManipulationViewportEventHandler_Impl for DirectManipulationEventHan
         if current == previous {
             return Ok(());
         }
+        self.request_paint();
 
         // A new gesture interrupted inertia, so end the old sequence.
         if current == DIRECTMANIPULATION_RUNNING && previous == DIRECTMANIPULATION_INERTIA {
@@ -351,6 +385,26 @@ impl IDirectManipulationViewportEventHandler_Impl for DirectManipulationEventHan
         self.last_x_offset.set(x_offset);
         self.last_y_offset.set(y_offset);
 
+        Ok(())
+    }
+}
+
+impl IDirectManipulationInteractionEventHandler_Impl for DirectManipulationEventHandler_Impl {
+    fn OnInteraction(
+        &self,
+        _viewport: windows_core::Ref<'_, IDirectManipulationViewport2>,
+        interaction: DIRECTMANIPULATION_INTERACTION_TYPE,
+    ) -> windows_core::Result<()> {
+        // Browsers update the viewport every frame between these two as well.
+        let interacting = if interaction == DIRECTMANIPULATION_INTERACTION_BEGIN {
+            true
+        } else if interaction == DIRECTMANIPULATION_INTERACTION_END {
+            false
+        } else {
+            return Ok(());
+        };
+        self.interacting.set(interacting);
+        self.request_paint();
         Ok(())
     }
 }

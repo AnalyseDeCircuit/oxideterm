@@ -1,3 +1,4 @@
+use crate::element::ElementBox;
 use crate::{
     AnyElement, AnyImageCache, App, Asset, AssetLogger, Bounds, DefiniteLength, Element, ElementId,
     Entity, GlobalElementId, Hitbox, Image, ImageCache, InspectorElementId, InteractiveElement,
@@ -217,7 +218,7 @@ impl StyledImage for Stateful<Img> {
 
 /// An image element.
 pub struct Img {
-    interactivity: Interactivity,
+    interactivity: ElementBox<Interactivity>,
     source: ImageSource,
     style: ImageStyle,
     image_cache: Option<AnyImageCache>,
@@ -227,7 +228,7 @@ pub struct Img {
 #[track_caller]
 pub fn img(source: impl Into<ImageSource>) -> Img {
     Img {
-        interactivity: Interactivity::new(),
+        interactivity: Interactivity::boxed(),
         source: source.into(),
         style: ImageStyle::default(),
         image_cache: None,
@@ -277,6 +278,7 @@ impl DerefMut for Stateful<Img> {
 }
 
 /// The image state between frames
+#[derive(Default)]
 struct ImgState {
     frame_index: usize,
     last_frame_time: Option<Instant>,
@@ -325,21 +327,13 @@ impl Element for Img {
             _ => None,
         };
 
-        window.with_optional_element_state(global_id, |state, window| {
-            let mut state = state.map(|state| {
-                let mut state = state.unwrap_or_else(|| ImgState {
-                    frame_index: 0,
-                    last_frame_time: None,
-                    started_loading: None,
-                    playback: Arc::new(()),
-                    resource: resource.clone(),
-                });
-                if state.resource != resource {
-                    state.resource = resource.clone();
-                    state.playback = Arc::new(());
-                }
-                state
-            });
+        window.with_optional_state_mut::<ImgState, _>(global_id, |mut state, window| {
+            if let Some(state) = &mut state
+                && state.resource != resource
+            {
+                state.resource = resource;
+                state.playback = Arc::new(());
+            }
             layout_state.playback = state.as_ref().map(|state| state.playback.clone());
 
             let mut frame_index = state.as_ref().map(|state| state.frame_index).unwrap_or(0);
@@ -496,7 +490,7 @@ impl Element for Img {
 
             layout_state.frame_index = frame_index;
 
-            ((layout_id, layout_state), state)
+            (layout_id, layout_state)
         })
     }
 

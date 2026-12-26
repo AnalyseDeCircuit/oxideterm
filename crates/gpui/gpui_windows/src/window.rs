@@ -70,6 +70,7 @@ pub struct WindowsWindowState {
 
     pub callbacks: Callbacks,
     pub frame_signal: Arc<PlatformFrameSignal>,
+    pub(crate) frame_requested: Arc<AtomicBool>,
     pub input_handler: Cell<Option<PlatformInputHandler>>,
     pub ime_enabled: Cell<bool>,
     pub pending_surrogate: Cell<Option<u16>>,
@@ -198,6 +199,7 @@ impl WindowsWindowState {
             min_size,
             callbacks,
             frame_signal: Arc::new(PlatformFrameSignal::new()),
+            frame_requested: Arc::new(AtomicBool::new(true)),
             input_handler: Cell::new(input_handler),
             ime_enabled: Cell::new(true),
             pending_surrogate: Cell::new(pending_surrogate),
@@ -287,13 +289,38 @@ impl WindowsWindowState {
 }
 
 impl WindowsWindowInner {
+    fn wake_vsync(&self) {
+        if !self.destroyed.get()
+            && let Some(platform) = self.platform.upgrade()
+        {
+            platform.wake_vsync();
+        }
+    }
+
+    pub(crate) fn request_vsync_frame(&self) {
+        if !self
+            .state
+            .frame_requested
+            .swap(true, std::sync::atomic::Ordering::AcqRel)
+        {
+            self.wake_vsync();
+        }
+    }
+
     pub(crate) fn request_frame(&self) {
+        // Keep the low-latency posted path for external input, but pace
+        // requests from inside a draw so posted messages cannot starve input.
+        if self.state.draw_coordinator.is_drawing() || !is_window_presentable(self.hwnd) {
+            self.request_vsync_frame();
+            return;
+        }
         if let Err(error) = self
             .state
             .draw_coordinator
             .request_frame(self.hwnd, &self.state.frame_request_pending)
         {
             log::warn!("failed to schedule Windows frame: {error}");
+            self.request_vsync_frame();
         }
     }
 
@@ -1300,6 +1327,8 @@ impl PlatformWindow for WindowsWindow {
                 .draw(scene, self.state.background_appearance.get())
                 .log_err();
         }
+        // Let GPUI sustain presentation after input until a frame goes idle.
+        self.request_vsync_frame();
     }
 
     #[cfg(feature = "test-support")]
@@ -1739,7 +1768,14 @@ unsafe extern "system" fn window_procedure(
         if msg == WM_NCDESTROY {
             inner.dialog_owner.close();
         }
-        inner.handle_msg(hwnd, msg, wparam, lparam)
+        let result = inner.handle_msg(hwnd, msg, wparam, lparam);
+        if matches!(
+            msg,
+            WM_WINDOWPOSCHANGED | WM_STYLECHANGED | WM_SIZE | WM_SHOWWINDOW
+        ) {
+            inner.wake_vsync();
+        }
+        result
     } else {
         unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
     };

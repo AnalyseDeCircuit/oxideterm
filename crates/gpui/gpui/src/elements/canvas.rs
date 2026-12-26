@@ -3,6 +3,7 @@ use refineable::Refineable as _;
 use crate::{
     App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, Pixels, Style,
     StyleRefinement, Styled, Window,
+    element::{ElementBox, element_box},
 };
 
 /// Construct a canvas element with the given paint callback.
@@ -12,8 +13,7 @@ pub fn canvas<T>(
     paint: impl 'static + FnOnce(Bounds<Pixels>, T, &mut Window, &mut App),
 ) -> Canvas<T> {
     Canvas {
-        prepaint: Some(Box::new(prepaint)),
-        paint: Some(Box::new(paint)),
+        callbacks: element_box!((Some(prepaint), Some(paint)), dyn CanvasCallbacks<T>),
         style: StyleRefinement::default(),
     }
 }
@@ -21,9 +21,27 @@ pub fn canvas<T>(
 /// A canvas element, meant for accessing the low level paint API without defining a whole
 /// custom element
 pub struct Canvas<T> {
-    prepaint: Option<Box<dyn FnOnce(Bounds<Pixels>, &mut Window, &mut App) -> T>>,
-    paint: Option<Box<dyn FnOnce(Bounds<Pixels>, T, &mut Window, &mut App)>>,
+    callbacks: ElementBox<dyn CanvasCallbacks<T>>,
     style: StyleRefinement,
+}
+
+trait CanvasCallbacks<T> {
+    fn prepaint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> T;
+    fn paint(&mut self, bounds: Bounds<Pixels>, state: T, window: &mut Window, cx: &mut App);
+}
+
+impl<T, P, F> CanvasCallbacks<T> for (Option<P>, Option<F>)
+where
+    P: FnOnce(Bounds<Pixels>, &mut Window, &mut App) -> T,
+    F: FnOnce(Bounds<Pixels>, T, &mut Window, &mut App),
+{
+    fn prepaint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> T {
+        self.0.take().unwrap()(bounds, window, cx)
+    }
+
+    fn paint(&mut self, bounds: Bounds<Pixels>, state: T, window: &mut Window, cx: &mut App) {
+        self.1.take().unwrap()(bounds, state, window, cx)
+    }
 }
 
 impl<T: 'static> Element for Canvas<T> {
@@ -60,7 +78,7 @@ impl<T: 'static> Element for Canvas<T> {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<T> {
-        Some(self.prepaint.take().unwrap()(bounds, window, cx))
+        Some(self.callbacks.prepaint(bounds, window, cx))
     }
 
     fn paint(
@@ -75,7 +93,7 @@ impl<T: 'static> Element for Canvas<T> {
     ) {
         let prepaint = prepaint.take().unwrap();
         style.paint(bounds, window, cx, |window, cx| {
-            (self.paint.take().unwrap())(bounds, prepaint, window, cx)
+            self.callbacks.paint(bounds, prepaint, window, cx)
         });
     }
 }

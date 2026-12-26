@@ -292,10 +292,10 @@ impl<E: IntoElement + 'static> Element for SpringAnimationElement<E> {
         window: &mut Window,
         cx: &mut App,
     ) -> (crate::LayoutId, Self::RequestLayoutState) {
-        window.with_element_state(global_id.unwrap(), |state, window| {
+        window.with_element_state_mut(global_id.unwrap(), |state, window| {
             let now = cx.background_executor().now();
             let initial = self.initial.unwrap_or(self.target);
-            let mut state = state.unwrap_or_else(|| SpringElementState {
+            let state = state.get_or_insert_with(|| SpringElementState {
                 spring: SpringState {
                     position: initial,
                     velocity: 0.0,
@@ -374,7 +374,7 @@ impl<E: IntoElement + 'static> Element for SpringAnimationElement<E> {
                 window.request_animation_frame();
             }
 
-            ((element.request_layout(window, cx), element), state)
+            (element.request_layout(window, cx), element)
         })
     }
 
@@ -423,10 +423,10 @@ impl<E: IntoElement + 'static> Element for AnimationElement<E> {
         window: &mut Window,
         cx: &mut App,
     ) -> (crate::LayoutId, Self::RequestLayoutState) {
-        window.with_element_state(global_id.unwrap(), |state, window| {
+        window.with_element_state_mut(global_id.unwrap(), |state, window| {
             // The platform clock keeps animation time aligned with scheduler timers and tests.
             let now = cx.background_executor().now();
-            let mut state = state.unwrap_or_else(|| AnimationState {
+            let state = state.get_or_insert_with(|| AnimationState {
                 start: now,
                 animation_ix: 0,
                 wake: None,
@@ -509,7 +509,7 @@ impl<E: IntoElement + 'static> Element for AnimationElement<E> {
                 }
             }
 
-            ((element.request_layout(window, cx), element), state)
+            (element.request_layout(window, cx), element)
         })
     }
 

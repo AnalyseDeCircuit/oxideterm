@@ -116,6 +116,11 @@ impl Arena {
         self.chunks.len() * self.chunk_size.get()
     }
 
+    /// Include worst-case padding because chunks are allocated with byte alignment.
+    pub(crate) fn fits_in_chunk<T>(&self) -> bool {
+        size_of::<T>() + align_of::<T>() - 1 <= self.chunk_size.get()
+    }
+
     /// Marks the start of a scope (e.g. a window draw) whose allocations must stay
     /// live until the scope ends, even if `clear` is called by a nested scope in
     /// the meantime.

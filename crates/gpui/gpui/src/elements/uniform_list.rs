@@ -4,6 +4,7 @@
 //! measurement. This is much faster than the full layout system, but only works for
 //! elements with uniform height.
 
+use crate::element::ElementBox;
 use crate::{
     AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, Entity,
     GlobalElementId, Hitbox, InspectorElementId, InteractiveElement, Interactivity, IntoElement,
@@ -37,9 +38,9 @@ pub fn uniform_list<R>(
 where
     R: IntoElement,
 {
-    let id = id.into();
-    let mut base_style = StyleRefinement::default();
-    base_style.overflow.y = Some(Overflow::Scroll);
+    let mut interactivity = Interactivity::boxed();
+    interactivity.element_id = Some(id.into());
+    interactivity.base_style.overflow.y = Some(Overflow::Scroll);
 
     let render_range = move |range: Range<usize>, window: &mut Window, cx: &mut App| {
         f(range, window, cx)
@@ -53,11 +54,7 @@ where
         item_to_measure_index: 0,
         render_items: Box::new(render_range),
         decorations: Vec::new(),
-        interactivity: Interactivity {
-            element_id: Some(id),
-            base_style: Box::new(base_style),
-            ..Interactivity::new()
-        },
+        interactivity,
         scroll_handle: None,
         sizing_behavior: ListSizingBehavior::default(),
         horizontal_sizing_behavior: ListHorizontalSizingBehavior::default(),
@@ -73,7 +70,7 @@ pub struct UniformList {
         dyn for<'a> Fn(Range<usize>, &'a mut Window, &'a mut App) -> SmallVec<[AnyElement; 64]>,
     >,
     decorations: Vec<Box<dyn UniformListDecoration>>,
-    interactivity: Interactivity,
+    interactivity: ElementBox<Interactivity>,
     scroll_handle: Option<UniformListScrollHandle>,
     sizing_behavior: ListSizingBehavior,
     horizontal_sizing_behavior: ListHorizontalSizingBehavior,

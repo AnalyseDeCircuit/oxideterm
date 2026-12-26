@@ -7,6 +7,7 @@ use std::{
     time::Duration,
 };
 
+use crate::element::ElementBox;
 use crate::{
     App, Asset, Bounds, Element, GlobalElementId, Hitbox, InspectorElementId, InteractiveElement,
     Interactivity, LayoutId, Pixels, Point, Radians, SharedString, Size, SpriteAnimation,
@@ -17,7 +18,7 @@ use gpui_util::ResultExt;
 
 /// An SVG element.
 pub struct Svg {
-    interactivity: Interactivity,
+    interactivity: ElementBox<Interactivity>,
     transformation: Option<TimedTransformation>,
     path: Option<SharedString>,
     external_path: Option<SharedString>,
@@ -29,7 +30,7 @@ pub struct Svg {
 #[track_caller]
 pub fn svg() -> Svg {
     Svg {
-        interactivity: Interactivity::new(),
+        interactivity: Interactivity::boxed(),
         transformation: None,
         path: None,
         external_path: None,

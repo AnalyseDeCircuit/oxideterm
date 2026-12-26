@@ -1323,7 +1323,16 @@ impl X11WindowStatePtr {
         }
     }
 
+    pub(super) fn is_hidden_by_wm(&self) -> bool {
+        self.state.borrow().hidden
+    }
+
     pub fn refresh(&self, mut request_frame_options: RequestFrameOptions) {
+        // Expose can precede the window manager's visibility update. The refresh
+        // loop restarts when the window becomes visible again.
+        if !self.state.borrow().visibility.is_visible() {
+            return;
+        }
         let callback = self.callbacks.borrow_mut().request_frame.take();
         if let Some(mut fun) = callback {
             // Expose events can present a frame before the refresh timer runs,
@@ -1383,7 +1392,10 @@ impl X11WindowStatePtr {
         let mut state = self.state.borrow_mut();
         if let Some(mut input_handler) = state.input_handler.take() {
             drop(state);
-            input_handler.replace_and_mark_text_in_range(None, &text, None);
+            // A late empty XIM preedit must not delete a new selection.
+            if !text.is_empty() || input_handler.marked_text_range().is_some() {
+                input_handler.replace_and_mark_text_in_range(None, &text, None);
+            }
             let mut state = self.state.borrow_mut();
             state.input_handler = Some(input_handler);
         }

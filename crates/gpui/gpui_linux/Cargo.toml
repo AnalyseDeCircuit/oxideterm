@@ -63,6 +63,7 @@ x11 = [
     "as-raw-xcb-connection",
     "x11rb",
     "xkbcommon/x11",
+    "uuid/v5",
     "xim",
     "open",
     "scap?/x11",

@@ -52,8 +52,8 @@ use objc2_app_kit::{
 use objc2_core_graphics::CGColor;
 use objc2_foundation::NSSize as Objc2NSSize;
 use objc2_foundation::{
-    NSArray, NSInteger, NSNotFound, NSOperatingSystemVersion, NSPoint, NSProcessInfo, NSRect,
-    NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSUInteger, NSURL,
+    NSArray, NSAttributedString, NSInteger, NSNotFound, NSOperatingSystemVersion, NSPoint,
+    NSProcessInfo, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSUInteger, NSURL,
 };
 use objc2_uniform_type_identifiers::{UTType, UTTypeData, UTTypeFolder};
 use parking_lot::Mutex;
@@ -3169,7 +3169,7 @@ unsafe fn is_ime_input_source_active() -> bool {
 fn should_send_key_to_ime_first(
     key: &Keystroke,
     is_composing: bool,
-    prefers_ime: impl FnOnce() -> bool,
+    prefers_ime: impl FnOnce(Option<&Keystroke>) -> bool,
 ) -> bool {
     if is_composing {
         return true;
@@ -3181,7 +3181,9 @@ fn should_send_key_to_ime_first(
     }
     match key.key_char.as_deref() {
         // Printable input can begin composition before a multi-stroke binding matches.
-        Some(text) => text.chars().all(|c| !c.is_control()) && prefers_ime(),
+        Some(text) => {
+            text.chars().all(|c| !c.is_control()) && prefers_ime(modifiers.alt.then_some(key))
+        }
         None => {
             // parse_keystroke removes the Function flag on Insert and F1–F35.
             // Some IMEs consume these keys without calling doCommandBySelector:.
@@ -3274,10 +3276,11 @@ extern "C" fn handle_key_event(
                     .flatten()
                     .is_some();
 
-            if should_send_key_to_ime_first(&key_down_event.keystroke, is_composing, || {
+            if should_send_key_to_ime_first(&key_down_event.keystroke, is_composing, |shortcut| {
                 (unsafe { is_ime_input_source_active() })
-                    && with_input_handler(this, |input_handler| {
-                        input_handler.query_prefers_ime_for_printable_keys()
+                    && with_input_handler(this, |handler| match shortcut {
+                        Some(key) => handler.query_prefers_ime_for_keystroke(key),
+                        None => handler.query_prefers_ime_for_printable_keys(),
                     })
                     .unwrap_or(false)
             }) {
@@ -4241,12 +4244,8 @@ extern "C" fn attributed_substring_for_proposed_range(
         {
             unsafe { actual_range.write(NSRange::from(adjusted)) };
         }
-        unsafe {
-            let string: *mut AnyObject = msg_send![class!(NSAttributedString), alloc];
-            let string: *mut AnyObject =
-                msg_send![string, initWithString: ns_string(&selected_text)];
-            Some(string)
-        }
+        let string = NSAttributedString::from_nsstring(&NSString::from_str(&selected_text));
+        Some(Retained::autorelease_ptr(string).cast())
     })
     .flatten()
     .unwrap_or(ptr::null_mut::<AnyObject>())
@@ -4756,7 +4755,7 @@ mod tests {
             crate::events::parse_keystroke(&event)
         };
         let ime_first =
-            |key: &Keystroke, composing| should_send_key_to_ime_first(key, composing, || true);
+            |key: &Keystroke, composing| should_send_key_to_ime_first(key, composing, |_| true);
         for character in ['\u{f746}', '\u{f727}'] {
             for flags in [Flags::empty(), Flags::Shift, Flags::Control] {
                 let key = parse(character, flags);
@@ -4800,7 +4799,21 @@ mod tests {
             modifiers: Modifiers::default(),
         };
         assert!(ime_first(&printable, false));
-        assert!(!should_send_key_to_ime_first(&printable, false, || false));
+        assert!(!should_send_key_to_ime_first(&printable, false, |_| false));
+        let mut option = printable.clone();
+        option.modifiers.alt = true;
+        let prefer_unbound = |key: Option<&Keystroke>| key != Some(&option);
+        assert!(should_send_key_to_ime_first(
+            &printable,
+            false,
+            prefer_unbound
+        ));
+        assert!(!should_send_key_to_ime_first(
+            &option,
+            false,
+            prefer_unbound
+        ));
+        assert!(should_send_key_to_ime_first(&option, true, prefer_unbound));
         for shortcut in ["cmd-j", "ctrl-j", "fn-j"] {
             let mut key = Keystroke::parse(shortcut).unwrap();
             key.key_char = Some("j".into());

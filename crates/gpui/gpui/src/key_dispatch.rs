@@ -2147,6 +2147,54 @@ mod tests {
     }
 
     #[crate::test]
+    fn test_ime_shortcut_candidates(cx: &mut TestAppContext) {
+        let (test, cx) = cx.add_window_view(|_, cx| PendingTextInputTestView::new(cx));
+        test.update_in(cx, |test, window, cx| {
+            window.focus(&test.focus_handle, cx);
+            window.activate_window();
+            cx.bind_keys([
+                KeyBinding::new("alt-z", TestAction, Some("Terminal")),
+                KeyBinding::new("alt-shift-l", TestAction, Some("Terminal")),
+                KeyBinding::new("alt-o x", TestAction, Some("Terminal")),
+                KeyBinding::new("alt-a", TestAction, Some("Editor")),
+                KeyBinding::new("j", TestAction, Some("Terminal")),
+            ]);
+        });
+
+        let mut platform = cx.test_window(cx.window_handle());
+        for (key, character) in [
+            ("alt-z", "Ω"),
+            ("alt-shift-l", "Ò"),
+            ("alt-o", "ø"),
+            ("alt-a", "å"),
+            ("j", "j"),
+        ] {
+            let mut keystroke = Keystroke::parse(key).unwrap();
+            keystroke.key_char = Some(character.into());
+            let mut handler = platform.take_input_handler().unwrap();
+            let ime_first = handler.query_prefers_ime_for_keystroke(&keystroke);
+            if ime_first {
+                handler.replace_text_in_range(None, character);
+            }
+            platform.set_input_handler(handler);
+            if !ime_first {
+                assert!(
+                    platform.simulate_input(PlatformInput::KeyDown(KeyDownEvent {
+                        keystroke,
+                        is_held: false,
+                        prefer_character_input: false,
+                    }))
+                );
+            }
+        }
+        test.update(cx, |test, _| {
+            // The platform selected all five candidates, including the unmodified `j`.
+            assert_eq!(test.action_count.get(), 3);
+            assert_eq!(test.text.borrow().as_str(), "øå");
+        });
+    }
+
+    #[crate::test]
     fn test_input_handler_pending(cx: &mut TestAppContext) {
         cx.update(|cx| {
             cx.bind_keys([KeyBinding::new("ctrl-b", TestAction, Some("Terminal"))]);
@@ -2167,21 +2215,21 @@ mod tests {
 
         let prefers_ime_after_blur = {
             let mut platform_window = cx.test_window(cx.window_handle());
-            let mut input_handler = platform_window.take_input_handler();
+            let mut input_handler = platform_window.take_input_handler().unwrap();
             cx.update(|window, cx| {
                 window.blur(cx);
                 assert!(!window.has_pending_keystrokes());
                 assert!(window.pending_input_is_none());
             });
-            let prefers_ime = input_handler
-                .as_mut()
-                .map(|input_handler| input_handler.query_prefers_ime_for_printable_keys());
-            if let Some(input_handler) = input_handler {
-                platform_window.set_input_handler(input_handler);
-            }
+            // Until the next paint the platform can still have the old handler.
+            // It must not commit an Option character into the field that lost focus.
+            let option_key = Keystroke::parse("alt-z->Ω").unwrap();
+            assert!(!input_handler.query_prefers_ime_for_keystroke(&option_key));
+            let prefers_ime = input_handler.query_prefers_ime_for_printable_keys();
+            platform_window.set_input_handler(input_handler);
             prefers_ime
         };
-        assert_eq!(prefers_ime_after_blur, Some(true));
+        assert!(prefers_ime_after_blur);
         cx.update(|window, cx| window.focus(&focus_handle, cx));
 
         cx.simulate_keystrokes("ctrl-x");

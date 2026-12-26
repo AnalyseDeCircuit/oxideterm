@@ -558,13 +558,11 @@ impl ImageCacheProvider for RetainAllImageCacheProvider {
     fn provide(&mut self, window: &mut Window, cx: &mut App) -> AnyImageCache {
         window
             .with_global_id(self.id.clone(), |global_id, window| {
-                window.with_element_state::<Entity<RetainAllImageCache>, _>(
-                    global_id,
-                    |cache, _window| {
-                        let cache = cache.unwrap_or_else(|| RetainAllImageCache::new(cx));
-                        (cache.clone(), cache)
-                    },
-                )
+                window.with_element_state_mut(global_id, |cache, _window| {
+                    cache
+                        .get_or_insert_with(|| RetainAllImageCache::new(cx))
+                        .clone()
+                })
             })
             .into()
     }

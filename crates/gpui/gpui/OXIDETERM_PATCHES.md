@@ -57,6 +57,56 @@ resolved from crates.io, including utility, macro, scheduling,
 platform, and metrics packages. Their registry checksums are enforced by Cargo.
 The old 18-directory CE closure is not the new dependency boundary.
 
+### Selected standalone GPUI fixes on the 0.3.0 baseline
+
+These are backports, not a change to the registry baseline. Keep the local
+two-frame renderer and terminal paint segments when reconciling these patches.
+
+- **Input and shaping** ([#959](https://github.com/zed-industries/gpui/pull/959), [#511](https://github.com/zed-industries/gpui/pull/511), [#1002](https://github.com/zed-industries/gpui/pull/1002), [#988](https://github.com/zed-industries/gpui/pull/988), [#944](https://github.com/zed-industries/gpui/pull/944)).
+  Autorelease attributed substrings, check Option bindings before starting
+  composition, and convert CoreText's upward offsets to GPUI coordinates.
+  Composition still wins over shortcuts; keep Insert and F1–F35 routing.
+  Check both Windows IMM byte counts and the caret position. An empty XIM
+  preedit may clear marked text, never an unrelated selection.
+- **Text caches** ([#766](https://github.com/zed-industries/gpui/pull/766), [#767](https://github.com/zed-industries/gpui/pull/767)).
+  Bound raster entries and pooled width maps; use `hashlink` for one idle
+  wrapper per size and face. Invalidate idle and checked-out widths across font
+  generations. Keep letter spacing on the wrapper, outside the pooled data.
+- **Rendering** ([#310](https://github.com/zed-industries/gpui/pull/310), [#778](https://github.com/zed-industries/gpui/pull/778), [#798](https://github.com/zed-industries/gpui/pull/798), [#803](https://github.com/zed-industries/gpui/pull/803), [#810](https://github.com/zed-industries/gpui/pull/810)).
+  Replay complete flat layers using their recorded bounds. Nested, partial,
+  scaled, animated and native-view operations retain the ordered path. Preserve
+  local path IDs, visibility, filters, braille and prepared glyph batches.
+  Frame-local element data uses the arena; mouse callbacks that can survive
+  replay own their hitbox on the heap. Preserve anonymous hover transitions
+  and the shared state slot used by both element-state APIs.
+- **Window lifecycle** ([#358](https://github.com/zed-industries/gpui/pull/358), [#711](https://github.com/zed-industries/gpui/pull/711), [#757](https://github.com/zed-industries/gpui/pull/757), [#707](https://github.com/zed-industries/gpui/pull/707), [#714](https://github.com/zed-industries/gpui/pull/714), [#636](https://github.com/zed-industries/gpui/pull/636)).
+  On Windows retain posted input-driven frames, pace draw continuations by
+  demand, and poll idle device health and cloaking every 500 ms. Rebind the
+  D3D11 rasterizer per draw and flush on renderer teardown. Include the X11
+  window manager's hidden state in refresh eligibility. Suspend the threaded
+  web mailbox on page hide and restart it on page show without retaining the
+  dispatcher.
+
+#### Backport regression checks
+
+| Test | Regression it catches |
+| --- | --- |
+| `reverse_lookup_keeps_the_first_direct_match_until_font_installation` | An alias replaces the first direct font, or an obsolete reverse mapping survives installation. |
+| `wrapper_pool_evicts_the_least_recently_returned_size` | Returning a hot size fails to refresh its place in the eviction order. |
+| `raster_bounds_never_exceeds_its_cap` | Zoom and glyph churn grow raster bounds beyond the cap, or old bounds survive a font change. |
+| `layout_buffers_shrink_to_recent_demand_after_a_spike` | A short burst leaves both frame caches sized for peak demand. |
+| `font_installation_evicts_idle_widths_and_rejects_late_returns` | Returning an outstanding wrapper restores stale widths after a font change. |
+| `oversized_width_cache_is_discarded_only_on_return` | A large multilingual line loses widths mid-wrap or pins them in the idle pool. |
+| `cold_fields_allocate_lazily_in_the_current_scope` | Plain rows allocate keyboard, drag or accessibility storage, or persistent labels depend on frame memory. |
+| `conditional_styles_use_the_element_arena` | Conditional styles use the wrong allocator or borrow the arena while running user builders. |
+| `interaction_state_is_allocated_only_for_installed_handlers` | An inert label allocates click state or a button eagerly allocates keyboard press state. |
+| `clickable_cursor_needs_no_mouse_move_listeners` | A pointer-only button adds motion handlers or stops updating the cursor and dispatching clicks. |
+| `mouse_listeners_survive_arena_clear_in_dispatch_order` | Clearing the arena drops active callbacks or changes capture and bubble order. |
+| `borrowed_and_owned_element_state_share_a_slot` | Switching between borrowed and owned access loses state between prepaint and paint. |
+| `borrowed_element_state_cannot_be_left_empty` | An uninitialized borrowed slot survives to the next phase. |
+| `ime_rejects_errors_and_decodes_only_returned_bytes` | An IMM error becomes an allocation size or unwritten bytes become input. |
+| `test_ime_shortcut_candidates` | IME candidate routing consumes a bound shortcut or overrides the active key context. |
+
 ### Migration disposition
 
 | Category | Disposition |

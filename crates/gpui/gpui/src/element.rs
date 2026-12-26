@@ -688,6 +688,66 @@ where
     }
 }
 
+/// Out-of-line element data lives in the frame arena during draws and on the
+/// heap when constructed outside a draw.
+pub(crate) enum ElementBox<T: ?Sized> {
+    Arena(ArenaBox<T>),
+    Heap(Box<T>),
+}
+
+impl<T: 'static> ElementBox<T> {
+    /// The initializer runs with the arena borrowed, so it must not build other elements.
+    #[inline]
+    pub(crate) fn new_with(init: impl FnOnce() -> T) -> Self {
+        if !crate::window::draw_in_progress() {
+            return Self::Heap(Box::new(init()));
+        }
+        with_element_arena(|arena| {
+            if arena.fits_in_chunk::<T>() {
+                Self::Arena(arena.alloc(init))
+            } else {
+                Self::Heap(Box::new(init()))
+            }
+        })
+    }
+}
+
+/// Coerce the concrete value to a trait object after allocating it. The two
+/// arms use different unsizing operations (`ArenaBox::map` vs `Box` coercion).
+macro_rules! element_box {
+    ($value:expr, $target:ty) => {{
+        use $crate::element::ElementBox;
+        let value = $value;
+        match ElementBox::new_with(|| value) {
+            ElementBox::Arena(value) => ElementBox::Arena(value.map::<$target>(|value| value)),
+            ElementBox::Heap(value) => ElementBox::Heap(value),
+        }
+    }};
+}
+pub(crate) use element_box;
+
+impl<T: ?Sized> std::ops::Deref for ElementBox<T> {
+    type Target = T;
+
+    #[inline]
+    fn deref(&self) -> &T {
+        match self {
+            Self::Arena(value) => value,
+            Self::Heap(value) => value,
+        }
+    }
+}
+
+impl<T: ?Sized> std::ops::DerefMut for ElementBox<T> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut T {
+        match self {
+            Self::Arena(value) => value,
+            Self::Heap(value) => value,
+        }
+    }
+}
+
 /// A dynamically typed element that can be used to store any element type.
 pub struct AnyElement(ArenaBox<dyn ElementObject>);
 

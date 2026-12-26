@@ -208,6 +208,9 @@ package = "gpui_shared_string"
 version = "=0.3.0"
 package = "gpui_util"
 
+[dependencies.hashlink]
+version = "0.10"
+
 [dependencies.hdrhistogram]
 version = "7"
 optional = true

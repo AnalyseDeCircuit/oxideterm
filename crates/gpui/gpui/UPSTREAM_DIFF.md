@@ -11,7 +11,7 @@ from the workspace so each native adapter uses the same tree types as GPUI.
 ## How to read the comparison
 
 - **Changed**, **Added** and **Omitted** refer to byte differences, local-only
-  files and archive-only files. Across `src/`, 96 published files differ,
+  files and archive-only files. Across `src/`, 100 published files differ,
   19 files are local additions (including two font fixtures), and none are
   missing. Manifests, build scripts and other non-example files are listed
   separately from that count in the same tables.
@@ -53,7 +53,7 @@ already modified file affect its maintenance contract.
 
 | Path | Delta | Review focus |
 | --- | --- | --- |
-| `gpui/Cargo.toml` | Changed | Integration: private package, decoder, test targets and native-only dependencies |
+| `gpui/Cargo.toml` | Changed | Integration: private package, decoder, hashlink, test targets and native-only dependencies |
 | `gpui/src/app.rs` | Changed | Mixed: activation policy, URL callbacks, entity ownership and platform services |
 | `gpui/src/app/bench_context.rs` | Changed | Local: frame costs, presentation and benchmark stage reporting |
 | `gpui/src/app/context.rs` | Changed | Review: event forwarding and mutable App borrowing |
@@ -67,24 +67,26 @@ already modified file affect its maintenance contract.
 | `gpui/src/bounds_tree.rs` | Changed | Local: batch ordering across filter groups |
 | `gpui/src/color.rs` | Changed | CE: ColorExt compositing; public Rgba and Hsla are upstream |
 | `gpui/src/debug_overlay.rs` | Changed | Integration: scene color and corner fields |
-| `gpui/src/element.rs` | Changed | Review: typed child element builders |
-| `gpui/src/elements/animation.rs` | Changed | Upstream: scheduler clock; local explanatory comment |
-| `gpui/src/elements/div.rs` | Changed | Mixed: pointer handlers, anonymous hover and style transitions; see scroll gap |
-| `gpui/src/elements/image_cache.rs` | Changed | Local: sized cache entries and cache policy |
+| `gpui/src/element.rs` | Changed | Mixed: typed child element builders and arena-backed element data |
+| `gpui/src/elements/animation.rs` | Changed | Upstream: scheduler clock and borrowed element state; local explanatory comment |
+| `gpui/src/elements/canvas.rs` | Changed | Upstream: arena-backed canvas callbacks (#778) |
+| `gpui/src/elements/div.rs` | Changed | Mixed: arena storage, lazy listeners, anonymous hover and style transitions; see scroll gap |
+| `gpui/src/elements/image_cache.rs` | Changed | Mixed: sized cache entries, retention policy and borrowed state |
 | `gpui/src/elements/image_cache/bounded.rs` | Added | Local: bounded per-window image retention |
-| `gpui/src/elements/img.rs` | Changed | Local: image sizing, rotation, remote reads and animation policy |
+| `gpui/src/elements/img.rs` | Changed | Mixed: arena data, borrowed playback state, image sizing, rotation and remote reads |
 | `gpui/src/elements/img/animation.rs` | Added | Local: animation input ownership |
 | `gpui/src/elements/img/decoded_size.rs` | Added | Local: animation size accounting |
 | `gpui/src/elements/img/sized.rs` | Added | Local: size-aware source probing and decoding |
 | `gpui/src/elements/surface.rs` | Changed | Integration: video surface ownership and texture sources |
-| `gpui/src/elements/svg.rs` | Changed | Integration: animated sprite selection |
-| `gpui/src/elements/text.rs` | Changed | Mixed: text transformation and byte offsets |
-| `gpui/src/elements/uniform_list.rs` | Changed | Local: configurable overscan and visible range expansion |
+| `gpui/src/elements/svg.rs` | Changed | Mixed: arena-backed interactivity and animated sprite selection |
+| `gpui/src/elements/text.rs` | Changed | Mixed: borrowed interaction state, text transformation and byte offsets |
+| `gpui/src/elements/uniform_list.rs` | Changed | Mixed: arena-backed interactivity, configurable overscan and visible range expansion |
 | `gpui/src/executor.rs` | Changed | Compatibility: scheduler Instant re-export and HTTP client path |
 | `gpui/src/geometry.rs` | Changed | Review: pixel comparisons and arithmetic |
 | `gpui/src/gpu_submission.rs` | Added | Local: upload completion, failure and timing |
 | `gpui/src/gpui.rs` | Changed | Compatibility: Corner and native Timer; local virtual GPU metadata |
 | `gpui/src/interactive.rs` | Changed | Mixed: browser drops and relative motion |
+| `gpui/src/key_dispatch.rs` | Changed | Upstream: IME shortcut dispatch coverage (#511) |
 | `gpui/src/keymap.rs` | Changed | Integration: expose binding collections |
 | `gpui/src/keymap/binding.rs` | Changed | Review: explicit modifier parsing API |
 | `gpui/src/keymap/collection.rs` | Added | CE: action binding collections |
@@ -96,19 +98,19 @@ already modified file affect its maintenance contract.
 | `gpui/src/profiler.rs` | Changed | Review: trace serialization in tests and cold path helper |
 | `gpui/src/profiler/actions.rs` | Changed | Integration: profiler cold path calls |
 | `gpui/src/randomized_element_tree.rs` | Changed | Integration: scene colors and randomized rendering checks |
-| `gpui/src/scene.rs` | Changed | Mixed: filter ordering, prepared glyphs, corner shapes and braille |
+| `gpui/src/scene.rs` | Changed | Mixed: flat layer replay, filter ordering, prepared glyphs, corner shapes and braille |
 | `gpui/src/scene/benchmarks.rs` | Added | Local: prepared glyph batch fixtures |
 | `gpui/src/spring.rs` | Changed | Review: hue interpolation across wraparound |
 | `gpui/src/style.rs` | Changed | Mixed: CE filters and local terminal post-processing |
 | `gpui/src/styled.rs` | Changed | Mixed: filter and style builders |
 | `gpui/src/svg_renderer.rs` | Changed | Local: SVG font selection and fallback |
-| `gpui/src/text_system.rs` | Changed | Local: font generation, late registration and glyph preparation |
+| `gpui/src/text_system.rs` | Changed | Mixed: bounded caches, font generation, late registration and glyph preparation |
 | `gpui/src/text_system/line.rs` | Changed | Local: prepared line painting and generation checks |
 | `gpui/src/text_system/line/cached_paint_tests.rs` | Added | Local: cached decorations and recoloring checks |
-| `gpui/src/text_system/line_layout.rs` | Changed | Local: capacity accounting and layout reuse |
-| `gpui/src/text_system/line_wrapper.rs` | Changed | Mixed: letter spacing and wrapping metrics |
+| `gpui/src/text_system/line_layout.rs` | Changed | Mixed: capacity accounting, shrinking and layout reuse |
+| `gpui/src/text_system/line_wrapper.rs` | Changed | Mixed: letter spacing, bounded width pooling and wrapping metrics |
 | `gpui/src/transition.rs` | Added | CE: transition state and scheduling |
-| `gpui/src/window.rs` | Changed | Mixed: CE backdrop filter, local texture updates, drawing, input and AccessKit tree initialization |
+| `gpui/src/window.rs` | Changed | Mixed: CE backdrop filter, local texture updates, borrowed element state, drawing, input and AccessKit tree initialization |
 | `gpui/src/window/a11y.rs` | Changed | Compatibility: use AccessKit 0.25 TreeInfo for accessibility updates |
 | `gpui/src/window/animated_path.rs` | Added | Local: bounded path animation |
 | `gpui/src/window/animated_path/tests.rs` | Added | Local: path animation and reuse checks |
@@ -125,7 +127,7 @@ already modified file affect its maintenance contract.
 | `gpui_apple/src/metal_atlas.rs` | Changed | Local: streaming uploads and completion tracking |
 | `gpui_apple/src/metal_renderer.rs` | Changed | Mixed: filters, surfaces, intermediate resources and prepared draws |
 | `gpui_apple/src/shaders.metal` | Changed | Mixed: filter passes, terminal effects and braille masks |
-| `gpui_apple/src/text_system.rs` | Changed | Local: face identity and owned font data |
+| `gpui_apple/src/text_system.rs` | Changed | Mixed: face identity, owned font data and combining mark offsets |
 | `gpui_apple/src/text_system/fixtures/same-name-first.ttf` | Added | Local: first same-name font fixture |
 | `gpui_apple/src/text_system/fixtures/same-name-second.ttf` | Added | Local: second same-name font fixture |
 
@@ -140,7 +142,7 @@ already modified file affect its maintenance contract.
 | `gpui_macos/src/haptic_feedback.rs` | Added | CE: macOS haptic feedback |
 | `gpui_macos/src/pasteboard.rs` | Changed | Local: native file paths on pasteboard |
 | `gpui_macos/src/platform.rs` | Changed | Mixed: app activation policy and haptic feedback |
-| `gpui_macos/src/window.rs` | Changed | Local: secure input, IME and function-key routing, frame lifecycle, capture and fullscreen callbacks |
+| `gpui_macos/src/window.rs` | Changed | Mixed: attributed string ownership, secure input, IME and function-key routing, frame lifecycle, capture and fullscreen callbacks |
 
 ## gpui_platform_windows
 
@@ -149,18 +151,19 @@ already modified file affect its maintenance contract.
 | `gpui_windows/Cargo.toml` | Changed | Integration: private package and patched core dependency |
 | `gpui_windows/src/clipboard.rs` | Changed | Local: clipboard ownership and file drops |
 | `gpui_windows/src/direct_write.rs` | Changed | Local: retain shaping faces and apply letter spacing |
+| `gpui_windows/src/direct_manipulation.rs` | Changed | Upstream: wake on touchpad interaction and sustain inertia (#757) |
 | `gpui_windows/src/display.rs` | Changed | Integration: physical bounds and scale |
-| `gpui_windows/src/events.rs` | Changed | Local: redraw pacing, capture loss, hit tests and renderer recovery |
+| `gpui_windows/src/events.rs` | Changed | Mixed: IMM reads, redraw pacing, capture loss, hit tests and renderer recovery |
 | `gpui_windows/src/graphics.rs` | Changed | Integration: graphics recovery entry point |
-| `gpui_windows/src/platform.rs` | Changed | Local: nested pump quit handling and clipboard sequence numbers |
+| `gpui_windows/src/platform.rs` | Changed | Mixed: demand-driven vsync, nested pump quit handling and clipboard sequence numbers |
 | `gpui_windows/src/util.rs` | Changed | Integration: hidden cursor mapping |
-| `gpui_windows/src/window.rs` | Changed | Local: move, resize, modal ownership and redraw state |
+| `gpui_windows/src/window.rs` | Changed | Mixed: move, resize, modal ownership and demand-driven redraw state |
 
 ## gpui_platform_linux
 
 | Path | Delta | Review focus |
 | --- | --- | --- |
-| `gpui_linux/Cargo.toml` | Changed | Integration: disable publication |
+| `gpui_linux/Cargo.toml` | Changed | Integration: native AccessKit, standalone X11 display UUIDs and disabled publication |
 | `gpui_linux/src/linux.rs` | Changed | Local: display protocol preference |
 | `gpui_linux/src/linux/display_connection.rs` | Changed | Integration: forward GPU requirements |
 | `gpui_linux/src/linux/platform.rs` | Changed | Mixed: CE keyring label and platform services |
@@ -169,9 +172,9 @@ already modified file affect its maintenance contract.
 | `gpui_linux/src/linux/wayland/display.rs` | Changed | Integration: physical bounds and scale |
 | `gpui_linux/src/linux/wayland/scroll.rs` | Added | CE: kinetic scrolling |
 | `gpui_linux/src/linux/wayland/window.rs` | Changed | Local: child window ownership, CSD geometry and state restoration |
-| `gpui_linux/src/linux/x11/client.rs` | Changed | Local: work-area atoms, relative capture, cursor and XIM handling |
+| `gpui_linux/src/linux/x11/client.rs` | Changed | Mixed: minimized state, work-area atoms, relative capture, cursor and XIM handling |
 | `gpui_linux/src/linux/x11/display.rs` | Changed | Local: RandR display identity, monitor selection and active desktop work area |
-| `gpui_linux/src/linux/x11/window.rs` | Changed | Local: visual selection, CSD frame extents and modal ownership |
+| `gpui_linux/src/linux/x11/window.rs` | Changed | Mixed: XIM selection protection, visual selection, CSD frame extents and modal ownership |
 
 ## gpui_renderer_wgpu
 
@@ -196,6 +199,7 @@ already modified file affect its maintenance contract.
 | --- | --- | --- |
 | `gpui_web/Cargo.toml` | Changed | Compatibility: scope nightly parking_lot to multithreaded builds |
 | `gpui_web/src/canvas_fallback.rs` | Changed | Local: keycap fallback |
+| `gpui_web/src/dispatcher.rs` | Changed | Upstream: page lifecycle and weak mailbox waker (#636) |
 | `gpui_web/src/events.rs` | Changed | Mixed: browser drops and secure input dispatch |
 | `gpui_web/src/http_client.rs` | Changed | Local: scoped fetch cancellation and deadline |
 | `gpui_web/src/ime_mirror.rs` | Changed | Local: password input and composition state |
@@ -212,7 +216,7 @@ already modified file affect its maintenance contract.
 | `gpui_d3d11/build.rs` | Changed | Integration: video and filter shader programs |
 | `gpui_d3d11/src/directx_atlas.rs` | Changed | Local: completion queries and dynamic textures |
 | `gpui_d3d11/src/directx_devices.rs` | Changed | Local: adapter enumeration and hardware fallback |
-| `gpui_d3d11/src/directx_renderer.rs` | Changed | Mixed: filter state, surfaces, submission and device recovery |
+| `gpui_d3d11/src/directx_renderer.rs` | Changed | Mixed: filter state, surfaces, submission, resource release and device recovery |
 | `gpui_d3d11/src/directx_renderer/tests.rs` | Added | Local: swap-chain recovery and resource lifetime checks |
 | `gpui_d3d11/src/gpui_renderer_d3d11.rs` | Changed | Local: invalidation and renderer recovery |
 | `gpui_d3d11/src/shaders.hlsl` | Changed | Mixed: filter passes, video and braille masks |
