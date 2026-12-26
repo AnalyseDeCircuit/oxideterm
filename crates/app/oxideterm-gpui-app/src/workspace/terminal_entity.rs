@@ -17,6 +17,8 @@ pub(in crate::workspace) struct WorkspaceTerminalEntity {
     pub(super) cast_tick_scheduled: bool,
     pub(super) cast_hidden: bool,
     pub(super) cast_tick_task: Option<Task<()>>,
+    pub(super) session_log_viewer:
+        Option<Entity<oxideterm_gpui_terminal_tools::session_logs::SessionLogManagerView>>,
     pub(super) quick_commands: quick_commands::TerminalQuickCommandsState,
     pub(super) broadcast: TerminalBroadcastState,
 }
@@ -33,6 +35,7 @@ impl WorkspaceTerminalEntity {
             cast_tick_scheduled: false,
             cast_hidden: false,
             cast_tick_task: None,
+            session_log_viewer: None,
             quick_commands: quick_commands::TerminalQuickCommandsState::load(settings_path),
             broadcast: TerminalBroadcastState::default(),
         }
@@ -40,6 +43,18 @@ impl WorkspaceTerminalEntity {
 
     pub(in crate::workspace) fn cast_player_open(&self) -> bool {
         self.cast_player.is_some()
+    }
+
+    pub(in crate::workspace) fn session_log_viewer(
+        &self,
+    ) -> Option<Entity<oxideterm_gpui_terminal_tools::session_logs::SessionLogManagerView>> {
+        self.session_log_viewer.clone()
+    }
+
+    pub(in crate::workspace) fn session_log_viewer_open(&self, cx: &App) -> bool {
+        self.session_log_viewer
+            .as_ref()
+            .is_some_and(|view| view.read(cx).is_open())
     }
 }
 impl WorkspaceApp {

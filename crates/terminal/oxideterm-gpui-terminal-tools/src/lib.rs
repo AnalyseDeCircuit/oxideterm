@@ -11,6 +11,7 @@ pub mod launch;
 mod model;
 pub mod options;
 pub mod privilege;
+pub mod session_logs;
 pub mod suggestions;
 pub mod sync_groups;
 pub mod targets;

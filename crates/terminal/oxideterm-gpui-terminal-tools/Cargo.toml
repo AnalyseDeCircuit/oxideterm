@@ -9,6 +9,7 @@ version = "0.1.0"
 
 [dependencies]
 oxideterm-audit.workspace = true
+chrono.workspace = true
 oxideterm-quick-commands.workspace = true
 oxideterm-connections.workspace = true
 uuid.workspace = true
@@ -33,6 +34,5 @@ tokio.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
-chrono.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 tempfile = "3.23"

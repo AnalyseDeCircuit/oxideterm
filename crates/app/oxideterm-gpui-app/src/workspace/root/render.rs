@@ -1695,6 +1695,14 @@ impl WorkspaceApp {
             .when_some(self.render_terminal_cast_player(cx), |root, player| {
                 root.child(player)
             })
+            .at(DesktopPortal::TerminalSessionLogs as u16)
+            .when_some(
+                self.terminal
+                    .read(cx)
+                    .session_log_viewer()
+                    .filter(|view| view.read(cx).is_open()),
+                |root, viewer| root.child(viewer),
+            )
             .at(DesktopPortal::ThemeEditor as u16)
             .when(self.settings_views.window_chrome.read(cx).state.theme_editor.is_some(), |root| {
                 // Theme editing is a workspace modal, not a settings-pane overlay.

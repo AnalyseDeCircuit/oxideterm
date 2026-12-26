@@ -3214,6 +3214,118 @@ impl WorkspaceApp {
         self.stop_session_log(pane, cx);
     }
 
+    pub(super) fn open_terminal_session_log_viewer(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use oxideterm_gpui_terminal_tools::session_logs::{
+            SessionLogManagerView, SessionLogViewerFrame, SessionLogViewerRequest,
+        };
+        self.dismiss_terminal_recording_menu();
+        let log_root = settings::terminal_session_log_root_directory(
+            self.settings_store.path(),
+            self.settings_store
+                .settings()
+                .terminal
+                .session_log
+                .directory
+                .as_deref(),
+        );
+        let preferred_file = self.active_terminal_session_log_status(cx).path;
+        let viewer = if let Some(existing) = self.terminal.read(cx).session_log_viewer() {
+            existing
+        } else {
+            let owner = cx.entity().downgrade();
+            let frame_owner = owner.clone();
+            let view = cx.new(|cx| {
+                SessionLogManagerView::new(
+                    move |cx| {
+                        let owner = frame_owner.upgrade()?;
+                        let app = owner.read(cx);
+                        let settings = app.settings_store.settings();
+                        Some(SessionLogViewerFrame {
+                            tokens: app.tokens,
+                            i18n: app.i18n.clone(),
+                            mono_font: settings_mono_font_family(settings),
+                            font_size: settings.terminal.font_size as f32,
+                            log_root: settings::terminal_session_log_root_directory(
+                                app.settings_store.path(),
+                                settings.terminal.session_log.directory.as_deref(),
+                            ),
+                        })
+                    },
+                    move |request, _window, cx| {
+                        let _ = owner.update(cx, |app, cx| match request {
+                            SessionLogViewerRequest::Close => {
+                                app.close_terminal_session_log_viewer(cx);
+                            }
+                            SessionLogViewerRequest::OpenExternal(path) => {
+                                if settings::open_path_external(&path).is_err() {
+                                    app.push_workspace_notice(
+                                        TerminalNotice {
+                                            title: app.i18n.t("terminal.session_log.open_failed"),
+                                            description: None,
+                                            status_text: None,
+                                            progress: None,
+                                            variant: TerminalNoticeVariant::Error,
+                                        },
+                                        cx,
+                                    );
+                                }
+                            }
+                            SessionLogViewerRequest::OpenFolder(directory) => {
+                                let result = fs::create_dir_all(&directory)
+                                    .and_then(|()| settings::open_path_external(&directory));
+                                if result.is_err() {
+                                    app.push_workspace_notice(
+                                        TerminalNotice {
+                                            title: app.i18n.t("terminal.session_log.open_failed"),
+                                            description: None,
+                                            status_text: None,
+                                            progress: None,
+                                            variant: TerminalNoticeVariant::Error,
+                                        },
+                                        cx,
+                                    );
+                                }
+                            }
+                            SessionLogViewerRequest::Copied => {
+                                app.push_command_palette_toast(
+                                    app.i18n.t("terminal.session_log.copied"),
+                                    None,
+                                    TerminalNoticeVariant::Success,
+                                    cx,
+                                );
+                            }
+                        });
+                    },
+                    cx,
+                )
+            });
+            self.terminal.update(cx, |terminal, _| {
+                terminal.session_log_viewer = Some(view.clone());
+            });
+            view
+        };
+        viewer.update(cx, |view, cx| {
+            view.open(log_root, preferred_file, window, cx);
+        });
+        cx.notify();
+    }
+
+    pub(in crate::workspace) fn close_terminal_session_log_viewer(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(view) = self.terminal.read(cx).session_log_viewer() {
+            let closed = view.update(cx, |view, cx| view.close(cx));
+            if closed {
+                cx.notify();
+            }
+        }
+    }
+
     pub(super) fn open_active_terminal_session_log(&mut self, cx: &mut Context<Self>) {
         self.dismiss_terminal_recording_menu();
         let Some(pane) = self.active_pane(cx) else {

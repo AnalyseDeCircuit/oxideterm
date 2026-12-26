@@ -149,6 +149,7 @@ pub(in crate::workspace) enum ActiveWindowModalOwner {
         phase: oxideterm_gpui_ui::motion::ExitPhase,
     },
     TerminalCastPlayer,
+    TerminalSessionLogs,
     ThemeEditor {
         phase: oxideterm_gpui_ui::motion::ExitPhase,
     },
@@ -231,6 +232,7 @@ pub(super) enum DesktopPortal {
     ArchiveCommand,
     ActiveTabWindowModal,
     TerminalCastPlayer,
+    TerminalSessionLogs,
     ThemeEditor,
     SettingsSshConfigImport,
     TerminalCommandSpecsEditor,
@@ -306,6 +308,7 @@ impl ActiveWindowModalOwner {
             Self::SshTunnel => DesktopPortal::FormDialogs,
             Self::ActiveTabWindowModal { .. } => DesktopPortal::ActiveTabWindowModal,
             Self::TerminalCastPlayer => DesktopPortal::TerminalCastPlayer,
+            Self::TerminalSessionLogs => DesktopPortal::TerminalSessionLogs,
             Self::ThemeEditor { .. } => DesktopPortal::ThemeEditor,
             Self::SettingsSshConfigImport { .. } => DesktopPortal::SettingsSshConfigImport,
             Self::TerminalCommandSpecsEditor => DesktopPortal::TerminalCommandSpecsEditor,
@@ -381,6 +384,7 @@ impl ActiveWindowModalOwner {
             | Self::ArchiveCommand
             | Self::SshTunnel
             | Self::TerminalCastPlayer
+            | Self::TerminalSessionLogs
             | Self::TerminalCommandSpecsEditor
             | Self::TerminalTriggerEditor
             | Self::SemanticSchemeEditor
@@ -499,6 +503,7 @@ pub(in crate::workspace) struct ActiveWindowModalProjection {
     pub(in crate::workspace) ssh_tunnel_open: bool,
     pub(in crate::workspace) active_tab_modal: Option<ActiveTabWindowModalSnapshot>,
     pub(in crate::workspace) terminal_cast_player_open: bool,
+    pub(in crate::workspace) terminal_session_logs_open: bool,
     pub(in crate::workspace) theme_editor_phase: Option<oxideterm_gpui_ui::motion::ExitPhase>,
     pub(in crate::workspace) settings_ssh_import_phase:
         Option<oxideterm_gpui_ui::motion::ExitPhase>,
@@ -675,6 +680,9 @@ impl ActiveWindowModalProjection {
         let terminal_cast_owner = self
             .terminal_cast_player_open
             .then_some(ActiveWindowModalOwner::TerminalCastPlayer);
+        let terminal_session_logs_owner = self
+            .terminal_session_logs_open
+            .then_some(ActiveWindowModalOwner::TerminalSessionLogs);
         let theme_editor_owner = self
             .theme_editor_phase
             .map(|phase| ActiveWindowModalOwner::ThemeEditor { phase });
@@ -759,6 +767,7 @@ impl ActiveWindowModalProjection {
                 ssh_tunnel_owner,
                 active_tab_owner,
                 terminal_cast_owner,
+                terminal_session_logs_owner,
                 theme_editor_owner,
                 ssh_import_owner,
                 command_specs_owner,
@@ -937,6 +946,7 @@ impl WorkspaceApp {
             ssh_tunnel_open: self.ssh_tunnels.form.is_some(),
             active_tab_modal: self.active_tab_window_modal_owner(cx),
             terminal_cast_player_open: self.terminal.read(cx).cast_player_open(),
+            terminal_session_logs_open: self.terminal.read(cx).session_log_viewer_open(cx),
             theme_editor_phase: settings_chrome.theme_editor,
             settings_ssh_import_phase: settings_chrome.ssh_import,
             terminal_command_specs_editor_open: settings_chrome.command_specs,
@@ -1439,6 +1449,11 @@ impl WorkspaceApp {
                     self.handle_terminal_cast_search_key(event, cx);
                 } else if event.keystroke.key.as_str() == "escape" {
                     self.close_terminal_cast_player(cx);
+                }
+            }
+            ActiveWindowModalOwner::TerminalSessionLogs => {
+                if event.keystroke.key.as_str() == "escape" {
+                    self.close_terminal_session_log_viewer(cx);
                 }
             }
             ActiveWindowModalOwner::ThemeEditor { .. } => {

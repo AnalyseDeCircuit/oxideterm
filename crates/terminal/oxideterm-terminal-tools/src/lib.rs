@@ -6,3 +6,4 @@ pub mod commit;
 pub mod completion;
 pub mod directory;
 pub mod git;
+pub mod session_logs;

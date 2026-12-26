@@ -380,6 +380,9 @@ impl WorkspaceApp {
                         CaptureAction::ResumeLog => this.resume_active_terminal_session_log(cx),
                         CaptureAction::StopLog => this.stop_active_terminal_session_log(cx),
                         CaptureAction::SaveOutput => this.save_active_terminal_output_to_file(cx),
+                        CaptureAction::BrowseLogs => {
+                            this.open_terminal_session_log_viewer(window, cx)
+                        }
                         CaptureAction::OpenLog => this.open_active_terminal_session_log(cx),
                         CaptureAction::OpenFolder => this.open_terminal_session_log_directory(cx),
                     },
