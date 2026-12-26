@@ -400,7 +400,15 @@ impl NativeSecretStore {
             }
         };
 
-        let mut chunks = Vec::new();
+        let capacity = manifest
+            .chunk_count
+            .checked_mul(WINDOWS_SECRET_CHUNK_BYTES)
+            .context("invalid secret size")?;
+        let mut secret = Zeroizing::new(String::new());
+        // The manifest is external input. Grow beyond the initial window only for chunks actually read.
+        secret
+            .try_reserve_exact(capacity.min(64 * WINDOWS_SECRET_CHUNK_BYTES))
+            .context("unable to allocate secret buffer")?;
         for index in 0..manifest.chunk_count {
             let chunk_account = windows_chunk_account(account, &manifest.generation, index);
             let chunk = match read_keyring_password(self.windows_chunk_entry(&chunk_account)?) {
@@ -413,11 +421,17 @@ impl NativeSecretStore {
                         .context("failed to load a secret chunk from the OS credential manager");
                 }
             };
-            chunks.push(chunk);
-        }
-        let mut secret =
-            Zeroizing::new(String::with_capacity(chunks.iter().map(|s| s.len()).sum()));
-        for chunk in chunks {
+            if chunk.len() > WINDOWS_SECRET_CHUNK_BYTES {
+                anyhow::bail!("invalid stored chunk size");
+            }
+            if secret.capacity() - secret.len() < chunk.len() {
+                let mut larger = Zeroizing::new(String::new());
+                larger
+                    .try_reserve_exact(secret.capacity().saturating_mul(2).min(capacity))
+                    .context("unable to grow secret buffer")?;
+                larger.push_str(&secret);
+                secret = larger;
+            }
             secret.push_str(&chunk);
         }
         Ok(Some(secret))
@@ -437,31 +451,28 @@ impl NativeSecretStore {
             WindowsChunkManifestState::Missing | WindowsChunkManifestState::Invalid => None,
         };
         let generation = Uuid::new_v4().simple().to_string();
-        let chunks = windows_secret_chunks(secret);
-
-        for (index, chunk) in chunks.iter().enumerate() {
-            let chunk_account = windows_chunk_account(account, &generation, index);
-            if let Err(error) = self
-                .windows_chunk_entry(&chunk_account)?
-                .set_password(chunk.as_str())
-            {
-                let _ = self.delete_windows_chunk_generation(account, &generation, chunks.len());
-                return Err(error)
-                    .context("failed to store a secret chunk in the OS credential manager");
+        let mut count = 0;
+        let result = (|| -> Result<()> {
+            for chunk in windows_secret_chunks(secret) {
+                let id = windows_chunk_account(account, &generation, count);
+                let entry = self.windows_chunk_entry(&id)?;
+                count += 1;
+                entry
+                    .set_password(chunk)
+                    .context("failed to store a secret chunk in the OS credential manager")?;
             }
-        }
-
-        let manifest = WindowsChunkManifest {
-            generation: generation.clone(),
-            chunk_count: chunks.len(),
-        };
-        if let Err(error) = self
-            .windows_chunk_entry(account)?
-            .set_password(&manifest.encode())
-        {
-            let _ = self.delete_windows_chunk_generation(account, &generation, chunks.len());
-            return Err(error)
-                .context("failed to store secret metadata in the OS credential manager");
+            let manifest = WindowsChunkManifest {
+                generation: generation.clone(),
+                chunk_count: count,
+            };
+            self.windows_chunk_entry(account)?
+                .set_password(&manifest.encode())
+                .context("failed to store secret metadata in the OS credential manager")
+        })();
+        if let Err(error) = result {
+            self.delete_windows_chunk_generation(account, &generation, count)
+                .context("failed to clean up an unpublished credential generation")?;
+            return Err(error);
         }
 
         // The manifest is committed last, so readers never observe a partial
@@ -594,24 +605,15 @@ impl WindowsChunkManifest {
 }
 
 #[cfg(target_os = "windows")]
-fn windows_secret_chunks(secret: &str) -> Vec<Zeroizing<String>> {
-    let mut chunks = Vec::new();
-    let mut chunk = String::with_capacity(WINDOWS_SECRET_CHUNK_BYTES);
-    for character in secret.chars() {
-        if !chunk.is_empty()
-            && chunk.len().saturating_add(character.len_utf8()) > WINDOWS_SECRET_CHUNK_BYTES
-        {
-            chunks.push(Zeroizing::new(std::mem::replace(
-                &mut chunk,
-                String::with_capacity(WINDOWS_SECRET_CHUNK_BYTES),
-            )));
+fn windows_secret_chunks(mut secret: &str) -> impl Iterator<Item = &str> {
+    std::iter::from_fn(move || {
+        if secret.is_empty() {
+            return None;
         }
-        chunk.push(character);
-    }
-    if !chunk.is_empty() {
-        chunks.push(Zeroizing::new(chunk));
-    }
-    chunks
+        let (chunk, rest) = secret.split_at(secret.floor_char_boundary(WINDOWS_SECRET_CHUNK_BYTES));
+        secret = rest;
+        Some(chunk)
+    })
 }
 
 #[cfg(target_os = "windows")]

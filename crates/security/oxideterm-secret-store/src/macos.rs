@@ -1,13 +1,66 @@
 use anyhow::{Context, Result};
 use base64::{Engine as _, engine::general_purpose::STANDARD_NO_PAD};
 use keyring::{Entry, Error as KeyringError};
-use std::process::Command;
-use zeroize::Zeroizing;
+use std::io::Read;
+use std::process::{Command, Stdio};
+use zeroize::{Zeroize, Zeroizing};
 
 const SECURITY_TOOL_PATH: &str = "/usr/bin/security";
 const SECURITY_ITEM_NOT_FOUND_EXIT_CODE: i32 = 44;
 const VERSIONED_ACCOUNT_PREFIX: &str = "oxideterm-secret-v1:";
 
+// Drain stdout concurrently so a long key cannot block the child on a full pipe.
+// Only reads need stdout. Never retain diagnostics from the keychain tool.
+fn run_tool(
+    command: &mut Command,
+    read: bool,
+) -> Result<(std::process::ExitStatus, Zeroizing<Vec<u8>>)> {
+    use std::time::{Duration, Instant};
+    let mut child = command
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(if read { Stdio::piped() } else { Stdio::null() })
+        .spawn()?;
+    let deadline = Instant::now() + Duration::from_secs(120);
+    std::thread::scope(|scope| {
+        let reader = child.stdout.take().map(|mut pipe| {
+            scope.spawn(move || {
+                let mut bytes = Zeroizing::new(Vec::new());
+                pipe.read_to_end(&mut bytes).map(|_| bytes)
+            })
+        });
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(5))
+                }
+                result => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    result?;
+                    anyhow::bail!("macOS keychain operation timed out");
+                }
+            }
+        };
+        let bytes = match reader {
+            Some(worker) => worker
+                .join()
+                .map_err(|_| anyhow::anyhow!("keychain reader failed"))??,
+            None => Zeroizing::default(),
+        };
+        Ok((status, bytes))
+    })
+}
+
+fn owned_text(mut bytes: Zeroizing<Vec<u8>>) -> Result<Zeroizing<String>> {
+    String::from_utf8(std::mem::take(&mut *bytes))
+        .map(Zeroizing::new)
+        .map_err(|error| {
+            error.into_bytes().zeroize();
+            anyhow::anyhow!("macOS keychain secret is not valid UTF-8")
+        })
+}
 pub(super) fn store(service: &str, account: &str, secret: &str) -> Result<()> {
     let versioned_account = versioned_account(account);
     let encoded_secret = Zeroizing::new(STANDARD_NO_PAD.encode(secret.as_bytes()));
@@ -22,8 +75,8 @@ fn store_password_with_security_tool(service: &str, account: &str, secret: &str)
     // Preview 14 replaced the item before recreating it with an ACL that does
     // not bind access to the identity of each development rebuild.
     let _ = delete_password_with_security_tool(service, account);
-    let output = Command::new(SECURITY_TOOL_PATH)
-        .args([
+    let (status, _) = run_tool(
+        Command::new(SECURITY_TOOL_PATH).args([
             "add-generic-password",
             "-s",
             service,
@@ -32,16 +85,17 @@ fn store_password_with_security_tool(service: &str, account: &str, secret: &str)
             "-w",
             secret,
             "-A",
-        ])
-        .output()
-        .context("failed to run the macOS keychain tool to store a secret")?;
-    if output.status.success() {
+        ]),
+        false,
+    )
+    .context("failed to run the macOS keychain tool to store a secret")?;
+    if status.success() {
         Ok(())
     } else {
         tracing::warn!(
             service,
             operation = "add-generic-password",
-            exit_code = ?output.status.code(),
+            exit_code = ?status.code(),
             "macOS keychain CLI command failed"
         );
         anyhow::bail!("failed to store a secret in the macOS keychain")
@@ -108,17 +162,24 @@ pub(super) fn delete(service: &str, account: &str) -> Result<()> {
 }
 
 fn delete_password_with_security_tool(service: &str, account: &str) -> Result<()> {
-    let output = Command::new(SECURITY_TOOL_PATH)
-        .args(["delete-generic-password", "-s", service, "-a", account])
-        .output()
-        .context("failed to run the macOS keychain tool to delete a secret")?;
-    if output.status.success() || output.status.code() == Some(SECURITY_ITEM_NOT_FOUND_EXIT_CODE) {
+    let (status, _) = run_tool(
+        Command::new(SECURITY_TOOL_PATH).args([
+            "delete-generic-password",
+            "-s",
+            service,
+            "-a",
+            account,
+        ]),
+        false,
+    )
+    .context("failed to run the macOS keychain tool to delete a secret")?;
+    if status.success() || status.code() == Some(SECURITY_ITEM_NOT_FOUND_EXIT_CODE) {
         Ok(())
     } else {
         tracing::warn!(
             service,
             operation = "delete-generic-password",
-            exit_code = ?output.status.code(),
+            exit_code = ?status.code(),
             "macOS keychain CLI command failed"
         );
         anyhow::bail!("failed to delete a secret from the macOS keychain")
@@ -133,20 +194,27 @@ pub(super) fn exists(service: &str, account: &str) -> Result<bool> {
 }
 
 fn password_exists_with_security_tool(service: &str, account: &str) -> Result<bool> {
-    let output = Command::new(SECURITY_TOOL_PATH)
-        .args(["find-generic-password", "-s", service, "-a", account])
-        .output()
-        .context("failed to run the macOS keychain tool to inspect a secret")?;
-    if output.status.success() {
+    let (status, _) = run_tool(
+        Command::new(SECURITY_TOOL_PATH).args([
+            "find-generic-password",
+            "-s",
+            service,
+            "-a",
+            account,
+        ]),
+        false,
+    )
+    .context("failed to run the macOS keychain tool to inspect a secret")?;
+    if status.success() {
         return Ok(true);
     }
-    if output.status.code() == Some(SECURITY_ITEM_NOT_FOUND_EXIT_CODE) {
+    if status.code() == Some(SECURITY_ITEM_NOT_FOUND_EXIT_CODE) {
         return Ok(false);
     }
     tracing::warn!(
         service,
         operation = "find-generic-password-exists",
-        exit_code = ?output.status.code(),
+        exit_code = ?status.code(),
         "macOS keychain CLI command failed"
     );
     anyhow::bail!("failed to inspect a macOS keychain entry")
@@ -167,9 +235,7 @@ fn decode_versioned_secret(encoded_secret: &str) -> Result<Zeroizing<String>> {
             .decode(encoded_secret.as_bytes())
             .context("versioned macOS keychain secret is not valid Base64")?,
     );
-    let secret = std::str::from_utf8(decoded_bytes.as_slice())
-        .context("versioned macOS keychain secret is not valid UTF-8")?;
-    Ok(Zeroizing::new(secret.to_owned()))
+    owned_text(decoded_bytes)
 }
 
 fn migrate_legacy_password(service: &str, account: &str, secret: &str) -> Result<()> {
@@ -191,28 +257,31 @@ fn read_password_with_security_tool(
     service: &str,
     account: &str,
 ) -> Result<Option<Zeroizing<String>>> {
-    let output = Command::new(SECURITY_TOOL_PATH)
-        .args(["find-generic-password", "-s", service, "-a", account, "-w"])
-        .output()
-        .context("failed to run the macOS keychain tool to load a secret")?;
-    let stdout = Zeroizing::new(output.stdout);
-    let _stderr = Zeroizing::new(output.stderr);
-    if output.status.success() {
-        // The subprocess buffer owns secret bytes and is scrubbed after the
-        // decoded value moves into the caller's zeroizing allocation.
-        let secret = std::str::from_utf8(stdout.as_slice())
-            .context("macOS keychain secret is not valid UTF-8")?;
-        return Ok(Some(Zeroizing::new(
-            secret.trim_end_matches(['\r', '\n']).to_owned(),
-        )));
+    let (status, stdout) = run_tool(
+        Command::new(SECURITY_TOOL_PATH).args([
+            "find-generic-password",
+            "-s",
+            service,
+            "-a",
+            account,
+            "-w",
+        ]),
+        true,
+    )
+    .context("failed to run the macOS keychain tool to load a secret")?;
+    if status.success() {
+        let mut secret = owned_text(stdout)?;
+        let end = secret.trim_end_matches(['\r', '\n']).len();
+        secret.truncate(end);
+        return Ok(Some(secret));
     }
-    if output.status.code() == Some(SECURITY_ITEM_NOT_FOUND_EXIT_CODE) {
+    if status.code() == Some(SECURITY_ITEM_NOT_FOUND_EXIT_CODE) {
         Ok(None)
     } else {
         tracing::warn!(
             service,
             operation = "find-generic-password",
-            exit_code = ?output.status.code(),
+            exit_code = ?status.code(),
             "macOS keychain CLI command failed"
         );
         anyhow::bail!("failed to load a secret from the macOS keychain")

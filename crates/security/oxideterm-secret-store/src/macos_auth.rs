@@ -78,8 +78,11 @@ fn authenticate(reason: &str, required: bool, on_waiting: &dyn Fn(bool)) -> Resu
         ];
         // Do not infer a prompt from a cache miss or a failed availability check.
         on_waiting(true);
-        let result = receiver.recv();
+        let result = receiver.recv_timeout(std::time::Duration::from_secs(120));
+        if result.is_err() {
+            let _: () = msg_send![&*context, invalidate];
+        }
         on_waiting(false);
-        result.context("macOS authentication response channel closed")?
+        result.context("macOS authentication was interrupted or timed out")?
     }
 }
