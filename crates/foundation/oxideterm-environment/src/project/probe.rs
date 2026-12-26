@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::model::{ProjectManifestEntry, ProjectProbeError, ProjectProbeOutcome};
-use super::parse::{interpret_project_manifest_entries, project_manifest_file_names};
+use super::parse::{
+    PROJECT_LOCKFILES, interpret_project_manifest_entries, project_root_manifest_names,
+};
 use crate::cwd::{CurrentDirectorySource, expand_local_home_path};
 use crate::shell::{encoded_posix_shell_command, shell_quote};
 
@@ -20,6 +22,9 @@ pub fn probe_local_project(cwd: &str) -> ProjectProbeOutcome {
     let mut directory = cwd.as_path();
     for _ in 0..PROJECT_PROBE_MAX_ANCESTORS {
         collect_local_project_manifest_entries(directory, &mut entries);
+        if !entries.is_empty() {
+            break;
+        }
         let Some(parent) = directory.parent() else {
             break;
         };
@@ -101,7 +106,12 @@ fn remote_project_probe_cd_prelude(cwd: &str) -> String {
 }
 
 fn remote_project_probe_body() -> String {
-    let names = project_manifest_file_names()
+    let locks = PROJECT_LOCKFILES
+        .iter()
+        .map(|name| shell_quote(name))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let names = project_root_manifest_names()
         .iter()
         .map(|name| shell_quote(name))
         .collect::<Vec<_>>()
@@ -116,9 +126,11 @@ fn remote_project_probe_body() -> String {
             "while [ \"$depth\" -lt {} ]; do",
             PROJECT_PROBE_MAX_ANCESTORS
         ),
+        "  found=0".to_string(),
         format!("  for name in {names}; do"),
         "    file=\"$dir/$name\"".to_string(),
         "    if [ -f \"$file\" ]; then".to_string(),
+        "      found=1".to_string(),
         "      printf 'file\\0%s\\0content\\0' \"$file\"".to_string(),
         format!(
             "      head -c {} \"$file\" 2>/dev/null || true",
@@ -127,10 +139,17 @@ fn remote_project_probe_body() -> String {
         "      printf '\\0'".to_string(),
         "    fi".to_string(),
         "  done".to_string(),
+        "  if [ \"$found\" = 1 ]; then".to_string(),
+        format!("    for name in {locks}; do"),
+        "      file=\"$dir/$name\"".to_string(),
+        "      if [ -f \"$file\" ]; then printf 'file\\0%s\\0content\\0\\0' \"$file\"; fi"
+            .to_string(),
+        "    done".to_string(),
+        "    break".to_string(),
+        "  fi".to_string(),
         "  [ \"$dir\" = \"/\" ] && break".to_string(),
-        "  parent=$(dirname \"$dir\")".to_string(),
-        "  [ \"$parent\" = \"$dir\" ] && break".to_string(),
-        "  dir=\"$parent\"".to_string(),
+        "  dir=${dir%/*}".to_string(),
+        "  [ -n \"$dir\" ] || dir=/".to_string(),
         "  depth=$((depth + 1))".to_string(),
         "done".to_string(),
     ]
@@ -158,7 +177,7 @@ fn collect_local_project_manifest_entries(
     directory: &std::path::Path,
     entries: &mut Vec<ProjectManifestEntry>,
 ) {
-    for file_name in project_manifest_file_names() {
+    for file_name in project_root_manifest_names() {
         let path = directory.join(file_name);
         let Ok(metadata) = std::fs::metadata(&path) else {
             continue;
@@ -171,6 +190,17 @@ fn collect_local_project_manifest_entries(
         };
         if let Some(entry) = ProjectManifestEntry::from_local_path(&path, content) {
             entries.push(entry);
+        }
+    }
+    // Lockfiles only select the runner at the winning root, regardless of size.
+    if !entries.is_empty() {
+        for name in PROJECT_LOCKFILES {
+            let path = directory.join(name);
+            if path.is_file()
+                && let Some(entry) = ProjectManifestEntry::from_local_path(&path, String::new())
+            {
+                entries.push(entry);
+            }
         }
     }
 }
@@ -250,6 +280,36 @@ mod tests {
         )
         .unwrap();
 
+        let ProjectProbeOutcome::Ready(default_runner) =
+            probe_local_project(&child.to_string_lossy())
+        else {
+            panic!("expected the nearest project");
+        };
+        assert_eq!(default_runner.tasks()[0].command(), "npm run 'dev'");
+        std::fs::write(child.join("pnpm-lock.yaml"), "").unwrap();
+        std::fs::File::create(project.join("yarn.lock"))
+            .unwrap()
+            .set_len(PROJECT_PROBE_MAX_FILE_BYTES as u64 + 1)
+            .unwrap();
+        #[cfg(unix)]
+        {
+            let output = std::process::Command::new("/bin/sh")
+                .arg("-c")
+                .arg(remote_shell_project_probe_command(&child.to_string_lossy()))
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            let records = String::from_utf8(output.stdout).unwrap();
+            assert!(!records.contains("Cargo.toml"));
+            assert!(!records.contains("pnpm-lock.yaml"));
+            assert!(records.ends_with("yarn.lock\0content\0\0"));
+            let ProjectProbeOutcome::Ready(remote) =
+                parse_remote_shell_project_probe_output(&records)
+            else {
+                panic!("expected remote Node project");
+            };
+            assert_eq!(remote.tasks()[0].command(), "yarn run 'dev'");
+        }
         let outcome = probe_local_project(&child.to_string_lossy());
         std::fs::remove_dir_all(&root).unwrap();
 
@@ -268,7 +328,7 @@ mod tests {
                 .iter()
                 .map(|task| task.command())
                 .collect::<Vec<_>>(),
-            ["npm run 'dev'"]
+            ["yarn run 'dev'"]
         );
     }
 

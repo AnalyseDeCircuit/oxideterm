@@ -45,7 +45,12 @@ pub async fn list_remote(
     )
     .await?;
     let (_, entries) = entries;
-    let mut rows = entries
+    // SFTP already sorted by kind and Unicode lowercase. The picker trims
+    // names, so only whitespace at the boundaries can invalidate that order.
+    let needs_sort = entries
+        .iter()
+        .any(|entry| entry.name.trim().len() != entry.name.len());
+    let rows = entries
         .into_iter()
         .filter_map(|entry| match entry.file_type {
             RemotePathFileType::Directory => CurrentDirectoryEntry::new(entry.name, entry.path),
@@ -54,8 +59,11 @@ pub async fn list_remote(
             | RemotePathFileType::Unknown => {
                 CurrentDirectoryEntry::new_file(entry.name, entry.path)
             }
-        })
-        .collect::<Vec<_>>();
+        });
+    if !needs_sort {
+        return Ok(rows.take(max_entries).collect());
+    }
+    let mut rows = rows.collect::<Vec<_>>();
     sort_current_directory_entries(&mut rows);
     rows.truncate(max_entries);
     Ok::<_, ()>(rows)

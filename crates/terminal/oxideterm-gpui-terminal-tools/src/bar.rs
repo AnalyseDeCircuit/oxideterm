@@ -48,8 +48,8 @@ pub struct BarContent {
     pub buttons: Buttons,
     pub overlays: [Option<AnyElement>; 5],
     pub directory: Option<(Option<CurrentDirectorySnapshot>, Option<String>, bool)>,
-    pub git: Option<GitRepositorySnapshot>,
-    pub project: Option<ProjectSnapshot>,
+    pub git: Option<std::sync::Arc<GitRepositorySnapshot>>,
+    pub project: Option<std::sync::Arc<ProjectSnapshot>>,
     pub target_label: String,
     pub latency: Option<oxideterm_ssh::SshLatencySnapshot>,
     pub split: Option<bool>,
@@ -199,10 +199,10 @@ impl BarView {
             });
         let git = git
             .filter(|_| buttons.shows(BarButton::Git))
-            .map(|snapshot| self.render_terminal_git_chip(snapshot, cx));
+            .map(|snapshot| self.render_terminal_git_chip(&snapshot, cx));
         let project = project
             .filter(|_| buttons.shows(BarButton::Project))
-            .map(|snapshot| self.render_terminal_project_chip(snapshot, cx));
+            .map(|snapshot| self.render_terminal_project_chip(&snapshot, cx));
         let latency_indicator = self.render_terminal_latency_indicator(
             target_label,
             latency.filter(|_| buttons.shows(BarButton::Latency)),

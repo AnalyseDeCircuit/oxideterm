@@ -3,7 +3,7 @@
 
 //! Local filesystem behavior for terminal current-directory awareness.
 
-use std::{cmp::Ordering, path::PathBuf};
+use std::{collections::BTreeMap, path::PathBuf};
 
 use super::model::{CurrentDirectoryEntry, CurrentDirectoryEntryKind};
 
@@ -14,30 +14,51 @@ pub fn list_local_current_directory(
 ) -> Option<Vec<CurrentDirectoryEntry>> {
     let actual_cwd = expand_local_home_path(cwd);
     let entries = std::fs::read_dir(&actual_cwd).ok()?;
-    let mut rows = entries
-        .filter_map(Result::ok)
-        .filter_map(|entry| {
-            let metadata = std::fs::symlink_metadata(entry.path()).ok()?;
-            let kind = if metadata.is_dir() {
-                CurrentDirectoryEntryKind::Directory
-            } else if metadata.is_file() || metadata.file_type().is_symlink() {
-                CurrentDirectoryEntryKind::File
-            } else {
-                return None;
-            };
-            let name = entry.file_name().to_string_lossy().to_string();
-            let path = display_child_path(cwd, &entry.path(), &name);
-            CurrentDirectoryEntry::new_with_kind(name, path, kind)
-        })
-        .collect::<Vec<_>>();
-    sort_current_directory_entries(&mut rows);
-    rows.truncate(max_entries);
-    Some(rows)
+    if max_entries == 0 {
+        return Some(Vec::new());
+    }
+    // The ordinal preserves read_dir order for equal case-folded names.
+    let mut rows = BTreeMap::new();
+    for (index, entry) in entries.flatten().enumerate() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        let kind = if file_type.is_dir() {
+            CurrentDirectoryEntryKind::Directory
+        } else if file_type.is_file() || file_type.is_symlink() {
+            CurrentDirectoryEntryKind::File
+        } else {
+            continue;
+        };
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let key = (
+            kind != CurrentDirectoryEntryKind::Directory,
+            name.trim().to_lowercase(),
+            index,
+        );
+        if rows.len() == max_entries && rows.last_key_value().is_some_and(|(last, _)| last < &key) {
+            continue;
+        }
+        let path = display_child_path(cwd, &entry.path(), &name);
+        if let Some(row) = CurrentDirectoryEntry::new_with_kind(name.into_owned(), path, kind) {
+            rows.insert(key, row);
+            if rows.len() > max_entries {
+                rows.pop_last();
+            }
+        }
+    }
+    Some(rows.into_values().collect())
 }
 
 /// Sort directories before files and compare names case-insensitively.
 pub fn sort_current_directory_entries(entries: &mut [CurrentDirectoryEntry]) {
-    entries.sort_by(current_directory_entry_order);
+    entries.sort_by_cached_key(|entry| {
+        (
+            entry.kind() != CurrentDirectoryEntryKind::Directory,
+            entry.name().to_lowercase(),
+        )
+    });
 }
 
 /// Return whether a typed value is an explicit path rather than a bare name.
@@ -60,19 +81,6 @@ pub(crate) fn expand_local_home_path(path: &str) -> PathBuf {
         return home.join(rest);
     }
     PathBuf::from(path)
-}
-
-fn current_directory_entry_order(
-    left: &CurrentDirectoryEntry,
-    right: &CurrentDirectoryEntry,
-) -> Ordering {
-    match (left.kind(), right.kind()) {
-        (CurrentDirectoryEntryKind::Directory, CurrentDirectoryEntryKind::File) => Ordering::Less,
-        (CurrentDirectoryEntryKind::File, CurrentDirectoryEntryKind::Directory) => {
-            Ordering::Greater
-        }
-        _ => left.name().to_lowercase().cmp(&right.name().to_lowercase()),
-    }
 }
 
 fn local_home() -> Option<PathBuf> {
@@ -128,6 +136,16 @@ mod tests {
         assert_eq!(entries[0].name(), "z-dir");
         assert_eq!(entries[0].kind(), CurrentDirectoryEntryKind::Directory);
         assert_eq!(entries[1].name(), "A.txt");
+        std::fs::create_dir(root.join("B-dir")).unwrap();
+        std::fs::create_dir(root.join("a-dir")).unwrap();
+        let limited = list_local_current_directory(&root.to_string_lossy(), 2).unwrap();
+        assert_eq!(
+            limited
+                .iter()
+                .map(CurrentDirectoryEntry::name)
+                .collect::<Vec<_>>(),
+            ["a-dir", "B-dir"]
+        );
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

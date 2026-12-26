@@ -28,15 +28,30 @@ pub async fn run_local_git_probe(cwd: &str) -> GitProbeOutcome {
     if !root.success {
         return GitProbeOutcome::NotRepository;
     }
-    let branch = run_local_git_command(cwd, git_branch_args())
-        .await
-        .unwrap_or_else(|_| GitCommandOutput::failure(""));
-    let head = run_local_git_command(cwd, git_head_args())
-        .await
-        .unwrap_or_else(|_| GitCommandOutput::failure(""));
     let status = run_local_git_command(cwd, git_status_args())
         .await
         .unwrap_or_else(|_| GitCommandOutput::failure(""));
+    // Only trust porcelain headers. Detached, missing or ambiguous names still
+    // need symbolic-ref and Git's repository-specific abbreviation of HEAD.
+    let name = status
+        .stdout
+        .lines()
+        .take_while(|line| line.starts_with("# "))
+        .find_map(|line| line.strip_prefix("# branch.head "))
+        .filter(|name| status.success && !matches!(*name, "" | "(detached)" | "(unknown)"));
+    let branch = match name {
+        Some(name) => GitCommandOutput::success(name),
+        None => run_local_git_command(cwd, git_branch_args())
+            .await
+            .unwrap_or_else(|_| GitCommandOutput::failure("")),
+    };
+    let head = if branch.success && !branch.stdout.trim().is_empty() {
+        GitCommandOutput::failure("")
+    } else {
+        run_local_git_command(cwd, git_head_args())
+            .await
+            .unwrap_or_else(|_| GitCommandOutput::failure(""))
+    };
     let operation = run_local_git_operation_probe(cwd)
         .await
         .unwrap_or_else(|_| GitCommandOutput::failure(""));
@@ -181,6 +196,7 @@ async fn run_local_git_command_with_timeout(
     let mut command = Command::new("git");
     configure_local_git_command(&mut command);
     command
+        .kill_on_drop(true)
         .env("GIT_OPTIONAL_LOCKS", "0")
         .arg("-C")
         .arg(cwd)
@@ -201,7 +217,8 @@ async fn run_local_git_command_with_timeout(
 
     Ok(GitCommandOutput {
         success: output.status.success(),
-        stdout: String::from_utf8_lossy(&output.stdout).to_string(),
+        stdout: String::from_utf8(output.stdout)
+            .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned()),
     })
 }
 

@@ -116,7 +116,7 @@ fn shell_probe_body() -> &'static str {
         "}\n",
         "root=$(git rev-parse --show-toplevel 2>/dev/null) || { printf 'state\\0not_repo\\0'; exit 0; }\n",
         "branch=$(git symbolic-ref --short HEAD 2>/dev/null || true)\n",
-        "head=$(git rev-parse --short HEAD 2>/dev/null || true)\n",
+        "if [ -z \"$branch\" ]; then head=$(git rev-parse --short HEAD 2>/dev/null || true); fi\n",
         "operation=$(git_operation_state)\n",
         "printf 'state\\0repo\\0root\\0%s\\0' \"$root\"\n",
         "if [ -n \"$branch\" ]; then printf 'branch\\0%s\\0' \"$branch\"; else printf 'detached\\0%s\\0' \"$head\"; fi\n",
@@ -129,10 +129,11 @@ fn shell_probe_body() -> &'static str {
 fn shell_operation_probe_body() -> &'static str {
     concat!(
         "git_operation_state() {\n",
-        "  if [ -d \"$(git rev-parse --git-path rebase-merge 2>/dev/null)\" ] || [ -d \"$(git rev-parse --git-path rebase-apply 2>/dev/null)\" ]; then printf 'rebase'; return; fi\n",
-        "  if [ -f \"$(git rev-parse --git-path MERGE_HEAD 2>/dev/null)\" ]; then printf 'merge'; return; fi\n",
-        "  if [ -f \"$(git rev-parse --git-path CHERRY_PICK_HEAD 2>/dev/null)\" ]; then printf 'cherry_pick'; return; fi\n",
-        "  if [ -f \"$(git rev-parse --git-path REVERT_HEAD 2>/dev/null)\" ]; then printf 'revert'; return; fi\n",
+        "  git_dir=$(git rev-parse --git-dir 2>/dev/null) || return 0\n",
+        "  if [ -d \"$git_dir/rebase-merge\" ] || [ -d \"$git_dir/rebase-apply\" ]; then printf 'rebase'; return; fi\n",
+        "  if [ -f \"$git_dir/MERGE_HEAD\" ]; then printf 'merge'; return; fi\n",
+        "  if [ -f \"$git_dir/CHERRY_PICK_HEAD\" ]; then printf 'cherry_pick'; return; fi\n",
+        "  if [ -f \"$git_dir/REVERT_HEAD\" ]; then printf 'revert'; return; fi\n",
         "}\n",
     )
 }

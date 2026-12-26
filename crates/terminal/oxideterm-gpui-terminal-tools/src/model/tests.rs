@@ -60,6 +60,7 @@ fn project_probe_state_and_delivery_are_entity_owned(cx: &mut TestAppContext) {
         let generation = terminal
             .project_store
             .mark_loading(key.clone(), terminal_project_now_ms());
+        terminal.set_metadata_targets(None, Some(key.clone()), cx);
         (generation, terminal.project_tx.clone())
     });
 
@@ -122,6 +123,11 @@ fn active_metadata_keys_replace_only_entity_owned_schedules(cx: &mut TestAppCont
         assert!(terminal.metadata_task.is_none());
         assert!(terminal.git_store.get(&git_first).is_some());
         assert!(terminal.project_store.get(&project_first).is_some());
+        terminal.forget_node_metadata(&NodeId::new("node-a".to_string()), cx);
+        assert!(terminal.git_store.get(&git_first).is_none());
+        assert!(terminal.project_store.get(&project_first).is_none());
+        assert!(terminal.git_store.get(&git_second).is_some());
+        assert!(terminal.project_store.get(&project_second).is_some());
     });
 }
 
@@ -130,10 +136,11 @@ fn git_probe_state_and_delivery_are_entity_owned(cx: &mut TestAppContext) {
     let terminal = new_terminal_entity(cx);
     let recorder = record_terminal_events(&terminal, cx);
     let key = GitProbeKey::new(GitProbeScope::Local, "/missing-repository").expect("git probe key");
-    let (generation, sender) = terminal.update(cx, |terminal, _cx| {
+    let (generation, sender) = terminal.update(cx, |terminal, cx| {
         let generation = terminal
             .git_store
             .mark_loading(key.clone(), terminal_git::terminal_git_now_ms());
+        terminal.set_metadata_targets(Some(key.clone()), None, cx);
         (generation, terminal.git_tx.clone())
     });
 
@@ -159,6 +166,49 @@ fn git_probe_state_and_delivery_are_entity_owned(cx: &mut TestAppContext) {
     assert_eq!(
         recorder.read_with(cx, |recorder, _cx| recorder.git_metadata_changes),
         1
+    );
+
+    for active in [true, false] {
+        let generation = terminal.update(cx, |terminal, cx| {
+            let generation = terminal
+                .git_store
+                .mark_loading(key.clone(), terminal_git::terminal_git_now_ms());
+            if !active {
+                terminal.set_metadata_targets(None, None, cx);
+            }
+            generation
+        });
+        let outcome = if active {
+            GitProbeOutcome::GitUnavailable
+        } else {
+            GitProbeOutcome::Ready(
+                GitRepositorySnapshot::new(
+                    "/repo",
+                    oxideterm_environment::GitBranchIdentity::Branch("main".into()),
+                )
+                .unwrap(),
+            )
+        };
+        sender
+            .send(TerminalGitProbeDelivery::Probe {
+                key: key.clone(),
+                generation,
+                outcome,
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(
+            recorder.read_with(cx, |recorder, _| recorder.git_metadata_changes),
+            1
+        );
+    }
+    assert_eq!(
+        terminal
+            .read_with(cx, |terminal, _| terminal.git_snapshot(&key))
+            .unwrap()
+            .branch
+            .display_text(),
+        "main"
     );
 }
 
@@ -246,12 +296,17 @@ fn local_project_probe_worker_completes_through_entity_delivery(cx: &mut TestApp
         terminal.maybe_refresh_project(key.clone(), cx);
     });
 
-    // Drive the Entity-owned test runtime on the GPUI test thread so the
-    // scheduler observes the same deterministic wake boundary as production.
-    let runtime = terminal.read_with(cx, |terminal, _cx| terminal.runtime.clone());
-    runtime.block_on(async {
-        tokio::task::yield_now().await;
+    // The filesystem work runs on a blocking worker. Wait for actual delivery,
+    // then return the notification to the foreground consumer.
+    let (runtime, wake) = terminal.read_with(cx, |terminal, _cx| {
+        (terminal.runtime.clone(), terminal.project_tx.wake())
     });
+    runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), wake.wait())
+            .await
+            .expect("project worker delivery");
+    });
+    wake.mark();
     cx.run_until_parked();
 
     assert!(terminal.read_with(cx, |terminal, _cx| {

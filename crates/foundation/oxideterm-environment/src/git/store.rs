@@ -1,7 +1,9 @@
 // Copyright (C) 2026 OxideTerm contributors.
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
+
+const MAX_CACHED_DIRECTORIES: usize = 64;
 
 use super::model::{GitProbeError, GitProbeKey, GitProbeOutcome, GitRepositorySnapshot};
 
@@ -19,7 +21,9 @@ pub enum GitProbeState {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GitProbeEntry {
     state: GitProbeState,
-    snapshot: Option<GitRepositorySnapshot>,
+    snapshot: Option<Arc<GitRepositorySnapshot>>,
+    completed: bool,
+    last_used: u64,
     generation: u64,
     updated_at_ms: u64,
 }
@@ -30,7 +34,7 @@ impl GitProbeEntry {
     }
 
     pub fn snapshot(&self) -> Option<&GitRepositorySnapshot> {
-        self.snapshot.as_ref()
+        self.snapshot.as_deref()
     }
 
     pub fn generation(&self) -> u64 {
@@ -57,6 +61,17 @@ impl GitStatusStore {
         self.get(key).and_then(GitProbeEntry::snapshot)
     }
 
+    pub fn shared_snapshot(&self, key: &GitProbeKey) -> Option<Arc<GitRepositorySnapshot>> {
+        self.get(key)?.snapshot.clone()
+    }
+
+    pub fn touch(&mut self, key: &GitProbeKey) {
+        if let Some(entry) = self.entries.get_mut(key) {
+            self.next_generation = self.next_generation.saturating_add(1);
+            entry.last_used = self.next_generation;
+        }
+    }
+
     pub fn should_probe(&self, key: &GitProbeKey, now_ms: u64, ttl_ms: u64) -> bool {
         match self.entries.get(key) {
             None => true,
@@ -73,11 +88,14 @@ impl GitStatusStore {
             .and_modify(|entry| {
                 entry.state = GitProbeState::Loading;
                 entry.generation = generation;
+                entry.last_used = generation;
                 entry.updated_at_ms = now_ms;
             })
             .or_insert(GitProbeEntry {
                 state: GitProbeState::Loading,
                 snapshot: None,
+                completed: false,
+                last_used: generation,
                 generation,
                 updated_at_ms: now_ms,
             });
@@ -91,17 +109,35 @@ impl GitStatusStore {
         outcome: GitProbeOutcome,
         now_ms: u64,
     ) -> bool {
-        let Some(entry) = self.entries.get_mut(key) else {
-            return false;
-        };
-        if entry.generation != generation {
-            return false;
-        }
+        self.apply_probe(key, generation, outcome, now_ms, None)
+            .is_some()
+    }
 
+    /// None rejects a stale result; Some reports whether the visible data changed.
+    pub fn apply_probe(
+        &mut self,
+        key: &GitProbeKey,
+        generation: u64,
+        outcome: GitProbeOutcome,
+        now_ms: u64,
+        active: Option<&GitProbeKey>,
+    ) -> Option<bool> {
+        let entry = self.entries.get_mut(key)?;
+        if entry.generation != generation || !matches!(entry.state, GitProbeState::Loading) {
+            return None;
+        }
+        let changed = !entry.completed
+            || match &outcome {
+                GitProbeOutcome::Ready(snapshot) => entry.snapshot() != Some(snapshot),
+                GitProbeOutcome::Error(_) => false,
+                _ => entry.snapshot.is_some(),
+            };
         match outcome {
             GitProbeOutcome::Ready(snapshot) => {
                 entry.state = GitProbeState::Ready;
-                entry.snapshot = Some(snapshot);
+                if changed {
+                    entry.snapshot = Some(Arc::new(snapshot));
+                }
             }
             GitProbeOutcome::NotRepository => {
                 entry.state = GitProbeState::NotRepository;
@@ -120,7 +156,20 @@ impl GitStatusStore {
             }
         }
         entry.updated_at_ms = now_ms;
-        true
+        entry.completed = true;
+        // A burst of in-flight probes can temporarily exceed the budget.
+        // Never invalidate their generations or evict the currently visible key.
+        if self.entries.len() > MAX_CACHED_DIRECTORIES
+            && let Some(oldest) = self
+                .entries
+                .iter()
+                .filter(|(k, v)| Some(*k) != active && !matches!(v.state, GitProbeState::Loading))
+                .min_by_key(|(_, v)| v.last_used)
+                .map(|(k, _)| k.clone())
+        {
+            self.entries.remove(&oldest);
+        }
+        Some(changed)
     }
 
     pub fn retain_keys(&mut self, keep: impl Fn(&GitProbeKey) -> bool) {

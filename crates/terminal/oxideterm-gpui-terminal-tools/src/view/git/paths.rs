@@ -145,10 +145,10 @@ fn terminal_git_path_action_icon(action: TerminalGitPathAction) -> LucideIcon {
 impl PanelView {
     pub(super) fn render_terminal_git_path_list(
         &self,
-        paths: Vec<GitChangedPath>,
+        paths: &[GitChangedPath],
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let paths = paths.into_iter().take(80).collect::<Vec<_>>();
+        let paths = &paths[..paths.len().min(80)];
         let mut list = div().flex().flex_col().gap(px(8.0));
         list = self.append_terminal_git_path_group(
             list,

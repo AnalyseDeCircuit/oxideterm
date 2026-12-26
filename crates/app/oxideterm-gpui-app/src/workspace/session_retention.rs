@@ -187,7 +187,7 @@ impl WorkspaceApp {
                 .runtime_store()
                 .remove_disconnected_leaf(&id)
             {
-                self.remove_ssh_node_record(&id);
+                self.remove_ssh_node_record(&id, cx);
                 removed_nodes.insert(id);
             }
         }

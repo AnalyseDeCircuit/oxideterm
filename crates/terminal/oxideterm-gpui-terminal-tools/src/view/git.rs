@@ -47,7 +47,7 @@ impl PanelView {
         );
 
         if let Some(snapshot) = snapshot {
-            panel = panel.child(self.render_terminal_git_context_header(snapshot, cx));
+            panel = panel.child(self.render_terminal_git_context_header(&snapshot, cx));
         }
         panel = panel.child(self.render_terminal_git_section_tabs(
             active_section,
@@ -77,7 +77,7 @@ impl PanelView {
 
     pub(super) fn render_terminal_git_context_header(
         &self,
-        snapshot: oxideterm_environment::GitRepositorySnapshot,
+        snapshot: &oxideterm_environment::GitRepositorySnapshot,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
@@ -86,9 +86,10 @@ impl PanelView {
         } else {
             snapshot.branch.display_text().to_string()
         };
-        let repo_root = snapshot.repo_root;
-        let repository_name = terminal_git_path_label(&repo_root).file_name.to_string();
-        let status = snapshot.status;
+        let repository_name = terminal_git_path_label(&snapshot.repo_root)
+            .file_name
+            .to_string();
+        let status = &snapshot.status;
         let upstream = status.upstream().map(str::to_string);
         let ahead = status.ahead();
         let behind = status.behind();
@@ -439,14 +440,11 @@ impl PanelView {
     }
 
     pub(super) fn render_terminal_git_changes_section(&self, cx: &mut Context<Self>) -> AnyElement {
-        let (changed_paths, staged_count) = self
-            .active_terminal_git_snapshot(cx)
-            .map(|snapshot| {
-                let status = snapshot.status;
-                (status.paths().to_vec(), status.staged())
-            })
-            .unwrap_or_default();
-
+        let Some(snapshot) = self.active_terminal_git_snapshot(cx) else {
+            return self.render_terminal_git_clean_changes_state();
+        };
+        let changed_paths = snapshot.status.paths();
+        let staged_count = snapshot.status.staged();
         if changed_paths.is_empty() {
             return self.render_terminal_git_clean_changes_state();
         }

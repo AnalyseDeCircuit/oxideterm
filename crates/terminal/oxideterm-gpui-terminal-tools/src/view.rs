@@ -169,10 +169,16 @@ impl PanelView {
             (f32::from(bar.size.width) - width - margin).max(margin),
         )
     }
-    fn active_terminal_git_snapshot(&self, cx: &App) -> Option<GitRepositorySnapshot> {
+    fn active_terminal_git_snapshot(
+        &self,
+        cx: &App,
+    ) -> Option<std::sync::Arc<GitRepositorySnapshot>> {
         self.terminal.read(cx).git_snapshot(self.git_key.as_ref()?)
     }
-    fn active_terminal_project_snapshot(&self, cx: &App) -> Option<ProjectSnapshot> {
+    fn active_terminal_project_snapshot(
+        &self,
+        cx: &App,
+    ) -> Option<std::sync::Arc<ProjectSnapshot>> {
         self.terminal
             .read(cx)
             .project_snapshot(self.project_key.as_ref()?)

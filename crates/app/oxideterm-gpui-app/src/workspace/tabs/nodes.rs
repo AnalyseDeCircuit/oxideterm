@@ -146,7 +146,13 @@ impl WorkspaceApp {
         })
     }
 
-    pub(in crate::workspace) fn remove_ssh_node_record(&mut self, node_id: &NodeId) {
+    pub(in crate::workspace) fn remove_ssh_node_record(
+        &mut self,
+        node_id: &NodeId,
+        cx: &mut Context<Self>,
+    ) {
+        self.terminal_tools
+            .update(cx, |tools, cx| tools.forget_node_metadata(node_id, cx));
         self.forwarding_service
             .registry()
             .forget_inactive_session(&self.forwarding_session_id_for_node(node_id));
@@ -167,7 +173,7 @@ impl WorkspaceApp {
         self.public_mcp
             .invalidate_disconnected_nodes(&removed_nodes);
         for node_id in &removed_nodes {
-            self.remove_ssh_node_record(node_id);
+            self.remove_ssh_node_record(node_id, cx);
             self.saved_ssh_nodes
                 .retain(|_, saved_node_id| saved_node_id != node_id);
         }

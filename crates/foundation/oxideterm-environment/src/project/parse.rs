@@ -81,6 +81,11 @@ pub fn interpret_project_manifest_entries(
         .unwrap_or(ProjectProbeOutcome::NoProject)
 }
 
+const PNPM_LOCK: &str = "pnpm-lock.yaml";
+const YARN_LOCK: &str = "yarn.lock";
+const BUN_LOCK: &str = "bun.lock";
+const NPM_LOCK: &str = "package-lock.json";
+
 pub fn project_manifest_file_names() -> &'static [&'static str] {
     &[
         CARGO_TOML,
@@ -98,10 +103,10 @@ pub fn project_manifest_file_names() -> &'static [&'static str] {
         DOCKER_COMPOSE_YAML,
         COMPOSE_YML,
         COMPOSE_YAML,
-        "pnpm-lock.yaml",
-        "yarn.lock",
-        "bun.lock",
-        "package-lock.json",
+        PNPM_LOCK,
+        YARN_LOCK,
+        BUN_LOCK,
+        NPM_LOCK,
     ]
 }
 
@@ -113,24 +118,11 @@ fn nearest_project_root(entries: &[ProjectManifestEntry]) -> Option<String> {
         .map(|entry| entry.parent_path().to_string())
 }
 
-fn project_root_manifest_names() -> &'static [&'static str] {
-    &[
-        CARGO_TOML,
-        PACKAGE_JSON,
-        PYPROJECT_TOML,
-        REQUIREMENTS_TXT,
-        GO_MOD,
-        MAKEFILE,
-        MAKEFILE_LOWER,
-        JUSTFILE,
-        JUSTFILE_LOWER,
-        TASKFILE_YAML,
-        TASKFILE_YAML_ALT,
-        DOCKER_COMPOSE_YML,
-        DOCKER_COMPOSE_YAML,
-        COMPOSE_YML,
-        COMPOSE_YAML,
-    ]
+pub(super) const PROJECT_LOCKFILES: [&str; 4] = [PNPM_LOCK, YARN_LOCK, BUN_LOCK, NPM_LOCK];
+
+pub(super) fn project_root_manifest_names() -> &'static [&'static str] {
+    let names = project_manifest_file_names();
+    &names[..names.len() - PROJECT_LOCKFILES.len()]
 }
 
 fn find_entry<'a>(
@@ -215,11 +207,11 @@ fn parse_node_facet(root_path: &str, entries: &[&ProjectManifestEntry]) -> Optio
 }
 
 fn node_script_runner(entries: &[&ProjectManifestEntry]) -> &'static str {
-    if find_entry(entries, &["pnpm-lock.yaml"]).is_some() {
+    if find_entry(entries, &[PNPM_LOCK]).is_some() {
         "pnpm"
-    } else if find_entry(entries, &["yarn.lock"]).is_some() {
+    } else if find_entry(entries, &[YARN_LOCK]).is_some() {
         "yarn"
-    } else if find_entry(entries, &["bun.lock"]).is_some() {
+    } else if find_entry(entries, &[BUN_LOCK]).is_some() {
         "bun"
     } else {
         "npm"

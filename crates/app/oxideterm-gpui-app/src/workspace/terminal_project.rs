@@ -17,7 +17,7 @@ impl WorkspaceApp {
     pub(in crate::workspace) fn active_terminal_project_snapshot(
         &self,
         cx: &mut Context<Self>,
-    ) -> Option<ProjectSnapshot> {
+    ) -> Option<std::sync::Arc<ProjectSnapshot>> {
         let key = self.active_terminal_project_key(cx)?;
         self.terminal_tools.read(cx).project_snapshot(&key)
     }

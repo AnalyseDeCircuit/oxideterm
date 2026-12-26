@@ -282,7 +282,7 @@ impl ProjectSnapshot {
         if facets.is_empty() {
             return None;
         }
-        facets.sort_by_key(|facet| (facet.root_path().to_string(), facet.kind()));
+        facets.sort_by(|a, b| (a.root_path(), a.kind()).cmp(&(b.root_path(), b.kind())));
         Some(Self { root_path, facets })
     }
 
@@ -294,13 +294,25 @@ impl ProjectSnapshot {
         &self.facets
     }
 
+    pub fn task_count(&self) -> usize {
+        self.facets.iter().map(|facet| facet.tasks.len()).sum()
+    }
+
     pub fn tasks(&self) -> Vec<ProjectTask> {
+        self.tasks_matching(|_| true)
+    }
+
+    pub fn tasks_matching(&self, mut keep: impl FnMut(&ProjectTask) -> bool) -> Vec<ProjectTask> {
         let mut tasks = self
             .facets
             .iter()
-            .flat_map(|facet| facet.tasks().iter().cloned())
+            .flat_map(|facet| facet.tasks())
+            .filter(|task| keep(task))
+            .cloned()
             .collect::<Vec<_>>();
-        tasks.sort_by_key(|task| (task.group(), task.source(), task.label().to_string()));
+        tasks.sort_by(|a, b| {
+            (a.group(), a.source(), a.label()).cmp(&(b.group(), b.source(), b.label()))
+        });
         tasks
     }
 

@@ -19,7 +19,7 @@ impl WorkspaceApp {
     pub(in crate::workspace) fn active_terminal_git_snapshot(
         &self,
         cx: &mut Context<Self>,
-    ) -> Option<GitRepositorySnapshot> {
+    ) -> Option<std::sync::Arc<GitRepositorySnapshot>> {
         let key = self.active_terminal_git_key(cx)?;
         self.terminal_tools.read(cx).git_snapshot(&key)
     }

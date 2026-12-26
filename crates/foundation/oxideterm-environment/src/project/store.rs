@@ -1,7 +1,9 @@
 // Copyright (C) 2026 OxideTerm contributors.
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
+
+const MAX_CACHED_DIRECTORIES: usize = 64;
 
 use super::model::{ProjectProbeError, ProjectProbeKey, ProjectProbeOutcome, ProjectSnapshot};
 
@@ -18,7 +20,9 @@ pub enum ProjectProbeState {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProjectProbeEntry {
     state: ProjectProbeState,
-    snapshot: Option<ProjectSnapshot>,
+    snapshot: Option<Arc<ProjectSnapshot>>,
+    completed: bool,
+    last_used: u64,
     generation: u64,
     updated_at_ms: u64,
 }
@@ -29,7 +33,7 @@ impl ProjectProbeEntry {
     }
 
     pub fn snapshot(&self) -> Option<&ProjectSnapshot> {
-        self.snapshot.as_ref()
+        self.snapshot.as_deref()
     }
 
     pub fn generation(&self) -> u64 {
@@ -56,6 +60,17 @@ impl ProjectStatusStore {
         self.get(key).and_then(ProjectProbeEntry::snapshot)
     }
 
+    pub fn shared_snapshot(&self, key: &ProjectProbeKey) -> Option<Arc<ProjectSnapshot>> {
+        self.get(key)?.snapshot.clone()
+    }
+
+    pub fn touch(&mut self, key: &ProjectProbeKey) {
+        if let Some(entry) = self.entries.get_mut(key) {
+            self.next_generation = self.next_generation.saturating_add(1);
+            entry.last_used = self.next_generation;
+        }
+    }
+
     pub fn should_probe(&self, key: &ProjectProbeKey, now_ms: u64, ttl_ms: u64) -> bool {
         match self.entries.get(key) {
             None => true,
@@ -72,11 +87,14 @@ impl ProjectStatusStore {
             .and_modify(|entry| {
                 entry.state = ProjectProbeState::Loading;
                 entry.generation = generation;
+                entry.last_used = generation;
                 entry.updated_at_ms = now_ms;
             })
             .or_insert(ProjectProbeEntry {
                 state: ProjectProbeState::Loading,
                 snapshot: None,
+                completed: false,
+                last_used: generation,
                 generation,
                 updated_at_ms: now_ms,
             });
@@ -90,17 +108,35 @@ impl ProjectStatusStore {
         outcome: ProjectProbeOutcome,
         now_ms: u64,
     ) -> bool {
-        let Some(entry) = self.entries.get_mut(key) else {
-            return false;
-        };
-        if entry.generation != generation {
-            return false;
-        }
+        self.apply_probe(key, generation, outcome, now_ms, None)
+            .is_some()
+    }
 
+    /// None rejects a stale result; Some reports whether the visible data changed.
+    pub fn apply_probe(
+        &mut self,
+        key: &ProjectProbeKey,
+        generation: u64,
+        outcome: ProjectProbeOutcome,
+        now_ms: u64,
+        active: Option<&ProjectProbeKey>,
+    ) -> Option<bool> {
+        let entry = self.entries.get_mut(key)?;
+        if entry.generation != generation || !matches!(entry.state, ProjectProbeState::Loading) {
+            return None;
+        }
+        let changed = !entry.completed
+            || match &outcome {
+                ProjectProbeOutcome::Ready(snapshot) => entry.snapshot() != Some(snapshot),
+                ProjectProbeOutcome::Error(_) => false,
+                _ => entry.snapshot.is_some(),
+            };
         match outcome {
             ProjectProbeOutcome::Ready(snapshot) => {
                 entry.state = ProjectProbeState::Ready;
-                entry.snapshot = Some(snapshot);
+                if changed {
+                    entry.snapshot = Some(Arc::new(snapshot));
+                }
             }
             ProjectProbeOutcome::NoProject => {
                 entry.state = ProjectProbeState::NoProject;
@@ -115,7 +151,22 @@ impl ProjectStatusStore {
             }
         }
         entry.updated_at_ms = now_ms;
-        true
+        entry.completed = true;
+        // A burst of in-flight probes can temporarily exceed the budget.
+        // Never invalidate their generations or evict the currently visible key.
+        if self.entries.len() > MAX_CACHED_DIRECTORIES
+            && let Some(oldest) = self
+                .entries
+                .iter()
+                .filter(|(k, v)| {
+                    Some(*k) != active && !matches!(v.state, ProjectProbeState::Loading)
+                })
+                .min_by_key(|(_, v)| v.last_used)
+                .map(|(k, _)| k.clone())
+        {
+            self.entries.remove(&oldest);
+        }
+        Some(changed)
     }
 
     pub fn retain_keys(&mut self, keep: impl Fn(&ProjectProbeKey) -> bool) {
@@ -163,5 +214,40 @@ mod tests {
             ProjectProbeState::Loading
         ));
         assert_eq!(store.snapshot(&key).unwrap().root_path(), "/repo");
+
+        let original = store.shared_snapshot(&key).unwrap();
+        assert_eq!(
+            store.apply_probe(
+                &key,
+                second,
+                ProjectProbeOutcome::Ready(snapshot()),
+                12,
+                Some(&key)
+            ),
+            Some(false)
+        );
+        assert!(Arc::ptr_eq(
+            &original,
+            &store.shared_snapshot(&key).unwrap()
+        ));
+        let loading = ProjectProbeKey::new(ProjectProbeScope::Local, "/loading").unwrap();
+        let pending = store.mark_loading(loading.clone(), 13);
+        for i in 0..MAX_CACHED_DIRECTORIES {
+            let other =
+                ProjectProbeKey::new(ProjectProbeScope::Local, format!("/other/{i}")).unwrap();
+            let generation = store.mark_loading(other.clone(), 14);
+            store
+                .apply_probe(
+                    &other,
+                    generation,
+                    ProjectProbeOutcome::NoProject,
+                    15,
+                    Some(&key),
+                )
+                .unwrap();
+        }
+        assert_eq!(store.entries.len(), MAX_CACHED_DIRECTORIES);
+        assert_eq!(store.snapshot(&key).unwrap().root_path(), "/repo");
+        assert!(store.finish_probe(&loading, pending, ProjectProbeOutcome::NoProject, 16));
     }
 }

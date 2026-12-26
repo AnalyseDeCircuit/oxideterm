@@ -191,7 +191,7 @@ impl BarView {
 
     pub(super) fn render_terminal_git_chip(
         &self,
-        snapshot: oxideterm_environment::GitRepositorySnapshot,
+        snapshot: &oxideterm_environment::GitRepositorySnapshot,
         cx: &mut Context<BarEvents>,
     ) -> AnyElement {
         let label = if snapshot.branch.is_detached() {
@@ -314,14 +314,14 @@ impl BarView {
 
     pub(super) fn render_terminal_project_chip(
         &self,
-        snapshot: ProjectSnapshot,
+        snapshot: &ProjectSnapshot,
         cx: &mut Context<BarEvents>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
         let active = self.terminal.read(cx).project_panel_open();
         let workspace = cx.entity();
         let label = snapshot.display_label();
-        let task_count = snapshot.tasks().len();
+        let task_count = snapshot.task_count();
         let foreground = if active {
             rgb(theme.accent)
         } else {
