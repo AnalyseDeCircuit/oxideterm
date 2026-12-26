@@ -1215,31 +1215,38 @@ fn service_snapshot_actions_and_logs_are_entity_owned_and_redacted(cx: &mut Test
     });
     let secret_marker = "Bearer should-not-reach-service-state";
 
+    let mut details = SnapshotDetails::default();
+    let delivery = HostServiceSnapshotDelivery {
+        request: snapshot_request,
+        result: Ok(SshCommandOutput {
+            stdout: secret_marker.into(),
+            stderr: secret_marker.into(),
+            exit_code: Some(1),
+            truncated: false,
+        }),
+    }
+    .prepare(&mut details);
     sender
-        .send(super::delivery::HostToolsReliableDelivery::ServiceSnapshot(
-            HostServiceSnapshotDelivery {
-                request: snapshot_request,
-                result: Ok(SshCommandOutput {
-                    stdout: secret_marker.to_string(),
-                    stderr: secret_marker.to_string(),
-                    exit_code: Some(1),
-                    truncated: false,
-                }),
-            },
-        ))
+        .send_observed(
+            details,
+            super::delivery::HostToolsReliableDelivery::ServiceSnapshot(delivery),
+        )
         .unwrap();
     let mut details = SnapshotDetails::default();
     details.record_status(Some(Some(9)));
     sender
         .send_observed(
             details,
-            super::delivery::HostToolsReliableDelivery::ServiceLogs(HostServiceLogsDelivery {
-                request: HostServiceLogsRequest {
-                    generation: 0,
-                    ..logs_request.clone()
-                },
-                result: Err(()),
-            }),
+            super::delivery::HostToolsReliableDelivery::ServiceLogs(
+                HostServiceLogsDelivery {
+                    request: HostServiceLogsRequest {
+                        generation: 0,
+                        ..logs_request.clone()
+                    },
+                    result: Err(()),
+                }
+                .prepare(),
+            ),
         )
         .unwrap();
     cx.run_until_parked();
@@ -1252,15 +1259,18 @@ fn service_snapshot_actions_and_logs_are_entity_owned_and_redacted(cx: &mut Test
     sender
         .send_observed(
             details,
-            super::delivery::HostToolsReliableDelivery::ServiceLogs(HostServiceLogsDelivery {
-                request: logs_request,
-                result: Ok(SshCommandOutput {
-                    stdout: secret_marker.to_string(),
-                    stderr: secret_marker.to_string(),
-                    exit_code: Some(7),
-                    truncated: false,
-                }),
-            }),
+            super::delivery::HostToolsReliableDelivery::ServiceLogs(
+                HostServiceLogsDelivery {
+                    request: logs_request.clone(),
+                    result: Ok(SshCommandOutput {
+                        stdout: secret_marker.to_string(),
+                        stderr: secret_marker.to_string(),
+                        exit_code: Some(7),
+                        truncated: false,
+                    }),
+                }
+                .prepare(),
+            ),
         )
         .unwrap();
     cx.run_until_parked();
@@ -1294,6 +1304,43 @@ fn service_snapshot_actions_and_logs_are_entity_owned_and_redacted(cx: &mut Test
     entity.update(cx, |entity, cx| {
         entity.dismiss_service_logs_dialog(cx);
         assert!(entity.dialog_failure.is_none());
+    });
+    let reply = HostServiceLogsDelivery {
+        request: logs_request.clone(),
+        result: Ok(SshCommandOutput {
+            stdout: format!("{}界{}", "a".repeat(512), "\n".repeat(4001) + "tail"),
+            stderr: String::new(),
+            exit_code: Some(0),
+            truncated: true,
+        }),
+    }
+    .prepare();
+    let lines = reply.result.unwrap();
+    assert!(lines.truncated);
+    assert_eq!(lines.line(1), "界");
+    assert_eq!(lines.line(lines.len() - 1), "tail");
+    let (sent, closed) = tokio::sync::oneshot::channel::<()>();
+    let task = runtime.spawn(async move {
+        let _keep = sent;
+        std::future::pending::<()>().await;
+    });
+    entity.update(cx, |host, cx| {
+        host.host_services.logs_dialog = Some(HostServiceLogsDialog {
+            request: logs_request.clone(),
+            output: None,
+            error: None,
+            loading: true,
+        });
+        host.host_services.logs_task = Some(task);
+        host.dismiss_service_logs_dialog(cx);
+    });
+    runtime.block_on(async {
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_secs(2), closed)
+                .await
+                .expect("closing logs must cancel the capture")
+                .is_err()
+        );
     });
 
     let action_request = HostServiceActionRequest {

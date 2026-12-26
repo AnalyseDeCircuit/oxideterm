@@ -145,7 +145,7 @@ pub use service::{
     build_service_action_command, build_service_follow_logs_command, build_service_logs_command,
     build_service_snapshot_command, parse_service_snapshot, service_action_availability,
     service_action_failure_message, service_action_succeeded, service_action_success_message,
-    service_enabled_label_key, service_row_signature, service_sample_command,
+    service_enabled_label_key, service_row_signature, service_sample_command, service_search_key,
     service_state_label_key, visible_service_indices, visible_service_rows,
 };
 pub use stats::{

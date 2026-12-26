@@ -203,6 +203,12 @@ pub trait HostToolsBridge {
     fn cancel_captures(&self, id: Option<&str>);
     fn target(&self, id: &str) -> Option<HostCaptureTarget>;
     fn profiler_current(&self, id: &str) -> Option<(Option<ResourceMetrics>, ProfilerState)>;
+    fn profiler_services(
+        &self,
+        id: &str,
+    ) -> Option<Arc<oxideterm_connection_monitor::ResourceServiceSnapshot>> {
+        self.profiler_current(id)?.0.map(|m| Arc::new(m.services))
+    }
     fn profiler_processes(&self, id: &str) -> Option<Arc<Vec<ResourceTopProcess>>>;
     fn profiler_state(&self, id: &str) -> Option<ProfilerState>;
     fn profiler_failure(&self, id: &str) -> Option<ProfilerFailure>;

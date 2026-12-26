@@ -46,9 +46,11 @@ pub(crate) enum HostToolsReliableDelivery {
     DockerAction(HostDockerActionDelivery),
     ContainerCapture(HostContainerCaptureDelivery),
     ContainerAction(HostContainerConfirmDelivery),
-    ServiceSnapshot(HostServiceSnapshotDelivery),
+    ServiceSnapshot(
+        HostServiceSnapshotDelivery<oxideterm_connection_monitor::ResourceServiceSnapshot>,
+    ),
     ServiceAction(HostServiceActionDelivery),
-    ServiceLogs(HostServiceLogsDelivery),
+    ServiceLogs(HostServiceLogsDelivery<CapturedLines>),
     TmuxSnapshot(HostTmuxSnapshotDelivery),
     TmuxAction(HostTmuxActionDelivery),
     MuxSnapshot(MuxSnapshotDelivery),
@@ -86,7 +88,6 @@ impl HostToolsReliableDelivery {
         use HostToolsReliableDelivery::*;
         let (output, name, error) = match self {
             LogSnapshot(d) => (&mut d.result, "HOST_LOGS", "__OXIDE_LOG_ERROR__"),
-            ServiceSnapshot(d) => (&mut d.result, "SERVICES", "__OXIDE_SERVICE_ERROR__"),
             TmuxSnapshot(d) => (&mut d.result, "TMUX", "__OXIDE_TMUX_ERROR__"),
             RedisSnapshot(d) => (&mut d.result, "REDIS", "__OXIDE_REDIS_ERROR__"),
             FilesystemSnapshot(d) => (&mut d.result, "FILESYSTEMS", "__OXIDE_FILESYSTEM_ERROR__"),
@@ -214,8 +215,7 @@ impl HostToolsReliableDelivery {
         use HostToolsReliableDelivery::*;
         let result = match self {
             ContainerCapture(d) => &mut d.result,
-            ServiceSnapshot(d) => &mut d.result,
-            ServiceLogs(d) => &mut d.result,
+            ServiceSnapshot(_) | ServiceLogs(_) => return true,
             TmuxSnapshot(d) => &mut d.result,
             MuxSnapshot(d) => &mut d.result,
             MuxDetail(d) => &mut d.result,

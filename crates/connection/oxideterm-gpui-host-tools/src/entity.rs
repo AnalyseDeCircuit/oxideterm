@@ -251,6 +251,18 @@ impl HostToolsEntity {
             HostBackend::Desktop(_) => self.profiler_registry.current(id),
         }
     }
+    pub(crate) fn sampled_services(
+        &self,
+        id: &str,
+    ) -> Option<Arc<oxideterm_connection_monitor::ResourceServiceSnapshot>> {
+        match &self.backend {
+            HostBackend::Bridge(bridge) => bridge.profiler_services(id),
+            #[cfg(not(target_family = "wasm"))]
+            HostBackend::Desktop(_) => self
+                .profiler_current(id)
+                .and_then(|(m, _)| m.map(|m| Arc::new(m.services))),
+        }
+    }
     pub(crate) fn process_snapshot(&self, id: &str) -> Option<Arc<Vec<ResourceTopProcess>>> {
         match &self.backend {
             HostBackend::Bridge(b) => b.profiler_processes(id),

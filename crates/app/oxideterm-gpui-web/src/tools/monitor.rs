@@ -155,6 +155,12 @@ struct SampleHost {
     clock: BackgroundExecutor,
     gpu_sampling: Cell<bool>,
     history: Rc<RefCell<Vec<ResourceMetrics>>>,
+    service_rows: RefCell<
+        Option<(
+            u64,
+            std::sync::Arc<oxideterm_connection_monitor::ResourceServiceSnapshot>,
+        )>,
+    >,
     process_rows: RefCell<Option<(u64, std::sync::Arc<Vec<ResourceTopProcess>>)>>,
     tick: Rc<Cell<u64>>,
 }
@@ -397,6 +403,22 @@ impl HostToolsBridge for SampleHost {
         }
         Some((Some(metrics), state))
     }
+    fn profiler_services(
+        &self,
+        id: &str,
+    ) -> Option<std::sync::Arc<oxideterm_connection_monitor::ResourceServiceSnapshot>> {
+        self.profiler_state(id)?;
+        let tick = self.tick.get();
+        let mut cached = self.service_rows.borrow_mut();
+        if let Some((generation, rows)) = cached.as_ref()
+            && *generation == tick
+        {
+            return Some(rows.clone());
+        }
+        let rows = std::sync::Arc::new(self.history.borrow().last()?.services.clone());
+        *cached = Some((tick, rows.clone()));
+        Some(rows)
+    }
     fn profiler_processes(&self, id: &str) -> Option<std::sync::Arc<Vec<ResourceTopProcess>>> {
         self.profiler_state(id)?;
         let tick = self.tick.get();
@@ -610,6 +632,7 @@ impl Monitor {
                     clock: cx.background_executor().clone(),
                     gpu_sampling: Cell::new(false),
                     history,
+                    service_rows: RefCell::new(None),
                     process_rows: RefCell::new(None),
                     tick,
                 }),

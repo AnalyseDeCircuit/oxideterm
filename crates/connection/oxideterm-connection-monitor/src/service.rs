@@ -290,7 +290,7 @@ pub fn parse_service_snapshot(output: &str) -> ResourceServiceSnapshot {
     services.extend(crate::launchd::parse_services(section));
     merge_service_enabled_states(&mut services, &enabled_by_id);
     append_unit_file_only_services(&mut services, &enabled_by_id);
-    services.sort_by_key(|service| service.id.to_lowercase());
+    services.sort_by_cached_key(|service| service.id.to_lowercase());
     services.dedup_by(|left, right| left.id == right.id);
 
     ResourceServiceSnapshot {
@@ -605,10 +605,12 @@ fn append_unit_file_only_services(
     services: &mut Vec<ResourceService>,
     enabled_by_id: &HashMap<String, String>,
 ) {
-    for (id, enabled) in enabled_by_id {
-        if services.iter().any(|service| service.id == *id) {
-            continue;
-        }
+    let existing: std::collections::HashSet<_> = services.iter().map(|s| s.id.as_str()).collect();
+    let missing: Vec<_> = enabled_by_id
+        .iter()
+        .filter(|(id, _)| !existing.contains(id.as_str()))
+        .collect();
+    for (id, enabled) in missing {
         services.push(ResourceService {
             id: id.clone(),
             load_state: "unknown".to_string(),
@@ -621,6 +623,18 @@ fn append_unit_file_only_services(
     }
 }
 
+pub fn service_search_key(service: &ResourceService) -> String {
+    [
+        service.id.as_str(),
+        &service.description,
+        &service.active_state,
+        &service.sub_state,
+        &service.enabled_state,
+        service.main_pid.as_deref().unwrap_or_default(),
+    ]
+    .join("\0")
+    .to_lowercase()
+}
 fn service_matches_query(service: &ResourceService, query: &str) -> bool {
     service.id.to_lowercase().contains(query)
         || service.description.to_lowercase().contains(query)

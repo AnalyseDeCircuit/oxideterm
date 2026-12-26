@@ -1,5 +1,49 @@
 use super::*;
 
+impl HostServiceSnapshotDelivery {
+    pub(crate) fn prepare(
+        mut self,
+        details: &mut crate::health::snapshot::SnapshotDetails,
+    ) -> HostServiceSnapshotDelivery<ResourceServiceSnapshot> {
+        details.verify_inventory(&mut self.result, "SERVICES", "__OXIDE_SERVICE_ERROR__");
+        let result = self.result.and_then(|mut output| {
+            let value = (output.exit_code.unwrap_or(0) == 0)
+                .then(|| parse_service_snapshot(&output.stdout));
+            zeroize_host_snapshot_output(&mut output);
+            let mut snapshot = value.ok_or(())?;
+            if let ResourceServiceStatus::Error { message } = &mut snapshot.status {
+                zeroize::Zeroize::zeroize(message);
+                *message = self.request.failure_fallback.clone();
+            }
+            Ok(snapshot)
+        });
+        HostServiceSnapshotDelivery {
+            request: self.request,
+            result,
+        }
+    }
+}
+impl HostServiceLogsDelivery {
+    pub(crate) fn prepare(self) -> HostServiceLogsDelivery<CapturedLines> {
+        let result = self.result.and_then(|mut output| {
+            let value = service_action_succeeded(output.exit_code).then(|| {
+                let text = if output.stdout.trim().is_empty() {
+                    self.request.empty_fallback.clone()
+                } else {
+                    std::mem::take(&mut output.stdout)
+                };
+                CapturedLines::new(text, output.truncated)
+            });
+            zeroize_host_snapshot_output(&mut output);
+            value.ok_or(())
+        });
+        HostServiceLogsDelivery {
+            request: self.request,
+            result,
+        }
+    }
+}
+
 impl HostToolsEntity {
     pub(super) fn request_service_action_from_ui(
         &mut self,
@@ -212,7 +256,7 @@ impl HostToolsEntity {
 
     pub(crate) fn finish_host_service_snapshot(
         &mut self,
-        delivery: HostServiceSnapshotDelivery,
+        delivery: HostServiceSnapshotDelivery<ResourceServiceSnapshot>,
         cx: &mut Context<Self>,
     ) {
         if self.host_services.snapshot_running.as_ref() != Some(&delivery.request) {
@@ -221,28 +265,7 @@ impl HostToolsEntity {
         self.host_services.snapshot_in_flight = false;
         self.host_services.snapshot_running = None;
         let snapshot = match delivery.result {
-            Ok(mut output) if output.exit_code.unwrap_or(0) == 0 => {
-                let mut snapshot = parse_service_snapshot(&output.stdout);
-                if let ResourceServiceStatus::Error { message } = &mut snapshot.status {
-                    zeroize::Zeroize::zeroize(message);
-                    *message = delivery.request.failure_fallback.clone();
-                }
-                zeroize::Zeroize::zeroize(&mut output.stdout);
-                zeroize::Zeroize::zeroize(&mut output.stderr);
-                snapshot
-            }
-            Ok(mut output) => {
-                // Snapshot failures use a localized safe fallback, never the
-                // captured remote output.
-                zeroize::Zeroize::zeroize(&mut output.stdout);
-                zeroize::Zeroize::zeroize(&mut output.stderr);
-                ResourceServiceSnapshot {
-                    status: ResourceServiceStatus::Error {
-                        message: delivery.request.failure_fallback.clone(),
-                    },
-                    services: Vec::new(),
-                }
-            }
+            Ok(snapshot) => snapshot,
             Err(()) => ResourceServiceSnapshot {
                 status: ResourceServiceStatus::Error {
                     message: delivery.request.failure_fallback.clone(),
@@ -465,14 +488,14 @@ impl HostToolsEntity {
             error: None,
             loading: true,
         });
-        let spawned = self.spawn_service_logs_capture(
+        self.host_services.logs_task = self.spawn_service_logs_capture(
             command.command,
             request,
             HOST_SERVICE_LOGS_TIMEOUT,
             HOST_SERVICE_LOGS_MAX_OUTPUT_SIZE,
             runtime,
         );
-        if !spawned {
+        if self.host_services.logs_task.is_none() {
             self.host_services.logs_dialog = None;
             return vec![HostToolsNotice::ServiceConnectionMissing];
         }
@@ -492,6 +515,9 @@ impl HostToolsEntity {
     }
 
     pub fn dismiss_service_logs_dialog(&mut self, cx: &mut Context<Self>) {
+        if let Some(task) = self.host_services.logs_task.take() {
+            task.abort();
+        }
         if self.host_services.logs_dialog.take().is_some() {
             self.dialog_failure = None;
             cx.notify();
@@ -500,7 +526,7 @@ impl HostToolsEntity {
 
     pub(crate) fn finish_host_service_logs(
         &mut self,
-        delivery: HostServiceLogsDelivery,
+        delivery: HostServiceLogsDelivery<CapturedLines>,
         cx: &mut Context<Self>,
     ) {
         let Some(dialog) = self
@@ -509,36 +535,15 @@ impl HostToolsEntity {
             .as_mut()
             .filter(|dialog| dialog.request == delivery.request)
         else {
-            if let Ok(mut output) = delivery.result {
-                zeroize_host_snapshot_output(&mut output);
-            }
             return;
         };
+        self.host_services.logs_task = None;
         dialog.loading = false;
-        match delivery.result {
-            Ok(mut output) if service_action_succeeded(output.exit_code) => {
-                zeroize::Zeroize::zeroize(&mut output.stderr);
-                let retained_output = if output.stdout.trim().is_empty() {
-                    delivery.request.empty_fallback
-                } else {
-                    std::mem::take(&mut output.stdout)
-                };
-                // The last Entity/render owner clears the retained log buffer.
-                dialog.output = Some(Arc::new(zeroize::Zeroizing::new(retained_output)));
-                dialog.error = None;
-            }
-            Ok(mut output) => {
-                // Failed output is never rendered or copied into an error.
-                zeroize::Zeroize::zeroize(&mut output.stdout);
-                zeroize::Zeroize::zeroize(&mut output.stderr);
-                dialog.output = None;
-                dialog.error = Some(delivery.request.failure_fallback);
-            }
-            Err(()) => {
-                dialog.output = None;
-                dialog.error = Some(delivery.request.failure_fallback);
-            }
-        }
+        dialog.output = delivery.result.ok().map(Arc::new);
+        dialog.error = dialog
+            .output
+            .is_none()
+            .then_some(delivery.request.failure_fallback);
         cx.notify();
     }
 }

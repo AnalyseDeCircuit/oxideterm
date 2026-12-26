@@ -86,8 +86,7 @@ use oxideterm_connection_monitor::{
     scheduled_task_row_signature, scheduled_task_source_label_key, service_action_succeeded,
     service_enabled_label_key, service_row_signature, service_state_label_key,
     tmux_session_row_signature, visible_log_indices, visible_package_rows, visible_port_rows,
-    visible_process_indices, visible_scheduled_task_rows, visible_service_indices,
-    visible_tmux_session_indices,
+    visible_process_indices, visible_scheduled_task_rows, visible_tmux_session_indices,
 };
 #[cfg(not(target_family = "wasm"))]
 use oxideterm_connection_monitor::{GpuSamplingTask, ProfilerRegistry};

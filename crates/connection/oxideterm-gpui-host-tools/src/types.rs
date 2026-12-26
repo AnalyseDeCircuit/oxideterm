@@ -387,9 +387,9 @@ pub struct HostServiceSnapshotRequest {
     pub failure_fallback: String,
 }
 
-pub struct HostServiceSnapshotDelivery {
+pub struct HostServiceSnapshotDelivery<T = HostCommandOutput> {
     pub request: HostServiceSnapshotRequest,
-    pub result: Result<HostCommandOutput, ()>,
+    pub result: Result<T, ()>,
 }
 
 pub struct HostServiceSnapshotPending {
@@ -421,21 +421,89 @@ pub struct HostServiceLogsRequest {
     pub empty_fallback: String,
 }
 
-pub struct HostServiceLogsDelivery {
+pub struct HostServiceLogsDelivery<T = HostCommandOutput> {
     pub request: HostServiceLogsRequest,
-    pub result: Result<HostCommandOutput, ()>,
+    pub result: Result<T, ()>,
+}
+
+#[derive(Default, Eq, PartialEq)]
+pub struct CapturedLines {
+    text: zeroize::Zeroizing<String>,
+    starts: Vec<u32>,
+    pub(crate) widest: usize,
+    pub(crate) truncated: bool,
+}
+
+impl CapturedLines {
+    pub(crate) fn new(text: String, truncated: bool) -> Self {
+        // Captures are bounded to a few MiB. Keep offsets, not a second copy
+        // of the text, and split pathological lines only at UTF-8 boundaries.
+        let mut starts = Vec::new();
+        let mut offset = 0;
+        for line in text.split_inclusive('\n') {
+            starts.push(offset as u32);
+            for (i, (byte, _)) in line
+                .trim_end_matches(['\r', '\n'])
+                .char_indices()
+                .enumerate()
+            {
+                if i != 0 && i % 512 == 0 {
+                    starts.push((offset + byte) as u32);
+                }
+            }
+            offset += line.len();
+        }
+        let widest = starts
+            .iter()
+            .enumerate()
+            .max_by_key(|(i, p)| starts.get(*i + 1).copied().unwrap_or(text.len() as u32) - **p)
+            .map_or(0, |(i, _)| i);
+        Self {
+            text: zeroize::Zeroizing::new(text),
+            starts,
+            truncated,
+            widest,
+        }
+    }
+    pub(crate) fn len(&self) -> usize {
+        self.starts.len()
+    }
+    pub(crate) fn line(&self, i: usize) -> String {
+        let end = self
+            .starts
+            .get(i + 1)
+            .map_or(self.text.len(), |p| *p as usize);
+        let line = self.text[self.starts[i] as usize..end].trim_end_matches(['\r', '\n']);
+        if line.is_empty() {
+            " ".into()
+        } else {
+            line.to_owned()
+        }
+    }
 }
 
 #[derive(Clone, Eq, PartialEq)]
 pub struct HostServiceLogsDialog {
     pub request: HostServiceLogsRequest,
     // Service output stays in one shared zeroizing buffer while rendered.
-    pub output: Option<Arc<zeroize::Zeroizing<String>>>,
+    pub output: Option<Arc<CapturedLines>>,
     pub error: Option<String>,
     pub loading: bool,
 }
 
+#[derive(Default)]
+pub(crate) struct ServiceRows {
+    pub snapshot: Option<std::sync::Weak<oxideterm_connection_monitor::ResourceServiceSnapshot>>,
+    pub id: String,
+    pub query: String,
+    pub keys: Vec<String>,
+    pub positions: HashMap<String, usize>,
+    pub rows: Arc<[usize]>,
+    pub expanded: Option<usize>,
+}
+
 pub struct HostServicesState {
+    pub(crate) rows: RefCell<ServiceRows>,
     pub snapshot_connection_id: Option<String>,
     pub snapshot: Option<Arc<oxideterm_connection_monitor::ResourceServiceSnapshot>>,
     pub snapshot_running: Option<HostServiceSnapshotRequest>,
@@ -444,6 +512,7 @@ pub struct HostServicesState {
     pub pending_confirm: Option<HostToolConfirmState<HostServiceActionRequest>>,
     pub action_running: Option<HostServiceActionRequest>,
     pub(crate) logs_generation: u64,
+    pub(crate) logs_task: Option<HostCaptureTask>,
     pub logs_dialog: Option<HostServiceLogsDialog>,
 }
 
@@ -458,6 +527,8 @@ impl HostServicesState {
             pending_confirm: None,
             action_running: None,
             logs_generation: 0,
+            rows: Default::default(),
+            logs_task: None,
             logs_dialog: None,
         }
     }
