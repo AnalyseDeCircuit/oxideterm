@@ -34,7 +34,8 @@ pub use command_facts::{
 pub use oxideterm_gpui_terminal_view::metrics::TerminalCjkLoader;
 pub use oxideterm_gpui_terminal_view::theme::terminal_highlight_rules;
 pub use oxideterm_gpui_terminal_view::{
-    CommandMarkAnnotation, TerminalSearchAction, TerminalSearchBar, TransientCommandHighlight,
+    CommandMarkAnnotation, TerminalSearchAction, TerminalSearchBar, TerminalSheetCorners,
+    TransientCommandHighlight,
 };
 pub use oxideterm_terminal::TerminalOutputProcessor;
 pub use oxideterm_terminal_recording::{TerminalRecordingState, TerminalRecordingStatus};

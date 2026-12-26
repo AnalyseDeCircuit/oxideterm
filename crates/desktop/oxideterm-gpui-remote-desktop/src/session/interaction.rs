@@ -1400,6 +1400,7 @@ mod clipboard_tests {
                         tokens: oxideterm_theme::default_tokens(),
                         i18n: oxideterm_i18n::I18n::new(oxideterm_i18n::Locale::En),
                         has_background: false,
+                        corner_insets: Default::default(),
                     })
                 },
                 |_| SharedString::default(),

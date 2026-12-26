@@ -576,6 +576,7 @@ pub struct TerminalPane {
     session_selection_highlighting_override: Option<bool>,
     selection_highlight_cache: Option<SelectionHighlightCache>,
     preferences: TerminalUiPreferences,
+    sheet_corners: oxideterm_gpui_terminal_view::surface::TerminalSheetCorners,
     settings: TerminalUiSettings,
     theme: TerminalUiTheme,
     theme_transition: Option<TerminalThemeTransition>,
@@ -1947,6 +1948,7 @@ impl TerminalPane {
             observed_window: window.window_handle().window_id(),
             window_subscriptions,
             preferences,
+            sheet_corners: Default::default(),
         };
         pane.sync_terminal_output_events_enabled();
         cx.on_release(|pane, cx| {
@@ -6756,6 +6758,27 @@ impl TerminalPane {
         }
     }
 
+    pub fn set_sheet_corners(
+        &mut self,
+        corners: oxideterm_gpui_terminal_view::surface::TerminalSheetCorners,
+    ) -> bool {
+        if self.sheet_corners == corners {
+            return false;
+        }
+        self.sheet_corners = corners;
+        true
+    }
+
+    pub(super) fn effective_padding_insets(
+        &self,
+    ) -> oxideterm_gpui_terminal_view::surface::TerminalEdgeInsets {
+        self.sheet_corners.resolve(
+            self.preferences.padding_horizontal,
+            self.preferences.padding_vertical,
+            self.terminal_chrome_height() > 0.0,
+        )
+    }
+
     pub fn cursor_anchor(&self) -> Option<TerminalCursorAnchor> {
         let bounds = self.bounds?;
         let cursor_bounds = self.layout_cache.borrow_mut().ime_bounds(
@@ -6763,24 +6786,19 @@ impl TerminalPane {
             &self.metrics,
             self.settings.bidi_enabled,
         )?;
+        let insets = self.effective_padding_insets();
         // The app layer owns overlays such as inline AI chat, but only the
         // terminal pane knows the bidi-aware cursor visual column and measured
         // cell metrics. Expose pane-local facts rather than making workspace
         // code duplicate terminal layout math.
         Some(TerminalCursorAnchor {
-            x: self.preferences.padding_horizontal
-                + f32::from(cursor_bounds.origin.x)
-                + self.terminal_content_padding_x()
+            x: insets.left + f32::from(cursor_bounds.origin.x) + self.terminal_content_padding_x()
                 - f32::from(self.pinned_horizontal_offset()),
-            y: self.preferences.padding_vertical
-                + f32::from(cursor_bounds.origin.y)
-                + TERMINAL_CONTENT_PADDING,
+            y: insets.top + f32::from(cursor_bounds.origin.y) + TERMINAL_CONTENT_PADDING,
             line_height: self.metrics.line_height_f32(),
             char_width: self.metrics.cell_width_f32(),
-            container_width: f32::from(bounds.size.width)
-                + self.preferences.padding_horizontal * 2.0,
-            container_height: f32::from(bounds.size.height)
-                + self.preferences.padding_vertical * 2.0,
+            container_width: f32::from(bounds.size.width) + insets.left + insets.right,
+            container_height: f32::from(bounds.size.height) + insets.top + insets.bottom,
         })
     }
 }

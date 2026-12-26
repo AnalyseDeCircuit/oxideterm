@@ -72,6 +72,7 @@ pub struct TerminalView {
     cursor_visible: bool,
     cursor_layer: Option<gpui::PaintVisibility>,
     options: preferences::ViewOptions,
+    sheet_corners: crate::surface::TerminalSheetCorners,
     menu: Option<menu::Menu>,
     menu_locale: Option<oxideterm_i18n::I18n>,
     menu_ai: bool,
@@ -126,6 +127,7 @@ impl TerminalView {
             cursor_layer: None,
             program_activity: Default::default(),
             options: Default::default(),
+            sheet_corners: Default::default(),
             menu: None,
             menu_locale: None,
             menu_ai: false,
@@ -143,6 +145,14 @@ impl TerminalView {
 
     pub fn terminal_size(&self) -> TerminalSize {
         self.size
+    }
+
+    pub fn set_sheet_corners(&mut self, corners: crate::surface::TerminalSheetCorners) -> bool {
+        if self.sheet_corners == corners {
+            return false;
+        }
+        self.sheet_corners = corners;
+        true
     }
 
     pub fn mode(&self) -> TermMode {

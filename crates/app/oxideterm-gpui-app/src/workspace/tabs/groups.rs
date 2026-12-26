@@ -33,7 +33,7 @@ impl WorkspaceApp {
         })
     }
 
-    pub(super) fn two_groups_visible(&self, cx: &App) -> bool {
+    pub(in crate::workspace) fn two_groups_visible(&self, cx: &App) -> bool {
         self.tab_host.read(cx).group_selection(true).is_some()
             && !self.onboarding_disclaimer_locked()
     }

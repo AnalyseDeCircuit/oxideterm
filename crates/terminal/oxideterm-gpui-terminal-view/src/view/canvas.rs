@@ -307,8 +307,10 @@ impl Render for TerminalView {
             pane.overflow_hidden()
                 .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::mouse_up))
         });
-        let content =
-            TerminalSurface::content(element, 0.0, self.options.inset_x, self.options.inset_y);
+        let insets = self
+            .sheet_corners
+            .resolve(self.options.inset_x, self.options.inset_y, false);
+        let content = TerminalSurface::content_with_insets(element, 0.0, insets);
         div()
             .relative()
             .size_full()

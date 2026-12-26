@@ -1,7 +1,8 @@
 use super::*;
 pub(super) use oxideterm_gpui_shell::panes::SplitDrag;
 use oxideterm_gpui_shell::panes::{
-    MountedPane, PaneContent, PaneHost, PaneTree, SPLIT_HANDLE_LINE_ALPHA, ShellPaneRequest,
+    MountedPane, PaneContent, PaneHost, PaneSheetEdges, PaneTree, SPLIT_HANDLE_LINE_ALPHA,
+    ShellPaneRequest,
 };
 use oxideterm_terminal_triggers::SavedConnectionKind;
 #[derive(Clone, Copy)]
@@ -1466,6 +1467,38 @@ impl WorkspaceApp {
         cx.notify();
     }
 
+    pub(in crate::workspace) fn modern_sheet_edges_for_main_tab(
+        &self,
+        tab: TabId,
+        cx: &App,
+    ) -> PaneSheetEdges {
+        let settings = self.settings_store.settings();
+        if !self.tokens.is_modern_shell() || settings.sidebar_ui.zen_mode {
+            return PaneSheetEdges::default();
+        }
+        // Only the top corner adjacent to the docked navigation column is rounded;
+        // right and bottom edges run flush to the window frame.
+        let nav_docked = !self.rails.left.floating() && self.rails.left.rail_mounted();
+        if !nav_docked {
+            return PaneSheetEdges::default();
+        }
+        let host = self.tab_host.read(cx);
+        if host.is_outside_main_window(tab) {
+            return PaneSheetEdges::default();
+        }
+        let two_groups = self.two_groups_visible(cx);
+        let in_right_group = two_groups && host.in_right_group(tab);
+        let swap = settings.sidebar_ui.swap_sidebars;
+        PaneSheetEdges {
+            clearance: PaneSheetEdges::modern_clearance(&self.tokens),
+            // Two-group mode renders an in-sheet tab strip above each column.
+            top: !two_groups,
+            bottom: false,
+            left: !swap && !in_right_group,
+            right: swap && (!two_groups || in_right_group),
+        }
+    }
+
     pub(super) fn render_pane_tree_for_tab(
         &mut self,
         tab_id: Option<TabId>,
@@ -1476,6 +1509,15 @@ impl WorkspaceApp {
         let Some(tab) = tab_id else {
             return div().into_any_element();
         };
+        let is_main_window = self
+            .window_registry
+            .handle_for_role(window_registry::WindowRole::Main)
+            .is_some_and(|main| main.window_id() == window.window_handle().window_id());
+        let sheet_edges = if is_main_window {
+            self.modern_sheet_edges_for_main_tab(tab, cx)
+        } else {
+            PaneSheetEdges::default()
+        };
         let i18n = self.i18n.clone();
         PaneTree {
             tab,
@@ -1483,16 +1525,13 @@ impl WorkspaceApp {
             zoomed: self.tab_host.read(cx).zoomed_pane(tab),
             drag: self.split_drag.clone(),
             dim_inactive_panes: self.settings_store.settings().appearance.dim_inactive_panes,
+            sheet_edges,
             tokens: self.tokens,
             i18n: &i18n,
             header_background: self.workspace_chrome_background(self.tokens.ui.bg),
             divider: self.workspace_divider_color(self.tokens.ui.divider, SPLIT_HANDLE_LINE_ALPHA),
             supports_detach: true,
-            drop_regions: self
-                .window_registry
-                .handle_for_role(window_registry::WindowRole::Main)
-                .filter(|main| main.window_id() == window.window_handle().window_id())
-                .map(|_| self.split_drop_regions.clone()),
+            drop_regions: is_main_window.then(|| self.split_drop_regions.clone()),
         }
         .render(node, self, window, cx)
     }
@@ -1513,6 +1552,7 @@ impl PaneHost for WorkspaceApp {
         pane_id: PaneId,
         content: PaneContent,
         split: bool,
+        edges: PaneSheetEdges,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<MountedPane> {
@@ -1553,6 +1593,18 @@ impl PaneHost for WorkspaceApp {
                 let toolbar = self
                     .render_terminal_sync_member_header(pane_id, cx)
                     .map(|bar| (bar, terminal_command_bar::TERMINAL_SYNC_HEADER_HEIGHT));
+                let sheet_corners = oxideterm_gpui_terminal::TerminalSheetCorners {
+                    clearance: edges.clearance,
+                    top: edges.top && toolbar.is_none(),
+                    bottom: edges.bottom,
+                    left: edges.left,
+                    right: edges.right,
+                };
+                pane.update(cx, |pane, cx| {
+                    if pane.set_sheet_corners(sheet_corners) {
+                        cx.notify();
+                    }
+                });
                 let mut overlays = Vec::new();
                 let inline = self.ai.state.read(cx).terminal_inline_panel();
                 if inline.open && inline.target.is_some_and(|(id, _)| id == pane_id) {

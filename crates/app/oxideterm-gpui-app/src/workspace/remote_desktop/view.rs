@@ -529,7 +529,7 @@ impl WorkspaceApp {
         session.update(cx, |session, cx| {
             session.set_keyboard_settings(keyboard_settings, cx);
         });
-        Self::mount_remote_desktop_panel(&session, &self.remote_desktop, cx);
+        Self::mount_remote_desktop_panel(tab_id, &session, &self.remote_desktop, cx);
         let mut previous_status = session.read(cx).active_session_status();
         if previous_status == oxideterm_remote_desktop::RemoteDesktopSessionStatus::Connected
             && let Some(id) = usage.take()
@@ -623,6 +623,7 @@ impl WorkspaceApp {
     }
 
     fn mount_remote_desktop_panel(
+        tab_id: TabId,
         session: &Entity<RemoteDesktopSessionEntity>,
         desktops: &Entity<RemoteDesktopWorkspaceEntity>,
         cx: &mut Context<Self>,
@@ -636,10 +637,25 @@ impl WorkspaceApp {
             move |cx| {
                 let owner = appearance_owner.upgrade()?;
                 let app = owner.read(cx);
+                let edges = app.modern_sheet_edges_for_main_tab(tab_id, cx);
+                let corner_insets =
+                    if edges.clearance > 0.0 && edges.top && (edges.left || edges.right) {
+                        // Frame the remote desktop symmetrically when its top
+                        // touches a bare Modern rounded sheet corner so guest OS
+                        // corner controls remain unclipped and centered.
+                        RemoteDesktopCornerInsets {
+                            top: edges.clearance,
+                            left: edges.clearance,
+                            right: edges.clearance,
+                        }
+                    } else {
+                        RemoteDesktopCornerInsets::default()
+                    };
                 Some(RemoteDesktopPanelAppearance {
                     tokens: app.tokens,
                     i18n: app.i18n.clone(),
                     has_background: app.background_surface_active("remote_desktop"),
+                    corner_insets,
                 })
             },
             move |cx| {

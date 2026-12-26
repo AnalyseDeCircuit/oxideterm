@@ -35,11 +35,27 @@ use crate::remote_desktop_surface_with_appearance;
 const REMOTE_DESKTOP_BG_ACTIVE_PANEL_ALPHA: u32 = 0x66;
 const REMOTE_DESKTOP_BG_ACTIVE_BORDER_ALPHA: u32 = 0x66;
 
+/// Safe-area insets applied around the remote desktop canvas when it sits
+/// directly against bare rounded workbench sheet corners.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RemoteDesktopCornerInsets {
+    pub top: f32,
+    pub left: f32,
+    pub right: f32,
+}
+
+impl RemoteDesktopCornerInsets {
+    pub fn is_empty(self) -> bool {
+        self.top <= 0.0 && self.left <= 0.0 && self.right <= 0.0
+    }
+}
+
 #[derive(Clone)]
 pub struct RemoteDesktopPanelAppearance {
     pub tokens: ThemeTokens,
     pub i18n: I18n,
     pub has_background: bool,
+    pub corner_insets: RemoteDesktopCornerInsets,
 }
 
 #[derive(Clone)]
@@ -72,6 +88,7 @@ pub(super) struct DesktopChrome<'a> {
     pub(super) tokens: &'a ThemeTokens,
     pub(super) i18n: &'a I18n,
     pub(super) has_background: bool,
+    corner_insets: RemoteDesktopCornerInsets,
     desktops: Entity<RemoteDesktopWorkspaceEntity>,
     window_action: WindowActionHandler,
 }
@@ -141,6 +158,7 @@ impl Render for RemoteDesktopPanelView {
             tokens: &appearance.tokens,
             i18n: &appearance.i18n,
             has_background: appearance.has_background,
+            corner_insets: appearance.corner_insets,
             desktops,
             window_action: self.window_action.clone(),
         };
@@ -192,11 +210,23 @@ impl DesktopChrome<'_> {
                 }
             });
         });
+        let corner_insets = self.corner_insets;
         let mut desktop = div()
             .id(("remote-desktop-surface", tab_id.0))
             .min_h(px(0.0))
             .flex_1()
             .relative()
+            .when(!corner_insets.is_empty(), |surface| {
+                // Keep remote OS top corners clear of the Modern rounded sheet
+                // clip while sharing the panel matte so resize geometry stays exact.
+                surface
+                    .pt(px(corner_insets.top))
+                    .pl(px(corner_insets.left))
+                    .pr(px(corner_insets.right))
+                    .when(!self.has_background, |surface| {
+                        surface.bg(rgb(self.tokens.ui.bg_panel))
+                    })
+            })
             .on_hover(cx.listener(|session, hovered: &bool, window, cx| {
                 if *hovered && window.is_window_active() {
                     session.sync_local_clipboard(cx);

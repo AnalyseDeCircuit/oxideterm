@@ -59,7 +59,10 @@ use clipboard::*;
 use input::*;
 pub use input::{DesktopShortcutMatcher, desktop_shortcut_matches};
 pub use interaction::remote_desktop_keyboard_capture;
-pub use panel::{DesktopWindowAction, RemoteDesktopPanelAppearance, RemoteDesktopPanelView};
+pub use panel::{
+    DesktopWindowAction, RemoteDesktopCornerInsets, RemoteDesktopPanelAppearance,
+    RemoteDesktopPanelView,
+};
 pub use public_mcp::RemoteDesktopPublicClipboardSnapshot;
 use special_keys::*;
 use spice::RemoteDesktopSpiceRuntimeState;

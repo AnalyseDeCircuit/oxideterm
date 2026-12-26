@@ -1199,12 +1199,25 @@ impl Workspace {
         self.tab_drop.regions.borrow_mut().clear();
         let center = if let Some(tab) = self.layout.active_tab().cloned() {
             let content = if let Some(root) = tab.root_pane {
+                let nav_docked = !self.rails.left.floating() && self.rails.left.rail_mounted();
+                let sheet_edges = if !zen && t.is_modern_shell() && nav_docked {
+                    PaneSheetEdges {
+                        clearance: PaneSheetEdges::modern_clearance(&t),
+                        top: !tabbar_visible || env.titlebar_visible,
+                        bottom: false,
+                        left: true,
+                        right: false,
+                    }
+                } else {
+                    PaneSheetEdges::default()
+                };
                 PaneTree {
                     tab: tab.id,
                     active: tab.active_pane_id,
                     zoomed: self.layout.zoomed_pane(tab.id),
                     drag: self.drag.clone(),
                     dim_inactive_panes,
+                    sheet_edges,
                     supports_detach: false,
                     drop_regions: Some(self.tab_drop.regions.clone()),
                     tokens: t,
@@ -2243,6 +2256,7 @@ impl PaneHost for Workspace {
         _: PaneId,
         c: PaneContent,
         _: bool,
+        edges: PaneSheetEdges,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<MountedPane> {
@@ -2254,6 +2268,18 @@ impl PaneHost for Workspace {
             body: match c {
                 PaneContent::Terminal(id) => {
                     let session = self.sessions.get(&id)?;
+                    let sheet_corners = oxideterm_gpui_terminal_view::TerminalSheetCorners {
+                        clearance: edges.clearance,
+                        top: edges.top,
+                        bottom: edges.bottom,
+                        left: edges.left,
+                        right: edges.right,
+                    };
+                    session.view.update(cx, |view, cx| {
+                        if view.set_sheet_corners(sheet_corners) {
+                            cx.notify();
+                        }
+                    });
                     self.wallpaper_content(&session.kind(), session.view.clone().into_any_element())
                 }
                 PaneContent::Page(id) => {

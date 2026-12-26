@@ -29,6 +29,7 @@ pub use element::{
 pub use host::{TerminalCanvasHost, TerminalElementInput};
 pub use metrics::TerminalMetrics;
 pub use search_bar::{TerminalSearchAction, TerminalSearchBar};
+pub use surface::{TerminalEdgeInsets, TerminalSheetCorners};
 pub use theme::TerminalUiTheme;
 pub use timestamps::TerminalRowTimestampStore;
 pub use view::{TerminalView, TerminalViewEvent, TerminalViewPreferences};

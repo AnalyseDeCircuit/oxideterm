@@ -101,14 +101,37 @@ pub enum ShellPaneRequest {
     },
 }
 
+/// Outer rounded-sheet edges touching a pane tree leaf (true only when no tab
+/// bar, split header, docked rail, or bottom dock already buffers that edge).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PaneSheetEdges {
+    pub clearance: f32,
+    pub top: bool,
+    pub bottom: bool,
+    pub left: bool,
+    pub right: bool,
+}
+
+impl PaneSheetEdges {
+    pub fn modern_clearance(tokens: &ThemeTokens) -> f32 {
+        if tokens.is_modern_shell() {
+            (oxideterm_gpui_ui::surface::modern_workspace_sheet_radius(tokens) * 0.5).ceil()
+        } else {
+            0.0
+        }
+    }
+}
+
 pub trait PaneHost: crate::ShellHost {
     fn overlay_visible(&self, window: &Window) -> bool;
+    #[allow(clippy::too_many_arguments)]
     fn mount_pane(
         &mut self,
         tab: TabId,
         pane: PaneId,
         content: PaneContent,
         split: bool,
+        edges: PaneSheetEdges,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<MountedPane>;
@@ -126,6 +149,7 @@ pub struct PaneTree<'a> {
     pub zoomed: Option<PaneId>,
     pub drag: Option<SplitDrag>,
     pub dim_inactive_panes: bool,
+    pub sheet_edges: PaneSheetEdges,
     pub supports_detach: bool,
     pub drop_regions: Option<Rc<RefCell<Vec<SplitDropRegion>>>>,
     pub tokens: ThemeTokens,
@@ -193,22 +217,28 @@ impl PaneTree<'_> {
                     })
             })
         {
-            return self.leaf(pane, content, split, host, window, cx);
+            return self.leaf(pane, content, split, self.sheet_edges, host, window, cx);
         }
-        self.render_node(root, split, host, window, cx)
+        self.render_node(root, split, self.sheet_edges, host, window, cx)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn leaf<H: PaneHost>(
         &self,
         pane: PaneId,
         content: PaneContent,
         split: bool,
+        mut edges: PaneSheetEdges,
         host: &mut H,
         window: &mut Window,
         cx: &mut Context<H>,
     ) -> AnyElement {
         let tab = self.tab;
-        let Some(mount) = host.mount_pane(tab, pane, content, split, window, cx) else {
+        if split {
+            // Split panes render a 28px header bar at the top, clearing the rounded top corners.
+            edges.top = false;
+        }
+        let Some(mount) = host.mount_pane(tab, pane, content, split, edges, window, cx) else {
             return div().size_full().into_any_element();
         };
         let id = match content {
@@ -478,6 +508,7 @@ impl PaneTree<'_> {
         &self,
         node: &PaneNode,
         split: bool,
+        edges: PaneSheetEdges,
         host: &mut H,
         window: &mut Window,
         cx: &mut Context<H>,
@@ -491,6 +522,7 @@ impl PaneTree<'_> {
                 *pane_id,
                 PaneContent::Terminal(*session_id),
                 split,
+                edges,
                 host,
                 window,
                 cx,
@@ -499,6 +531,7 @@ impl PaneTree<'_> {
                 *pane_id,
                 PaneContent::Page(*tab_id),
                 split,
+                edges,
                 host,
                 window,
                 cx,
@@ -520,7 +553,20 @@ impl PaneTree<'_> {
                     SplitDirection::Vertical => group.flex_col(),
                 };
 
+                let child_count = children.len();
                 for (index, child) in children.iter().enumerate() {
+                    let child_edges = match direction {
+                        SplitDirection::Horizontal => PaneSheetEdges {
+                            left: edges.left && index == 0,
+                            right: edges.right && index + 1 == child_count,
+                            ..edges
+                        },
+                        SplitDirection::Vertical => PaneSheetEdges {
+                            top: edges.top && index == 0,
+                            bottom: edges.bottom && index + 1 == child_count,
+                            ..edges
+                        },
+                    };
                     let basis = relative(sizes.get(index).copied().unwrap_or(0.0) / 100.0);
                     group = group.child(
                         div()
@@ -538,7 +584,14 @@ impl PaneTree<'_> {
                                     .left_0()
                                     .right_0()
                                     .bottom_0()
-                                    .child(self.render_node(&child.node, split, host, window, cx)),
+                                    .child(self.render_node(
+                                        &child.node,
+                                        split,
+                                        child_edges,
+                                        host,
+                                        window,
+                                        cx,
+                                    )),
                             ),
                     );
                     if index + 1 < children.len() {
