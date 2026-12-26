@@ -1,9 +1,10 @@
 use std::{
+    cell::RefCell,
     mem::size_of,
     os::windows::ffi::OsStrExt as _,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
-        Mutex, OnceLock,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering},
     },
     thread,
@@ -23,15 +24,16 @@ use windows::{
             },
             WindowsAndMessaging::{
                 AppendMenuW, CS_HREDRAW, CS_VREDRAW, CreatePopupMenu, CreateWindowExW,
-                DefWindowProcW, DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos,
-                GetMessageW, GetSystemMetrics, ICON_BIG, ICON_SMALL, IMAGE_ICON, IsIconic,
-                LR_DEFAULTSIZE, LR_LOADFROMFILE, LR_SHARED, LoadImageW, MF_SEPARATOR, MF_STRING,
-                MSG, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
-                SM_CXSMICON, SM_CYSMICON, SW_HIDE, SW_RESTORE, SW_SHOW, SendMessageW,
-                SetForegroundWindow, ShowWindowAsync, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-                TRACK_POPUP_MENU_FLAGS, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP,
-                WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
-                WM_SETICON, WNDCLASSW, WS_OVERLAPPED,
+                DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW,
+                GetCursorPos, GetMessageW, GetSystemMetrics, HICON, ICON_BIG, ICON_SMALL,
+                IMAGE_ICON, IsIconic, LR_DEFAULTSIZE, LR_LOADFROMFILE, LR_SHARED, LoadImageW,
+                MF_SEPARATOR, MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW,
+                RegisterWindowMessageW, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SW_HIDE,
+                SW_RESTORE, SW_SHOW, SendMessageW, SetForegroundWindow, ShowWindowAsync,
+                TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TRACK_POPUP_MENU_FLAGS,
+                TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CONTEXTMENU,
+                WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WM_SETICON,
+                WNDCLASSW, WS_OVERLAPPED,
             },
         },
     },
@@ -40,6 +42,7 @@ use windows::{
 
 use crate::{DesktopPresenceDeliverySender, DesktopPresenceEvent, DesktopPresenceMenu};
 
+const TRAY_REFRESH_MESSAGE: u32 = WM_APP + 0x53;
 const TRAY_ICON_ID: u32 = 1;
 const TRAY_CALLBACK_MESSAGE: u32 = WM_APP + 0x51;
 const TRAY_SHUTDOWN_MESSAGE: u32 = WM_APP + 0x52;
@@ -55,17 +58,40 @@ static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
 static TRAY_HWND: AtomicIsize = AtomicIsize::new(0);
 static TASKBAR_CREATED_MESSAGE: AtomicU32 = AtomicU32::new(0);
 static TRAY_THREAD_STARTED: AtomicBool = AtomicBool::new(false);
+static HIDDEN_TO_TRAY: AtomicBool = AtomicBool::new(false);
 static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
 static KEEP_RUNNING_ON_CLOSE: AtomicBool = AtomicBool::new(true);
 static EVENT_TX: OnceLock<Mutex<Option<DesktopPresenceDeliverySender>>> = OnceLock::new();
 static MENU: OnceLock<Mutex<DesktopPresenceMenu>> = OnceLock::new();
-#[derive(Clone, Copy)]
+
 struct AppIconHandles {
+    path: PathBuf,
+    window_size: (i32, i32),
+    tray_size: (i32, i32),
     window: isize,
     tray: isize,
 }
 
-static APP_ICON_HANDLES: OnceLock<Mutex<Vec<AppIconHandles>>> = OnceLock::new();
+impl Drop for AppIconHandles {
+    fn drop(&mut self) {
+        // Only LR_LOADFROMFILE handles enter the cache. The tray can borrow
+        // the window handle on fallback; LR_SHARED resources are never owned.
+        unsafe {
+            if self.tray != self.window {
+                let _ = DestroyIcon(HICON(self.tray as _));
+            }
+            let _ = DestroyIcon(HICON(self.window as _));
+        }
+    }
+}
+
+// The last entry owns both WM_SETICON slots. Keep recent variants for switching
+// back, and pin the tray's actual choice until the shell accepts its replacement.
+const ICON_CACHE_LIMIT: usize = 4;
+static APP_ICONS: Mutex<Vec<Arc<AppIconHandles>>> = Mutex::new(Vec::new());
+thread_local! {
+    static TRAY_ICON: RefCell<Option<Arc<AppIconHandles>>> = const { RefCell::new(None) };
+}
 
 pub(crate) fn install_for_window(
     window: &mut Window,
@@ -78,18 +104,12 @@ pub(crate) fn install_for_window(
     apply_current_app_icon_to_window(hwnd);
     set_menu(menu);
     set_event_sender(tx);
-    start_tray_thread_once()?;
+    // Keep the receiver alive for a later retry even if spawning fails.
+    if let Err(error) = start_tray_thread_once() {
+        tracing::warn!(%error, "failed to start Windows tray thread");
+    }
 
-    window.on_window_should_close(cx, move |_window, _cx| {
-        if QUIT_REQUESTED.load(Ordering::SeqCst) || !KEEP_RUNNING_ON_CLOSE.load(Ordering::SeqCst) {
-            return true;
-        }
-
-        // Close-to-background is visual-only; the explicit Quit action still
-        // asks GPUI to terminate and lets the shell icon clean itself up.
-        hide_hwnd(hwnd);
-        false
-    });
+    install_main_window_close_guard(window, cx, |_, _| true);
 
     Ok(())
 }
@@ -108,17 +128,25 @@ pub(crate) fn install_main_window_close_guard(
         if QUIT_REQUESTED.load(Ordering::SeqCst) {
             return true;
         }
-        if KEEP_RUNNING_ON_CLOSE.load(Ordering::SeqCst) {
-            if let Some(hwnd) = hwnd {
-                hide_hwnd(hwnd);
+        if KEEP_RUNNING_ON_CLOSE.load(Ordering::SeqCst)
+            && let Some(hwnd) = hwnd
+        {
+            if TRAY_HWND.load(Ordering::SeqCst) != 0 {
+                hide_to_tray(hwnd);
+                return false;
             }
-            return false;
+            // Never hide the user's only way back into the app. A later close
+            // can use the tray again once a retry has actually succeeded.
+            if let Err(error) = start_tray_thread_once() {
+                tracing::warn!(%error, "failed to restart Windows tray");
+            }
         }
         guard(window, cx)
     });
 }
 
 pub(crate) fn show_main_window() {
+    HIDDEN_TO_TRAY.store(false, Ordering::SeqCst);
     let hwnd = HWND(MAIN_HWND.load(Ordering::SeqCst) as _);
     if hwnd.is_invalid() {
         return;
@@ -153,11 +181,7 @@ pub(crate) fn request_quit() {
     }
 }
 
-fn load_file_icon_sized(
-    wide_path: &[u16],
-    width: i32,
-    height: i32,
-) -> anyhow::Result<windows::Win32::UI::WindowsAndMessaging::HICON> {
+fn load_file_icon_sized(wide_path: &[u16], width: i32, height: i32) -> anyhow::Result<HICON> {
     let (cx, cy, flags) = if width > 0 && height > 0 {
         (width, height, LR_LOADFROMFILE)
     } else {
@@ -167,34 +191,44 @@ fn load_file_icon_sized(
         LoadImageW(None, PCWSTR(wide_path.as_ptr()), IMAGE_ICON, cx, cy, flags)
             .context("unable to load icon file")?
     };
-    Ok(windows::Win32::UI::WindowsAndMessaging::HICON(handle.0))
+    Ok(HICON(handle.0))
 }
 
 pub(crate) fn set_application_icon(icon_path: &Path) -> anyhow::Result<()> {
-    let wide_path = icon_path
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect::<Vec<_>>();
-    // Let Windows select the default icon for both window slots. Only the
-    // notification area needs a separate small image.
-    let window = load_file_icon_sized(&wide_path, 0, 0)
-        .with_context(|| format!("unable to load icon {}", icon_path.display()))?;
-    let (small_w, small_h) =
-        unsafe { (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON)) };
-    let tray = load_file_icon_sized(&wide_path, small_w, small_h).unwrap_or(window);
-    let handles = AppIconHandles {
-        window: window.0 as isize,
-        tray: tray.0 as isize,
+    let window_size = unsafe { (GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON)) };
+    let tray_size = unsafe { (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON)) };
+    let handles = {
+        let mut cache = APP_ICONS
+            .lock()
+            .expect("application icon handle store poisoned");
+        let handles = if let Some(index) = cache.iter().position(|icon| {
+            icon.path == icon_path && icon.window_size == window_size && icon.tray_size == tray_size
+        }) {
+            cache.remove(index)
+        } else {
+            let wide_path = icon_path
+                .as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect::<Vec<_>>();
+            // Preserve default Win32 icon selection for both window slots.
+            let window = load_file_icon_sized(&wide_path, 0, 0)
+                .with_context(|| format!("unable to load icon {}", icon_path.display()))?;
+            let tray = load_file_icon_sized(&wide_path, tray_size.0, tray_size.1).unwrap_or(window);
+            Arc::new(AppIconHandles {
+                path: icon_path.to_owned(),
+                window_size,
+                tray_size,
+                window: window.0 as isize,
+                tray: tray.0 as isize,
+            })
+        };
+        if cache.len() == ICON_CACHE_LIMIT {
+            cache.remove(0);
+        }
+        cache.push(handles.clone());
+        handles
     };
-
-    // Win32 windows and the notification area retain the HICON by handle, so
-    // keep every user-selected icon alive for the remainder of the process.
-    APP_ICON_HANDLES
-        .get_or_init(|| Mutex::new(Vec::new()))
-        .lock()
-        .expect("application icon handle store poisoned")
-        .push(handles);
 
     let main_hwnd = HWND(MAIN_HWND.load(Ordering::SeqCst) as _);
     if !main_hwnd.is_invalid() {
@@ -203,27 +237,39 @@ pub(crate) fn set_application_icon(icon_path: &Path) -> anyhow::Result<()> {
 
     let tray_hwnd = HWND(TRAY_HWND.load(Ordering::SeqCst) as _);
     if !tray_hwnd.is_invalid() {
-        let mut data = base_notify_icon_data(tray_hwnd);
-        data.uFlags = NIF_ICON;
-        data.hIcon = tray;
-        unsafe {
-            Shell_NotifyIconW(NIM_MODIFY, &data)
-                .as_bool()
-                .then_some(())
-                .ok_or_else(|| anyhow!("Shell_NotifyIconW(NIM_MODIFY) failed"))?;
-        }
+        unsafe { PostMessageW(Some(tray_hwnd), TRAY_REFRESH_MESSAGE, WPARAM(0), LPARAM(0)) }
+            .context("failed to request tray icon refresh")?;
     }
-
     Ok(())
 }
 
-fn current_app_icon() -> Option<AppIconHandles> {
-    APP_ICON_HANDLES
-        .get_or_init(|| Mutex::new(Vec::new()))
+fn current_app_icon() -> Option<Arc<AppIconHandles>> {
+    APP_ICONS
         .lock()
         .expect("application icon handle store poisoned")
         .last()
-        .copied()
+        .cloned()
+}
+
+fn refresh_tray_icon(hwnd: HWND) -> anyhow::Result<()> {
+    let Some(icons) = current_app_icon() else {
+        return Ok(());
+    };
+    if TRAY_ICON.with_borrow(|active| {
+        active
+            .as_ref()
+            .is_some_and(|icon| Arc::ptr_eq(icon, &icons))
+    }) {
+        return Ok(());
+    }
+    let mut data = base_notify_icon_data(hwnd);
+    data.uFlags = NIF_ICON;
+    data.hIcon = HICON(icons.tray as _);
+    if !unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool() {
+        return Err(anyhow!("Shell_NotifyIconW(NIM_MODIFY) failed"));
+    }
+    TRAY_ICON.set(Some(icons));
+    Ok(())
 }
 
 fn apply_current_app_icon_to_window(hwnd: HWND) {
@@ -294,14 +340,30 @@ fn main_window_hwnd(window: &Window) -> anyhow::Result<HWND> {
     Ok(HWND(handle.hwnd.get() as _))
 }
 
+struct TrayThread;
+
+impl Drop for TrayThread {
+    fn drop(&mut self) {
+        TRAY_HWND.store(0, Ordering::SeqCst);
+        TASKBAR_CREATED_MESSAGE.store(0, Ordering::SeqCst);
+        if !QUIT_REQUESTED.load(Ordering::SeqCst) && HIDDEN_TO_TRAY.swap(false, Ordering::SeqCst) {
+            show_main_window();
+        }
+        TRAY_THREAD_STARTED.store(false, Ordering::SeqCst);
+    }
+}
+
 fn start_tray_thread_once() -> anyhow::Result<()> {
-    if TRAY_THREAD_STARTED.swap(true, Ordering::SeqCst) {
+    if QUIT_REQUESTED.load(Ordering::SeqCst) || TRAY_THREAD_STARTED.swap(true, Ordering::SeqCst) {
         return Ok(());
     }
 
+    // The spawn closure is dropped on failure too, releasing the single-start claim.
+    let owner = TrayThread;
     thread::Builder::new()
         .name("oxideterm-windows-tray".to_string())
-        .spawn(|| {
+        .spawn(move || {
+            let _owner = owner;
             if let Err(error) = run_tray_message_loop() {
                 tracing::warn!(
                     error = %format!("{error:#}"),
@@ -352,18 +414,31 @@ fn run_tray_message_loop() -> anyhow::Result<()> {
         )
         .context("failed to create tray message window")?
     };
-    TRAY_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
-    add_tray_icon(hwnd).context("failed to add tray icon")?;
+    let result = dispatch_tray_messages(hwnd);
+    TRAY_HWND.store(0, Ordering::SeqCst);
+    // Also release a partially initialized icon if NIM_SETVERSION failed.
+    unsafe {
+        let _ = DestroyWindow(hwnd);
+    }
+    result
+}
 
+fn dispatch_tray_messages(hwnd: HWND) -> anyhow::Result<()> {
+    add_tray_icon(hwnd).context("failed to add tray icon")?;
+    if QUIT_REQUESTED.load(Ordering::SeqCst) {
+        return Ok(());
+    }
     let mut message = MSG::default();
-    while unsafe { GetMessageW(&mut message, None, 0, 0).as_bool() } {
-        unsafe {
-            let _ = TranslateMessage(&message);
-            DispatchMessageW(&message);
+    loop {
+        match unsafe { GetMessageW(&mut message, None, 0, 0) }.0 {
+            -1 => return Err(std::io::Error::last_os_error().into()),
+            0 => return Ok(()),
+            _ => unsafe {
+                let _ = TranslateMessage(&message);
+                DispatchMessageW(&message);
+            },
         }
     }
-    TRAY_HWND.store(0, Ordering::SeqCst);
-    Ok(())
 }
 
 unsafe extern "system" fn tray_window_proc(
@@ -375,11 +450,19 @@ unsafe extern "system" fn tray_window_proc(
     if is_taskbar_created_message(message, TASKBAR_CREATED_MESSAGE.load(Ordering::SeqCst)) {
         // Explorer removes notification icons when its taskbar restarts. Add
         // the existing icon again and restore the versioned callback contract.
+        TRAY_HWND.store(0, Ordering::SeqCst);
         if let Err(error) = add_tray_icon(hwnd) {
             tracing::warn!(
                 error = %format!("{error:#}"),
                 "failed to restore OxideTerm tray icon"
             );
+            unsafe {
+                PostQuitMessage(0);
+            }
+        } else if QUIT_REQUESTED.load(Ordering::SeqCst) {
+            unsafe {
+                PostQuitMessage(0);
+            }
         }
         return LRESULT(0);
     }
@@ -395,13 +478,20 @@ unsafe extern "system" fn tray_window_proc(
             }
             LRESULT(0)
         }
+        TRAY_REFRESH_MESSAGE => {
+            if let Err(error) = refresh_tray_icon(hwnd) {
+                tracing::warn!(%error, "failed to update Windows tray icon");
+            }
+            LRESULT(0)
+        }
         TRAY_SHUTDOWN_MESSAGE => {
             unsafe {
-                let _ = DestroyWindow(hwnd);
+                PostQuitMessage(0);
             }
             LRESULT(0)
         }
         WM_DESTROY => {
+            TRAY_HWND.store(0, Ordering::SeqCst);
             remove_tray_icon(hwnd);
             unsafe {
                 PostQuitMessage(0);
@@ -429,13 +519,11 @@ fn add_tray_icon(hwnd: HWND) -> anyhow::Result<()> {
     let mut data = base_notify_icon_data(hwnd);
     data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     data.uCallbackMessage = TRAY_CALLBACK_MESSAGE;
-    data.hIcon = current_app_icon()
-        .map(|icons| {
-            Ok(windows::Win32::UI::WindowsAndMessaging::HICON(
-                icons.tray as _,
-            ))
-        })
-        .unwrap_or_else(|| load_app_icon().context("failed to load tray icon resource"))?;
+    let icons = current_app_icon();
+    data.hIcon = match &icons {
+        Some(icons) => HICON(icons.tray as _),
+        None => load_app_icon().context("failed to load tray icon resource")?,
+    };
     set_tip(&mut data, &current_menu().app_name);
 
     unsafe {
@@ -449,7 +537,10 @@ fn add_tray_icon(hwnd: HWND) -> anyhow::Result<()> {
             .then_some(())
             .ok_or_else(|| anyhow!("Shell_NotifyIconW(NIM_SETVERSION) failed"))?;
     }
-    Ok(())
+    TRAY_ICON.set(icons);
+    TRAY_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
+    // Cover a main-thread icon change between selecting the image and publishing the HWND.
+    refresh_tray_icon(hwnd)
 }
 
 fn remove_tray_icon(hwnd: HWND) {
@@ -468,7 +559,7 @@ fn base_notify_icon_data(hwnd: HWND) -> NOTIFYICONDATAW {
     }
 }
 
-fn load_app_icon() -> anyhow::Result<windows::Win32::UI::WindowsAndMessaging::HICON> {
+fn load_app_icon() -> anyhow::Result<HICON> {
     let module = unsafe { GetModuleHandleW(None).context("unable to get module handle")? };
     let (small_w, small_h) =
         unsafe { (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON)) };
@@ -488,7 +579,7 @@ fn load_app_icon() -> anyhow::Result<windows::Win32::UI::WindowsAndMessaging::HI
         )
         .context("unable to load embedded icon")?
     };
-    Ok(windows::Win32::UI::WindowsAndMessaging::HICON(handle.0))
+    Ok(HICON(handle.0))
 }
 
 fn set_tip(data: &mut NOTIFYICONDATAW, tip: &str) {
@@ -680,7 +771,16 @@ unsafe fn append_menu_item(
     }
 }
 
+fn hide_to_tray(hwnd: HWND) {
+    hide_hwnd(hwnd);
+    // The tray thread can disappear between the close decision and SW_HIDE.
+    if TRAY_HWND.load(Ordering::SeqCst) == 0 && !QUIT_REQUESTED.load(Ordering::SeqCst) {
+        show_main_window();
+    }
+}
+
 fn hide_hwnd(hwnd: HWND) {
+    HIDDEN_TO_TRAY.store(true, Ordering::SeqCst);
     unsafe {
         let _ = ShowWindowAsync(hwnd, SW_HIDE);
     }
