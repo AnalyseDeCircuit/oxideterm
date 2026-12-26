@@ -7,11 +7,8 @@ use oxideterm_terminal::{InProcessInput, TerminalLifecycle, TerminalSession, Ter
 struct Offline;
 
 impl SftpConsoleHost for Offline {
-    fn acquire_session(&self) -> BoxFuture<'_, Result<SftpSession, String>> {
+    fn acquire_session(&self) -> BoxFuture<'_, Result<ConsoleSession, String>> {
         Box::pin(async { Err("offline".into()) })
-    }
-    fn invalidate_session(&self) -> BoxFuture<'_, ()> {
-        Box::pin(async {})
     }
     fn transfer_manager(&self) -> Arc<SftpTransferManager> {
         unreachable!()

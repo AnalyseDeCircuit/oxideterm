@@ -11,7 +11,7 @@ pub struct BoundedDirEntry {
 #[derive(Debug, Default)]
 pub struct BoundedDirListing {
     pub entries: Vec<BoundedDirEntry>,
-    /// True when the limit was reached before observing EOF.
+    /// True when another non-dot entry exists beyond the limit.
     pub truncated: bool,
 }
 
@@ -31,11 +31,6 @@ impl SftpSession {
         path: &str,
         max_entries: usize,
     ) -> Result<BoundedDirListing, SftpError> {
-        let mut listing = BoundedDirListing::default();
-        if max_entries == 0 {
-            listing.truncated = true;
-            return Ok(listing);
-        }
         // The high-level read_dir drains to EOF. A scoped subsystem lets us
         // stop at a packet boundary and releases the handle even on cancellation.
         if self.single_channel_transport {
@@ -100,16 +95,16 @@ impl SftpSession {
                         if matches!(file.filename.as_str(), "." | "..") {
                             continue;
                         }
+                        if listing.entries.len() == max_entries {
+                            listing.truncated = true;
+                            break 'read;
+                        }
                         validate_remote_entry_name(&file.filename)?;
                         listing.entries.push(BoundedDirEntry {
                             name: file.filename,
                             is_dir: file.attrs.is_dir(),
                             is_symlink: file.attrs.is_symlink(),
                         });
-                        if listing.entries.len() == max_entries {
-                            listing.truncated = true;
-                            break 'read;
-                        }
                     }
                 }
                 Ok(Err(SftpErrorInner::Status(s))) if s.status_code == StatusCode::Eof => break,

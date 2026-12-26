@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use oxideterm_sftp_console::{BoxFuture, SftpConsoleController, SftpConsoleHost};
+use oxideterm_sftp_console::{BoxFuture, ConsoleSession, SftpConsoleController, SftpConsoleHost};
 use oxideterm_terminal::UnicodeWidthPolicy;
 pub struct SftpConsoleRuntime {
     pub remote_id: SftpRemoteId,
@@ -14,6 +14,8 @@ pub struct SftpConsoleRuntime {
 }
 
 pub struct WorkspaceSftpConsoleHost {
+    pub remote_id: SftpRemoteId,
+    pub worker: delivery::ActiveDeliverySender<SftpWorkerResult>,
     pub backend: SftpRemoteBackend,
     pub transfer_manager: Arc<SftpTransferManager>,
     pub label: String,
@@ -21,21 +23,30 @@ pub struct WorkspaceSftpConsoleHost {
 }
 
 impl SftpConsoleHost for WorkspaceSftpConsoleHost {
-    fn acquire_session(&self) -> BoxFuture<'_, Result<SftpSession, String>> {
+    fn acquire_session(&self) -> BoxFuture<'_, Result<ConsoleSession, String>> {
         Box::pin(async move {
-            let shared = self.backend.acquire_sftp().await?;
+            if self.backend.is_elevated() {
+                return Err(
+                    "Elevated SFTP sessions do not expose the shared normal SFTP channel".into(),
+                );
+            }
+            let connection = self.backend.resolve_connection().await?;
+            let shared = connection
+                .acquire_sftp_with_meta()
+                .await
+                .map_err(|e| e.to_string())?;
+            let generation = shared.generation;
             // Release the shared mutex immediately; `share()` gives the console
             // an independent cwd over the multiplexed SFTP subsystem.
-            let session = shared.lock().await.share();
-            Ok(session)
-        })
-    }
-
-    fn invalidate_session(&self) -> BoxFuture<'_, ()> {
-        Box::pin(async move {
-            if let Ok(handle) = self.backend.resolve_connection().await {
-                let _ = handle.invalidate_sftp().await;
-            }
+            let session = shared.session.lock().await.share();
+            Ok(ConsoleSession {
+                session,
+                invalidate: Box::pin(async move {
+                    connection
+                        .invalidate_sftp_if_generation(Some(generation))
+                        .await;
+                }),
+            })
         })
     }
 
@@ -43,7 +54,18 @@ impl SftpConsoleHost for WorkspaceSftpConsoleHost {
         self.transfer_manager.clone()
     }
 
-    fn notify_remote_changed(&self, _paths: Vec<String>) {}
+    fn notify_remote_changed(&self, paths: Vec<String>) {
+        let changes = paths
+            .into_iter()
+            .map(|path| SftpDirectoryChange::remote(self.remote_id.clone(), path, &self.backend))
+            .collect();
+        // The console reports its own result. Only invalidate matching browser surfaces.
+        let _ = self.worker.send(SftpWorkerResult::RemoteMutationComplete {
+            result: Ok(()),
+            changes,
+            toast: None,
+        });
+    }
 
     fn connection_label(&self) -> String {
         self.label.clone()

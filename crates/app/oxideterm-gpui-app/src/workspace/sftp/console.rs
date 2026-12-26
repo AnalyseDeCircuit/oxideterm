@@ -326,6 +326,8 @@ impl WorkspaceApp {
         terminal.set_unicode_width_policy(unicode_width_policy);
         let shared_session = Arc::new(parking_lot::Mutex::new(terminal));
         let host: Arc<dyn SftpConsoleHost> = Arc::new(WorkspaceSftpConsoleHost {
+            remote_id: remote_id.clone(),
+            worker: self.sftp_view().read(cx).worker_sender(),
             backend,
             transfer_manager: self.sftp_transfer_manager.clone(),
             label: title.clone(),

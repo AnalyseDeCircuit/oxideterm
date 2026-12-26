@@ -125,7 +125,7 @@ pub use oxideterm_ble::BleAdapterGuard;
 pub use session::{
     BLE_GATT_PROPERTY_INDICATE, BLE_GATT_PROPERTY_NOTIFY, BLE_GATT_PROPERTY_READ,
     BLE_GATT_PROPERTY_WRITE, BLE_GATT_PROPERTY_WRITE_WITHOUT_RESPONSE, InProcessInput,
-    InProcessTerminalHandle, InProcessTerminalSession,
+    InProcessOutput, InProcessTerminalHandle, InProcessTerminalSession,
 };
 pub use session::{
     BleConnectionStatus, BleGattCharacteristicInfo, BleGattError, BleGattHandle,

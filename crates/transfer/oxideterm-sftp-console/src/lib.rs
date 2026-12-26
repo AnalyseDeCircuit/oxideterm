@@ -21,11 +21,17 @@ use std::{path::PathBuf, sync::Arc};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
+const MAX_INPUT_BYTES: usize = 256 * 1024;
+
+pub struct ConsoleSession {
+    pub session: SftpSession,
+    /// Only poll on a confirmed channel failure, never on a route change.
+    pub invalidate: BoxFuture<'static, ()>,
+}
+
 pub trait SftpConsoleHost: Send + Sync + 'static {
     /// Return a fresh subsystem or share() with independent working directory.
-    fn acquire_session(&self) -> BoxFuture<'_, Result<SftpSession, String>>;
-    /// Forget only this console's stale SFTP session, never the node.
-    fn invalidate_session(&self) -> BoxFuture<'_, ()>;
+    fn acquire_session(&self) -> BoxFuture<'_, Result<ConsoleSession, String>>;
     fn transfer_manager(&self) -> Arc<SftpTransferManager>;
     fn notify_remote_changed(&self, paths: Vec<String>);
     fn connection_label(&self) -> String;

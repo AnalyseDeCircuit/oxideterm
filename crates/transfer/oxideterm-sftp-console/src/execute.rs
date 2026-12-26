@@ -11,11 +11,13 @@ use crate::{
     parser::Command,
 };
 use anyhow::{Context, Result, bail, ensure};
+use futures_util::{StreamExt, stream};
 use oxideterm_sftp::{
     FileInfo, FileType, PureSftpTransfer, SftpError, SftpSession, TransferDirection,
     TransferProgress, join_remote_path, local_download_name, remote_parent_path,
     validate_remote_entry_name,
 };
+use oxideterm_terminal::InProcessOutput;
 use tokio::fs;
 use tokio_util::sync::CancellationToken;
 
@@ -92,27 +94,77 @@ async fn local_line(path: &Path, long: bool, human: bool) -> Result<String> {
     )))
 }
 
+struct ListingOutput {
+    writer: InProcessOutput,
+    chunk: String,
+}
+
+impl ListingOutput {
+    async fn push(&mut self, mut text: &str) -> Result<()> {
+        const CHUNK: usize = 16 * 1024;
+        while text.len() >= CHUNK - self.chunk.len() {
+            let split = text.floor_char_boundary(CHUNK - self.chunk.len());
+            self.chunk.push_str(&text[..split]);
+            text = &text[split..];
+            self.writer
+                .send(std::mem::take(&mut self.chunk).into_bytes())
+                .await?;
+            tokio::task::yield_now().await;
+        }
+        self.chunk.push_str(text);
+        Ok(())
+    }
+}
+
 async fn list(
     session: Option<&SftpSession>,
     cwd: &Path,
     path: &str,
     flags: &str,
+    writer: InProcessOutput,
 ) -> Result<String> {
     let all = flags.contains('a');
     let long = flags.contains('l');
     let human = flags.contains('h');
-    let mut out = String::new();
-    for item in glob::expand(session, cwd, path).await? {
+    let mut out = ListingOutput {
+        writer,
+        chunk: String::new(),
+    };
+    let items = glob::expand(session, cwd, &[path.to_owned()]).await?;
+    if let Some(s) = session
+        && glob::magic(path)
+    {
+        if long {
+            let mut infos = stream::iter(
+                items
+                    .into_iter()
+                    .map(|item| async move { s.symlink_stat(&item).await }),
+            )
+            .buffered(8);
+            while let Some(info) = infos.next().await {
+                out.push(&remote_line(&info?, true, human)).await?;
+            }
+        } else {
+            // The bounded scan already validated each component. No per-name LSTAT.
+            for item in items {
+                let name = item.rsplit('/').next().unwrap_or_default();
+                out.push(&line(&oxideterm_sftp::display_remote_path(name)))
+                    .await?;
+            }
+        }
+        return Ok(out.chunk);
+    }
+    for item in items {
         if let Some(s) = session {
             let info = s.symlink_stat(&item).await?;
-            if !glob::magic(path) && info.file_type == FileType::Directory {
+            if info.file_type == FileType::Directory {
                 for entry in s.list_dir(&info.path, None).await? {
                     if all || !entry.name.starts_with('.') {
-                        out.push_str(&remote_line(&entry, long, human));
+                        out.push(&remote_line(&entry, long, human)).await?;
                     }
                 }
             } else {
-                out.push_str(&remote_line(&info, long, human));
+                out.push(&remote_line(&info, long, human)).await?;
             }
         } else {
             let file = glob::local_path(cwd, &item)?;
@@ -126,14 +178,14 @@ async fn list(
                 }
                 files.sort();
                 for file in files {
-                    out.push_str(&local_line(&file, long, human).await?);
+                    out.push(&local_line(&file, long, human).await?).await?;
                 }
             } else {
-                out.push_str(&local_line(&file, long, human).await?);
+                out.push(&local_line(&file, long, human).await?).await?;
             }
         }
     }
-    Ok(out)
+    Ok(out.chunk)
 }
 
 // A cancelled mutation may already have reached the server.
@@ -141,6 +193,8 @@ struct Refresh<'a>(&'a dyn SftpConsoleHost, Vec<String>);
 impl Drop for Refresh<'_> {
     fn drop(&mut self) {
         if !self.1.is_empty() {
+            self.1.sort_unstable();
+            self.1.dedup();
             self.0.notify_remote_changed(std::mem::take(&mut self.1));
         }
     }
@@ -166,21 +220,21 @@ impl Transfer {
         } else {
             TransferDirection::Download
         };
-        let mut sources = Vec::new();
-        for path in cmd
-            .args
-            .iter()
-            .take(if cmd.spec.repeat { cmd.args.len() } else { 1 })
-        {
-            sources.extend(glob::expand((!upload).then_some(s), cwd, path).await?);
-            ensure!(sources.len() <= glob::LIMIT, "Too many transfer sources");
-        }
+        let paths = if cmd.spec.repeat {
+            &cmd.args[..]
+        } else {
+            &cmd.args[..1]
+        };
+        let sources = glob::expand((!upload).then_some(s), cwd, paths).await?;
         let dest = if cmd.spec.repeat {
             None
         } else {
             cmd.args.get(1)
         };
+        let mut refresh = Refresh(host, vec![]);
         let mut total = 0;
+        let mut upload_dir: Option<String> = None;
+        let mut download_dir: Option<std::path::PathBuf> = None;
         for src in sources {
             let (local, mut remote, directory) = if upload {
                 let local = glob::local_path(cwd, &src)?;
@@ -189,10 +243,12 @@ impl Transfer {
                     .and_then(|n| n.to_str())
                     .context("Invalid upload name")?;
                 validate_remote_entry_name(name)?;
-                let remote = if let Some(dest) = dest {
+                let remote = if let Some(dir) = upload_dir.as_deref() {
+                    join_remote_path(dir, name)
+                } else if let Some(dest) = dest {
                     match s.stat(dest).await {
                         Ok(info) if info.file_type == FileType::Directory => {
-                            join_remote_path(&info.path, name)
+                            join_remote_path(upload_dir.insert(info.path), name)
                         }
                         Ok(_) | Err(SftpError::FileNotFound(_)) => {
                             ensure!(
@@ -226,10 +282,16 @@ impl Transfer {
                         && Path::new(&name).file_name().is_some(),
                     "Invalid download name"
                 );
-                let local = if let Some(dest) = dest {
+                let local = if let Some(dir) = download_dir.as_ref() {
+                    dir.join(name)
+                } else if let Some(dest) = dest {
                     let path = glob::local_path(cwd, dest)?;
-                    if fs::try_exists(&path).await? && fs::metadata(&path).await?.is_dir() {
-                        path.join(name)
+                    if match fs::metadata(&path).await {
+                        Ok(meta) => meta.is_dir(),
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+                        Err(e) => return Err(e.into()),
+                    } {
+                        download_dir.insert(path).join(name)
                     } else {
                         ensure!(
                             !glob::magic(&cmd.args[0]),
@@ -246,7 +308,6 @@ impl Transfer {
                 !directory || cmd.flags.contains('r'),
                 "{src}: directory requires -r"
             );
-            let mut refresh = Refresh(host, vec![]);
             if upload {
                 remote = s.leaf_path(&remote).await?;
                 refresh.1.push(remote_parent_path(&remote));
@@ -279,6 +340,7 @@ pub(crate) async fn execute(
     cwd: &mut SftpConsoleSnapshot,
     host: Arc<dyn SftpConsoleHost>,
     transfer: Option<Transfer>,
+    output: InProcessOutput,
 ) -> Result<String> {
     let name = cmd.spec.name();
     let path = cmd.args.first().map(String::as_str).unwrap_or(".");
@@ -296,7 +358,7 @@ pub(crate) async fn execute(
             fs::create_dir(glob::local_path(local, path)?).await?;
             return Ok(String::new());
         }
-        "lls" => return list(None, local, path, &cmd.flags).await,
+        "lls" => return list(None, local, path, &cmd.flags, output).await,
         _ => {}
     }
     let s = session.context("Disconnected")?;
@@ -309,7 +371,7 @@ pub(crate) async fn execute(
             cwd.remote_cwd =
                 remote_directory(s, if cmd.args.is_empty() { s.home() } else { path }).await?
         }
-        "ls" => return list(Some(s), local, path, &cmd.flags).await,
+        "ls" => return list(Some(s), local, path, &cmd.flags, output).await,
         "stat" => return Ok(remote_line(&s.symlink_stat(path).await?, true, false)),
         "mkdir" | "rm" | "rmdir" | "rename" | "chmod" => {
             let target = cmd.args.last().unwrap();

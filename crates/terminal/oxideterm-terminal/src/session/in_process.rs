@@ -15,12 +15,28 @@ enum InProcessEvent {
 pub struct InProcessTerminalHandle {
     commands: tokio::sync::mpsc::Receiver<SshTransportCommand>,
     size: tokio::sync::watch::Receiver<(u16, u16)>,
-    events: crate::backpressure::ByteBoundedSender<InProcessEvent>,
+    events: std::sync::Arc<crate::backpressure::ByteBoundedSender<InProcessEvent>>,
     shutdown: tokio_util::sync::CancellationToken,
     exited: bool,
 }
 
+/// The foreground command can wait on output capacity while its owner polls input.
+#[derive(Clone)]
+pub struct InProcessOutput(std::sync::Arc<crate::backpressure::ByteBoundedSender<InProcessEvent>>);
+
+impl InProcessOutput {
+    pub async fn send(&self, bytes: Vec<u8>) -> std::io::Result<()> {
+        let len = bytes.len();
+        self.0.send_async(InProcessEvent::Output(bytes), len).await
+            .map_err(|_| std::io::Error::from(std::io::ErrorKind::BrokenPipe))
+    }
+}
+
 impl InProcessTerminalHandle {
+    pub fn output(&self) -> InProcessOutput {
+        InProcessOutput(self.events.clone())
+    }
+
     pub fn latest_size(&self) -> (u16, u16) {
         *self.size.borrow()
     }
@@ -137,7 +153,7 @@ impl TerminalSession {
             InProcessTerminalHandle {
                 commands,
                 size: size_rx,
-                events: event_tx,
+                events: std::sync::Arc::new(event_tx),
                 shutdown,
                 exited: false,
             },

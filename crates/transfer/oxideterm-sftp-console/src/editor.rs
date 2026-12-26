@@ -28,6 +28,7 @@ pub(crate) struct Editor {
     history_index: Option<usize>,
     draft: String,
     cr: bool,
+    discarding: bool,
 }
 
 impl Editor {
@@ -36,6 +37,11 @@ impl Editor {
     }
 
     pub fn replace_prefix(&mut self, start: usize, value: &str) {
+        if self.text.len() - (self.cursor - start) + value.len() > crate::MAX_INPUT_BYTES {
+            self.reset();
+            self.discarding = true;
+            return;
+        }
         self.text.replace_range(start..self.cursor, value);
         self.cursor = start + value.len();
         // Joining a combining sequence can move the boundary past the insertion.
@@ -93,8 +99,16 @@ impl Editor {
     pub fn key(&mut self, b: u8) -> Action {
         let cr = std::mem::replace(&mut self.cr, b == 13);
         if b == 3 {
+            self.discarding = false;
             self.reset();
             return Action::Interrupt;
+        }
+        if self.discarding {
+            if matches!(b, 10 | 13) {
+                self.discarding = false;
+                return Action::Interrupt;
+            }
+            return Action::None;
         }
         if b == 27 {
             self.escape = vec![27];

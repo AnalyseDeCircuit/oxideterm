@@ -45,7 +45,7 @@ pub(crate) struct Progress {
 }
 
 impl Progress {
-    pub fn update(&mut self, p: TransferProgress, cols: u16) -> Option<String> {
+    pub fn update(&mut self, p: &TransferProgress, cols: u16) -> Option<String> {
         self.percent = ((p.transferred_bytes as u128 * 100) / u128::from(p.total_bytes.max(1)))
             .min(100) as usize;
         self.text = format!(

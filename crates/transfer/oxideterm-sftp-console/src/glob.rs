@@ -33,9 +33,13 @@ pub(crate) async fn scan(
     if let Some(session) = session {
         return Ok(session.list_dir_names_bounded(parent, SCAN).await?);
     }
-    let mut dir = tokio::fs::read_dir(local_path(cwd, parent)?).await?;
+    scan_local(&local_path(cwd, parent)?, SCAN).await
+}
+
+async fn scan_local(path: &Path, limit: usize) -> Result<BoundedDirListing> {
+    let mut dir = tokio::fs::read_dir(path).await?;
     let mut result = BoundedDirListing::default();
-    for _ in 0..SCAN {
+    for _ in 0..limit {
         let Some(entry) = dir.next_entry().await? else {
             return Ok(result);
         };
@@ -50,12 +54,39 @@ pub(crate) async fn scan(
             is_symlink: kind.is_symlink(),
         });
     }
-    result.truncated = true;
+    result.truncated = dir.next_entry().await?.is_some();
     Ok(result)
 }
 
 pub(crate) fn magic(path: &str) -> bool {
-    path.contains(['*', '?', '['])
+    let mut rest = path;
+    while let Some(i) = rest.find(['*', '?', '[']) {
+        rest = &rest[i..];
+        if !rest.starts_with("[[]") && !rest.starts_with("[*]") && !rest.starts_with("[?]") {
+            return true;
+        }
+        rest = &rest[3..];
+    }
+    false
+}
+
+// Bracket literals survive both quoting and Windows path separators.
+pub(crate) fn literal(path: &str) -> String {
+    let mut decoded = String::with_capacity(path.len());
+    let mut rest = path;
+    while let Some(i) = rest.find('[') {
+        decoded.push_str(&rest[..i]);
+        rest = &rest[i..];
+        if rest.starts_with("[[]") || rest.starts_with("[*]") || rest.starts_with("[?]") {
+            decoded.push(rest.as_bytes()[1] as char);
+            rest = &rest[3..];
+        } else {
+            decoded.push('[');
+            rest = &rest[1..];
+        }
+    }
+    decoded.push_str(rest);
+    decoded
 }
 
 fn pattern(leaf: &str) -> Result<Regex> {
@@ -92,10 +123,10 @@ fn collect(
     re: &Regex,
     parent: &str,
     hidden: bool,
-    listing: BoundedDirListing,
+    listing: &BoundedDirListing,
 ) -> Result<Vec<String>> {
     let mut matches = Vec::new();
-    for entry in listing.entries {
+    for entry in &listing.entries {
         if (hidden || !entry.name.starts_with('.')) && re.is_match(&entry.name) {
             ensure!(matches.len() < LIMIT, "Glob exceeds {LIMIT} matches");
             matches.push(format!("{parent}{}", entry.name));
@@ -113,28 +144,71 @@ fn collect(
 pub(crate) async fn expand(
     session: Option<&SftpSession>,
     cwd: &Path,
-    path: &str,
+    paths: &[String],
 ) -> Result<Vec<String>> {
-    if !magic(path) {
-        return Ok(vec![path.into()]);
+    ensure!(paths.len() <= LIMIT, "Too many transfer sources");
+    if let [path] = paths
+        && !magic(path)
+    {
+        return Ok(vec![literal(path)]);
     }
-    let (parent, leaf) = split(path, session.is_none());
-    ensure!(
-        !magic(parent),
-        "Globs are only supported in the final path component"
-    );
-    let re = pattern(leaf)?;
-    collect(
-        &re,
-        parent,
-        leaf.starts_with('.'),
-        scan(session, cwd, parent).await?,
-    )
+    let mut groups = std::collections::BTreeMap::<String, Vec<(usize, &str)>>::new();
+    let mut expanded = vec![Vec::new(); paths.len()];
+    let mut count = 0;
+    for (index, path) in paths.iter().enumerate() {
+        if !magic(path) {
+            expanded[index].push(literal(path));
+            count += 1;
+            continue;
+        }
+        let (parent, leaf) = split(path, session.is_none());
+        ensure!(
+            !magic(parent),
+            "Globs are only supported in the final path component"
+        );
+        groups
+            .entry(literal(parent))
+            .or_default()
+            .push((index, leaf));
+    }
+    // Keep one listing at a time, but preserve argument order and duplicate matches.
+    for (parent, patterns) in groups {
+        let listing = scan(session, cwd, &parent).await?;
+        for (index, leaf) in patterns {
+            let matches = collect(&pattern(leaf)?, &parent, leaf.starts_with('.'), &listing)?;
+            count += matches.len();
+            ensure!(count <= LIMIT, "Too many transfer sources");
+            expanded[index] = matches;
+        }
+    }
+    Ok(expanded.into_iter().flatten().collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn completion_selects_literal_file_at_listing_limit() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&root).unwrap();
+        for name in ["report[1].log", "report1.log"] {
+            std::fs::write(root.join(name), b"").unwrap();
+        }
+        let full = scan_local(&root, 2).await.unwrap();
+        let partial = scan_local(&root, 1).await.unwrap();
+        let completion = crate::completion::complete("put report[", None, &root, &mut None)
+            .await
+            .unwrap();
+        let cmd = crate::parser::parse(&format!("put {}", completion.replacement))
+            .unwrap()
+            .unwrap();
+        let sources = expand(None, &root, &cmd.args).await.unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        assert!(!full.truncated);
+        assert!(partial.truncated);
+        assert_eq!(sources, ["report[1].log"]);
+    }
+
     #[test]
     fn glob_limits_reject_partial_batches() {
         let listing = |n| BoundedDirListing {
@@ -148,12 +222,12 @@ mod tests {
             truncated: false,
         };
         assert_eq!(
-            collect(&pattern("[ab]?.t*").unwrap(), "dir/", false, listing(12)).unwrap(),
+            collect(&pattern("[ab]?.t*").unwrap(), "dir/", false, &listing(12)).unwrap(),
             (0..10).map(|i| format!("dir/a{i}.txt")).collect::<Vec<_>>()
         );
         assert!(pattern("**").is_err());
         assert!(
-            collect(&pattern("*").unwrap(), "", false, listing(1001))
+            collect(&pattern("*").unwrap(), "", false, &listing(1001))
                 .unwrap_err()
                 .to_string()
                 .contains("1000")
