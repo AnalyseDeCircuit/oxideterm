@@ -3,7 +3,7 @@
 
 use std::{error::Error, fmt};
 
-use crate::{PaneId, ids::parse_decimal};
+use crate::PaneId;
 
 const MAX_LAYOUT_DEPTH: usize = 64;
 const MAX_LAYOUT_NODES: usize = 4096;
@@ -53,28 +53,50 @@ impl Layout {
     }
 
     pub fn panes(&self) -> impl Iterator<Item = (PaneId, LayoutCell)> + '_ {
-        let mut pending = vec![self];
+        // Store one remaining slice per split, not one entry per sibling.
+        let mut stack = smallvec::SmallVec::<[&[Layout]; 8]>::new();
+        stack.push(std::slice::from_ref(self));
         std::iter::from_fn(move || {
-            while let Some(node) = pending.pop() {
+            loop {
+                let Some((node, rest)) = stack.pop()?.split_first() else {
+                    continue;
+                };
+                if !rest.is_empty() {
+                    stack.push(rest);
+                }
                 match &node.kind {
                     LayoutKind::Pane(pane) => return Some((*pane, node.cell)),
-                    LayoutKind::Split { children, .. } => pending.extend(children.iter().rev()),
+                    LayoutKind::Split { children, .. } => {
+                        stack.push(children);
+                    }
                 }
             }
-            None
         })
     }
 
     pub fn pane_at(&self, x: usize, y: usize) -> Option<PaneId> {
-        self.panes().find_map(|(pane, cell)| {
-            let left = usize::from(cell.x);
-            let top = usize::from(cell.y);
-            let inside = x >= left
-                && x < left.saturating_add(usize::from(cell.width))
-                && y >= top
-                && y < top.saturating_add(usize::from(cell.height));
-            inside.then_some(pane)
-        })
+        let mut node = self;
+        loop {
+            let cell = node.cell;
+            if x.wrapping_sub(cell.x.into()) >= usize::from(cell.width)
+                || y.wrapping_sub(cell.y.into()) >= usize::from(cell.height)
+            {
+                return None;
+            }
+            match &node.kind {
+                LayoutKind::Pane(id) => return Some(*id),
+                LayoutKind::Split {
+                    children,
+                    direction,
+                } => {
+                    let end = children.partition_point(|child| match direction {
+                        SplitDirection::LeftRight => usize::from(child.cell.x) <= x,
+                        SplitDirection::TopBottom => usize::from(child.cell.y) <= y,
+                    });
+                    node = children.get(end.checked_sub(1)?)?;
+                }
+            }
+        }
     }
 }
 
@@ -175,10 +197,17 @@ impl LayoutParser<'_> {
 
     fn number_u64(&mut self) -> Result<u64, LayoutError> {
         let start = self.cursor;
-        while self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
+        let mut value = 0u64;
+        while let Some(digit @ b'0'..=b'9') = self.peek() {
+            value = value
+                .checked_mul(10)
+                .and_then(|n| n.checked_add(u64::from(digit - b'0')))
+                .ok_or(LayoutError::InvalidNumber)?;
             self.cursor += 1;
         }
-        parse_decimal(&self.input[start..self.cursor]).ok_or(LayoutError::InvalidNumber)
+        (self.cursor != start)
+            .then_some(value)
+            .ok_or(LayoutError::InvalidNumber)
     }
 
     fn expect(&mut self, expected: u8) -> Result<(), LayoutError> {
@@ -238,6 +267,12 @@ mod tests {
         let layout =
             Layout::parse(b"100x50,0,0{50x50,0,0,0,49x50,51,0[49x25,51,0,1,49x24,51,26,2]}")
                 .unwrap();
+        assert_eq!(layout.pane_at(49, 49), Some(PaneId(0)));
+        assert_eq!(layout.pane_at(50, 20), None);
+        assert_eq!(layout.pane_at(51, 24), Some(PaneId(1)));
+        assert_eq!(layout.pane_at(51, 25), None);
+        assert_eq!(layout.pane_at(99, 49), Some(PaneId(2)));
+        assert_eq!(layout.pane_at(100, 0), None);
         assert_eq!(
             layout.panes().collect::<Vec<_>>(),
             vec![
@@ -291,5 +326,9 @@ mod tests {
             Err(LayoutError::InvalidChecksum)
         );
         assert!(Layout::parse(b"80x24,0,0[]").is_err());
+        assert_eq!(
+            Layout::parse(b"1x1,0,0,18446744073709551616"),
+            Err(LayoutError::InvalidNumber)
+        );
     }
 }

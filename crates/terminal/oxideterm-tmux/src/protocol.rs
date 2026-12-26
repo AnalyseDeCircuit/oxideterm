@@ -46,72 +46,75 @@ impl ControlParser {
     }
 
     pub fn parse_line<'a>(&mut self, line: &'a [u8]) -> ControlEvent<'a> {
+        self.parse_with(line, decode_output)
+    }
+
+    pub(crate) fn parse_with<'a>(
+        &mut self,
+        line: &'a [u8],
+        decode: impl FnOnce(&'a [u8]) -> std::borrow::Cow<'a, [u8]>,
+    ) -> ControlEvent<'a> {
+        let Some(rest) = line.strip_prefix(b"%") else {
+            return if self.open_command.is_some() {
+                ControlEvent::CommandOutput(line)
+            } else {
+                ControlEvent::Text(line)
+            };
+        };
         if let Some(open) = self.open_command {
-            if let Some((kind, guard)) = parse_guard(line)
+            // Most response lines, including pane captures, are opaque data.
+            let end = rest.strip_prefix(b"end ");
+            if let Some(guard) = end
+                .or_else(|| rest.strip_prefix(b"error "))
+                .and_then(parse_guard)
                 && guard.number == open.number
-                && !matches!(kind, GuardKind::Begin)
             {
                 self.open_command = None;
-                return match kind {
-                    GuardKind::End => ControlEvent::End(guard),
-                    GuardKind::Error => ControlEvent::Error(guard),
-                    GuardKind::Begin => unreachable!("begin guards do not close command blocks"),
+                return if end.is_some() {
+                    ControlEvent::End(guard)
+                } else {
+                    ControlEvent::Error(guard)
                 };
             }
-
-            // Only the matching terminator has structure inside a response
-            // block; a line beginning with '%' may be ordinary command output.
             return ControlEvent::CommandOutput(line);
         }
-
-        if let Some((kind, guard)) = parse_guard(line) {
-            return match kind {
-                GuardKind::Begin => {
+        let (name, arguments) = split_once(rest, b' ');
+        if matches!(name, b"begin" | b"end" | b"error")
+            && let Some(guard) = parse_guard(arguments)
+        {
+            return match name {
+                b"begin" => {
                     self.open_command = Some(guard);
                     ControlEvent::Begin(guard)
                 }
-                GuardKind::End => ControlEvent::End(guard),
-                GuardKind::Error => ControlEvent::Error(guard),
+                b"end" => ControlEvent::End(guard),
+                _ => ControlEvent::Error(guard),
             };
         }
-
-        parse_notification(line)
-            .map(ControlEvent::Notification)
-            .unwrap_or(ControlEvent::Text(line))
+        ControlEvent::Notification(parse_notification(name, arguments, decode))
     }
 }
 
-#[derive(Clone, Copy)]
-enum GuardKind {
-    Begin,
-    End,
-    Error,
-}
-
-fn parse_guard(line: &[u8]) -> Option<(GuardKind, CommandGuard)> {
-    let mut fields = line.split(|byte| *byte == b' ');
-    let kind = match fields.next()? {
-        b"%begin" => GuardKind::Begin,
-        b"%end" => GuardKind::End,
-        b"%error" => GuardKind::Error,
-        _ => return None,
-    };
+fn parse_guard(arguments: &[u8]) -> Option<CommandGuard> {
+    let mut fields = arguments.split(|byte| *byte == b' ');
     let guard = CommandGuard {
         timestamp: parse_decimal(fields.next()?)?,
         number: parse_decimal(fields.next()?)?,
         flags: parse_decimal(fields.next()?)?,
     };
-    fields.next().is_none().then_some((kind, guard))
+    fields.next().is_none().then_some(guard)
 }
 
-fn parse_notification(line: &[u8]) -> Option<Notification<'_>> {
-    let rest = line.strip_prefix(b"%")?;
-    let (name, arguments) = split_once(rest, b' ');
+fn parse_notification<'a>(
+    name: &'a [u8],
+    arguments: &'a [u8],
+    decode: impl FnOnce(&'a [u8]) -> std::borrow::Cow<'a, [u8]>,
+) -> Notification<'a> {
     let fallback = || Notification::Other { name, arguments };
 
-    Some(match name {
-        b"output" => parse_output(arguments).unwrap_or_else(fallback),
-        b"extended-output" => parse_extended_output(arguments).unwrap_or_else(fallback),
+    match name {
+        b"output" => parse_output(arguments, decode).unwrap_or_else(fallback),
+        b"extended-output" => parse_extended_output(arguments, decode).unwrap_or_else(fallback),
         b"pause" => parse_pane(arguments)
             .map(Notification::Pause)
             .unwrap_or_else(fallback),
@@ -152,18 +155,24 @@ fn parse_notification(line: &[u8]) -> Option<Notification<'_>> {
             reason: (!arguments.is_empty()).then_some(arguments),
         },
         _ => fallback(),
-    })
+    }
 }
 
-fn parse_output(arguments: &[u8]) -> Option<Notification<'_>> {
+fn parse_output<'a>(
+    arguments: &'a [u8],
+    decode: impl FnOnce(&'a [u8]) -> std::borrow::Cow<'a, [u8]>,
+) -> Option<Notification<'a>> {
     let (pane, bytes) = split_once(arguments, b' ');
     Some(Notification::Output {
         pane: PaneId::parse(pane)?,
-        bytes: decode_output(bytes),
+        bytes: decode(bytes),
     })
 }
 
-fn parse_extended_output(arguments: &[u8]) -> Option<Notification<'_>> {
+fn parse_extended_output<'a>(
+    arguments: &'a [u8],
+    decode: impl FnOnce(&'a [u8]) -> std::borrow::Cow<'a, [u8]>,
+) -> Option<Notification<'a>> {
     let (pane, remaining) = split_once(arguments, b' ');
     let (milliseconds_behind, extension_fields) = split_once(remaining, b' ');
     Some(Notification::ExtendedOutput {
@@ -171,7 +180,7 @@ fn parse_extended_output(arguments: &[u8]) -> Option<Notification<'_>> {
         milliseconds_behind: parse_decimal(milliseconds_behind)?,
         // tmux reserves fields between the age and the standalone colon.
         // Ignore them so a newer server cannot leak metadata into pane output.
-        bytes: decode_output(payload_after_colon(extension_fields)?),
+        bytes: decode(payload_after_colon(extension_fields)?),
     })
 }
 
@@ -268,13 +277,10 @@ fn payload_after_colon(fields: &[u8]) -> Option<&[u8]> {
     if let Some(payload) = fields.strip_prefix(b": ") {
         return Some(payload);
     }
-    if fields.ends_with(b" :") {
-        return Some(&[]);
+    if let Some(delimiter) = memchr::memmem::find(fields, b" : ") {
+        return Some(&fields[delimiter + 3..]);
     }
-    fields
-        .windows(3)
-        .position(|window| window == b" : ")
-        .map(|delimiter| &fields[delimiter + 3..])
+    fields.ends_with(b" :").then_some(&[])
 }
 
 fn parse_optional<T>(field: &[u8], parse: impl FnOnce(&[u8]) -> Option<T>) -> Option<Option<T>> {
@@ -290,9 +296,7 @@ fn first_field(bytes: &[u8]) -> &[u8] {
 }
 
 fn split_once(bytes: &[u8], delimiter: u8) -> (&[u8], &[u8]) {
-    bytes
-        .iter()
-        .position(|byte| *byte == delimiter)
+    memchr::memchr(delimiter, bytes)
         .map_or((bytes, &[]), |index| (&bytes[..index], &bytes[index + 1..]))
 }
 
@@ -321,6 +325,14 @@ mod tests {
 
     #[test]
     fn output_is_decoded_without_utf8_conversion() {
+        assert!(matches!(
+            decode_output(b"ordinary"),
+            Cow::Borrowed(b"ordinary")
+        ));
+        assert_eq!(
+            decode_output(br"test\000\377\\\400\09\").as_ref(),
+            b"test\0\xff\\\\400\\09\\"
+        );
         let mut parser = ControlParser::new();
         let mut line = b"%output %3 ".to_vec();
         line.extend_from_slice(&[0xff, b'\\', b'0', b'3', b'3']);
@@ -345,15 +357,27 @@ mod tests {
                 bytes,
             }) if bytes.as_ref() == b"text\r"
         ));
+        for (suffix, expected) in [
+            (b"future : hello :".as_slice(), b"hello :".as_slice()),
+            (b"future :", b""),
+            (b": :", b":"),
+        ] {
+            let line = [b"%extended-output %3 42 ".as_slice(), suffix].concat();
+            assert!(matches!(
+                parser.parse_line(&line),
+                ControlEvent::Notification(Notification::ExtendedOutput { bytes, .. })
+                    if bytes.as_ref() == expected
+            ));
+        }
         assert!(matches!(
-            parser.parse_line(b"%subscription-changed watch $1 @2 3 %4 future : value"),
+            parser.parse_line(b"%subscription-changed watch $1 @2 3 %4 future : value :"),
             ControlEvent::Notification(Notification::SubscriptionChanged {
                 name: b"watch",
                 session: SessionId(1),
                 window: Some(WindowId(2)),
                 window_index: Some(3),
                 pane: Some(PaneId(4)),
-                value: b"value",
+                value: b"value :",
             })
         ));
     }
