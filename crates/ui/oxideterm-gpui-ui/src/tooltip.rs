@@ -49,11 +49,23 @@ pub fn tooltip_surface(
     label: impl Into<String>,
     shortcut: Option<String>,
 ) -> Div {
+    let modern = tokens.is_modern_shell();
     let label = label.into();
+    let border_color = if modern && !tokens.ui.is_light() {
+        gpui::rgba(0xffffff22)
+    } else if modern {
+        crate::surface::control_border_color(tokens)
+    } else {
+        rgb(tokens.ui.border)
+    };
     crate::surface::material_surface(tokens, div(), crate::surface::MaterialRole::Popover)
-        .rounded(px(tokens.radii.sm))
+        .rounded(px(if modern {
+            tokens.radii.md.max(8.0)
+        } else {
+            tokens.radii.sm
+        }))
         .border_1()
-        .border_color(rgb(tokens.ui.border))
+        .border_color(border_color)
         .px(px(tokens.metrics.ui_tooltip_padding_x))
         .py(px(tokens.metrics.ui_tooltip_padding_y))
         .text_size(px(tokens.metrics.ui_text_xs))
@@ -69,10 +81,22 @@ pub fn tooltip_surface(
                     row.child(
                         div()
                             .ml_auto()
-                            .rounded(px(tokens.radii.xs))
+                            .rounded(px(if modern {
+                                tokens.radii.xs.max(4.0)
+                            } else {
+                                tokens.radii.xs
+                            }))
                             .border_1()
-                            .border_color(rgb(tokens.ui.border))
-                            .bg(rgb(tokens.ui.bg))
+                            .border_color(if modern {
+                                crate::surface::control_border_color(tokens)
+                            } else {
+                                rgb(tokens.ui.border)
+                            })
+                            .bg(if modern {
+                                crate::surface::control_soft_fill_color(tokens)
+                            } else {
+                                rgb(tokens.ui.bg)
+                            })
                             .px(px(tokens.spacing.one))
                             .py(px(tokens.spacing.one / 2.0))
                             .text_size(px(tokens.metrics.ui_tooltip_shortcut_font_size))

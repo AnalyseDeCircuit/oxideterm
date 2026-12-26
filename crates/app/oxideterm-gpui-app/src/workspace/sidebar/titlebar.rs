@@ -322,6 +322,7 @@ impl WorkspaceApp {
         &self,
         window: &mut Window,
         env: &ShellEnvironment,
+        center_tabs: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
@@ -401,6 +402,7 @@ impl WorkspaceApp {
             right_fill: self
                 .render_window_drag_region("workspace-titlebar-drag-right", cx)
                 .into_any_element(),
+            center_tabs,
             background_tasks: Some((background_count, tasks)),
             floating_toggle: Some(self.rails.titlebar_floating_button(style, env, cx)),
             sidebar_toggles: self.rails.titlebar_toggles(style, env, cx),

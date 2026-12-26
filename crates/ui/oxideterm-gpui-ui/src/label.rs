@@ -6,6 +6,10 @@ pub fn label(tokens: &ThemeTokens, text: impl Into<String>) -> Div {
         .text_size(px(tokens.metrics.ui_text_sm))
         .font_weight(FontWeight::MEDIUM)
         .line_height(px(tokens.metrics.ui_text_sm))
-        .text_color(rgb(tokens.ui.text))
+        .text_color(rgb(if tokens.is_modern_shell() {
+            tokens.ui.text_heading
+        } else {
+            tokens.ui.text
+        }))
         .child(text.into())
 }

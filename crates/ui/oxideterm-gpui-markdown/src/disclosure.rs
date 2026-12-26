@@ -5,7 +5,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use gpui::{
     AnyElement, App, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    StatefulInteractiveElement, Styled, Window, div, px, svg,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px, svg,
 };
 use oxideterm_gpui_ui::{ActionSlotRowOptions, action_slot_row};
 use oxideterm_theme::ThemeTokens;
@@ -66,6 +66,12 @@ impl RenderOnce for HtmlDisclosure {
         let click_state = state.clone();
         let click_id = self.id.clone();
         let default = self.default_open;
+        let modern = self.tokens.is_modern_shell();
+        let hover_bg = if modern {
+            oxideterm_gpui_ui::control_soft_hover_color(&self.tokens).into()
+        } else {
+            style::hex_to_hsla(self.tokens.ui.bg_hover)
+        };
         let header = action_slot_row(
             &self.tokens,
             ActionSlotRowOptions::new(),
@@ -87,7 +93,12 @@ impl RenderOnce for HtmlDisclosure {
         .track_focus(&focus)
         .cursor_pointer()
         .py(px(self.tokens.spacing.one))
-        .hover(|header| header.bg(style::hex_to_hsla(self.tokens.ui.bg_hover)))
+        .when(modern, |header| {
+            header
+                .px(px(6.0))
+                .rounded(px(self.tokens.radii.md.max(8.0)))
+        })
+        .hover(move |header| header.bg(hover_bg))
         .on_click(move |_, window, cx| {
             window.focus(&focus, cx);
             click_state.toggle(&click_id, default);

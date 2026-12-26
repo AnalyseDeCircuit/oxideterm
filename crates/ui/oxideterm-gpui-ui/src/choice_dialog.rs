@@ -271,6 +271,7 @@ impl Render for ChoiceDialogView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = &self.tokens;
         let theme = tokens.ui;
+        let modern = tokens.is_modern_shell();
         let mut options = radio_group(tokens)
             .when(self.issue.is_some(), |group| group.grid_cols(1))
             .w_full()
@@ -290,20 +291,52 @@ impl Render for ChoiceDialogView {
                 .gap(px(10.0))
                 .px(px(14.0))
                 .py(px(11.0))
-                .rounded(px(tokens.radii.md))
+                .rounded(px(if modern {
+                    tokens.radii.lg.max(12.0)
+                } else {
+                    tokens.radii.md
+                }))
                 .border_1()
                 .when(!disabled, |row| row.cursor_pointer())
                 .when(selected, |row| {
-                    row.bg(rgba((theme.accent << 8) | 0x1a))
-                        .border_color(rgba((theme.accent << 8) | 0x80))
+                    row.bg(rgba(
+                        (theme.accent << 8)
+                            | if modern {
+                                if theme.is_light() { 0x16 } else { 0x22 }
+                            } else {
+                                0x1a
+                            },
+                    ))
+                    .border_color(rgba((theme.accent << 8) | 0x80))
+                    .when(modern, |row| {
+                        row.shadow(crate::surface::modern_control_shadow(tokens))
+                    })
                 })
                 .when(!selected, |row| {
-                    row.bg(rgba((theme.bg_panel << 8) | 0x2e))
-                        .border_color(rgba((theme.border << 8) | 0x66))
+                    let idle_bg = if modern {
+                        crate::surface::control_soft_fill_color(tokens)
+                    } else {
+                        rgba((theme.bg_panel << 8) | 0x2e)
+                    };
+                    let idle_border = if modern {
+                        crate::surface::control_border_color(tokens)
+                    } else {
+                        rgba((theme.border << 8) | 0x66)
+                    };
+                    let hover_bg = if modern {
+                        crate::surface::control_soft_hover_color(tokens)
+                    } else {
+                        rgb(theme.bg_hover)
+                    };
+                    let hover_border = if modern {
+                        crate::surface::control_hover_border_color(tokens)
+                    } else {
+                        rgb(theme.border)
+                    };
+                    row.bg(idle_bg)
+                        .border_color(idle_border)
                         .when(!disabled, |row| {
-                            row.hover(move |row| {
-                                row.bg(rgb(theme.bg_hover)).border_color(rgb(theme.border))
-                            })
+                            row.hover(move |row| row.bg(hover_bg).border_color(hover_border))
                         })
                 })
                 .child(radio_group_item(tokens, selected, disabled).flex_none())

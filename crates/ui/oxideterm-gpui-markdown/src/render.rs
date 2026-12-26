@@ -1472,14 +1472,25 @@ fn render_code_block_shell(
     code_actions: Option<&MarkdownCodeBlockActions>,
     code_element: AnyElement,
 ) -> gpui::Div {
+    let modern = tokens.is_modern_shell();
+    let block_radius = if modern {
+        tokens.radii.lg.max(12.0)
+    } else {
+        tokens.radii.md
+    };
     div()
         .w_full()
         .min_w_0()
         .overflow_hidden()
         .border_1()
-        .border_color(style::code_block_border_color(tokens))
+        .border_color(if modern {
+            oxideterm_gpui_ui::control_border_color(tokens).into()
+        } else {
+            style::code_block_border_color(tokens)
+        })
         .bg(style::code_block_bg_color(tokens, opts))
-        .rounded(px(tokens.radii.md))
+        .rounded(px(block_radius))
+        .when(modern, |block| block.clip_rounded())
         .child(render_code_block_header(
             scroll_key,
             language,
@@ -1521,6 +1532,12 @@ fn render_code_block_header(
     opts: &MarkdownOptions,
     code_actions: Option<&MarkdownCodeBlockActions>,
 ) -> AnyElement {
+    let modern = tokens.is_modern_shell();
+    let block_radius = if modern {
+        tokens.radii.lg.max(12.0)
+    } else {
+        tokens.radii.md
+    };
     div()
         .line_height(relative(1.3))
         .w_full()
@@ -1532,12 +1549,16 @@ fn render_code_block_header(
         .px(px(opts.code_block_padding))
         .py(px(6.0))
         .border_b_1()
-        .border_color(style::code_block_header_border_color(tokens))
+        .border_color(if modern {
+            oxideterm_gpui_ui::hairline_divider_color(tokens, false).into()
+        } else {
+            style::code_block_header_border_color(tokens)
+        })
         .bg(style::code_block_header_bg_color(tokens, opts))
         // GPUI does not always clip child backgrounds to the parent radius;
         // inset by border width so the header fill stays inside the 1px frame.
         .rounded_t(px(oxideterm_gpui_ui::modal::rounded_shell_child_radius(
-            tokens.radii.md,
+            block_radius,
         )))
         .child(
             div()
@@ -1780,6 +1801,7 @@ fn render_blockquote_shell(
     opts: &MarkdownOptions,
     body: AnyElement,
 ) -> AnyElement {
+    let modern = tokens.is_modern_shell();
     let is_callout = kind.is_some();
     let accent = callout_color(kind, tokens);
     let bg = style::blockquote_bg_color(is_callout, accent, tokens, opts);
@@ -1788,7 +1810,12 @@ fn render_blockquote_shell(
         .min_w_0()
         .overflow_hidden()
         .bg(bg)
-        .rounded(px(tokens.radii.md))
+        .rounded(px(if modern {
+            tokens.radii.md.max(10.0)
+        } else {
+            tokens.radii.md
+        }))
+        .when(modern, |el| el.clip_rounded())
         .when(is_callout, |el| {
             el.border_1()
                 .border_color(style::callout_outer_border_color(accent))
@@ -2008,9 +2035,14 @@ fn render_selectable_table(
     let min_width = table_min_width(headers, rows, &column_widths, tokens, opts);
 
     // Both rendering paths share minimum widths so selection does not alter table layout.
+    let modern = tokens.is_modern_shell();
     let has_body_rows = !rows.is_empty();
     let table_radius = px(oxideterm_gpui_ui::modal::rounded_shell_child_radius(
-        tokens.radii.md,
+        if modern {
+            tokens.radii.lg.max(12.0)
+        } else {
+            tokens.radii.md
+        },
     ));
     let cell_divider = style::table_cell_divider_color(tokens);
     let zebra_bg = style::table_zebra_bg(tokens, opts);
@@ -2135,8 +2167,13 @@ fn render_selectable_table(
                 .w_full()
                 .min_w(px(min_width))
                 .border_1()
-                .border_color(style::table_border_color(tokens))
+                .border_color(if modern {
+                    oxideterm_gpui_ui::control_border_color(tokens).into()
+                } else {
+                    style::table_border_color(tokens)
+                })
                 .rounded(table_radius)
+                .when(modern, |table| table.clip_rounded())
                 .overflow_hidden()
                 .child(header_row)
                 .children(body_rows),

@@ -87,8 +87,15 @@ impl WorkspaceApp {
         self.interpolate_theme_colors(transition.from, transition.to, eased);
         if progress >= 1.0 {
             self.theme_transition = None;
+            // Force cached descendant views (Settings, Welcome, AI, Host Tools)
+            // to repaint with the final settled palette.
+            window.on_next_frame(|window, _| window.refresh());
         } else {
+            // `request_animation_frame` only marks `WorkspaceShell` dirty; refresh the
+            // window on the next frame so cached descendant views inside the Modern
+            // sheet also interpolate smoothly on every VSync tick.
             window.request_animation_frame();
+            window.on_next_frame(|window, _| window.refresh());
         }
     }
 

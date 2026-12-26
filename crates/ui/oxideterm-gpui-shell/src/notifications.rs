@@ -548,6 +548,7 @@ impl NotificationFrame {
 
     fn activity_toolbar_shell(&self) -> gpui::Div {
         let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
         // The full-page toolbar uses compact grouped controls so icon actions
         // remain subordinate to the notification content and page switcher.
         div()
@@ -555,7 +556,11 @@ impl NotificationFrame {
             .gap(px(self.tokens.spacing.two))
             .px(px(self.tokens.spacing.three))
             .border_b_1()
-            .border_color(rgb(theme.border))
+            .border_color(if modern {
+                oxideterm_gpui_ui::hairline_divider_color(&self.tokens, self.has_background)
+            } else {
+                rgb(theme.border)
+            })
     }
 
     fn activity_toolbar_group(&self) -> gpui::Div {
@@ -614,19 +619,42 @@ impl NotificationFrame {
         };
 
         let action = self.actions.label(entry);
+        let modern = self.tokens.is_modern_shell();
+        let row_bg = if modern {
+            if status_unread {
+                if theme.is_light() {
+                    rgb(theme.bg_card)
+                } else {
+                    rgb(theme.bg_elevated)
+                }
+            } else {
+                oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
+            }
+        } else if status_unread {
+            rgb(theme.bg_hover)
+        } else {
+            rgb(theme.bg)
+        };
 
         div()
             .w_full()
             .mb_2()
-            .p_2()
-            .rounded(px(self.tokens.radii.md))
-            .bg(if status_unread {
-                rgb(theme.bg_hover)
+            .p(px(if modern { 10.0 } else { 8.0 }))
+            .rounded(px(if modern {
+                self.tokens.radii.lg.max(12.0)
             } else {
-                rgb(theme.bg)
-            })
+                self.tokens.radii.md
+            }))
+            .bg(row_bg)
             .border_1()
-            .border_color(rgb(theme.border))
+            .border_color(if modern {
+                oxideterm_gpui_ui::control_border_color(&self.tokens)
+            } else {
+                rgb(theme.border)
+            })
+            .when(modern && status_unread && !self.has_background, |row| {
+                row.shadow(oxideterm_gpui_ui::modern_pill_shadow(&self.tokens))
+            })
             .child(
                 div()
                     .flex()

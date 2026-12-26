@@ -22,6 +22,7 @@ pub enum AiInlineNoticeKind {
 }
 
 pub fn ai_inline_panel_shell(tokens: &ThemeTokens, left: f32, top: f32) -> Div {
+    let modern = tokens.is_modern_shell();
     let panel =
         crate::surface::material_surface(tokens, div(), crate::surface::MaterialRole::Popover)
             .absolute()
@@ -29,13 +30,27 @@ pub fn ai_inline_panel_shell(tokens: &ThemeTokens, left: f32, top: f32) -> Div {
             .left(px(left))
             .top(px(top))
             .overflow_hidden()
-            .rounded(px(tokens.radii.md))
+            .rounded(px(if modern {
+                tokens.radii.lg.max(16.0)
+            } else {
+                tokens.radii.md
+            }))
+            .when(modern, |panel| panel.clip_rounded())
             .border_1()
-            .border_color(rgb(tokens.ui.border));
+            .border_color(if modern {
+                crate::surface::modern_popover_border_color(tokens)
+            } else {
+                rgb(tokens.ui.border)
+            });
     crate::surface::theme_overlay_surface_shadow(panel, tokens)
 }
 
 pub fn ai_inline_loading_bar(tokens: &ThemeTokens) -> Div {
+    let shell_radius = if tokens.is_modern_shell() {
+        tokens.radii.lg.max(16.0)
+    } else {
+        tokens.radii.md
+    };
     div()
         .absolute()
         .top_0()
@@ -46,7 +61,7 @@ pub fn ai_inline_loading_bar(tokens: &ThemeTokens) -> Div {
         // The loading strip is absolutely positioned against the rounded
         // inline panel edge; own the top corners instead of relying on parent
         // masking to hide square accent pixels.
-        .rounded_t(px(rounded_shell_child_radius(tokens.radii.md)))
+        .rounded_t(px(rounded_shell_child_radius(shell_radius)))
         // Tauri uses an animated transparent/accent/transparent shimmer. GPUI
         // keeps the same 2px loading affordance; animation belongs in the owner.
         .child(div().h_full().w_full().bg(rgb(tokens.ui.accent)))
@@ -84,15 +99,28 @@ pub fn ai_inline_kbd_hint(
     key: impl Into<String>,
     label: impl Into<String>,
 ) -> Div {
+    let modern = tokens.is_modern_shell();
     div()
         .flex()
         .items_center()
         .gap(px(tokens.spacing.one))
         .child(
             div()
-                .rounded(px(tokens.radii.sm))
-                .bg(rgb(tokens.ui.bg_hover))
-                .px(px(tokens.spacing.one))
+                .rounded(px(if modern {
+                    tokens.radii.sm.max(6.0)
+                } else {
+                    tokens.radii.sm
+                }))
+                .when(modern, |kbd| {
+                    kbd.border_1()
+                        .border_color(crate::surface::control_border_color(tokens))
+                })
+                .bg(if modern {
+                    crate::surface::control_soft_fill_color(tokens)
+                } else {
+                    rgb(tokens.ui.bg_hover)
+                })
+                .px(px(if modern { 5.0 } else { tokens.spacing.one }))
                 .py(px(tokens.spacing.one / 2.0))
                 .text_size(px(AI_INLINE_KBD_TEXT_SIZE))
                 .child(key.into()),
@@ -140,7 +168,11 @@ pub fn ai_inline_notice(
 pub fn ai_inline_response_section(tokens: &ThemeTokens) -> Div {
     div()
         .border_t_1()
-        .border_color(rgb(tokens.ui.border))
+        .border_color(if tokens.is_modern_shell() {
+            crate::surface::hairline_divider_color(tokens, false)
+        } else {
+            rgb(tokens.ui.border)
+        })
         .flex()
         .flex_col()
 }
@@ -180,7 +212,11 @@ pub fn ai_inline_actions_bar(tokens: &ThemeTokens) -> Div {
         .items_center()
         .gap(px(tokens.spacing.one))
         .border_t_1()
-        .border_color(rgb(tokens.ui.border))
+        .border_color(if tokens.is_modern_shell() {
+            crate::surface::hairline_divider_color(tokens, false)
+        } else {
+            rgb(tokens.ui.border)
+        })
         .bg(rgb(tokens.ui.bg_elevated))
         .px(px(tokens.spacing.two))
         .py(px(tokens.spacing.one + tokens.spacing.one / 2.0))
@@ -192,13 +228,23 @@ pub fn ai_inline_action_button(
     icon: impl IntoElement,
     primary: bool,
 ) -> Div {
+    let modern = tokens.is_modern_shell();
+    let secondary_hover = if modern {
+        crate::surface::control_soft_hover_color(tokens)
+    } else {
+        rgb(tokens.ui.bg_hover)
+    };
     div()
         .flex()
         .items_center()
         .gap(px(tokens.spacing.one))
-        .rounded(px(tokens.radii.sm))
-        .px(px(tokens.spacing.two))
-        .py(px(tokens.spacing.one))
+        .rounded(px(if modern {
+            tokens.radii.md.max(8.0)
+        } else {
+            tokens.radii.sm
+        }))
+        .px(px(if modern { 10.0 } else { tokens.spacing.two }))
+        .py(px(if modern { 5.0 } else { tokens.spacing.one }))
         .text_size(px(ai_text_2xs(tokens)))
         .font_weight(FontWeight::MEDIUM)
         .bg(if primary {
@@ -206,17 +252,20 @@ pub fn ai_inline_action_button(
         } else {
             gpui::rgba(0x00000000)
         })
+        .when(modern && primary, |btn| {
+            btn.shadow(crate::surface::modern_primary_button_shadow(tokens))
+        })
         .text_color(if primary {
             rgb(tokens.ui.accent_text)
         } else {
             rgb(tokens.ui.text)
         })
         .cursor_pointer()
-        .hover(|style| {
+        .hover(move |style| {
             if primary {
                 style.bg(rgb(tokens.ui.accent_hover))
             } else {
-                style.bg(rgb(tokens.ui.bg_hover))
+                style.bg(secondary_hover)
             }
         })
         .child(icon)

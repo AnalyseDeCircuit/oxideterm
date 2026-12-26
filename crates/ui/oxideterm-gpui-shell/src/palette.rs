@@ -263,8 +263,22 @@ impl PaletteStyle {
             (row_count as f32 * COMMAND_PALETTE_VIRTUAL_ROW_HEIGHT).min(list_max_height);
         let virtual_rows = ranked_items;
         let style = self.clone();
-        let divider_color = rgba((self.tokens.ui.border << 8) | 0x59);
-        let footer_bg = rgba((self.tokens.ui.bg_panel << 8) | 0x26);
+        let modern = self.tokens.is_modern_shell();
+        let shell_radius = if modern {
+            self.tokens.radii.lg.max(16.0)
+        } else {
+            self.tokens.radii.lg
+        };
+        let divider_color = if modern {
+            oxideterm_gpui_ui::hairline_divider_color(&self.tokens, false)
+        } else {
+            rgba((self.tokens.ui.border << 8) | 0x59)
+        };
+        let footer_bg = if modern {
+            oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
+        } else {
+            rgba((self.tokens.ui.bg_panel << 8) | 0x26)
+        };
         let footer_left = self.i18n.t(if compact {
             "sidebar.tab_scope.hint"
         } else {
@@ -298,7 +312,7 @@ impl PaletteStyle {
                             // The search row is the first painted child inside
                             // the rounded command palette shell; match the
                             // shell's inner curve instead of the outer border.
-                            .rounded_t(px(rounded_shell_child_radius(self.tokens.radii.lg)))
+                            .rounded_t(px(rounded_shell_child_radius(shell_radius)))
                             .when(mode != PaletteMode::All, |row| {
                                 row.child(self.render_command_palette_mode_badge(mode))
                             })
@@ -356,7 +370,7 @@ impl PaletteStyle {
                             .border_t_1()
                             .border_color(divider_color)
                             .bg(footer_bg)
-                            .rounded_b(px(rounded_shell_child_radius(self.tokens.radii.lg)))
+                            .rounded_b(px(rounded_shell_child_radius(shell_radius)))
                             .px(px(12.0))
                             .py(px(6.0))
                             .flex()
@@ -454,7 +468,11 @@ impl PaletteStyle {
             .when(show_separator, |heading| {
                 heading
                     .border_t_1()
-                    .border_color(rgba((self.tokens.ui.border << 8) | 0x40))
+                    .border_color(if self.tokens.is_modern_shell() {
+                        oxideterm_gpui_ui::hairline_divider_color(&self.tokens, false)
+                    } else {
+                        rgba((self.tokens.ui.border << 8) | 0x40)
+                    })
             })
             .flex()
             .items_center()
@@ -467,12 +485,25 @@ impl PaletteStyle {
     }
 
     fn render_shortcut_keycap(&self, shortcut: String) -> AnyElement {
+        let modern = self.tokens.is_modern_shell();
         div()
             .flex_none()
-            .rounded(px(self.tokens.radii.sm))
+            .rounded(px(if modern {
+                self.tokens.radii.sm.max(6.0)
+            } else {
+                self.tokens.radii.sm
+            }))
             .border_1()
-            .border_color(rgba((self.tokens.ui.border << 8) | 0x4d))
-            .bg(rgb(self.tokens.ui.bg_panel))
+            .border_color(if modern {
+                oxideterm_gpui_ui::control_border_color(&self.tokens)
+            } else {
+                rgba((self.tokens.ui.border << 8) | 0x4d)
+            })
+            .bg(if modern {
+                oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
+            } else {
+                rgb(self.tokens.ui.bg_panel)
+            })
             .px(px(6.0))
             .py(px(2.0))
             .font_family(self.mono_font.clone())
@@ -537,7 +568,12 @@ impl PaletteStyle {
                     )),
             );
         }
-        let hover_bg = self.tokens.ui.bg_hover;
+        let modern = self.tokens.is_modern_shell();
+        let hover_bg = if modern {
+            oxideterm_gpui_ui::control_soft_hover_color(&self.tokens)
+        } else {
+            rgb(self.tokens.ui.bg_hover)
+        };
         let has_trailing = ranked.item.count.is_some()
             || ranked.item.active
             || disabled
@@ -551,17 +587,33 @@ impl PaletteStyle {
             .when(selected, |row| row.aria_active_descendant())
             .w_full()
             .h_full()
-            .px(px(8.0))
-            .rounded(px(self.tokens.radii.sm))
+            .px(px(if modern { 10.0 } else { 8.0 }))
+            .rounded(px(if modern {
+                self.tokens.radii.md.max(10.0)
+            } else {
+                self.tokens.radii.sm
+            }))
             .flex()
             .items_center()
             .gap(px(COMMAND_PALETTE_ITEM_GAP))
             .bg(if selected {
                 // Keep row selection neutral so accent-highlighted match glyphs
                 // remain crisp across vivid themes.
-                rgb(self.tokens.ui.bg_hover)
+                if modern {
+                    if self.tokens.ui.is_light() {
+                        rgb(self.tokens.ui.bg_card)
+                    } else {
+                        rgba(0xffffff14)
+                    }
+                } else {
+                    rgb(self.tokens.ui.bg_hover)
+                }
             } else {
                 rgba(0x00000000)
+            })
+            .when(selected && modern, |row| {
+                row.border_1()
+                    .border_color(oxideterm_gpui_ui::control_border_color(&self.tokens))
             })
             .text_color(if selected {
                 rgb(self.tokens.ui.text_heading)
@@ -571,7 +623,7 @@ impl PaletteStyle {
                 rgb(self.tokens.ui.text)
             })
             .when(!selected && !disabled, |row| {
-                row.hover(move |row| row.bg(rgb(hover_bg)))
+                row.hover(move |row| row.bg(hover_bg))
             })
             .cursor(if disabled {
                 CursorStyle::Arrow
@@ -634,8 +686,16 @@ impl PaletteStyle {
                 if disabled {
                     trailing = trailing.child(
                         div()
-                            .rounded(px(self.tokens.radii.xs))
-                            .bg(rgb(self.tokens.ui.bg_panel))
+                            .rounded(px(if modern {
+                                self.tokens.radii.sm.max(6.0)
+                            } else {
+                                self.tokens.radii.xs
+                            }))
+                            .bg(if modern {
+                                oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
+                            } else {
+                                rgb(self.tokens.ui.bg_panel)
+                            })
                             .px(px(6.0))
                             .py(px(2.0))
                             .text_size(px(self.tokens.metrics.ui_text_2xs))

@@ -259,6 +259,11 @@ impl WorkspaceApp {
         });
         let translucent = self.window_background_preferences().is_some()
             || oxideterm_gpui_ui::in_app_frosted_glass_enabled();
+        let in_titlebar = !right
+            && self.tokens.is_modern_shell()
+            && !self.settings_store.settings().sidebar_ui.zen_mode
+            && self.window_titlebar_visible(window)
+            && !self.two_groups_visible(cx);
         TabStripFrame {
             tokens: self.tokens,
             layout,
@@ -270,6 +275,7 @@ impl WorkspaceApp {
             active_background: self.workspace_tab_background(true),
             idle_background: self.workspace_tab_background(false),
             translucent,
+            in_titlebar,
             leading_margin: 0.,
             filler: Some(
                 self.render_window_drag_region("workspace-tabbar-drag-region", cx)

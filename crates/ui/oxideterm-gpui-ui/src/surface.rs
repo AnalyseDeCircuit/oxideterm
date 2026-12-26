@@ -182,6 +182,123 @@ pub fn control_hover_border_color(tokens: &ThemeTokens) -> Rgba {
     color_with_alpha(tokens.ui.border_strong, CONTROL_HOVER_BORDER_ALPHA)
 }
 
+/// Crisp outer border for Modern floating menus, select popovers, and model pickers.
+pub fn modern_popover_border_color(tokens: &ThemeTokens) -> Rgba {
+    if tokens.ui.is_light() {
+        color_with_alpha(tokens.ui.border_strong, 0x66)
+    } else {
+        rgba(0xffffff24)
+    }
+}
+
+/// Subtle tactile elevation for Modern raised controls (select triggers and
+/// elevated control buttons): crisp top specular rim plus a whisper contact shadow.
+pub fn modern_control_shadow(tokens: &ThemeTokens) -> Vec<BoxShadow> {
+    if tokens.ui.is_light() {
+        vec![
+            BoxShadow {
+                color: rgba(0xffffffe0).into(),
+                offset: point(px(0.0), px(1.0)),
+                blur_radius: px(0.0),
+                spread_radius: px(0.0),
+                inset: true,
+            },
+            BoxShadow {
+                color: rgba(0x00000010).into(),
+                offset: point(px(0.0), px(1.0)),
+                blur_radius: px(2.0),
+                spread_radius: px(0.0),
+                inset: false,
+            },
+            BoxShadow {
+                color: rgba(0x0000000a).into(),
+                offset: point(px(0.0), px(0.5)),
+                blur_radius: px(0.5),
+                spread_radius: px(0.0),
+                inset: false,
+            },
+        ]
+    } else {
+        vec![
+            BoxShadow {
+                color: rgba(0xffffff16).into(),
+                offset: point(px(0.0), px(1.0)),
+                blur_radius: px(0.0),
+                spread_radius: px(0.0),
+                inset: true,
+            },
+            BoxShadow {
+                color: rgba(0x00000038).into(),
+                offset: point(px(0.0), px(1.0)),
+                blur_radius: px(3.0),
+                spread_radius: px(0.0),
+                inset: false,
+            },
+        ]
+    }
+}
+
+/// Top specular highlight + soft lift for Modern primary/destructive CTA buttons.
+pub fn modern_primary_button_shadow(tokens: &ThemeTokens) -> Vec<BoxShadow> {
+    vec![
+        BoxShadow {
+            color: rgba(if tokens.ui.is_light() {
+                0xffffff38
+            } else {
+                0xffffff24
+            })
+            .into(),
+            offset: point(px(0.0), px(1.0)),
+            blur_radius: px(0.0),
+            spread_radius: px(0.0),
+            inset: true,
+        },
+        BoxShadow {
+            color: rgba(if tokens.ui.is_light() {
+                0x0000001c
+            } else {
+                0x00000048
+            })
+            .into(),
+            offset: point(px(0.0), px(1.5)),
+            blur_radius: px(4.0),
+            spread_radius: px(0.0),
+            inset: false,
+        },
+    ]
+}
+
+/// Recessed field shadow for Modern text inputs and segmented control tracks,
+/// plus a gentle accent focus halo when the field is actively focused.
+pub fn modern_input_shadow(tokens: &ThemeTokens, focused: bool) -> Vec<BoxShadow> {
+    let mut shadows = vec![BoxShadow {
+        color: rgba(if tokens.ui.is_light() {
+            0x0000000d
+        } else {
+            0x00000038
+        })
+        .into(),
+        offset: point(px(0.0), px(1.0)),
+        blur_radius: px(2.0),
+        spread_radius: px(0.0),
+        inset: true,
+    }];
+    if focused {
+        shadows.push(BoxShadow {
+            color: color_with_alpha(
+                tokens.ui.accent,
+                if tokens.ui.is_light() { 0x33 } else { 0x45 },
+            )
+            .into(),
+            offset: point(px(0.0), px(0.0)),
+            blur_radius: px(0.0),
+            spread_radius: px(2.5),
+            inset: false,
+        });
+    }
+    shadows
+}
+
 /// Soft ink-tinted fill for routine controls (select triggers, secondary/field
 /// buttons, segmented tracks). Using foreground ink at low alpha lifts subtly
 /// above any card or panel surface and stays exempt from `TabSurface` clamping.
@@ -365,11 +482,18 @@ pub const fn default_surface_padding(kind: SurfaceKind) -> SurfacePadding {
 
 pub fn semantic_surface(tokens: &ThemeTokens, options: SurfaceOptions) -> Div {
     let chrome = surface_chrome(tokens, options);
+    let modern = tokens.is_modern_shell();
     let surface = div()
         .rounded(px(chrome.radius))
         .bg(chrome.background)
         .when(chrome.bordered, |surface| {
-            surface.border_1().border_color(chrome.border)
+            surface.border_1().border_color(
+                if modern && matches!(options.kind, SurfaceKind::Inspector | SurfaceKind::Panel) {
+                    control_border_color(tokens)
+                } else {
+                    chrome.border
+                },
+            )
         })
         .when(chrome.padding > 0.0, |surface| {
             surface.p(px(chrome.padding))
@@ -379,10 +503,16 @@ pub fn semantic_surface(tokens: &ThemeTokens, options: SurfaceOptions) -> Div {
     // chooses by native surface kind instead of by migration history.
     match options.kind {
         SurfaceKind::ElevatedPopover | SurfaceKind::TerminalOverlay => {
-            theme_overlay_surface_shadow(
-                material_surface(tokens, surface, MaterialRole::Popover),
-                tokens,
-            )
+            let overlay = material_surface(tokens, surface, MaterialRole::Popover);
+            let overlay = if modern {
+                overlay.clip_rounded()
+            } else {
+                overlay
+            };
+            theme_overlay_surface_shadow(overlay, tokens)
+        }
+        SurfaceKind::Inspector if modern && !options.has_background_image => {
+            surface.shadow(modern_pill_shadow(tokens))
         }
         _ => surface,
     }
@@ -391,12 +521,23 @@ pub fn semantic_surface(tokens: &ThemeTokens, options: SurfaceOptions) -> Div {
 pub fn surface_chrome(tokens: &ThemeTokens, options: SurfaceOptions) -> SurfaceChrome {
     let theme = tokens.ui;
     let elevation = theme_elevation_spec(tokens);
+    let modern = tokens.is_modern_shell();
+    let card_radius = if modern {
+        tokens.radii.lg.max(14.0)
+    } else {
+        tokens.radii.lg
+    };
+    let row_radius = if modern {
+        tokens.radii.md.max(8.0)
+    } else {
+        tokens.radii.md
+    };
     let (base, alpha, border_alpha, radius, shadow_color) = match options.kind {
         SurfaceKind::Panel => (
             theme.bg_panel,
             SEMANTIC_SURFACE_PANEL_ALPHA,
             elevation.panel_border_alpha,
-            tokens.radii.lg,
+            card_radius,
             None,
         ),
         SurfaceKind::ElevatedPopover => (
@@ -405,14 +546,14 @@ pub fn surface_chrome(tokens: &ThemeTokens, options: SurfaceOptions) -> SurfaceC
             elevation
                 .card_border_alpha
                 .max(SEMANTIC_SURFACE_STRONG_BORDER_ALPHA),
-            tokens.radii.lg,
+            card_radius,
             Some(theme.bg_elevated),
         ),
         SurfaceKind::InsetGroup => (
             theme.bg_sunken,
             SEMANTIC_SURFACE_INSET_ALPHA,
             elevation.panel_border_alpha,
-            tokens.radii.md,
+            row_radius,
             None,
         ),
         SurfaceKind::EntityRow => (
@@ -427,21 +568,21 @@ pub fn surface_chrome(tokens: &ThemeTokens, options: SurfaceOptions) -> SurfaceC
                 0x00
             },
             0x00,
-            tokens.radii.md,
+            row_radius,
             None,
         ),
         SurfaceKind::Inspector => (
             theme.bg_card,
             theme_glass_card_background_alpha(tokens),
             elevation.card_border_alpha,
-            tokens.radii.lg,
+            card_radius,
             None,
         ),
         SurfaceKind::TerminalOverlay => (
             theme.bg_elevated,
             SEMANTIC_SURFACE_STRONG_ALPHA,
             SEMANTIC_SURFACE_BORDER_ALPHA,
-            tokens.radii.md,
+            if modern { card_radius } else { tokens.radii.md },
             Some(theme.bg_elevated),
         ),
     };
@@ -587,6 +728,45 @@ pub fn theme_card_shadow(tokens: &ThemeTokens) -> Vec<BoxShadow> {
         6.0,
         2.0,
     )
+}
+
+/// Generous corner radius for the Modern inset workspace sheet so its outer
+/// silhouette pairs concentrically with floating tab pills and command capsules.
+pub const MODERN_WORKSPACE_SHEET_RADIUS: f32 = 20.0;
+
+pub fn modern_workspace_sheet_radius(tokens: &ThemeTokens) -> f32 {
+    (tokens.radii.lg + 10.0).max(MODERN_WORKSPACE_SHEET_RADIUS)
+}
+
+/// Soft multi-stop float shadow for the Modern workspace sheet so the central
+/// canvas clearly lifts off the matte outer chrome in both light and dark themes.
+pub fn modern_sheet_shadow(tokens: &ThemeTokens) -> Vec<BoxShadow> {
+    let light = tokens.ui.is_light();
+    let mut shadows = if light {
+        shadows_with_alpha(0x1f, 0x18, 4.0, 20.0, 6.0)
+    } else {
+        shadows_with_alpha(0x66, 0x45, 6.0, 26.0, 8.0)
+    };
+    if !light {
+        shadows.push(BoxShadow {
+            color: rgba(0xffffff24).into(),
+            offset: point(px(0.0), px(1.0)),
+            blur_radius: px(0.0),
+            spread_radius: px(0.0),
+            inset: true,
+        });
+    }
+    shadows
+}
+
+/// Crisp tactile elevation shadow for Modern active pills (tabs, rail icons,
+/// active session rows, and the compact command capsule).
+pub fn modern_pill_shadow(tokens: &ThemeTokens) -> Vec<BoxShadow> {
+    if tokens.ui.is_light() {
+        shadows_with_alpha(0x16, 0x0e, 2.0, 8.0, 2.0)
+    } else {
+        shadows_with_alpha(0x40, 0x26, 3.0, 10.0, 2.0)
+    }
 }
 
 pub fn theme_overlay_shadow(tokens: &ThemeTokens) -> Vec<BoxShadow> {

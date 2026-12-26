@@ -754,6 +754,71 @@ impl ThemeTokens {
         self.shell_style.is_modern()
     }
 
+    pub fn apply_shell_style(&mut self, style: UiShellStyle) {
+        self.shell_style = style;
+        if style.is_modern() {
+            // Unify the top titlebar and floating-pill tab bar into one 40px row
+            // and re-center macOS traffic lights vertically within it.
+            let unified_height = (self.metrics.tabbar_height + 6.0).max(40.0);
+            self.metrics.tabbar_height = unified_height;
+            self.metrics.titlebar_height = unified_height;
+            self.metrics.traffic_light_y =
+                ((unified_height - self.metrics.traffic_light_diameter) / 2.0).round();
+            // Lift Modern control radii to a softer 4 / 6 / 8 / 12 ladder unless the
+            // user explicitly selected sharp 0px corners.
+            if self.radii.md > 0.0 {
+                self.radii.xs = self.radii.xs.max(4.0);
+                self.radii.sm = self.radii.sm.max(6.0);
+                self.radii.md = self.radii.md.max(8.0);
+                self.radii.lg = self.radii.lg.max(12.0);
+            }
+            // Carve an unmistakable surface step between the matte outer chrome
+            // (`bg_panel` / `shell_bg`) and the elevated rounded workspace sheet
+            // (`bg` / `bg_card`) across all light and dark palettes.
+            // Note: `mix(target, base, ratio)` blends `ratio` of `target` over `base`.
+            if self.ui.is_light() {
+                self.ui.bg_panel = mix(0x181c24, self.ui.bg_panel, 0.045);
+                if color_relative_luminance(self.ui.bg_sunken)
+                    >= color_relative_luminance(self.ui.bg_panel)
+                {
+                    self.ui.bg_sunken = mix(0x181c24, self.ui.bg_panel, 0.03);
+                }
+            } else {
+                let outer = mix(0x000000, self.ui.bg_sunken, 0.30);
+                let lifted_bg = if self.ui.bg_card != self.ui.bg {
+                    mix(self.ui.bg_card, self.ui.bg, 0.45)
+                } else {
+                    mix(0xffffff, self.ui.bg, 0.04)
+                };
+                self.ui.bg_panel = outer;
+                self.ui.bg = lifted_bg;
+                if color_relative_luminance(self.ui.bg_card) <= color_relative_luminance(self.ui.bg)
+                {
+                    self.ui.bg_card = mix(0xffffff, self.ui.bg, 0.04);
+                }
+                if color_relative_luminance(self.ui.bg_elevated)
+                    <= color_relative_luminance(self.ui.bg_card)
+                {
+                    self.ui.bg_elevated = mix(0xffffff, self.ui.bg_card, 0.04);
+                }
+            }
+            let surfaces = [
+                self.ui.bg,
+                self.ui.bg_panel,
+                self.ui.bg_card,
+                self.ui.bg_elevated,
+            ];
+            self.ui.text_muted =
+                ensure_minimum_contrast_toward(self.ui.text_muted, &surfaces, self.ui.text, 3.2);
+            self.ui.text_secondary = ensure_minimum_contrast_toward(
+                self.ui.text_secondary,
+                &surfaces,
+                self.ui.text,
+                4.0,
+            );
+        }
+    }
+
     /// Recompute image-background tint strength after a built-in or custom
     /// palette changes. Light themes retain the Paper Oxide baseline, while
     /// dark palettes need more tint to keep text and surfaces separated from
@@ -1246,6 +1311,36 @@ mod tests {
                         theme.id
                     );
                 }
+            }
+
+            let mut modern_tokens = ThemeTokens::from_builtin(*theme);
+            let base_light = modern_tokens.ui.is_light();
+            modern_tokens.apply_shell_style(UiShellStyle::Modern);
+            let modern_ui = modern_tokens.ui;
+            let modern_bg_luma = color_relative_luminance(modern_ui.bg);
+            let modern_panel_luma = color_relative_luminance(modern_ui.bg_panel);
+            if base_light {
+                assert!(
+                    modern_panel_luma >= 0.55 && modern_panel_luma < modern_bg_luma,
+                    "{} modern light bg_panel ({:#08x}, {modern_panel_luma:.4}) must stay light and sit below bg ({:#08x}, {modern_bg_luma:.4})",
+                    theme.id,
+                    modern_ui.bg_panel,
+                    modern_ui.bg
+                );
+            } else {
+                let modern_card_luma = color_relative_luminance(modern_ui.bg_card);
+                let modern_elevated_luma = color_relative_luminance(modern_ui.bg_elevated);
+                assert!(
+                    modern_panel_luma < modern_bg_luma
+                        && modern_card_luma < 0.55
+                        && modern_elevated_luma < 0.55,
+                    "{} modern dark surfaces must preserve dark polarity and outer<sheet step (panel={:#08x}, bg={:#08x}, card={:#08x}, elevated={:#08x})",
+                    theme.id,
+                    modern_ui.bg_panel,
+                    modern_ui.bg,
+                    modern_ui.bg_card,
+                    modern_ui.bg_elevated
+                );
             }
         }
     }

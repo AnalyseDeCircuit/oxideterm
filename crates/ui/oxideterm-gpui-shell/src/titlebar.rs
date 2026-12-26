@@ -37,7 +37,7 @@ impl TitlebarStyle {
         let theme = tokens.ui;
         Self {
             text: readable_color(theme.shell_bg(), theme.text_muted, theme.text),
-            button_size: tokens.metrics.titlebar_height - 6.0,
+            button_size: (tokens.metrics.titlebar_height - 6.0).min(28.0),
             button_padding: tokens.spacing.one / 2.0,
         }
     }
@@ -55,6 +55,9 @@ pub struct WorkspaceTitlebar {
     pub right_controls: Option<(f32, AnyElement)>,
     pub left_fill: AnyElement,
     pub right_fill: AnyElement,
+    /// Optional tab strip merged directly into the titlebar in Modern mode so
+    /// the top chrome collapses from two stacked bars into one unified row.
+    pub center_tabs: Option<AnyElement>,
     /// Keep the host's exit animation mounted even when the count reaches zero.
     pub background_tasks: Option<(usize, AnyElement)>,
     /// Single toolbar button toggling floating sidebar mode for both sides.
@@ -180,8 +183,12 @@ impl WorkspaceTitlebar {
             + right_toggle_width
             + if actions_on_left { 0.0 } else { actions_width };
         let side_min_width = left_min_width.max(right_min_width);
-        let scope_available_width =
-            viewport_width - side_min_width * 2.0 - tokens.spacing.two * 2.0;
+        let merged_tabs = self.center_tabs;
+        let scope_available_width = if merged_tabs.is_some() {
+            (viewport_width * 0.22).clamp(110.0, 220.0)
+        } else {
+            viewport_width - side_min_width * 2.0 - tokens.spacing.two * 2.0
+        };
         let trigger = scope(
             scope_available_width,
             text,
@@ -257,6 +264,57 @@ impl WorkspaceTitlebar {
                     row.pr(px(right_toggle_edge_inset))
                 })
         });
+        if let Some(tabs) = merged_tabs {
+            // Modern unified top bar: traffic lights / left caption + scope pill +
+            // live tab strip + guaranteed drag handle + workspace actions in ONE row.
+            return div()
+                .w_full()
+                .h(px(tokens
+                    .metrics
+                    .titlebar_height
+                    .max(tokens.metrics.tabbar_height)))
+                .flex()
+                .flex_row()
+                .items_center()
+                .when_some(self.blur, |bar, radius| bar.backdrop_blur(radius))
+                .bg(self.background)
+                .text_size(px(tokens.metrics.titlebar_label_font_size))
+                .text_color(rgb(text))
+                .child(
+                    div()
+                        .flex_none()
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .children(self.left_controls.map(|(_, controls)| controls))
+                        .children(left_toggle_slot)
+                        .when_some(trigger, |row, scope_el| {
+                            row.child(div().flex_none().pl(px(4.0)).child(scope_el))
+                                .child(group_separator())
+                        }),
+                )
+                .child(div().flex_1().min_w_0().h_full().child(tabs))
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(20.0))
+                        .h_full()
+                        .flex()
+                        .child(self.right_fill),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .children(self.background_tasks.map(|(_, tasks)| tasks))
+                        .child(actions)
+                        .children(right_toggle_slot)
+                        .children(self.right_controls.map(|(_, controls)| controls)),
+                );
+        }
+
         let (left_actions, right_actions) = if actions_on_left {
             (Some(actions), None)
         } else {

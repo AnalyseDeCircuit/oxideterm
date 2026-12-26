@@ -8,15 +8,24 @@ pub fn form_field(
     input: impl IntoElement,
 ) -> AnyElement {
     let theme = tokens.ui;
+    let modern = tokens.is_modern_shell();
     div()
         .flex()
         .flex_col()
-        .gap(px(tokens.metrics.modal_field_gap))
+        .gap(px(if modern {
+            tokens.metrics.modal_field_gap.max(6.0)
+        } else {
+            tokens.metrics.modal_field_gap
+        }))
         .child(
             div()
                 .text_size(px(tokens.metrics.form_label_font_size))
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(rgb(theme.text))
+                .text_color(rgb(if modern {
+                    theme.text_heading
+                } else {
+                    theme.text
+                }))
                 .child(label),
         )
         .child(input)

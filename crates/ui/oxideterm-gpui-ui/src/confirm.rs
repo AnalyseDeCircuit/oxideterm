@@ -255,6 +255,21 @@ pub fn confirm_dialog_with_focus_motion(
 
     let id = id.into();
     let visible = phase == crate::motion::ExitPhase::Visible;
+    let modern = tokens.is_modern_shell();
+    let dialog_radius = if modern {
+        tokens.radii.lg.max(16.0)
+    } else {
+        tokens.radii.lg
+    };
+    let dialog_border = if modern {
+        if theme.is_light() {
+            rgba((theme.border_strong << 8) | 0xb8)
+        } else {
+            rgba(0xffffff22)
+        }
+    } else {
+        rgba((theme.border << 8) | CONFIRM_BORDER_ALPHA)
+    };
     let card =
         crate::surface::material_surface(tokens, div(), crate::surface::MaterialRole::Dialog)
             .id(gpui::ElementId::NamedChild(
@@ -263,10 +278,11 @@ pub fn confirm_dialog_with_focus_motion(
             ))
             .role(gpui::Role::Dialog)
             .w(px(CONFIRM_DIALOG_WIDTH))
-            .rounded(px(tokens.radii.lg))
+            .rounded(px(dialog_radius))
             .overflow_hidden()
+            .when(modern, |card| card.clip_rounded())
             .border_1()
-            .border_color(rgba((theme.border << 8) | CONFIRM_BORDER_ALPHA))
+            .border_color(dialog_border)
             .shadow(crate::surface::theme_overlay_shadow(tokens))
             .flex()
             .flex_col()

@@ -1132,7 +1132,11 @@ pub(crate) fn toggle_button<H: ShellHost>(
     };
     let glyph = svg()
         .path(icon.path())
-        .size(px(t.metrics.sidebar_collapse_icon_size))
+        .size(px(if t.is_modern_shell() {
+            16.0
+        } else {
+            t.metrics.sidebar_collapse_icon_size
+        }))
         .text_color(rgb(t.ui.text_muted));
     let dot_ring = if compact {
         rgb(t.ui.bg_elevated)
@@ -1345,7 +1349,11 @@ fn rail_panel_toggle<H: ShellHost>(
     });
     let glyph = svg()
         .path(icon.path())
-        .size(px(t.metrics.sidebar_collapse_icon_size))
+        .size(px(if t.is_modern_shell() {
+            16.0
+        } else {
+            t.metrics.sidebar_collapse_icon_size
+        }))
         .text_color(rgb(t.ui.text_muted));
     let owner = cx.weak_entity();
     let id = match side {

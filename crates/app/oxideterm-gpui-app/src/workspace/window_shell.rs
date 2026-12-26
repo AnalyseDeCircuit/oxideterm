@@ -463,6 +463,7 @@ pub(in crate::workspace) struct WorkspaceWindowNativeStyle {
     applied_vibrancy: Option<(NativeVibrancyMode, bool)>,
     applied_window_opacity: Option<f32>,
     applied_window_decorations: Option<gpui::WindowDecorations>,
+    applied_traffic_light_position: Option<(f32, f32)>,
 }
 
 fn next_linux_window_decoration_request(
@@ -498,6 +499,7 @@ impl WorkspaceWindowNativeStyle {
             applied_vibrancy: None,
             applied_window_opacity: None,
             applied_window_decorations: None,
+            applied_traffic_light_position: None,
         }
     }
 
@@ -520,7 +522,7 @@ impl WorkspaceWindowNativeStyle {
                     window.refresh();
                 }));
         }
-        let (vibrancy_mode, window_opacity, corner_style, use_system_titlebar) =
+        let (vibrancy_mode, window_opacity, corner_style, use_system_titlebar, traffic_light_pos) =
             session.read_with(cx, |session, _cx| {
                 let settings = session.settings_store.settings();
                 (
@@ -528,8 +530,22 @@ impl WorkspaceWindowNativeStyle {
                     normalized_window_opacity(settings.appearance.window_opacity),
                     settings.appearance.corner_style,
                     settings.appearance.use_system_titlebar,
+                    (
+                        session.tokens.metrics.traffic_light_x,
+                        session.tokens.metrics.traffic_light_y,
+                    ),
                 )
             });
+        #[cfg(target_os = "macos")]
+        if self.applied_traffic_light_position != Some(traffic_light_pos) {
+            window.set_traffic_light_position(gpui::point(
+                px(traffic_light_pos.0),
+                px(traffic_light_pos.1),
+            ));
+            self.applied_traffic_light_position = Some(traffic_light_pos);
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = traffic_light_pos;
         let desired_decorations =
             oxideterm_gpui_platform::linux_window_decorations(use_system_titlebar);
         if let Some(requested) = next_linux_window_decoration_request(

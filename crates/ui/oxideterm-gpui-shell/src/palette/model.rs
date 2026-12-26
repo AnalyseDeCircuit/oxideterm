@@ -218,6 +218,7 @@ pub fn command_palette_connection_preview<A>(
     tokens: &oxideterm_theme::ThemeTokens,
     item: &PaletteItem<A>,
 ) -> gpui::Stateful<gpui::Div> {
+    let modern = tokens.is_modern_shell();
     // Keep the list stationary while keyboard selection changes. Long names wrap
     // and scroll here instead of being truncated again in the detail view.
     div()
@@ -229,7 +230,14 @@ pub fn command_palette_connection_preview<A>(
         .h(px(COMMAND_PALETTE_CONNECTION_PREVIEW_HEIGHT))
         .overflow_y_scroll()
         .border_t_1()
-        .border_color(rgb(tokens.ui.border))
+        .border_color(if modern {
+            oxideterm_gpui_ui::hairline_divider_color(tokens, false)
+        } else {
+            rgb(tokens.ui.border)
+        })
+        .when(modern, |preview| {
+            preview.bg(oxideterm_gpui_ui::control_soft_fill_color(tokens))
+        })
         .px(px(12.0))
         .py(px(8.0))
         .text_size(px(12.0))

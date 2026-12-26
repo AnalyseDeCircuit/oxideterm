@@ -1250,13 +1250,14 @@ impl Workspace {
             )
         };
         let center = self.with_sender(center, cx);
+        let merge_tabs = t.is_modern_shell() && !zen && env.titlebar_visible && tabbar_visible;
         let top = if env.titlebar_visible {
             t.metrics.titlebar_height
         } else {
             0.
         };
         let panel_top = |rail: &RailState| {
-            top + if rail.floating() && tabbar_visible {
+            top + if rail.floating() && tabbar_visible && !merge_tabs {
                 t.metrics.tabbar_height
             } else {
                 0.
@@ -1471,12 +1472,19 @@ impl Workspace {
             )
             .into_any_element()]);
         overlays.extend(self.transients.render_tooltip(&t));
+        let mut tab_bar = tabbar_visible.then(|| {
+            self.rails
+                .tab_row(self.strip.clone().into_any_element(), true, true, &env, cx)
+        });
+        let merged_tabs = merge_tabs.then(|| tab_bar.take()).flatten();
         ShellContent::Frame(ShellFrameSlots {
             root,
             background: self
                 .window_wallpaper()
                 .and_then(|bg| self.wallpaper_layer(bg)),
-            title_row: env.titlebar_visible.then(|| self.titlebar(w, &env, cx)),
+            title_row: env
+                .titlebar_visible
+                .then(|| self.titlebar(w, &env, merged_tabs, cx)),
             left_rail: self
                 .rails
                 .left
@@ -1490,10 +1498,7 @@ impl Workspace {
             left_panel,
             right_panel,
             center,
-            tab_bar: tabbar_visible.then(|| {
-                self.rails
-                    .tab_row(self.strip.clone().into_any_element(), true, true, &env, cx)
-            }),
+            tab_bar,
             overlays,
             environment: env,
         })
@@ -1950,6 +1955,8 @@ impl Workspace {
                 rgb(t.ui.shell_bg())
             },
             translucent: self.window_wallpaper().is_some(),
+            in_titlebar: t.is_modern_shell()
+                && !self.settings.read(cx).settings(cx).sidebar_ui.zen_mode,
             leading_margin: 0.,
             filler: None,
             quick_actions,

@@ -10,6 +10,9 @@ use oxideterm_workspace::TabKind;
 // Quiet idle rail chrome keeps peripheral icons secondary to foreground
 // terminal/editor content, lifting cleanly to full brightness on hover.
 const CONTEXT_RAIL_IDLE_OPACITY: f32 = 0.78;
+// Modern mode lowers peripheral rail noise further so the right tools rail
+// stays quiet until hovered or active.
+const CONTEXT_RAIL_MODERN_IDLE_OPACITY: f32 = 0.64;
 // Recess unavailable context-rail buttons further when AI is off or the
 // workspace is not focused on a terminal/host surface.
 const CONTEXT_RAIL_MUTED_IDLE_OPACITY: f32 = 0.45;
@@ -32,11 +35,26 @@ pub fn context_rail_icon_button_options(
     dimmed: bool,
 ) -> IconButtonOptions {
     let muted = !active && dimmed;
+    let modern = tokens.is_modern_shell();
+    let active_bg = if modern {
+        if tokens.ui.is_light() {
+            rgb(tokens.ui.bg_card)
+        } else {
+            rgb(tokens.ui.bg_elevated)
+        }
+    } else {
+        active_background
+    };
+    let active_border = if modern {
+        gpui::rgba((tokens.ui.border_strong << 8) | if tokens.ui.is_light() { 0x88 } else { 0x78 })
+    } else {
+        control_border_color(tokens)
+    };
     IconButtonOptions {
         radius: ButtonRadius::Md,
         has_background: active,
-        background: active.then_some(active_background),
-        border: active.then(|| control_border_color(tokens)),
+        background: active.then_some(active_bg),
+        border: active.then_some(active_border),
         hover_background: Some(rgb(tokens.ui.bg_hover)),
         hover_opacity: if active {
             None
@@ -49,6 +67,8 @@ pub fn context_rail_icon_button_options(
             1.0
         } else if muted {
             CONTEXT_RAIL_MUTED_IDLE_OPACITY
+        } else if modern {
+            CONTEXT_RAIL_MODERN_IDLE_OPACITY
         } else {
             CONTEXT_RAIL_IDLE_OPACITY
         },
@@ -70,7 +90,11 @@ pub fn activity_button(
     } else {
         tokens.ui.bg
     };
-    let glyph_size = (tokens.metrics.activity_icon_glyph_size - 2.0).max(15.0);
+    let glyph_size = if tokens.is_modern_shell() {
+        16.0
+    } else {
+        (tokens.metrics.activity_icon_glyph_size - 2.0).max(15.0)
+    };
     let button = icon_button(
         tokens,
         svg()
@@ -83,10 +107,11 @@ pub fn activity_button(
     button
         .relative()
         .mb(px(tokens.metrics.activity_icon_gap))
-        .when(
-            tokens.is_modern_shell() && active && active_background.a >= 0.99,
-            |icon_el| icon_el.shadow(oxideterm_gpui_ui::surface::theme_card_shadow(tokens)),
-        )
+        .when(tokens.is_modern_shell() && active, |icon_el| {
+            icon_el
+                .rounded(px(12.0))
+                .shadow(oxideterm_gpui_ui::surface::modern_pill_shadow(tokens))
+        })
         .when(badge_count > 0, |icon_el| {
             icon_el.child(
                 div()

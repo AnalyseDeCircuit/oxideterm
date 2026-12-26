@@ -26,7 +26,11 @@ pub fn page_header(
                 .child(
                     div()
                         .text_size(px(tokens.metrics.ui_text_2xl))
-                        .font_weight(FontWeight::NORMAL)
+                        .font_weight(if tokens.is_modern_shell() {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::NORMAL
+                        })
                         .text_color(rgb(tokens.ui.text_heading))
                         .child(title.into()),
                 )

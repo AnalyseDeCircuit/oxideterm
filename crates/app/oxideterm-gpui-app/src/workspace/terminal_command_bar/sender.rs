@@ -814,4 +814,20 @@ impl CompactHost for WorkspaceApp {
     ) {
         self.toolbar_action(action, window, cx);
     }
+    fn submit_compact(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(document) = self
+            .terminal_command_sender
+            .read(cx)
+            .active_document_snapshot()
+        else {
+            return;
+        };
+        let sender_id = document.id;
+        if self.start_terminal_command_sender(sender_id, cx) {
+            self.terminal_command_sender.update(cx, |sender, cx| {
+                sender.clear_compact_text(sender_id, cx);
+            });
+            self.clear_ime_selection();
+        }
+    }
 }

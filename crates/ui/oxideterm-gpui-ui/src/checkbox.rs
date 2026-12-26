@@ -101,6 +101,17 @@ pub fn checkbox_with_state(
         CheckboxState::Checked => gpui::Toggled::True,
         CheckboxState::Indeterminate => gpui::Toggled::Mixed,
     };
+    let modern = tokens.is_modern_shell();
+    let unchecked_border = if modern {
+        if theme.is_light() {
+            crate::surface::color_with_alpha(theme.border_strong, 0x85)
+        } else {
+            rgba(0xffffff3d)
+        }
+    } else {
+        // Derive a high-contrast boundary from theme text instead of passive dividers.
+        rgba((theme.text << 8) | CHECKBOX_UNCHECKED_BORDER_ALPHA)
+    };
     let checkbox = div()
         .id(id)
         .role(gpui::Role::CheckBox)
@@ -124,21 +135,33 @@ pub fn checkbox_with_state(
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(tokens.radii.xs))
+                .rounded(px(if modern {
+                    tokens.radii.xs.max(5.0)
+                } else {
+                    tokens.radii.xs
+                }))
                 .border_1()
                 .border_color(if selected {
                     rgb(theme.accent)
                 } else {
-                    // Derive a high-contrast boundary from theme text instead of passive dividers.
-                    rgba((theme.text << 8) | CHECKBOX_UNCHECKED_BORDER_ALPHA)
+                    unchecked_border
                 })
                 .bg(if selected {
                     rgba((theme.accent << 8) | CHECKBOX_CHECKED_BG_ALPHA)
+                } else if modern {
+                    crate::surface::control_field_fill_color(tokens)
                 } else {
                     rgba((theme.bg << 8) | CHECKBOX_UNCHECKED_BG_ALPHA)
                 })
                 .when(options.focused, |box_el| {
                     box_el.shadow(checkbox_focus_ring(tokens))
+                })
+                .when(!options.focused && modern, |box_el| {
+                    box_el.shadow(if selected {
+                        crate::surface::modern_primary_button_shadow(tokens)
+                    } else {
+                        crate::surface::modern_input_shadow(tokens, false)
+                    })
                 })
                 .child(mark),
         );

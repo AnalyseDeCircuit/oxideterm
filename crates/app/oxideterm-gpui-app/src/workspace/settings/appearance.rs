@@ -18,13 +18,16 @@ impl WorkspaceApp {
         );
         if matches!(
             action,
-            AppearanceAction::Mode(_) | AppearanceAction::Corner(_)
+            AppearanceAction::Mode(_) | AppearanceAction::UiStyle(_) | AppearanceAction::Corner(_)
         ) {
             self.close_settings_select();
         }
         if matches!(
             action,
-            AppearanceAction::Mode(_) | AppearanceAction::Corner(_) | AppearanceAction::Scheme(_)
+            AppearanceAction::Mode(_)
+                | AppearanceAction::UiStyle(_)
+                | AppearanceAction::Corner(_)
+                | AppearanceAction::Scheme(_)
         ) {
             self.blur_text_inputs(cx);
             self.finish_settings_slider_drag(cx);

@@ -84,11 +84,19 @@ fn mix_rgb(base: u32, toward: u32, amount: f32) -> u32 {
 pub fn toast(tokens: &ThemeTokens, view: ToastView) -> AnyElement {
     let animation_id = gpui::ElementId::Name(format!("toast-motion-{}", view.id).into());
     let metrics = toast_layout_metrics(tokens);
+    let modern = tokens.is_modern_shell();
+    let default_border = if modern && !tokens.ui.is_light() {
+        rgba(0xffffff22)
+    } else if modern {
+        crate::surface::control_border_color(tokens)
+    } else {
+        rgb(tokens.ui.border)
+    };
     let (accent, surface_rgb, border_color, icon_path) = match view.variant {
         ToastVariant::Default => (
             tokens.ui.accent,
             tokens.ui.bg_elevated,
-            rgb(tokens.ui.border),
+            default_border,
             "lucide/info.svg",
         ),
         ToastVariant::Success => (
@@ -149,7 +157,11 @@ pub fn toast(tokens: &ThemeTokens, view: ToastView) -> AnyElement {
         .size(px(metrics.icon_box))
         .flex_none()
         .when(!single_line, |badge| badge.mt(px(1.0)))
-        .rounded(px(tokens.radii.sm))
+        .rounded(px(if modern {
+            tokens.radii.md.max(8.0)
+        } else {
+            tokens.radii.sm
+        }))
         .bg(rgba((accent << 8) | 0x1a))
         .border_1()
         .border_color(rgba((accent << 8) | 0x38))
@@ -185,7 +197,12 @@ pub fn toast(tokens: &ThemeTokens, view: ToastView) -> AnyElement {
         .when(!single_line, |toast| toast.items_start())
         .gap(px(metrics.gap))
         .overflow_hidden()
-        .rounded(px(tokens.radii.lg))
+        .rounded(px(if modern {
+            tokens.radii.lg.max(14.0)
+        } else {
+            tokens.radii.lg
+        }))
+        .when(modern, |toast| toast.clip_rounded())
         .border_1()
         .border_color(border_color)
         .pl(px(metrics.pad_x))

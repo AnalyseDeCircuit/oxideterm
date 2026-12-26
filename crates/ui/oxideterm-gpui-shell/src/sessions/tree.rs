@@ -25,11 +25,15 @@ fn glyph(icon: LucideIcon, size: f32, color: Rgba) -> AnyElement {
         .into_any_element()
 }
 pub fn node_height(tokens: &ThemeTokens) -> f32 {
-    28.0_f32.max((tokens.metrics.ui_text_xs + 16.0).round())
+    if tokens.is_modern_shell() {
+        34.0_f32.max((tokens.metrics.ui_text_xs + 20.0).round())
+    } else {
+        28.0_f32.max((tokens.metrics.ui_text_xs + 16.0).round())
+    }
 }
 pub fn item_height(tokens: &ThemeTokens) -> f32 {
     if tokens.is_modern_shell() {
-        26.0_f32.max((tokens.metrics.ui_text_xs + 14.0).round())
+        30.0_f32.max((tokens.metrics.ui_text_xs + 18.0).round())
     } else {
         24.0_f32.max((tokens.metrics.ui_text_xs + 12.0).round())
     }
@@ -43,11 +47,13 @@ fn session_item_surface(tokens: &ThemeTokens, selected: bool) -> Div {
             } else {
                 rgb(theme.bg_elevated)
             };
+            let border =
+                rgba((theme.border_strong << 8) | if theme.is_light() { 0x88 } else { 0x78 });
             div()
                 .bg(surface)
                 .border_1()
-                .border_color(oxideterm_gpui_ui::control_border_color(tokens))
-                .shadow(oxideterm_gpui_ui::surface::theme_card_shadow(tokens))
+                .border_color(border)
+                .shadow(oxideterm_gpui_ui::surface::modern_pill_shadow(tokens))
         } else {
             let hover_bg = oxideterm_gpui_ui::control_soft_hover_color(tokens);
             div().hover(move |style| style.bg(hover_bg))
@@ -75,7 +81,7 @@ pub fn session_row_accent_bar(theme: AppUiColors) -> Div {
 pub fn node_row(tokens: &ThemeTokens, selected: bool, accent_bar: bool, height: f32) -> Div {
     let theme = tokens.ui;
     let radius = if tokens.is_modern_shell() {
-        tokens.radii.md
+        tokens.radii.md.max(10.0)
     } else {
         tokens.radii.sm
     };
@@ -195,7 +201,11 @@ impl NodeHeader<'_> {
                 .flex_1()
                 .truncate()
                 .text_size(px(text_size))
-                .font_weight(gpui::FontWeight::MEDIUM)
+                .font_weight(if tokens.is_modern_shell() {
+                    gpui::FontWeight::SEMIBOLD
+                } else {
+                    gpui::FontWeight::MEDIUM
+                })
                 .text_color(row_text)
                 .debug_selector(move || title_selector)
                 .child(display_node_title),
@@ -277,14 +287,22 @@ pub fn node(
         .w_full()
         .flex()
         .flex_col()
+        .when(tokens.is_modern_shell(), |el| el.pb(px(4.0)))
         .child(header)
         .when(!children.is_empty(), |row| {
-            row.child(motions.render(
-                key,
-                tokens,
-                div().w_full().flex().flex_col().children(children),
-                None,
-            ))
+            row.child(
+                motions.render(
+                    key,
+                    tokens,
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .when(tokens.is_modern_shell(), |list| list.gap(px(2.0)))
+                        .children(children),
+                    None,
+                ),
+            )
         })
         .into_any_element()
 }
@@ -320,7 +338,7 @@ pub fn terminal(
         .flex_row()
         .items_center()
         .rounded(px(if modern {
-            tokens.radii.md
+            tokens.radii.md.max(10.0)
         } else {
             tokens.radii.sm
         }))
@@ -442,7 +460,7 @@ pub fn action(
         .items_center()
         .relative()
         .rounded(px(if modern {
-            tokens.radii.md
+            tokens.radii.md.max(10.0)
         } else {
             tokens.radii.sm
         }))
@@ -463,8 +481,10 @@ pub fn action(
         .when(active && modern, |row| {
             row.bg(active_surface)
                 .border_1()
-                .border_color(oxideterm_gpui_ui::control_border_color(tokens))
-                .shadow(oxideterm_gpui_ui::surface::theme_card_shadow(tokens))
+                .border_color(rgba(
+                    (theme.border_strong << 8) | if theme.is_light() { 0x88 } else { 0x78 },
+                ))
+                .shadow(oxideterm_gpui_ui::surface::modern_pill_shadow(tokens))
         })
         .when(active && !modern, |row| {
             row.bg(rgba((theme.accent << 8) | SESSION_ROW_SELECTED_BG_ALPHA))

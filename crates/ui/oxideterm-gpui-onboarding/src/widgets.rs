@@ -94,18 +94,32 @@ pub(crate) fn grouped_surface(
     has_background: bool,
     rows: Vec<AnyElement>,
 ) -> Div {
+    let modern = tokens.is_modern_shell();
     let mut card = div()
         .w_full()
         .min_w(px(0.0))
-        .rounded(px(tokens.radii.lg))
+        .rounded(px(if modern {
+            tokens.radii.lg.max(14.0)
+        } else {
+            tokens.radii.lg
+        }))
+        .when(modern, |card| card.clip_rounded())
         .border_1()
-        .border_color(rgba((tokens.ui.border << 8) | ONBOARDING_CARD_BORDER_ALPHA))
+        .border_color(if modern {
+            oxideterm_gpui_ui::control_border_color(tokens)
+        } else {
+            rgba((tokens.ui.border << 8) | ONBOARDING_CARD_BORDER_ALPHA)
+        })
         .bg(card_bg(tokens, has_background))
         .overflow_hidden()
         .flex()
         .flex_col();
     if !has_background {
-        card = oxideterm_gpui_ui::theme_card_surface_shadow(card, tokens);
+        card = if modern {
+            card.shadow(oxideterm_gpui_ui::modern_pill_shadow(tokens))
+        } else {
+            oxideterm_gpui_ui::theme_card_surface_shadow(card, tokens)
+        };
     }
     for (index, row) in rows.into_iter().enumerate() {
         if index > 0 {

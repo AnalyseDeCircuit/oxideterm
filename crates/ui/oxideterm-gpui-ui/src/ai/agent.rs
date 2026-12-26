@@ -103,7 +103,11 @@ pub fn ai_agent_header(
         .px(px(AI_AGENT_HEADER_PX))
         .py(px(AI_AGENT_HEADER_PY))
         .border_b_1()
-        .border_color(rgb(tokens.ui.border))
+        .border_color(if tokens.is_modern_shell() {
+            crate::surface::hairline_divider_color(tokens, false)
+        } else {
+            rgb(tokens.ui.border)
+        })
         .child(
             div()
                 .flex()
@@ -126,7 +130,11 @@ pub fn ai_agent_toolbar(tokens: &ThemeTokens) -> Div {
         .px(px(AI_AGENT_HEADER_PX))
         .py(px(AI_AGENT_TOOLBAR_PY))
         .border_b_1()
-        .border_color(rgb(tokens.ui.border))
+        .border_color(if tokens.is_modern_shell() {
+            crate::surface::hairline_divider_color(tokens, false)
+        } else {
+            rgb(tokens.ui.border)
+        })
         .flex()
         .flex_col()
         .gap(px(tokens.spacing.two))
@@ -150,7 +158,11 @@ pub fn ai_agent_footer(tokens: &ThemeTokens) -> Div {
         .px(px(AI_AGENT_HEADER_PX))
         .py(px(AI_AGENT_HEADER_PY))
         .border_t_1()
-        .border_color(rgb(tokens.ui.border))
+        .border_color(if tokens.is_modern_shell() {
+            crate::surface::hairline_divider_color(tokens, false)
+        } else {
+            rgb(tokens.ui.border)
+        })
         .flex()
         .flex_col()
         .gap(px(tokens.spacing.three))

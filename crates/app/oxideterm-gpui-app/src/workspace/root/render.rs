@@ -1395,9 +1395,16 @@ impl WorkspaceApp {
                 this.go_to_tab(8, window, cx);
             }))
         });
+        let (mut tab_bar, content) =
+            self.render_tab_groups(content, tabbar_visible, &environment, window, cx);
+        let merged_tabs =
+            (self.tokens.is_modern_shell() && !zen_mode && environment.titlebar_visible)
+                .then(|| tab_bar.take())
+                .flatten();
+        let tabs_in_titlebar = merged_tabs.is_some();
         let title_row = environment
             .titlebar_visible
-            .then(|| self.render_title_bar(window, &environment, cx));
+            .then(|| self.render_title_bar(window, &environment, merged_tabs, cx));
         let left_rail = self
             .rails
             .left
@@ -1413,15 +1420,13 @@ impl WorkspaceApp {
             !self.rails.left.collapsed(),
             &environment,
             effective_titlebar_height
-                + if self.rails.left.floating() && tabbar_visible {
+                + if self.rails.left.floating() && tabbar_visible && !tabs_in_titlebar {
                     self.tokens.metrics.tabbar_height
                 } else {
                     0.
                 },
             cx,
         );
-        let (tab_bar, content) =
-            self.render_tab_groups(content, tabbar_visible, &environment, window, cx);
         let owner = cx.entity().downgrade();
         // Both columns must finish measuring before a drag target can be invalidated.
         let content = div()
@@ -1444,7 +1449,7 @@ impl WorkspaceApp {
             right_visible,
             &environment,
             effective_titlebar_height
-                + if self.rails.right.floating() && tabbar_visible {
+                + if self.rails.right.floating() && tabbar_visible && !tabs_in_titlebar {
                     self.tokens.metrics.tabbar_height
                 } else {
                     0.

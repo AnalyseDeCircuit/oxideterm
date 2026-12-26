@@ -24,11 +24,20 @@ pub struct TauriTableMetrics {
 
 impl TauriTableMetrics {
     pub fn from_tokens(tokens: &ThemeTokens) -> Self {
+        let modern = tokens.is_modern_shell();
         // Table geometry follows the active density while type remains stable.
         Self {
-            header_min_height: tokens.metrics.ui_button_default_height,
+            header_min_height: if modern {
+                tokens.metrics.ui_button_default_height + 2.0
+            } else {
+                tokens.metrics.ui_button_default_height
+            },
             row_min_height: tokens.metrics.ui_button_default_height,
-            padding_x: tokens.spacing.two,
+            padding_x: if modern {
+                tokens.spacing.three
+            } else {
+                tokens.spacing.two
+            },
             padding_y: tokens.spacing.one + tokens.spacing.one / 2.0,
             header_text_size: tokens.metrics.ui_text_xs,
         }
@@ -58,6 +67,7 @@ pub fn tauri_table_header(
     colors: TauriTableColors,
     metrics: TauriTableMetrics,
 ) -> Div {
+    let modern = tokens.is_modern_shell();
     div()
         .min_h(px(metrics.header_min_height))
         .flex()
@@ -65,10 +75,18 @@ pub fn tauri_table_header(
         .px(px(metrics.padding_x))
         .py(px(metrics.padding_y))
         .border_b_1()
-        .border_color(colors.header_border)
+        .border_color(if modern {
+            crate::surface::hairline_divider_color(tokens, false)
+        } else {
+            colors.header_border
+        })
         .bg(colors.header_bg)
         .text_size(px(metrics.header_text_size))
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(if modern {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        })
         .text_color(rgb(tokens.ui.text_muted))
 }
 

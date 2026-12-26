@@ -41,8 +41,9 @@ impl Render for WorkspaceShell {
         let mut left_rail = slots.left_rail;
         let mut right_rail = slots.right_rail;
         let mut overlays: [Option<AnyElement>; 2] = [None, None];
-        // Split groups render their strips inside the center instead of the tab bar slot.
-        let toolbar = if !env.tabbar_visible {
+        // Split groups render their strips inside the center instead of the tab bar slot;
+        // Modern mode merges the tab bar into the titlebar, leaving `slots.tab_bar` empty.
+        let toolbar = if !env.tabbar_visible || slots.tab_bar.is_none() {
             0.
         } else {
             env.tokens.metrics.tabbar_height
@@ -136,14 +137,30 @@ impl Render for WorkspaceShell {
         }
         let use_sheet = !env.zen_mode && env.tokens.is_modern_shell();
         let solid_chrome = env.chrome_background.a >= 0.99;
-        let sheet_radius = env.tokens.radii.lg;
-        let has_left_chrome = left_rail.is_some() || left.drawer.is_some();
-        let has_right_chrome = right_rail.is_some() || right.drawer.is_some();
+        let sheet_radius = oxideterm_gpui_ui::surface::modern_workspace_sheet_radius(&env.tokens);
         let title_row = slots.title_row.filter(|_| !env.zen_mode);
-        let top_gutter = if title_row.is_some() { 0.0 } else { 4.0 };
-        let bottom_gutter = 6.0;
-        let left_gutter = if has_left_chrome { 2.0 } else { 6.0 };
-        let right_gutter = if has_right_chrome { 2.0 } else { 6.0 };
+        let top_gutter = if title_row.is_some() { 2.0 } else { 10.0 };
+        let bottom_gutter = 10.0;
+        let left_gutter = 10.0;
+        let right_gutter = 10.0;
+        let sheet_bg = gpui::rgb(env.tokens.ui.bg);
+        let sheet_border = {
+            // Blend smoothly across luminance instead of snapping at `is_light()` so
+            // light/dark appearance crossfades animate the sheet rim without a jump.
+            let r = ((env.tokens.ui.bg >> 16) & 0xff) as f32 / 255.0;
+            let g = ((env.tokens.ui.bg >> 8) & 0xff) as f32 / 255.0;
+            let b = (env.tokens.ui.bg & 0xff) as f32 / 255.0;
+            let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            let light_t = ((luma - 0.18) / (0.65 - 0.18)).clamp(0.0, 1.0);
+            let light_rgba = gpui::rgba((env.tokens.ui.border_strong << 8) | 0xd9);
+            let dark_rgba = gpui::rgba(0xffffff26);
+            gpui::Rgba {
+                r: dark_rgba.r + (light_rgba.r - dark_rgba.r) * light_t,
+                g: dark_rgba.g + (light_rgba.g - dark_rgba.g) * light_t,
+                b: dark_rgba.b + (light_rgba.b - dark_rgba.b) * light_t,
+                a: dark_rgba.a + (light_rgba.a - dark_rgba.a) * light_t,
+            }
+        };
         let main_content = div()
             .flex_1()
             .debug_selector(|| "workspace-main-content".into())
@@ -155,51 +172,30 @@ impl Render for WorkspaceShell {
             .children(left.content_press.or(right.content_press));
         let center = if use_sheet {
             // Frame the workspace tab strip and active canvas inside one
-            // cohesive rounded sheet over the unified matte outer chrome.
+            // cohesive GPU-clipped rounded sheet over the matte outer chrome.
+            // Drop shadow paints outside `clip_rounded()`, while background,
+            // children, and border clip cleanly to the exact 20px curve in both
+            // solid and wallpaper/frosted-glass modes.
             let sheet = div()
                 .flex_1()
-                .size_full()
+                .w_full()
+                .min_h_0()
                 .relative()
+                .flex()
+                .flex_col()
+                .overflow_hidden()
                 .rounded(px(sheet_radius))
-                .when(solid_chrome, |sheet| {
-                    sheet
-                        .bg(gpui::rgb(env.tokens.ui.bg))
-                        .shadow(oxideterm_gpui_ui::surface::theme_card_shadow(&env.tokens))
-                })
-                .child(
-                    div()
-                        .size_full()
-                        .relative()
-                        .flex()
-                        .flex_col()
-                        .overflow_hidden()
-                        .children(slots.tab_bar)
-                        .child(main_content)
-                        // GPUI clips children to rectangular bounds rather than corner radii;
-                        // in solid mode, mask the four outer corner triangles with the exact
-                        // chrome fill so square child backgrounds never bleed past the curve.
-                        .when(solid_chrome, |clip| {
-                            clip.child(
-                                div()
-                                    .absolute()
-                                    .inset(px(-sheet_radius))
-                                    .rounded(px(sheet_radius * 2.0))
-                                    .border(px(sheet_radius))
-                                    .border_color(env.chrome_background),
-                            )
-                        }),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(px(sheet_radius))
-                        .border_1()
-                        .border_color(env.divider),
-                );
+                .clip_rounded()
+                .when(solid_chrome, |sheet| sheet.bg(sheet_bg))
+                .border_1()
+                .border_color(sheet_border)
+                .shadow(oxideterm_gpui_ui::surface::modern_sheet_shadow(&env.tokens))
+                .children(slots.tab_bar)
+                .child(main_content);
             div()
                 .flex_1()
                 .min_w(px(env.tokens.metrics.min_main_width))
+                .min_h_0()
                 .h_full()
                 .flex()
                 .flex_col()
@@ -234,7 +230,9 @@ impl Render for WorkspaceShell {
                     .relative()
                     .flex_row()
                     .overflow_hidden()
-                    .when(use_sheet && solid_chrome, |row| row.bg(env.chrome_background))
+                    .when(use_sheet && solid_chrome, |row| {
+                        row.bg(env.chrome_background)
+                    })
                     .children(chrome(left_rail))
                     .children(chrome(left.drawer))
                     .child(center)

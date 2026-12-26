@@ -334,32 +334,50 @@ impl WebSender {
         let draft =
             zeroize::Zeroizing::new(m.active_compact_draft().unwrap_or_default().to_owned());
         self.compact.update(cx, |f, cx| f.sync_value(&draft, cx));
-        let run = icon_button_with_tooltip(
-            tokens,
-            if running {
-                LucideIcon::Square
-            } else {
-                LucideIcon::Play
-            }
-            .path(),
-            14.,
-            rgb(tokens.ui.text_muted),
-            IconButtonOptions::opaque_toolbar(24., ButtonRadius::Md),
-            i18n.t(if running {
-                "terminal.sender.stop"
-            } else {
-                "terminal.sender.start"
-            }),
-            "sender-run",
-            true,
-            cx.listener(move |s, _, _, cx| {
+        let has_draft = !draft.is_empty();
+        let run = if tokens.is_modern_shell() {
+            dock::compact_submit_button(
+                tokens,
+                has_draft,
+                running,
+                cx.listener(move |s, _, _, cx| {
+                    if running {
+                        s.model.update(cx, |m, cx| m.stop(id, cx));
+                    } else {
+                        s.run(id, cx);
+                    }
+                    cx.stop_propagation();
+                }),
+            )
+        } else {
+            icon_button_with_tooltip(
+                tokens,
                 if running {
-                    s.model.update(cx, |m, cx| m.stop(id, cx));
+                    LucideIcon::Square
                 } else {
-                    s.run(id, cx);
+                    LucideIcon::Play
                 }
-            }),
-        );
+                .path(),
+                14.,
+                rgb(tokens.ui.text_muted),
+                IconButtonOptions::opaque_toolbar(24., ButtonRadius::Md),
+                i18n.t(if running {
+                    "terminal.sender.stop"
+                } else {
+                    "terminal.sender.start"
+                }),
+                "sender-run",
+                true,
+                cx.listener(move |s, _, _, cx| {
+                    if running {
+                        s.model.update(cx, |m, cx| m.stop(id, cx));
+                    } else {
+                        s.run(id, cx);
+                    }
+                }),
+            )
+            .into_any_element()
+        };
         dock::compact_sender(
             tokens,
             background,
@@ -377,7 +395,7 @@ impl WebSender {
                     let _ = owner.update(cx, |s, cx| s.toolbar_action(action, w, cx));
                 }
             },
-            Some(run.into_any_element()),
+            Some(run),
         )
     }
 }

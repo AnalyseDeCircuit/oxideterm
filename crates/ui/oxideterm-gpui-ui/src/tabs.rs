@@ -8,6 +8,7 @@ pub fn segmented_tabs(tokens: &ThemeTokens) -> Div {
 }
 
 pub fn tabs_list(tokens: &ThemeTokens) -> Div {
+    let modern = tokens.is_modern_shell();
     div()
         .h(px(tokens.metrics.ui_tabs_list_height))
         .flex()
@@ -15,11 +16,22 @@ pub fn tabs_list(tokens: &ThemeTokens) -> Div {
         .items_center()
         .justify_center()
         .gap(px(2.0))
-        .p(px(2.0))
-        .rounded(px(tokens.radii.md))
+        .p(px(if modern { 3.0 } else { 2.0 }))
+        .rounded(px(if modern {
+            tokens.radii.md.max(10.0)
+        } else {
+            tokens.radii.md
+        }))
         .border_1()
-        .border_color(crate::surface::control_border_color(tokens))
+        .border_color(if modern && !tokens.ui.is_light() {
+            rgba(0xffffff16)
+        } else {
+            crate::surface::control_border_color(tokens)
+        })
         .bg(crate::surface::control_soft_fill_color(tokens))
+        .when(modern, |track| {
+            track.shadow(crate::surface::modern_input_shadow(tokens, false))
+        })
         .text_color(rgb(tokens.ui.text_muted))
 }
 
@@ -29,7 +41,13 @@ pub fn segmented_tab(tokens: &ThemeTokens, label: String, selected: bool) -> Div
 
 pub fn tabs_trigger(tokens: &ThemeTokens, label: String, selected: bool) -> Div {
     let theme = tokens.ui;
+    let modern = tokens.is_modern_shell();
     let focus_ring = crate::button::tauri_focus_visible_ring(tokens);
+    let pill_radius = if modern {
+        tokens.radii.sm.max(7.0)
+    } else {
+        tokens.radii.sm
+    };
     let active_pill_bg = if theme.is_light() {
         theme.bg_card
     } else {
@@ -42,11 +60,19 @@ pub fn tabs_trigger(tokens: &ThemeTokens, label: String, selected: bool) -> Div 
             div()
                 .absolute()
                 .inset_0()
-                .rounded(px(tokens.radii.sm))
+                .rounded(px(pill_radius))
                 .border_1()
-                .border_color(crate::surface::control_border_color(tokens))
+                .border_color(if modern && !theme.is_light() {
+                    rgba(0xffffff22)
+                } else {
+                    crate::surface::control_border_color(tokens)
+                })
                 .bg(rgb(active_pill_bg))
-                .shadow(crate::surface::theme_card_shadow(tokens)),
+                .shadow(if modern {
+                    crate::surface::modern_control_shadow(tokens)
+                } else {
+                    crate::surface::theme_card_shadow(tokens)
+                }),
         )
     });
     div()
@@ -57,7 +83,7 @@ pub fn tabs_trigger(tokens: &ThemeTokens, label: String, selected: bool) -> Div 
         .justify_center()
         .whitespace_nowrap()
         .cursor_pointer()
-        .rounded(px(tokens.radii.sm))
+        .rounded(px(pill_radius))
         .px(px(tokens.metrics.ui_tabs_trigger_padding_x))
         .py(px(tokens.metrics.ui_tabs_trigger_padding_y))
         .bg(rgba(0x00000000))

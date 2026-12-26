@@ -135,13 +135,23 @@ pub fn ai_model_selector_dropdown(
     tokens: &ThemeTokens,
     placement: AiModelSelectorPlacement,
 ) -> Div {
+    let modern = tokens.is_modern_shell();
     let panel =
         crate::surface::material_surface(tokens, div(), crate::surface::MaterialRole::Popover)
             .w(px(MODEL_SELECTOR_DROPDOWN_WIDTH))
             .overflow_hidden()
-            .rounded(px(tokens.radii.lg))
+            .rounded(px(if modern {
+                tokens.radii.lg.max(14.0)
+            } else {
+                tokens.radii.lg
+            }))
+            .when(modern, |panel| panel.clip_rounded())
             .border_1()
-            .border_color(rgb(tokens.ui.border))
+            .border_color(if modern {
+                crate::surface::modern_popover_border_color(tokens)
+            } else {
+                rgb(tokens.ui.border)
+            })
             // Tauri dropdown menus are wheel boundaries: scrolling over the model
             // selector must never move the chat/sidebar underneath the overlay.
             .on_scroll(|_, _, cx| cx.stop_propagation())
@@ -156,24 +166,35 @@ pub fn ai_model_selector_search_bar(
     input: impl IntoElement,
     clear_button: Option<AnyElement>,
 ) -> Div {
+    let modern = tokens.is_modern_shell();
     div()
         .px(px(tokens.spacing.two))
         .pt(px(tokens.spacing.two))
-        .pb(px(tokens.spacing.one))
+        .pb(px(if modern { 6.0 } else { tokens.spacing.one }))
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap(px(tokens.spacing.one + tokens.spacing.one / 2.0))
-                .rounded(px(tokens.radii.xs))
+                .rounded(px(if modern {
+                    tokens.radii.md.max(8.0)
+                } else {
+                    tokens.radii.xs
+                }))
                 .border_1()
                 .border_color(if focused {
                     rgb(tokens.ui.accent)
+                } else if modern {
+                    crate::surface::control_border_color(tokens)
                 } else {
                     rgba(0x00000000)
                 })
-                .bg(rgba(0x00000000))
-                .px(px(tokens.spacing.two))
+                .bg(if modern {
+                    crate::surface::control_field_fill_color(tokens)
+                } else {
+                    rgba(0x00000000)
+                })
+                .px(px(if modern { 10.0 } else { tokens.spacing.two }))
                 .py(px(tokens.spacing.one + tokens.spacing.one / 2.0))
                 .child(div().min_w_0().flex_1().child(input))
                 .when_some(clear_button, |bar, clear_button| {
@@ -218,6 +239,7 @@ pub fn ai_model_selector_provider_header(
     has_key: bool,
     first: bool,
 ) -> Div {
+    let modern = tokens.is_modern_shell();
     div()
         .relative()
         .flex()
@@ -225,11 +247,15 @@ pub fn ai_model_selector_provider_header(
         .justify_between()
         .border_t_1()
         .border_b_1()
-        .border_color(bg_alpha(
-            tokens,
-            tokens.ui.border,
-            MODEL_SELECTOR_PROVIDER_BORDER_ALPHA,
-        ))
+        .border_color(if modern {
+            crate::surface::hairline_divider_color(tokens, false)
+        } else {
+            bg_alpha(
+                tokens,
+                tokens.ui.border,
+                MODEL_SELECTOR_PROVIDER_BORDER_ALPHA,
+            )
+        })
         .px(px(tokens.spacing.three))
         .py(px(tokens.spacing.one + tokens.spacing.one / 2.0))
         .when(first, |header| {
@@ -386,8 +412,19 @@ pub fn ai_model_selector_model_row(
     highlighted: bool,
     check_icon: Option<AnyElement>,
 ) -> Div {
+    let modern = tokens.is_modern_shell();
     let model = model.into();
+    let active_bg = crate::surface::color_with_alpha(
+        tokens.ui.accent,
+        if tokens.ui.is_light() { 0x16 } else { 0x24 },
+    );
+    let hover_bg = if modern {
+        crate::surface::control_soft_hover_color(tokens)
+    } else {
+        bg_alpha(tokens, tokens.ui.bg_hover, AI_HOVER_BG_ALPHA)
+    };
     let row = div()
+        .relative()
         .w_full()
         .flex()
         .items_center()
@@ -397,29 +434,58 @@ pub fn ai_model_selector_model_row(
         .text_size(px(ai_text_xs(tokens)))
         .cursor_pointer()
         .text_color(if active {
-            bg_alpha(
-                tokens,
-                tokens.ui.text,
-                (MODEL_SELECTOR_MODEL_ACTIVE_TEXT_ALPHA * 255.0).round() as u32,
-            )
+            if modern {
+                rgb(tokens.ui.text_heading)
+            } else {
+                bg_alpha(
+                    tokens,
+                    tokens.ui.text,
+                    (MODEL_SELECTOR_MODEL_ACTIVE_TEXT_ALPHA * 255.0).round() as u32,
+                )
+            }
         } else {
             muted_text(tokens, MODEL_SELECTOR_MODEL_INACTIVE_TEXT_ALPHA)
         })
-        .bg(if highlighted {
-            bg_alpha(tokens, tokens.ui.bg_hover, AI_HOVER_BG_ALPHA)
-        } else {
-            rgba(0x00000000)
-        })
-        .hover(|style| {
-            // Keyboard highlight and pointer hover use the same Radix menu
-            // active-row treatment; active rows keep their checkmark emphasis.
-            if active {
-                style
+        .when(!modern, |row| {
+            row.bg(if highlighted {
+                bg_alpha(tokens, tokens.ui.bg_hover, AI_HOVER_BG_ALPHA)
             } else {
-                style
-                    .bg(bg_alpha(tokens, tokens.ui.bg_hover, AI_HOVER_BG_ALPHA))
-                    .text_color(muted_text(tokens, AI_MUTED_TEXT_70_ALPHA))
-            }
+                rgba(0x00000000)
+            })
+            .hover(|style| {
+                // Keyboard highlight and pointer hover use the same Radix menu
+                // active-row treatment; active rows keep their checkmark emphasis.
+                if active {
+                    style
+                } else {
+                    style
+                        .bg(bg_alpha(tokens, tokens.ui.bg_hover, AI_HOVER_BG_ALPHA))
+                        .text_color(muted_text(tokens, AI_MUTED_TEXT_70_ALPHA))
+                }
+            })
+        })
+        .when(modern, |row| {
+            row.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .mx(px(6.0))
+                    .my(px(1.0))
+                    .rounded(px(tokens.radii.md.max(8.0)))
+                    .bg(if active {
+                        active_bg
+                    } else if highlighted {
+                        hover_bg
+                    } else {
+                        rgba(0x00000000)
+                    })
+                    .when(!active, |surface| {
+                        surface.hover(move |style| style.bg(hover_bg))
+                    }),
+            )
+            .when(!active, |row| {
+                row.hover(|style| style.text_color(rgb(tokens.ui.text)))
+            })
         });
 
     if active {
@@ -450,20 +516,26 @@ pub fn ai_model_selector_footer(
     icon: impl IntoElement,
     label: impl Into<String>,
 ) -> Div {
+    let modern = tokens.is_modern_shell();
+    let outer_radius = if modern {
+        tokens.radii.lg.max(14.0)
+    } else {
+        tokens.radii.lg
+    };
     let child_radius =
-        crate::modal::rounded_shell_child_radius((tokens.radii.lg - tokens.spacing.one).max(0.0));
+        crate::modal::rounded_shell_child_radius((outer_radius - tokens.spacing.one).max(0.0));
     div()
         .border_t_1()
-        .border_color(bg_alpha(
-            tokens,
-            tokens.ui.border,
-            MODEL_SELECTOR_FOOTER_BORDER_ALPHA,
-        ))
-        .p(px(tokens.spacing.one))
+        .border_color(if modern {
+            crate::surface::hairline_divider_color(tokens, false)
+        } else {
+            bg_alpha(tokens, tokens.ui.border, MODEL_SELECTOR_FOOTER_BORDER_ALPHA)
+        })
+        .p(px(if modern { 6.0 } else { tokens.spacing.one }))
         .child(
             div()
                 .w_full()
-                .h(px(26.0))
+                .h(px(if modern { 28.0 } else { 26.0 }))
                 .flex()
                 .items_center()
                 .gap(px(tokens.spacing.two))
@@ -472,10 +544,13 @@ pub fn ai_model_selector_footer(
                 .text_size(px(ai_text_xs(tokens)))
                 .text_color(rgb(tokens.ui.text_muted))
                 .cursor_pointer()
-                .hover(|style| {
-                    style
-                        .bg(rgb(tokens.ui.bg_hover))
-                        .text_color(rgb(tokens.ui.text))
+                .hover({
+                    let hover_bg = if modern {
+                        crate::surface::control_soft_hover_color(tokens)
+                    } else {
+                        rgb(tokens.ui.bg_hover)
+                    };
+                    move |style| style.bg(hover_bg).text_color(rgb(tokens.ui.text))
                 })
                 .child(
                     div()
@@ -492,12 +567,18 @@ pub fn ai_model_selector_footer_primary(
     icon: impl IntoElement,
     label: impl Into<String>,
 ) -> Div {
+    let modern = tokens.is_modern_shell();
+    let outer_radius = if modern {
+        tokens.radii.lg.max(14.0)
+    } else {
+        tokens.radii.lg
+    };
     let child_radius =
-        crate::modal::rounded_shell_child_radius((tokens.radii.lg - tokens.spacing.one).max(0.0));
+        crate::modal::rounded_shell_child_radius((outer_radius - tokens.spacing.one).max(0.0));
     div()
         .min_w_0()
         .flex_1()
-        .h(px(26.0))
+        .h(px(if modern { 28.0 } else { 26.0 }))
         .flex()
         .items_center()
         .gap(px(tokens.spacing.two))
@@ -506,10 +587,13 @@ pub fn ai_model_selector_footer_primary(
         .text_size(px(ai_text_xs(tokens)))
         .text_color(rgb(tokens.ui.text_muted))
         .cursor_pointer()
-        .hover(|style| {
-            style
-                .bg(rgb(tokens.ui.bg_hover))
-                .text_color(rgb(tokens.ui.text))
+        .hover({
+            let hover_bg = if modern {
+                crate::surface::control_soft_hover_color(tokens)
+            } else {
+                rgb(tokens.ui.bg_hover)
+            };
+            move |style| style.bg(hover_bg).text_color(rgb(tokens.ui.text))
         })
         .child(
             div()
@@ -527,33 +611,31 @@ pub fn ai_model_selector_footer_bar(
     primary: impl IntoElement,
     trailing_actions: Vec<AnyElement>,
 ) -> Div {
+    let modern = tokens.is_modern_shell();
+    let border = if modern {
+        crate::surface::hairline_divider_color(tokens, false)
+    } else {
+        bg_alpha(tokens, tokens.ui.border, MODEL_SELECTOR_FOOTER_BORDER_ALPHA)
+    };
     div()
         .w_full()
         .border_t_1()
-        .border_color(bg_alpha(
-            tokens,
-            tokens.ui.border,
-            MODEL_SELECTOR_FOOTER_BORDER_ALPHA,
-        ))
-        .p(px(tokens.spacing.one))
+        .border_color(border)
+        .p(px(if modern { 6.0 } else { tokens.spacing.one }))
         .flex()
         .items_center()
         .gap(px(tokens.spacing.one))
         .child(primary)
         .when(!trailing_actions.is_empty(), |bar| {
-            bar.child(div().flex_none().w(px(1.0)).h(px(14.0)).bg(bg_alpha(
-                tokens,
-                tokens.ui.border,
-                MODEL_SELECTOR_FOOTER_BORDER_ALPHA,
-            )))
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(px(2.0))
-                    .children(trailing_actions),
-            )
+            bar.child(div().flex_none().w(px(1.0)).h(px(14.0)).bg(border))
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(2.0))
+                        .children(trailing_actions),
+                )
         })
 }
 

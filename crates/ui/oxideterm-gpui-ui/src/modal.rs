@@ -387,13 +387,33 @@ pub fn rounded_shell_child_radius(radius: f32) -> f32 {
 
 pub fn dialog_content(tokens: &ThemeTokens) -> Div {
     let theme = tokens.ui;
+    let modern = tokens.is_modern_shell();
+    let radius = if modern {
+        tokens.radii.lg.max(16.0)
+    } else {
+        tokens.radii.lg
+    };
+    let border = if modern {
+        if theme.is_light() {
+            rgba((theme.border_strong << 8) | 0xb8)
+        } else {
+            rgba(0xffffff22)
+        }
+    } else {
+        rgba((theme.border << 8) | 0xb3)
+    };
     let content =
         crate::surface::material_surface(tokens, div(), crate::surface::MaterialRole::Dialog)
             .w(px(tokens.metrics.modal_width))
-            .rounded(px(tokens.radii.lg))
+            .rounded(px(radius))
             .overflow_hidden()
             .border_1()
-            .border_color(rgba((theme.border << 8) | 0xb3));
+            .border_color(border);
+    let content = if modern {
+        content.clip_rounded()
+    } else {
+        content
+    };
     crate::surface::theme_overlay_surface_shadow(content, tokens)
 }
 
@@ -406,6 +426,12 @@ pub fn modal_header(tokens: &ThemeTokens, title: String, subtitle: String) -> An
 
 pub fn dialog_header(tokens: &ThemeTokens) -> Div {
     let theme = tokens.ui;
+    let modern = tokens.is_modern_shell();
+    let radius = if modern {
+        tokens.radii.lg.max(16.0)
+    } else {
+        tokens.radii.lg
+    };
     div()
         .flex()
         .flex_col()
@@ -416,10 +442,14 @@ pub fn dialog_header(tokens: &ThemeTokens) -> Div {
         // Tauri DialogContent uses rounded + overflow-hidden; GPUI edge
         // children need matching corners so painted header backgrounds cannot
         // show rectangular pixels outside the shell radius.
-        .rounded_t(px(rounded_shell_child_radius(tokens.radii.lg)))
+        .rounded_t(px(rounded_shell_child_radius(radius)))
         .bg(rgba((theme.bg_panel << 8) | 0x26))
         .border_b_1()
-        .border_color(rgba((theme.border << 8) | 0x80))
+        .border_color(if modern {
+            crate::surface::hairline_divider_color(tokens, false)
+        } else {
+            rgba((theme.border << 8) | 0x80)
+        })
 }
 
 pub fn dialog_title(tokens: &ThemeTokens, title: String) -> Div {

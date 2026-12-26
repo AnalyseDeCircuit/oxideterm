@@ -1,6 +1,6 @@
 use gpui::{
     Div, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div,
-    px, relative, rgb, rgba, svg,
+    prelude::FluentBuilder as _, px, relative, rgb, rgba, svg,
 };
 use oxideterm_theme::ThemeTokens;
 
@@ -10,6 +10,7 @@ use crate::{
 };
 
 pub fn search_panel(tokens: &ThemeTokens) -> Div {
+    let modern = tokens.is_modern_shell();
     crate::surface::material_surface(tokens, div(), crate::surface::MaterialRole::Popover)
         .absolute()
         .top(px(12.0))
@@ -19,9 +20,18 @@ pub fn search_panel(tokens: &ThemeTokens) -> Div {
         .flex()
         .flex_col()
         .overflow_hidden()
-        .rounded(px(tokens.radii.lg))
+        .rounded(px(if modern {
+            tokens.radii.lg.max(14.0)
+        } else {
+            tokens.radii.lg
+        }))
+        .when(modern, |panel| panel.clip_rounded())
         .border_1()
-        .border_color(crate::surface::control_hover_border_color(tokens))
+        .border_color(if modern {
+            crate::surface::modern_popover_border_color(tokens)
+        } else {
+            crate::surface::control_hover_border_color(tokens)
+        })
         .shadow(crate::surface::theme_overlay_shadow(tokens))
         .occlude()
         .text_size(px(tokens.metrics.ui_text_sm))
@@ -44,6 +54,7 @@ pub fn search_input_height(line_count: usize, line_height: f32) -> f32 {
 }
 
 pub fn search_mode_button(tokens: &ThemeTokens, text: &'static str, selected: bool) -> Div {
+    let modern = tokens.is_modern_shell();
     let accent = tokens.ui.accent;
     icon_button(
         tokens,
@@ -56,14 +67,24 @@ pub fn search_mode_button(tokens: &ThemeTokens, text: &'static str, selected: bo
             .child(text)
             .into_any_element(),
         IconButtonOptions {
-            background: selected.then_some(rgba((accent << 8) | 0x33)),
-            hover_background: selected.then_some(rgba((accent << 8) | 0x4d)),
+            radius: if modern {
+                crate::button::ButtonRadius::Md
+            } else {
+                crate::button::ButtonRadius::Sm
+            },
+            background: selected.then_some(rgba((accent << 8) | if modern { 0x24 } else { 0x33 })),
+            hover_background: selected
+                .then_some(rgba((accent << 8) | if modern { 0x36 } else { 0x4d })),
             border: Some(if selected {
-                rgb(accent)
+                if modern {
+                    rgba((accent << 8) | 0x66)
+                } else {
+                    rgb(accent)
+                }
             } else {
                 rgba(0x00000000)
             }),
-            idle_opacity: if selected { 1.0 } else { 0.6 },
+            idle_opacity: if selected { 1.0 } else { 0.65 },
             ..IconButtonOptions::compact(26.0)
         },
     )

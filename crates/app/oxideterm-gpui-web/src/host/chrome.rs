@@ -88,6 +88,7 @@ impl Workspace {
         &self,
         window: &Window,
         env: &ShellEnvironment,
+        center_tabs: Option<AnyElement>,
         cx: &Context<Self>,
     ) -> AnyElement {
         let t = &self.tokens;
@@ -136,6 +137,7 @@ impl Workspace {
             right_controls: None,
             left_fill: status.into_any_element(),
             right_fill: div().flex_1().into_any_element(),
+            center_tabs,
             background_tasks: None,
             floating_toggle: Some(self.rails.titlebar_floating_button(
                 TitlebarStyle::new(t),

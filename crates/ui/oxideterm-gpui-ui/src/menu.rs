@@ -25,6 +25,13 @@ pub(crate) struct MenuChromeSpec {
 }
 
 pub(crate) fn menu_chrome_spec(tokens: &ThemeTokens) -> MenuChromeSpec {
+    if tokens.is_modern_shell() {
+        return MenuChromeSpec {
+            // 14px outer shell minus 6px container padding yields an exact 8px concentric item radius.
+            surface_radius: tokens.radii.lg.max(14.0),
+            item_radius: tokens.radii.md.max(8.0),
+        };
+    }
     MenuChromeSpec {
         surface_radius: tokens.radii.lg,
         item_radius: tokens.radii.md,
@@ -32,8 +39,14 @@ pub(crate) fn menu_chrome_spec(tokens: &ThemeTokens) -> MenuChromeSpec {
 }
 
 pub(crate) fn menu_surface_chrome(tokens: &ThemeTokens) -> Div {
+    let modern = tokens.is_modern_shell();
     let chrome = menu_chrome_spec(tokens);
     let elevation = surface_chrome(tokens, SurfaceOptions::new(SurfaceKind::ElevatedPopover));
+    let border_color = if modern {
+        crate::surface::modern_popover_border_color(tokens)
+    } else {
+        elevation.border
+    };
     // All floating menu variants share one elevation, UI font, and corner contract.
     let surface = material_surface(tokens, div(), MaterialRole::Popover)
         .when(crate::modal::backdrop_blur_allowed(), |surface| {
@@ -45,8 +58,9 @@ pub(crate) fn menu_surface_chrome(tokens: &ThemeTokens) -> Div {
         })
         .overflow_hidden()
         .rounded(px(chrome.surface_radius))
+        .when(modern, |surface| surface.clip_rounded())
         .border_1()
-        .border_color(elevation.border)
+        .border_color(border_color)
         .font_family(crate::tauri_ui_font_family(tokens.metrics.font_family))
         .text_color(rgb(tokens.ui.text));
     theme_overlay_surface_shadow(surface, tokens)
@@ -128,9 +142,14 @@ pub enum MenuItemKind {
 }
 
 pub fn menu_content(tokens: &ThemeTokens) -> Div {
+    let padding = if tokens.is_modern_shell() {
+        tokens.metrics.ui_menu_padding.max(6.0)
+    } else {
+        tokens.metrics.ui_menu_padding
+    };
     menu_surface_chrome(tokens)
         .min_w(px(tokens.metrics.ui_menu_min_width))
-        .p(px(tokens.metrics.ui_menu_padding))
+        .p(px(padding))
 }
 
 pub fn menu_item(
@@ -235,11 +254,16 @@ pub fn menu_label(tokens: &ThemeTokens, label: impl Into<String>, inset: bool) -
 }
 
 pub fn menu_separator(tokens: &ThemeTokens) -> Div {
+    let color = if tokens.is_modern_shell() {
+        crate::surface::hairline_divider_color(tokens, false)
+    } else {
+        color_with_alpha(tokens.ui.border, MENU_SEPARATOR_ALPHA)
+    };
     div()
         .mx(px(tokens.metrics.ui_menu_item_padding_x * 0.5))
         .my(px(tokens.metrics.ui_menu_padding))
         .h(px(1.0))
-        .bg(color_with_alpha(tokens.ui.border, MENU_SEPARATOR_ALPHA))
+        .bg(color)
 }
 
 pub fn menu_shortcut(tokens: &ThemeTokens, shortcut: impl Into<String>) -> Div {

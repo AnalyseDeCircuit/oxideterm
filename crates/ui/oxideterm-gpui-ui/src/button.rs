@@ -536,22 +536,45 @@ pub fn action_chip(
     icon: Option<AnyElement>,
     options: ActionChipOptions,
 ) -> Div {
+    let modern = tokens.is_modern_shell();
     let foreground = action_chip_foreground(tokens, options);
     let border = if options.active {
-        rgba((tokens.ui.accent << 8) | 0x88)
+        rgba((tokens.ui.accent << 8) | if modern { 0x70 } else { 0x88 })
+    } else if modern {
+        crate::surface::control_border_color(tokens)
     } else {
         rgba((tokens.ui.border << 8) | 0x66)
     };
     let background = if options.active {
-        rgba((tokens.ui.accent << 8) | 0x20)
+        let active_alpha = if modern {
+            if tokens.ui.is_light() { 0x16 } else { 0x24 }
+        } else {
+            0x20
+        };
+        rgba((tokens.ui.accent << 8) | active_alpha)
+    } else if modern {
+        crate::surface::control_soft_fill_color(tokens)
     } else {
         rgba(0x00000000)
     };
-    let hover_background = rgb(tokens.ui.bg_hover);
+    let hover_background = if modern {
+        crate::surface::control_soft_hover_color(tokens)
+    } else {
+        rgb(tokens.ui.bg_hover)
+    };
     let hover_border = rgba((tokens.ui.accent << 8) | 0x66);
     let hover_text_color = options
         .hover_text_tone
         .map(|tone| action_chip_text_tone_color(tokens, tone));
+    let radius = if modern {
+        match options.radius {
+            ButtonRadius::None => 0.0,
+            ButtonRadius::Sm => tokens.radii.sm.max(6.0),
+            ButtonRadius::Md => tokens.radii.md.max(8.0),
+        }
+    } else {
+        button_radius_px(tokens, options.radius)
+    };
 
     // Action chips are compact command-popover controls. They centralize the
     // pill shape without owning business actions or text measurement.
@@ -565,10 +588,13 @@ pub fn action_chip(
             chip.max_w(px(max_width))
         })
         .px(px(options.padding_x))
-        .rounded(px(button_radius_px(tokens, options.radius)))
+        .rounded(px(radius))
         .border_1()
         .border_color(border)
         .bg(background)
+        .when(modern && options.active && !options.disabled, |chip| {
+            chip.shadow(crate::surface::modern_pill_shadow(tokens))
+        })
         .flex()
         .items_center()
         .justify_center()
@@ -943,6 +969,7 @@ pub fn split_footer_button(
 fn button_base(tokens: &ThemeTokens, options: ButtonOptions, has_background: bool) -> Div {
     let theme = tokens.ui;
     let metrics = tokens.metrics;
+    let modern = tokens.is_modern_shell();
     let (height, padding_x, width) = match options.size {
         ButtonSize::Default => (
             metrics.ui_button_default_height,
@@ -965,12 +992,40 @@ fn button_base(tokens: &ThemeTokens, options: ButtonOptions, has_background: boo
             Some(metrics.ui_button_icon_size),
         ),
     };
-    let radius = button_radius_px(tokens, options.radius);
+    let radius = if modern {
+        match options.radius {
+            ButtonRadius::None => 0.0,
+            ButtonRadius::Sm => tokens.radii.sm.max(8.0),
+            ButtonRadius::Md => tokens.radii.md.max(10.0),
+        }
+    } else {
+        button_radius_px(tokens, options.radius)
+    };
     let (bg, border, text) = match options.variant {
         ButtonVariant::Default => (rgb(theme.text), rgba(0x00000000), rgb(theme.bg)),
+        ButtonVariant::Secondary if modern => {
+            if theme.is_light() {
+                (
+                    rgb(theme.bg_card),
+                    color_with_alpha(theme.border_strong, 0x5c),
+                    rgb(theme.text_heading),
+                )
+            } else {
+                (rgba(0xffffff0f), rgba(0xffffff1c), rgb(theme.text_heading))
+            }
+        }
         ButtonVariant::Secondary => (
             crate::surface::control_soft_fill_color(tokens),
             crate::surface::control_border_color(tokens),
+            rgb(theme.text),
+        ),
+        ButtonVariant::Outline if modern => (
+            rgba(0x00000000),
+            if theme.is_light() {
+                color_with_alpha(theme.border_strong, 0x66)
+            } else {
+                rgba(0xffffff1c)
+            },
             rgb(theme.text),
         ),
         ButtonVariant::Outline => (
@@ -1008,7 +1063,7 @@ fn button_base(tokens: &ThemeTokens, options: ButtonOptions, has_background: boo
     } else {
         metrics.ui_text_sm
     };
-    div()
+    let mut button = div()
         .h(px(height))
         .when_some(width, |this, width| this.w(px(width)))
         .px(px(padding_x))
@@ -1030,7 +1085,22 @@ fn button_base(tokens: &ThemeTokens, options: ButtonOptions, has_background: boo
             CursorStyle::OperationNotAllowed
         } else {
             CursorStyle::PointingHand
-        })
+        });
+    if modern && !options.disabled {
+        button = match options.variant {
+            ButtonVariant::Default | ButtonVariant::Destructive => {
+                button.shadow(crate::surface::modern_primary_button_shadow(tokens))
+            }
+            ButtonVariant::Secondary => {
+                button.shadow(crate::surface::modern_control_shadow(tokens))
+            }
+            ButtonVariant::Outline if !has_background => {
+                button.shadow(crate::surface::modern_control_shadow(tokens))
+            }
+            _ => button,
+        };
+    }
+    button
 }
 
 fn button_radius_px(tokens: &ThemeTokens, radius: ButtonRadius) -> f32 {

@@ -35,7 +35,11 @@ pub fn ai_sidebar_header(
         .px(px(tokens.spacing.three))
         .py(px(tokens.spacing.two))
         .border_b_1()
-        .border_color(bg_alpha(tokens, tokens.ui.border, AI_HEADER_BORDER_ALPHA))
+        .border_color(if tokens.is_modern_shell() {
+            crate::surface::hairline_divider_color(tokens, false)
+        } else {
+            bg_alpha(tokens, tokens.ui.border, AI_HEADER_BORDER_ALPHA)
+        })
         .child(
             div()
                 .flex()
@@ -162,22 +166,46 @@ pub fn ai_chat_input_chips(tokens: &ThemeTokens) -> Div {
 }
 
 pub fn ai_chat_input_frame(tokens: &ThemeTokens, focused: bool) -> Div {
+    let modern = tokens.is_modern_shell();
+    let theme = tokens.ui;
+    let radius = if modern {
+        tokens.radii.lg.max(14.0)
+    } else {
+        tokens.radii.lg
+    };
+    let fill = if modern {
+        if theme.is_light() {
+            rgb(theme.bg_card)
+        } else {
+            rgb(theme.bg_elevated)
+        }
+    } else {
+        crate::surface::control_field_fill_color(tokens)
+    };
+    let idle_border = if modern {
+        rgba((theme.border_strong << 8) | if theme.is_light() { 0x99 } else { 0x80 })
+    } else {
+        crate::surface::control_border_color(tokens)
+    };
     // The frame owns the only input surface; editor and footer remain transparent.
-    // Use `radii.lg` so nested `radii.md` send/stop buttons remain concentric.
+    // Use `radii.lg` (or 14px in Modern) so nested send/stop buttons remain concentric.
     div()
         .relative()
         .w_full()
         .min_w_0()
         .flex()
         .flex_col()
-        .rounded(px(tokens.radii.lg))
+        .rounded(px(radius))
         .border_1()
         .border_color(if focused {
-            rgb(tokens.ui.accent)
+            rgb(theme.accent)
         } else {
-            crate::surface::control_border_color(tokens)
+            idle_border
         })
-        .bg(crate::surface::control_field_fill_color(tokens))
+        .bg(fill)
+        .when(modern, |frame| {
+            frame.shadow(crate::surface::modern_pill_shadow(tokens))
+        })
 }
 
 pub fn ai_chat_input_editor(tokens: &ThemeTokens, editor: impl IntoElement) -> Div {
@@ -236,12 +264,30 @@ pub fn ai_send_button(
 ) -> Div {
     // Tauri ChatInput uses bespoke footer buttons, but keyboard focus still
     // follows browser :focus-visible. Keep that ring centralized in the button layer.
+    let modern = tokens.is_modern_shell();
+    let (bg, fg) = if modern {
+        if tokens.ui.is_light() {
+            (rgb(tokens.ui.text_heading), rgb(tokens.ui.bg_card))
+        } else {
+            (rgb(tokens.ui.text_heading), rgb(tokens.ui.bg_panel))
+        }
+    } else {
+        (rgb(tokens.ui.accent), rgb(tokens.ui.accent_text))
+    };
     div()
         .px(px(tokens.spacing.two + tokens.spacing.one / 2.0))
-        .py(px(tokens.spacing.one / 2.0))
-        .rounded(px(tokens.radii.md))
-        .bg(rgb(tokens.ui.accent))
-        .text_color(rgb(tokens.ui.accent_text))
+        .py(px(if modern {
+            tokens.spacing.one
+        } else {
+            tokens.spacing.one / 2.0
+        }))
+        .rounded(px(if modern {
+            tokens.radii.md.max(10.0)
+        } else {
+            tokens.radii.md
+        }))
+        .bg(bg)
+        .text_color(fg)
         .text_size(px(ai_text_2xs(tokens)))
         .font_weight(FontWeight::BOLD)
         .opacity(if disabled { 0.35 } else { 1.0 })
@@ -395,21 +441,38 @@ pub fn ai_message_body(
     role: AiMessageRole,
     content: impl IntoElement,
 ) -> Div {
+    let modern = tokens.is_modern_shell();
     div()
         .w_full()
         .min_w_0()
         .mt(px(tokens.spacing.one))
         .when(role == AiMessageRole::User, |body| {
-            body.rounded(px(tokens.radii.md))
-                .border_1()
-                .border_color(bg_alpha(
-                    tokens,
-                    tokens.ui.accent,
-                    AI_USER_BUBBLE_BORDER_ALPHA,
-                ))
-                .bg(bg_alpha(tokens, tokens.ui.accent, AI_USER_BUBBLE_BG_ALPHA))
-                .px(px(tokens.spacing.three))
-                .py(px(tokens.spacing.two))
+            body.rounded(px(if modern {
+                tokens.radii.lg.max(12.0)
+            } else {
+                tokens.radii.md
+            }))
+            .border_1()
+            .border_color(bg_alpha(
+                tokens,
+                tokens.ui.accent,
+                if modern {
+                    0x38
+                } else {
+                    AI_USER_BUBBLE_BORDER_ALPHA
+                },
+            ))
+            .bg(bg_alpha(
+                tokens,
+                tokens.ui.accent,
+                if modern {
+                    if tokens.ui.is_light() { 0x12 } else { 0x1c }
+                } else {
+                    AI_USER_BUBBLE_BG_ALPHA
+                },
+            ))
+            .px(px(if modern { 14.0 } else { tokens.spacing.three }))
+            .py(px(if modern { 10.0 } else { tokens.spacing.two }))
         })
         .child(content)
 }
