@@ -197,6 +197,7 @@ impl ConnectionsViews {
 
     pub fn send_preflight(
         &self,
+        runtime: tokio::runtime::Handle,
         mut config: SshConfig,
         title: String,
         intent: SshConnectionIntent,
@@ -223,6 +224,7 @@ impl ConnectionsViews {
             return;
         }
         crate::workers::preflight(
+            runtime,
             config,
             title,
             intent,

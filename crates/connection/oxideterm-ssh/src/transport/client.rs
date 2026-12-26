@@ -607,6 +607,150 @@ mod node_audit_tests {
     }
 }
 
+type DirectHandshake = Pin<
+    Box<dyn Future<Output = Result<client::Handle<NativeClientHandler>, SshTransportError>> + Send>,
+>;
+
+struct PendingHandshake {
+    host: String,
+    port: u16,
+    connection_key: String,
+    resume: oneshot::Sender<Box<NativeClientHandler>>,
+    handshake: DirectHandshake,
+}
+
+/// A clone only shares the right to resume this particular handshake once.
+#[derive(Clone, Default)]
+pub struct DirectPreflight(Option<Arc<parking_lot::Mutex<Option<PendingHandshake>>>>);
+
+// Like the socket itself, the rendezvous is not a configuration setting.
+impl PartialEq for DirectPreflight {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Eq for DirectPreflight {}
+
+impl SshConfig {
+    fn can_resume_direct(&self) -> bool {
+        self.strict_host_key_checking
+            && self.trust_host_key.is_none()
+            && self.expected_host_key_fingerprint.is_none()
+            && self.host_key_replacement.is_none()
+            && self.discovery_origin.is_none()
+            && self.proxy_chain.as_ref().is_none_or(Vec::is_empty)
+            && self.proxy_command.is_none()
+            && self.upstream_proxy.is_none()
+            && self.pre_connect_command.is_none()
+    }
+
+    pub async fn preflight_direct_terminal(&mut self) -> HostKeyStatus {
+        self.direct_preflight = Default::default();
+        if self.discovery_origin.is_some()
+            || self
+                .proxy_chain
+                .as_ref()
+                .is_some_and(|hops| !hops.is_empty())
+        {
+            return HostKeyStatus::Error {
+                message: "Routed SSH connections require route-aware host key verification".into(),
+            };
+        }
+        if !self.can_resume_direct() {
+            return crate::check_host_key_with_route(
+                &self.host,
+                self.port,
+                self.timeout_secs,
+                self.upstream_proxy.as_ref(),
+                self.proxy_command.as_ref(),
+                self.legacy_ssh_compatibility,
+                &self.ssh_algorithms,
+            )
+            .await;
+        }
+        self.start_direct_preflight()
+            .await
+            .unwrap_or_else(|error| HostKeyStatus::Error {
+                message: error.to_string(),
+            })
+    }
+
+    async fn start_direct_preflight(&mut self) -> Result<HostKeyStatus, SshTransportError> {
+        let options = self.direct_client_options()?;
+        let stream = dial_initial_tcp(&self.host, self.port, self.timeout_secs, None).await?;
+        let mut handler = NativeClientHandler::new(
+            self.host.clone(),
+            self.port,
+            true,
+            None,
+            None,
+            false,
+            None,
+            None,
+            Arc::new(RwLock::new(None)),
+            Arc::new(RwLock::new(None)),
+        )?;
+        let (report, mut status) = oneshot::channel();
+        let (resume, wait) = oneshot::channel();
+        let budget = Duration::from_secs(self.timeout_secs);
+        let slot = Arc::new(parking_lot::Mutex::new(None));
+        handler.preflight = Some(PreflightGate {
+            owner: Arc::downgrade(&slot),
+            report,
+            resume: wait,
+            timeout: budget,
+        });
+        let mut handshake: DirectHandshake =
+            Box::pin(client::connect_stream(Arc::new(options), stream, handler));
+        // Poll only to the server-key boundary. The normal transport continues the
+        // same future, with its own authorization, forwarding slots and audit sink.
+        let status = timeout(budget, async {
+            tokio::select! {
+                biased;
+                status = &mut status => match status {
+                    Ok(status) => Ok(status),
+                    Err(_) => handshake.as_mut().await.and(Err(SshTransportError::PreflightComplete)),
+                },
+                result = &mut handshake => match status.try_recv() {
+                    Ok(status) => Ok(status),
+                    Err(_) => result.and(Err(SshTransportError::PreflightComplete)),
+                }
+            }
+        }).await.map_err(|_| SshTransportError::Timeout)??;
+        if status == HostKeyStatus::Verified {
+            *slot.lock() = Some(PendingHandshake {
+                host: self.host.clone(),
+                port: self.port,
+                connection_key: self.connection_key(),
+                resume,
+                handshake,
+            });
+            self.direct_preflight.0 = Some(slot);
+        }
+        Ok(status)
+    }
+
+    fn direct_client_options(&self) -> Result<client::Config, SshTransportError> {
+        ssh_client_config_with_keepalive(
+            self.legacy_ssh_compatibility,
+            &self.ssh_algorithms,
+            self.keep_alive_interval_secs,
+            self.keep_alive_count_max,
+            self.ssh_channel_strategy.requires_dedicated_consumers(),
+        )
+    }
+
+    fn take_direct_preflight(&self) -> Option<PendingHandshake> {
+        let pending = self.direct_preflight.0.as_ref()?.lock().take()?;
+        (self.can_resume_direct()
+            && pending.host == self.host
+            && pending.port == self.port
+            && !pending.resume.is_closed()
+            && pending.connection_key == self.connection_key())
+        .then_some(pending)
+    }
+}
+
 impl SshTransportClient {
     pub fn new(config: SshConfig) -> Self {
         let audit = oxideterm_audit::AuditContext::current().map(|context| {
@@ -1677,38 +1821,6 @@ impl SshTransportClient {
         );
         let _turn = self.totp_turn(config.totp.as_ref()).await?;
         self.report_connection_progress(ConnectionTraceStage::OpeningTransport);
-        let stream: BoxedSshForwardStream = if let Some(proxy_command) = &config.proxy_command {
-            if config.upstream_proxy.is_some() {
-                return Err(SshTransportError::ConnectionFailed(
-                    "ProxyCommand cannot be combined with an upstream proxy".to_string(),
-                ));
-            }
-            Box::new(dial_proxy_command(proxy_command).await?)
-        } else {
-            log_upstream_proxy_path(&config.host, config.port, config.upstream_proxy.as_ref());
-            Box::new(
-                dial_initial_tcp(
-                    &config.host,
-                    config.port,
-                    config.timeout_secs,
-                    config.upstream_proxy.as_ref(),
-                )
-                .await?,
-            )
-        };
-        tracing::debug!(
-            target_host = config.host.as_str(),
-            target_port = config.port,
-            "SSH TCP stream established"
-        );
-
-        let client_config = ssh_client_config_with_keepalive(
-            config.legacy_ssh_compatibility,
-            &config.ssh_algorithms,
-            config.keep_alive_interval_secs,
-            config.keep_alive_count_max,
-            config.ssh_channel_strategy.requires_dedicated_consumers(),
-        )?;
         let mut handler = NativeClientHandler::new(
             config.host.clone(),
             config.port,
@@ -1733,13 +1845,55 @@ impl SshTransportClient {
             target_port = config.port,
             "SSH protocol handshake starting"
         );
-        self.report_connection_progress(ConnectionTraceStage::SshHandshake);
-        let mut handle = tokio::time::timeout(
-            Duration::from_secs(config.timeout_secs),
-            client::connect_stream(Arc::new(client_config), stream, handler),
-        )
-        .await
-        .map_err(|_| SshTransportError::Timeout)??;
+        let resumed = if let Some(pending) = config.take_direct_preflight() {
+            self.report_connection_progress(ConnectionTraceStage::SshHandshake);
+            pending
+                .resume
+                .send(Box::new(handler))
+                .map(|()| pending.handshake)
+                .map_err(|original| *original)
+        } else {
+            Err(handler)
+        };
+        let handshake = match resumed {
+            Ok(handshake) => handshake,
+            Err(handler) => {
+                let stream: BoxedSshForwardStream = if let Some(proxy_command) =
+                    &config.proxy_command
+                {
+                    if config.upstream_proxy.is_some() {
+                        return Err(SshTransportError::ConnectionFailed(
+                            "ProxyCommand cannot be combined with an upstream proxy".to_string(),
+                        ));
+                    }
+                    Box::new(dial_proxy_command(proxy_command).await?)
+                } else {
+                    log_upstream_proxy_path(
+                        &config.host,
+                        config.port,
+                        config.upstream_proxy.as_ref(),
+                    );
+                    Box::new(
+                        dial_initial_tcp(
+                            &config.host,
+                            config.port,
+                            config.timeout_secs,
+                            config.upstream_proxy.as_ref(),
+                        )
+                        .await?,
+                    )
+                };
+                self.report_connection_progress(ConnectionTraceStage::SshHandshake);
+                Box::pin(client::connect_stream(
+                    Arc::new(config.direct_client_options()?),
+                    stream,
+                    handler,
+                )) as DirectHandshake
+            }
+        };
+        let mut handle = tokio::time::timeout(Duration::from_secs(config.timeout_secs), handshake)
+            .await
+            .map_err(|_| SshTransportError::Timeout)??;
         tracing::debug!(
             target_host = config.host.as_str(),
             target_port = config.port,

@@ -473,14 +473,21 @@ impl ConnectionEntry {
         }
     }
 
-    fn summary_snapshot(&self) -> PoolConnectionSummarySnapshot {
+    fn summary_snapshot(
+        &self,
+    ) -> (
+        PoolConnectionSummarySnapshot,
+        ConnectionTopologyConsumerSummary,
+        ConnectionTopologyStatus,
+    ) {
+        let state = self.state.read().clone();
         let counts = topology_consumer_summary(&self.consumers.read());
-        PoolConnectionSummarySnapshot {
+        let summary = PoolConnectionSummarySnapshot {
             id: self.connection_id.clone(),
             host: self.config.host.clone(),
             port: self.config.port,
             username: self.config.username.clone(),
-            state: ConnectionPoolEntryState::from(&*self.state.read()),
+            state: ConnectionPoolEntryState::from(&state),
             ref_count: self.ref_count.load(Ordering::SeqCst),
             keep_alive: self.is_keep_alive(),
             created_at: self.created_at,
@@ -489,7 +496,8 @@ impl ConnectionEntry {
             has_sftp_session: counts.sftp > 0,
             forward_count: counts.port_forwards,
             parent_connection_id: self.parent_connection_id.read().clone(),
-        }
+        };
+        (summary, counts, ConnectionTopologyStatus::from(&state))
     }
 
     fn is_keep_alive(&self) -> bool {
@@ -940,10 +948,28 @@ impl SshConnectionHandle {
     }
 
     pub async fn clear_physical(&self) {
-        self.entry.discovery_watch.lock().take();
+        self.clear_physical_if_current(None).await;
+    }
+
+    async fn clear_physical_if_current(&self, expected: Option<Option<SshTransportIdentity>>) {
         // Keep the retired transport identity for its final lifecycle observations.
         let mut guard = self.entry.sftp.lock().await;
-        self.entry.physical.write().clear_transport();
+        if expected.is_some() && self.state() != ConnectionState::LinkDown {
+            return;
+        }
+        let mut slot = self.entry.physical.write();
+        if let Some(expected) = expected
+            && slot
+                .transport
+                .as_ref()
+                .map(|transport| SshTransportIdentity(Arc::downgrade(transport)))
+                != expected
+        {
+            return;
+        }
+        self.entry.discovery_watch.lock().take();
+        slot.clear_transport();
+        drop(slot);
         self.entry.sftp_generation.fetch_add(1, Ordering::AcqRel);
         guard.clear();
         *self.entry.sftp_state.write() = SftpSessionState::default();
@@ -1459,19 +1485,15 @@ impl SshConnectionRegistry {
     }
 
     fn has_only_idle_owners(&self, entry: &ConnectionEntry) -> bool {
+        let emitter = self.inner.node_event_emitter.read().clone();
         let consumers = entry.consumers.read();
         // Route bindings keep a shared connection addressable while idle. A
         // jump child holds a separate consumer for its use of the parent.
         consumers.is_empty()
             || (!entry.retire_when_unused
-                && self
-                    .inner
-                    .node_event_emitter
-                    .read()
-                    .as_ref()
-                    .is_some_and(|emitter| {
-                        emitter.only_bound_node_consumers(&entry.connection_id, &consumers)
-                    }))
+                && emitter.as_ref().is_some_and(|emitter| {
+                    emitter.only_bound_node_consumers(&entry.connection_id, &consumers)
+                }))
     }
 
     pub fn mark_state(
@@ -1813,9 +1835,19 @@ impl SshConnectionRegistry {
     }
 
     pub fn mark_link_down_cascade(&self, root_connection_id: &str) -> Vec<ConnectionInfo> {
-        if self.get(root_connection_id).is_none() {
+        self.link_down(root_connection_id, "link down", None)
+    }
+
+    fn link_down(
+        &self,
+        root_connection_id: &str,
+        reason: &str,
+        mut retired: Option<&mut Vec<(SshConnectionHandle, Option<SshTransportIdentity>)>>,
+    ) -> Vec<ConnectionInfo> {
+        let Some(root) = self.get(root_connection_id) else {
             return Vec::new();
-        }
+        };
+        let was_down = root.state() == ConnectionState::LinkDown;
         let descendants = self.descendant_edges(root_connection_id);
         let mut affected_children = Vec::with_capacity(descendants.len());
         let mut changed = Vec::new();
@@ -1827,9 +1859,6 @@ impl SshConnectionRegistry {
             let Some(handle) = self.get(&connection_id) else {
                 continue;
             };
-            if parent.is_some() {
-                affected_children.push(connection_id.clone());
-            }
             if !matches!(
                 handle.state(),
                 ConnectionState::Active
@@ -1840,6 +1869,7 @@ impl SshConnectionRegistry {
             ) {
                 continue;
             }
+            let identity = handle.transport_identity();
             if let Some(info) = self.mark_state_inner(
                 &connection_id,
                 ConnectionState::LinkDown,
@@ -1847,6 +1877,12 @@ impl SshConnectionRegistry {
                 "",
                 parent.as_deref(),
             ) {
+                if parent.is_some() {
+                    affected_children.push(connection_id);
+                }
+                if let Some(retired) = retired.as_mut() {
+                    retired.push((handle, identity));
+                }
                 changed.push(info);
             }
         }
@@ -1859,11 +1895,14 @@ impl SshConnectionRegistry {
                 "link_down",
                 affected_children,
             );
-            if emitted_status && let Some(emitter) = self.inner.node_event_emitter.read().clone() {
+            let emitter = self.inner.node_event_emitter.read().clone();
+            if (emitted_status || !was_down)
+                && let Some(emitter) = emitter
+            {
                 let _ = emitter.emit_state_from_connection(
                     root_connection_id,
                     &ConnectionState::LinkDown,
-                    "link down",
+                    reason,
                 );
             }
         }
@@ -1875,25 +1914,10 @@ impl SshConnectionRegistry {
         root_connection_id: &str,
         reason: impl AsRef<str>,
     ) -> Vec<ConnectionInfo> {
-        let reason = reason.as_ref();
-        let changed = self.mark_link_down_cascade(root_connection_id);
-        for info in &changed {
-            if let Some(handle) = self.get(&info.connection_id) {
-                // A transport-level failure means the pooled handle can no
-                // longer be trusted by SFTP, forwarding, or terminal recovery.
-                // Clear it before reconnect code decides whether it can reuse
-                // an existing physical connection.
-                handle.clear_physical().await;
-            }
-        }
-        if self.inner.by_id.contains_key(root_connection_id)
-            && let Some(emitter) = self.inner.node_event_emitter.read().clone()
-        {
-            let _ = emitter.emit_state_from_connection(
-                root_connection_id,
-                &ConnectionState::LinkDown,
-                reason,
-            );
+        let mut retired = Vec::new();
+        let changed = self.link_down(root_connection_id, reason.as_ref(), Some(&mut retired));
+        for (handle, identity) in retired {
+            handle.clear_physical_if_current(Some(identity)).await;
         }
         changed
     }
@@ -1908,53 +1932,77 @@ impl SshConnectionRegistry {
         timeout: Duration,
         force: bool,
     ) -> Vec<ConnectionInfo> {
-        let connection_ids = self
-            .list()
-            .into_iter()
-            .filter(|info| matches!(info.state, ConnectionState::Active | ConnectionState::Idle))
-            .map(|info| info.connection_id)
+        use futures_util::{StreamExt, stream};
+        const PROBE_CONCURRENCY: usize = 8;
+        // Futures belong to this round and are cancelled together on shutdown.
+        let candidates = self
+            .inner
+            .entries()
+            .filter(|entry| {
+                matches!(
+                    *entry.state.read(),
+                    ConnectionState::Active | ConnectionState::Idle
+                ) && !entry
+                    .config
+                    .ssh_channel_strategy
+                    .requires_dedicated_consumers()
+            })
+            .map(|entry| SshConnectionHandle {
+                entry: entry.value().clone(),
+            })
             .collect::<Vec<_>>();
+        let probes = stream::iter(candidates)
+            .map(|handle| async move {
+                let identity = handle.transport_identity();
+                let result = self
+                    .probe_active_connection(&handle, timeout, force, &identity)
+                    .await;
+                if result == ProbeConnectionStatus::Dead
+                    && matches!(
+                        handle.state(),
+                        ConnectionState::Active | ConnectionState::Idle
+                    )
+                    && handle.transport_identity() == identity
+                    && self
+                        .get(handle.connection_id())
+                        .is_some_and(|live| Arc::ptr_eq(&live.entry, &handle.entry))
+                {
+                    self.mark_transport_lost_cascade(
+                        handle.connection_id(),
+                        "keepalive probe failed",
+                    )
+                    .await
+                } else {
+                    Vec::new()
+                }
+            })
+            .buffer_unordered(PROBE_CONCURRENCY);
+        futures_util::pin_mut!(probes);
         let mut changed = Vec::new();
-        for connection_id in connection_ids {
-            if matches!(
-                self.probe_active_connection(&connection_id, timeout, force)
-                    .await,
-                ProbeConnectionStatus::Dead
-            ) {
-                changed.extend(
-                    self.mark_transport_lost_cascade(&connection_id, "keepalive probe failed")
-                        .await,
-                );
-            }
+        let mut seen = HashSet::new();
+        while let Some(result) = probes.next().await {
+            changed.extend(
+                result
+                    .into_iter()
+                    .filter(|info| seen.insert(info.connection_id.clone())),
+            );
         }
         changed
     }
 
     async fn probe_active_connection(
         &self,
-        connection_id: &str,
+        handle: &SshConnectionHandle,
         timeout: Duration,
         force: bool,
+        identity: &Option<SshTransportIdentity>,
     ) -> ProbeConnectionStatus {
-        let Some(handle) = self.get(connection_id) else {
-            return ProbeConnectionStatus::NotFound;
-        };
         if !matches!(
             handle.state(),
             ConnectionState::Active | ConnectionState::Idle
         ) {
             return ProbeConnectionStatus::NotApplicable;
         }
-        if handle
-            .config()
-            .ssh_channel_strategy
-            .requires_dedicated_consumers()
-        {
-            // Some one-channel appliances treat keepalive global requests as
-            // an unsupported second operation and close an otherwise healthy link.
-            return ProbeConnectionStatus::NotApplicable;
-        }
-
         let custom_interval_secs = handle.config().keep_alive_interval_secs;
         if !force
             && custom_interval_secs
@@ -1976,10 +2024,13 @@ impl SshConnectionRegistry {
             effective_active_probe_timeout(timeout, handle.recent_rtt(ACTIVE_PROBE_RTT_MAX_AGE));
         let fail_threshold = u64::from(handle.config().keep_alive_count_max.max(1));
 
-        match handle
+        let result = handle
             .probe_active_round_trip(effective_timeout, force)
-            .await
-        {
+            .await;
+        if &handle.transport_identity() != identity {
+            return ProbeConnectionStatus::NotApplicable;
+        }
+        match result {
             KeepaliveProbeResult::Ok => {
                 handle.entry.reset_heartbeat_failures();
                 handle.entry.touch();
@@ -2002,13 +2053,19 @@ impl SshConnectionRegistry {
                     return ProbeConnectionStatus::NotApplicable;
                 }
                 sleep(Duration::from_millis(1500)).await;
-                if matches!(
-                    handle.state(),
-                    ConnectionState::Disconnecting | ConnectionState::Disconnected
-                ) {
+                if &handle.transport_identity() != identity
+                    || matches!(
+                        handle.state(),
+                        ConnectionState::Disconnecting | ConnectionState::Disconnected
+                    )
+                {
                     return ProbeConnectionStatus::NotApplicable;
                 }
-                match handle.probe_alive(effective_timeout).await {
+                let confirmation = handle.probe_alive(effective_timeout).await;
+                if &handle.transport_identity() != identity {
+                    return ProbeConnectionStatus::NotApplicable;
+                }
+                match confirmation {
                     KeepaliveProbeResult::Ok => {
                         handle.entry.reset_heartbeat_failures();
                         handle.entry.touch();
@@ -2239,6 +2296,24 @@ impl SshConnectionRegistry {
         })
     }
 
+    pub(crate) fn connection_handles(&self) -> Vec<SshConnectionHandle> {
+        self.inner
+            .entries()
+            .map(|entry| SshConnectionHandle {
+                entry: entry.value().clone(),
+            })
+            .collect()
+    }
+
+    pub fn has_probe_candidates(&self) -> bool {
+        self.inner.entries().any(|entry| {
+            matches!(
+                *entry.state.read(),
+                ConnectionState::Active | ConnectionState::Idle
+            )
+        })
+    }
+
     pub fn list(&self) -> Vec<ConnectionInfo> {
         self.inner.entries().map(|entry| entry.info()).collect()
     }
@@ -2247,8 +2322,13 @@ impl SshConnectionRegistry {
         let mut summaries = self
             .inner
             .entries()
-            .map(|entry| ConnectionPoolEntrySummary::from_snapshot(entry.summary_snapshot()))
+            .map(|entry| ConnectionPoolEntrySummary::from_snapshot(entry.summary_snapshot().0))
             .collect::<Vec<_>>();
+        Self::sort_summaries(&mut summaries);
+        summaries
+    }
+
+    fn sort_summaries(summaries: &mut [ConnectionPoolEntrySummary]) {
         summaries.sort_by(|left, right| {
             left.username
                 .cmp(&right.username)
@@ -2256,7 +2336,6 @@ impl SshConnectionRegistry {
                 .then_with(|| left.port.cmp(&right.port))
                 .then_with(|| left.id.cmp(&right.id))
         });
-        summaries
     }
 
     pub fn set_keep_alive(&self, connection_id: &str, keep_alive: bool) -> Option<ConnectionInfo> {
@@ -2405,30 +2484,76 @@ impl SshConnectionRegistry {
         ConnectionPoolMonitorStats::from_snapshots(snapshots, idle_timeout_secs)
     }
 
+    pub fn monitor_pool_snapshot(
+        &self,
+        include_topology: bool,
+    ) -> (
+        ConnectionPoolMonitorStats,
+        Vec<ConnectionPoolEntrySummary>,
+        Option<ConnectionTopologySnapshot>,
+    ) {
+        let idle_timeout = self.inner.config.read().idle_timeout.map(|d| d.as_secs());
+        let mut summaries = Vec::new();
+        let mut nodes = include_topology.then(Vec::new);
+        let rows = self.inner.entries().map(|entry| {
+            let (summary, consumers, status) = entry.summary_snapshot();
+            let row = PoolConnectionMonitorSnapshot {
+                is_active: matches!(summary.state, ConnectionPoolEntryState::Active),
+                is_idle: matches!(summary.state, ConnectionPoolEntryState::Idle),
+                is_reconnecting: matches!(summary.state, ConnectionPoolEntryState::Reconnecting),
+                is_link_down: matches!(summary.state, ConnectionPoolEntryState::LinkDown),
+                ref_count: summary.ref_count,
+                has_sftp_session: summary.has_sftp_session,
+                terminal_count: summary.terminal_count,
+            };
+            if let Some(nodes) = &mut nodes {
+                nodes.push(ConnectionTopologyNode {
+                    connection_id: summary.id.clone(),
+                    parent_connection_id: summary.parent_connection_id.clone(),
+                    host: summary.host.clone(),
+                    port: summary.port,
+                    username: summary.username.clone(),
+                    status,
+                    depth: 0,
+                    ref_count: summary.ref_count,
+                    consumers,
+                });
+            }
+            summaries.push(ConnectionPoolEntrySummary::from_snapshot(summary));
+            row
+        });
+        let stats = ConnectionPoolMonitorStats::from_snapshots(rows, idle_timeout);
+        Self::sort_summaries(&mut summaries);
+        (stats, summaries, nodes.map(Self::build_topology))
+    }
+
     pub fn connection_topology_snapshot(&self) -> ConnectionTopologySnapshot {
-        let infos = self.list();
-        let known_ids = infos
-            .iter()
-            .map(|info| info.connection_id.as_str())
-            .collect::<HashSet<_>>();
-        let depth_by_id = topology_depths(&infos);
-        let mut nodes = infos
-            .iter()
-            .map(|info| ConnectionTopologyNode {
-                connection_id: info.connection_id.clone(),
-                parent_connection_id: info.parent_connection_id.clone(),
-                host: info.host.clone(),
-                port: info.port,
-                username: info.username.clone(),
-                status: ConnectionTopologyStatus::from(&info.state),
-                depth: depth_by_id
-                    .get(info.connection_id.as_str())
-                    .copied()
-                    .unwrap_or_default(),
-                ref_count: info.ref_count,
-                consumers: topology_consumer_summary(&info.consumers),
+        let nodes = self
+            .inner
+            .entries()
+            .map(|entry| {
+                let (row, consumers, status) = entry.summary_snapshot();
+                ConnectionTopologyNode {
+                    connection_id: row.id,
+                    parent_connection_id: row.parent_connection_id,
+                    host: row.host,
+                    port: row.port,
+                    username: row.username,
+                    status,
+                    depth: 0,
+                    ref_count: row.ref_count,
+                    consumers,
+                }
             })
-            .collect::<Vec<_>>();
+            .collect();
+        Self::build_topology(nodes)
+    }
+
+    fn build_topology(mut nodes: Vec<ConnectionTopologyNode>) -> ConnectionTopologySnapshot {
+        let depths = topology_depths(&nodes);
+        for (node, depth) in nodes.iter_mut().zip(depths) {
+            node.depth = depth;
+        }
         nodes.sort_by(|left, right| {
             left.depth
                 .cmp(&right.depth)
@@ -2437,7 +2562,11 @@ impl SshConnectionRegistry {
                 .then_with(|| left.connection_id.cmp(&right.connection_id))
         });
 
-        let mut edges = infos
+        let known_ids = nodes
+            .iter()
+            .map(|node| node.connection_id.as_str())
+            .collect::<HashSet<_>>();
+        let mut edges = nodes
             .iter()
             .filter_map(|info| {
                 let parent_id = info.parent_connection_id.as_ref()?;
@@ -2459,7 +2588,7 @@ impl SshConnectionRegistry {
     }
 }
 
-fn topology_depths(infos: &[ConnectionInfo]) -> HashMap<&str, usize> {
+fn topology_depths(infos: &[ConnectionTopologyNode]) -> Vec<usize> {
     let parents = infos
         .iter()
         .map(|info| {
@@ -2469,10 +2598,10 @@ fn topology_depths(infos: &[ConnectionInfo]) -> HashMap<&str, usize> {
             )
         })
         .collect::<HashMap<_, _>>();
-    let mut depths = HashMap::new();
+    let mut depths = Vec::with_capacity(infos.len());
     for info in infos {
         let depth = topology_depth_for(info.connection_id.as_str(), &parents, &mut HashSet::new());
-        depths.insert(info.connection_id.as_str(), depth);
+        depths.push(depth);
     }
     depths
 }
@@ -4397,6 +4526,19 @@ mod tests {
 
         let snapshot = registry.connection_topology_snapshot();
 
+        let (stats, summaries, topology) = registry.monitor_pool_snapshot(true);
+        assert_eq!(stats.total_terminals, 1);
+        assert_eq!(stats.total_sftp_sessions, 1);
+        assert_eq!(
+            summaries
+                .iter()
+                .find(|row| row.id == child.connection_id())
+                .unwrap()
+                .forward_count,
+            1
+        );
+        assert_eq!(topology.as_ref(), Some(&snapshot));
+        assert!(registry.monitor_pool_snapshot(false).2.is_none());
         assert_eq!(snapshot.root_count, 1);
         assert_eq!(snapshot.child_count, 1);
         assert_eq!(
@@ -4510,6 +4652,38 @@ mod tests {
         );
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn active_probes_overlap_and_ignore_a_replaced_transport() {
+        let registry = SshConnectionRegistry::default();
+        let handles = ["first", "second", "rebound"].map(|host| {
+            let handle = registry.acquire(
+                SshConfig::password(host, 22, "me", "pw"),
+                ConnectionConsumer::NodeRouter(host.into()),
+            );
+            registry.mark_state(handle.connection_id(), ConnectionState::Active);
+            handle
+        });
+        // Missing slots enter the IO-error confirmation delay. Replace one
+        // after the first poll, before its confirmation can run.
+        let started = tokio::time::Instant::now();
+        let (failed, ()) = tokio::join!(
+            biased;
+            registry.probe_active_connections(Duration::from_secs(1)),
+            async { handles[2].set_physical(Arc::new(42_u32)); }
+        );
+        assert!(started.elapsed() < Duration::from_secs(3));
+        let ids = failed
+            .iter()
+            .map(|info| info.connection_id.as_str())
+            .collect::<HashSet<_>>();
+        assert_eq!(
+            ids,
+            HashSet::from([handles[0].connection_id(), handles[1].connection_id()])
+        );
+        assert_eq!(handles[2].state(), ConnectionState::Active);
+        assert_eq!(handles[2].physical::<u32>().as_deref(), Some(&42));
+    }
+
     #[tokio::test]
     async fn transport_lost_cascade_clears_stale_physical_slots() {
         let registry = SshConnectionRegistry::default();
@@ -4536,9 +4710,30 @@ mod tests {
         child.set_physical(Arc::new(String::from("child-transport")));
         unrelated.set_physical(Arc::new(String::from("unrelated-transport")));
 
+        let emitter = NodeEventEmitter::new();
+        emitter.register(root.connection_id(), crate::NodeId::new("root"));
+        let (_subscription, events) = emitter.subscribe_bounded(8);
+        registry.set_node_event_emitter(emitter);
+
         let changed = registry
             .mark_transport_lost_cascade(root.connection_id(), "terminal input write failed")
             .await;
+        let mut failures = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            if let crate::NodeStateEvent::ConnectionStateChanged {
+                node_id, reason, ..
+            } = event
+            {
+                failures.push((node_id, reason));
+            }
+        }
+        assert_eq!(
+            failures,
+            [(
+                "root".to_string(),
+                "terminal input write failed".to_string()
+            )]
+        );
         let changed_ids = changed
             .iter()
             .map(|info| info.connection_id.as_str())

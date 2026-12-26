@@ -138,7 +138,15 @@ async fn authenticate_proxy_hop(
     .await
 }
 
+struct PreflightGate {
+    owner: std::sync::Weak<parking_lot::Mutex<Option<PendingHandshake>>>,
+    report: oneshot::Sender<HostKeyStatus>,
+    resume: oneshot::Receiver<Box<NativeClientHandler>>,
+    timeout: Duration,
+}
+
 struct NativeClientHandler {
+    preflight: Option<PreflightGate>,
     audit: Option<oxideterm_audit::AuditContext>,
     discovery_disconnect: Option<oneshot::Sender<()>>,
     host: String,
@@ -185,6 +193,7 @@ impl NativeClientHandler {
             None
         };
         Ok(Self {
+            preflight: None,
             audit: None,
             discovery_disconnect: None,
             host,
@@ -501,6 +510,32 @@ impl client::Handler for NativeClientHandler {
         &mut self,
         server_key: &russh::keys::PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
+        if let Some(gate) = self.preflight.take() {
+            let Some(status) =
+                crate::host_key::preflight_status(&self.host, self.port, server_key)?
+            else {
+                return Ok(false);
+            };
+            let verified = status == HostKeyStatus::Verified;
+            if gate.report.send(status).is_err() || !verified {
+                return Err(SshTransportError::PreflightComplete);
+            }
+            // No authentication, forwarding or trust mutation before the node owns the
+            // attempt. Dropping the last config or reaching the deadline closes the probe.
+            match timeout(gate.timeout, gate.resume).await {
+                Ok(Ok(handler)) => *self = *handler,
+                Ok(Err(_)) => return Err(SshTransportError::PreflightComplete),
+                Err(_) => {
+                    // A pooled connection may have won the race. Do not retain an
+                    // expired future in the long-lived node configuration.
+                    if let Some(owner) = gate.owner.upgrade() {
+                        owner.lock().take();
+                    }
+                    return Err(SshTransportError::Timeout);
+                }
+            }
+            // Recheck this same live key with the node's current policy and audit context.
+        }
         let fingerprint = match server_key {
             russh::keys::PublicKeyOrCertificate::PublicKey { key, .. } => {
                 Some(public_key_fingerprint(key))

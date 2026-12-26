@@ -354,6 +354,7 @@ impl ConnectionFlowEntity {
             } => {
                 if let Some(config) = self.accept_sftp_pair_primary(&token, config) {
                     crate::workers::preflight(
+                        runtime.handle().clone(),
                         config,
                         title,
                         SshConnectionIntent::StandaloneSftpSecondary {
@@ -596,6 +597,7 @@ impl ConnectionFlowEntity {
 
     pub fn start_connection_test(
         &mut self,
+        runtime: tokio::runtime::Handle,
         config: SshConfig,
         store: &ConnectionStore,
         i18n: &I18n,
@@ -604,6 +606,7 @@ impl ConnectionFlowEntity {
         let message = i18n.t("ssh.form.test_running");
         let inline = self.set_form_feedback(Some(true), Some(message.clone()), cx);
         crate::workers::test_ssh(
+            runtime,
             config,
             self.ssh_worker_sender(),
             managed_key_resolver_from_store(store),

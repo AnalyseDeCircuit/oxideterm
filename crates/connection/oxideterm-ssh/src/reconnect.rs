@@ -313,6 +313,10 @@ impl ReconnectOrchestratorStore {
     }
 
     fn begin_audit_phase(&self, node_id: &str, job: &ReconnectJob) {
+        self.audit_phase(node_id, &job.job_id, &job.status, job.attempt);
+    }
+
+    fn audit_phase(&self, node_id: &str, job_id: &str, phase: &ReconnectPhase, attempt: u32) {
         if let Some(contexts) = LazyLock::get(&self.audit_contexts)
             && let Some(context) = contexts.get(node_id)
         {
@@ -321,7 +325,7 @@ impl ReconnectOrchestratorStore {
                 "ssh_reconnect_phase",
                 Some(&format!(
                     "job={} phase={:?} attempt={}",
-                    job.job_id, job.status, job.attempt
+                    job_id, phase, attempt
                 )),
             );
             self.audit_phases
@@ -337,20 +341,21 @@ impl ReconnectOrchestratorStore {
     }
 
     fn finish_audit_phase(&self, node_id: &str, outcome: AuditOutcome) {
-        if let Some(operation) = self.audit_phases.lock().remove(node_id) {
+        let operation = self.audit_phases.lock().remove(node_id);
+        if let Some(operation) = operation {
             operation.finish(outcome, AuditEvidence::Lifecycle, None, None);
         }
     }
 
-    pub fn advance(&self, node_id: &str, phase: ReconnectPhase) -> Option<ReconnectJob> {
+    pub fn advance(&self, node_id: &str, phase: ReconnectPhase) -> Option<()> {
         self.finish_audit_phase(node_id, AuditOutcome::Unknown);
         let mut job = self.jobs.get_mut(node_id)?;
         job.status = phase.clone();
         Self::push_phase(&mut job, phase, PhaseResult::Running, None);
-        let updated = job.clone();
+        let audit = (job.job_id.clone(), job.status.clone(), job.attempt);
         drop(job);
-        self.begin_audit_phase(node_id, &updated);
-        Some(updated)
+        self.audit_phase(node_id, &audit.0, &audit.1, audit.2);
+        Some(())
     }
 
     pub fn complete_phase(
@@ -358,13 +363,14 @@ impl ReconnectOrchestratorStore {
         node_id: &str,
         result: PhaseResult,
         detail: Option<String>,
-    ) -> Option<ReconnectJob> {
+    ) -> Option<()> {
         let mut job = self.jobs.get_mut(node_id)?;
         if let Some(event) = job.phase_history.last_mut() {
             event.ended_at = Some(SystemTime::now());
             event.result = result;
             event.detail = detail;
         }
+        drop(job);
         let outcome = match result {
             PhaseResult::Ok => Some(AuditOutcome::Succeeded),
             PhaseResult::Failed => Some(AuditOutcome::Failed),
@@ -374,7 +380,7 @@ impl ReconnectOrchestratorStore {
         if let Some(outcome) = outcome {
             self.finish_audit_phase(node_id, outcome);
         }
-        Some(job.clone())
+        Some(())
     }
 
     pub fn finish(&self, node_id: &str, result: Result<u32, String>) -> Option<ReconnectJob> {
@@ -599,13 +605,13 @@ impl ReconnectOrchestratorStore {
             .unwrap_or_default()
     }
 
-    pub fn update_snapshot<F>(&self, node_id: &str, update: F) -> Option<ReconnectJob>
+    pub fn update_snapshot<F>(&self, node_id: &str, update: F) -> Option<()>
     where
         F: FnOnce(&mut ReconnectSnapshot),
     {
         let mut job = self.jobs.get_mut(node_id)?;
         update(&mut job.snapshot);
-        Some(job.clone())
+        Some(())
     }
 
     pub fn jobs(&self) -> Vec<ReconnectJob> {
@@ -624,13 +630,13 @@ impl ReconnectOrchestratorStore {
         retry_delay(self.timing, attempt)
     }
 
-    pub fn begin_ssh_attempt(&self, node_id: &str) -> Option<ReconnectJob> {
+    pub fn begin_ssh_attempt(&self, node_id: &str) -> Option<u32> {
         let mut job = self.jobs.get_mut(node_id)?;
         if job.ended_at.is_some() {
             return None;
         }
         job.attempt = job.attempt.saturating_add(1).min(job.max_attempts);
-        Some(job.clone())
+        Some(job.attempt)
     }
 
     pub fn schedule_retry(&self, node_id: &str) -> Option<ReconnectRetry> {
@@ -638,7 +644,6 @@ impl ReconnectOrchestratorStore {
         if job.ended_at.is_some() || job.attempt >= job.max_attempts {
             return None;
         }
-        self.finish_audit_phase(node_id, AuditOutcome::Unknown);
         let next_attempt = job.attempt + 1;
         let max_attempts = job.max_attempts;
         let delay = retry_delay(self.timing, job.attempt);
@@ -652,9 +657,11 @@ impl ReconnectOrchestratorStore {
                 delay
             )),
         );
-        let updated = job.clone();
+        let job_id = job.job_id.clone();
+        let attempt = job.attempt;
         drop(job);
-        self.begin_audit_phase(node_id, &updated);
+        self.finish_audit_phase(node_id, AuditOutcome::Unknown);
+        self.audit_phase(node_id, &job_id, &ReconnectPhase::Queued, attempt);
         Some(ReconnectRetry {
             attempt: next_attempt,
             max_attempts,
@@ -896,7 +903,7 @@ mod tests {
         store.schedule("node-a", "Node A", ReconnectSnapshot::default());
 
         let attempt_1 = store.begin_ssh_attempt("node-a").unwrap();
-        assert_eq!(attempt_1.attempt, 1);
+        assert_eq!(attempt_1, 1);
 
         let retry_2 = store.schedule_retry("node-a").unwrap();
         assert_eq!(retry_2.attempt, 2);
@@ -905,19 +912,19 @@ mod tests {
         assert!(retry_2.delay <= Duration::from_millis(600));
 
         let attempt_2 = store.begin_ssh_attempt("node-a").unwrap();
-        assert_eq!(attempt_2.attempt, 2);
+        assert_eq!(attempt_2, 2);
         let retry_3 = store.schedule_retry("node-a").unwrap();
         assert!(retry_3.delay >= Duration::from_millis(600));
         assert!(retry_3.delay <= Duration::from_millis(900));
 
         let attempt_3 = store.begin_ssh_attempt("node-a").unwrap();
-        assert_eq!(attempt_3.attempt, 3);
+        assert_eq!(attempt_3, 3);
         let retry_4 = store.schedule_retry("node-a").unwrap();
         assert!(retry_4.delay >= Duration::from_millis(900));
         assert!(retry_4.delay <= Duration::from_millis(1350));
 
         let attempt_4 = store.begin_ssh_attempt("node-a").unwrap();
-        assert_eq!(attempt_4.attempt, 4);
+        assert_eq!(attempt_4, 4);
 
         assert!(store.schedule_retry("node-a").is_none());
     }

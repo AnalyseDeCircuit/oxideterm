@@ -4,19 +4,28 @@ fn readiness_for_connection(connection: &ConnectionInfo) -> NodeReadiness {
 
 fn connection_info_for_runtime(handle: &SshConnectionHandle) -> ConnectionInfo {
     let mut connection = handle.info();
-    if matches!(
-        connection.state,
-        ConnectionState::Active | ConnectionState::Idle
-    ) {
-        connection.state = match handle.transport_status_now() {
-            ConnectionTransportStatus::Open => connection.state,
+    connection.state = checked_connection_state(handle, connection.state);
+    connection
+}
+
+fn runtime_connection_state(handle: &SshConnectionHandle) -> ConnectionState {
+    checked_connection_state(handle, handle.state())
+}
+
+fn checked_connection_state(
+    handle: &SshConnectionHandle,
+    state: ConnectionState,
+) -> ConnectionState {
+    if matches!(state, ConnectionState::Active | ConnectionState::Idle) {
+        return match handle.transport_status_now() {
+            ConnectionTransportStatus::Open => state,
             ConnectionTransportStatus::Closed => ConnectionState::LinkDown,
             ConnectionTransportStatus::Missing => ConnectionState::Error(
                 "registry connection has no physical SSH transport".to_string(),
             ),
         };
     }
-    connection
+    state
 }
 
 fn readiness_for_connection_state(state: &ConnectionState) -> NodeReadiness {

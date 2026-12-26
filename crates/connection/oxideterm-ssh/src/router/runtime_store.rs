@@ -869,38 +869,44 @@ impl NodeRuntimeStore {
     }
 
     pub fn flatten(&self) -> Vec<FlatNode> {
-        fn collect(store: &NodeRuntimeStore, node_id: &NodeId, output: &mut Vec<FlatNode>) {
-            let Some(route) = store.nodes.get(node_id) else {
-                return;
-            };
-            let route = route.value().clone();
-            output.push(store.flat_node(node_id, &route));
-            for child_id in route.children_ids {
-                collect(store, &child_id, output);
+        fn collect(store: &NodeRuntimeStore, ids: &[NodeId], output: &mut Vec<FlatNode>) {
+            for (index, node_id) in ids.iter().enumerate() {
+                // Never descend while holding a shard: a child can share the same shard.
+                let children = {
+                    let Some(route) = store.node_ref(node_id) else {
+                        continue;
+                    };
+                    output.push(NodeRuntimeStore::flat_node(
+                        node_id,
+                        &route,
+                        index + 1 == ids.len(),
+                    ));
+                    route.children_ids.clone()
+                };
+                collect(store, &children, output);
             }
         }
 
         let mut output = Vec::new();
-        for root_id in self.root_ids.read().iter() {
-            collect(self, root_id, &mut output);
-        }
+        collect(self, &self.root_node_ids(), &mut output);
         output
     }
 
     pub fn summary(&self) -> SessionTreeSummary {
-        let nodes = self
-            .entries()
-            .map(|entry| entry.value().clone())
-            .collect::<Vec<_>>();
-        SessionTreeSummary {
-            total_nodes: nodes.len(),
+        let mut summary = SessionTreeSummary {
+            total_nodes: 0,
             root_count: self.root_ids.read().len(),
-            connected_count: nodes
-                .iter()
-                .filter(|node| matches!(node.state.readiness, NodeReadiness::Ready))
-                .count(),
-            max_depth: nodes.iter().map(|node| node.depth).max().unwrap_or(0),
+            connected_count: 0,
+            max_depth: 0,
+        };
+        for node in self.entries() {
+            summary.total_nodes += 1;
+            if node.state.readiness == NodeReadiness::Ready {
+                summary.connected_count += 1;
+            }
+            summary.max_depth = summary.max_depth.max(node.depth);
         }
+        summary
     }
 
     pub fn reconcile_with_connections(&self, connections: &HashMap<String, ConnectionState>) {
@@ -1310,15 +1316,6 @@ impl NodeRuntimeStore {
         })
     }
 
-    fn update_connection_state(
-        &self,
-        node_id: &NodeId,
-        connection: &ConnectionInfo,
-        reason: impl Into<String>,
-    ) -> Result<NodeStateEvent, RouteError> {
-        self.update_connection_state_from_parts(node_id, &connection.state, reason)
-    }
-
     fn update_connection_state_from_parts(
         &self,
         node_id: &NodeId,
@@ -1354,14 +1351,7 @@ impl NodeRuntimeStore {
             .and_then(|route| route.connection_id.clone())
     }
 
-    fn flat_node(&self, node_id: &NodeId, route: &NodeRuntimeEntry) -> FlatNode {
-        let is_last_child = if let Some(parent_id) = &route.parent_id {
-            self.nodes
-                .get(parent_id)
-                .is_none_or(|parent| parent.children_ids.last() == Some(node_id))
-        } else {
-            self.root_ids.read().last() == Some(node_id)
-        };
+    fn flat_node(node_id: &NodeId, route: &NodeRuntimeEntry, is_last_child: bool) -> FlatNode {
         FlatNode {
             id: node_id.0.clone(),
             parent_id: route.parent_id.as_ref().map(|id| id.0.clone()),

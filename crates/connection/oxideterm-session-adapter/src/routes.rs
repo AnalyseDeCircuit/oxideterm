@@ -230,6 +230,9 @@ fn refresh_saved_node_credentials(
         .clone_from(&requested.pre_connect_command);
     config.disable_remote_env_detection = requested.disable_remote_env_detection;
     config.pre_connect_completed = requested.pre_connect_completed;
+    config
+        .direct_preflight
+        .clone_from(&requested.direct_preflight);
     copy_host_key_policy(&mut config, requested);
     let action_config = config.clone();
     node_router.upsert_node_with_origin(node_id.clone(), config, runtime_snapshot.origin);
@@ -243,21 +246,17 @@ pub fn reusable_direct_root_node_for_saved_config(
 ) -> Option<NodeId> {
     // Physical pooling stays registry-owned; one saved profile must not borrow another profile's
     // logical node and terminal consumers merely because their transport endpoints are equal.
-    node_router.flatten_tree().into_iter().find_map(|node| {
-        let node_id = NodeId::new(node.id);
-        let endpoint_matches = node.depth == 0
-            && node.host == config.host
-            && node.port == config.port
-            && node.username == config.username;
-        let owner_matches = node_router.node_metadata(&node_id).is_some_and(|snapshot| {
-            snapshot
-                .origin
-                .saved_connection_id()
-                .is_none_or(|owner| owner == saved_connection_id)
-        });
-        let physical_policy_matches =
-            saved_node_matches_transport_policy(node_router, &node_id, config);
-        (endpoint_matches && owner_matches && physical_policy_matches).then_some(node_id)
+    node_router.root_node_ids().into_iter().find(|id| {
+        node_router.node_metadata(id).is_some_and(|node| {
+            node.depth == 0
+                && node.host == config.host
+                && node.port == config.port
+                && node.username == config.username
+                && node
+                    .origin
+                    .saved_connection_id()
+                    .is_none_or(|owner| owner == saved_connection_id)
+        }) && saved_node_matches_transport_policy(node_router, id, config)
     })
 }
 

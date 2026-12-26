@@ -411,6 +411,7 @@ impl WorkspaceApp {
         let (previous, request) = self.connections.flow.update(cx, |flow, cx| {
             let previous = flow.active_proxy_step().map(|(_, id)| id);
             let request = flow.next_proxy_chain_request(
+                self.forwarding_runtime.handle().clone(),
                 &self.node_router,
                 &self.connection_store,
                 &self.i18n,
@@ -1035,7 +1036,13 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         if let Some(message) = self.connections.flow.update(cx, |flow, cx| {
-            flow.start_connection_test(config, &self.connection_store, &self.i18n, cx)
+            flow.start_connection_test(
+                self.forwarding_runtime.handle().clone(),
+                config,
+                &self.connection_store,
+                &self.i18n,
+                cx,
+            )
         }) {
             self.set_connection_status(Some(message), cx);
         }

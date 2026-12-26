@@ -973,6 +973,7 @@ impl WorkspaceApp {
             .missing_terminal_transport_plugin(&intent, cx)
             .map(|(id, name)| self.plugin_requirement_message(id, name, cx));
         self.connections.send_preflight(
+            self.forwarding_runtime.handle().clone(),
             config,
             title,
             intent,

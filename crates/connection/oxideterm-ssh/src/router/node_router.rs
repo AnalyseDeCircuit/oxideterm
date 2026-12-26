@@ -148,6 +148,15 @@ impl NodeRouter {
         self.runtime.metadata_snapshots()
     }
 
+    pub fn available_ssh_tools_by_node(
+        &self,
+    ) -> Vec<(NodeId, oxideterm_connections::ConnectionSshTools)> {
+        self.runtime
+            .entries()
+            .map(|entry| (entry.key().clone(), entry.available_ssh_tools()))
+            .collect()
+    }
+
     pub fn path_to_node(&self, node_id: &NodeId) -> Result<Vec<NodeId>, RouteError> {
         self.runtime.path_to_node(node_id)
     }
@@ -247,16 +256,13 @@ impl NodeRouter {
     pub fn reconcile_runtime_tree(&self) {
         let connections = self
             .registry
-            .list()
+            .connection_handles()
             .into_iter()
-            .map(|info| {
-                let connection_id = info.connection_id.clone();
-                let state = self
-                    .registry
-                    .get(&connection_id)
-                    .map(|handle| connection_info_for_runtime(&handle).state)
-                    .unwrap_or(info.state);
-                (connection_id, state)
+            .map(|handle| {
+                (
+                    handle.connection_id().to_owned(),
+                    runtime_connection_state(&handle),
+                )
             })
             .collect::<HashMap<_, _>>();
         self.runtime.reconcile_with_connections(&connections);
@@ -801,41 +807,44 @@ impl NodeRouter {
     }
 
     pub fn node_state(&self, node_id: &NodeId) -> Result<NodeStateSnapshot, RouteError> {
-        let mut runtime = self
+        let (mut state, generation, connection_id) = self
             .runtime
-            .snapshot(node_id)
+            .node_ref(node_id)
+            .map(|route| {
+                (
+                    route.state.clone(),
+                    route.generation,
+                    route.connection_id.clone(),
+                )
+            })
             .ok_or_else(|| RouteError::NodeNotFound(node_id.0.clone()))?;
-        if let Some(connection_id) = runtime.connection_id.clone() {
+        if let Some(connection_id) = connection_id {
             if let Some(handle) = self.registry.get(&connection_id) {
-                let info = connection_info_for_runtime(&handle);
-                runtime.state.readiness = readiness_for_connection(&info);
-                runtime.state.error = match &info.state {
+                let connection = runtime_connection_state(&handle);
+                state.readiness = readiness_for_connection_state(&connection);
+                state.error = match &connection {
                     ConnectionState::Error(error) => Some(error.clone()),
                     ConnectionState::LinkDown => Some("Link down".to_string()),
                     _ => None,
                 };
                 if let Some(sftp_state) = self.registry.sftp_session_state(&connection_id) {
-                    runtime.state.sftp_ready = sftp_state.ready;
-                    runtime.state.sftp_cwd = sftp_state.cwd;
+                    state.sftp_ready = sftp_state.ready;
+                    state.sftp_cwd = sftp_state.cwd;
                 }
             } else {
-                runtime.state.readiness = NodeReadiness::Disconnected;
-                runtime.state.error = None;
-                runtime.state.sftp_ready = false;
-                runtime.state.sftp_cwd = None;
+                state.readiness = NodeReadiness::Disconnected;
+                state.error = None;
+                state.sftp_ready = false;
+                state.sftp_cwd = None;
             }
-        } else if matches!(runtime.state.readiness, NodeReadiness::Ready) {
+        } else if matches!(state.readiness, NodeReadiness::Ready) {
             // A stale runtime projection cannot remain Ready after losing its registry binding.
-            runtime.state.readiness = NodeReadiness::Disconnected;
-            runtime.state.error = None;
+            state.readiness = NodeReadiness::Disconnected;
+            state.error = None;
         }
         Ok(NodeStateSnapshot {
-            state: runtime.state,
-            generation: self
-                .emitter
-                .sequencer()
-                .current(node_id)
-                .max(runtime.generation),
+            state,
+            generation: self.emitter.sequencer().current(node_id).max(generation),
         })
     }
 
@@ -845,27 +854,28 @@ impl NodeRouter {
         connection: &ConnectionInfo,
         reason: impl Into<String>,
     ) -> Result<NodeStateEvent, RouteError> {
-        let previous = self.runtime.snapshot(node_id);
+        let previous = self
+            .runtime
+            .node_ref(node_id)
+            .map(|route| route.state.readiness.clone());
         let reason = reason.into();
         let connection = self
             .registry
             .get(&connection.connection_id)
-            .map(|handle| connection_info_for_runtime(&handle))
-            .unwrap_or_else(|| connection.clone());
+            .map(|handle| runtime_connection_state(&handle))
+            .unwrap_or_else(|| connection.state.clone());
         self.runtime
-            .update_connection_state(node_id, &connection, reason.clone())?;
+            .update_connection_state_from_parts(node_id, &connection, reason.clone())?;
         let event = self.emitter.emit_node_state(
             node_id,
-            readiness_for_connection(&connection),
-            &NodeEventEmitter::connection_reason(&connection.state, reason),
+            readiness_for_connection_state(&connection),
+            &NodeEventEmitter::connection_reason(&connection, reason),
             None,
         );
         if let NodeStateEvent::ConnectionStateChanged {
             generation, state, ..
         } = &event
-            && previous
-                .as_ref()
-                .is_none_or(|snapshot| snapshot.state.readiness != *state)
+            && previous.as_ref().is_none_or(|previous| *previous != *state)
         {
             self.observe_node_state(node_id, state, *generation, "transport_state");
         }
@@ -891,16 +901,17 @@ impl NodeRouter {
         readiness: NodeReadiness,
         reason: impl Into<String>,
     ) -> Result<NodeStateEvent, RouteError> {
-        let previous = self.runtime.snapshot(node_id);
+        let previous = self
+            .runtime
+            .node_ref(node_id)
+            .map(|route| route.state.readiness.clone());
         let event = self
             .runtime
             .apply_node_readiness(node_id, readiness, reason)?;
         if let NodeStateEvent::ConnectionStateChanged {
             generation, state, ..
         } = &event
-            && previous
-                .as_ref()
-                .is_none_or(|snapshot| snapshot.state.readiness != *state)
+            && previous.as_ref().is_none_or(|previous| *previous != *state)
         {
             self.observe_node_state(node_id, state, *generation, "readiness_event");
         }
@@ -999,18 +1010,21 @@ impl NodeRouter {
         }
     }
 
+    pub fn requires_dedicated_consumers(&self, node_id: &NodeId) -> bool {
+        self.runtime.node_ref(node_id).is_some_and(|route| {
+            route
+                .config
+                .ssh_channel_strategy
+                .requires_dedicated_consumers()
+        })
+    }
+
     fn require_shared_consumer_allowed(
         &self,
         node_id: &NodeId,
         consumer: &ConnectionConsumer,
     ) -> Result<(), RouteError> {
-        let dedicated_consumers_required =
-            self.node_runtime_snapshot(node_id).is_some_and(|snapshot| {
-                snapshot
-                    .config
-                    .ssh_channel_strategy
-                    .requires_dedicated_consumers()
-            });
+        let dedicated_consumers_required = self.requires_dedicated_consumers(node_id);
         if dedicated_consumers_required && !matches!(consumer, ConnectionConsumer::NodeRouter(_)) {
             return Err(RouteError::CapabilityUnavailable(
                 "The SSH node requires a dedicated consumer connection".to_string(),

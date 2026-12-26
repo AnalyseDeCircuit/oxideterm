@@ -45,10 +45,8 @@ impl WorkspaceRuntimeEntity {
     pub(super) fn sync_network_watch(&mut self) -> bool {
         // The transport pool, not terminal visibility, owns probe demand. Idle
         // connections and non-terminal consumers still need network changes.
-        let needed = self.lifecycle == WorkspaceRuntimeLifecycle::Running && {
-            let stats = self.ssh_registry.stats();
-            stats.active != 0 || stats.idle != 0
-        };
+        let needed = self.lifecycle == WorkspaceRuntimeLifecycle::Running
+            && self.ssh_registry.has_probe_candidates();
         if !needed {
             self.network_watch = None;
             self.active_probe_timer_task = None;

@@ -200,6 +200,9 @@ pub struct SshConfig {
     /// True only while a caller already ran that command for this attempt.
     #[serde(skip)]
     pub pre_connect_completed: bool,
+    /// One-shot, unauthenticated transport. Never part of a persisted profile or pool identity.
+    #[serde(skip)]
+    pub direct_preflight: crate::transport::DirectPreflight,
 }
 
 impl fmt::Debug for SshConfig {
@@ -766,6 +769,7 @@ impl Default for SshConfig {
             pre_connect_command: None,
             disable_remote_env_detection: false,
             pre_connect_completed: false,
+            direct_preflight: Default::default(),
         }
     }
 }

@@ -15,6 +15,7 @@ use crate::{
 };
 
 pub fn preflight(
+    runtime: tokio::runtime::Handle,
     mut config: SshConfig,
     title: String,
     mut intent: SshConnectionIntent,
@@ -39,7 +40,7 @@ pub fn preflight(
         NativeSshPromptHandler::new(tx.clone())
             .for_discovery_open(worker_config.discovery_origin.as_ref()),
     );
-    std::thread::spawn(move || {
+    runtime.clone().spawn_blocking(move || {
         let mut worker_config = worker_config;
         if let Some(command) = worker_config.pre_connect_command.as_deref().filter(|_| {
             !matches!(&intent, SshConnectionIntent::Et(_)) || !worker_config.pre_connect_completed
@@ -71,28 +72,39 @@ pub fn preflight(
             // the node transport starts without repeating it.
             worker_config.pre_connect_completed = true;
         }
-        let runtime = tokio::runtime::Runtime::new();
-        let (mut checked_host, mut checked_port, checked_hop, mut status) = match &runtime {
-            Ok(runtime) if routed_preflight => {
-                // Keep the original launch available for the endpoint-specific approval prompt.
-                let mut route_config = worker_config.clone();
-                route_config.upstream_proxy = upstream_proxy.clone();
-                runtime.block_on(
-                    SshTransportClient::new(route_config)
-                        .with_prompt_handler(prompt_handler)
-                        .with_managed_key_resolver(managed_key_resolver)
-                        .preflight_route_host_key_step(),
-                )
-            }
-            // A direct ET endpoint accepted in the form is fingerprint-pinned for bootstrap.
-            // Continue to its independent jumphost without re-prompting for the target.
-            Ok(_)
-                if matches!(&intent, SshConnectionIntent::Et(_))
-                    && worker_config.expected_host_key_fingerprint.is_some() =>
-            {
-                (host.clone(), port, None, HostKeyStatus::Verified)
-            }
-            Ok(runtime) => (
+        let (mut checked_host, mut checked_port, checked_hop, mut status) = if routed_preflight {
+            // Keep the original launch available for the endpoint-specific approval prompt.
+            let mut route_config = worker_config.clone();
+            route_config.upstream_proxy = upstream_proxy.clone();
+            runtime.block_on(
+                SshTransportClient::new(route_config)
+                    .with_prompt_handler(prompt_handler)
+                    .with_managed_key_resolver(managed_key_resolver)
+                    .preflight_route_host_key_step(),
+            )
+        }
+        // A direct ET endpoint accepted in the form is fingerprint-pinned for bootstrap.
+        // Continue to its independent jumphost without re-prompting for the target.
+        else if matches!(&intent, SshConnectionIntent::Et(_))
+            && worker_config.expected_host_key_fingerprint.is_some()
+        {
+            (host.clone(), port, None, HostKeyStatus::Verified)
+        } else if upstream_proxy.is_none()
+            && matches!(
+                &intent,
+                SshConnectionIntent::Connect(_)
+                    | SshConnectionIntent::ConnectSaved { .. }
+                    | SshConnectionIntent::ConnectTemporary
+            )
+        {
+            (
+                host.clone(),
+                port,
+                None,
+                runtime.block_on(worker_config.preflight_direct_terminal()),
+            )
+        } else {
+            (
                 host.clone(),
                 port,
                 None,
@@ -105,18 +117,9 @@ pub fn preflight(
                     worker_config.legacy_ssh_compatibility,
                     &worker_config.ssh_algorithms,
                 )),
-            ),
-            Err(error) => (
-                host.clone(),
-                port,
-                None,
-                HostKeyStatus::Error {
-                    message: format!("failed to initialize SSH runtime: {error}"),
-                },
-            ),
+            )
         };
         if matches!(status, HostKeyStatus::Verified)
-            && let Ok(runtime) = &runtime
             && let SshConnectionIntent::Et(options) = &mut intent
             && let Some(jump) = &mut options.jumphost
             && jump.ssh.expected_host_key_fingerprint.is_none()
@@ -152,6 +155,7 @@ pub fn preflight(
 }
 
 pub fn preflight_tree_step(
+    runtime: tokio::runtime::Handle,
     router: NodeRouter,
     step: NativeSessionTreeConnectStep,
     mut preflight_context: ProxyConnectPreflightContext,
@@ -182,7 +186,7 @@ pub fn preflight_tree_step(
         .as_ref()
         .and_then(|parent| router.connection_id_for_node(parent))
         .and_then(|id| router.lease_connection_handoff(&id));
-    std::thread::spawn(move || {
+    runtime.clone().spawn_blocking(move || {
         let _parent_handoff = parent_handoff;
         // A restored root may depend on a local command to establish its route.
         if let Some(command) = gate {
@@ -201,61 +205,56 @@ pub fn preflight_tree_step(
                 return;
             }
         }
-        let status = match tokio::runtime::Runtime::new() {
-            Ok(runtime) => runtime.block_on(async {
-                match parent_id {
-                    Some(parent_id) => {
-                        let consumer = ConnectionConsumer::NodeRouter(format!(
-                            "preflight:{}:{}",
-                            preflight_context.generation, step.node_id.0
-                        ));
-                        match router
-                            .lease_connection_wait(
-                                &parent_id,
-                                consumer,
-                                Duration::from_secs(connect_timeout_seconds),
-                            )
-                            .await
-                        {
-                            Ok(parent) => {
-                                let status = parent
-                                    .handle()
-                                    .preflight_host_key_via_direct_tcpip(
-                                        &step.host,
-                                        step.port,
-                                        connect_timeout_seconds,
-                                        legacy_compatibility,
-                                        &algorithms,
-                                    )
-                                    .await;
-                                // The plan keeps the jump alive across host-key confirmation and child authentication.
-                                preflight_context.parent_lease = Some(parent);
-                                status
-                            }
-                            Err(error) => HostKeyStatus::Error {
-                                message: error.to_string(),
-                            },
-                        }
-                    }
-                    None => {
-                        // Inspect the same route that the transport will use.
-                        check_host_key_with_route(
-                            &step.host,
-                            step.port,
-                            connect_timeout_seconds,
-                            preflight_context.upstream_proxy.as_ref(),
-                            proxy_command.as_ref(),
-                            legacy_compatibility,
-                            &algorithms,
+        let status = runtime.block_on(async {
+            match parent_id {
+                Some(parent_id) => {
+                    let consumer = ConnectionConsumer::NodeRouter(format!(
+                        "preflight:{}:{}",
+                        preflight_context.generation, step.node_id.0
+                    ));
+                    match router
+                        .lease_connection_wait(
+                            &parent_id,
+                            consumer,
+                            Duration::from_secs(connect_timeout_seconds),
                         )
                         .await
+                    {
+                        Ok(parent) => {
+                            let status = parent
+                                .handle()
+                                .preflight_host_key_via_direct_tcpip(
+                                    &step.host,
+                                    step.port,
+                                    connect_timeout_seconds,
+                                    legacy_compatibility,
+                                    &algorithms,
+                                )
+                                .await;
+                            // The plan keeps the jump alive across host-key confirmation and child authentication.
+                            preflight_context.parent_lease = Some(parent);
+                            status
+                        }
+                        Err(error) => HostKeyStatus::Error {
+                            message: error.to_string(),
+                        },
                     }
                 }
-            }),
-            Err(error) => HostKeyStatus::Error {
-                message: format!("failed to initialize SSH runtime: {error}"),
-            },
-        };
+                None => {
+                    // Inspect the same route that the transport will use.
+                    check_host_key_with_route(
+                        &step.host,
+                        step.port,
+                        connect_timeout_seconds,
+                        preflight_context.upstream_proxy.as_ref(),
+                        proxy_command.as_ref(),
+                        legacy_compatibility,
+                        &algorithms,
+                    )
+                    .await
+                }
+            }
+        });
         let _ = tx.send(SshConnectionWorkerResult::SessionTreePreflight {
             context: preflight_context,
             status,
@@ -264,25 +263,19 @@ pub fn preflight_tree_step(
 }
 
 pub fn test_ssh(
+    runtime: tokio::runtime::Handle,
     config: SshConfig,
     tx: ActiveDeliverySender<SshConnectionWorkerResult>,
     managed_key_resolver: ManagedKeyResolver,
 ) {
-    std::thread::spawn(move || {
-        let result = match tokio::runtime::Runtime::new() {
-            Ok(runtime) => {
-                let prompt_handler = Arc::new(NativeSshPromptHandler::new(tx.clone()));
-                runtime
-                    .block_on(
-                        SshTransportClient::new(config)
-                            .with_prompt_handler(prompt_handler)
-                            .with_managed_key_resolver(managed_key_resolver)
-                            .test_connection(),
-                    )
-                    .map_err(|error| error.to_string())
-            }
-            Err(error) => Err(format!("failed to initialize SSH runtime: {error}")),
-        };
+    runtime.spawn(async move {
+        let prompt_handler = Arc::new(NativeSshPromptHandler::new(tx.clone()));
+        let result = SshTransportClient::new(config)
+            .with_prompt_handler(prompt_handler)
+            .with_managed_key_resolver(managed_key_resolver)
+            .test_connection()
+            .await
+            .map_err(|error| error.to_string());
         let _ = tx.send(SshConnectionWorkerResult::Test { result });
     });
 }

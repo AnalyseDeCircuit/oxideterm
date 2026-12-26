@@ -173,8 +173,17 @@ impl NodeEventEmitter {
     ) -> bool {
         let nodes = self.connection_nodes.nodes.read();
         nodes.get(connection_id).is_some_and(|bound| {
+            if let [node] = bound.as_slice() {
+                return consumers.iter().all(|consumer| {
+                    matches!(consumer, ConnectionConsumer::NodeRouter(id) if id == &node.0)
+                });
+            }
+            let ids = bound
+                .iter()
+                .map(|node| node.0.as_str())
+                .collect::<HashSet<_>>();
             consumers.iter().all(|consumer| {
-                matches!(consumer, ConnectionConsumer::NodeRouter(id) if bound.iter().any(|node| &node.0 == id))
+                matches!(consumer, ConnectionConsumer::NodeRouter(id) if ids.contains(id.as_str()))
             })
         })
     }
@@ -313,6 +322,7 @@ impl NodeEventEmitter {
             .write()
             .retain(|listener| listener.send(event.clone()).is_ok());
 
+        let mut wakes = Vec::new();
         let mut listeners = self.mailbox_listeners.write();
         listeners.retain(|_, listener| {
             let Some(mailbox) = listener.upgrade() else {
@@ -345,13 +355,16 @@ impl NodeEventEmitter {
             // They may temporarily exceed the level-event capacity rather than
             // being silently discarded while the UI is suspended.
             queue.push_back(event.clone());
-            let wake = mailbox.wake.clone();
-            drop(queue);
-            if let Some(wake) = wake {
-                wake();
+            if let Some(wake) = &mailbox.wake {
+                wakes.push(wake.clone());
             }
             true
         });
+        drop(listeners);
+        // A callback can subscribe or retire its subscription synchronously.
+        for wake in wakes {
+            wake();
+        }
     }
 }
 
@@ -395,9 +408,11 @@ mod mailbox_tests {
         let emitter = NodeEventEmitter::new();
         let woke = Arc::new(AtomicBool::new(false));
         let callback_flag = woke.clone();
+        let listeners = Arc::downgrade(&emitter.mailbox_listeners);
         let (_subscription, receiver) = emitter.subscribe_bounded_with_wake(
             1,
             Some(Arc::new(move || {
+                assert!(listeners.upgrade().unwrap().try_write().is_some());
                 callback_flag.store(true, Ordering::Release);
             })),
         );
