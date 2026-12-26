@@ -1041,7 +1041,20 @@ pub fn prepare_saved_ssh_open(
     id: &str,
     open_sftp_override: bool,
 ) -> Option<(SavedSshOpen, bool)> {
-    let connection = store.get(id)?;
+    Some(prepare_ssh_member(
+        store,
+        settings,
+        store.get(id)?,
+        open_sftp_override,
+    ))
+}
+
+pub(crate) fn prepare_ssh_member(
+    store: &ConnectionStore,
+    settings: &oxideterm_settings::PersistedSettings,
+    connection: &SavedConnection,
+    open_sftp_override: bool,
+) -> (SavedSshOpen, bool) {
     let open_sftp = connection.options.ssh_tools.sftp
         && (open_sftp_override
             || connection
@@ -1061,7 +1074,7 @@ pub fn prepare_saved_ssh_open(
         }
         _ => SavedSshOpen::Authenticate(connection.clone()),
     };
-    Some((plan, open_sftp))
+    (plan, open_sftp)
 }
 
 fn saved_connection_requires_credentials(config: Option<&SshConfig>) -> bool {

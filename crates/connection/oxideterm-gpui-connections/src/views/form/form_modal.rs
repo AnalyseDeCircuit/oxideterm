@@ -2278,10 +2278,10 @@ impl ConnectionFormView {
             .i18n
             .t("sessions.saved_next_hop.description")
             .replace("{{host}}", &parent_title);
-        let connections = self.environment.connections.clone();
+        let connections = &self.environment.connections;
         let has_connections = !connections.is_empty();
         let mut list = div().flex().flex_col().gap(px(4.0));
-        for connection in connections {
+        for connection in connections.iter() {
             list = list.child(self.render_drill_saved_next_hop_row(
                 parent_node_id.clone(),
                 connection,
@@ -2341,7 +2341,7 @@ impl ConnectionFormView {
     fn render_drill_saved_next_hop_row(
         &self,
         parent_node_id: oxideterm_ssh::NodeId,
-        connection: oxideterm_connections::ConnectionInfo,
+        connection: &oxideterm_connections::ConnectionInfo,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
@@ -2385,7 +2385,7 @@ impl ConnectionFormView {
                             .text_size(px(self.tokens.metrics.ui_text_xs))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(rgb(theme.text))
-                            .child(connection.name),
+                            .child(connection.name.clone()),
                     )
                     .child(
                         div()

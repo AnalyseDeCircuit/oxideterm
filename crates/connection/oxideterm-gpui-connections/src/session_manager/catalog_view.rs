@@ -45,45 +45,48 @@ use crate::views::{ConnectionImeFrame, ConnectionsEnvironmentSource};
 #[cfg(not(target_family = "wasm"))]
 mod desktop;
 #[cfg(not(target_family = "wasm"))]
-pub use desktop::CatalogEnvironment;
-#[cfg(target_family = "wasm")]
-pub type CatalogEnvironment = CatalogFrame<CatalogRow, TunnelDisplayStatus>;
+pub(super) use desktop::NativeDirectory;
+type SharedRows = Arc<[Arc<CatalogRow>]>;
+type GroupTree = (Vec<String>, HashMap<String, Vec<String>>);
 
 mod group_dialogs;
 pub mod header;
+mod layout;
 mod rows;
 mod surface;
 
 #[derive(Clone)]
-pub struct CatalogFrame<Row, Status> {
-    pub items: Vec<Row>,
-    pub groups: (Vec<String>, HashMap<String, Vec<String>>),
-    pub group_counts: HashMap<String, usize>,
+pub struct CatalogEnvironment {
+    pub items: SharedRows,
+    pub groups: Arc<GroupTree>,
+    pub group_counts: Arc<HashMap<String, usize>>,
     /// Group paths with at least one openable (non-tunnel) member, including
     /// ancestors. Connect Group menus read this instead of `items`, which the
     /// content render takes before menus draw.
-    pub connectable_groups: HashSet<String>,
-    pub tunnel_status: HashMap<String, Status>,
-    pub disabled_tunnels: HashSet<String>,
+    pub connectable_groups: Arc<HashSet<String>>,
+    pub has_tunnels: bool,
+    pub tunnel_status: Arc<HashMap<String, TunnelDisplayStatus>>,
+    pub disabled_tunnels: Arc<HashSet<String>>,
     pub horizontal_chrome_width: f32,
     pub chrome_divider: Rgba,
     pub has_background: bool,
     pub ui_font: SharedString,
     pub sidebar_background: Rgba,
     pub sidebar_sort_anchor: Option<OverlayAnchor>,
-    pub stored_groups: Vec<String>,
+    pub stored_groups: Arc<Vec<String>>,
     pub show_protocol_badges: bool,
     pub sftp_console_enabled: bool,
     pub privacy_mode: bool,
 }
 
-impl<R, S> Default for CatalogFrame<R, S> {
+impl Default for CatalogEnvironment {
     fn default() -> Self {
         Self {
             items: Default::default(),
             groups: Default::default(),
             group_counts: Default::default(),
             connectable_groups: Default::default(),
+            has_tunnels: false,
             tunnel_status: Default::default(),
             disabled_tunnels: Default::default(),
             horizontal_chrome_width: 0.,
@@ -117,7 +120,7 @@ pub(super) enum CatalogRequest {
 use CatalogRequest as Request;
 
 pub(super) type CatalogDispatch = Rc<dyn Fn(CatalogRequest, Option<&mut Window>, &mut App)>;
-pub(super) type DisplayFrame = CatalogFrame<CatalogRow, TunnelDisplayStatus>;
+pub(super) type DisplayFrame = CatalogEnvironment;
 pub(super) type CatalogSource = Rc<dyn Fn(bool, &App) -> Option<DisplayFrame>>;
 pub(super) type CatalogIme = Rc<dyn Fn(SessionManagerInput, &App) -> Option<ConnectionImeFrame>>;
 
@@ -210,6 +213,8 @@ pub(crate) struct CatalogView {
     query: CatalogSource,
     dispatch: CatalogDispatch,
     environment: DisplayFrame,
+    layout: Option<layout::Layout>,
+    drag_selection: std::cell::OnceCell<Arc<[SessionManagerSelectionTarget]>>,
     anchors: RefCell<HashMap<SelectAnchorId, OverlayAnchor>>,
     drop_indicator: Option<(CatalogDropTarget, SessionManagerDropPlacement)>,
     batch_move_scroll: ScrollHandle,
@@ -240,6 +245,8 @@ impl CatalogView {
             query,
             dispatch,
             environment: Default::default(),
+            layout: None,
+            drag_selection: Default::default(),
             anchors: RefCell::new(HashMap::new()),
             drop_indicator: None,
             batch_move_scroll: ScrollHandle::new(),
@@ -469,8 +476,8 @@ impl CatalogView {
             .into_any_element()
     }
 
-    fn session_group_tree(&self) -> (Vec<String>, HashMap<String, Vec<String>>) {
-        self.environment.groups.clone()
+    fn session_group_tree(&self) -> &GroupTree {
+        &self.environment.groups
     }
 
     fn connection_count_for_group(&self, group: &str) -> usize {
@@ -757,33 +764,40 @@ impl CatalogView {
         let focus = self.dispatch.clone();
         let drag = self.dispatch.clone();
         let search = input == SessionManagerInput::Search;
+        let sidebar_search = search && matches!(self.mount, CatalogMount::SidebarSearch);
+        let toolbar_search = search && !sidebar_search;
         text_input_anchor_probe(
             frame.anchor_id,
             div()
                 .id(("session-manager-input", input.anchor_key()))
-                .h(px(if search { 36. } else { 32. }))
+                .h(px(if sidebar_search { 36. } else { 32. }))
                 .w_full()
                 .px_3()
                 .flex()
                 .items_center()
-                .when(search, |input| {
-                    input.border_b_1().bg(match self.mount {
-                        CatalogMount::SidebarSearch => self.environment.sidebar_background,
-                        _ => rgba(0),
-                    })
+                .gap(px(if toolbar_search { 8.0 } else { 0.0 }))
+                .when(sidebar_search, |input| {
+                    input.border_b_1().bg(self.environment.sidebar_background)
                 })
-                .when(!search, |input| {
+                .when(!sidebar_search, |input| {
                     input
                         .border_1()
                         .rounded(px(self.tokens.radii.md))
-                        .bg(theme_input_bg(theme.bg, self.environment.has_background))
+                        .bg(oxideterm_gpui_ui::control_field_fill_color(&self.tokens))
                 })
                 .border_color(if focused {
                     rgb(theme.accent)
-                } else if search {
+                } else if sidebar_search {
                     self.workspace_chrome_divider()
                 } else {
-                    theme_border_half(theme.border, self.environment.has_background)
+                    oxideterm_gpui_ui::control_border_color(&self.tokens)
+                })
+                .when(toolbar_search, |input| {
+                    input.child(Self::render_lucide_icon(
+                        LucideIcon::Search,
+                        14.0,
+                        rgb(theme.text_muted),
+                    ))
                 })
                 .child(field)
                 .on_mouse_down(MouseButton::Left, move |event, window, cx| {
@@ -977,6 +991,7 @@ impl Render for CatalogView {
             return div().into_any_element();
         };
         self.environment = environment;
+        self.drag_selection.take();
         match self.mount {
             CatalogMount::Main => self.render_session_manager_surface(window, cx),
             CatalogMount::Rows => self.render_session_manager_sidebar_surface(window, cx),
@@ -1032,9 +1047,16 @@ mod tests {
         let bindings = SessionManagerViewBindings {
             catalog: Rc::new(move |_, cx| {
                 Some(CatalogEnvironment {
-                    items: state.read(cx).display_catalog(&store, vec![]),
                     ui_font: "sans-serif".into(),
-                    ..Default::default()
+                    ..CatalogEnvironment::desktop_frame(
+                        state.read(cx),
+                        &store,
+                        None,
+                        true,
+                        None,
+                        false,
+                        true,
+                    )
                 })
             }),
             oxide_environment: Rc::new(|_| None),

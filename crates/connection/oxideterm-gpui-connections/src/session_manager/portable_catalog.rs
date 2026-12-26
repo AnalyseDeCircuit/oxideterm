@@ -16,6 +16,7 @@ use oxideterm_gpui_editor::line_edit::LineEdit;
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
+    sync::Arc,
 };
 
 mod input;
@@ -119,20 +120,11 @@ impl From<PortableCatalogData> for DisplayFrame {
         let mut stored_groups: Vec<_> = paths.iter().cloned().collect();
         stored_groups.sort();
         let connectable_groups = catalog::connectable_group_paths(&data.items);
-        let frame = Self {
-            items: data.items,
-            tunnel_status: data.tunnel_status,
-            groups: catalog::group_tree_from_paths(paths),
-            group_counts: counts,
-            connectable_groups,
-            stored_groups,
-            ..Default::default()
-        };
-        // Portable hosts populate group, subtitle and tags after CatalogRow::new.
+        let items = data.items;
         #[cfg(not(target_family = "wasm"))]
-        let mut frame = frame;
+        let mut items = items;
         #[cfg(not(target_family = "wasm"))]
-        for row in &mut frame.items {
+        for row in &mut items {
             row.pinyin = oxideterm_connections::PinyinSearchIndex::from_fields(
                 [row.name.as_str(), row.subtitle.as_str()]
                     .into_iter()
@@ -140,13 +132,52 @@ impl From<PortableCatalogData> for DisplayFrame {
                     .chain(row.tags.iter().map(String::as_str)),
             );
         }
-        frame
+        Self {
+            items: items.into_iter().map(Arc::new).collect(),
+            tunnel_status: Arc::new(data.tunnel_status),
+            groups: Arc::new(catalog::group_tree_from_paths(paths)),
+            group_counts: Arc::new(counts),
+            connectable_groups: Arc::new(connectable_groups),
+            stored_groups: Arc::new(stored_groups),
+            ..Default::default()
+        }
     }
 }
 
+struct PortableRows {
+    group: Option<String>,
+    group_order: Vec<String>,
+    manual: Vec<String>,
+    sort: (
+        SessionSortField,
+        SortDirection,
+        SessionSortField,
+        SortDirection,
+    ),
+    privacy: Option<bool>,
+    query: String,
+    frame: DisplayFrame,
+}
+
 impl PortableCatalogView {
-    fn frame(&self, include_items: bool, cx: &App) -> DisplayFrame {
-        let manager = self.manager.read(cx);
+    fn filtered_frame(&self, manager: &SessionManagerState) -> DisplayFrame {
+        let sort = (
+            manager.sort_field,
+            manager.sort_direction,
+            manager.fallback_sort_field,
+            manager.fallback_sort_direction,
+        );
+        let privacy = self.layout.as_ref().map(|layout| layout.privacy_mode);
+        if let Some(cache) = self.filtered.borrow().as_ref()
+            && cache.group == manager.selected_group
+            && cache.group_order == manager.group_manual_order
+            && cache.sort == sort
+            && cache.manual == manager.manual_order
+            && cache.privacy == privacy
+            && cache.query == manager.search_query
+        {
+            return cache.frame.clone();
+        }
         let groups = if let Some(filter) = manager.selected_group.as_deref() {
             catalog::group_tree_from_paths_with_order(
                 self.data
@@ -160,15 +191,17 @@ impl PortableCatalogView {
                     .collect(),
                 &manager.group_manual_order,
             )
+            .into()
         } else if !manager.group_manual_order.is_empty() {
             catalog::group_tree_from_paths_with_order(
                 self.data.stored_groups.iter().cloned().collect(),
                 &manager.group_manual_order,
             )
+            .into()
         } else {
             self.data.groups.clone()
         };
-        let items = if include_items {
+        let items = {
             let items = self
                 .data
                 .items
@@ -178,7 +211,15 @@ impl PortableCatalogView {
             let mut rows = catalog::filtered_catalog(items, manager);
             if self.layout.is_some() {
                 for row in &mut rows {
-                    row.active = self.connected.contains(row.id());
+                    let active = self.connected.contains(row.id());
+                    if !privacy.unwrap_or_default()
+                        && active == row.active
+                        && row.protocol_badge.is_some()
+                    {
+                        continue;
+                    }
+                    let row = Arc::make_mut(row);
+                    row.active = active;
                     if self.layout.as_ref().is_some_and(|l| l.privacy_mode) {
                         row.name = oxideterm_gpui_ui::mask_display_name(&row.name, Some(&row.host));
                         row.subtitle = oxideterm_gpui_ui::mask_endpoint(&row.subtitle);
@@ -193,13 +234,33 @@ impl PortableCatalogView {
                     }
                 }
             }
-            rows
-        } else {
-            Vec::new()
+            rows.into()
         };
-        DisplayFrame {
+        let frame = DisplayFrame {
             items,
             groups,
+            ..self.data.clone()
+        };
+        self.filtered.replace(Some(PortableRows {
+            group: manager.selected_group.clone(),
+            group_order: manager.group_manual_order.clone(),
+            manual: manager.manual_order.clone(),
+            sort,
+            privacy,
+            query: manager.search_query.clone(),
+            frame: frame.clone(),
+        }));
+        frame
+    }
+
+    fn frame(&self, include_items: bool, cx: &App) -> DisplayFrame {
+        let mut frame = self.filtered_frame(self.manager.read(cx));
+        if !include_items {
+            frame.items = Arc::default();
+        }
+        DisplayFrame {
+            items: frame.items,
+            groups: frame.groups,
             group_counts: self.data.group_counts.clone(),
             connectable_groups: self.data.connectable_groups.clone(),
             stored_groups: self.data.stored_groups.clone(),
@@ -281,6 +342,7 @@ pub struct PortableCatalogView {
     body: Entity<CatalogView>,
     dialogs: Entity<CatalogView>,
     data: DisplayFrame,
+    filtered: std::cell::RefCell<Option<PortableRows>>,
     environment: ConnectionsEnvironment,
     focus: FocusHandle,
     search: LineEdit,
@@ -365,6 +427,7 @@ impl PortableCatalogView {
             body,
             dialogs,
             data: data.into(),
+            filtered: Default::default(),
             environment: env,
             focus: cx.focus_handle(),
             search: Default::default(),
@@ -396,11 +459,13 @@ impl PortableCatalogView {
             self.connected.remove(id)
         };
         if changed {
+            self.filtered.get_mut().take();
             App::notify(cx, self.body.entity_id());
         }
     }
 
     pub fn set_catalog_data(&mut self, data: PortableCatalogData, cx: &mut Context<Self>) {
+        self.filtered.get_mut().take();
         self.data = data.into();
         self.manager.update(cx, |s, cx| {
             let has_group = |path: &String| self.data.stored_groups.binary_search(path).is_ok();
@@ -473,15 +538,13 @@ impl PortableCatalogView {
     }
     fn prune_selection(&self, cx: &mut App) {
         let state = self.manager.read(cx);
-        let query = state.search_query.trim().to_lowercase();
+        if state.selected_items.is_empty() && state.selection_anchor.is_none() {
+            return;
+        }
         let visible = self
-            .data
+            .filtered_frame(state)
             .items
             .iter()
-            .filter(|r| {
-                r.in_group(state.selected_group.as_deref())
-                    && (query.is_empty() || r.matches_query(&query))
-            })
             .filter_map(CatalogEntry::selection_target)
             .collect();
         self.manager
@@ -629,12 +692,12 @@ impl PortableCatalogView {
             } => {
                 let moved_keys = targets.iter().map(|t| t.order_key()).collect::<Vec<_>>();
                 let target_key = target.order_key();
-                let needs_move = targets.iter().any(|candidate| {
-                    self.data
-                        .items
-                        .iter()
-                        .find(|row| row.selection_target().as_ref() == Some(candidate))
-                        .is_some_and(|row| row.group() != group.as_deref())
+                let moving: HashSet<_> = targets.iter().collect();
+                let needs_move = self.data.items.iter().any(|row| {
+                    row.group() != group.as_deref()
+                        && row
+                            .selection_target()
+                            .is_some_and(|id| moving.contains(&id))
                 });
                 self.manager.update(cx, |manager, cx| {
                     catalog::reorder_manual_keys(

@@ -17,7 +17,7 @@ use oxideterm_ssh::{AuthMethod, KnownHostsSnapshot, SshConfig, list_known_hosts}
 use std::collections::HashSet;
 
 use crate::launch::{EtConnectionOptions, MoshConnectionOptions};
-use crate::profiles::{SavedSshOpen, prepare_saved_ssh_open};
+use crate::profiles::{SavedSshOpen, prepare_ssh_member};
 use crate::submission::{
     SavedDesktopOpen, SavedEtOpen, SavedMoshOpen, prepare_saved_desktop_open,
     prepare_saved_et_open, prepare_saved_mosh_open,
@@ -116,7 +116,7 @@ pub fn plan_group_connect(
     known_hosts: &KnownHostsIndex,
     has_live_sftp_session: &dyn Fn(&str) -> bool,
 ) -> Vec<GroupConnectDecision> {
-    session_targets_in_group(store, group)
+    group_members(store, group)
         .into_iter()
         .map(|target| {
             plan_member(
@@ -135,47 +135,36 @@ fn plan_member(
     store: &ConnectionStore,
     settings: &PersistedSettings,
     i18n: &I18n,
-    target: SessionManagerOpenTarget,
+    target: GroupMember<'_>,
     known_hosts: &KnownHostsIndex,
     has_live_sftp_session: &dyn Fn(&str) -> bool,
 ) -> GroupConnectDecision {
-    use SessionManagerOpenTarget as Target;
     match target {
-        Target::Connection(id) => plan_ssh_member(store, settings, &id, known_hosts),
-        Target::Mosh(id) => plan_mosh_member(store, &id, i18n, known_hosts),
-        Target::Et(id) => plan_et_member(store, &id, i18n, known_hosts),
-        Target::RemoteDesktop(id) => plan_desktop_member(store, settings, &id, i18n),
-        Target::StandaloneSftp(id) => plan_sftp_member(store, &id, has_live_sftp_session),
-        // The shared FTP connection form is a single slot: a second batch
-        // member would replace the first draft and cancel its connect task.
-        Target::Ftp(id) => GroupConnectDecision::Skip {
-            name: store
-                .get_ftp_profile(&id)
-                .map_or_else(|| id.clone(), |profile| profile.name.clone()),
+        GroupMember::Connection(c) => plan_ssh_member(store, settings, c, known_hosts),
+        GroupMember::Mosh(p) => plan_mosh_member(store, p, i18n, known_hosts),
+        GroupMember::Et(p) => plan_et_member(store, p, i18n, known_hosts),
+        GroupMember::RemoteDesktop(p) => plan_desktop_member(store, settings, p, i18n),
+        GroupMember::StandaloneSftp(p) => plan_sftp_member(p, has_live_sftp_session),
+        // The shared FTP connection form cannot accept concurrent drafts.
+        GroupMember::Ftp(p) => GroupConnectDecision::Skip {
+            name: p.name.clone(),
         },
-        // Remaining families (serial, BLE, local terminal, telnet, container,
-        // plugin) open through their prompt-free single-row paths.
-        target => GroupConnectDecision::Open(GroupConnectLaunch::Plain(target)),
+        GroupMember::Plain(target) => GroupConnectDecision::Open(GroupConnectLaunch::Plain(target)),
     }
 }
 
 fn plan_ssh_member(
     store: &ConnectionStore,
     settings: &PersistedSettings,
-    id: &str,
+    connection: &SavedConnection,
     known_hosts: &KnownHostsIndex,
 ) -> GroupConnectDecision {
-    let Some(connection) = store.get(id).cloned() else {
-        // Saved rows can outlive an external store update.
-        return GroupConnectDecision::Skip {
-            name: id.to_owned(),
-        };
-    };
+    let id = connection.id.as_str();
     let open_sftp_on_connect = connection.options.ssh_tools.sftp
         && connection
             .options
             .resolves_open_sftp_on_connect(settings.sftp.auto_open_on_connect);
-    if saved_ssh_uses_route_lock(&connection) {
+    if saved_ssh_uses_route_lock(connection) {
         // Routed profiles serialize through the single-slot route plan; a cold
         // start inside a batch would fail with CHAIN_LOCK_BUSY, so only an
         // already live terminal may be reused.
@@ -183,7 +172,7 @@ fn plan_ssh_member(
             id: id.to_owned(),
             name: connection.name.clone(),
             open_sftp_on_connect,
-            connection,
+            connection: connection.clone(),
         };
     }
     if !known_hosts.trusts(&connection.host, connection.port) {
@@ -194,11 +183,11 @@ fn plan_ssh_member(
             id: id.to_owned(),
             name: connection.name.clone(),
             open_sftp_on_connect,
-            connection,
+            connection: connection.clone(),
         };
     }
-    match prepare_saved_ssh_open(store, settings, id, false) {
-        Some((SavedSshOpen::Connect { config, title }, open_sftp_on_connect)) => {
+    match prepare_ssh_member(store, settings, connection, false) {
+        (SavedSshOpen::Connect { config, title }, open_sftp_on_connect) => {
             if ssh_config_prompts_at_runtime(store, &config) {
                 GroupConnectDecision::Skip {
                     name: connection.name.clone(),
@@ -212,7 +201,7 @@ fn plan_ssh_member(
                 })
             }
         }
-        Some((SavedSshOpen::Authenticate(connection), open_sftp_on_connect)) => {
+        (SavedSshOpen::Authenticate(connection), open_sftp_on_connect) => {
             // The password modal cannot be batch-opened; a live terminal for
             // this exact saved route is focused instead.
             GroupConnectDecision::ReuseOrSkip {
@@ -222,10 +211,7 @@ fn plan_ssh_member(
                 open_sftp_on_connect,
             }
         }
-        Some((SavedSshOpen::MissingLoginCredential, _)) => GroupConnectDecision::Skip {
-            name: connection.name.clone(),
-        },
-        None => GroupConnectDecision::Skip {
+        (SavedSshOpen::MissingLoginCredential, _) => GroupConnectDecision::Skip {
             name: connection.name.clone(),
         },
     }
@@ -241,15 +227,11 @@ fn saved_ssh_uses_route_lock(connection: &SavedConnection) -> bool {
 
 fn plan_mosh_member(
     store: &ConnectionStore,
-    id: &str,
+    profile: &oxideterm_connections::MoshProfile,
     i18n: &I18n,
     known_hosts: &KnownHostsIndex,
 ) -> GroupConnectDecision {
-    let Some(profile) = store.get_mosh_profile(id) else {
-        return GroupConnectDecision::Skip {
-            name: id.to_owned(),
-        };
-    };
+    let id = profile.id.as_str();
     let name = profile.name.clone();
     // Embedded routes authenticate each hop and challenge each hop host key,
     // so only hop-less members stay batch-safe.
@@ -270,15 +252,11 @@ fn plan_mosh_member(
 
 fn plan_et_member(
     store: &ConnectionStore,
-    id: &str,
+    profile: &oxideterm_connections::SavedEtProfile,
     i18n: &I18n,
     known_hosts: &KnownHostsIndex,
 ) -> GroupConnectDecision {
-    let Some(profile) = store.get_et_profile(id) else {
-        return GroupConnectDecision::Skip {
-            name: id.to_owned(),
-        };
-    };
+    let id = profile.id.as_str();
     let name = profile.name.clone();
     // Standalone ET jump hosts add a second SSH route with its own host-key
     // challenge and auth path; keep plain members only.
@@ -303,14 +281,10 @@ fn plan_et_member(
 fn plan_desktop_member(
     store: &ConnectionStore,
     settings: &PersistedSettings,
-    id: &str,
+    profile: &oxideterm_connections::RemoteDesktopProfile,
     i18n: &I18n,
 ) -> GroupConnectDecision {
-    let Some(profile) = store.get_remote_desktop_profile(id) else {
-        return GroupConnectDecision::Skip {
-            name: id.to_owned(),
-        };
-    };
+    let id = profile.id.as_str();
     let name = profile.name.clone();
     // An SSH gateway would start a saved SSH connection (runtime auth prompts
     // and the shared chain lock); gateway desktops connect one by one.
@@ -328,15 +302,10 @@ fn plan_desktop_member(
 }
 
 fn plan_sftp_member(
-    store: &ConnectionStore,
-    id: &str,
+    profile: &oxideterm_connections::StandaloneSftpProfile,
     has_live_sftp_session: &dyn Fn(&str) -> bool,
 ) -> GroupConnectDecision {
-    let Some(profile) = store.get_standalone_sftp_profile(id) else {
-        return GroupConnectDecision::Skip {
-            name: id.to_owned(),
-        };
-    };
+    let id = profile.id.as_str();
     let name = profile.name.clone();
     // A cold start runs SSH preflight (host-key dialog risk); an already
     // connected LocalRemote session only reopens its surface. RemoteRemote

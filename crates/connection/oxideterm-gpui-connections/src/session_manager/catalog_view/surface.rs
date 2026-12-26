@@ -758,7 +758,8 @@ impl CatalogView {
                 ))
                 .children(
                     groups
-                        .into_iter()
+                        .iter()
+                        .cloned()
                         .map(|group| self.render_batch_move_item(Some(group.clone()), group, cx)),
                 )
         };

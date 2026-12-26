@@ -713,10 +713,14 @@ fn session_tree_projection_preserves_nested_groups_and_ungrouped_items() {
                 depth: 0,
             },
         ]);
-        assert_eq!(
-            session_manager_tree_rows(&items, &roots, &children, &expanded, false),
-            expected
-        );
+        let rows = session_manager_tree_rows(&items, &roots, &children, &expanded, false);
+        assert_eq!(rows, expected);
+        let rails = catalog::tree_rails(&rows);
+        assert_eq!(rails[1], (vec![], false));
+        if nested_expanded {
+            assert_eq!(rails[2], (vec![true], true));
+        }
+        assert_eq!(rails[rows.len() - 3], (vec![], true));
     }
 }
 
@@ -1549,7 +1553,7 @@ fn group_subtree_selection_and_tri_state_checkbox_cover_nested_groups() {
     read_only.group = Some("prod".into());
 
     let items = vec![prod_root, prod_nested, sibling_prefix, read_only];
-    let targets = group_selection_targets(&items, "prod");
+    let targets = group_selection_targets(&items)["prod"].to_vec();
     assert_eq!(
         targets,
         vec![
@@ -1702,11 +1706,11 @@ fn catalog_protocol_badges_mark_ssh_and_other_connection_types() {
         })
         .unwrap();
 
-    let state = SessionManagerState::default();
-    let rows: HashMap<String, CatalogRow> = state
-        .display_catalog(&store, Vec::new())
-        .into_iter()
-        .map(CatalogRow::from)
+    let mut state = SessionManagerState::default();
+    let frame = CatalogEnvironment::desktop_frame(&state, &store, None, true, None, false, true);
+    let rows: HashMap<_, _> = frame
+        .items
+        .iter()
         .map(|row| (row.name.clone(), row))
         .collect();
 
@@ -1729,4 +1733,37 @@ fn catalog_protocol_badges_mark_ssh_and_other_connection_types() {
         assert_eq!(row.protocol_badge.as_deref(), badge, "badge for {name}");
         assert_eq!(row.protocol_badge_tone(), tone, "tone for {name}");
     }
+
+    state.search_query = "SSH.TEST".into();
+    let masked = CatalogEnvironment::desktop_frame(&state, &store, None, true, None, true, false);
+    assert_eq!(
+        masked.items.iter().map(|row| row.id()).collect::<Vec<_>>(),
+        ["ssh-1"]
+    );
+    assert!(!masked.items[0].subtitle.contains("ssh.test"));
+    assert_eq!(masked.items[0].protocol_badge, None);
+    let shown = CatalogEnvironment::desktop_frame(&state, &store, None, true, None, false, true);
+    assert_eq!(shown.items[0].subtitle, "ops@ssh.test:22");
+    state.search_query = "beijing".into();
+    assert!(
+        CatalogEnvironment::desktop_frame(&state, &store, None, true, None, false, true)
+            .items
+            .is_empty()
+    );
+    store.rename_connection("ssh-1", "北京".into()).unwrap();
+    let renamed = CatalogEnvironment::desktop_frame(&state, &store, None, true, None, false, true);
+    assert_eq!(
+        renamed
+            .items
+            .iter()
+            .map(|row| row.name.as_str())
+            .collect::<Vec<_>>(),
+        ["北京"]
+    );
+    store.rename_connection("ssh-1", "Tokyo".into()).unwrap();
+    assert!(
+        CatalogEnvironment::desktop_frame(&state, &store, None, true, None, false, true)
+            .items
+            .is_empty()
+    );
 }

@@ -1935,7 +1935,7 @@ impl ConnectionFormView {
         selected_id: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let connections = self.environment.connections.clone();
+        let connections = &self.environment.connections;
         let selected_label = if selected_id.trim().is_empty() {
             self.i18n.t("ssh.form.proxy_jump_saved_connection_custom")
         } else {
@@ -1996,7 +1996,7 @@ impl ConnectionFormView {
         selected_id: Option<&str>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let connections = self.environment.connections.clone();
+        let connections = &self.environment.connections;
         let selected_connection = selected_id.and_then(|selected_id| {
             connections
                 .iter()
@@ -2168,10 +2168,9 @@ impl ConnectionFormView {
         let selected_connection = self
             .environment
             .connections
-            .clone()
-            .into_iter()
+            .iter()
             .find(|connection| connection.id == connection_id);
-        if let Some(connection) = selected_connection.as_ref() {
+        if let Some(connection) = selected_connection {
             self.update_connection_form_state(cx, |state| {
                 let Some(form) = state.form.as_mut() else {
                     return;
@@ -9505,6 +9504,7 @@ impl ConnectionFormView {
                     )
                     .child(
                         div()
+                            .w(px(12.0))
                             .font_family(SharedString::from(
                                 self.tokens.metrics.markdown_code_font_family,
                             ))
@@ -9559,6 +9559,7 @@ impl ConnectionFormView {
                         )
                         .child(
                             div()
+                                .w(px(12.0))
                                 .font_family(SharedString::from(
                                     self.tokens.metrics.markdown_code_font_family,
                                 ))
@@ -9607,7 +9608,9 @@ impl ConnectionFormView {
                                 NewConnectionField::KeepAliveCountMax,
                                 cx,
                             ),
-                        )),
+                        ))
+                        // Reserve the same trailing unit slot as the timeout/interval rows above.
+                        .child(div().w(px(12.0))),
                 );
 
         let algorithms_summary = if ssh_algorithms_custom_count > 0 {

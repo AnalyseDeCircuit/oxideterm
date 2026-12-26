@@ -230,7 +230,7 @@ impl ConnectionFormView {
                     .tunnel
                     .as_ref()
                     .and_then(|tunnel| tunnel.host_id.as_deref());
-                let connections = self.environment.connections.clone();
+                let connections = &self.environment.connections;
                 if connections.is_empty() {
                     popup = popup.child(
                         div()
@@ -240,7 +240,8 @@ impl ConnectionFormView {
                             .child(self.i18n.t("ssh_tunnel.choose_host")),
                     );
                 }
-                for host in connections {
+                for host in connections.iter() {
+                    let host_id = host.id.clone();
                     let selected = selected_id == Some(host.id.as_str());
                     let label = format!(
                         "{} · {}@{}:{}",
@@ -252,7 +253,7 @@ impl ConnectionFormView {
                         false,
                         cx.listener(move |this, _, _, cx| {
                             this.close_new_connection_select(cx);
-                            this.request(FormAction::SelectTunnelHost(host.id.clone()), None, cx);
+                            this.request(FormAction::SelectTunnelHost(host_id.clone()), None, cx);
                             cx.stop_propagation();
                             cx.notify();
                         }),
@@ -334,7 +335,7 @@ impl ConnectionFormView {
                         cx.notify();
                     }),
                 ));
-                for connection in self.environment.connections.clone() {
+                for connection in self.environment.connections.iter() {
                     let selected = selected_connection_id == Some(connection.id.as_str());
                     let connection_id = connection.id.clone();
                     let label = format!(

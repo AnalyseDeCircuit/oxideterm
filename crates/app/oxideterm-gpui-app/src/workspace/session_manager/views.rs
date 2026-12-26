@@ -1,13 +1,6 @@
 use super::*;
 
 impl WorkspaceApp {
-    pub(super) fn session_manager_display_items(&self, cx: &App) -> Vec<SessionManagerDisplayItem> {
-        self.connections
-            .session_manager
-            .read(cx)
-            .display_catalog(&self.connection_store, self.saved_ssh_tunnels())
-    }
-
     pub(in crate::workspace) fn open_session_manager_target_with_sftp(
         &mut self,
         target: SessionManagerOpenTarget,

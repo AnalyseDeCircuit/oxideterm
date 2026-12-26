@@ -50,39 +50,25 @@ impl WorkspaceApp {
         include_items: bool,
         cx: &App,
     ) -> CatalogEnvironment {
-        let saved_tunnels = self.saved_ssh_tunnels();
-        let disabled_tunnels = saved_tunnels
-            .iter()
-            .filter(|rule| self.ssh_tunnel_policy_disabled(rule))
-            .map(|rule| rule.id.clone())
-            .collect();
-        let mut catalog = CatalogEnvironment::from_store(
+        let settings = self.settings_store.settings();
+        let catalog = CatalogEnvironment::desktop_frame(
             self.connections.session_manager.read(cx),
             &self.connection_store,
-            saved_tunnels,
+            self.forwarding_service.registry().saved_store(),
             include_items,
+            Some(&self.connections.session_icons),
+            self.privacy_mode,
+            settings.sidebar_ui.show_connection_type_badges,
         );
-        for item in &mut catalog.items {
-            if let SessionManagerDisplayItem::Connection(row) = item {
-                self.connections.session_icons.apply_catalog_icon(row);
-            }
-        }
-        let tunnel_status = catalog
-            .items
-            .iter()
-            .filter_map(|item| match item {
-                SessionManagerDisplayItem::Tunnel(_) => {
-                    Some((item.id().to_owned(), self.ssh_tunnel_status(item.id())))
-                }
-                _ => None,
-            })
-            .collect();
-        let settings = self.settings_store.settings();
+        let tunnel_status = if include_items && catalog.has_tunnels {
+            self.catalog_tunnel_statuses()
+        } else {
+            Default::default()
+        };
         let horizontal_chrome_width = self.rails.left.occupied_width(&self.tokens)
             + self.rails.right.occupied_width(&self.tokens);
         CatalogEnvironment {
-            tunnel_status,
-            disabled_tunnels,
+            tunnel_status: tunnel_status.into(),
             horizontal_chrome_width,
             chrome_divider: self.workspace_chrome_divider(),
             has_background: self.background_surface_active("session_manager"),
@@ -111,8 +97,8 @@ impl WorkspaceApp {
         let expand_by_default = sidebar.expand_groups_by_default;
         let sort_field = session_sort_field_from_settings(sidebar.catalog_sort_field);
         let sort_direction = session_sort_direction_from_settings(sidebar.catalog_sort_direction);
-        let manual_order = sidebar.catalog_manual_order.clone();
-        let group_manual_order = sidebar.catalog_group_manual_order.clone();
+        let manual_order = &sidebar.catalog_manual_order;
+        let group_manual_order = &sidebar.catalog_group_manual_order;
         self.connections.session_manager.update(cx, |manager, cx| {
             manager.set_expand_groups_by_default(expand_by_default, cx);
             manager.set_sort_preferences(
@@ -202,7 +188,7 @@ impl WorkspaceApp {
                     .map(SessionManagerSelectionTarget::order_key)
                     .collect::<Vec<_>>();
                 let target_key = target.order_key();
-                let (changed, next_order, group_order, sort_direction) = {
+                let changed = {
                     let sidebar = &mut self.settings_store.settings_mut().sidebar_ui;
                     let order_changed =
                         oxideterm_gpui_connections::session_manager::reorder_manual_keys(
@@ -214,23 +200,10 @@ impl WorkspaceApp {
                         );
                     let field_changed = sidebar.catalog_sort_field != CatalogSortField::Custom;
                     sidebar.catalog_sort_field = CatalogSortField::Custom;
-                    (
-                        order_changed || field_changed,
-                        sidebar.catalog_manual_order.clone(),
-                        sidebar.catalog_group_manual_order.clone(),
-                        session_sort_direction_from_settings(sidebar.catalog_sort_direction),
-                    )
+                    order_changed || field_changed
                 };
                 if changed {
-                    self.connections.session_manager.update(cx, |manager, cx| {
-                        manager.set_sort_preferences(
-                            SessionSortField::Custom,
-                            sort_direction,
-                            next_order,
-                            group_order,
-                            cx,
-                        );
-                    });
+                    self.apply_host_list_expand_groups_default(cx);
                     self.persist_sidebar_settings_store(cx);
                 }
                 return;
@@ -241,7 +214,7 @@ impl WorkspaceApp {
                 placement,
                 visible_siblings,
             } => {
-                let (changed, next_group_order, item_order, sort_field, sort_direction) = {
+                let changed = {
                     let sidebar = &mut self.settings_store.settings_mut().sidebar_ui;
                     let order_changed =
                         oxideterm_gpui_connections::session_manager::reorder_manual_keys(
@@ -251,24 +224,10 @@ impl WorkspaceApp {
                             &target,
                             placement,
                         );
-                    (
-                        order_changed,
-                        sidebar.catalog_group_manual_order.clone(),
-                        sidebar.catalog_manual_order.clone(),
-                        session_sort_field_from_settings(sidebar.catalog_sort_field),
-                        session_sort_direction_from_settings(sidebar.catalog_sort_direction),
-                    )
+                    order_changed
                 };
                 if changed {
-                    self.connections.session_manager.update(cx, |manager, cx| {
-                        manager.set_sort_preferences(
-                            sort_field,
-                            sort_direction,
-                            item_order,
-                            next_group_order,
-                            cx,
-                        );
-                    });
+                    self.apply_host_list_expand_groups_default(cx);
                     self.persist_sidebar_settings_store(cx);
                 }
                 return;

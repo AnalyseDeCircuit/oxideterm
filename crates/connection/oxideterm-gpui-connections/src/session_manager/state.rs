@@ -309,7 +309,7 @@ impl SessionManagerGroupDrag {
 #[derive(Clone)]
 pub struct SessionManagerDrag {
     // The payload owns stable saved-asset identities so virtual rows may be recycled mid-drag.
-    pub targets: Vec<SessionManagerSelectionTarget>,
+    pub targets: std::sync::Arc<[SessionManagerSelectionTarget]>,
     pub label: String,
     pub position: Point<Pixels>,
     pub background: Rgba,
@@ -400,6 +400,8 @@ pub struct SessionManagerState {
     pub group_manual_order: Vec<String>,
     pub search_query: String,
     #[cfg(not(target_family = "wasm"))]
+    pub(super) directory: RefCell<Option<super::catalog_view::NativeDirectory>>,
+    #[cfg(not(target_family = "wasm"))]
     pub(super) catalog_pinyin: RefCell<super::catalog_native::CatalogPinyin>,
     pub sidebar_search_open: bool,
     pub sidebar_sort_open: bool,
@@ -412,10 +414,10 @@ pub struct SessionManagerState {
     pub(super) reveal_keyboard_cursor: bool,
     // Selectable rows in current render order. Range selection needs visual
     // adjacency, which `selected_items` (a HashSet) cannot provide.
-    pub visible_selection_targets: Vec<SessionManagerSelectionTarget>,
+    pub visible_selection_targets: std::sync::Arc<[SessionManagerSelectionTarget]>,
     // Deduplicated selectable items matching the active search filter regardless of
     // collapsed tree folders, used by Select All and total selection counts.
-    pub all_selection_targets: Vec<SessionManagerSelectionTarget>,
+    pub all_selection_targets: std::sync::Arc<[SessionManagerSelectionTarget]>,
     pub view_mode_menu_open: bool,
     pub sort_menu_open: bool,
     pub row_action_menu: Option<SessionManagerRowActionMenu>,
@@ -530,8 +532,8 @@ impl Default for SessionManagerState {
             selection_anchor: None,
             keyboard_cursor: None,
             reveal_keyboard_cursor: false,
-            visible_selection_targets: Vec::new(),
-            all_selection_targets: Vec::new(),
+            visible_selection_targets: Default::default(),
+            all_selection_targets: Default::default(),
             view_mode_menu_open: false,
             sort_menu_open: false,
             row_action_menu: None,
@@ -573,6 +575,8 @@ impl Default for SessionManagerState {
                 ),
             ),
             main_grid_list_cache: RefCell::new(VirtualListSignatureCache::default()),
+            #[cfg(not(target_family = "wasm"))]
+            directory: RefCell::default(),
             #[cfg(not(target_family = "wasm"))]
             catalog_pinyin: RefCell::default(),
             main_list_state: tauri_virtual_list_state(
@@ -881,6 +885,7 @@ impl SessionManagerState {
             {
                 self.focused_discovery = None;
             }
+            self.directory.get_mut().take();
             self.discovery_entries = entries;
             self.discovery_groups = groups;
             cx.notify();
@@ -902,8 +907,8 @@ impl SessionManagerState {
         &mut self,
         field: SessionSortField,
         direction: SortDirection,
-        manual_order: Vec<String>,
-        group_manual_order: Vec<String>,
+        manual_order: &[String],
+        group_manual_order: &[String],
         cx: &mut Context<Self>,
     ) {
         let mut changed = false;
@@ -920,11 +925,11 @@ impl SessionManagerState {
             self.fallback_sort_direction = direction;
         }
         if self.manual_order != manual_order {
-            self.manual_order = manual_order;
+            manual_order.clone_into(&mut self.manual_order);
             changed = true;
         }
         if self.group_manual_order != group_manual_order {
-            self.group_manual_order = group_manual_order;
+            group_manual_order.clone_into(&mut self.group_manual_order);
             changed = true;
         }
         if changed {

@@ -72,6 +72,7 @@ impl SessionManagerState {
         self.ssh_config_load_generation = self.ssh_config_load_generation.wrapping_add(1);
         self.ssh_config_load_task = None;
         if !self.ssh_config_hosts.is_empty() {
+            self.directory.get_mut().take();
             self.ssh_config_hosts.clear();
             cx.notify();
         }
@@ -158,9 +159,11 @@ impl SessionManagerState {
                 }
                 match result {
                     Ok(hosts) => {
+                        session_manager.directory.get_mut().take();
                         session_manager.ssh_config_hosts = hosts;
                     }
                     Err(error) => {
+                        session_manager.directory.get_mut().take();
                         session_manager.ssh_config_hosts.clear();
                         session_manager.status =
                             Some(load_failed_template.replace("{{error}}", &error));
@@ -175,6 +178,7 @@ impl SessionManagerState {
         let previous_count = self.ssh_config_hosts.len();
         self.ssh_config_hosts.retain(|host| host.alias != alias);
         if self.ssh_config_hosts.len() != previous_count {
+            self.directory.get_mut().take();
             cx.notify();
         }
     }

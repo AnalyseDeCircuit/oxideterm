@@ -605,7 +605,9 @@ impl WorkspaceApp {
                 .remote_desktop_plugin_capabilities(RemoteDesktopProtocol::Spice)
                 .cloned(),
             panel_glass: self.settings_background_active(),
-            ..ConnectionFormEnvironment::from_store(&self.connection_store, settings)
+            ..self
+                .connections
+                .form_environment(&self.connection_store, settings)
         }
     }
 

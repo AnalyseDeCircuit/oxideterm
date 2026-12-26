@@ -189,7 +189,7 @@ pub(super) trait CatalogEntry {
     fn port_sort_key(&self) -> u32;
     fn username(&self) -> &str;
     fn auth_sort_key(&self) -> String;
-    fn subtitle(&self) -> String;
+    fn hash_details(&self, hasher: &mut DefaultHasher);
     fn icon_color(&self) -> Option<&str>;
     fn icon_background_color(&self) -> Option<&str>;
     fn selection_target(&self) -> Option<SessionManagerSelectionTarget>;
@@ -216,6 +216,54 @@ impl CatalogRow {
         .chain(&self.tags)
         .any(|field| field.to_lowercase().contains(query))
             || (self.port != 0 && self.port.to_string().contains(query))
+    }
+}
+
+impl CatalogEntry for std::sync::Arc<CatalogRow> {
+    fn id(&self) -> &str {
+        self.as_ref().id()
+    }
+    fn name(&self) -> &str {
+        self.as_ref().name()
+    }
+    fn group(&self) -> Option<&str> {
+        self.as_ref().group()
+    }
+    fn discovery_source(&self) -> Option<&str> {
+        self.as_ref().discovery_source()
+    }
+    fn group_paths(&self) -> &[Vec<DiscoveryGroupSegment>] {
+        self.as_ref().group_paths()
+    }
+    fn last_used(&self) -> Option<String> {
+        self.as_ref().last_used()
+    }
+    fn host(&self) -> &str {
+        self.as_ref().host()
+    }
+    fn port_sort_key(&self) -> u32 {
+        self.as_ref().port_sort_key()
+    }
+    fn username(&self) -> &str {
+        self.as_ref().username()
+    }
+    fn auth_sort_key(&self) -> String {
+        self.as_ref().auth_sort_key()
+    }
+    fn hash_details(&self, hasher: &mut DefaultHasher) {
+        self.as_ref().hash_details(hasher)
+    }
+    fn icon_color(&self) -> Option<&str> {
+        self.as_ref().icon_color()
+    }
+    fn icon_background_color(&self) -> Option<&str> {
+        self.as_ref().icon_background_color()
+    }
+    fn selection_target(&self) -> Option<SessionManagerSelectionTarget> {
+        self.as_ref().selection_target()
+    }
+    fn hash_appearance(&self, hasher: &mut DefaultHasher) {
+        self.as_ref().hash_appearance(hasher)
     }
 }
 
@@ -265,8 +313,9 @@ impl CatalogEntry for CatalogRow {
     fn auth_sort_key(&self) -> String {
         self.auth_label.clone()
     }
-    fn subtitle(&self) -> String {
-        self.subtitle.clone()
+    fn hash_details(&self, hasher: &mut DefaultHasher) {
+        self.subtitle.hash(hasher);
+        self.last_used.hash(hasher);
     }
     fn icon_color(&self) -> Option<&str> {
         self.color.as_deref()
@@ -429,7 +478,7 @@ pub fn reorder_manual_keys(
             return false;
         }
         if moved_set.insert(key.as_str()) {
-            moved.push(key.clone());
+            moved.push(key.as_str());
         }
     }
     if moved.is_empty() {
@@ -440,10 +489,10 @@ pub fn reorder_manual_keys(
     let mut seen_container = HashSet::new();
     for key in visible_siblings {
         if !moved_set.contains(key.as_str()) && seen_container.insert(key.as_str()) {
-            container_order.push(key.clone());
+            container_order.push(key.as_str());
         }
     }
-    let Some(target_index) = container_order.iter().position(|key| key == target_key) else {
+    let Some(target_index) = container_order.iter().position(|key| *key == target_key) else {
         return false;
     };
     let insert_at = match placement {
@@ -452,29 +501,28 @@ pub fn reorder_manual_keys(
     };
     container_order.splice(insert_at..insert_at, moved);
 
-    let touched: HashSet<&str> = container_order.iter().map(String::as_str).collect();
-    let anchor_index = manual_order
+    let touched: HashSet<_> = container_order.iter().copied().collect();
+    let anchor = manual_order
         .iter()
         .position(|key| touched.contains(key.as_str()))
         .unwrap_or(manual_order.len());
-    let mut updated = Vec::with_capacity(manual_order.len() + container_order.len());
-    let mut inserted = false;
-    for (index, key) in manual_order.iter().enumerate() {
-        if index == anchor_index && !inserted {
-            updated.extend(container_order.iter().cloned());
-            inserted = true;
-        }
-        if !touched.contains(key.as_str()) {
-            updated.push(key.clone());
-        }
-    }
-    if !inserted {
-        updated.extend(container_order);
-    }
-    if *manual_order == updated {
+    if manual_order[anchor..]
+        .iter()
+        .take(container_order.len())
+        .map(String::as_str)
+        .eq(container_order.iter().copied())
+        && !manual_order
+            .iter()
+            .skip(anchor + container_order.len())
+            .any(|key| touched.contains(key.as_str()))
+    {
         return false;
     }
-    *manual_order = updated;
+    manual_order.retain(|key| !touched.contains(key.as_str()));
+    manual_order.splice(
+        anchor..anchor,
+        container_order.into_iter().map(str::to_owned),
+    );
     true
 }
 
@@ -508,45 +556,38 @@ pub fn remove_group_from_manual_order(
     group_manual_order.len() != before
 }
 
-fn session_manager_tree_row_is_last(rows: &[SessionManagerTreeRow], index: usize) -> bool {
-    let Some(row) = rows.get(index) else {
-        return true;
-    };
-    let target_depth = row.depth();
-    for next in rows.iter().skip(index + 1) {
-        let next_depth = next.depth();
-        if next_depth < target_depth {
-            return true;
+pub(super) fn tree_rails(rows: &[SessionManagerTreeRow]) -> Vec<(Vec<bool>, bool)> {
+    // The next row at the same or a shallower depth decides whether a rail ends.
+    let mut next = Vec::new();
+    let mut rails = vec![(Vec::new(), true); rows.len()];
+    for (index, row) in rows.iter().enumerate().rev() {
+        let depth = row.depth();
+        while next.last().is_some_and(|d| *d > depth) {
+            next.pop();
         }
-        if next_depth == target_depth {
-            return false;
-        }
+        rails[index].1 = next.last() != Some(&depth);
+        next.push(depth);
     }
-    true
+    let mut ancestors = Vec::new();
+    for (row, (outer, last)) in rows.iter().zip(&mut rails) {
+        let depth = row.depth();
+        ancestors.resize(depth, false);
+        if depth > 1 {
+            outer.extend_from_slice(&ancestors[1..]);
+        }
+        ancestors.push(depth > 0 && !*last);
+    }
+    rails
 }
 
-/// Computes which outer guide-rail columns (`0..depth - 1`) continue past the
-/// row at `target_index`, and whether the row itself ends its parent's rail.
 pub fn session_manager_tree_row_rails(
     rows: &[SessionManagerTreeRow],
     target_index: usize,
 ) -> (Vec<bool>, bool) {
-    let mut continues_at_depth: Vec<bool> = Vec::new();
-    for (index, row) in rows.iter().enumerate() {
-        let depth = row.depth();
-        continues_at_depth.resize(depth, false);
-        let is_last = session_manager_tree_row_is_last(rows, index);
-        if index == target_index {
-            let outer_rails = if depth > 1 {
-                continues_at_depth[1..depth].to_vec()
-            } else {
-                Vec::new()
-            };
-            return (outer_rails, is_last);
-        }
-        continues_at_depth.push(depth > 0 && !is_last);
-    }
-    (Vec::new(), true)
+    tree_rails(rows)
+        .into_iter()
+        .nth(target_index)
+        .unwrap_or((Vec::new(), true))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -558,27 +599,27 @@ pub enum SessionManagerItemPointerAction {
     SelectRange,
 }
 
-/// Returns whether an item's group path is inside `group` or one of its nested subgroups.
-pub(super) fn item_in_group_subtree(item_group: Option<&str>, group: &str) -> bool {
-    item_group.is_some_and(|candidate| {
-        candidate == group
-            || candidate
-                .strip_prefix(group)
-                .is_some_and(|rest| rest.starts_with('/'))
-    })
-}
-
-/// Collects deduplicated selectable targets belonging to `group` or any nested subgroup.
-pub(super) fn group_selection_targets(
-    items: &[CatalogRow],
-    group: &str,
-) -> Vec<SessionManagerSelectionTarget> {
+/// Index selectable targets once for all ancestor checkboxes.
+pub(super) fn group_selection_targets<T: CatalogEntry>(
+    items: &[T],
+) -> HashMap<String, std::sync::Arc<[SessionManagerSelectionTarget]>> {
+    let mut groups = HashMap::<&str, Vec<SessionManagerSelectionTarget>>::new();
     let mut seen = HashSet::new();
-    items
-        .iter()
-        .filter(|item| item_in_group_subtree(item.group(), group))
-        .filter_map(|item| item.selection_target())
-        .filter(|target| seen.insert(target.clone()))
+    for item in items {
+        let Some(target) = item.selection_target() else {
+            continue;
+        };
+        let mut path = item.group();
+        while let Some(group) = path {
+            if seen.insert((group, target.clone())) {
+                groups.entry(group).or_default().push(target.clone());
+            }
+            path = group.rsplit_once('/').map(|(parent, _)| parent);
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(path, targets)| (path.to_owned(), targets.into()))
         .collect()
 }
 
@@ -623,9 +664,9 @@ pub fn session_manager_item_pointer_action(
 }
 
 pub(super) fn filtered_catalog(
-    items: impl Iterator<Item = CatalogRow>,
+    items: impl Iterator<Item = std::sync::Arc<CatalogRow>>,
     state: &super::SessionManagerState,
-) -> Vec<CatalogRow> {
+) -> Vec<std::sync::Arc<CatalogRow>> {
     let query = state.search_query.trim().to_lowercase();
     let mut items = items
         .filter(|item| query.is_empty() || item.matches_query(&query))
@@ -1122,8 +1163,7 @@ pub(super) fn session_manager_display_item_signature<T: CatalogEntry>(item: &T) 
     item.id().hash(&mut hasher);
     item.name().hash(&mut hasher);
     item.group().hash(&mut hasher);
-    item.subtitle().hash(&mut hasher);
-    item.last_used().hash(&mut hasher);
+    item.hash_details(&mut hasher);
     item.icon_color().hash(&mut hasher);
     item.icon_background_color().hash(&mut hasher);
     hasher.finish()

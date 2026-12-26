@@ -244,9 +244,8 @@ pub fn restore_legacy_jump_host_in_form(
         return;
     };
     let Some(jump) = store
-        .connection_infos()
-        .into_iter()
-        .find(|candidate| candidate.id == jump_id)
+        .get(jump_id)
+        .map(oxideterm_connections::ConnectionInfo::from)
     else {
         return;
     };

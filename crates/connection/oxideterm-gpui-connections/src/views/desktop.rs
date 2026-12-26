@@ -234,6 +234,7 @@ pub struct ConnectionsViewBindings {
 
 pub struct ConnectionsViews {
     pub session_icons: SessionIcons,
+    form_connections: RefCell<Option<(u64, Rc<[oxideterm_connections::ConnectionInfo]>)>>,
     pub flow: Entity<ConnectionFlowEntity>,
     pub session_manager: Entity<SessionManagerState>,
     oxide_dialogs: Entity<OxideDialogs>,
@@ -329,6 +330,7 @@ impl ConnectionsViews {
         Self {
             flow,
             session_icons,
+            form_connections: Default::default(),
             session_manager,
             oxide_dialogs,
             batch_dialog,
@@ -380,6 +382,23 @@ impl ConnectionsViews {
 
     pub fn deploy_public_key_dialog(&self) -> AnyElement {
         self.deploy_public_key_dialog.clone().into_any_element()
+    }
+
+    pub fn form_environment(
+        &self,
+        store: &oxideterm_connections::ConnectionStore,
+        settings: &oxideterm_settings::PersistedSettings,
+    ) -> ConnectionFormEnvironment {
+        let mut cache = self.form_connections.borrow_mut();
+        let revision = store.catalog_revision();
+        if cache.as_ref().is_none_or(|(key, _)| *key != revision) {
+            *cache = Some((revision, store.connection_infos().into()));
+        }
+        ConnectionFormEnvironment::with_connections(
+            store,
+            settings,
+            cache.as_ref().unwrap().1.clone(),
+        )
     }
 
     pub fn form_body(&self) -> AnyElement {

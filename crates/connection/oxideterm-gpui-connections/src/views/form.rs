@@ -211,7 +211,7 @@ pub enum RemoteDesktopPluginStatus {
 pub struct ConnectionFormEnvironment {
     pub global_upstream_proxy_configured: bool,
     pub browser: Option<BrowserConnectionCapabilities>,
-    pub connections: Vec<ConnectionInfo>,
+    pub connections: Rc<[ConnectionInfo]>,
     pub groups: Vec<String>,
     pub login_credentials: Vec<FormCredentialOption>,
     pub totp: Vec<FormCredentialOption>,
@@ -240,8 +240,17 @@ impl ConnectionFormEnvironment {
         store: &oxideterm_connections::ConnectionStore,
         settings: &oxideterm_settings::PersistedSettings,
     ) -> Self {
+        Self::with_connections(store, settings, store.connection_infos().into())
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn with_connections(
+        store: &oxideterm_connections::ConnectionStore,
+        settings: &oxideterm_settings::PersistedSettings,
+        connections: Rc<[ConnectionInfo]>,
+    ) -> Self {
         Self {
-            connections: store.connection_infos(),
+            connections,
             global_upstream_proxy_configured: settings.network.upstream_proxy.is_some(),
             groups: store.groups().to_vec(),
             login_credentials: store

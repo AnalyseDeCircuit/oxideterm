@@ -36,6 +36,7 @@ impl Global for IconStores {}
 
 #[derive(Default)]
 struct DetectedIcons {
+    revision: u64,
     entries: HashMap<u64, &'static DistroIcon>,
     catalogs: Vec<WeakEntity<SessionManagerState>>,
     writer: Option<Task<()>>,
@@ -126,6 +127,7 @@ impl SessionIcons {
             return;
         }
         cache.entries.insert(key, icon);
+        cache.revision += 1;
         cache.save(self.path.clone(), cx);
         cache.catalogs.retain(|weak| {
             let Some(manager) = weak.upgrade() else {
@@ -134,6 +136,10 @@ impl SessionIcons {
             cx.notify(manager.entity_id());
             true
         });
+    }
+
+    pub(crate) fn revision(&self) -> u64 {
+        self.cache.borrow().revision
     }
 
     pub fn resolve(&self, saved: Option<&SavedConnection>, system: Option<&str>) -> SessionIcon {

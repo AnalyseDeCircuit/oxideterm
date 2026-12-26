@@ -280,8 +280,10 @@ fn selected_tunnels_share_host_auth_and_leave_manager_active(cx: &mut TestAppCon
                         group: None,
                         connect_on_startup: false,
                     });
-                    assert_eq!(ws.ssh_tunnel_policy_disabled(&saved), id == "restricted");
                     store.persist_forward(saved).unwrap();
+                    let catalog = ws.session_manager_catalog_environment(true, cx);
+                    assert!(catalog.items.iter().any(|row| matches!(&row.target, SessionManagerOpenTarget::Tunnel(key) if key == id)));
+                    assert_eq!(catalog.disabled_tunnels.contains(id), id == "restricted");
                 }
                 ws.start_ssh_tunnels(
                     &[
@@ -294,6 +296,8 @@ fn selected_tunnels_share_host_auth_and_leave_manager_active(cx: &mut TestAppCon
                     window,
                     cx,
                 );
+                let catalog = ws.session_manager_catalog_environment(true, cx);
+                assert_eq!(catalog.tunnel_status.get("dev"), Some(&TunnelDisplayStatus::Starting));
                 let first = ws.saved_ssh_nodes["conn-1"].clone();
                 let other = ws.saved_ssh_nodes["other"].clone();
                 assert_ne!(first, other);
@@ -559,7 +563,10 @@ fn sidebar_search_owns_keys_only_while_the_disclosure_is_visible(cx: &mut TestAp
     });
 
     workspace.update(cx, |workspace, cx| {
-        let visible_count = workspace.session_manager_display_items(cx).len();
+        let visible_count = workspace
+            .session_manager_catalog_environment(true, cx)
+            .items
+            .len();
         assert!(visible_count > 1);
         workspace
             .connections
@@ -572,7 +579,13 @@ fn sidebar_search_owns_keys_only_while_the_disclosure_is_visible(cx: &mut TestAp
                 manager.search_query = "telnet".into();
                 manager.focused_input = Some(SessionManagerInput::Search);
             });
-        assert_eq!(workspace.session_manager_display_items(cx).len(), 1);
+        assert_eq!(
+            workspace
+                .session_manager_catalog_environment(true, cx)
+                .items
+                .len(),
+            1
+        );
         workspace.set_sidebar_section(SidebarSection::Sessions, cx);
         workspace.set_sidebar_section(SidebarSection::Connections, cx);
         assert!(
@@ -583,7 +596,10 @@ fn sidebar_search_owns_keys_only_while_the_disclosure_is_visible(cx: &mut TestAp
                 .sidebar_search_open
         );
         assert_eq!(
-            workspace.session_manager_display_items(cx).len(),
+            workspace
+                .session_manager_catalog_environment(true, cx)
+                .items
+                .len(),
             visible_count
         );
         assert_eq!(
@@ -757,10 +773,11 @@ fn session_manager_sidebar_loads_ssh_config_without_opening_a_tab(cx: &mut TestA
                 .all(|tab| tab.kind != TabKind::SessionManager)
         );
         let aliases = workspace
-            .session_manager_display_items(cx)
-            .into_iter()
-            .filter_map(|item| match item {
-                item @ SessionManagerDisplayItem::SshConfig(_) => Some(item.name().to_owned()),
+            .session_manager_catalog_environment(true, cx)
+            .items
+            .iter()
+            .filter_map(|item| match &item.target {
+                SessionManagerOpenTarget::SshConfig(_) => Some(item.name.clone()),
                 _ => None,
             })
             .collect::<Vec<_>>();

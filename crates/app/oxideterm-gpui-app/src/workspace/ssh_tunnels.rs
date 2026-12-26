@@ -52,10 +52,9 @@ impl WorkspaceApp {
     pub(in crate::workspace) fn saved_ssh_tunnels(&self) -> Vec<PersistedForward> {
         self.forwarding_service
             .registry()
-            .list_all_saved_forwards()
-            .into_iter()
-            .filter(|rule| rule.tunnel.is_some())
-            .collect()
+            .saved_store()
+            .map(|store| store.load_saved_tunnels())
+            .unwrap_or_default()
     }
 
     pub(in crate::workspace) fn open_ssh_tunnel_form(
@@ -260,6 +259,7 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let statuses = (ids.len() > 1).then(|| self.catalog_tunnel_statuses());
         let ids: HashSet<_> = ids.iter().collect();
         let candidates = self
             .saved_ssh_tunnels()
@@ -267,9 +267,18 @@ impl WorkspaceApp {
             .filter(|rule| {
                 ids.contains(&rule.id)
                     && !self.ssh_tunnels.pending_stops.contains_key(&rule.id)
-                    && !matches!(
-                        self.ssh_tunnel_status(&rule.id),
-                        ForwardStatus::Starting | ForwardStatus::Active | ForwardStatus::Suspended
+                    && !statuses.as_ref().map_or_else(
+                        || {
+                            super::session_manager::TunnelDisplayStatus::from(
+                                self.ssh_tunnel_status(&rule.id),
+                            )
+                            .can_stop()
+                        },
+                        |statuses| {
+                            statuses
+                                .get(&rule.id)
+                                .is_some_and(|status| status.can_stop())
+                        },
                     )
             })
             .filter_map(|rule| Some((rule.owner_connection_id?, rule.id)));
@@ -277,15 +286,13 @@ impl WorkspaceApp {
     }
 
     fn tunnel_names(&self, ids: &[String]) -> String {
-        let saved = self.saved_ssh_tunnels();
+        let names: HashMap<_, _> = self
+            .saved_ssh_tunnels()
+            .into_iter()
+            .filter_map(|s| Some((s.id, s.tunnel?.name)))
+            .collect();
         ids.iter()
-            .map(|id| {
-                saved
-                    .iter()
-                    .find(|s| s.id == *id)
-                    .and_then(|s| s.tunnel.as_ref())
-                    .map_or(id.as_str(), |p| p.name.as_str())
-            })
+            .map(|id| names.get(id).unwrap_or(id).as_str())
             .collect::<Vec<_>>()
             .join(", ")
     }
@@ -581,11 +588,29 @@ impl WorkspaceApp {
         }
     }
 
-    pub(in crate::workspace) fn ssh_tunnel_policy_disabled(&self, rule: &PersistedForward) -> bool {
-        rule.owner_connection_id
-            .as_deref()
-            .and_then(|id| self.connection_store.get(id))
-            .is_some_and(|profile| !profile.options.available_ssh_tools().port_forwarding)
+    pub(in crate::workspace) fn catalog_tunnel_statuses(
+        &self,
+    ) -> HashMap<String, super::session_manager::TunnelDisplayStatus> {
+        let registry = self.forwarding_service.registry();
+        let mut statuses = HashMap::new();
+        for id in registry.session_ids() {
+            if let Some(manager) = registry.get(&id) {
+                for rule in manager.list_forwards() {
+                    statuses
+                        .entry(rule.id)
+                        .or_insert_with(|| rule.status.into());
+                }
+            }
+        }
+        for id in self
+            .ssh_tunnels
+            .jobs
+            .keys()
+            .chain(self.ssh_tunnels.pending_starts.values().flatten())
+        {
+            statuses.insert(id.clone(), ForwardStatus::Starting.into());
+        }
+        statuses
     }
 
     pub(in crate::workspace) fn ssh_tunnel_status(&self, id: &str) -> ForwardStatus {
