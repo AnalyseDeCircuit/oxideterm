@@ -221,22 +221,14 @@ pub fn saved_container_error_label(
 pub async fn resolve_saved_container_launch(
     profile: oxideterm_connections::ContainerProfile,
 ) -> Result<oxideterm_docker::ContainerConnectionConfig, SavedContainerResolveError> {
-    let engine = profile.engine.clone();
-    let containers = oxideterm_docker::list_containers(&engine)
-        .await
-        .map_err(SavedContainerResolveError::Engine)?;
-    let entry = containers
-        .into_iter()
-        .find(|entry| {
-            entry.name == profile.container_name
-                && match (&entry.namespace, &profile.namespace) {
-                    (Some(namespace), Some(profile_namespace)) => namespace == profile_namespace,
-                    // Docker entries carry no namespace; a namespace match is
-                    // only enforceable when both sides report one.
-                    _ => true,
-                }
-        })
-        .ok_or(SavedContainerResolveError::ContainerNotFound)?;
+    let entry = oxideterm_docker::list::resolve_named(
+        &profile.engine,
+        &profile.container_name,
+        profile.namespace.as_deref(),
+    )
+    .await
+    .map_err(SavedContainerResolveError::Engine)?
+    .ok_or(SavedContainerResolveError::ContainerNotFound)?;
     // Normalize the pin with the rule the form applies on selection; keeping
     // the launch identity equal to a form-opened session lets reconnect dedup
     // match instead of stacking a second pane.
@@ -249,7 +241,7 @@ pub async fn resolve_saved_container_launch(
     }
     let pod_container = entry.normalize_pod_container(profile.pod_container.as_deref());
     Ok(oxideterm_docker::ContainerConnectionConfig {
-        engine: profile.engine,
+        engine: entry.launch_target(),
         container_id: entry.id,
         label: profile.name,
         namespace: profile.namespace,

@@ -328,6 +328,7 @@ impl ConnectionFormView {
                 #[cfg(not(target_family = "wasm"))]
                 if transport != NewConnectionTransport::Container {
                     form.container.generation += 1;
+                    form.container.jobs = Default::default();
                     form.container.engines_generation += 1;
                     form.container.kube_namespaces_generation += 1;
                     form.container.engines_loading = false;

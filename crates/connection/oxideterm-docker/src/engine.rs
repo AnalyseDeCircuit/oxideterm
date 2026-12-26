@@ -7,7 +7,7 @@
 //! populate an engine list without any daemon round trip; liveness is proven
 //! separately by [`list::list_containers`] or the exec dial.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::types::{ContainerError, EngineInfo, EngineKind};
@@ -422,52 +422,60 @@ pub fn kube_engine_label(host: Option<&str>, cluster_name: Option<&str>) -> Stri
     }
 }
 
-/// Resolves the cluster name behind the kubeconfig's current context without
-/// touching the network or echoing any credential-bearing config detail.
-pub(crate) fn current_kubeconfig_cluster_name() -> Option<String> {
-    let kubeconfig = kube::config::Kubeconfig::read().ok()?;
-    let context_name = kubeconfig.current_context.as_deref()?;
-    let context = kubeconfig
-        .contexts
-        .iter()
-        .find(|entry| entry.name == context_name)?;
-    Some(context.context.as_ref()?.cluster.clone())
-}
-
-/// Default namespace of the kubeconfig's current context, mirroring kubectl's
-/// listing scope for the no-context surface.
-pub(crate) fn current_kubeconfig_context_namespace() -> Option<String> {
-    let kubeconfig = kube::config::Kubeconfig::read().ok()?;
-    let context_name = kubeconfig.current_context.as_deref()?;
-    let context = kubeconfig
-        .contexts
-        .iter()
-        .find(|entry| entry.name == context_name)?;
-    context
-        .context
-        .as_ref()?
-        .namespace
-        .clone()
-        .filter(|namespace| !namespace.is_empty())
-}
-
-/// Builds the kube client shared by listing and exec/dial. The second tuple
-/// element is the cluster API host from the loaded config, which only the
-/// listing path needs to label the no-context engine.
 pub(crate) async fn kube_client_for(
     context: Option<&str>,
 ) -> Result<(kube::Client, Option<String>), ContainerError> {
-    let config = match kube::config::Kubeconfig::read() {
-        Ok(file) => config_for_context(file, context)?,
-        Err(_) if context.is_none() => {
-            kube::Config::incluster().map_err(|_| ContainerError::KubeConfigUnavailable)?
+    let (client, host, _) = load_client(context, false).await?;
+    Ok((client, host))
+}
+
+/// Resolve endpoint and presentation from the same config read, off the async worker.
+pub(crate) async fn load_client(
+    context: Option<&str>,
+    listing: bool,
+) -> Result<(kube::Client, Option<String>, Option<EngineInfo>), ContainerError> {
+    let name = context.map(str::to_owned);
+    let (config, mut engine) = tokio::task::spawn_blocking(move || {
+        let context = name.as_deref();
+        match kube::config::Kubeconfig::read() {
+            Ok(file) => {
+                let engine = if listing {
+                    let current = context
+                        .or(file.current_context.as_deref())
+                        .ok_or(ContainerError::KubeConfigUnavailable)?;
+                    Some(
+                        kube_context_engine_info(&kube_context_candidates_from(&file), current)
+                            .ok_or(ContainerError::KubeConfigUnavailable)?,
+                    )
+                } else {
+                    None
+                };
+                Ok((config_for_context(file, context)?, engine))
+            }
+            Err(_) if context.is_none() => Ok((
+                kube::Config::incluster().map_err(|_| ContainerError::KubeConfigUnavailable)?,
+                None,
+            )),
+            Err(_) => Err(ContainerError::KubeConfigUnavailable),
         }
-        Err(_) => return Err(ContainerError::KubeConfigUnavailable),
-    };
-    let cluster_host = config.cluster_url.host().map(str::to_string);
+    })
+    .await
+    .map_err(|_| ContainerError::KubeConfigUnavailable)??;
+    let host = config.cluster_url.host().map(str::to_string);
+    if listing && context.is_none() {
+        engine
+            .get_or_insert_with(|| EngineInfo {
+                kind: EngineKind::Kube,
+                label: kube_engine_label(host.as_deref(), None),
+                socket_path: None,
+                kube_context: None,
+                kube_context_namespace: None,
+            })
+            .kube_context = None;
+    }
     let client = kube::Client::try_from(config)
         .map_err(|_| ContainerError::Engine("Could not configure Kubernetes client".into()))?;
-    Ok((client, cluster_host))
+    Ok((client, host, engine))
 }
 
 /// Host of a cluster server URL ("https://127.0.0.1:6443" -> "127.0.0.1").
@@ -515,15 +523,21 @@ fn kube_context_candidates_from(
     kubeconfig: &kube::config::Kubeconfig,
 ) -> Vec<KubeContextCandidate> {
     let current = kubeconfig.current_context.clone().unwrap_or_default();
-    let cluster_server = |name: &str| {
-        kubeconfig
-            .clusters
-            .iter()
-            .find(|cluster| cluster.name == name)
-            .and_then(|cluster| cluster.cluster.as_ref())
-            .and_then(|cluster| cluster.server.as_deref())
-            .and_then(kube_server_host)
-    };
+    let mut servers = HashMap::new();
+    for c in &kubeconfig.clusters {
+        servers.entry(c.name.as_str()).or_insert_with(|| {
+            c.cluster
+                .as_ref()?
+                .server
+                .as_deref()
+                .and_then(kube_server_host)
+        });
+    }
+    let users: HashSet<_> = kubeconfig
+        .auth_infos
+        .iter()
+        .map(|u| u.name.as_str())
+        .collect();
     let mut candidates: Vec<KubeContextCandidate> = kubeconfig
         .contexts
         .iter()
@@ -533,18 +547,13 @@ fn kube_context_candidates_from(
             // server URL, can never dial anything; skip it instead of
             // surfacing a row that only produces errors.
             let cluster = Some(context.cluster.clone());
-            let server_host = cluster_server(&context.cluster)?;
+            let server_host = servers.get(context.cluster.as_str())?.as_ref()?.clone();
             // A named user reference must exist; no reference keeps anonymous
             // access (some control planes allow it).
             let user_resolves = context
                 .user
                 .as_deref()
-                .map(|user| {
-                    kubeconfig
-                        .auth_infos
-                        .iter()
-                        .any(|auth_info| auth_info.name == user)
-                })
+                .map(|user| users.contains(user))
                 .unwrap_or(true);
             if !user_resolves {
                 return None;
@@ -576,9 +585,31 @@ pub fn discover_kube_engines() -> Vec<EngineInfo> {
 }
 
 fn discover_kube_engines_from(candidates: &[KubeContextCandidate]) -> Vec<EngineInfo> {
+    let labels: Vec<_> = candidates
+        .iter()
+        .map(|c| kube_engine_label(c.server_host.as_deref(), c.cluster.as_deref()))
+        .collect();
+    let mut counts = HashMap::new();
+    for label in &labels {
+        *counts.entry(label.as_str()).or_insert(0usize) += 1;
+    }
     candidates
         .iter()
-        .filter_map(|candidate| kube_context_engine_info(candidates, &candidate.context))
+        .zip(&labels)
+        .map(|(candidate, base)| {
+            let label = if counts[base.as_str()] > 1 {
+                format!("{base} [{}]", candidate.context)
+            } else {
+                base.clone()
+            };
+            EngineInfo {
+                kind: EngineKind::Kube,
+                label,
+                socket_path: None,
+                kube_context: Some(candidate.context.clone()),
+                kube_context_namespace: candidate.namespace.clone(),
+            }
+        })
         .collect()
 }
 
@@ -664,29 +695,9 @@ pub(crate) fn kube_context_engine_info(
     candidates: &[KubeContextCandidate],
     context: &str,
 ) -> Option<EngineInfo> {
-    let candidate = candidates.iter().find(|entry| entry.context == context)?;
-    let base_label = kube_engine_label(
-        candidate.server_host.as_deref(),
-        candidate.cluster.as_deref(),
-    );
-    let repeats = candidates
-        .iter()
-        .filter(|entry| {
-            kube_engine_label(entry.server_host.as_deref(), entry.cluster.as_deref()) == base_label
-        })
-        .count();
-    let label = if repeats > 1 {
-        format!("{base_label} [{}]", candidate.context)
-    } else {
-        base_label
-    };
-    Some(EngineInfo {
-        kind: EngineKind::Kube,
-        label,
-        socket_path: None,
-        kube_context: Some(candidate.context.clone()),
-        kube_context_namespace: candidate.namespace.clone(),
-    })
+    discover_kube_engines_from(candidates)
+        .into_iter()
+        .find(|e| e.kube_context.as_deref() == Some(context))
 }
 
 #[cfg(all(test, unix))]

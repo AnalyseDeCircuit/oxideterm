@@ -1323,6 +1323,10 @@ pub enum ContainerFormLaunchMode {
 /// here is transient: saved profiles address containers by name, so volatile
 /// ids are re-resolved against the engine at open time.
 pub struct ContainerFormState {
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) jobs: ContainerReads,
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) running_rows: std::sync::Arc<[usize]>,
     /// Monotonic token: in-flight engine or container listings write back only
     /// while the generation still matches, so stale results never reach a
     /// switched engine or a replaced form.
@@ -1332,7 +1336,7 @@ pub struct ContainerFormState {
     /// drop the reply and leave `engines_loading` set forever.
     pub engines_generation: u64,
     #[cfg(not(target_family = "wasm"))]
-    pub engines: Vec<oxideterm_docker::EngineInfo>,
+    pub engines: std::sync::Arc<[oxideterm_docker::EngineInfo]>,
     pub engines_loading: bool,
     pub selected_engine_index: Option<usize>,
     /// Kube only: active namespace used for pod listing (`""` = `"default"`,
@@ -1342,7 +1346,7 @@ pub struct ContainerFormState {
     pub kube_namespaces_loading: bool,
     pub kube_namespaces_generation: u64,
     #[cfg(not(target_family = "wasm"))]
-    pub containers: Vec<oxideterm_docker::ContainerEntry>,
+    pub containers: std::sync::Arc<[oxideterm_docker::ContainerEntry]>,
     pub containers_loading: bool,
     pub selected_container_index: Option<usize>,
     /// Kube only: container inside the selected multi-container pod the
@@ -1364,7 +1368,7 @@ pub struct ContainerFormState {
     /// Feature parameters (mounts/ports/networks) of the selected container,
     /// refreshed asynchronously with its own generation guard.
     #[cfg(not(target_family = "wasm"))]
-    pub details: Option<oxideterm_docker::ContainerDetails>,
+    pub details: Option<std::sync::Arc<oxideterm_docker::ContainerDetails>>,
     pub details_loading: bool,
     pub details_generation: u64,
     /// When set, the inline container table hides entries that are not in the
@@ -1389,7 +1393,11 @@ impl Default for ContainerFormState {
             generation: 0,
             engines_generation: 0,
             #[cfg(not(target_family = "wasm"))]
-            engines: Vec::new(),
+            jobs: Default::default(),
+            #[cfg(not(target_family = "wasm"))]
+            running_rows: Default::default(),
+            #[cfg(not(target_family = "wasm"))]
+            engines: Default::default(),
             engines_loading: false,
             selected_engine_index: None,
             kube_namespace: String::new(),
@@ -1397,7 +1405,7 @@ impl Default for ContainerFormState {
             kube_namespaces_loading: false,
             kube_namespaces_generation: 0,
             #[cfg(not(target_family = "wasm"))]
-            containers: Vec::new(),
+            containers: Default::default(),
             containers_loading: false,
             selected_container_index: None,
             pod_container: None,
@@ -1423,13 +1431,82 @@ impl Default for ContainerFormState {
 }
 
 #[cfg(not(target_family = "wasm"))]
+#[derive(Default)]
+pub(crate) struct ContainerReads {
+    // Generations are local to the form, but its view outlives individual drafts.
+    pub owner: std::rc::Rc<()>,
+    pub engines: Option<gpui::Task<()>>,
+    pub listing: Option<gpui::Task<()>>,
+    pub namespaces: Option<gpui::Task<()>>,
+    pub details: Option<gpui::Task<()>>,
+    pub round: Option<oxideterm_docker::list::ListingRound>,
+    pub start: Option<std::rc::Rc<()>>,
+}
+
+#[cfg(not(target_family = "wasm"))]
 impl ContainerFormState {
+    pub(crate) fn install_rows(&mut self, entries: Vec<oxideterm_docker::ContainerEntry>) {
+        self.running_rows = entries
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| e.state.eq_ignore_ascii_case("running").then_some(i))
+            .collect();
+        self.containers = entries.into();
+    }
+
+    pub(crate) fn invalidate_details(&mut self) {
+        self.jobs.details = None;
+        self.details_generation += 1;
+        self.details = None;
+        self.details_loading = false;
+    }
+
+    pub(crate) fn refresh_rows(&mut self, entries: Vec<oxideterm_docker::ContainerEntry>) -> bool {
+        let old = self
+            .selected_container_index
+            .and_then(|i| self.containers.get(i));
+        let selected = old.and_then(|old| {
+            entries.iter().position(|entry| {
+                entry.id == old.id
+                    && entry.engine.kind == old.engine.kind
+                    && entry.namespace == old.namespace
+                    && entry.engine.kube_context == old.engine.kube_context
+                    && entry.engine.socket_path == old.engine.socket_path
+                    && self
+                        .pod_container
+                        .as_deref()
+                        .is_none_or(|p| entry.contains_pod_container(p))
+            })
+        });
+        let pin = selected
+            .and_then(|i| entries[i].normalize_pod_container(self.pod_container.as_deref()));
+        let changed = selected.is_none_or(|i| {
+            old.is_none_or(|previous| {
+                previous.pod_uid != entries[i].pod_uid
+                    || (previous.engine.kind == oxideterm_docker::EngineKind::Kube
+                        && previous.pod_uid.is_none())
+            })
+        }) || pin != self.pod_container;
+        if changed {
+            self.invalidate_details();
+            self.jobs.start = None;
+            self.starting_container = false;
+        }
+        self.selected_container_index = selected;
+        self.pod_container = pin;
+        self.install_rows(entries);
+        selected.is_some() && !self.details_loading && self.details.is_none()
+    }
+
     pub(crate) fn reset_listing(&mut self, entries: Vec<oxideterm_docker::ContainerEntry>) {
         let name = self.pending_container_name.take();
         let pin = self.pending_pod_container.take();
         self.selected_container_index = if self.profile_id.is_some() {
             entries.iter().position(|entry| {
                 Some(&entry.name) == name.as_ref()
+                    && (entry.engine.kind != oxideterm_docker::EngineKind::Kube
+                        || self.kube_namespace.is_empty()
+                        || entry.namespace.as_deref() == Some(self.kube_namespace.as_str()))
                     && pin
                         .as_deref()
                         .is_none_or(|p| entry.contains_pod_container(p))
@@ -1441,7 +1518,7 @@ impl ContainerFormState {
             .selected_container_index
             .and_then(|i| entries[i].normalize_pod_container(pin.as_deref()));
         self.details = None;
-        self.containers = entries;
+        self.install_rows(entries);
     }
 }
 
@@ -1462,15 +1539,38 @@ fn container_profile_edit_never_adopts_an_unrelated_only_row() {
             socket_path: Some("/test.sock".into()),
             kube_context: None,
             kube_context_namespace: None,
-        },
+        }
+        .into(),
+        pod_uid: None,
     };
     let mut form = ContainerFormState::default();
     form.reset_listing(vec![entry.clone()]);
     assert_eq!(form.selected_container_index, Some(0));
     form.profile_id = Some("saved".into());
     form.pending_container_name = Some("original".into());
-    form.reset_listing(vec![entry]);
+    form.reset_listing(vec![entry.clone()]);
     assert_eq!(form.selected_container_index, None);
+
+    let mut pod = entry;
+    let engine = std::sync::Arc::make_mut(&mut pod.engine);
+    engine.kind = EngineKind::Kube;
+    engine.socket_path = None;
+    engine.kube_context = Some("cluster".into());
+    pod.namespace = Some("prod".into());
+    pod.pod_uid = Some("original".into());
+    let mut other = pod.clone();
+    other.namespace = Some("dev".into());
+    form.kube_namespace = "prod".into();
+    form.pending_container_name = Some(pod.name.clone());
+    form.reset_listing(vec![other.clone(), pod.clone()]);
+    assert_eq!(form.selected_container_index, Some(1));
+    form.details_loading = true;
+    assert!(!form.refresh_rows(vec![pod.clone(), other.clone()]));
+    assert_eq!(form.selected_container_index, Some(0));
+    pod.pod_uid = Some("recreated".into());
+    assert!(form.refresh_rows(vec![other, pod]));
+    assert_eq!(form.selected_container_index, Some(1));
+    assert!(!form.details_loading);
 }
 
 impl fmt::Debug for ContainerFormState {

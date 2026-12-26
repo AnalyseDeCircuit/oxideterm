@@ -51,7 +51,9 @@ pub struct PodContainerInfo {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ContainerEntry {
-    pub engine: EngineInfo,
+    pub engine: std::sync::Arc<EngineInfo>,
+    #[serde(skip)]
+    pub pod_uid: Option<String>,
     /// Docker: container id. Kube: pod name.
     pub id: String,
     pub name: String,
@@ -401,7 +403,9 @@ mod tests {
                 socket_path: None,
                 kube_context: Some("k3s".into()),
                 kube_context_namespace: Some("default".into()),
-            },
+            }
+            .into(),
+            pod_uid: None,
             id: "pod-uid".into(),
             name: "web".into(),
             image: String::new(),
