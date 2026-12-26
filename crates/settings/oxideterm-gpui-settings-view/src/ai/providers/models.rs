@@ -93,24 +93,12 @@ impl AiProviderSettingsView {
                 visible_model_count,
                 AI_PROVIDER_MODEL_CHIPS_PER_VIRTUAL_ROW,
             );
-            self.sync_ai_provider_model_chip_list_state(&provider.id, &chip_rows, hidden_count, cx);
-            let state = self
-                .provider_model_chip_list_states
-                .borrow()
-                .get(&provider.id)
-                .cloned()
-                .unwrap_or_else(|| {
-                    ListState::new(
-                        AI_PROVIDER_MODEL_CHIP_LIST_INITIAL_ROW_COUNT,
-                        ListAlignment::Top,
-                        self.ai_provider_model_chip_list_spec().overdraw(),
-                    )
-                    .measure_all()
-                });
+            let row_count = chip_rows.len();
+            let state =
+                self.sync_ai_provider_model_chip_list_state(&provider.id, chip_rows, hidden_count);
             let spec = self.ai_provider_model_chip_list_spec();
             let workspace = cx.entity();
             let provider_index = index;
-            let row_count = chip_rows.len();
             let hidden_count_for_rows = hidden_count;
             let list_height = ai_provider_model_chip_list_height(row_count);
             body = body.child(
@@ -223,12 +211,11 @@ impl AiProviderSettingsView {
     pub(super) fn sync_ai_provider_model_chip_list_state(
         &self,
         provider_id: &str,
-        rows: &[Vec<AiProviderModelChipItem>],
+        rows: std::slice::Chunks<'_, String>,
         hidden_count: usize,
-        _cx: &App,
-    ) {
+    ) -> ListState {
+        let row_count = rows.len();
         let signatures = rows
-            .iter()
             .enumerate()
             .map(|(row_index, row)| {
                 let mut hasher = DefaultHasher::new();
@@ -237,9 +224,9 @@ impl AiProviderSettingsView {
                 // measurement.
                 row_index.hash(&mut hasher);
                 for item in row {
-                    item.model.hash(&mut hasher);
+                    item.hash(&mut hasher);
                 }
-                if row_index + 1 == rows.len() {
+                if row_index + 1 == row_count {
                     hidden_count.hash(&mut hasher);
                 }
                 hasher.finish()
@@ -270,6 +257,7 @@ impl AiProviderSettingsView {
                 self.ai_provider_model_chip_list_spec(),
             );
         }
+        state
     }
 
     pub(super) fn ai_provider_model_chip_list_spec(&self) -> TauriVirtualListSpec {
@@ -295,15 +283,15 @@ impl AiProviderSettingsView {
         } else {
             provider.models.len().min(AI_PROVIDER_VISIBLE_MODEL_LIMIT)
         };
-        let rows = ai_provider_model_chip_rows(
+        let mut rows = ai_provider_model_chip_rows(
             provider,
             visible_model_count,
             AI_PROVIDER_MODEL_CHIPS_PER_VIRTUAL_ROW,
         );
-        let Some(row) = rows.get(row_index) else {
+        let Some(row) = rows.nth(row_index) else {
             return div().into_any_element();
         };
-        let is_last_row = row_index + 1 == rows.len();
+        let is_last_row = rows.len() == 0;
         let mut chips = div()
             .w_full()
             .min_w(px(0.0))
@@ -311,7 +299,7 @@ impl AiProviderSettingsView {
             .flex_wrap()
             .gap(px(4.0));
         for item in row {
-            chips = chips.child(self.ai_provider_model_chip(item.model.clone()));
+            chips = chips.child(self.ai_provider_model_chip(item.clone()));
         }
         if is_last_row && hidden_count > 0 {
             chips = chips.child(

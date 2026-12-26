@@ -34,8 +34,8 @@ use oxideterm_gpui_ui::{
 use oxideterm_i18n::I18n;
 use oxideterm_settings::PersistedSettings;
 use oxideterm_settings_model::{
-    AiProviderModelChipItem, ai_provider_card_signature, ai_provider_model_chip_rows,
-    ai_update_provider, current_time_millis,
+    ai_provider_card_signature, ai_provider_model_chip_rows, ai_update_provider,
+    current_time_millis,
 };
 use oxideterm_theme::ThemeTokens;
 
@@ -116,6 +116,7 @@ pub struct AiProviderSettingsView {
     i18n: I18n,
     enabled: bool,
     providers: Vec<Option<AiProviderView>>,
+    provider_indices: Vec<usize>,
     proxies: Vec<ProviderProxy>,
     active_provider_id: Option<String>,
     web_provider_id: Option<String>,
@@ -148,6 +149,7 @@ impl AiProviderSettingsView {
             i18n: I18n::default(),
             enabled: false,
             providers: Vec::new(),
+            provider_indices: Vec::new(),
             proxies: Vec::new(),
             active_provider_id: None,
             web_provider_id: None,
@@ -225,6 +227,13 @@ impl AiProviderSettingsView {
         self.enabled = ai.enabled;
         self.proxies = ai.providers.iter().map(ProviderProxy::read).collect();
         self.providers = ai.providers.iter().map(provider_view).collect();
+        self.provider_indices.clear();
+        self.provider_indices.extend(
+            self.providers
+                .iter()
+                .enumerate()
+                .filter_map(|(i, p)| p.as_ref().map(|_| i)),
+        );
         self.active_provider_id.clone_from(&ai.active_provider_id);
         self.web_provider_id = ai
             .web_search

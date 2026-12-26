@@ -7,8 +7,8 @@ impl AiProviderSettingsView {
             "settings_view.ai.provider_settings_summary",
             self.providers.len(),
         );
-        self.sync_ai_provider_card_list_state(cx);
         let provider_list = if expanded {
+            self.sync_ai_provider_card_list_state(cx);
             let state = self.provider_card_list_state.clone();
             let spec = self.ai_provider_card_list_spec();
             let workspace = cx.entity();
@@ -153,11 +153,9 @@ impl AiProviderSettingsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some((provider_index, provider)) = self
-            .providers
-            .iter()
-            .enumerate()
-            .filter_map(|(index, provider)| Some((index, provider.as_ref()?)))
-            .nth(index)
+            .provider_indices
+            .get(index)
+            .and_then(|&i| Some((i, self.provider(i)?)))
         else {
             return div().into_any_element();
         };
