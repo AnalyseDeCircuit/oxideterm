@@ -118,6 +118,7 @@ impl TerminalSemanticSchemeSource {
 
 #[derive(Default)]
 pub struct TerminalUiLabels {
+    pub transport_input_full: String,
     pub performance_overlay_labels: TerminalPerformanceOverlayLabels,
     pub paste_labels: TerminalPasteLabels,
     pub kitty_file_transmission_labels: TerminalKittyFileTransmissionLabels,

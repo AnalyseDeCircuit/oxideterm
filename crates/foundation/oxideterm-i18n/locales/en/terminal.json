@@ -1,5 +1,6 @@
 {
   "terminal": {
+    "transport_input_full": "Input not sent. Wait for the queue to drain or send a smaller block.",
     "toolbar_customize": {
       "restore_defaults": "Restore defaults",
       "sender_toggle": "Command bar toggle",

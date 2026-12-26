@@ -1,5 +1,6 @@
 {
   "terminal": {
+    "transport_input_full": "入力を送信できませんでした。キューが空くまで待つか、分割して送信してください。",
     "toolbar_customize": {
       "restore_defaults": "デフォルトに戻す",
       "sender_toggle": "コマンド入力バー切替",

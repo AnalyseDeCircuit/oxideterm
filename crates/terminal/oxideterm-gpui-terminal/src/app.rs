@@ -546,6 +546,7 @@ pub struct TerminalPane {
     serial_session_config: Option<SerialSessionConfig>,
     ble_session_config: Option<BleSessionConfig>,
     serial_port_available: Option<bool>,
+    serial_presence_scan: Option<gpui::Task<()>>,
     control_bar_expanded: bool,
     focus_handle: FocusHandle,
     recording_playback: bool,
@@ -737,6 +738,7 @@ pub struct TerminalPane {
     cursor_blink_terminal_enabled: bool,
     last_cursor_blink: Instant,
     last_terminal_input: Instant,
+    last_transport_warning: Option<Instant>,
     last_terminal_activity: Instant,
     terminal_output_generation: u64,
     /// Paths dropped from the OS onto an SSH pane. The workspace drains this
@@ -789,7 +791,7 @@ pub struct TerminalPane {
     modem_transfer_generation: u64,
     modem_progress: Option<ModemProgressState>,
     modem_transfer: Option<oxideterm_modem_transfer::ModemTransfer>,
-    modem_worker: Option<std::thread::JoinHandle<()>>,
+    modem_worker_running: bool,
     drop_fallback_prompt: Option<DropFallbackPrompt>,
     pending_drop_upload: Option<PendingDropUpload>,
     drop_upload_generation: u64,
@@ -1399,18 +1401,21 @@ impl TerminalPane {
         config: SerialSessionConfig,
         preferences: &TerminalUiPreferences,
     ) -> Result<SharedTerminalSession> {
-        // Opening the device is fallible and must happen before GPUI allocates
-        // the pane entity so callers can surface missing or busy ports.
-        Ok(Arc::new(Mutex::new(
-            TerminalSession::serial_with_graphics_and_encoding(
-                config,
-                DEFAULT_COLS,
-                DEFAULT_ROWS,
-                graphics_options_from_preferences(preferences),
-                preferences.terminal_encoding,
-                preferences.scrollback_lines,
-            )?,
-        )))
+        Self::open_checked_serial_session(config.check_port()?, preferences)
+    }
+
+    pub fn open_checked_serial_session(
+        config: oxideterm_terminal::CheckedSerialConfig,
+        preferences: &TerminalUiPreferences,
+    ) -> Result<SharedTerminalSession> {
+        Ok(Arc::new(Mutex::new(TerminalSession::serial_checked(
+            config,
+            DEFAULT_COLS,
+            DEFAULT_ROWS,
+            graphics_options_from_preferences(preferences),
+            preferences.terminal_encoding,
+            preferences.scrollback_lines,
+        )?)))
     }
 
     pub fn from_shared_session(
@@ -1549,8 +1554,19 @@ impl TerminalPane {
                     Either::Left((wake, _)) => wake,
                     Either::Right(((), _)) => TerminalSchedulerWake::Maintenance,
                 };
-                let delay =
+                let mut delay =
                     terminal_output_coalescing_delay(session_kind, wake, last_tick.elapsed());
+                if !delay.is_zero()
+                    && weak
+                        .update(cx, |pane, _| {
+                            pane.is_presented()
+                                && pane.last_terminal_input.elapsed()
+                                    <= RECENT_TERMINAL_INPUT_WINDOW
+                        })
+                        .unwrap_or(false)
+                {
+                    delay = Duration::ZERO;
+                }
                 if !delay.is_zero() {
                     // Keep serial bytes in the bounded backend queue until the next
                     // frame. User input and pane closure interrupt this wait.
@@ -1660,6 +1676,7 @@ impl TerminalPane {
             serial_session_config: None,
             ble_session_config: None,
             serial_port_available: None,
+            serial_presence_scan: None,
             control_bar_expanded: true,
             focus_handle,
             recording_playback: false,
@@ -1831,6 +1848,7 @@ impl TerminalPane {
             cursor_blink_terminal_enabled: false,
             last_cursor_blink: Instant::now(),
             last_terminal_input: initialized,
+            last_transport_warning: None,
             last_terminal_activity: Instant::now(),
             terminal_output_generation: 0,
             dropped_external_paths: Vec::new(),
@@ -1889,7 +1907,7 @@ impl TerminalPane {
             modem_transfer_generation: 0,
             modem_progress: None,
             modem_transfer: None,
-            modem_worker: None,
+            modem_worker_running: false,
             drop_fallback_prompt: None,
             pending_drop_upload: None,
             drop_upload_generation: 0,
@@ -3517,12 +3535,20 @@ impl TerminalPane {
             return;
         };
         let expected = config.port_path.trim().to_ascii_lowercase();
-        self.serial_port_available = serial_list_ports().ok().map(|ports| {
-            ports
-                .iter()
-                .any(|port| port.port_path.trim().to_ascii_lowercase() == expected)
+        let scan = cx.background_executor().spawn(async move {
+            serial_list_ports().ok().map(|ports| {
+                ports
+                    .iter()
+                    .any(|port| port.port_path.trim().eq_ignore_ascii_case(&expected))
+            })
         });
-        cx.notify();
+        self.serial_presence_scan = Some(cx.spawn(async move |weak, cx| {
+            let result = scan.await;
+            let _ = weak.update(cx, |pane, cx| {
+                pane.serial_port_available = result;
+                cx.notify();
+            });
+        }));
     }
 
     fn set_serial_control_line(
@@ -4090,7 +4116,9 @@ impl TerminalPane {
             Ok(text) => self.terminal.lock().paste_text(text),
             Err(_) => self.terminal.lock().write_protocol_bytes(&bytes),
         };
-        if result.is_ok() {
+        if let Err(error) = &result {
+            self.report_transport_pressure(error);
+        } else {
             self.restore_live_output_after_user_input();
             cx.emit(TerminalPaneEvent::InputActivity);
             if privilege_observation == PrivilegeInputObservation::SecretEntry {
@@ -4224,7 +4252,8 @@ impl TerminalPane {
             }
             terminal.write_text(&input)
         };
-        if write_result.is_err() {
+        if let Err(error) = &write_result {
+            self.report_transport_pressure(error);
             return false;
         }
 
@@ -4277,7 +4306,8 @@ impl TerminalPane {
                 terminal.write_protocol_bytes(&bytes)
             }
         };
-        if write_result.is_err() {
+        if let Err(error) = &write_result {
+            self.report_transport_pressure(error);
             if !secret_reply {
                 self.audit_terminal_data_send("binary", bytes.len(), false);
             }
@@ -4328,7 +4358,8 @@ impl TerminalPane {
                 Err(_) => terminal.write_protocol_bytes(&bytes),
             }
         };
-        if write_result.is_err() {
+        if let Err(error) = &write_result {
+            self.report_transport_pressure(error);
             if whole_line {
                 self.command_fact_ledger
                     .set_audit_context(self.terminal.lock().audit_context());
@@ -5849,6 +5880,28 @@ impl TerminalPane {
         self.send_terminal_bytes(bytes, false, None, cx).is_some()
     }
 
+    fn report_transport_pressure(&mut self, error: &anyhow::Error) {
+        if matches!(
+            self.session_kind,
+            TerminalSessionKind::Serial | TerminalSessionKind::Telnet
+        ) && error.downcast_ref::<std::io::Error>().is_some_and(|e| {
+            matches!(
+                e.kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::InvalidInput
+            )
+        }) && self
+            .last_transport_warning
+            .is_none_or(|last| last.elapsed() >= Duration::from_secs(2))
+        {
+            self.last_transport_warning = Some(Instant::now());
+            self.emit_trzsz_notice(
+                self.preferences.transport_input_full.clone(),
+                None,
+                TerminalNoticeVariant::Warning,
+            );
+        }
+    }
+
     fn send_terminal_bytes(
         &mut self,
         bytes: &[u8],
@@ -5862,27 +5915,51 @@ impl TerminalPane {
                 return None;
             }
             let mode = terminal.mode();
-            // Apply an explicit transport newline policy once, never to mouse
-            // reports, negotiated key envelopes, or binary serial input.
-            if let Some(text) = text
-                && matches!(
-                    terminal.kind(),
-                    TerminalSessionKind::SshPty | TerminalSessionKind::LocalPty
-                )
-            {
+            // A complete HEX submission is parsed by the sender/paste path.
+            // Individual keys, protocol frames and plugin bytes stay literal.
+            let serial = if terminal.kind() == TerminalSessionKind::Serial {
+                terminal
+                    .serial_runtime_options()
+                    .filter(|opts| opts.send_mode == SerialSendMode::Text)
+            } else {
+                None
+            };
+            let encode = text.is_some()
+                && (serial.is_some()
+                    || matches!(
+                        terminal.kind(),
+                        TerminalSessionKind::SshPty
+                            | TerminalSessionKind::LocalPty
+                            | TerminalSessionKind::Telnet
+                    ));
+            let enter = user_input
+                && matches!(bytes, b"\r" | b"\r\n")
+                && (serial.is_some() || terminal.kind() == TerminalSessionKind::Telnet);
+            let result = if let Some(text) = text.filter(|_| encode) {
                 terminal.write_text(text)
-            } else if user_input
-                && (terminal.kind() == TerminalSessionKind::Telnet
-                    || (matches!(bytes, b"\r" | b"\r\n")
-                        && terminal
-                            .serial_runtime_options()
-                            .is_some_and(|opts| opts.send_mode == SerialSendMode::Text)))
+            } else if enter
+                || (user_input
+                    && matches!(bytes, b"\r" | b"\r\n")
+                    && terminal.kind() == TerminalSessionKind::Ble
+                    && terminal
+                        .serial_runtime_options()
+                        .is_some_and(|opts| opts.send_mode == SerialSendMode::Text))
             {
                 terminal.write_input(bytes)
             } else {
                 terminal.write_protocol_bytes(bytes)
+            };
+            drop(terminal);
+            if let Err(error) = result {
+                if user_input {
+                    self.report_transport_pressure(&error);
+                }
+                return None;
             }
-            .ok()?;
+            if (encode || enter) && serial.is_some_and(|opts| opts.local_echo) {
+                self.snapshot_dirty = true;
+                cx.notify();
+            }
             mode
         };
 
@@ -5938,7 +6015,7 @@ impl TerminalPane {
         } else {
             &bytes
         };
-        if let Some(mode) = self.send_terminal_bytes(wire_bytes, true, None, cx) {
+        if let Some(mode) = self.send_terminal_bytes(wire_bytes, unchanged, None, cx) {
             if unchanged && let Some((key, _)) = encoded_key {
                 // Only delivered Win32 presses own a future release, including repeats.
                 self.win32_pressed_keys.insert(key.to_owned());
@@ -6261,7 +6338,7 @@ impl TerminalPane {
         // Plugin substitutions are already wire bytes; only unchanged committed
         // text is encoded according to the receiving terminal's character set.
         let original = (&*bytes == text.as_bytes()).then_some(text);
-        if let Some(mode) = self.send_terminal_bytes(&bytes, true, original, cx) {
+        if let Some(mode) = self.send_terminal_bytes(&bytes, original.is_some(), original, cx) {
             self.observe_user_input("text", &bytes, mode, cx);
             self.restore_live_output_after_user_input();
             return true;

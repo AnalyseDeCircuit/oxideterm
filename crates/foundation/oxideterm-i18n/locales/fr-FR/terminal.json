@@ -1,5 +1,6 @@
 {
   "terminal": {
+    "transport_input_full": "Saisie non envoyée. Attendez que la file se vide ou envoyez des blocs plus petits.",
     "toolbar_customize": {
       "restore_defaults": "Rétablir par défaut",
       "sender_toggle": "Barre de commandes",

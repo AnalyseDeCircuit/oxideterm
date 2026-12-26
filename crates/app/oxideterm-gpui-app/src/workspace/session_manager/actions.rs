@@ -273,13 +273,45 @@ impl WorkspaceApp {
                 config,
                 title,
                 terminal,
-            } => self.create_serial_terminal_tab(config, &title, terminal, window, cx),
+            } => {
+                let saved = self
+                    .connection_store
+                    .serial_profiles()
+                    .iter()
+                    .find(|p| p.id == id)
+                    .cloned();
+                let id = id.to_owned();
+                self.preflight_serial(config, window, cx, move |app, result, window, cx| {
+                    if !saved.is_some_and(|previous| {
+                        app.connection_store
+                            .serial_profiles()
+                            .iter()
+                            .any(|p| p == &previous)
+                    }) {
+                        return;
+                    }
+                    let result = result.and_then(|checked| {
+                        app.create_serial_terminal_tab(checked, &title, terminal, window, cx)
+                    });
+                    app.finish_saved_console_launch(kind, &id, result, cx);
+                });
+                return;
+            }
             SavedConsoleLaunch::Telnet {
                 config,
                 proxy,
                 terminal,
             } => self.create_telnet_terminal_tab(config, proxy, terminal, window, cx),
         };
+        self.finish_saved_console_launch(kind, id, result, cx);
+    }
+    fn finish_saved_console_launch(
+        &mut self,
+        kind: DirectConsoleProfileKind,
+        id: &str,
+        result: anyhow::Result<TerminalSessionId>,
+        cx: &mut Context<Self>,
+    ) {
         match result {
             Ok(session_id) => {
                 if kind == DirectConsoleProfileKind::Telnet {

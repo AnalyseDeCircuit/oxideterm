@@ -43,7 +43,7 @@ pub(super) struct AppLockState {
     configuration_pending: bool,
     pub(super) locked: bool,
     unlock_presence: oxideterm_gpui_ui::motion::ExitPresence,
-    lock_enter_gen: u64,
+    pub(super) lock_enter_gen: u64,
     lock_anim_started: Option<Instant>,
     unlock_anim_started: Option<Instant>,
     error_shake_gen: u64,
@@ -205,6 +205,12 @@ impl WorkspaceApp {
         self.focus_app_lock_screen(window, cx);
     }
 
+    pub(in crate::workspace) fn accepts_launch(&self, epoch: u64, cx: &gpui::App) -> bool {
+        !self.app_lock.locked
+            && self.app_lock.lock_enter_gen == epoch
+            && !self.onboarding_disclaimer_locked()
+            && self.workspace_runtime.read(cx).accepts_launches()
+    }
     fn enter_app_lock(&mut self, cx: &mut Context<Self>) {
         // Close admission immediately, before the worker can block on disk.
         self.set_app_lock_admission(true);

@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::workspace::{
-    TerminalLaunchOrigin, WorkspaceNotificationKind, WorkspaceNotificationScope,
+    TerminalLaunchOrigin, TerminalSessionId, WorkspaceNotificationKind, WorkspaceNotificationScope,
     WorkspaceNotificationSeverity,
 };
 use oxideterm_gpui_connections::profiles::{SavedSshOpen, prepare_saved_ssh_open};
@@ -218,23 +218,64 @@ impl WorkspaceApp {
         use oxideterm_gpui_connections::submission::{ConsoleFormOpen, ConsoleProfileAfterOpen};
         use oxideterm_terminal_triggers::SavedConnectionKind;
         let (session, profile, kind) = match open {
-            ConsoleFormOpen::Serial(open) => (
-                self.create_serial_terminal_tab(
-                    open.config,
-                    &open.title,
-                    open.terminal,
-                    window,
-                    cx,
-                ),
-                ConsoleProfileAfterOpen::Serial(open.edited_profile),
-                SavedConnectionKind::Serial,
-            ),
+            ConsoleFormOpen::Serial(open) => {
+                let token = uuid::Uuid::new_v4();
+                let path = open.config.port_path.clone();
+                self.update_connection_form_state(cx, |s| {
+                    if let Some(form) = s.form.as_mut() {
+                        form.serial_open = Some(token);
+                        form.pending = true;
+                    }
+                });
+                self.preflight_serial(open.config, window, cx, move |app, result, window, cx| {
+                    if !app.update_connection_form_state(cx, |s| {
+                        let Some(form) = s.form.as_mut() else {
+                            return false;
+                        };
+                        if form.serial_open != Some(token) {
+                            return false;
+                        }
+                        form.serial_open = None;
+                        form.pending = false;
+                        form.transport == NewConnectionTransport::Serial
+                            && form.serial_port_path.trim() == path.trim()
+                    }) {
+                        return;
+                    }
+                    let session = result.and_then(|checked| {
+                        app.create_serial_terminal_tab(
+                            checked,
+                            &open.title,
+                            open.terminal,
+                            window,
+                            cx,
+                        )
+                    });
+                    app.finish_console_launch(
+                        session,
+                        ConsoleProfileAfterOpen::Serial(open.edited_profile),
+                        SavedConnectionKind::Serial,
+                        cx,
+                    );
+                });
+                return;
+            }
             ConsoleFormOpen::Telnet(open) => (
                 self.create_telnet_terminal_tab(open.config, open.proxy, open.terminal, window, cx),
                 ConsoleProfileAfterOpen::Telnet(open.edited_profile, open.profile_id),
                 SavedConnectionKind::Telnet,
             ),
         };
+        self.finish_console_launch(session, profile, kind, cx);
+    }
+    fn finish_console_launch(
+        &mut self,
+        session: anyhow::Result<TerminalSessionId>,
+        profile: oxideterm_gpui_connections::submission::ConsoleProfileAfterOpen,
+        kind: oxideterm_terminal_triggers::SavedConnectionKind,
+        cx: &mut Context<Self>,
+    ) {
+        use oxideterm_terminal_triggers::SavedConnectionKind;
         let result = self.connections.finish_console_open(
             session.as_ref().map(|_| ()).map_err(ToString::to_string),
             profile,

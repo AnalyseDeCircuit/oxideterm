@@ -206,10 +206,14 @@ impl TerminalPane {
             // detached this generation; ignore any late chooser resolution.
             let still_current = weak
                 .update(cx, |this, _cx| {
-                    this.modem_transfer_generation == generation
+                    let current = this.modem_transfer_generation == generation
                         && this.modem_prompt_active
                         && !this.modem_connection_lost
-                        && !transfer.is_stopped()
+                        && !transfer.is_stopped();
+                    if current {
+                        this.modem_worker_running = true;
+                    }
+                    current
                 })
                 .unwrap_or(false);
             if !still_current {
@@ -235,9 +239,10 @@ impl TerminalPane {
                     );
             }
 
-            let (event_tx, event_rx) = std::sync::mpsc::channel();
+            let (event_tx, event_rx) = async_channel::unbounded();
             let transfer_status = transfer.clone();
-            let mut worker_handle = Some(std::thread::spawn(move || {
+            // This task owns the join handle even if the pane closes during file I/O.
+            let worker_handle = std::thread::spawn(move || {
                 run_modem_worker_job(
                     ModemWorkerJob {
                         auto_detected,
@@ -253,113 +258,91 @@ impl TerminalPane {
                     },
                     event_tx,
                 );
-            }));
-            if weak
-                .update(cx, |this, _cx| {
-                    if this.modem_transfer_generation != generation {
-                        return false;
-                    }
-                    // The pane owns only this transfer worker; the shared SSH
-                    // connection remains owned by the node/session registry.
-                    this.modem_worker = worker_handle.take();
-                    true
-                })
-                .ok()
-                != Some(true)
-            {
-                transfer_status.stop();
-                if let Some(worker_handle) = worker_handle.take() {
-                    let _ = worker_handle.join();
-                }
-                return;
-            }
+            });
 
-            let mut pending_completion = None;
-            let mut drain_deadline: Option<Instant> = None;
-            loop {
-                if pending_completion.is_some() {
-                    let timed_out =
-                        drain_deadline.is_some_and(|deadline| Instant::now() >= deadline);
-                    let writes_drained = match weak.update(cx, |this, cx| {
-                        this.terminal.lock().read_pending();
-                        cx.notify();
-                        this.modem_transfer_generation != generation
-                            || this.modem_connection_lost
-                            || timed_out
-                            || transfer_status.server_writes_drained()
-                    }) {
-                        Ok(writes_drained) => writes_drained,
-                        Err(_) => {
-                            transfer_status.stop();
-                            break;
-                        }
-                    };
-                    if writes_drained {
-                        let event = pending_completion.take().expect("modem completion event");
-                        let worker_handle = weak
-                            .update(cx, |this, cx| {
-                                if this.modem_transfer_generation != generation {
-                                    return None;
-                                }
-                                let _ = this.handle_modem_worker_event(event, cx);
-                                this.terminal.lock().finish_modem_transfer();
-                                this.modem_prompt_active = false;
-                                this.modem_audit_operation_id = None;
-                                this.modem_connection_lost = false;
-                                this.modem_progress = None;
-                                this.modem_transfer = None;
-                                cx.notify();
-                                this.modem_worker.take()
-                            })
-                            .ok()
-                            .flatten();
-                        if let Some(worker_handle) = worker_handle {
-                            let _ = worker_handle.join();
-                        }
-                        break;
-                    }
-                    cx.background_executor()
-                        .timer(Duration::from_millis(16))
-                        .await;
-                    continue;
-                }
-
-                match event_rx.try_recv() {
+            let event = loop {
+                match event_rx.recv().await {
                     Ok(ModemWorkerEvent::Progress(progress)) => {
                         if weak
                             .update(cx, |this, cx| {
-                                if this.modem_transfer_generation == generation {
-                                    this.update_modem_progress(progress);
-                                    cx.notify();
+                                if this.modem_transfer_generation != generation {
+                                    return false;
                                 }
+                                this.update_modem_progress(progress);
+                                cx.notify();
+                                true
                             })
-                            .is_err()
+                            .ok()
+                            != Some(true)
                         {
                             transfer_status.stop();
-                            break;
+                            break ModemWorkerEvent::Cancelled;
                         }
                     }
-                    Ok(event) => {
-                        pending_completion = Some(event);
-                        drain_deadline = Some(Instant::now() + MODEM_COMPLETION_DRAIN_TIMEOUT);
-                    }
-                    Err(std::sync::mpsc::TryRecvError::Empty) => {
-                        let _ = weak.update(cx, |this, cx| {
-                            this.terminal.lock().read_pending();
-                            cx.notify();
-                        });
-                        cx.background_executor()
-                            .timer(Duration::from_millis(16))
-                            .await;
-                    }
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    Ok(done) => break done,
+                    Err(_) => {
                         transfer_status.stop();
-                        pending_completion =
-                            Some(ModemWorkerEvent::Failed(ModemFailure::WorkerStopped));
-                        drain_deadline = Some(Instant::now() + MODEM_COMPLETION_DRAIN_TIMEOUT);
+                        break ModemWorkerEvent::Failed(ModemFailure::WorkerStopped);
                     }
                 }
+            };
+            // The normal backend scheduler services wire writes. Wait only for
+            // the final drain or its deadline, without polling or redrawing.
+            let (wake, drained) = async_channel::bounded(1);
+            transfer_status.observe_drain(Arc::new(move || {
+                let _ = wake.try_send(());
+            }));
+            let deadline = Instant::now() + MODEM_COMPLETION_DRAIN_TIMEOUT;
+            while !transfer_status.server_writes_drained() {
+                if weak
+                    .update(cx, |this, _| {
+                        this.modem_transfer_generation == generation && !this.modem_connection_lost
+                    })
+                    .ok()
+                    != Some(true)
+                {
+                    break;
+                }
+                let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                    break;
+                };
+                if matches!(
+                    futures::future::select(
+                        Box::pin(drained.recv()),
+                        Box::pin(cx.background_executor().timer(left))
+                    )
+                    .await,
+                    futures::future::Either::Right(_)
+                ) {
+                    break;
+                }
             }
+            let _ = weak.update(cx, |this, cx| {
+                if this.modem_transfer_generation != generation {
+                    return;
+                }
+                let event = if matches!(event, ModemWorkerEvent::Completed)
+                    && !transfer_status.server_writes_drained()
+                {
+                    ModemWorkerEvent::Failed(ModemFailure::Timeout)
+                } else {
+                    event
+                };
+                let _ = this.handle_modem_worker_event(event, cx);
+                this.terminal.lock().finish_modem_transfer();
+                this.modem_prompt_active = false;
+                this.modem_audit_operation_id = None;
+                this.modem_connection_lost = false;
+                this.modem_progress = None;
+                this.modem_transfer = None;
+                cx.notify();
+                this.modem_worker_running = false;
+            });
+            cx.background_executor()
+                .spawn(async move {
+                    let _ = worker_handle.join();
+                })
+                .await;
         })
         .detach();
     }
@@ -459,14 +442,14 @@ impl TerminalPane {
             let mut terminal = self.terminal.lock();
             terminal.interrupt_modem_transfer();
             terminal.read_pending();
-            if self.modem_worker.is_none() {
+            if !self.modem_worker_running {
                 // Cancelled while the native file chooser was still open: detach
                 // immediately so the terminal recovers without waiting on the dialog.
                 terminal.finish_modem_transfer();
             }
         }
         self.modem_progress = None;
-        if self.modem_worker.is_none() {
+        if !self.modem_worker_running {
             self.modem_transfer_generation = self.modem_transfer_generation.wrapping_add(1);
             self.modem_prompt_active = false;
             self.modem_audit_operation_id = None;
@@ -510,12 +493,12 @@ impl TerminalPane {
         {
             let mut terminal = self.terminal.lock();
             terminal.interrupt_modem_transfer();
-            if self.modem_worker.is_none() {
+            if !self.modem_worker_running {
                 terminal.finish_modem_transfer();
             }
         }
         self.modem_progress = None;
-        if self.modem_worker.is_none() {
+        if !self.modem_worker_running {
             self.modem_transfer_generation = self.modem_transfer_generation.wrapping_add(1);
             self.modem_prompt_active = false;
             self.modem_audit_operation_id = None;
@@ -536,7 +519,7 @@ impl Drop for TerminalPane {
             // Pane teardown flushes its file sink without changing shared connection ownership.
             let _ = log.finish();
         }
-        if self.modem_prompt_active || self.modem_worker.is_some() {
+        if self.modem_prompt_active || self.modem_worker_running {
             // Pane teardown cancels only its logical modem consumer. It must not
             // disconnect a shared SSH node or any unrelated session consumer.
             if let Some(transfer) = &self.modem_transfer {
@@ -547,9 +530,6 @@ impl Drop for TerminalPane {
             // Give the live transport one synchronous chance to accept the
             // cancellation frame before this pane stops polling the session.
             terminal.read_pending();
-        }
-        if let Some(worker_handle) = self.modem_worker.take() {
-            let _ = worker_handle.join();
         }
     }
 }

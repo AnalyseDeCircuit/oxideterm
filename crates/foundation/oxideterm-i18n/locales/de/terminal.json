@@ -1,5 +1,6 @@
 {
   "terminal": {
+    "transport_input_full": "Eingabe nicht gesendet. Warten Sie, bis die Warteschlange leer ist, oder senden Sie kleinere Blöcke.",
     "toolbar_customize": {
       "restore_defaults": "Standard wiederherstellen",
       "sender_toggle": "Befehlszeilen-Schalter",

@@ -1,5 +1,6 @@
 {
   "terminal": {
+    "transport_input_full": "Entrada não enviada. Aguarde a fila esvaziar ou envie blocos menores.",
     "toolbar_customize": {
       "restore_defaults": "Restaurar padrões",
       "sender_toggle": "Barra de comandos",

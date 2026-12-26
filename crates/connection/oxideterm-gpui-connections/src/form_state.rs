@@ -1111,6 +1111,9 @@ pub struct NewConnectionForm {
     pub pending: bool,
     pub serial_ports: Vec<form_model::SerialPortInfo>,
     pub serial_ports_loading: bool,
+    pub(crate) serial_scan: Option<std::sync::Arc<()>>,
+    #[cfg(not(target_family = "wasm"))]
+    pub serial_open: Option<uuid::Uuid>,
     pub serial_port_path: String,
     pub serial_baud_rate: String,
     pub serial_data_bits: u8,
@@ -1943,6 +1946,9 @@ impl Default for NewConnectionForm {
             pending: false,
             serial_ports: Vec::new(),
             serial_ports_loading: false,
+            serial_scan: None,
+            #[cfg(not(target_family = "wasm"))]
+            serial_open: None,
             serial_port_path: String::new(),
             serial_baud_rate: "115200".to_string(),
             serial_data_bits: 8,

@@ -211,7 +211,7 @@ impl WorkspaceApp {
                 let runtime_options = terminal_serial_runtime_options_from_profile(&profile);
                 let config = SerialSessionConfig {
                     pre_connect_command: profile.pre_connect_command.clone(),
-                    port_path: profile.port_path,
+                    port_path: profile.port_path.clone(),
                     baud_rate: profile.baud_rate,
                     data_bits: profile.data_bits,
                     stop_bits: profile.stop_bits,
@@ -219,35 +219,53 @@ impl WorkspaceApp {
                     flow_control: terminal_serial_flow_from_profile(&profile.flow_control),
                     runtime_options,
                 };
-                match self.create_serial_terminal_tab_with_title(
-                    config,
-                    ConnectionTerminalOptions::default(),
-                    title.clone(),
-                    window,
-                    cx,
-                ) {
-                    Ok(session_id) => {
-                        self.register_terminal_saved_connection(
-                            session_id,
-                            oxideterm_terminal_triggers::SavedConnectionKind::Serial,
-                            profile_id.clone(),
-                            cx,
-                        );
-                        let _ = self.connection_store.mark_serial_profile_used(&profile_id);
-                        self.finish_public_mcp_terminal_open(
-                            request,
-                            TerminalRef::new(),
-                            session_id,
-                            "serial",
-                            title,
-                            None,
-                            cols,
-                            rows,
-                            cx,
-                        );
+                self.preflight_serial(config, window, cx, move |app, checked, window, cx| {
+                    if request.is_cancelled() {
+                        return;
                     }
-                    Err(error) => request.finish(ToolEnvelope::failed(error.to_string())),
-                }
+                    if let Some(reason) = app.public_mcp.terminal_open_rejection(&request.client_ref) {
+                        request.finish(ToolEnvelope::failed(reason));
+                        return;
+                    }
+                    let current = app.public_mcp.saved_terminal_profile(
+                        &request.client_ref,
+                        &connection_ref,
+                        &app.connection_store,
+                    );
+                    if !matches!(current, Ok(PublicMcpSavedTerminal::Serial(current)) if current == profile) {
+                        request.finish(ToolEnvelope::failed("The serial profile changed before opening"));
+                        return;
+                    }
+                    match checked.and_then(|config| app.create_serial_terminal_tab_with_title(
+                        config,
+                        ConnectionTerminalOptions::default(),
+                        title.clone(),
+                        window,
+                        cx,
+                    )) {
+                        Ok(session_id) => {
+                            app.register_terminal_saved_connection(
+                                session_id,
+                                oxideterm_terminal_triggers::SavedConnectionKind::Serial,
+                                profile_id.clone(),
+                                cx,
+                            );
+                            let _ = app.connection_store.mark_serial_profile_used(&profile_id);
+                            app.finish_public_mcp_terminal_open(
+                                request,
+                                TerminalRef::new(),
+                                session_id,
+                                "serial",
+                                title,
+                                None,
+                                cols,
+                                rows,
+                                cx,
+                            );
+                        }
+                        Err(error) => request.finish(ToolEnvelope::failed(error.to_string())),
+                    }
+                });
                 return;
             }
             PublicMcpSavedTerminal::Telnet(profile) => {

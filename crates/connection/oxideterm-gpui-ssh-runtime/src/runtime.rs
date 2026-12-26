@@ -622,6 +622,10 @@ impl WorkspaceRuntimeEntity {
             self.schedule_active_probe_after(ACTIVE_PROBE_START_DELAY, cx);
         }
     }
+    pub fn accepts_launches(&self) -> bool {
+        self.lifecycle == WorkspaceRuntimeLifecycle::Running
+    }
+
     fn shutdown_workspace_runtime(&mut self) {
         if self.lifecycle != WorkspaceRuntimeLifecycle::Running {
             return;

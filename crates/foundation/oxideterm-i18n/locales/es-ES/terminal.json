@@ -1,5 +1,6 @@
 {
   "terminal": {
+    "transport_input_full": "No se envió la entrada. Espera a que se vacíe la cola o envía bloques más pequeños.",
     "toolbar_customize": {
       "restore_defaults": "Restaurar valores predeterminados",
       "sender_toggle": "Interruptor de barra de comandos",

@@ -120,7 +120,7 @@ pub(crate) struct ModemWorkerProgress {
 
 pub(crate) fn run_modem_worker_job(
     mut job: ModemWorkerJob,
-    event_tx: std::sync::mpsc::Sender<ModemWorkerEvent>,
+    event_tx: async_channel::Sender<ModemWorkerEvent>,
 ) {
     let mut wire_completed = false;
     let result = run_modem_worker_job_inner(&mut job, &event_tx, &mut wire_completed);
@@ -185,7 +185,7 @@ pub(crate) fn run_modem_worker_job(
         Err(ModemWorkerError::Cancelled) => ModemWorkerEvent::Cancelled,
         Err(ModemWorkerError::Failed(message)) => ModemWorkerEvent::Failed(message),
     };
-    let _ = event_tx.send(event);
+    let _ = event_tx.try_send(event);
 }
 
 enum ModemWorkerError {
@@ -195,7 +195,7 @@ enum ModemWorkerError {
 
 fn run_modem_worker_job_inner(
     job: &mut ModemWorkerJob,
-    event_tx: &std::sync::mpsc::Sender<ModemWorkerEvent>,
+    event_tx: &async_channel::Sender<ModemWorkerEvent>,
     wire_completed: &mut bool,
 ) -> Result<(), ModemWorkerError> {
     let direction = job.request.direction;
@@ -215,7 +215,7 @@ fn run_modem_worker_job_inner(
 fn run_download(
     job: &mut ModemWorkerJob,
     root: &Path,
-    event_tx: &std::sync::mpsc::Sender<ModemWorkerEvent>,
+    event_tx: &async_channel::Sender<ModemWorkerEvent>,
     wire_completed: &mut bool,
 ) -> Result<(), ModemWorkerError> {
     std::fs::create_dir_all(root).map_err(failed)?;
@@ -344,7 +344,7 @@ fn run_download(
 fn run_upload(
     job: &mut ModemWorkerJob,
     paths: &[PathBuf],
-    event_tx: &std::sync::mpsc::Sender<ModemWorkerEvent>,
+    event_tx: &async_channel::Sender<ModemWorkerEvent>,
     wire_completed: &mut bool,
 ) -> Result<(), ModemWorkerError> {
     if paths.is_empty() {
@@ -432,7 +432,7 @@ fn run_upload(
 
 fn open_ymodem_entries(
     paths: &[PathBuf],
-    event_tx: &std::sync::mpsc::Sender<ModemWorkerEvent>,
+    event_tx: &async_channel::Sender<ModemWorkerEvent>,
     payload_bytes: Arc<std::sync::atomic::AtomicU64>,
 ) -> Result<Vec<YmodemSendStreamEntry<ProgressReader<File>>>, ModemWorkerError> {
     paths
@@ -459,7 +459,7 @@ fn open_ymodem_entries(
 
 fn open_zmodem_entries(
     paths: &[PathBuf],
-    event_tx: &std::sync::mpsc::Sender<ModemWorkerEvent>,
+    event_tx: &async_channel::Sender<ModemWorkerEvent>,
     payload_bytes: Arc<std::sync::atomic::AtomicU64>,
 ) -> Result<Vec<ZmodemSendStreamEntry<ProgressReader<File>>>, ModemWorkerError> {
     paths
@@ -927,7 +927,7 @@ struct ProgressReader<R> {
     file_name: Option<String>,
     transferred_bytes: u64,
     total_bytes: u64,
-    event_tx: std::sync::mpsc::Sender<ModemWorkerEvent>,
+    event_tx: async_channel::Sender<ModemWorkerEvent>,
     last_emit: Instant,
     payload_bytes: Arc<std::sync::atomic::AtomicU64>,
 }
@@ -937,7 +937,7 @@ impl<R> ProgressReader<R> {
         inner: R,
         file_name: Option<String>,
         total_bytes: u64,
-        event_tx: std::sync::mpsc::Sender<ModemWorkerEvent>,
+        event_tx: async_channel::Sender<ModemWorkerEvent>,
         payload_bytes: Arc<std::sync::atomic::AtomicU64>,
     ) -> Self {
         Self {
@@ -958,7 +958,7 @@ impl<R> ProgressReader<R> {
         self.last_emit = Instant::now();
         let _ = self
             .event_tx
-            .send(ModemWorkerEvent::Progress(ModemWorkerProgress {
+            .try_send(ModemWorkerEvent::Progress(ModemWorkerProgress {
                 file_name: self.file_name.clone(),
                 transferred_bytes: self.transferred_bytes,
                 total_bytes: Some(self.total_bytes),
@@ -991,7 +991,7 @@ struct ProgressWriter<W> {
     file_name: Option<String>,
     transferred_bytes: u64,
     total_bytes: Option<u64>,
-    event_tx: std::sync::mpsc::Sender<ModemWorkerEvent>,
+    event_tx: async_channel::Sender<ModemWorkerEvent>,
     last_emit: Instant,
     payload_bytes: Arc<std::sync::atomic::AtomicU64>,
 }
@@ -1001,7 +1001,7 @@ impl<W> ProgressWriter<W> {
         inner: W,
         file_name: Option<String>,
         total_bytes: Option<u64>,
-        event_tx: std::sync::mpsc::Sender<ModemWorkerEvent>,
+        event_tx: async_channel::Sender<ModemWorkerEvent>,
         payload_bytes: Arc<std::sync::atomic::AtomicU64>,
     ) -> Self {
         Self::new_at_offset(inner, file_name, total_bytes, event_tx, payload_bytes, 0)
@@ -1011,7 +1011,7 @@ impl<W> ProgressWriter<W> {
         inner: W,
         file_name: Option<String>,
         total_bytes: Option<u64>,
-        event_tx: std::sync::mpsc::Sender<ModemWorkerEvent>,
+        event_tx: async_channel::Sender<ModemWorkerEvent>,
         payload_bytes: Arc<std::sync::atomic::AtomicU64>,
         transferred_bytes: u64,
     ) -> Self {
@@ -1033,7 +1033,7 @@ impl<W> ProgressWriter<W> {
         self.last_emit = Instant::now();
         let _ = self
             .event_tx
-            .send(ModemWorkerEvent::Progress(ModemWorkerProgress {
+            .try_send(ModemWorkerEvent::Progress(ModemWorkerProgress {
                 file_name: self.file_name.clone(),
                 transferred_bytes: self.transferred_bytes,
                 total_bytes: self.total_bytes,
@@ -1096,7 +1096,7 @@ mod tests {
             ] {
                 // CRC request, data acknowledgement, then end-of-transfer acknowledgement.
                 let transfer = ModemTransfer::new(&[0x43, 0x06, 0x06]);
-                let (sender, receiver) = std::sync::mpsc::channel();
+                let (sender, receiver) = async_channel::unbounded();
                 run_modem_worker_job(
                     ModemWorkerJob {
                         kermit: Default::default(),
@@ -1116,7 +1116,9 @@ mod tests {
                     sender,
                 );
                 assert!(matches!(
-                    receiver.into_iter().last().unwrap(),
+                    std::iter::from_fn(|| receiver.recv_blocking().ok())
+                        .last()
+                        .unwrap(),
                     ModemWorkerEvent::Completed
                 ));
                 let frame = transfer.take_server_write().unwrap();
@@ -1157,7 +1159,7 @@ mod tests {
                 "file_transfer",
                 Some("protocol=xmodem"),
             );
-            let (sender, receiver) = std::sync::mpsc::channel();
+            let (sender, receiver) = async_channel::unbounded();
             run_modem_worker_job(
                 ModemWorkerJob {
                     kermit: Default::default(),
@@ -1177,7 +1179,7 @@ mod tests {
                 sender,
             );
             assert!(matches!(
-                receiver.recv().unwrap(),
+                receiver.recv_blocking().unwrap(),
                 ModemWorkerEvent::Cancelled
             ));
         }
@@ -1203,7 +1205,7 @@ mod tests {
 
     #[test]
     fn modem_payload_counter_tracks_bytes_processed_by_file_io() {
-        let (sender, _receiver) = std::sync::mpsc::channel();
+        let (sender, _receiver) = async_channel::unbounded();
         let bytes = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let mut reader = ProgressReader::new(
             std::io::Cursor::new(b"hello".to_vec()),
@@ -1260,7 +1262,7 @@ mod tests {
                 input.extend(encode_hex_header(ZFrameType::ZFin, [0; 4], false));
                 input.extend_from_slice(b"OO");
             }
-            let (sender, receiver) = std::sync::mpsc::channel();
+            let (sender, receiver) = async_channel::unbounded();
             run_modem_worker_job(
                 ModemWorkerJob {
                     kermit: Default::default(),
@@ -1279,7 +1281,9 @@ mod tests {
                 },
                 sender,
             );
-            let last_event = receiver.into_iter().last().unwrap();
+            let last_event = std::iter::from_fn(|| receiver.recv_blocking().ok())
+                .last()
+                .unwrap();
             if cancelled {
                 assert!(matches!(last_event, ModemWorkerEvent::Cancelled));
             } else {
@@ -1388,7 +1392,7 @@ mod tests {
         receive.auto_detected = true;
         let workers = [send, receive].map(|mut job| {
             job.audit = Some(context.operation(AuditCategory::File, "file_transfer", None));
-            let (tx, rx) = std::sync::mpsc::channel();
+            let (tx, rx) = async_channel::unbounded();
             let wake = wake.clone();
             let handle = std::thread::spawn(move || {
                 run_modem_worker_job(job, tx);
@@ -1428,7 +1432,7 @@ mod tests {
         assert!(saw_break);
         for (handle, rx) in workers {
             handle.join().unwrap();
-            let events: Vec<_> = rx.into_iter().collect();
+            let events: Vec<_> = std::iter::from_fn(|| rx.recv_blocking().ok()).collect();
             assert!(matches!(events.last(), Some(ModemWorkerEvent::Completed)));
             for (name, bytes) in files {
                 assert!(events.iter().any(|event| matches!(
@@ -1487,10 +1491,10 @@ mod tests {
             );
             job.kermit.config.recursive = true;
             job.kermit.conflict = conflict;
-            let (tx, rx) = std::sync::mpsc::channel();
+            let (tx, rx) = async_channel::unbounded();
             run_modem_worker_job(job, tx);
             assert!(matches!(
-                rx.into_iter().last(),
+                std::iter::from_fn(|| rx.recv_blocking().ok()).last(),
                 Some(ModemWorkerEvent::Completed)
             ));
             let expected = if conflict == KermitConflict::Replace {
@@ -1547,10 +1551,10 @@ mod tests {
             );
         }
         let interrupted = ModemTransfer::new(&input);
-        let (tx, rx) = std::sync::mpsc::channel();
+        let (tx, rx) = async_channel::unbounded();
         run_modem_worker_job(kermit_job(interrupted, selection.clone()), tx);
         assert!(matches!(
-            rx.into_iter().last(),
+            std::iter::from_fn(|| rx.recv_blocking().ok()).last(),
             Some(ModemWorkerEvent::Cancelled)
         ));
         let partial = root.join(format!(".oxideterm-{identity}.part"));
@@ -1570,7 +1574,7 @@ mod tests {
         let upload = endpoint();
         let download = endpoint();
         let job = kermit_job(download.clone(), selection);
-        let (tx, rx) = std::sync::mpsc::channel();
+        let (tx, rx) = async_channel::unbounded();
         let worker = std::thread::spawn(move || {
             run_modem_worker_job(job, tx);
             let _ = wake.send(true);
@@ -1612,7 +1616,7 @@ mod tests {
         }
         worker.join().unwrap();
         assert!(matches!(
-            rx.into_iter().last(),
+            std::iter::from_fn(|| rx.recv_blocking().ok()).last(),
             Some(ModemWorkerEvent::Completed)
         ));
         assert_eq!(sender.join().unwrap().unwrap().bytes_sent, 3);
@@ -1635,10 +1639,10 @@ mod tests {
             ModemTransfer::new(wire),
             ModemPromptSelection::DownloadRoot(dir.path().into()),
         );
-        let (tx, rx) = std::sync::mpsc::channel();
+        let (tx, rx) = async_channel::unbounded();
         run_modem_worker_job(job, tx);
         assert!(matches!(
-            rx.into_iter().last(),
+            std::iter::from_fn(|| rx.recv_blocking().ok()).last(),
             Some(ModemWorkerEvent::Completed)
         ));
         assert_eq!(std::fs::read(dir.path().join("x")).unwrap(), b"defghi");
@@ -1724,10 +1728,10 @@ mod tests {
                 ModemPromptSelection::UploadFiles(vec![first.clone(), second.clone()]),
             );
             job.request = TerminalModemTransferRequest::uboot_loadb();
-            let (tx, rx) = std::sync::mpsc::channel();
+            let (tx, rx) = async_channel::unbounded();
             run_modem_worker_job(job, tx);
             assert!(matches!(
-                rx.into_iter().last(),
+                std::iter::from_fn(|| rx.recv_blocking().ok()).last(),
                 Some(ModemWorkerEvent::Completed)
             ));
             let packets: Vec<_> = std::iter::from_fn(|| transfer.take_server_write())
@@ -1797,10 +1801,10 @@ mod tests {
             ModemTransfer::new(&input),
             ModemPromptSelection::DownloadRoot(root.path().into()),
         );
-        let (tx, rx) = std::sync::mpsc::channel();
+        let (tx, rx) = async_channel::unbounded();
         run_modem_worker_job(job, tx);
         assert!(matches!(
-            rx.into_iter().last(),
+            std::iter::from_fn(|| rx.recv_blocking().ok()).last(),
             Some(ModemWorkerEvent::Completed)
         ));
         assert_eq!(
@@ -1829,7 +1833,7 @@ mod tests {
         input.extend(encode_hex_header(ZFrameType::ZFin, [0; 4], false));
         input.extend_from_slice(b"OO");
         let transfer = ModemTransfer::new(&input);
-        let (sender, receiver) = std::sync::mpsc::channel();
+        let (sender, receiver) = async_channel::unbounded();
         run_modem_worker_job(
             ModemWorkerJob {
                 kermit: Default::default(),
@@ -1849,7 +1853,7 @@ mod tests {
             sender,
         );
         assert!(matches!(
-            receiver.recv().unwrap(),
+            receiver.recv_blocking().unwrap(),
             ModemWorkerEvent::Completed
         ));
         let replies: Vec<_> = std::iter::from_fn(|| transfer.take_server_write()).collect();
@@ -1874,7 +1878,7 @@ mod tests {
 
         let cancel = [[0x18; 8], [0x08; 8]].concat();
         let transfer = ModemTransfer::new_with_wake_and_cancel(&peer_input, None, &cancel);
-        let (sender, receiver) = std::sync::mpsc::channel();
+        let (sender, receiver) = async_channel::unbounded();
         run_modem_worker_job(
             ModemWorkerJob {
                 kermit: Default::default(),
@@ -1894,7 +1898,7 @@ mod tests {
             sender,
         );
 
-        let events: Vec<_> = receiver.into_iter().collect();
+        let events: Vec<_> = std::iter::from_fn(|| receiver.recv_blocking().ok()).collect();
         assert!(
             matches!(
                 events.last(),

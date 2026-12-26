@@ -16,7 +16,9 @@ use oxideterm_gpui_ssh_runtime::nodes::reusable_indexed_saved_node_for_config;
 use oxideterm_gpui_ssh_runtime::nodes::{
     SavedNodeIndex, indexed_saved_node_matches_saved_connection,
 };
-use oxideterm_session_adapter::routes::{refresh_saved_node_for_connect, ssh_config_from_proxy_hop};
+use oxideterm_session_adapter::routes::{
+    refresh_saved_node_for_connect, ssh_config_from_proxy_hop,
+};
 
 enum DuplicateTerminalTarget {
     Local {
@@ -1072,16 +1074,52 @@ impl WorkspaceApp {
         }
     }
 
-    pub(in crate::workspace) fn create_serial_terminal_tab(
+    pub(in crate::workspace) fn preflight_serial(
         &mut self,
         config: SerialSessionConfig,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        finish: impl FnOnce(
+            &mut Self,
+            Result<oxideterm_terminal::CheckedSerialConfig>,
+            &mut Window,
+            &mut Context<Self>,
+        ) + 'static,
+    ) {
+        let epoch = self.app_lock.lock_enter_gen;
+        let audit = oxideterm_audit::AuditContext::current_request();
+        let request = audit.clone();
+        let check = cx.background_executor().spawn(async move {
+            oxideterm_audit::AuditContext::with_sync_request(request.as_ref(), || {
+                config.check_port()
+            })
+        });
+        cx.spawn_in(window, async move |weak, cx| {
+            let result = check.await;
+            let _ = weak.update_in(cx, |app, window, cx| {
+                let result = if app.accepts_launch(epoch, cx) {
+                    result.map_err(anyhow::Error::new)
+                } else {
+                    Err(std::io::Error::from(std::io::ErrorKind::Interrupted).into())
+                };
+                oxideterm_audit::AuditContext::with_sync_request(audit.as_ref(), || {
+                    finish(app, result, window, cx)
+                });
+            });
+        })
+        .detach();
+    }
+
+    pub(in crate::workspace) fn create_serial_terminal_tab(
+        &mut self,
+        config: oxideterm_terminal::CheckedSerialConfig,
         name: &str,
         terminal_options: ConnectionTerminalOptions,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<TerminalSessionId> {
         let title = if name.trim().is_empty() {
-            format!("Serial {}", config.port_path)
+            format!("Serial {}", config.config().port_path)
         } else {
             name.trim().to_owned()
         };
@@ -1090,7 +1128,7 @@ impl WorkspaceApp {
 
     pub(in crate::workspace) fn create_serial_terminal_tab_with_title(
         &mut self,
-        config: SerialSessionConfig,
+        config: oxideterm_terminal::CheckedSerialConfig,
         terminal_options: ConnectionTerminalOptions,
         title: String,
         window: &mut Window,
@@ -1108,7 +1146,7 @@ impl WorkspaceApp {
 
     pub(in crate::workspace) fn create_serial_terminal_tab_for_connection(
         &mut self,
-        config: SerialSessionConfig,
+        checked: oxideterm_terminal::CheckedSerialConfig,
         terminal_options: ConnectionTerminalOptions,
         title: String,
         connection_attempt_id: Option<String>,
@@ -1118,6 +1156,7 @@ impl WorkspaceApp {
         let tab_id = self.alloc_tab_id(cx);
         let pane_id = self.alloc_pane_id(cx);
         let session_id = self.alloc_session_id(cx);
+        let config = checked.config().clone();
         let reconnect_config = config.clone();
         let reconnect_terminal_options = terminal_options.clone();
         let connection_attempt_id = connection_attempt_id.unwrap_or_else(|| {
@@ -1141,10 +1180,8 @@ impl WorkspaceApp {
             base,
         );
         let pane_config = config.clone();
-        let serial_session = match TerminalPane::open_serial_session_with_preferences(
-            config.clone(),
-            &preferences,
-        ) {
+        let serial_session = match TerminalPane::open_checked_serial_session(checked, &preferences)
+        {
             Ok(session) => session,
             Err(error) => {
                 self.standalone_connections

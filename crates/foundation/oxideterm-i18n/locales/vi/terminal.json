@@ -1,5 +1,6 @@
 {
   "terminal": {
+    "transport_input_full": "Chưa gửi được dữ liệu. Hãy đợi hàng đợi trống hoặc chia nhỏ dữ liệu để gửi.",
     "toolbar_customize": {
       "restore_defaults": "Khôi phục mặc định",
       "sender_toggle": "Bật/tắt thanh lệnh",

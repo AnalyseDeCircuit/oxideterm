@@ -1,5 +1,6 @@
 {
   "terminal": {
+    "transport_input_full": "输入未发送。请等待队列腾出空间，或分段发送。",
     "toolbar_customize": {
       "restore_defaults": "恢复默认显示",
       "sender_toggle": "命令输入栏开关",

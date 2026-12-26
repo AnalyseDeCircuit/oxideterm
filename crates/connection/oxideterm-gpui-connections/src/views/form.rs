@@ -300,7 +300,9 @@ pub(super) struct ConnectionFormView {
     dispatch: FormDispatch,
     selectable_text: Rc<dyn Fn(&str, (&str, &str), String, u32, &mut App) -> AnyElement>,
     pick_path: Rc<dyn Fn(NewConnectionField, &I18n, &mut App)>,
-    serial_ports: Rc<dyn Fn() -> Result<Vec<crate::form_model::SerialPortInfo>, String>>,
+    serial_ports: std::sync::Arc<
+        dyn Fn() -> Result<Vec<crate::form_model::SerialPortInfo>, String> + Send + Sync,
+    >,
     scroll_handles: RefCell<HashMap<String, ScrollHandle>>,
     user_motion: oxideterm_gpui_ui::motion::UserSegmentedControlMotionState,
     #[cfg(not(target_family = "wasm"))]
@@ -329,7 +331,7 @@ impl ConnectionFormView {
                 let flow = flow.clone();
                 move |field, i18n, cx| desktop::pick_path(&flow, field, i18n, cx)
             }),
-            serial_ports: Rc::new(desktop::serial_ports),
+            serial_ports: std::sync::Arc::new(desktop::serial_ports),
             flow: FormOwner::Desktop(flow),
             _flow_changed: flow_changed,
             tokens: theme.tokens,
@@ -387,7 +389,7 @@ impl ConnectionFormView {
             ime,
             dispatch,
             pick_path: picker,
-            serial_ports: Rc::new(move || Ok(serial_ports.clone())),
+            serial_ports: std::sync::Arc::new(move || Ok(serial_ports.clone())),
             selectable_text: Rc::new(|_, _, text, color, _| {
                 div().text_color(rgb(color)).child(text).into_any_element()
             }),

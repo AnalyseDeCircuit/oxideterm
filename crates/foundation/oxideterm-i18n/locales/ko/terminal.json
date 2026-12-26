@@ -1,5 +1,6 @@
 {
   "terminal": {
+    "transport_input_full": "입력을 보내지 못했습니다. 대기열이 빌 때까지 기다리거나 나누어 보내세요.",
     "toolbar_customize": {
       "restore_defaults": "기본값 복원",
       "sender_toggle": "명령 입력줄 토글",

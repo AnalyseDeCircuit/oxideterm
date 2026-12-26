@@ -1,5 +1,6 @@
 {
   "terminal": {
+    "transport_input_full": "輸入未送出。請等候佇列騰出空間，或分段傳送。",
     "toolbar_customize": {
       "restore_defaults": "恢復預設顯示",
       "sender_toggle": "命令輸入列開關",

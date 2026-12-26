@@ -83,7 +83,14 @@ impl WorkspaceApp {
             "reconnecting standalone connection"
         );
         if let Some(surface) = surface {
-            // A reconnect always receives a new pane or desktop tab identity.
+            // CRT exit retains the old pane for animation, not the device lease.
+            if matches!(&plan, StandaloneReconnectPlan::Serial { .. })
+                && let StandaloneConnectionSurface::Terminal(session) = &surface
+                && let Some(pane) = self.terminal_pane_for_session(*session, cx)
+                && pane.read(cx).is_serial_transport()
+            {
+                pane.update(cx, |pane, _| pane.shutdown());
+            }
             self.close_standalone_connection_surface(surface, window, cx);
         }
 
@@ -92,25 +99,62 @@ impl WorkspaceApp {
                 config,
                 terminal_options,
                 saved_profile_id,
-            } => self
-                .create_serial_terminal_tab_for_connection(
-                    config,
-                    terminal_options,
-                    title,
-                    Some(connection_attempt_id.clone()),
-                    window,
-                    cx,
-                )
-                .map(|session_id| {
-                    if let Some(profile_id) = saved_profile_id {
-                        self.register_terminal_saved_connection(
-                            session_id,
-                            oxideterm_terminal_triggers::SavedConnectionKind::Serial,
-                            profile_id,
-                            cx,
-                        );
+            } => {
+                let saved = saved_profile_id
+                    .as_ref()
+                    .and_then(|id| {
+                        self.connection_store
+                            .serial_profiles()
+                            .iter()
+                            .find(|p| &p.id == id)
+                    })
+                    .cloned();
+                self.preflight_serial(config, window, cx, move |app, result, window, cx| {
+                    if !app
+                        .standalone_connections
+                        .is_connecting_attempt(&connection_attempt_id)
+                    {
+                        return;
                     }
-                }),
+                    if saved_profile_id.is_some()
+                        && !saved.is_some_and(|previous| {
+                            app.connection_store.serial_profiles().contains(&previous)
+                        })
+                    {
+                        app.standalone_connections
+                            .mark_attempt_error(&connection_attempt_id);
+                        cx.notify();
+                        return;
+                    }
+                    match result.and_then(|checked| {
+                        app.create_serial_terminal_tab_for_connection(
+                            checked,
+                            terminal_options,
+                            title,
+                            Some(connection_attempt_id.clone()),
+                            window,
+                            cx,
+                        )
+                    }) {
+                        Ok(session_id) => {
+                            if let Some(profile_id) = saved_profile_id {
+                                app.register_terminal_saved_connection(
+                                    session_id,
+                                    oxideterm_terminal_triggers::SavedConnectionKind::Serial,
+                                    profile_id,
+                                    cx,
+                                );
+                            }
+                        }
+                        Err(_) => app
+                            .standalone_connections
+                            .mark_attempt_error(&connection_attempt_id),
+                    }
+                    cx.notify();
+                });
+                cx.notify();
+                return;
+            }
             StandaloneReconnectPlan::Telnet {
                 mut config,
                 upstream_proxy,

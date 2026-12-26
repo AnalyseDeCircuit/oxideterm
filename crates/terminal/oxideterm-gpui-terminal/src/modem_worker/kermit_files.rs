@@ -61,7 +61,7 @@ pub(super) fn upload_entries(
     job: &ModemWorkerJob,
     paths: &[PathBuf],
     config: &KermitConfig,
-    event_tx: &std::sync::mpsc::Sender<ModemWorkerEvent>,
+    event_tx: &async_channel::Sender<ModemWorkerEvent>,
 ) -> Result<Vec<KermitSendStreamEntry<ProgressReader<Source>>>, ModemWorkerError> {
     let mut pending = Vec::new();
     for path in paths.iter().rev() {

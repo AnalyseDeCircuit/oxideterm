@@ -1,5 +1,6 @@
 {
   "terminal": {
+    "transport_input_full": "Input non inviato. Attendi che la coda si svuoti o invia blocchi più piccoli.",
     "toolbar_customize": {
       "restore_defaults": "Ripristina predefiniti",
       "sender_toggle": "Barra comandi",

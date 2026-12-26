@@ -5834,17 +5834,39 @@ impl ConnectionFormView {
     }
 
     pub(in crate::views) fn refresh_serial_ports(&mut self, cx: &mut Context<Self>) {
+        let scan = std::sync::Arc::new(());
         self.update_connection_form_state(cx, |state| {
             if let Some(form) = state.form.as_mut() {
+                form.serial_scan = Some(scan.clone());
                 form.serial_ports_loading = true;
                 form.error = None;
             }
         });
         cx.notify();
 
-        let result = (self.serial_ports)();
+        let ports = self.serial_ports.clone();
+        let task = cx.background_executor().spawn(async move { ports() });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            let _ = weak.update(cx, |this, cx| this.finish_serial_scan(scan, result, cx));
+        })
+        .detach();
+    }
+
+    fn finish_serial_scan(
+        &self,
+        scan: std::sync::Arc<()>,
+        result: Result<Vec<crate::form_model::SerialPortInfo>, String>,
+        cx: &mut Context<Self>,
+    ) {
         self.update_connection_form_state(cx, |state| {
-            if let Some(form) = state.form.as_mut() {
+            if let Some(form) = state.form.as_mut()
+                && form
+                    .serial_scan
+                    .as_ref()
+                    .is_some_and(|active| std::sync::Arc::ptr_eq(active, &scan))
+            {
+                form.serial_scan = None;
                 form.serial_ports_loading = false;
                 match result {
                     Ok(ports) => {
