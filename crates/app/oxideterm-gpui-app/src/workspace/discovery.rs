@@ -237,7 +237,10 @@ impl WorkspaceApp {
         }
         let entries = self.discovery.visible_entries();
         let palette_rows_changed = self.command_palette.read(cx).is_open()
-            && self.connections.session_manager.read(cx).discovery_entries != entries;
+            && !std::sync::Arc::ptr_eq(
+                &self.connections.session_manager.read(cx).discovery_entries,
+                &entries,
+            );
         let mut groups = Vec::new();
         for source in self.settings_store.settings().discovery_sources.iter() {
             let Some(snapshot) = self.discovery.snapshot(&source.id) else {
@@ -287,11 +290,17 @@ impl WorkspaceApp {
                 s.set_discovery_catalog(source.id.clone(), snapshot.refreshing, status, cx)
             });
         }
-        let sources = &self.settings_store.settings().discovery_sources;
+        let sources: std::collections::HashSet<_> = self
+            .settings_store
+            .settings()
+            .discovery_sources
+            .iter()
+            .map(|s| s.id.as_str())
+            .collect();
         self.connections.session_manager.update(cx, |s, cx| {
             s.expanded_discovery
-                .retain(|key| sources.iter().any(|source| key.first() == Some(&source.id)));
-            s.update_discovery(entries, groups, cx);
+                .retain(|key| key.first().is_some_and(|id| sources.contains(id.as_str())));
+            s.update_shared_discovery(entries, groups, cx);
         });
         if palette_rows_changed {
             App::notify(cx, self.palette_surface.entity_id());

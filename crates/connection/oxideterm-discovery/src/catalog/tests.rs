@@ -361,7 +361,7 @@ fn windows_share_a_refresh_and_leave_the_saved_library_untouched() {
         let epoch = first.epoch("inventory").unwrap();
         let grant = first.authority("inventory", epoch).unwrap();
         second.configure(vec![(src.clone(), AwaitingActivation)]);
-        assert_eq!(second.visible_entries(), entries);
+        assert!(Arc::ptr_eq(&second.visible_entries(), &entries));
         assert!(!grant.is_cancelled());
         assert_eq!(
             entries.iter().map(|entry| entry.target_id.as_str()).collect::<Vec<_>>(),

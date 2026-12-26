@@ -107,7 +107,7 @@ pub struct DiscoveredTargetBinding {
     pub group_paths: Vec<Vec<String>>,
     pub incarnation: Uuid,
     generation: Weak<()>,
-    invalidation: watch::Receiver<()>,
+    invalidation: Weak<watch::Sender<()>>,
 }
 
 impl DiscoveredTargetBinding {
@@ -116,7 +116,10 @@ impl DiscoveredTargetBinding {
     }
 
     pub async fn invalidated(&self) {
-        let _ = self.invalidation.clone().changed().await;
+        let Some(mut receiver) = self.invalidation.upgrade().map(|tx| tx.subscribe()) else {
+            return;
+        };
+        let _ = receiver.changed().await;
     }
 
     pub fn same_instance(&self, other: &Self) -> bool {
@@ -130,7 +133,7 @@ pub struct DirectorySourceSnapshot {
     pub complete: bool,
     pub refreshing: bool,
     pub failed: bool,
-    pub targets: Vec<DiscoveredTargetBinding>,
+    pub targets: Arc<[DiscoveredTargetBinding]>,
 }
 
 /// Held by an open request until its last provider cleanup reply or process termination.
@@ -138,7 +141,16 @@ pub struct DiscoveryPendingOpen {
     _owner: watch::Sender<()>,
 }
 
+type Rows = Arc<[Arc<CatalogEntry>]>;
+type SourceRows = Arc<std::sync::OnceLock<Rows>>;
+#[derive(Default)]
+struct VisibleRows {
+    sources: Vec<Weak<std::sync::OnceLock<Rows>>>,
+    entries: Rows,
+}
 struct Slot {
+    rows: SourceRows,
+    bindings: Option<Arc<[DiscoveredTargetBinding]>>,
     source: DiscoverySource,
     provider: Option<Provider>,
     snapshot: CatalogSnapshot,
@@ -165,7 +177,7 @@ struct Slot {
 
 struct DirectoryTarget {
     incarnation: Uuid,
-    alive: watch::Sender<()>,
+    alive: Arc<watch::Sender<()>>,
     generation: Arc<()>,
     revision: Option<String>,
 }
@@ -174,7 +186,7 @@ impl Default for DirectoryTarget {
     fn default() -> Self {
         Self {
             incarnation: Uuid::new_v4(),
-            alive: watch::channel(()).0,
+            alive: Arc::new(watch::channel(()).0),
             generation: Arc::new(()),
             revision: None,
         }
@@ -185,7 +197,7 @@ impl DirectoryTarget {
     fn invalidate(&mut self) {
         self.incarnation = Uuid::new_v4();
         self.generation = Arc::new(());
-        self.alive = watch::channel(()).0;
+        self.alive = Arc::new(watch::channel(()).0);
     }
 }
 
@@ -222,6 +234,7 @@ impl Drop for Slot {
 }
 
 pub struct DiscoveryService {
+    visible: Mutex<VisibleRows>,
     runtime: Arc<Runtime>,
     sources: Mutex<BTreeMap<String, Slot>>,
     leases: Mutex<HashMap<String, Weak<()>>>,
@@ -259,6 +272,7 @@ impl DiscoveryService {
         let service = Arc::new_cyclic(|owner| Self {
             runtime: runtime.clone(),
             sources: Mutex::new(BTreeMap::new()),
+            visible: Default::default(),
             changes: watch::channel(0).0,
             leases: Mutex::new(HashMap::new()),
             global_proxy: Default::default(),
@@ -344,11 +358,9 @@ impl DiscoveryService {
         let slots = self.sources.lock().unwrap();
         slots
             .get(id)?
-            .snapshot
-            .targets
-            .iter()
-            .find(|t| t.id == target)
-            .map(|t| t.target_revision.clone())
+            .directory_targets
+            .get(target)
+            .map(|t| t.revision.clone())
     }
 
     pub fn directory_target_generation(
@@ -388,7 +400,7 @@ impl DiscoveryService {
             s.source.enabled
                 && !s.suspended
                 && s.provider.is_some()
-                && s.snapshot.targets.iter().any(|t| t.id == target)
+                && s.directory_targets.contains_key(target)
         })
     }
 
@@ -478,6 +490,8 @@ impl DiscoveryService {
         }
         slot.keep_copy = false;
         slot.directory_targets.clear();
+        slot.rows = Default::default();
+        slot.bindings = None;
         slot.epoch = Uuid::new_v4();
         slot.suspended = true;
         slot.source.enabled = false;
@@ -534,31 +548,61 @@ impl DiscoveryService {
         Ok(())
     }
 
-    pub fn visible_entries(&self) -> Vec<CatalogEntry> {
-        let slots = self.sources.lock().unwrap();
-        let mut entries = Vec::new();
-        for slot in slots
+    pub fn visible_entries(&self) -> Arc<[Arc<CatalogEntry>]> {
+        let sources: Vec<_> = self
+            .sources
+            .lock()
+            .unwrap()
             .values()
-            .filter(|s| s.source.enabled && s.provider.is_some())
+            .filter(|s| s.source.enabled && !s.suspended && s.provider.is_some())
+            .map(|s| {
+                (
+                    s.source.id.clone(),
+                    s.source.name.clone(),
+                    s.snapshot.targets.clone(),
+                    s.rows.clone(),
+                )
+            })
+            .collect();
+        let mut cached = self.visible.lock().unwrap();
+        if sources.len() == cached.sources.len()
+            && sources
+                .iter()
+                .zip(&cached.sources)
+                .all(|((_, _, _, rows), old)| old.ptr_eq(&Arc::downgrade(rows)))
         {
-            entries.extend(slot.snapshot.targets.iter().map(|target| CatalogEntry {
-                row_id: format!(
-                    "discovery:{}:{}{}",
-                    slot.source.id.len(),
-                    slot.source.id,
-                    target.id
-                ),
-                source_id: slot.source.id.clone(),
-                target_id: target.id.clone(),
-                source_name: slot.source.name.clone(),
-                label: target.label.clone(),
-                detail: target.detail.clone(),
-                scope: target.scope.clone(),
-                tags: target.tags.clone(),
-                group_paths: target.group_paths.clone(),
-            }));
+            return cached.entries.clone();
         }
-        entries
+        cached.sources = sources
+            .iter()
+            .map(|(_, _, _, r)| Arc::downgrade(r))
+            .collect();
+        cached.entries = sources
+            .iter()
+            .flat_map(|(id, name, targets, rows)| {
+                rows.get_or_init(|| {
+                    targets
+                        .iter()
+                        .map(|target| {
+                            Arc::new(CatalogEntry {
+                                row_id: format!("discovery:{}:{}{}", id.len(), id, target.id),
+                                source_id: id.clone(),
+                                target_id: target.id.clone(),
+                                source_name: name.clone(),
+                                label: target.label.clone(),
+                                detail: target.detail.clone(),
+                                scope: target.scope.clone(),
+                                tags: target.tags.clone(),
+                                group_paths: target.group_paths.clone(),
+                            })
+                        })
+                        .collect()
+                })
+                .iter()
+                .cloned()
+            })
+            .collect();
+        cached.entries.clone()
     }
 
     /// Capture labels and target generations under the same lock so a replacement
@@ -567,34 +611,41 @@ impl DiscoveryService {
         self.sources
             .lock()
             .unwrap()
-            .values()
+            .values_mut()
             .filter(|s| s.source.enabled)
             .map(|slot| {
                 let available = slot.provider.is_some() && !slot.suspended;
-                let targets = slot
-                    .snapshot
-                    .targets
-                    .iter()
-                    .filter(|_| available)
-                    .filter_map(|target| {
-                        Some(DiscoveredTargetBinding {
-                            source_id: slot.source.id.clone(),
-                            target_id: target.id.clone(),
-                            source_name: slot.source.name.clone(),
-                            label: target.label.clone(),
-                            group_paths: target
-                                .group_paths
+                let targets = if available {
+                    slot.bindings
+                        .get_or_insert_with(|| {
+                            slot.snapshot
+                                .targets
                                 .iter()
-                                .map(|path| path.iter().map(|g| g.label.clone()).collect())
-                                .collect(),
-                            invalidation: slot.directory_targets.get(&target.id)?.alive.subscribe(),
-                            incarnation: slot.directory_targets.get(&target.id)?.incarnation,
-                            generation: Arc::downgrade(
-                                &slot.directory_targets.get(&target.id)?.generation,
-                            ),
+                                .filter_map(|t| {
+                                    let grant = slot.directory_targets.get(&t.id)?;
+                                    Some(DiscoveredTargetBinding {
+                                        source_id: slot.source.id.clone(),
+                                        source_name: slot.source.name.clone(),
+                                        target_id: t.id.clone(),
+                                        label: t.label.clone(),
+                                        group_paths: t
+                                            .group_paths
+                                            .iter()
+                                            .map(|path| {
+                                                path.iter().map(|s| s.label.clone()).collect()
+                                            })
+                                            .collect(),
+                                        incarnation: grant.incarnation,
+                                        generation: Arc::downgrade(&grant.generation),
+                                        invalidation: Arc::downgrade(&grant.alive),
+                                    })
+                                })
+                                .collect()
                         })
-                    })
-                    .collect();
+                        .clone()
+                } else {
+                    Arc::default()
+                };
                 DirectorySourceSnapshot {
                     name: slot.source.name.clone(),
                     available,
@@ -689,6 +740,10 @@ impl DiscoveryService {
                         slot.source.ssh_preferences != source.ssh_preferences;
                     let changed_interval = slot.source.refresh_minutes != source.refresh_minutes;
                     let newly_copied = source.persist_catalog && !slot.source.persist_catalog;
+                    if slot.source.name != source.name {
+                        slot.rows = Default::default();
+                        slot.bindings = None;
+                    }
                     slot.source = source;
                     if !slot.source.persist_catalog {
                         // A read started for a copy this source no longer keeps must not
@@ -697,6 +752,7 @@ impl DiscoveryService {
                     }
                     if changed_config || changed_open_preferences {
                         slot.epoch = Uuid::new_v4();
+                        slot.bindings = None;
                         for target in slot.directory_targets.values_mut() {
                             target.invalidate();
                         }
@@ -742,6 +798,8 @@ impl DiscoveryService {
                 .filter(|old| old.suspended)
                 .and_then(|old| old.snapshot.failure.clone());
             let mut slot = Slot {
+                rows: Default::default(),
+                bindings: None,
                 source,
                 provider,
                 pending,
@@ -939,20 +997,26 @@ impl DiscoveryService {
                     Ok(listing) => {
                         // A removed target drops its generation even when a later refresh
                         // introduces the same ID. Display-only edits keep the original grant.
-                        slot.directory_targets = listing
-                            .targets
-                            .iter()
-                            .map(|entry| {
-                                let mut target =
-                                    slot.directory_targets.remove(&entry.id).unwrap_or_default();
-                                if target.revision != entry.target_revision {
-                                    target.invalidate();
-                                    target.revision.clone_from(&entry.target_revision);
-                                }
-                                (entry.id.clone(), target)
-                            })
-                            .collect();
-                        slot.snapshot.targets = listing.targets.into();
+                        if slot.snapshot.targets.as_ref() != listing.targets.as_slice() {
+                            slot.rows = Default::default();
+                            slot.bindings = None;
+                            slot.directory_targets = listing
+                                .targets
+                                .iter()
+                                .map(|entry| {
+                                    let mut target = slot
+                                        .directory_targets
+                                        .remove(&entry.id)
+                                        .unwrap_or_default();
+                                    if target.revision != entry.target_revision {
+                                        target.invalidate();
+                                        target.revision.clone_from(&entry.target_revision);
+                                    }
+                                    (entry.id.clone(), target)
+                                })
+                                .collect();
+                            slot.snapshot.targets = listing.targets.into();
+                        }
                         slot.snapshot.complete = true;
                         slot.live_listing = true;
                         slot.snapshot.refreshed_at = Some(SystemTime::now());
@@ -1016,6 +1080,8 @@ fn apply_failure(slot: &mut Slot, failure: DiscoveryFailure) {
     if suspends {
         slot.snapshot = CatalogSnapshot::default();
         slot.directory_targets.clear();
+        slot.rows = Default::default();
+        slot.bindings = None;
         slot.suspended = true;
         slot.epoch = Uuid::new_v4();
         slot.catalog_authority.cancel();

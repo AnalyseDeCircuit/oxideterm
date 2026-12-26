@@ -109,13 +109,7 @@ impl NativeDirectory {
                 .filter(|host| !host.already_imported)
                 .map(|host| CatalogRow::from(SessionManagerDisplayItem::SshConfig(host.into()))),
         );
-        rows.extend(
-            manager
-                .discovery_entries
-                .iter()
-                .map(|entry| CatalogRow::from(SessionManagerDisplayItem::Discovery(entry.clone()))),
-        );
-        let base = rows
+        let mut base: Vec<_> = rows
             .into_iter()
             .map(|mut row| {
                 row.search_text = row.search_text.to_lowercase();
@@ -125,6 +119,22 @@ impl NativeDirectory {
                 Arc::new(row)
             })
             .collect();
+        let mut cache = manager.discovery_rows.borrow_mut();
+        let mut previous = std::mem::take(&mut *cache);
+        for entry in manager.discovery_entries.iter() {
+            let key = Arc::as_ptr(entry) as usize;
+            let row = previous
+                .remove(&key)
+                .map(|(_, row)| row)
+                .unwrap_or_else(|| {
+                    let mut row =
+                        CatalogRow::from(SessionManagerDisplayItem::Discovery(entry.clone()));
+                    row.search_text = row.search_text.to_lowercase();
+                    Arc::new(row)
+                });
+            cache.insert(key, (Arc::downgrade(entry), row.clone()));
+            base.push(row);
+        }
         Self {
             revision: store.catalog_revision(),
             icons: icons.map(SessionIcons::revision),

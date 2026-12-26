@@ -163,7 +163,7 @@ pub enum SessionManagerDisplayItem<'a> {
     Plugin(&'a oxideterm_connections::PluginConnectionProfile),
     Connection(ConnectionInfo),
     SshConfig(SessionManagerSshConfigDisplayItem),
-    Discovery(oxideterm_discovery::CatalogEntry),
+    Discovery(std::sync::Arc<oxideterm_discovery::CatalogEntry>),
     Serial(&'a SerialProfile),
     Container(&'a oxideterm_connections::ContainerProfile),
     Ble(&'a BleProfile),

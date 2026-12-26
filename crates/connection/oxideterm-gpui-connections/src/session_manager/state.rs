@@ -443,7 +443,17 @@ pub struct SessionManagerState {
     #[cfg(not(target_family = "wasm"))]
     pub ssh_config_hosts: Vec<SshConfigHost>,
     #[cfg(not(target_family = "wasm"))]
-    pub discovery_entries: Vec<oxideterm_discovery::CatalogEntry>,
+    pub discovery_entries: std::sync::Arc<[std::sync::Arc<oxideterm_discovery::CatalogEntry>]>,
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) discovery_rows: RefCell<
+        std::collections::HashMap<
+            usize,
+            (
+                std::sync::Weak<oxideterm_discovery::CatalogEntry>,
+                std::sync::Arc<super::catalog::CatalogRow>,
+            ),
+        >,
+    >,
     #[cfg(not(target_family = "wasm"))]
     pub discovery_revision: u64,
     pub discovery_groups: Vec<DiscoveryCatalogGroup>,
@@ -561,7 +571,9 @@ impl Default for SessionManagerState {
             #[cfg(not(target_family = "wasm"))]
             ssh_config_hosts: Vec::new(),
             #[cfg(not(target_family = "wasm"))]
-            discovery_entries: Vec::new(),
+            discovery_entries: Default::default(),
+            #[cfg(not(target_family = "wasm"))]
+            discovery_rows: Default::default(),
             #[cfg(not(target_family = "wasm"))]
             discovery_revision: 0,
             discovery_groups: Vec::new(),
@@ -877,7 +889,26 @@ impl SessionManagerState {
         groups: Vec<DiscoveryCatalogGroup>,
         cx: &mut Context<Self>,
     ) {
-        if self.discovery_entries != entries || self.discovery_groups != groups {
+        self.update_shared_discovery(
+            entries.into_iter().map(std::sync::Arc::new).collect(),
+            groups,
+            cx,
+        );
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub fn update_shared_discovery(
+        &mut self,
+        entries: std::sync::Arc<[std::sync::Arc<oxideterm_discovery::CatalogEntry>]>,
+        groups: Vec<DiscoveryCatalogGroup>,
+        cx: &mut Context<Self>,
+    ) {
+        if std::sync::Arc::ptr_eq(&self.discovery_entries, &entries) {
+            if self.discovery_groups != groups {
+                self.discovery_groups = groups;
+                cx.notify();
+            }
+        } else {
             if self
                 .focused_discovery
                 .as_ref()

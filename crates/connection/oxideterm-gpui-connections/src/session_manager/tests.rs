@@ -143,7 +143,7 @@ fn discovery_projection_routes_the_displayed_source_and_target(cx: &mut gpui::Te
         source_name: "East".into(),
         ..west.clone()
     };
-    let item = SessionManagerDisplayItem::Discovery(west.clone());
+    let item = SessionManagerDisplayItem::Discovery(west.clone().into());
     assert_eq!(item.subtitle(), "db.internal · West · production");
     assert_eq!(
         item.open_target(),

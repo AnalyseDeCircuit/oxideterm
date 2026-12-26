@@ -216,6 +216,8 @@ impl DiscoveryService {
                         })
                         .collect();
                     slot.snapshot.targets = record.targets.into();
+                    slot.rows = Default::default();
+                    slot.bindings = None;
                     slot.snapshot.complete = true;
                     slot.snapshot.refreshed_at = record.refreshed_at.and_then(|seconds| {
                         SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(seconds))

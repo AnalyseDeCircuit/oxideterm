@@ -60,7 +60,7 @@ impl Catalog<'_> {
         mru: &[String],
         store: &ConnectionStore,
         tunnels: Option<std::sync::Arc<oxideterm_forwarding::SavedForwardStore>>,
-        discovery: &[oxideterm_discovery::CatalogEntry],
+        discovery: &[std::sync::Arc<oxideterm_discovery::CatalogEntry>],
         discovery_revision: u64,
         plugins: &oxideterm_plugin_registry::NativePluginContributionStore,
         bindings_revision: u64,
@@ -534,7 +534,7 @@ impl Catalog<'_> {
     }
 
     fn command_palette_discovery_items(
-        entries: &[oxideterm_discovery::CatalogEntry],
+        entries: &[std::sync::Arc<oxideterm_discovery::CatalogEntry>],
         search: bool,
     ) -> Vec<PaletteItem> {
         entries

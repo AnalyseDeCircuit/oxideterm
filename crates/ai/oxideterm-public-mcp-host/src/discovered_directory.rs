@@ -142,8 +142,9 @@ pub(super) fn page(
             rows.extend(
                 source
                     .targets
-                    .into_iter()
-                    .map(|mut t| {
+                    .iter()
+                    .map(|target| {
+                        let mut t = target.clone();
                         t.label = display_text(&t.label);
                         t.source_name = display_text(&t.source_name);
                         t.group_paths.truncate(16);
