@@ -157,7 +157,7 @@ pub fn visual_line_for_row_if_bidi(row: &TerminalRow) -> Option<TerminalVisualLi
     if !row_contains_bidi_text(row, content_span.clone()) {
         return None;
     }
-    let clusters = row_clusters(row, content_span.clone());
+    let mut clusters = row_clusters(row, content_span.clone());
     if clusters.is_empty() {
         return None;
     }
@@ -191,7 +191,7 @@ pub fn visual_line_for_row_if_bidi(row: &TerminalRow) -> Option<TerminalVisualLi
     let mut visual_col = content_span.start;
 
     for logical_cluster_index in visual_order {
-        let source = &clusters[logical_cluster_index];
+        let source = &mut clusters[logical_cluster_index];
         let rtl = levels[logical_cluster_index] % 2 == 1;
         let logical_col = source.logical_col;
         for offset in 0..source.cells {
@@ -206,14 +206,14 @@ pub fn visual_line_for_row_if_bidi(row: &TerminalRow) -> Option<TerminalVisualLi
         visual_clusters.push(CellCluster {
             logical_col,
             visual_col,
-            text: source.text.clone(),
+            text: std::mem::take(&mut source.text),
             cells: source.cells,
             rtl,
         });
         visual_col += source.cells;
-    }
 
-    for cluster in &visual_clusters {
+        // Form runs during visual reordering instead of traversing all clusters again.
+        let cluster = visual_clusters.last().expect("just appended");
         if let Some(run) = visual_runs.last_mut()
             && run.rtl == cluster.rtl
             && run.visual_col + run.cells == cluster.visual_col
