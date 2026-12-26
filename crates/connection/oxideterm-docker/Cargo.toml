@@ -16,7 +16,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tar = "0.4"
 tokio = { workspace = true }
-tokio-util = { workspace = true }
+tokio-util = { workspace = true, features = ["io-util"] }
+tempfile = "3.23"
 tracing = { workspace = true }
 thiserror = "2.0"
 

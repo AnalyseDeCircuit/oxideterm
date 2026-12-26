@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use oxideterm_docker::{
     ContainerConnectionConfig, ContainerError, ContainerFileKind, delete_container_path,
-    download_container_path_to_local, list_container_dir, mkdir_container_dir, read_container_file,
-    rename_container_path, upload_local_path_to_container, write_container_file,
+    files::download_with_progress, files::upload_with_progress, list_container_dir,
+    mkdir_container_dir, read_container_file, rename_container_path, write_container_file,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -253,6 +253,7 @@ pub async fn run_container_transfer(
         .map(|context| runtime.endpoint_audit_context(context));
     manager.register_background_transfer(background, transfer_audit.as_ref());
 
+    let progress = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let operation = async {
         if direction == TransferDirection::Download
             && !directory
@@ -267,19 +268,25 @@ pub async fn run_container_transfer(
             return Err("Container transfers do not support partial resume".to_string());
         }
         match direction {
-            TransferDirection::Download => download_container_path_to_local(
+            TransferDirection::Download => download_with_progress(
                 &runtime.config,
                 remote,
                 Path::new(local),
                 directory,
+                disposition == LocalDownloadDisposition::CreateNew,
+                progress.clone(),
             )
             .await
             .map_err(|error| error.to_string()),
-            TransferDirection::Upload => {
-                upload_local_path_to_container(&runtime.config, Path::new(local), remote, directory)
-                    .await
-                    .map_err(|error| error.to_string())
-            }
+            TransferDirection::Upload => upload_with_progress(
+                &runtime.config,
+                Path::new(local),
+                remote,
+                directory,
+                progress.clone(),
+            )
+            .await
+            .map_err(|error| error.to_string()),
         }
     };
 
@@ -299,11 +306,26 @@ pub async fn run_container_transfer(
         }
     };
 
-    let result: Result<Option<u64>, String> = tokio::select! {
-        res = operation => res.map(Some),
-        _ = interrupted => Ok(None),
+    let mut timer = tokio::time::interval(std::time::Duration::from_millis(150));
+    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut last = (0u64, std::time::Instant::now());
+    tokio::pin!(operation, interrupted);
+    let result: Result<Option<u64>, String> = loop {
+        tokio::select! {
+            biased;
+            _=&mut interrupted=>break Ok(None),
+            res=&mut operation=>break res.map(Some),
+            _=timer.tick()=>{
+                let transferred=progress.load(std::sync::atomic::Ordering::Relaxed);
+                if transferred>last.0{
+                    let speed=((transferred-last.0) as f64/last.1.elapsed().as_secs_f64().max(0.001)) as u64;
+                    last=(transferred,std::time::Instant::now());
+                    manager.update_background_transfer_progress(transfer_id,transferred,0,speed);
+                    emit(BrowserTransferEvent::Progress{transferred,total:0,speed});
+                }
+            }
+        }
     };
-
     match result {
         Ok(Some(bytes)) => {
             manager.update_background_transfer_progress(transfer_id, bytes, bytes, 0);
