@@ -587,6 +587,7 @@ pub struct TerminalPane {
     render_cache_visible: bool,
     snapshot_deferred_since: Option<Instant>,
     snapshot_generation: u64,
+    context_tail: std::cell::RefCell<(u64, zeroize::Zeroizing<String>)>,
     next_snapshot_line_id: u64,
     terminal_timestamps_enabled: bool,
     // Visual-only metadata keyed by stable snapshot line identity; never write this
@@ -1643,6 +1644,7 @@ impl TerminalPane {
             render_cache_visible: true,
             snapshot_deferred_since: None,
             snapshot_generation: 1,
+            context_tail: Default::default(),
             next_snapshot_line_id,
             terminal_timestamps_enabled: false,
             row_timestamps: TerminalRowTimestampStore::default(),

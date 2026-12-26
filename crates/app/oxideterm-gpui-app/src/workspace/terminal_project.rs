@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use oxideterm_environment::{
-    ProjectProbeKey, ProjectProbeScope, ProjectSnapshot, ProjectTask,
-    remote_project_cwd_source_is_trusted,
+    ProjectProbeKey, ProjectProbeScope, ProjectTask, remote_project_cwd_source_is_trusted,
 };
 
 use super::*;
@@ -12,14 +11,6 @@ impl WorkspaceApp {
     pub(in crate::workspace) fn terminal_project_tasks_enabled(&self) -> bool {
         let command_bar_settings = &self.settings_store.settings().terminal.command_bar;
         command_bar_settings.enabled && command_bar_settings.project_tasks
-    }
-
-    pub(in crate::workspace) fn active_terminal_project_snapshot(
-        &self,
-        cx: &mut Context<Self>,
-    ) -> Option<std::sync::Arc<ProjectSnapshot>> {
-        let key = self.active_terminal_project_key(cx)?;
-        self.terminal_tools.read(cx).project_snapshot(&key)
     }
 
     pub(in crate::workspace) fn open_terminal_project_panel(&mut self, cx: &mut Context<Self>) {
@@ -172,7 +163,11 @@ impl WorkspaceApp {
             return None;
         }
 
-        let snapshot = self.active_terminal_cwd_snapshot(cx)?;
+        Self::project_key_from_directory(&self.active_terminal_cwd_snapshot(cx)?)
+    }
+    pub(in crate::workspace) fn project_key_from_directory(
+        snapshot: &oxideterm_environment::CurrentDirectorySnapshot,
+    ) -> Option<ProjectProbeKey> {
         let scope = match snapshot.scope() {
             oxideterm_environment::CurrentDirectoryScope::Local => ProjectProbeScope::Local,
             oxideterm_environment::CurrentDirectoryScope::SshNode(node_id) => {

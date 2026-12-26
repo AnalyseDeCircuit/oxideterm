@@ -108,16 +108,25 @@ impl WorkspaceApp {
                 .terminal
                 .command_bar
                 .show_current_directory;
-        let cwd_snapshot = cwd_display_enabled
-            .then(|| self.active_terminal_cwd_snapshot(cx))
-            .flatten();
-        let cwd_supported =
-            cwd_display_enabled && self.active_terminal_cwd_scope_and_pane(cx).is_some();
-        let git_snapshot = self.active_terminal_git_snapshot(cx);
         let project_tasks_enabled = self.terminal_project_tasks_enabled();
+        let target = self.active_terminal_cwd_scope_and_pane(cx);
+        let cwd_supported = cwd_display_enabled && target.is_some();
+        let directory = std::cell::OnceCell::new();
+        let lookup = || {
+            directory.get_or_init(|| {
+                target
+                    .clone()
+                    .and_then(|(scope, id)| self.terminal_cwd_snapshot_for_pane(scope, id, cx))
+            })
+        };
+        let git_snapshot = self
+            .git_key_with_directory(cx, || lookup().clone())
+            .and_then(|key| self.terminal_tools.read(cx).git_snapshot(&key));
         let project_snapshot = project_tasks_enabled
-            .then(|| self.active_terminal_project_snapshot(cx))
-            .flatten();
+            .then(|| lookup().as_ref().and_then(Self::project_key_from_directory))
+            .flatten()
+            .and_then(|key| self.terminal_tools.read(cx).project_snapshot(&key));
+        let cwd_snapshot = cwd_display_enabled.then(|| lookup().clone()).flatten();
         let active_pane_id = self.active_pane_id(cx);
         let split_controls_visible = matches!(
             self.active_terminal_kind(cx),

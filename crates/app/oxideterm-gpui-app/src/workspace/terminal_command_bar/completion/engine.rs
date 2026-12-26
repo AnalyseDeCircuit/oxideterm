@@ -160,8 +160,10 @@ impl WorkspaceApp {
         if let Some(identity) = self
             .active_pane_id(cx)
             .and_then(|pane_id| self.tab_host.read(cx).panes().get(&pane_id))
-            .map(|pane| pane.read(cx).visible_text_snapshot())
-            .and_then(|text| infer_terminal_ssh_identity_from_buffer(&text))
+            .and_then(|pane| {
+                pane.read(cx)
+                    .with_context_tail(infer_terminal_ssh_identity_from_buffer)
+            })
         {
             return identity;
         }

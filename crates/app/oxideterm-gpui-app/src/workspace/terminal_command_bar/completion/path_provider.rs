@@ -7,14 +7,14 @@ impl WorkspaceApp {
         tab_kind: Option<&TabKind>,
         cx: &mut Context<Self>,
     ) -> Option<String> {
-        let registry_cwd = pane_id
-            .and_then(|pane_id| self.tab_host.read(cx).panes().get(&pane_id))
-            .and_then(|pane| pane.read(cx).current_working_directory());
-        let inferred = pane_id
-            .and_then(|pane_id| self.tab_host.read(cx).panes().get(&pane_id))
-            .map(|pane| pane.read(cx).visible_text_snapshot())
-            .and_then(|text| infer_ai_cwd(&text));
-        registry_cwd.or(inferred).or_else(|| {
+        let pane = pane_id
+            .and_then(|id| self.tab_host.read(cx).panes().get(&id))
+            .map(|p| p.read(cx));
+        pane.and_then(|p| {
+            p.current_working_directory()
+                .or_else(|| p.with_context_tail(infer_ai_cwd))
+        })
+        .or_else(|| {
             tab_kind
                 .is_some_and(|kind| *kind == TabKind::LocalTerminal)
                 .then(|| {

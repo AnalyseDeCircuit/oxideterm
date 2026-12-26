@@ -412,6 +412,13 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn active_terminal_git_key(&self, cx: &App) -> Option<GitProbeKey> {
+        self.git_key_with_directory(cx, || self.active_terminal_cwd_snapshot(cx))
+    }
+    pub(in crate::workspace) fn git_key_with_directory(
+        &self,
+        cx: &App,
+        directory: impl FnOnce() -> Option<oxideterm_environment::CurrentDirectorySnapshot>,
+    ) -> Option<GitProbeKey> {
         let command_bar_settings = &self.settings_store.settings().terminal.command_bar;
         if !command_bar_settings.enabled || !command_bar_settings.git_status {
             return None;
@@ -431,30 +438,21 @@ impl WorkspaceApp {
             }
             _ => return None,
         };
-        let cwd = self.active_terminal_git_cwd(pane_id, &scope, cx)?;
-
+        let snapshot_cwd = directory()
+            .as_ref()
+            .and_then(|s| git_cwd_from_directory_snapshot(&scope, s));
+        let visible_cwd = if snapshot_cwd.is_none() && matches!(scope, GitProbeScope::Local) {
+            self.tab_host
+                .read(cx)
+                .panes()
+                .get(&pane_id)?
+                .read(cx)
+                .with_context_tail(infer_terminal_cwd_from_text)
+                .map(|cwd| expand_local_git_home(&cwd))
+        } else {
+            None
+        };
+        let cwd = preferred_git_cwd(&scope, snapshot_cwd, visible_cwd)?;
         GitProbeKey::new(scope, cwd)
-    }
-
-    fn active_terminal_git_cwd(
-        &self,
-        pane_id: PaneId,
-        scope: &GitProbeScope,
-        cx: &App,
-    ) -> Option<String> {
-        let snapshot_cwd = self
-            .active_terminal_cwd_snapshot(cx)
-            .and_then(|snapshot| git_cwd_from_directory_snapshot(scope, &snapshot));
-        let tab_host = self.tab_host.read(cx);
-        let pane = tab_host.panes().get(&pane_id)?;
-        let pane = pane.read(cx);
-        let visible_cwd = matches!(scope, GitProbeScope::Local)
-            .then(|| infer_terminal_cwd_from_text(&pane.visible_text_snapshot()))
-            .flatten();
-        let cwd = preferred_git_cwd(scope, snapshot_cwd, visible_cwd)?;
-        Some(match scope {
-            GitProbeScope::Local => expand_local_git_home(&cwd),
-            GitProbeScope::SshNode(_) => cwd,
-        })
     }
 }

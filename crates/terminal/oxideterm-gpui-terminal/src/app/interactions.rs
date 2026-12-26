@@ -1017,6 +1017,41 @@ impl TerminalPane {
     fn snapshot_text(&self) -> String {
         snapshot_text_from_rows(&self.snapshot.lines)
     }
+    /// The longest prompt probes inspect 16 lines or 8001 trailing characters.
+    /// Include a spare row because str::lines omits the final empty line.
+    pub fn with_context_tail<T>(&self, read: impl FnOnce(&str) -> T) -> T {
+        let mut cache = self.context_tail.borrow_mut();
+        if cache.0 != self.snapshot_generation {
+            let lines = &self.snapshot.lines;
+            let mut chars = 0;
+            let mut start = lines.len();
+            for row in lines.iter().rev() {
+                start -= 1;
+                let mut trailing = true;
+                for cell in row.cells.iter().rev() {
+                    for c in std::iter::once(cell.ch)
+                        .chain(cell.zerowidth().chars())
+                        .rev()
+                    {
+                        if trailing && c.is_whitespace() {
+                            continue;
+                        }
+                        trailing = false;
+                        chars += 1;
+                    }
+                }
+                if chars >= 8001 && lines.len() - start >= 17 {
+                    break;
+                }
+                chars += 1;
+            }
+            *cache = (
+                self.snapshot_generation,
+                zeroize::Zeroizing::new(snapshot_text_from_rows(&lines[start..])),
+            );
+        }
+        read(&cache.1)
+    }
 
     pub fn visible_text_snapshot(&self) -> String {
         self.snapshot_text()
@@ -4291,10 +4326,19 @@ fn cursor_motion_bytes(delta: isize, mode: TermMode) -> Option<Vec<u8>> {
 }
 
 fn snapshot_text_from_rows(rows: &[TerminalRow]) -> String {
-    rows.iter()
-        .map(|row| row.text().trim_end().to_string())
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut out = String::new();
+    for (i, row) in rows.iter().enumerate() {
+        if i != 0 {
+            out.push('\n');
+        }
+        let start = out.len();
+        for cell in row.cells.iter() {
+            out.push(cell.ch);
+            out.push_str(cell.zerowidth());
+        }
+        out.truncate(start + out[start..].trim_end().len());
+    }
+    out
 }
 
 fn privilege_prompt_text_from_snapshot(snapshot: &TerminalSnapshot) -> String {
