@@ -122,14 +122,10 @@ impl WorkspaceRuntimeEntity {
                     .map_err(|_| RemoteShellIntegrationFailure::ConnectionUnavailable)?;
                 // Detection starts only after the first visible Shell request,
                 // preserving PAM, MOTD, and Last login output ordering.
-                let mut remote_env = resolved.handle.remote_env();
-                for _ in 0..80 {
-                    if remote_env.is_some() {
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                    remote_env = resolved.handle.remote_env();
-                }
+                let remote_env = resolved
+                    .handle
+                    .wait_for_remote_env(Duration::from_secs(8))
+                    .await;
                 let remote_env = remote_env.ok_or(RemoteShellIntegrationFailure::Integration(
                     oxideterm_terminal::RemoteShellIntegrationError::EnvironmentUnavailable,
                 ))?;

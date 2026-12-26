@@ -331,6 +331,17 @@ struct ConnectionEntry {
 }
 
 impl ConnectionEntry {
+    fn accepts_active_probe(&self) -> bool {
+        !self
+            .config
+            .ssh_channel_strategy
+            .requires_dedicated_consumers()
+            && matches!(
+                *self.state.read(),
+                ConnectionState::Active | ConnectionState::Idle
+            )
+    }
+
     fn new_with_key(
         registry: &Arc<ConnectionRegistryState>,
         config: SshConfig,
@@ -1938,15 +1949,7 @@ impl SshConnectionRegistry {
         let candidates = self
             .inner
             .entries()
-            .filter(|entry| {
-                matches!(
-                    *entry.state.read(),
-                    ConnectionState::Active | ConnectionState::Idle
-                ) && !entry
-                    .config
-                    .ssh_channel_strategy
-                    .requires_dedicated_consumers()
-            })
+            .filter(|entry| entry.accepts_active_probe())
             .map(|entry| SshConnectionHandle {
                 entry: entry.value().clone(),
             })
@@ -2306,12 +2309,9 @@ impl SshConnectionRegistry {
     }
 
     pub fn has_probe_candidates(&self) -> bool {
-        self.inner.entries().any(|entry| {
-            matches!(
-                *entry.state.read(),
-                ConnectionState::Active | ConnectionState::Idle
-            )
-        })
+        self.inner
+            .entries()
+            .any(|entry| entry.accepts_active_probe())
     }
 
     pub fn list(&self) -> Vec<ConnectionInfo> {
@@ -4256,6 +4256,10 @@ mod tests {
         );
         registry.mark_state(handle.connection_id(), ConnectionState::Active);
 
+        assert!(
+            !registry.has_probe_candidates(),
+            "a dedicated device must not arm the pool timer"
+        );
         let status = registry
             .probe_single_connection(handle.connection_id(), Duration::from_millis(1))
             .await;
