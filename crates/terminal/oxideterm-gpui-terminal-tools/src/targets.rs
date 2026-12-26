@@ -79,13 +79,17 @@ impl TerminalBroadcastState {
         mut eligible: impl FnMut(PaneId) -> bool,
         mut push: impl FnMut(PaneId, Option<TerminalSessionId>),
     ) {
-        let targets = self.sync_groups().targets(source);
-        if targets.is_empty() {
+        let members = self.sync_groups();
+        let Some(group) = members.target_group(source) else {
             return;
-        }
-        let targets = targets.into_iter().collect::<HashSet<_>>();
+        };
         visit_targets(tabs, |_, id, session| {
-            if targets.contains(&id) && eligible(id) {
+            if id != source
+                && members
+                    .member(id)
+                    .is_some_and(|m| !m.isolated && m.group == group)
+                && eligible(id)
+            {
                 push(id, session);
             }
         });
@@ -137,6 +141,7 @@ pub fn provider_context(
 }
 
 pub fn quick_command_context(
+    batch: Option<&mut execution::BatchLookup>,
     pane_id: PaneId,
     pane: &TerminalPane,
     selected_group_name: Option<String>,
@@ -173,6 +178,7 @@ pub fn quick_command_context(
     }
     if let Some(saved) = saved {
         execution::apply_saved_quick_command_context(
+            batch,
             store,
             &terminal_broadcast_target_ref(saved),
             &mut values,

@@ -151,8 +151,6 @@ impl WorkspaceApp {
                     .update(cx, |runtime, cx| runtime.ssh_latency(&node, visible, cx))
             });
         let can_split = self.can_split_active_pane(cx);
-        let broadcast_targets =
-            self.terminal_broadcast_target_panes(active_pane_id.unwrap_or(PaneId(0)), cx);
         let broadcast_enabled = active_pane_id
             .and_then(|pane| self.terminal.read(cx).broadcast.sync_groups().member(pane))
             .is_some_and(|member| {
@@ -165,7 +163,11 @@ impl WorkspaceApp {
                         .enabled(member.group)
             });
         let broadcast_label = if broadcast_enabled {
-            broadcast_targets.len().to_string()
+            let mut count = 0;
+            if let Some(id) = active_pane_id {
+                self.visit_broadcast_targets(id, cx, |_, _| count += 1);
+            }
+            count.to_string()
         } else {
             String::new()
         };

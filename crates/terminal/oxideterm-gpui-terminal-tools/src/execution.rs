@@ -111,12 +111,52 @@ pub fn dispatch_quick_command_batch(
     sent_count
 }
 
+#[derive(Default)]
+pub struct BatchLookup {
+    profiles: std::collections::HashMap<
+        oxideterm_settings::TerminalBroadcastTargetKind,
+        std::collections::HashMap<String, usize>,
+    >,
+    names: std::cell::OnceCell<std::collections::HashMap<uuid::Uuid, String>>,
+}
+impl BatchLookup {
+    pub fn group_name(
+        &self,
+        id: uuid::Uuid,
+        groups: &[oxideterm_settings::TerminalBroadcastGroup],
+    ) -> Option<String> {
+        self.names
+            .get_or_init(|| groups.iter().map(|g| (g.id, g.name.clone())).collect())
+            .get(&id)
+            .cloned()
+    }
+}
 pub fn apply_saved_quick_command_context(
+    batch: Option<&mut BatchLookup>,
     store: &ConnectionStore,
     saved: &oxideterm_settings::TerminalBroadcastTargetRef,
     values: &mut QuickCommandContextValues,
 ) {
     use oxideterm_settings::TerminalBroadcastTargetKind;
+    macro_rules! profile {
+        ($profiles:ident) => {{
+            let rows = store.$profiles();
+            if let Some(batch) = batch {
+                let index = batch.profiles.entry(saved.kind).or_insert_with(|| {
+                    let mut by_id = std::collections::HashMap::new();
+                    for (i, p) in rows.iter().enumerate() {
+                        by_id.entry(p.id.clone()).or_insert(i);
+                    }
+                    by_id
+                });
+                index
+                    .get(&saved.saved_connection_id)
+                    .and_then(|&i| rows.get(i))
+            } else {
+                rows.iter().find(|p| p.id == saved.saved_connection_id)
+            }
+        }};
+    }
     match saved.kind {
         TerminalBroadcastTargetKind::Ssh => {
             if let Some(connection) = store.get(&saved.saved_connection_id) {
@@ -132,7 +172,7 @@ pub fn apply_saved_quick_command_context(
             }
         }
         TerminalBroadcastTargetKind::Mosh => {
-            if let Some(profile) = store.get_mosh_profile(&saved.saved_connection_id) {
+            if let Some(profile) = profile!(mosh_profiles) {
                 values.host = Some(Zeroizing::new(profile.host.clone()));
                 values.username = Some(Zeroizing::new(profile.username.clone()));
                 values.port = Some(profile.ssh_port);
@@ -145,7 +185,7 @@ pub fn apply_saved_quick_command_context(
             }
         }
         TerminalBroadcastTargetKind::Et => {
-            if let Some(profile) = store.get_et_profile(&saved.saved_connection_id) {
+            if let Some(profile) = profile!(et_profiles) {
                 values.host = Some(Zeroizing::new(profile.host.clone()));
                 values.username = Some(Zeroizing::new(profile.username.clone()));
                 values.port = Some(profile.ssh_port);
@@ -158,11 +198,7 @@ pub fn apply_saved_quick_command_context(
             }
         }
         TerminalBroadcastTargetKind::Telnet => {
-            if let Some(profile) = store
-                .telnet_profiles()
-                .iter()
-                .find(|profile| profile.id == saved.saved_connection_id)
-            {
+            if let Some(profile) = profile!(telnet_profiles) {
                 values.host = Some(Zeroizing::new(profile.host.clone()));
                 values.port = Some(profile.port);
                 values.connection = Some(Zeroizing::new(profile.name.clone()));
@@ -174,11 +210,7 @@ pub fn apply_saved_quick_command_context(
             }
         }
         TerminalBroadcastTargetKind::Serial => {
-            if let Some(profile) = store
-                .serial_profiles()
-                .iter()
-                .find(|profile| profile.id == saved.saved_connection_id)
-            {
+            if let Some(profile) = profile!(serial_profiles) {
                 values.host = Some(Zeroizing::new(profile.port_path.clone()));
                 values.connection = Some(Zeroizing::new(profile.name.clone()));
                 values.group = profile
@@ -189,11 +221,7 @@ pub fn apply_saved_quick_command_context(
             }
         }
         TerminalBroadcastTargetKind::Ble => {
-            if let Some(profile) = store
-                .ble_profiles()
-                .iter()
-                .find(|profile| profile.id == saved.saved_connection_id)
-            {
+            if let Some(profile) = profile!(ble_profiles) {
                 values.connection = Some(Zeroizing::new(profile.name.clone()));
                 values.group = profile
                     .group

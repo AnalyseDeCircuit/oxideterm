@@ -108,6 +108,17 @@ impl TerminalSyncGroups {
         }
     }
 
+    pub fn counts(&self) -> HashMap<SyncGroupId, usize> {
+        let mut counts = HashMap::new();
+        for m in self.members.values() {
+            *counts.entry(m.group).or_default() += 1;
+        }
+        counts
+    }
+    pub fn target_group(&self, source: PaneId) -> Option<SyncGroupId> {
+        let m = self.member(source)?;
+        (!m.isolated && self.enabled(m.group)).then_some(m.group)
+    }
     pub fn panes(&self, group: SyncGroupId) -> Vec<PaneId> {
         let mut panes: Vec<_> = self
             .members

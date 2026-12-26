@@ -146,10 +146,18 @@ impl TerminalBroadcastState {
     }
 
     pub fn filter_broadcast_targets(&self, source: PaneId, candidates: Vec<PaneId>) -> Vec<PaneId> {
-        let targets: HashSet<_> = self.groups.targets(source).into_iter().collect();
+        let Some(group) = self.groups.target_group(source) else {
+            return Vec::new();
+        };
         candidates
             .into_iter()
-            .filter(|pane| targets.contains(pane))
+            .filter(|pane| {
+                *pane != source
+                    && self
+                        .groups
+                        .member(*pane)
+                        .is_some_and(|m| m.group == group && !m.isolated)
+            })
             .collect()
     }
 }
@@ -346,10 +354,12 @@ impl BroadcastMenu<'_> {
                 ),
         );
 
+        let counts = state.sync_groups().counts();
+        let names: std::collections::HashMap<_, _> = groups.iter().map(|g| (g.id, g)).collect();
         for group in groups {
             let group_id = group.id;
             let selected = selected_group_id == Some(group_id);
-            let member_count = state.sync_groups().panes(Some(group_id)).len();
+            let member_count = counts.get(&Some(group_id)).copied().unwrap_or_default();
             let name = group.name.clone();
             menu = menu.child(
                 div()
@@ -542,7 +552,7 @@ impl BroadcastMenu<'_> {
                 }),
         );
         let enabled = state.broadcast_enabled();
-        let selected_count = state.sync_groups().panes(selected_group_id).len();
+        let selected_count = counts.get(&selected_group_id).copied().unwrap_or_default();
         menu = menu.child(
             div()
                 .border_t_1()
@@ -624,7 +634,7 @@ impl BroadcastMenu<'_> {
                             .child(
                                 member
                                     .group
-                                    .and_then(|id| groups.iter().find(|g| g.id == id))
+                                    .and_then(|id| names.get(&id))
                                     .map(|g| g.name.clone())
                                     .unwrap_or_else(|| {
                                         i18n.t("terminal.broadcast.temporary_group")

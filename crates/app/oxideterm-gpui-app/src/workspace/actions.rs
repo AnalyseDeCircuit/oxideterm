@@ -2964,8 +2964,11 @@ impl WorkspaceApp {
         if let Some(context) = self.quick_command_execution_context(active_pane_id, needs, cx) {
             result.push((active_pane_id, context));
         }
+        let mut batch = execution::BatchLookup::default();
         self.visit_broadcast_targets(active_pane_id, cx, |id, session| {
-            if let Some(context) = self.quick_command_context_for_session(id, session, needs, cx) {
+            if let Some(context) =
+                self.quick_command_context_for_session(id, session, needs, Some(&mut batch), cx)
+            {
                 result.push((id, context));
             }
         });
@@ -2990,6 +2993,7 @@ impl WorkspaceApp {
             pane_id,
             self.session_id_for_pane(pane_id, cx),
             needs,
+            None,
             cx,
         )
     }
@@ -2999,11 +3003,22 @@ impl WorkspaceApp {
         pane_id: PaneId,
         session: Option<TerminalSessionId>,
         needs: QuickCommandContextNeeds,
+        batch: Option<&mut execution::BatchLookup>,
         cx: &App,
     ) -> Option<QuickCommandTargetContext> {
         let host = self.tab_host.read(cx);
         let pane = host.panes().get(&pane_id)?.read(cx);
-        let group = if needs.group {
+        let group = if needs.group
+            && let Some(batch) = batch.as_ref()
+        {
+            self.terminal
+                .read(cx)
+                .broadcast
+                .sync_groups()
+                .member(pane_id)
+                .and_then(|m| m.group)
+                .and_then(|id| batch.group_name(id, self.terminal_broadcast_groups()))
+        } else if needs.group {
             self.terminal.read(cx).broadcast.target_group_name(
                 pane_id,
                 &self.settings_store.settings().terminal.broadcast_groups,
@@ -3028,6 +3043,7 @@ impl WorkspaceApp {
                 return None;
             }
             let mut context = targets::quick_command_context(
+                batch,
                 pane_id,
                 pane,
                 group,
@@ -3406,17 +3422,7 @@ impl WorkspaceApp {
         false
     }
 
-    pub(super) fn terminal_broadcast_target_panes(
-        &self,
-        source_pane_id: PaneId,
-        cx: &App,
-    ) -> Vec<PaneId> {
-        let mut result = Vec::new();
-        self.visit_broadcast_targets(source_pane_id, cx, |id, _| result.push(id));
-        result
-    }
-
-    fn visit_broadcast_targets(
+    pub(in crate::workspace) fn visit_broadcast_targets(
         &self,
         source_pane_id: PaneId,
         cx: &App,
