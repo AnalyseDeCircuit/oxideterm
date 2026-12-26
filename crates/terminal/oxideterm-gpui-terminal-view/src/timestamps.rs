@@ -24,15 +24,32 @@ impl TerminalRowTimestamp {
     }
 }
 
+// Store both digests at byte alignment to avoid a padding word in every tree slot.
+// Native byte order is local to this cache; both full-width signatures survive.
+#[derive(Clone, Copy)]
+pub struct StoredTimestamp {
+    millis: u32,
+    signature: [u8; 8],
+    source_signature: [u8; 8],
+}
+
 /// Visual metadata follows the emulator row, independent of viewport coordinates.
 #[derive(Clone, Default)]
 pub struct TerminalRowTimestampStore {
-    pub entries: BTreeMap<u64, TerminalRowTimestamp>,
+    pub entries: BTreeMap<u64, StoredTimestamp>,
 }
 
 impl TerminalRowTimestampStore {
-    pub fn get(&self, identity: u64) -> Option<&TerminalRowTimestamp> {
-        self.entries.get(&identity)
+    pub fn get(&self, identity: u64) -> Option<TerminalRowTimestamp> {
+        self.entries.get(&identity).map(|stamp| TerminalRowTimestamp {
+            millis: stamp.millis,
+            signature: u64::from_ne_bytes(stamp.signature),
+            source_signature: u64::from_ne_bytes(stamp.source_signature),
+        })
+    }
+
+    pub fn storage_bytes(&self) -> usize {
+        self.entries.len() * (size_of::<u64>() + size_of::<StoredTimestamp>())
     }
 
     // Old frames must not hold the entire history alive or force a whole-table copy.
@@ -41,7 +58,7 @@ impl TerminalRowTimestampStore {
             .iter()
             .filter_map(|row| {
                 let key = terminal_row_timestamp_identity(row);
-                self.get(key).copied().map(|timestamp| (key, timestamp))
+                self.entries.get(&key).copied().map(|timestamp| (key, timestamp))
             })
             .collect();
         Self { entries }
@@ -51,10 +68,10 @@ impl TerminalRowTimestampStore {
     pub fn insert_millis(&mut self, identity: u64, millis: u32) {
         self.entries.insert(
             identity,
-            TerminalRowTimestamp {
+            StoredTimestamp {
                 millis,
-                signature: 0,
-                source_signature: 0,
+                signature: [0; 8],
+                source_signature: [0; 8],
             },
         );
     }
@@ -83,30 +100,31 @@ pub fn record_timestampable_rows(
         match store.entries.entry(key) {
             Entry::Occupied(mut slot) => {
                 let timestamp = slot.get_mut();
-                if timestamp.source_signature == row.signature {
+                let source = u64::from_ne_bytes(timestamp.source_signature);
+                if source == row.signature {
                     continue;
                 }
-                if timestamp.source_signature ^ row.signature == 1 {
+                if source ^ row.signature == 1 {
                     // The row model toggles only bit zero for active input.
-                    timestamp.source_signature = row.signature;
+                    timestamp.source_signature = row.signature.to_ne_bytes();
                     continue;
                 }
                 if let Some(signature) = row.timestamp_signature.map(|s| s.digest) {
-                    if timestamp.signature != signature {
+                    if timestamp.signature != signature.to_ne_bytes() {
                         timestamp.millis = millis;
-                        timestamp.signature = signature;
+                        timestamp.signature = signature.to_ne_bytes();
                     }
-                    timestamp.source_signature = row.signature;
+                    timestamp.source_signature = row.signature.to_ne_bytes();
                 } else {
                     slot.remove();
                 }
             }
             Entry::Vacant(slot) => {
                 if let Some(signature) = row.timestamp_signature.map(|s| s.digest) {
-                    slot.insert(TerminalRowTimestamp {
+                    slot.insert(StoredTimestamp {
                         millis,
-                        signature,
-                        source_signature: row.signature,
+                        signature: signature.to_ne_bytes(),
+                        source_signature: row.signature.to_ne_bytes(),
                     });
                 }
             }
@@ -114,8 +132,8 @@ pub fn record_timestampable_rows(
     }
 }
 
-pub fn trim_row_timestamp_history(
-    row_timestamps: &mut BTreeMap<u64, TerminalRowTimestamp>,
+pub fn trim_row_timestamp_history<T>(
+    row_timestamps: &mut BTreeMap<u64, T>,
     retained_rows: usize,
 ) {
     // IDs are process-wide; other terminals can make them arbitrarily sparse.

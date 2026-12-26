@@ -403,12 +403,31 @@ struct TransientLiteralQuery {
     case_sensitive: bool,
 }
 
+// The map key owns the only command ID. The two public IDs are derived on export,
+// including for closed commands which can still receive a late exit status.
+struct StoredCommandFact {
+    source: TerminalCommandMarkDetectionSource,
+    submitted_by: Option<TerminalCommandMarkDetectionSource>,
+    command: Option<Box<str>>,
+    start_global_line: usize,
+    command_global_line: usize,
+    output_start_global_line: usize,
+    end_global_line: Option<usize>,
+    status: TerminalCommandFactStatus,
+    confidence: TerminalCommandMarkConfidence,
+    closed_by: Option<TerminalCommandMarkClosedBy>,
+    exit_code: Option<i32>,
+    created_at: u64,
+    closed_at: Option<u64>,
+}
+
 #[derive(Default)]
 pub(crate) struct CommandFactLedger {
     audit: Option<oxideterm_audit::AuditContext>,
     audit_commands: HashMap<String, oxideterm_audit::AuditOperation>,
     // Preserve submission order even when the shell closes an earlier ID late.
-    facts: IndexMap<String, TerminalCommandFact>,
+    facts: IndexMap<Box<str>, StoredCommandFact>,
+    fact_text_bytes: usize,
     ai_records: Vec<TerminalAiCommandRecord>,
     autosuggest_records: Vec<TerminalAutosuggestCommandRecord>,
     transient_command_highlight: Option<TransientCommandHighlight>,
@@ -495,7 +514,32 @@ impl CommandFactLedger {
     }
 
     pub(crate) fn facts(&self) -> Vec<TerminalCommandFact> {
-        self.facts.values().cloned().collect()
+        self.facts
+            .iter()
+            .map(|(id, fact)| TerminalCommandFact {
+                fact_id: format!("native-command-fact-{id}"),
+                client_mark_id: id.to_string(),
+                source: fact.source,
+                submitted_by: fact.submitted_by,
+                command: fact.command.as_deref().map(str::to_owned),
+                start_global_line: fact.start_global_line,
+                command_global_line: fact.command_global_line,
+                output_start_global_line: fact.output_start_global_line,
+                end_global_line: fact.end_global_line,
+                status: fact.status,
+                confidence: fact.confidence,
+                closed_by: fact.closed_by,
+                exit_code: fact.exit_code,
+                created_at: fact.created_at,
+                closed_at: fact.closed_at,
+            })
+            .collect()
+    }
+
+    pub(crate) fn fact_storage_bytes(&self) -> usize {
+        // Exclude the map's control bytes rather than scanning every historical command.
+        self.facts.capacity() * std::mem::size_of::<(Box<str>, StoredCommandFact)>()
+            + self.fact_text_bytes
     }
 
     pub(crate) fn ai_records(&self) -> Vec<TerminalAiCommandRecord> {
@@ -559,7 +603,7 @@ impl CommandFactLedger {
     }
 
     pub(crate) fn create_from_mark(&mut self, mark: &TerminalCommandMark) {
-        if self.facts.contains_key(&mark.command_id) {
+        if self.facts.contains_key(mark.command_id.as_str()) {
             return;
         }
 
@@ -619,15 +663,14 @@ impl CommandFactLedger {
                 output_start_global_line: mark.output_start_line(),
                 output_end_global_line: None,
             });
-        let fact = TerminalCommandFact {
-            fact_id: format!("native-command-fact-{}", mark.command_id),
-            client_mark_id: mark.command_id.clone(),
+        let fact = StoredCommandFact {
             source: mark.detection_source,
             submitted_by: mark.submitted_by,
             command: mark
                 .command
-                .clone()
-                .filter(|command| !command.trim().is_empty()),
+                .as_deref()
+                .filter(|command| !command.trim().is_empty())
+                .map(Box::from),
             start_global_line: mark.start_line,
             command_global_line: mark.command_line,
             output_start_global_line: mark.output_start_line(),
@@ -640,7 +683,8 @@ impl CommandFactLedger {
             closed_at: None,
         };
         Self::record_ai_command_if_eligible(&mut self.ai_records, mark, &fact);
-        self.facts.insert(mark.command_id.clone(), fact);
+        self.fact_text_bytes += mark.command_id.len() + fact.command.as_deref().map_or(0, str::len);
+        self.facts.insert(Box::from(mark.command_id.as_str()), fact);
     }
 
     pub(crate) fn trim_history(&mut self, lines: usize) {
@@ -671,11 +715,11 @@ impl CommandFactLedger {
     }
 
     pub(crate) fn reflow_visual_ranges(&mut self, marks: &[TerminalCommandMark]) {
-        if let Some((_, fact)) = self.facts.last_mut()
+        if let Some((id, fact)) = self.facts.last_mut()
             && fact.status == TerminalCommandFactStatus::Open
             && let Some(mark) = marks
                 .iter()
-                .find(|mark| mark.command_id == fact.client_mark_id)
+                .find(|mark| mark.command_id == id.as_ref())
         {
             fact.start_global_line = mark.start_line;
             fact.command_global_line = mark.command_line;
@@ -716,7 +760,7 @@ impl CommandFactLedger {
             operation.finish(outcome, evidence, mark.exit_code, None);
         }
         let mut end_line = None;
-        if let Some(fact) = self.facts.get_mut(&mark.command_id) {
+        if let Some(fact) = self.facts.get_mut(mark.command_id.as_str()) {
             fact.end_global_line = Some(
                 mark.end_line
                     .unwrap_or(mark.start_line)
@@ -774,7 +818,7 @@ impl CommandFactLedger {
     fn record_ai_command_if_eligible(
         ai_records: &mut Vec<TerminalAiCommandRecord>,
         mark: &TerminalCommandMark,
-        fact: &TerminalCommandFact,
+        fact: &StoredCommandFact,
     ) {
         let Some(command) = mark
             .command
@@ -1291,6 +1335,9 @@ mod tests {
             ledger.close_from_mark(&mark("cmd-1", Some(command), true));
             let facts = ledger.facts();
             assert_eq!(facts.len(), 1);
+            assert_eq!(facts[0].fact_id, "native-command-fact-cmd-1");
+            assert_eq!(facts[0].client_mark_id, "cmd-1");
+            assert_eq!(facts[0].command.as_deref(), (command == "ls").then_some("ls"));
             assert_eq!(facts[0].status, TerminalCommandFactStatus::Closed);
             assert_eq!(facts[0].end_global_line, Some(12));
             let records = ledger.ai_records();
@@ -1311,9 +1358,11 @@ mod tests {
         ledger.create_from_mark(&mark("a", Some("ls"), false));
         ledger.create_from_mark(&mark("z", Some("pwd"), false));
         ledger.close_from_mark(&mark("z", Some("pwd"), true));
+        let export = ledger.facts();
+        assert_eq!(export[0].fact_id, "native-command-fact-z");
+        assert_eq!(export[0].command.as_deref(), Some("pwd"));
         assert_eq!(
-            ledger
-                .facts()
+            export
                 .iter()
                 .map(|fact| (fact.client_mark_id.as_str(), fact.status, fact.exit_code))
                 .collect::<Vec<_>>(),
@@ -1322,6 +1371,21 @@ mod tests {
                 ("a", TerminalCommandFactStatus::Open, None),
             ]
         );
+
+        // The shell mark window is bounded, but an older command remains addressable.
+        for i in 0..2_048 {
+            ledger.create_from_mark(&mark(&format!("next-{i}"), None, false));
+        }
+        ledger.trim_history(1_000);
+        let mut late = mark("a", Some("ls"), true);
+        late.exit_code = Some(7);
+        ledger.close_from_mark(&late);
+        let export = ledger.facts();
+        assert_eq!(export[0].client_mark_id, "z");
+        assert_eq!(export[1].fact_id, "native-command-fact-a");
+        assert_eq!(export[1].exit_code, Some(7));
+        assert_eq!(export[2_049].client_mark_id, "next-2047");
+        assert_eq!(export[2_049].status, TerminalCommandFactStatus::Open);
     }
 
     #[test]

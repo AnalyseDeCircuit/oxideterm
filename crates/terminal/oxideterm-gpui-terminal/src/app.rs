@@ -5285,6 +5285,8 @@ impl TerminalPane {
         }
         Some(
             backend_bytes
+                .saturating_add(self.command_fact_ledger.fact_storage_bytes())
+                .saturating_add(self.row_timestamps.storage_bytes())
                 .saturating_add(snapshot_bytes)
                 .saturating_add(retained_image_bytes),
         )
@@ -8981,6 +8983,7 @@ mod tests {
             Some(36_001_000)
         );
 
+        assert_eq!(store.storage_bytes(), 28);
         let mut unchanged_snapshot =
             timestamp_test_snapshot(timestamp_test_row_with_input(42, "ls", true));
         unchanged_snapshot.cursor_col = 1;
