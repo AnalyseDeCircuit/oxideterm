@@ -56,8 +56,8 @@ pub use protocol::{
 pub use registry::{X11AuthSpoofRegistry, X11SpoofedAuth};
 pub use remote_xauth::X11RemoteXauthUpdate;
 pub use runtime::{
-    BoxedX11Stream, X11AsyncStream, X11RuntimeError, bridge_x11_stream_to_endpoint,
-    connect_local_x11_endpoint,
+    BoxedX11Stream, X11_SETUP_TIMEOUT, X11AsyncStream, X11RuntimeError,
+    bridge_x11_stream_to_endpoint, connect_local_x11_endpoint,
 };
 pub use runtime_strategy::{X11RuntimePlatform, X11RuntimeStrategy, X11RuntimeSupport};
 pub use setup_buffer::{

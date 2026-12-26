@@ -6,9 +6,9 @@ use std::fmt;
 use zeroize::Zeroizing;
 
 use crate::{
-    X11AuthMaterial, X11AuthSpoofRegistry, X11ForwardingError, X11Result, X11SetupRequest,
-    build_auth_failure_response, inspect_setup_request, required_setup_packet_len,
-    rewrite_setup_authentication,
+    X11AuthCookie, X11AuthMaterial, X11AuthProtocol, X11AuthSpoofRegistry, X11ForwardingError,
+    X11Result, X11SetupRequest, X11SpoofedAuth, build_auth_failure_response, inspect_setup_request,
+    required_setup_packet_len, rewrite_setup_authentication,
 };
 
 pub const DEFAULT_MAX_SETUP_PACKET_BYTES: usize = 1024 * 1024;
@@ -159,14 +159,15 @@ impl X11SetupBuffer {
         chunk: &[u8],
         auth: &X11AuthMaterial,
     ) -> X11Result<Option<X11SetupDecision>> {
-        let Some((mut setup, trailing_data)) = self.push_complete_setup(chunk)? else {
+        let Some((setup, trailing_data)) = self.push_complete_setup(chunk)? else {
             return Ok(None);
         };
 
+        let mut setup = Zeroizing::new(setup);
         match rewrite_setup_authentication(&mut setup, auth) {
             Ok(request) => Ok(Some(X11SetupDecision::Forward(X11SetupRewrite {
                 request,
-                rewritten_setup: Zeroizing::new(setup),
+                rewritten_setup: setup,
                 trailing_data,
             }))),
             Err(error @ X11ForwardingError::AuthCookieMismatch) => {
@@ -198,47 +199,60 @@ impl X11SetupBuffer {
         chunk: &[u8],
         registry: &mut X11AuthSpoofRegistry<ChannelId>,
     ) -> X11Result<Option<X11RegisteredSetupDecision<ChannelId>>> {
-        let Some((mut setup, trailing_data)) = self.push_complete_setup(chunk)? else {
+        self.push_resolved(chunk, |protocol, cookie| registry.resolve(protocol, cookie))
+    }
+
+    /// The owner can consume a single-use cookie and its route under one lock.
+    /// Fragment assembly, parsing and rewriting do not hold that lock.
+    pub fn push_resolved<C>(
+        &mut self,
+        chunk: &[u8],
+        resolve: impl FnOnce(X11AuthProtocol, &X11AuthCookie) -> Option<X11SpoofedAuth<C>>,
+    ) -> X11Result<Option<X11RegisteredSetupDecision<C>>> {
+        let Some((setup, trailing_data)) = self.push_complete_setup(chunk)? else {
             return Ok(None);
         };
-
-        match registry.resolve_setup_packet(&setup) {
-            Ok(Some(entry)) => {
-                let request = rewrite_setup_authentication(&mut setup, &entry.auth)?;
-                Ok(Some(X11RegisteredSetupDecision::Forward(
-                    X11RegisteredSetupRewrite {
-                        channel_id: entry.channel_id,
-                        rewrite: X11SetupRewrite {
-                            request,
-                            rewritten_setup: Zeroizing::new(setup),
-                            trailing_data,
-                        },
-                    },
-                )))
+        let mut setup = Zeroizing::new(setup);
+        let parsed = crate::protocol::parse_setup_packet(&setup)?;
+        let protocol = X11AuthProtocol::parse(&parsed.request.auth_protocol);
+        let reason = match protocol {
+            Ok(protocol) if protocol.ssh_name() == parsed.request.auth_protocol => {
+                match X11AuthCookie::from_bytes(setup[parsed.auth_data_range.clone()].to_vec()) {
+                    Ok(cookie) => {
+                        if let Some(entry) = resolve(protocol, &cookie) {
+                            let request =
+                                crate::protocol::rewrite_parsed(&mut setup, parsed, &entry.auth)?;
+                            return Ok(Some(X11RegisteredSetupDecision::Forward(
+                                X11RegisteredSetupRewrite {
+                                    channel_id: entry.channel_id,
+                                    rewrite: X11SetupRewrite {
+                                        request,
+                                        rewritten_setup: setup,
+                                        trailing_data,
+                                    },
+                                },
+                            )));
+                        }
+                        X11SetupRejectReason::AuthCookieMismatch
+                    }
+                    Err(X11ForwardingError::InvalidAuthCookie(_)) => {
+                        X11SetupRejectReason::AuthCookieMismatch
+                    }
+                    Err(error) => return Err(error),
+                }
             }
-            Ok(None) => Ok(Some(X11RegisteredSetupDecision::Reject(
-                reject_setup_packet(
-                    &setup,
-                    X11SetupRejectReason::AuthCookieMismatch,
-                    "X11 forwarding authentication failed",
-                )?,
-            ))),
-            Err(X11ForwardingError::UnsupportedAuthProtocol(_)) => Ok(Some(
-                X11RegisteredSetupDecision::Reject(reject_setup_packet(
-                    &setup,
-                    X11SetupRejectReason::UnsupportedAuthProtocol,
-                    "Unsupported X11 auth protocol",
-                )?),
-            )),
-            Err(X11ForwardingError::InvalidAuthCookie(_)) => Ok(Some(
-                X11RegisteredSetupDecision::Reject(reject_setup_packet(
-                    &setup,
-                    X11SetupRejectReason::AuthCookieMismatch,
-                    "X11 forwarding authentication failed",
-                )?),
-            )),
-            Err(error) => Err(error),
-        }
+            _ => X11SetupRejectReason::UnsupportedAuthProtocol,
+        };
+        let message = match reason {
+            X11SetupRejectReason::AuthCookieMismatch => "X11 forwarding authentication failed",
+            X11SetupRejectReason::UnsupportedAuthProtocol => "Unsupported X11 auth protocol",
+        };
+        let failure = build_auth_failure_response(&parsed.request, message)?;
+        Ok(Some(X11RegisteredSetupDecision::Reject(X11SetupReject {
+            request: parsed.request,
+            reason,
+            failure_response: failure.response,
+        })))
     }
 
     fn push_complete_setup(&mut self, chunk: &[u8]) -> X11Result<Option<(Vec<u8>, Vec<u8>)>> {
@@ -276,20 +290,6 @@ fn reject_reason_for_error(error: &X11ForwardingError) -> X11SetupRejectReason {
         }
         _ => unreachable!("only authentication errors can become X11 setup rejection packets"),
     }
-}
-
-fn reject_setup_packet(
-    setup: &[u8],
-    reason: X11SetupRejectReason,
-    failure_message: &str,
-) -> X11Result<X11SetupReject> {
-    let request = inspect_setup_request(setup)?;
-    let failure = build_auth_failure_response(&request, failure_message)?;
-    Ok(X11SetupReject {
-        request,
-        reason,
-        failure_response: failure.response,
-    })
 }
 
 impl Default for X11SetupBuffer {

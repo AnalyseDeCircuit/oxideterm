@@ -10,6 +10,7 @@ use crate::{
     X11AuthMaterial, X11ForwardingError, X11LocalEndpoint, X11SetupBuffer, X11SetupDecision,
 };
 
+pub const X11_SETUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 const X11_RUNTIME_READ_BUFFER_BYTES: usize = 32 * 1024;
 
 pub trait X11AsyncStream: AsyncRead + AsyncWrite + Unpin + Send {}
@@ -54,8 +55,26 @@ pub async fn bridge_x11_stream_to_endpoint<S>(
 where
     S: X11AsyncStream + 'static,
 {
+    let local = tokio::time::timeout(
+        X11_SETUP_TIMEOUT,
+        establish(&mut ssh_stream, endpoint, auth),
+    )
+    .await
+    .map_err(|_| X11RuntimeError::Io("X11 setup timed out".into()))??;
+    if let Some(mut local) = local {
+        tokio::io::copy_bidirectional(&mut ssh_stream, &mut local).await?;
+    }
+    Ok(())
+}
+
+// Only the setup owns the temporary cookie and the first read buffer.
+async fn establish<S: X11AsyncStream>(
+    ssh_stream: &mut S,
+    endpoint: &X11LocalEndpoint,
+    auth: &X11AuthMaterial,
+) -> Result<Option<BoxedX11Stream>, X11RuntimeError> {
     let mut setup = X11SetupBuffer::new();
-    let mut read_buffer = vec![0u8; X11_RUNTIME_READ_BUFFER_BYTES];
+    let mut read_buffer = zeroize::Zeroizing::new(vec![0u8; X11_RUNTIME_READ_BUFFER_BYTES]);
 
     loop {
         let read = ssh_stream.read(&mut read_buffer).await?;
@@ -82,14 +101,13 @@ where
                     local_stream.write_all(&rewrite.trailing_data).await?;
                 }
                 tracing::debug!("X11 forwarding channel bridged to local display");
-                tokio::io::copy_bidirectional(&mut ssh_stream, &mut local_stream).await?;
-                return Ok(());
+                return Ok(Some(local_stream));
             }
             X11SetupDecision::Reject(reject) => {
                 tracing::warn!("rejected unauthorized X11 forwarding setup packet");
                 ssh_stream.write_all(&reject.failure_response).await?;
                 let _ = ssh_stream.shutdown().await;
-                return Ok(());
+                return Ok(None);
             }
         }
     }

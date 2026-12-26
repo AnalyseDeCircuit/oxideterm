@@ -71,11 +71,17 @@ pub fn rewrite_setup_authentication(
     auth: &X11AuthMaterial,
 ) -> X11Result<X11SetupRequest> {
     let parsed = parse_setup_packet(packet)?;
-    let request = parsed.request.clone();
+    rewrite_parsed(packet, parsed, auth)
+}
 
-    if parsed.auth_protocol_bytes != auth.protocol.ssh_name().as_bytes() {
+pub(super) fn rewrite_parsed(
+    packet: &mut Vec<u8>,
+    parsed: ParsedSetup,
+    auth: &X11AuthMaterial,
+) -> X11Result<X11SetupRequest> {
+    if parsed.request.auth_protocol != auth.protocol.ssh_name() {
         return Err(X11ForwardingError::UnsupportedAuthProtocol(
-            String::from_utf8_lossy(&parsed.auth_protocol_bytes).into_owned(),
+            parsed.request.auth_protocol,
         ));
     }
 
@@ -85,7 +91,7 @@ pub fn rewrite_setup_authentication(
     }
 
     rewrite_auth_data(packet, &parsed, auth.local_cookie.as_bytes())?;
-    Ok(request)
+    Ok(parsed.request)
 }
 
 pub fn build_auth_failure_response(
@@ -134,7 +140,7 @@ pub fn build_auth_failure_response(
     })
 }
 
-fn parse_setup_packet(packet: &[u8]) -> X11Result<ParsedSetup> {
+pub(super) fn parse_setup_packet(packet: &[u8]) -> X11Result<ParsedSetup> {
     let Some(packet_min_len) = setup_packet_total_len(packet)? else {
         return Err(X11ForwardingError::IncompleteSetupPacket);
     };
@@ -159,8 +165,8 @@ fn parse_setup_packet(packet: &[u8]) -> X11Result<ParsedSetup> {
     let auth_data_end = auth_data_start
         .checked_add(auth_data_len)
         .ok_or(X11ForwardingError::InvalidSetupPacketLength)?;
-    let auth_protocol_bytes = packet[auth_protocol_start..auth_protocol_end].to_vec();
-    let auth_protocol = String::from_utf8_lossy(&auth_protocol_bytes).into_owned();
+    let auth_protocol =
+        String::from_utf8_lossy(&packet[auth_protocol_start..auth_protocol_end]).into_owned();
 
     Ok(ParsedSetup {
         request: X11SetupRequest {
@@ -170,7 +176,6 @@ fn parse_setup_packet(packet: &[u8]) -> X11Result<ParsedSetup> {
             auth_protocol,
             auth_data_len,
         },
-        auth_protocol_bytes,
         auth_data_range: auth_data_start..auth_data_end,
         auth_data_padded_end: packet_min_len,
     })
@@ -258,10 +263,9 @@ fn constant_time_bytes_eq(left: &[u8], right: &[u8]) -> bool {
     left.len() == right.len() && bool::from(left.ct_eq(right))
 }
 
-struct ParsedSetup {
-    request: X11SetupRequest,
-    auth_protocol_bytes: Vec<u8>,
-    auth_data_range: Range<usize>,
+pub(super) struct ParsedSetup {
+    pub(super) request: X11SetupRequest,
+    pub(super) auth_data_range: Range<usize>,
     auth_data_padded_end: usize,
 }
 
