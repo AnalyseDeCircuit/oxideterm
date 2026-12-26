@@ -147,6 +147,7 @@ pub struct UnblockedWriter<W> {
 
     /// The pipe that we are writing to.
     pipe: Writer,
+    failure: Arc<std::sync::OnceLock<io::ErrorKind>>,
 
     /// We logically own the writer, but we don't actually use it.
     _reader: PhantomData<W>,
@@ -163,6 +164,9 @@ impl<W: Write + Send + 'static> UnblockedWriter<W> {
         });
 
         // Spawn the writer thread.
+        let failure = Arc::new(std::sync::OnceLock::new());
+        let stopped = failure.clone();
+        let wake = interest.clone();
         spawn_named("alacritty-tty-writer-thread", move || {
             let waker = Waker::from(Arc::new(ThreadWaker(thread::current())));
             let mut context = Context::from_waker(&waker);
@@ -171,45 +175,56 @@ impl<W: Write + Send + 'static> UnblockedWriter<W> {
                 // Write from the pipe into the writer.
                 match reader.poll_drain(&mut context, &mut sink) {
                     Poll::Ready(Ok(0)) => {
-                        // Either the pipe is closed or the writer is full.
-                        // In any case, we are done.
+                        // An idle pipe returns Pending. Zero progress terminates this worker.
+                        let _ = stopped.set(io::ErrorKind::BrokenPipe);
+                        wake.wake_by_ref();
                         return;
-                    },
+                    }
 
                     Poll::Ready(Ok(_)) => {
                         // Keep writing.
                         continue;
-                    },
+                    }
 
                     Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {
                         // We were interrupted; continue.
                         continue;
-                    },
+                    }
 
                     Poll::Ready(Err(e)) => {
-                        log::error!("error writing to pipe: {}", e);
+                        let _ = stopped.set(e.kind());
+                        wake.wake_by_ref();
                         return;
-                    },
+                    }
 
                     Poll::Pending => {
                         // We are now waiting on the other end to advance. Park the
                         // thread until they do.
                         thread::park();
-                    },
+                    }
                 }
             }
         });
 
-        Self { interest, pipe: writer, _reader: PhantomData }
+        Self {
+            interest,
+            pipe: writer,
+            failure,
+            _reader: PhantomData,
+        }
     }
 
     /// Register interest in the writer.
     pub fn register(&self, poller: &Arc<Poller>, event: Event, mode: PollMode) {
         let mut interest = self.interest.interest.lock().unwrap();
-        *interest = Some(Interest { event, poller: poller.clone(), mode });
+        *interest = Some(Interest {
+            event,
+            poller: poller.clone(),
+            mode,
+        });
 
         // Send the event to start off with if we have room for data.
-        if !self.pipe.is_full() && event.writable {
+        if (self.failure.get().is_some() || !self.pipe.is_full()) && event.writable {
             poller.post(CompletionPacket::new(event)).ok();
         }
     }
@@ -233,12 +248,26 @@ impl<W: Write + Send + 'static> UnblockedWriter<W> {
 
 impl<W: Write + Send + 'static> Write for UnblockedWriter<W> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        Ok(self.try_write(buf))
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        if let Some(error) = self.failure.get() {
+            return Err((*error).into());
+        }
+        let written = self.try_write(buf);
+        if let Some(error) = self.failure.get() {
+            return Err((*error).into());
+        }
+        if written == 0 {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        Ok(written)
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        // Nothing to flush.
-        Ok(())
+        self.failure
+            .get()
+            .map_or(Ok(()), |error| Err((*error).into()))
     }
 }
 

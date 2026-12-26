@@ -697,14 +697,17 @@ wait"#;
             waiting
                 .recv_timeout(Duration::from_secs(30))
                 .expect("recording did not reach file I/O");
-            loop {
-                let report = session
-                    .stats_rx
-                    .recv_timeout(Duration::from_secs(30))
-                    .expect("PTY did not report recording pressure");
-                if report.recording_backpressured {
-                    break;
-                }
+            let pressure_deadline = Instant::now() + Duration::from_secs(30);
+            while !session
+                .stats_rx
+                .take()
+                .is_some_and(|r| r.recording_backpressured)
+            {
+                assert!(
+                    Instant::now() < pressure_deadline,
+                    "PTY did not report recording pressure"
+                );
+                std::thread::yield_now();
             }
             assert!(
                 !finished.exists(),

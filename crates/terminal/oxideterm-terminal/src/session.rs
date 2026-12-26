@@ -154,6 +154,7 @@ use ssh_parser::SshParser;
 include!("session/ssh_pty.rs");
 mod ssh_worker;
 pub use ssh_worker::SshPtySession;
+pub(crate) use ssh_worker::event_bytes;
 include!("session/telnet.rs");
 include!("session/mosh.rs");
 include!("session/et.rs");

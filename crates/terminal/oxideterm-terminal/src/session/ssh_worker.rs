@@ -870,7 +870,7 @@ fn publish(shared: &Shared, core: &mut SshPtyCore) -> (bool, TermMode) {
     )
 }
 
-fn event_bytes(event: &TerminalEvent) -> usize {
+pub(crate) fn event_bytes(event: &TerminalEvent) -> usize {
     let bytes = match event {
         TerminalEvent::Output(bytes) | TerminalEvent::PrintableOutput(bytes) => bytes.capacity(),
         TerminalEvent::TitleChanged(text) | TerminalEvent::ClipboardStore(text) => text.capacity(),

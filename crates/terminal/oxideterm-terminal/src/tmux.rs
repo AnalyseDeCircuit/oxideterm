@@ -997,7 +997,7 @@ impl TmuxDisplay {
             .extend((0..count).map(|_| ExternalReply::Ignore));
     }
 
-    fn take_external_reply(&self) -> Option<ExternalReply> {
+    pub(crate) fn take_external_reply(&self) -> Option<ExternalReply> {
         self.external_replies
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -1230,9 +1230,6 @@ impl TmuxController {
         self.display.register_written_reply(reply);
     }
 
-    pub(crate) fn register_external_write(&self) {
-        self.display.register_external_write();
-    }
     pub(crate) fn new(
         display: Arc<TmuxDisplay>,
         listener: LocalEventListener,

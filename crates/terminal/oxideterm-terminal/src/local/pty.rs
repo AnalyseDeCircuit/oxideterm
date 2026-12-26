@@ -7,10 +7,10 @@ pub struct LocalPtySession {
     prompt_changes: Arc<std::sync::atomic::AtomicU64>,
     shell_release: Option<tokio::sync::watch::Receiver<bool>>,
     event_rx: LocalEventReceiver,
-    graphics_rx: Receiver<TerminalGraphicsEvent>,
-    magic_rx: Receiver<TerminalMagicKind>,
-    terminal_event_rx: Receiver<TerminalEvent>,
-    stats_rx: Receiver<LocalPtyReadReport>,
+    graphics_rx: OutputReceiver<TerminalGraphicsEvent>,
+    magic_rx: OutputReceiver<TerminalMagicKind>,
+    terminal_event_rx: OutputReceiver<TerminalEvent>,
+    stats_rx: Arc<ReadReports>,
     pending_events: Vec<TerminalEvent>,
     io_thread: Option<JoinHandle<()>>,
     size: TerminalSize,
@@ -210,11 +210,11 @@ impl LocalPtySession {
         listener.protocol_tx = Some(protocol_tx);
         let tmux_display = Arc::new(crate::tmux::TmuxDisplay::default());
         tmux_display.set_unicode_width_policy(local_config.unicode_width_policy);
-        let (graphics_tx, graphics_rx) = unbounded();
-        let (magic_tx, magic_rx) = unbounded();
-        let (terminal_event_tx, terminal_event_rx) = unbounded();
-        let (stats_tx, stats_rx) = unbounded();
-
+        let (graphics_tx, graphics_rx) = output_channel(graphics_bytes);
+        let (magic_tx, magic_rx) = output_channel(|_| 0);
+        let (terminal_event_tx, terminal_event_rx) = output_channel(crate::session::event_bytes);
+        let stats_rx = Arc::<ReadReports>::default();
+        let stats_tx = stats_rx.clone();
         let mut terminal_config = interactive_terminal_config(scrollback_lines);
         terminal_config.local_resume = resume.is_some();
         terminal_config.unicode_width_policy = local_config.unicode_width_policy;
@@ -386,11 +386,7 @@ impl LocalPtySession {
         let started = std::time::Instant::now();
         let mut report = TerminalDrainReport::default();
         let mut changed = false;
-        while report.events_drained < budget.max_events && !budget.time_exhausted(started) {
-            let Ok(stats) = self.stats_rx.try_recv() else {
-                break;
-            };
-            report.events_drained += 1;
+        if let Some(stats) = self.stats_rx.take() {
             report.drained_bytes = report.drained_bytes.saturating_add(stats.raw_bytes);
             report.max_data_chunk_bytes =
                 report.max_data_chunk_bytes.max(stats.max_data_chunk_bytes);
@@ -412,7 +408,7 @@ impl LocalPtySession {
         }
 
         while report.events_drained < budget.max_events && !budget.time_exhausted(started) {
-            let Ok(event) = self.graphics_rx.try_recv() else {
+            let Ok(event) = self.graphics_rx.try_recv(&self.notifier.0) else {
                 break;
             };
             report.events_drained += 1;
@@ -423,7 +419,7 @@ impl LocalPtySession {
         }
 
         while report.events_drained < budget.max_events && !budget.time_exhausted(started) {
-            let Ok(kind) = self.magic_rx.try_recv() else {
+            let Ok(kind) = self.magic_rx.try_recv(&self.notifier.0) else {
                 break;
             };
             report.events_drained += 1;
@@ -431,7 +427,7 @@ impl LocalPtySession {
         }
 
         while report.events_drained < budget.max_events && !budget.time_exhausted(started) {
-            let Ok(event) = self.terminal_event_rx.try_recv() else {
+            let Ok(event) = self.terminal_event_rx.try_recv(&self.notifier.0) else {
                 break;
             };
             report.events_drained += 1;
@@ -501,28 +497,22 @@ impl LocalPtySession {
     }
 
     pub fn write_input(&mut self, bytes: &[u8]) -> Result<()> {
-        if let Some(commands) = self.tmux_display.input_commands(bytes) {
-            for command in commands {
-                self.write_control_bytes(command, None)?;
-            }
-            return Ok(());
-        }
-        self.write_transport_bytes(bytes)
+        self.write_transport_bytes(Cow::Borrowed(bytes), true)
     }
 
     pub fn write_protocol_bytes(&mut self, bytes: &[u8]) -> Result<()> {
-        if let Some(commands) = self.tmux_display.protocol_commands(bytes) {
-            for command in commands {
-                self.write_control_bytes(command, None)?;
-            }
-            return Ok(());
-        }
-        self.write_transport_bytes(bytes)
+        self.write_transport_bytes(Cow::Borrowed(bytes), false)
     }
 
-    fn write_transport_bytes(&mut self, bytes: &[u8]) -> Result<()> {
+    fn write_transport_bytes(&mut self, bytes: Cow<'_, [u8]>, text: bool) -> Result<()> {
+        if let Some((commands, replies)) = self.tmux_display.observed_commands(&bytes, text) {
+            return self.write_control_batch(commands, replies);
+        }
         if self.lifecycle.is_running() && !self.shell_channel_owned() && !bytes.is_empty() {
-            self.notifier.notify(Cow::Owned(bytes.to_vec()));
+            self.notifier
+                .0
+                .send(LocalGraphicsMsg::Input(Cow::Owned(bytes.into_owned())))
+                .map_err(|error| anyhow::anyhow!("{error}"))?;
         }
         Ok(())
     }
@@ -532,33 +522,24 @@ impl LocalPtySession {
         bytes: Vec<u8>,
         reply: Option<crate::tmux::ExternalReply>,
     ) -> Result<()> {
+        let reply = reply
+            .or_else(|| self.tmux_display.take_external_reply())
+            .unwrap_or(crate::tmux::ExternalReply::Ignore);
+        self.write_control_batch(vec![bytes], vec![reply])
+    }
+
+    fn write_control_batch(
+        &mut self,
+        commands: Vec<Vec<u8>>,
+        replies: Vec<crate::tmux::ExternalReply>,
+    ) -> Result<()> {
         use crate::local_graphics_event_loop::EventLoopSendError;
-        if !self.lifecycle.is_running() {
-            if let Some(crate::tmux::ExternalReply::Action(audit)) = reply {
-                audit.finish(
-                    oxideterm_audit::AuditOutcome::Failed,
-                    oxideterm_audit::AuditEvidence::Dispatch,
-                    None,
-                    None,
-                );
-            }
-            anyhow::bail!("local terminal session has closed");
-        }
-        if bytes.is_empty() {
+        if commands.is_empty() {
             return Ok(());
         }
-        match self
-            .notifier
-            .0
-            .send(LocalGraphicsMsg::ControlInput(Cow::Owned(bytes), reply))
-        {
-            Ok(()) => Ok(()),
-            Err(EventLoopSendError::Send(error)) => {
-                if let LocalGraphicsMsg::ControlInput(
-                    _,
-                    Some(crate::tmux::ExternalReply::Action(audit)),
-                ) = error.0
-                {
+        let fail = |replies: Vec<crate::tmux::ExternalReply>| {
+            for reply in replies {
+                if let crate::tmux::ExternalReply::Action(audit) = reply {
                     audit.finish(
                         oxideterm_audit::AuditOutcome::Failed,
                         oxideterm_audit::AuditEvidence::Dispatch,
@@ -566,7 +547,27 @@ impl LocalPtySession {
                         None,
                     );
                 }
-                anyhow::bail!("local terminal control channel closed")
+            }
+        };
+        if !self.lifecycle.is_running() {
+            fail(replies);
+            anyhow::bail!("local terminal session has closed");
+        }
+        // Admit the entire paste, including the closing bracket and all reply tags.
+        match self
+            .notifier
+            .0
+            .send(LocalGraphicsMsg::ControlInput(commands, replies))
+        {
+            Ok(()) => Ok(()),
+            Err(error @ (EventLoopSendError::Send(_) | EventLoopSendError::Full(_))) => {
+                let message = error.to_string();
+                if let EventLoopSendError::Full(error) | EventLoopSendError::Send(error) = error
+                    && let LocalGraphicsMsg::ControlInput(_, replies) = error.0
+                {
+                    fail(replies);
+                }
+                anyhow::bail!("{message}")
             }
             // A wakeup failure follows queue admission; the reader still owns the actual result.
             Err(EventLoopSendError::Io(error)) => Err(error.into()),
@@ -762,13 +763,7 @@ impl LocalPtySession {
         let bytes = self
             .input_encoder
             .encode_paste(text, self.mode().contains(TermMode::BRACKETED_PASTE));
-        if let Some(commands) = self.tmux_display.paste_commands(&bytes) {
-            for command in commands {
-                self.write_control_bytes(command, None)?;
-            }
-            return Ok(());
-        }
-        self.write_input(&bytes)
+        self.write_transport_bytes(Cow::Owned(bytes), false)
     }
 
     pub(crate) fn maintenance_mode(&self) -> TermMode {

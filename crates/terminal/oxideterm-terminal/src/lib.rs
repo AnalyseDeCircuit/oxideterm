@@ -6,7 +6,7 @@ use oxideterm_modem_transfer::{ModemTransfer, ModemTransferRequest};
 use oxideterm_pty::tty::{self, Shell};
 use oxideterm_terminal_encoding::TerminalInputEncoder;
 use oxideterm_terminal_engine::{
-    event::{Event as AlacEvent, EventListener, Notify, OnResize},
+    event::{Event as AlacEvent, EventListener, OnResize},
     grid::{Dimensions, Scroll},
     screen::{Config, Osc52, Term},
     sync::FairMutex,
@@ -166,7 +166,8 @@ use oxideterm_terminal_emulator::{
 };
 
 use local_graphics_event_loop::{
-    LocalGraphicsEventLoop, LocalGraphicsMsg, LocalGraphicsNotifier, LocalPtyReadReport,
+    LocalGraphicsEventLoop, LocalGraphicsMsg, LocalGraphicsNotifier,
+    backlog::{OutputReceiver, ReadReports, graphics_bytes, output_channel},
 };
 use local_shell::shell_args_for_profile;
 use local_shell_integration::{LocalShellIntegration, prepare_local_shell_launch};
