@@ -78,33 +78,65 @@ impl X11AuthorityMatchContext {
     }
 }
 
-pub fn parse_xauthority_file(bytes: &[u8]) -> X11Result<Vec<X11BinaryAuthorityEntry>> {
+// Parse the entire file even after finding a match: corrupt trailing records
+// must reject the file just as they do for callers requesting all entries.
+fn visit_authorities<'a>(
+    bytes: &'a [u8],
+    mut visit: impl FnMut(X11AuthorityFamily, &'a [u8], &'a [u8], X11AuthProtocol, &'a [u8]),
+) -> X11Result<()> {
     let mut cursor = 0;
-    let mut entries = Vec::new();
-
     while cursor < bytes.len() {
         let family = X11AuthorityFamily::from_code(read_u16(bytes, &mut cursor)?);
         let address = read_field(bytes, &mut cursor)?;
-        let display_number = read_text_field(bytes, &mut cursor)?;
-        let protocol_name = read_text_field(bytes, &mut cursor)?;
+        let display = read_field(bytes, &mut cursor)?;
+        let name = read_field(bytes, &mut cursor)?;
         let cookie = read_field(bytes, &mut cursor)?;
-
-        let protocol = match X11AuthProtocol::parse(&protocol_name) {
+        let protocol = match X11AuthProtocol::parse(&String::from_utf8_lossy(name)) {
             Ok(protocol) => protocol,
             Err(X11ForwardingError::UnsupportedAuthProtocol(_)) => continue,
             Err(error) => return Err(error),
         };
+        if cookie.is_empty() {
+            return Err(X11ForwardingError::InvalidAuthCookie(
+                "cookie bytes must not be empty".to_string(),
+            ));
+        }
+        visit(family, address, display, protocol, cookie);
+    }
+    Ok(())
+}
 
+pub fn parse_xauthority_file(bytes: &[u8]) -> X11Result<Vec<X11BinaryAuthorityEntry>> {
+    let mut entries = Vec::new();
+    visit_authorities(bytes, |family, address, display, protocol, cookie| {
         entries.push(X11BinaryAuthorityEntry {
             family,
-            address,
-            display_number,
+            address: address.to_vec(),
+            display_number: String::from_utf8_lossy(display).into_owned(),
             protocol,
-            cookie: X11AuthCookie::from_bytes(cookie)?,
+            cookie: X11AuthCookie::from_bytes(cookie.to_vec()).expect("validated cookie"),
         });
-    }
-
+    })?;
     Ok(entries)
+}
+
+pub(crate) fn select_cookie(
+    bytes: &[u8],
+    display: &X11Display,
+    context: &X11AuthorityMatchContext,
+) -> X11Result<X11AuthCookie> {
+    let number = display.display.to_string();
+    let mut best = None;
+    visit_authorities(bytes, |family, address, id, _, cookie| {
+        if id == number.as_bytes()
+            && let Some(score) = match_score(family, address, display, context)
+            && best.is_none_or(|(previous, _)| score >= previous)
+        {
+            best = Some((score, cookie));
+        }
+    })?;
+    let (_, cookie) = best.ok_or(X11ForwardingError::MissingAuthEntry)?;
+    X11AuthCookie::from_bytes(cookie.to_vec())
 }
 
 pub fn select_xauthority_entry<'a>(
@@ -112,34 +144,33 @@ pub fn select_xauthority_entry<'a>(
     display: &X11Display,
     context: &X11AuthorityMatchContext,
 ) -> Option<&'a X11BinaryAuthorityEntry> {
+    let number = display.display.to_string();
     entries
         .iter()
+        .filter(|entry| entry.display_number == number)
         .filter_map(|entry| {
-            entry
-                .match_score(display, context)
-                .map(|score| (score, entry))
+            match_score(entry.family, &entry.address, display, context).map(|score| (score, entry))
         })
         .max_by_key(|(score, _)| *score)
         .map(|(_, entry)| entry)
 }
 
-impl X11BinaryAuthorityEntry {
-    fn match_score(&self, display: &X11Display, context: &X11AuthorityMatchContext) -> Option<u8> {
-        if self.display_number != display.display.to_string() {
-            return None;
+fn match_score(
+    family: X11AuthorityFamily,
+    address: &[u8],
+    display: &X11Display,
+    context: &X11AuthorityMatchContext,
+) -> Option<u8> {
+    match family {
+        X11AuthorityFamily::Wild => Some(1),
+        X11AuthorityFamily::Local => local_family_score(address, display, context),
+        X11AuthorityFamily::Internet => {
+            internet_family_score(address, display, context, IpFamily::V4)
         }
-
-        match self.family {
-            X11AuthorityFamily::Wild => Some(1),
-            X11AuthorityFamily::Local => local_family_score(&self.address, display, context),
-            X11AuthorityFamily::Internet => {
-                internet_family_score(&self.address, display, context, IpFamily::V4)
-            }
-            X11AuthorityFamily::Internet6 => {
-                internet_family_score(&self.address, display, context, IpFamily::V6)
-            }
-            X11AuthorityFamily::Decnet | X11AuthorityFamily::Other(_) => None,
+        X11AuthorityFamily::Internet6 => {
+            internet_family_score(address, display, context, IpFamily::V6)
         }
+        X11AuthorityFamily::Decnet | X11AuthorityFamily::Other(_) => None,
     }
 }
 
@@ -223,7 +254,7 @@ fn read_u16(bytes: &[u8], cursor: &mut usize) -> X11Result<u16> {
     Ok(u16::from_be_bytes([chunk[0], chunk[1]]))
 }
 
-fn read_field(bytes: &[u8], cursor: &mut usize) -> X11Result<Vec<u8>> {
+fn read_field<'a>(bytes: &'a [u8], cursor: &mut usize) -> X11Result<&'a [u8]> {
     let len = read_u16(bytes, cursor)? as usize;
     let end = cursor
         .checked_add(len)
@@ -234,15 +265,9 @@ fn read_field(bytes: &[u8], cursor: &mut usize) -> X11Result<Vec<u8>> {
         .get(*cursor..end)
         .ok_or(X11ForwardingError::InvalidXauthRecord(
             "truncated xauthority field",
-        ))?
-        .to_vec();
+        ))?;
     *cursor = end;
     Ok(value)
-}
-
-fn read_text_field(bytes: &[u8], cursor: &mut usize) -> X11Result<String> {
-    let field = read_field(bytes, cursor)?;
-    Ok(String::from_utf8_lossy(&field).into_owned())
 }
 
 #[derive(Clone, Copy)]
@@ -318,6 +343,19 @@ mod tests {
         )
         .unwrap();
         assert_eq!(selected.cookie.to_hex(), "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+
+        let display = X11Display::parse("192.168.1.12:10").unwrap();
+        assert_eq!(
+            select_cookie(&exact_vs_wild, &display, &X11AuthorityMatchContext::new())
+                .unwrap()
+                .to_hex(),
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        );
+        exact_vs_wild.push(0);
+        assert!(matches!(
+            select_cookie(&exact_vs_wild, &display, &X11AuthorityMatchContext::new()),
+            Err(X11ForwardingError::InvalidXauthRecord(_))
+        ));
 
         // Local unix display matches local hostname.
         let mut local = Vec::new();

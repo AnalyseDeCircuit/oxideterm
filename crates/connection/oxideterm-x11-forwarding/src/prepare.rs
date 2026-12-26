@@ -155,14 +155,9 @@ async fn prepare_trusted_plan(
         environment.clone(),
         crate::X11AuthorityMatchContext::new(),
     );
-    if let Ok(path) = resolver.authority_path()
-        && let Ok(bytes) = tokio::fs::read(path).await.map(Zeroizing::new)
-        && let Ok(entries) = crate::parse_xauthority_file(bytes.as_slice())
-        && let Ok(plan) = X11ForwardPlan::from_binary_authority_entries(
-            config.clone(),
-            &entries,
-            &resolver.context,
-        )
+    let local_config = config.clone();
+    if let Ok(Ok(plan)) =
+        tokio::task::spawn_blocking(move || resolver.resolve_from_file(local_config)).await
     {
         return Ok(plan);
     }

@@ -1,11 +1,13 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use zeroize::Zeroizing;
 
 use crate::{
-    X11AuthorityEnvironment, X11AuthorityFile, X11AuthorityMatchContext, X11ForwardConfig,
-    X11ForwardPlan, X11ForwardingError, X11Result, parse_xauthority_file,
+    X11AuthMaterial, X11AuthorityEnvironment, X11AuthorityFile, X11AuthorityMatchContext,
+    X11ForwardConfig, X11ForwardPlan, X11ForwardingError, X11Result,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -43,10 +45,33 @@ impl X11LocalAuthorityResolver {
         config: X11ForwardConfig,
         path: impl AsRef<Path>,
     ) -> X11Result<X11ForwardPlan> {
-        let bytes = std::fs::read(path.as_ref())
-            .map_err(|error| X11ForwardingError::AuthorityFileUnavailable(error.to_string()))?;
-        let entries = parse_xauthority_file(&bytes)?;
-        X11ForwardPlan::from_binary_authority_entries(config, &entries, &self.context)
+        const LIMIT: usize = 1024 * 1024;
+        let unavailable =
+            |err: std::io::Error| X11ForwardingError::AuthorityFileUnavailable(err.to_string());
+        let path = path.as_ref();
+        if !path.is_file() {
+            return Err(X11ForwardingError::AuthorityFileUnavailable(
+                "not a regular file".into(),
+            ));
+        }
+        let file = std::fs::File::open(path).map_err(unavailable)?;
+        let size = file.metadata().map_err(unavailable)?.len();
+        if size > LIMIT as u64 {
+            return Err(X11ForwardingError::XauthOutputTooLarge(LIMIT));
+        }
+        let mut bytes = Zeroizing::new(Vec::with_capacity(size as usize + 1));
+        file.take(LIMIT as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(unavailable)?;
+        if bytes.len() > LIMIT {
+            return Err(X11ForwardingError::XauthOutputTooLarge(LIMIT));
+        }
+        let cookie =
+            crate::xauthority::select_cookie(&bytes, &config.local_display, &self.context)?;
+        Ok(X11ForwardPlan::new(
+            config,
+            X11AuthMaterial::mit_magic_cookie(cookie),
+        ))
     }
 }
 
