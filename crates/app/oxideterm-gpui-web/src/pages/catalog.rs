@@ -307,11 +307,15 @@ impl Workspace {
             PluginSection::Content if market => {
                 self.catalog_list(catalog.entries.as_deref().unwrap_or_default(), cx)
             }
-            PluginSection::Content => ui.empty_installed(
-                ui.installed(div().into_any_element()),
-                false,
-                "plugin.browser_catalog_description",
-            ),
+            PluginSection::Content => {
+                let has_background = self.window_wallpaper().is_some();
+                ui.empty_installed(
+                    ui.installed(div().into_any_element(), has_background),
+                    false,
+                    "plugin.browser_catalog_description",
+                    has_background,
+                )
+            }
             _ => div().into_any_element(),
         }
     }
@@ -437,7 +441,14 @@ impl Workspace {
                 .child(search.clone())
                 .into_any_element()
         });
-        let card = ui.marketplace(search.min_w(px(200.)).flex_1(), sort, tags, None);
+        let has_background = self.window_wallpaper().is_some();
+        let card = ui.marketplace(
+            search.min_w(px(200.)).flex_1(),
+            sort,
+            tags,
+            None,
+            has_background,
+        );
         if visible.is_empty() {
             let (icon, key, color) = if c.failed && entries.is_empty() {
                 (
@@ -464,7 +475,7 @@ impl Workspace {
                     t.ui.text_muted,
                 )
             };
-            return ui.empty_marketplace(card, icon, self.i18n.t(key), color);
+            return ui.empty_marketplace(card, icon, self.i18n.t(key), color, has_background);
         }
         let jump_field = self.plugin_page_field(true);
         let size_field = self.plugin_page_field(false);
@@ -546,20 +557,22 @@ impl Workspace {
                     cx.notify();
                 }),
             );
-            ui.listing(
+            let element = ui.listing(
                 Listing {
                     entry,
                     expanded,
                     installed_version: None,
+                    update_available: false,
                     homepage: None,
                     license_url: None,
                     failed: false,
                     notice: None,
                     actions: vec![toggle.into_any_element()],
                 },
-                false,
-            )
+                has_background,
+            );
+            (expanded, element)
         });
-        ui.results(card, pagination(false), rows, pagination(true))
+        ui.results(card, rows, pagination(true))
     }
 }

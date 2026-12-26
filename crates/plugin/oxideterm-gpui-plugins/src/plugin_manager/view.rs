@@ -15,8 +15,7 @@ use gpui::{prelude::*, *};
 use oxideterm_gpui_settings_view::{
     SettingsInput,
     plugin_manager::{
-        PluginSection, parse_plugin_page_size, plugin_manager_theme_border_half,
-        tab_index as native_plugin_manager_tab_index,
+        PluginSection, parse_plugin_page_size, tab_index as native_plugin_manager_tab_index,
     },
 };
 use oxideterm_gpui_ui::{

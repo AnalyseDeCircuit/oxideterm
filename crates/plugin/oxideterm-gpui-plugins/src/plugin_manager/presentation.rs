@@ -53,33 +53,53 @@ impl ManagerStyle<'_> {
 
     pub fn render_native_plugin_compatibility_notice(&self, has_background: bool) -> AnyElement {
         let theme = self.tokens.ui;
-        self.native_plugin_card_surface(has_background)
+        let radius = if self.tokens.is_modern_shell() {
+            self.tokens.radii.md.max(8.0)
+        } else {
+            self.tokens.radii.md
+        };
+        div()
+            .w_full()
+            .min_w(px(0.0))
+            .rounded(px(radius))
+            .border_1()
+            .border_color(oxideterm_gpui_ui::hairline_divider_color(
+                &self.tokens,
+                has_background,
+            ))
+            .bg(if has_background {
+                plugin_manager_theme_alpha(theme.bg_secondary, 0x66)
+            } else {
+                rgb(theme.bg_secondary)
+            })
+            .px(px(14.0))
+            .py(px(10.0))
             .flex()
             .items_start()
-            .gap(px(12.0))
-            .child(Self::render_lucide_icon(
+            .gap(px(10.0))
+            .child(div().pt(px(2.0)).child(Self::render_lucide_icon(
                 LucideIcon::Info,
-                18.0,
-                rgb(theme.accent),
-            ))
+                15.0,
+                rgb(theme.text_muted),
+            )))
             .child(
                 div()
                     .min_w(px(0.0))
                     .flex_1()
                     .flex()
                     .flex_col()
-                    .gap(px(6.0))
+                    .gap(px(2.0))
                     .child(
                         div()
-                            .text_size(px(self.tokens.metrics.ui_text_sm))
+                            .text_size(px(self.tokens.metrics.ui_text_xs))
                             .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(rgb(theme.text_heading))
+                            .text_color(rgb(theme.text))
                             .child(self.i18n.t("plugin.compatibility_title")),
                     )
                     .child(
                         div()
-                            .text_size(px(self.tokens.metrics.ui_text_xs))
-                            .line_height(px(18.0))
+                            .text_size(px(PLUGIN_MANAGER_HINT_TEXT_SIZE))
+                            .line_height(px(17.0))
                             .text_color(rgb(theme.text_muted))
                             .child(self.i18n.t("plugin.manager_compatibility_notice")),
                     ),
@@ -137,30 +157,41 @@ impl ManagerStyle<'_> {
         listener: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
     ) -> AnyElement {
         let theme = self.tokens.ui;
+        let radius = if self.tokens.is_modern_shell() {
+            self.tokens.radii.md.max(8.0)
+        } else {
+            self.tokens.radii.md
+        };
+        let is_installed_check = disabled && matches!(icon, LucideIcon::CheckCircle);
         div()
             .flex_none()
-            .rounded(px(self.tokens.radii.md))
+            .h(px(PLUGIN_MANAGER_ROW_ACTION_SIZE))
+            .rounded(px(radius))
             .border_1()
-            .border_color(rgb(if disabled { theme.border } else { theme.accent }))
-            .bg(rgb(if disabled {
-                theme.bg_card
+            .border_color(if disabled {
+                oxideterm_gpui_ui::hairline_divider_color(&self.tokens, false)
             } else {
-                theme.accent
-            }))
-            .px(px(10.0))
-            .py(px(7.0))
+                rgb(theme.accent)
+            })
+            .bg(if disabled {
+                oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
+            } else {
+                rgb(theme.accent)
+            })
+            .px(px(11.0))
             .flex()
             .items_center()
             .gap(px(6.0))
             .whitespace_nowrap()
             .text_size(px(self.tokens.metrics.ui_text_xs))
+            .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(rgb(if disabled {
                 theme.text_muted
             } else {
                 theme.accent_text
             }))
             .cursor(if disabled {
-                CursorStyle::OperationNotAllowed
+                CursorStyle::Arrow
             } else {
                 CursorStyle::PointingHand
             })
@@ -172,7 +203,9 @@ impl ManagerStyle<'_> {
             .child(Self::render_lucide_icon(
                 icon,
                 13.0,
-                rgb(if disabled {
+                rgb(if is_installed_check {
+                    theme.success
+                } else if disabled {
                     theme.text_muted
                 } else {
                     theme.accent_text
@@ -189,14 +222,23 @@ impl ManagerStyle<'_> {
         listener: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
     ) -> AnyElement {
         let theme = self.tokens.ui;
+        let radius = if self.tokens.is_modern_shell() {
+            self.tokens.radii.md.max(8.0)
+        } else {
+            self.tokens.radii.md
+        };
+        let hover_bg = oxideterm_gpui_ui::control_soft_hover_color(&self.tokens);
         div()
-            .rounded(px(self.tokens.radii.md))
+            .h(px(PLUGIN_MANAGER_ROW_ACTION_SIZE))
+            .rounded(px(radius))
             .border_1()
             .border_color(oxideterm_gpui_ui::control_border_color(&self.tokens))
-            .bg(rgb(theme.bg_card))
-            .px(px(10.0))
-            .py(px(6.0))
+            .bg(oxideterm_gpui_ui::control_soft_fill_color(&self.tokens))
+            .px(px(11.0))
+            .flex()
+            .items_center()
             .text_size(px(self.tokens.metrics.ui_text_xs))
+            .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(rgb(if disabled {
                 theme.text_muted
             } else {
@@ -208,7 +250,9 @@ impl ManagerStyle<'_> {
                 CursorStyle::PointingHand
             })
             .when(!disabled, |button| {
-                button.on_mouse_down(MouseButton::Left, listener)
+                button
+                    .hover(move |style| style.bg(hover_bg))
+                    .on_mouse_down(MouseButton::Left, listener)
             })
             .child(label)
             .into_any_element()
@@ -217,6 +261,7 @@ impl ManagerStyle<'_> {
     pub fn render_native_plugin_expanded_details(
         &self,
         plugin: &plugin_host::NativePluginInfo,
+        has_background: bool,
         acp: impl FnOnce(&str) -> AnyElement,
     ) -> AnyElement {
         let theme = self.tokens.ui;
@@ -232,97 +277,77 @@ impl ManagerStyle<'_> {
             .as_ref()
             .and_then(|engines| engines.oxideterm.clone());
 
-        div()
-            .ml(px(
-                self.tokens.metrics.ui_menu_icon_size + self.tokens.spacing.three
-            ))
-            .min_w(px(0.0))
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .text_size(px(self.tokens.metrics.ui_text_xs))
-            .line_height(px(18.0))
-            .text_color(rgb(theme.text_muted))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.0))
-                    .child(
-                        self.plugin_page()
-                            .detail(self.i18n.t("plugin.create_plugin_id"), manifest.id.clone()),
-                    )
-                    .child(
-                        self.plugin_page()
-                            .detail(self.i18n.t("plugin.detail_entry"), main_entry),
-                    )
-                    .when_some(manifest.author.clone(), |details, author| {
-                        details.child(
-                            self.plugin_page()
-                                .detail(self.i18n.t("plugin.detail_author"), author),
-                        )
-                    })
-                    .child(
-                        self.plugin_page().license(
-                            manifest.license.as_deref(),
-                            native_plugin_package_document_url(
-                                &plugin.install_dir,
-                                &["LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING"],
-                            )
-                            .or_else(|| {
-                                manifest
-                                    .license_url
-                                    .as_deref()
-                                    .and_then(native_plugin_safe_https_url)
-                            }),
-                            native_plugin_package_document_url(
-                                &plugin.install_dir,
-                                &[
-                                    "THIRD_PARTY_NOTICES.txt",
-                                    "THIRD_PARTY_NOTICES.md",
-                                    "THIRD_PARTY_NOTICES",
-                                    "NOTICE",
-                                    "NOTICES",
-                                    "licenses",
-                                ],
-                            ),
-                        ),
-                    )
-                    .when_some(required_version, |details, version| {
-                        details.child(self.plugin_page().detail(
-                            self.i18n.t("plugin.detail_requires"),
-                            format!("OxideTerm {version}"),
-                        ))
-                    }),
-            )
-            .when(!contribution_labels.is_empty(), |panel| {
-                panel.child(
-                    div()
-                        .pt(px(8.0))
-                        .border_t_1()
-                        .border_color(plugin_manager_theme_alpha(
-                            theme.border,
-                            PLUGIN_MANAGER_TW_ALPHA_30,
-                        ))
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.0))
-                        .child(
-                            div()
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(rgb(theme.text))
-                                .child(self.i18n.t("plugin.detail_contributes")),
-                        )
-                        .child(div().child(contribution_labels.join(" · "))),
+        oxideterm_gpui_settings_view::plugin_manager::plugin_inset_details_tray(
+            &self.tokens,
+            has_background,
+        )
+        .mt(px(4.0))
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .text_size(px(self.tokens.metrics.ui_text_xs))
+        .line_height(px(18.0))
+        .text_color(rgb(theme.text_muted))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(
+                    self.plugin_page()
+                        .detail(self.i18n.t("plugin.create_plugin_id"), manifest.id.clone()),
                 )
-            })
-            .child(
+                .child(
+                    self.plugin_page()
+                        .detail(self.i18n.t("plugin.detail_entry"), main_entry),
+                )
+                .when_some(manifest.author.clone(), |details, author| {
+                    details.child(
+                        self.plugin_page()
+                            .detail(self.i18n.t("plugin.detail_author"), author),
+                    )
+                })
+                .child(
+                    self.plugin_page().license(
+                        manifest.license.as_deref(),
+                        native_plugin_package_document_url(
+                            &plugin.install_dir,
+                            &["LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING"],
+                        )
+                        .or_else(|| {
+                            manifest
+                                .license_url
+                                .as_deref()
+                                .and_then(native_plugin_safe_https_url)
+                        }),
+                        native_plugin_package_document_url(
+                            &plugin.install_dir,
+                            &[
+                                "THIRD_PARTY_NOTICES.txt",
+                                "THIRD_PARTY_NOTICES.md",
+                                "THIRD_PARTY_NOTICES",
+                                "NOTICE",
+                                "NOTICES",
+                                "licenses",
+                            ],
+                        ),
+                    ),
+                )
+                .when_some(required_version, |details, version| {
+                    details.child(self.plugin_page().detail(
+                        self.i18n.t("plugin.detail_requires"),
+                        format!("OxideTerm {version}"),
+                    ))
+                }),
+        )
+        .when(!contribution_labels.is_empty(), |panel| {
+            panel.child(
                 div()
                     .pt(px(8.0))
                     .border_t_1()
-                    .border_color(plugin_manager_theme_alpha(
-                        theme.border,
-                        PLUGIN_MANAGER_TW_ALPHA_30,
+                    .border_color(oxideterm_gpui_ui::hairline_divider_color(
+                        &self.tokens,
+                        has_background,
                     ))
                     .flex()
                     .flex_col()
@@ -331,76 +356,112 @@ impl ManagerStyle<'_> {
                         div()
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(rgb(theme.text))
-                            .child(self.i18n.t("plugin.detail_permissions")),
+                            .child(self.i18n.t("plugin.detail_contributes")),
                     )
-                    .when(permission_capabilities.is_empty(), |permissions| {
-                        permissions.child(self.i18n.t("plugin.permission_none"))
-                    })
-                    .when(!permission_capabilities.is_empty(), |permissions| {
-                        permissions.child(
-                            div()
-                                .min_w(px(0.0))
-                                .flex()
-                                .flex_col()
-                                .gap(px(6.0))
-                                .children(permission_capabilities.into_iter().map(|capability| {
-                                    let (label, is_trusted_process) = if capability
-                                        == plugin_host::NATIVE_PLUGIN_TRUSTED_PROCESS_CAPABILITY
-                                    {
-                                        (self.i18n.t("plugin.permission_trusted_process"), true)
+                    .child(div().child(contribution_labels.join(" · "))),
+            )
+        })
+        .child(
+            div()
+                .pt(px(8.0))
+                .border_t_1()
+                .border_color(oxideterm_gpui_ui::hairline_divider_color(
+                    &self.tokens,
+                    has_background,
+                ))
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rgb(theme.text))
+                        .child(self.i18n.t("plugin.detail_permissions")),
+                )
+                .when(permission_capabilities.is_empty(), |permissions| {
+                    permissions.child(self.i18n.t("plugin.permission_none"))
+                })
+                .when(!permission_capabilities.is_empty(), |permissions| {
+                    permissions.child(
+                        div()
+                            .min_w(px(0.0))
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(6.0))
+                            .children(permission_capabilities.into_iter().map(|capability| {
+                                let (label, is_trusted_process) = if capability
+                                    == plugin_host::NATIVE_PLUGIN_TRUSTED_PROCESS_CAPABILITY
+                                {
+                                    (self.i18n.t("plugin.permission_trusted_process"), true)
+                                } else {
+                                    (capability, false)
+                                };
+                                div()
+                                    .rounded(px(self.tokens.radii.sm))
+                                    .border_1()
+                                    .border_color(if is_trusted_process {
+                                        plugin_manager_theme_alpha(theme.warning, 0x4d)
                                     } else {
-                                        (capability, false)
-                                    };
-                                    div()
-                                        .min_w(px(0.0))
-                                        .whitespace_normal()
-                                        .text_color(rgb(if is_trusted_process {
-                                            theme.warning
-                                        } else {
-                                            theme.text_muted
-                                        }))
-                                        .child(label)
-                                })),
-                        )
-                    })
-                    .when(permission_requires_review, |permissions| {
-                        permissions.child(
-                            div()
-                                .mt(px(2.0))
-                                .flex()
-                                .items_start()
-                                .gap(px(8.0))
-                                .text_color(rgb(theme.warning))
-                                .child(Self::render_lucide_icon(
-                                    LucideIcon::AlertTriangle,
-                                    14.0,
-                                    rgb(theme.warning),
-                                ))
-                                .child(
-                                    div()
-                                        .min_w(px(0.0))
-                                        .flex_1()
-                                        .whitespace_normal()
-                                        .child(self.i18n.t("plugin.permission_review_warning")),
-                                ),
-                        )
-                    }),
-            )
-            .when(
-                plugin.runtime_plan.helper_entry("acp", "acp", 1).is_some(),
-                |details| {
-                    details
-                        .child(
-                            div()
-                                .min_w_0()
-                                .whitespace_normal()
-                                .text_color(rgb(theme.text_muted))
-                                .child(self.i18n.t("plugin.acp_setup_hint")),
-                        )
-                        .child(acp(&manifest.id))
-                },
-            )
-            .into_any_element()
+                                        oxideterm_gpui_ui::hairline_divider_color(
+                                            &self.tokens,
+                                            has_background,
+                                        )
+                                    })
+                                    .bg(if is_trusted_process {
+                                        plugin_manager_theme_alpha(theme.warning, 0x1a)
+                                    } else {
+                                        rgb(theme.bg_card)
+                                    })
+                                    .px(px(7.0))
+                                    .py(px(2.0))
+                                    .text_size(px(11.0))
+                                    .text_color(rgb(if is_trusted_process {
+                                        theme.warning
+                                    } else {
+                                        theme.text
+                                    }))
+                                    .child(label)
+                            })),
+                    )
+                })
+                .when(permission_requires_review, |permissions| {
+                    permissions.child(
+                        div()
+                            .mt(px(2.0))
+                            .flex()
+                            .items_start()
+                            .gap(px(8.0))
+                            .text_color(rgb(theme.warning))
+                            .child(Self::render_lucide_icon(
+                                LucideIcon::AlertTriangle,
+                                14.0,
+                                rgb(theme.warning),
+                            ))
+                            .child(
+                                div()
+                                    .min_w(px(0.0))
+                                    .flex_1()
+                                    .whitespace_normal()
+                                    .child(self.i18n.t("plugin.permission_review_warning")),
+                            ),
+                    )
+                }),
+        )
+        .when(
+            plugin.runtime_plan.helper_entry("acp", "acp", 1).is_some(),
+            |details| {
+                details
+                    .child(
+                        div()
+                            .min_w_0()
+                            .whitespace_normal()
+                            .text_color(rgb(theme.text_muted))
+                            .child(self.i18n.t("plugin.acp_setup_hint")),
+                    )
+                    .child(acp(&manifest.id))
+            },
+        )
+        .into_any_element()
     }
 
     pub fn render_plugin_sidebar_placeholder(&self) -> AnyElement {
@@ -487,7 +548,7 @@ impl ManagerView<'_> {
         entry: &plugin_host::NativePluginRegistryEntry,
         installed_version: Option<&str>,
         has_background: bool,
-    ) -> AnyElement {
+    ) -> (bool, AnyElement) {
         let theme = self.tokens.ui;
         let compatible = plugin_host::NativePluginRegistry::select_registry_release(entry);
         let latest = plugin_host::NativePluginRegistry::latest_registry_release(entry);
@@ -678,11 +739,12 @@ impl ManagerView<'_> {
                     )
                 })
             });
-        self.plugin_page().listing(
+        let element = self.plugin_page().listing(
             Listing {
                 entry,
                 expanded,
                 installed_version,
+                update_available,
                 homepage,
                 license_url: entry
                     .license_url
@@ -693,7 +755,8 @@ impl ManagerView<'_> {
                 actions,
             },
             has_background,
-        )
+        );
+        (expanded, element)
     }
 
     pub fn render_native_plugin_update_row(

@@ -54,28 +54,110 @@ impl ManagerPanel {
         }
         let expanded = self.plugin_manager_state(cx).package_manager_expanded
             || self.plugin_manager_state(cx).pending_overwrite.is_some();
+        let theme = self.frame.tokens.ui;
+        let radius = if self.frame.tokens.is_modern_shell() {
+            self.frame.tokens.radii.lg.max(10.0)
+        } else {
+            self.frame.tokens.radii.md
+        };
+        let hover_bg = oxideterm_gpui_ui::control_soft_hover_color(&self.frame.tokens);
         div()
             .w_full()
             .min_w(px(0.0))
             .flex()
             .flex_col()
-            .gap(px(16.0))
+            .gap(px(14.0))
             .child(self.render_native_plugin_marketplace(has_background, cx))
-            .child(self.render_native_plugin_action_button(
-                if expanded {
-                    LucideIcon::ChevronDown
-                } else {
-                    LucideIcon::ChevronRight
-                },
-                self.frame.i18n.t("plugin.url_install_title"),
-                false,
-                cx.listener(|this, _event, _window, cx| {
-                    this.update_plugin_manager_state(cx, |manager| {
-                        manager.package_manager_expanded = !manager.package_manager_expanded;
-                    });
-                    cx.notify();
-                }),
-            ))
+            .child(
+                div()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .rounded(px(radius))
+                    .border_1()
+                    .border_color(oxideterm_gpui_ui::hairline_divider_color(
+                        &self.frame.tokens,
+                        has_background,
+                    ))
+                    .bg(if has_background {
+                        plugin_manager_theme_alpha(theme.bg_secondary, 0x73)
+                    } else {
+                        rgb(theme.bg_secondary)
+                    })
+                    .px(px(14.0))
+                    .py(px(11.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.0))
+                    .cursor_pointer()
+                    .hover(move |row| row.bg(hover_bg))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _event, _window, cx| {
+                            this.update_plugin_manager_state(cx, |manager| {
+                                manager.package_manager_expanded =
+                                    !manager.package_manager_expanded;
+                            });
+                            cx.notify();
+                        }),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.0))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .size(px(28.0))
+                                    .rounded(px(self.frame.tokens.radii.md))
+                                    .bg(oxideterm_gpui_ui::control_soft_fill_color(
+                                        &self.frame.tokens,
+                                    ))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(ManagerStyle::render_lucide_icon(
+                                        LucideIcon::Link2,
+                                        14.0,
+                                        rgb(theme.text_muted),
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(self.frame.tokens.metrics.ui_text_xs))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(rgb(theme.text))
+                                            .child(self.frame.i18n.t("plugin.url_install_title")),
+                                    )
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(px(PLUGIN_MANAGER_HINT_TEXT_SIZE))
+                                            .text_color(rgb(theme.text_muted))
+                                            .child(self.frame.i18n.t("plugin.url_install_desc")),
+                                    ),
+                            ),
+                    )
+                    .child(ManagerStyle::render_lucide_icon(
+                        if expanded {
+                            LucideIcon::ChevronDown
+                        } else {
+                            LucideIcon::ChevronRight
+                        },
+                        15.0,
+                        rgb(theme.text_muted),
+                    )),
+            )
             .when(expanded, |content| {
                 content
                     .child(self.render_native_plugin_package_manager(has_background, cx))
@@ -184,6 +266,7 @@ impl ManagerPanel {
                     cx.notify();
                 }),
             )),
+            has_background,
         );
 
         if entry_count == 0 {
@@ -211,23 +294,21 @@ impl ManagerPanel {
                     theme.text_muted,
                 ),
             };
-            return self
-                .plugin_page()
-                .empty_marketplace(card, icon, message, color);
+            return self.plugin_page().empty_marketplace(
+                card,
+                icon,
+                message,
+                color,
+                has_background,
+            );
         }
-        let top = self.render_plugin_pagination(
-            NativePluginManagerTab::Marketplace,
-            entry_count,
-            false,
-            cx,
-        );
         let footer = self.render_plugin_pagination(
             NativePluginManagerTab::Marketplace,
             entry_count,
             true,
             cx,
         );
-        self.plugin_page().results(card, top, rows, footer)
+        self.plugin_page().results(card, rows, footer)
     }
 
     pub(super) fn render_plugin_tag_filter(
