@@ -47,7 +47,7 @@ pub fn paste_local_files(
             if mode == LocalClipboardMode::Cut
                 && would_move_directory_into_itself(source_path, &target)
             {
-                return Err("cannot move a folder into itself".to_string());
+                return Err("fileManager.destinationInsideSource".to_string());
             }
             let mut progress = |path: &std::path::Path, copied_bytes: Option<u64>| {
                 if let Some(copied_bytes) = copied_bytes {

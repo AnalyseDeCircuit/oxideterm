@@ -105,6 +105,7 @@
     "copy": "复制",
     "cut": "剪切",
     "paste": "粘贴",
+    "destinationInsideSource": "请选择源文件夹及其子文件夹以外的位置。",
     "compress": "压缩为 ZIP",
     "archiveInvalid": "ZIP 文件无效，或包含不支持的条目。",
     "archiveLimit": "示例文件区的 ZIP 操作最多支持 10,000 项、64 MiB。",
