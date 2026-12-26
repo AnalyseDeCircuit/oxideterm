@@ -32,6 +32,7 @@ pub enum SftpDialogSubmission {
 pub struct SftpRemoteMutation {
     pub pane: SftpPane,
     pub clear_selection: bool,
+    changes: Vec<SftpDirectoryChange>,
     operation: SftpFileOperation,
     notice: MutationNotice,
 }
@@ -118,8 +119,7 @@ impl SftpRemoteMutation {
         );
         SftpWorkerResult::RemoteMutationComplete {
             result: result.map(|_| ()),
-            refresh_remote: self.pane == SftpPane::Remote,
-            refresh_local: self.pane == SftpPane::Local,
+            changes: self.changes,
             toast: Some(SftpMutationToast {
                 success_title: self.notice.title,
                 success_description: description,
@@ -377,7 +377,42 @@ impl SftpWorkspaceEntity {
 
         let dir = self.mutation_directory(pane);
         if dir.remote {
+            let mut parents = HashSet::new();
+            let mut add = |path: &str| {
+                parents.insert(parent_path(path, true));
+            };
+            match &operation {
+                SftpFileOperation::Rename { from, to } => {
+                    add(from);
+                    add(to);
+                }
+                SftpFileOperation::NewFolder(path) => add(path),
+                SftpFileOperation::Delete(paths) => {
+                    for path in paths {
+                        add(path);
+                    }
+                }
+                SftpFileOperation::Chmod { targets, .. } => {
+                    for target in targets {
+                        add(&target.path);
+                    }
+                }
+            }
+            let endpoint = match pane {
+                SftpPane::Local => &self.pair_primary_remote_id,
+                SftpPane::Remote => &self.current_remote_id,
+            };
+            let changes = parents
+                .into_iter()
+                .map(|path| SftpDirectoryChange {
+                    remote: endpoint.clone(),
+                    path,
+                    #[cfg(not(target_family = "wasm"))]
+                    elevation: self.pane_elevated_handle(pane).as_ref().map(Arc::downgrade),
+                })
+                .collect();
             return Remote(SftpRemoteMutation {
+                changes,
                 pane,
                 clear_selection,
                 operation,

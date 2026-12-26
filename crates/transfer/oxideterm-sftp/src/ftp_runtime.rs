@@ -216,7 +216,10 @@ impl FtpRuntime {
                 }
             })
             .collect();
-        Ok(RemoteSftpListing { cwd: path, files })
+        Ok(RemoteSftpListing {
+            cwd: path,
+            files: std::sync::Arc::new(files),
+        })
     }
 }
 

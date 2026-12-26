@@ -16,8 +16,7 @@ struct SftpRemoteListOutcome {
 
 #[derive(Default)]
 pub(crate) struct TransferRefresh {
-    remote: bool,
-    local: bool,
+    changes: Vec<SftpDirectoryChange>,
     recovery: bool,
 }
 
@@ -358,7 +357,7 @@ impl SftpWorkspaceEntity {
                 self.remote_load_retry_task = None;
                 self.remote_path.clone_from(&cwd);
                 self.remote_path_input.clone_from(&cwd);
-                self.replace_pane_files(SftpPane::Remote, listing.files);
+                self.replace_shared_files(SftpPane::Remote, listing.files);
                 self.clear_sftp_tree_state();
                 self.remote_selected.clear();
                 self.remote_last_selected = None;
@@ -517,12 +516,41 @@ impl SftpWorkspaceEntity {
         {
             self.request_incomplete_refresh(remote, effects);
         }
-        if refresh.remote && !self.remote_load_pending {
+        let mut remote = false;
+        let mut local = false;
+        let mut branches = HashSet::new();
+        // Resolve destinations after the batch: navigation may have replaced either pane.
+        for change in refresh.changes {
+            for pane in [SftpPane::Local, SftpPane::Remote] {
+                if !change.matches(self, pane) {
+                    continue;
+                }
+                #[cfg(not(target_family = "wasm"))]
+                self.browse[pane as usize].invalidate_directory(&change.path);
+                match pane {
+                    SftpPane::Local => local |= self.local_path == change.path,
+                    SftpPane::Remote if self.remote_path == change.path => remote = true,
+                    SftpPane::Remote => {
+                        if self.tree_children.contains_key(&change.path)
+                            || self.tree_loading.contains(&change.path)
+                        {
+                            branches.insert(change.path.clone());
+                        }
+                    }
+                }
+            }
+        }
+        if !remote && !self.remote_load_pending {
+            for path in branches {
+                self.refresh_tree_branch(path, effects);
+            }
+        }
+        if remote && !self.remote_load_pending {
             // Unlike navigation, a transfer must not retire a user's active browse ticket.
             self.set_remote_load_state(self.remote_load_state().request());
             self.push_remote_load_pending_effect(effects);
         }
-        self.local_load_pending |= refresh.local;
+        self.local_load_pending |= local;
         if self.local_load_pending
             && self.local_listing_task.is_none()
             && !self.pair_primary_loading
@@ -534,6 +562,34 @@ impl SftpWorkspaceEntity {
                 self.reload_local_directory(None, cx);
             }
         }
+    }
+
+    fn refresh_tree_branch(&mut self, path: String, effects: &mut VecDeque<SftpWorkspaceEffect>) {
+        self.invalidate_tree_rows(Some(&path));
+        if !self.tree_expanded.contains(&path) {
+            self.tree_children.remove(&path);
+            return;
+        }
+        let (Some(surface_id), Some(remote_id)) =
+            (self.current_surface_id, self.current_remote_id.clone())
+        else {
+            return;
+        };
+        if self.tree_pending.contains(&path) {
+            return;
+        }
+        if !self.tree_loading.is_empty() {
+            self.tree_pending.push_back(path);
+            return;
+        }
+        self.tree_loading.insert(path.clone());
+        effects.push_back(SftpWorkspaceEffect::StartTreeChildrenLoad {
+            surface_id,
+            remote_id,
+            view_generation: self.view_generation,
+            tree_generation: self.tree_generation,
+            path,
+        });
     }
 
     pub(crate) fn reduce_in_batch(
@@ -559,6 +615,10 @@ impl SftpWorkspaceEntity {
                 match update {
                     native::BrowseUpdate::Delayed => slot.delayed = true,
                     native::BrowseUpdate::Preview(files) => {
+                        match pane {
+                            SftpPane::Local => self.local_selected.invalidate_size(),
+                            SftpPane::Remote => self.remote_selected.invalidate_size(),
+                        }
                         slot.preview_order = Default::default();
                         slot.preview = Some(files);
                     }
@@ -632,10 +692,12 @@ impl SftpWorkspaceEntity {
                 {
                     return false;
                 }
+                self.invalidate_tree_rows(Some(&path));
                 self.tree_loading.remove(&path);
                 match result {
                     Ok(listing) => {
-                        self.tree_children.insert(path, listing.files);
+                        self.tree_children
+                            .insert(path, Arc::unwrap_or_clone(listing.files));
                     }
                     Err(error) => {
                         self.tree_expanded.remove(&path);
@@ -682,7 +744,7 @@ impl SftpWorkspaceEntity {
                             .or_insert_with(|| cwd.clone());
                         self.local_path.clone_from(&cwd);
                         self.local_path_input = cwd;
-                        self.replace_pane_files(SftpPane::Local, listing.files);
+                        self.replace_shared_files(SftpPane::Local, listing.files);
                         self.local_selected.clear();
                         self.local_last_selected = None;
                         self.select_completed_path(SftpPane::Local);
@@ -748,8 +810,7 @@ impl SftpWorkspaceEntity {
                         transfer_id,
                         id,
                         result: Err(error),
-                        refresh_remote: false,
-                        refresh_local: false,
+                        destination: None,
                     },
                     effects,
                     refresh,
@@ -761,8 +822,7 @@ impl SftpWorkspaceEntity {
                 transfer_id,
                 id,
                 result,
-                refresh_remote,
-                refresh_local,
+                destination,
             } => {
                 let success = result.is_ok();
                 effects.push_back(SftpWorkspaceEffect::TransferFinishedForReconnect {
@@ -784,8 +844,9 @@ impl SftpWorkspaceEntity {
                     effects.push_back(SftpWorkspaceEffect::TransferBatchCompleted(batch));
                 }
                 if self.current_remote_id.as_ref() == Some(&remote_id) {
-                    refresh.remote |= should_refresh && refresh_remote;
-                    refresh.local |= should_refresh && refresh_local;
+                    if should_refresh {
+                        refresh.changes.extend(destination);
+                    }
                     refresh.recovery = true;
                 }
                 self.reap_closed_elevations(effects);
@@ -821,8 +882,7 @@ impl SftpWorkspaceEntity {
             }
             SftpWorkerResult::RemoteMutationComplete {
                 result,
-                refresh_remote,
-                refresh_local,
+                changes,
                 toast,
             } => {
                 match result {
@@ -852,17 +912,7 @@ impl SftpWorkspaceEntity {
                         }
                     }
                 }
-                if refresh_remote {
-                    self.request_remote_load();
-                    self.push_remote_load_pending_effect(effects);
-                }
-                if refresh_local {
-                    if self.pair_primary_remote_id.is_some() {
-                        effects.push_back(SftpWorkspaceEffect::ReloadPairPrimaryDirectory);
-                    } else {
-                        self.reload_local_directory(None, cx);
-                    }
-                }
+                refresh.changes.extend(changes);
                 self.reap_closed_elevations(effects);
                 true
             }
@@ -1074,7 +1124,7 @@ impl SftpWorkspaceEntity {
             SftpWorkerResult::ExternalEditUpdated {
                 sessions,
                 conflict_session,
-                refresh_remote,
+                change,
             } => {
                 self.external_edit_sessions = sessions;
                 if let Some(conflict) = conflict_session
@@ -1087,10 +1137,7 @@ impl SftpWorkspaceEntity {
                         local_path: conflict.local_path,
                     });
                 }
-                if refresh_remote {
-                    self.request_remote_load();
-                    self.push_remote_load_pending_effect(effects);
-                }
+                refresh.changes.extend(change);
                 true
             }
             SftpWorkerResult::ExternalEditNotice { file_name, outcome } => {
@@ -1481,7 +1528,10 @@ impl SftpWorkspaceEntity {
                     *version = saved.version.clone();
                     *current_encoding = saved.encoding_used.clone();
                 }
-                if let Some(file) = self.remote_files.iter_mut().find(|file| file.path == path) {
+                if let Some(index) = self.remote_files.iter().position(|file| file.path == path) {
+                    self.remote_selected.invalidate_size();
+                    self.file_order[SftpPane::Remote as usize] = Default::default();
+                    let file = &mut Arc::make_mut(&mut self.remote_files)[index];
                     if let Some(size) = saved.size {
                         file.size = size;
                         file.size_known = true;

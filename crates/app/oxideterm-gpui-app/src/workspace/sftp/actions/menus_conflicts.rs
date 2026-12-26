@@ -53,6 +53,8 @@ impl WorkspaceApp {
         let Some(backend) = self.sftp_remote_backend(&remote_id) else {
             return;
         };
+        let change =
+            oxideterm_gpui_sftp::SftpDirectoryChange::remote(remote_id, remote_directory, &backend);
         let tx = self.sftp_view().read(cx).worker_sender();
         let runtime = self.forwarding_runtime.clone();
         let toast = SftpMutationToast {
@@ -76,8 +78,7 @@ impl WorkspaceApp {
             .await;
             let _ = tx.send(SftpWorkerResult::RemoteMutationComplete {
                 result,
-                refresh_remote: true,
-                refresh_local: false,
+                changes: vec![change],
                 toast: Some(toast),
             });
         });

@@ -1126,23 +1126,25 @@ mod tests {
             s.current_surface_id = Some(SftpSurfaceId::Sidebar);
             s.apply_remote_path("/".into());
             s.remote_filter = "file".into();
-            s.remote_files = (0..100)
-                .rev()
-                .map(|n| {
-                    let name = if n == 0 {
-                        "excluded".to_owned()
-                    } else {
-                        format!("file{n:02}")
-                    };
-                    sftp_file_entry(
-                        name.clone(),
-                        format!("/{name}"),
-                        SftpFileType::File,
-                        0,
-                        None,
-                    )
-                })
-                .collect();
+            s.remote_files = std::sync::Arc::new(
+                (0..100)
+                    .rev()
+                    .map(|n| {
+                        let name = if n == 0 {
+                            "excluded".to_owned()
+                        } else {
+                            format!("file{n:02}")
+                        };
+                        sftp_file_entry(
+                            name.clone(),
+                            format!("/{name}"),
+                            SftpFileType::File,
+                            0,
+                            None,
+                        )
+                    })
+                    .collect(),
+            );
         });
         let mut frame = cx.update(|cx| browser_frame(bookmarks, cx));
         frame.sidebar = true;
@@ -1180,7 +1182,7 @@ mod tests {
         // Clearing the filter switches the same focused view to tree order.
         source.update(cx, |state, cx| {
             state.remote_filter.clear();
-            state.remote_files.push(sftp_file_entry(
+            std::sync::Arc::make_mut(&mut state.remote_files).push(sftp_file_entry(
                 "dir".into(),
                 "/dir".into(),
                 SftpFileType::Directory,
@@ -1229,7 +1231,7 @@ mod tests {
             );
             link.is_symlink = true;
             link.symlink_target = Some("/etc".into());
-            state.remote_files = vec![link];
+            state.remote_files = std::sync::Arc::new(vec![link]);
         });
         let frame = cx.update(|cx| browser_frame(bookmarks, cx));
         let accent = gpui::Hsla::from(rgb(frame.tokens.ui.accent));

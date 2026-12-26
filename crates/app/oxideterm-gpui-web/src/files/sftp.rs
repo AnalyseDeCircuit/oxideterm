@@ -177,7 +177,7 @@ impl Browser {
                             let result = browser.right.sftp_list(&path).map(|files| {
                                 oxideterm_sftp::RemoteSftpListing {
                                     cwd: path.clone(),
-                                    files,
+                                    files: std::sync::Arc::new(files),
                                 }
                             });
                             let _ = effects.delivery().send(SftpWorkerResult::TreeChildren {

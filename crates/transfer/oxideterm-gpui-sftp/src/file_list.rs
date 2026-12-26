@@ -1,7 +1,7 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::{collections::HashSet, ops::Range, path::PathBuf, rc::Rc};
+use std::{ops::Range, path::PathBuf, rc::Rc};
 
 #[cfg(not(target_family = "wasm"))]
 use gpui::ExternalPaths;
@@ -24,7 +24,7 @@ use oxideterm_theme::ThemeTokens;
 
 use crate::{
     style::{SftpUiMetrics, sftp_hover_bg},
-    tree::{SftpTreeData, SftpTreeRow},
+    tree::{SftpTreeData, TreeIndex},
 };
 
 const SFTP_ICON_SM: f32 = 12.0; // Tauri h-3 w-3
@@ -109,9 +109,14 @@ pub fn sftp_file_list_virtual_spec(row_height: f32) -> TauriVirtualListSpec {
 }
 
 #[derive(Default)]
-pub(crate) struct FileOrder(std::cell::RefCell<Option<OrderedRows>>);
+pub(crate) struct FileOrder {
+    order: std::cell::RefCell<Option<OrderedRows>>,
+    pub(crate) tree: crate::tree::TreeCache,
+}
 
 struct OrderedRows {
+    sorted: Rc<Vec<usize>>,
+    names: Vec<String>,
     filter: String,
     field: SftpSortField,
     direction: SftpSortDirection,
@@ -126,25 +131,44 @@ impl FileOrder {
         field: SftpSortField,
         direction: SftpSortDirection,
     ) -> Rc<Vec<usize>> {
-        let filter = filter.trim();
-        let mut cache = self.0.borrow_mut();
-        if let Some(rows) = cache.as_ref()
-            && rows.filter == filter
-            && rows.field == field
-            && rows.direction == direction
-        {
-            return rows.indices.clone();
+        let mut cache = self.order.borrow_mut();
+        if cache.as_ref().is_none_or(|rows| {
+            rows.sorted.len() != files.len() || rows.field != field || rows.direction != direction
+        }) {
+            let sorted = Rc::new(sftp_sorted_filtered_indices(files, "", field, direction));
+            *cache = Some(OrderedRows {
+                indices: sorted.clone(),
+                sorted,
+                names: Vec::new(),
+                filter: String::new(),
+                field,
+                direction,
+            });
         }
-        let indices = Rc::new(sftp_sorted_filtered_indices(
-            files, filter, field, direction,
-        ));
-        *cache = Some(OrderedRows {
-            filter: filter.to_owned(),
-            field,
-            direction,
-            indices: indices.clone(),
-        });
-        indices
+        let rows = cache.as_mut().unwrap();
+        let filter = filter.trim();
+        // The tree and the filtered list can share the same source order.
+        if filter.is_empty() {
+            return rows.sorted.clone();
+        }
+        if rows.filter != filter {
+            if rows.names.is_empty() {
+                rows.names = files
+                    .iter()
+                    .map(|file| oxideterm_sftp::display_remote_path(&file.name).to_lowercase())
+                    .collect();
+            }
+            let needle = filter.to_lowercase();
+            rows.indices = Rc::new(
+                rows.sorted
+                    .iter()
+                    .copied()
+                    .filter(|&i| rows.names[i].contains(&needle))
+                    .collect(),
+            );
+            rows.filter = filter.to_owned();
+        }
+        rows.indices.clone()
     }
 }
 
@@ -154,7 +178,7 @@ pub struct SftpFileListData<'a> {
     pub filter: &'a str,
     pub sort_field: SftpSortField,
     pub sort_direction: SftpSortDirection,
-    pub selected: &'a HashSet<String>,
+    pub selected: &'a oxideterm_gpui_file_manager::FileSelection,
     pub scroll: &'a UniformListScrollHandle,
     pub compact: bool,
     pub loading: bool,
@@ -303,7 +327,7 @@ impl SftpFileListView {
     fn render_sftp_tree_rows(
         &self,
         list: gpui::Stateful<gpui::Div>,
-        rows: Vec<SftpTreeRow>,
+        rows: Rc<Vec<TreeIndex>>,
         has_background: bool,
         scroll_handle: UniformListScrollHandle,
     ) -> AnyElement {
@@ -313,7 +337,6 @@ impl SftpFileListView {
         let focus = self.frame.focus.clone();
         let source = self.source.clone();
         let dispatch = self.dispatch.clone();
-        let rows = std::sync::Arc::new(rows);
         let row_count = rows.len();
         let scrollbar_handle = scroll_handle.0.borrow().base_handle.clone();
         list.child(tauri_virtual_uniform_list(
@@ -324,13 +347,12 @@ impl SftpFileListView {
             move |range, _window, _cx| {
                 let focus = focus.clone();
                 range
-                    .map(|index| {
-                        let row = rows[index].clone();
-                        let file = row.entry.clone();
+                    .filter_map(|index| {
+                        let data = source(SftpPane::Remote, _cx)?;
+                        let row = rows.get(index)?;
+                        let file = data.tree.entry(row)?;
                         let is_directory = file.file_type == SftpFileType::Directory;
-                        let is_selected = source(SftpPane::Remote, _cx)
-                            .and_then(|data| data.tree_selected)
-                            == Some(file.path.as_str());
+                        let is_selected = data.tree_selected == Some(file.path.as_str());
                         let display_name = file_label(&file, "", theme.accent);
                         let chevron = if is_directory {
                             let path = file.path.clone();
@@ -368,95 +390,97 @@ impl SftpFileListView {
                         } else {
                             div().w(px(14.0)).flex_none().into_any_element()
                         };
-                        let row_file = file.clone();
+                        let row_file = Rc::new(file.clone());
                         let row_dispatch = dispatch.clone();
                         let row_focus = focus.clone();
-                        let menu_file = file.clone();
+                        let menu_file = row_file.clone();
                         let menu_dispatch = dispatch.clone();
                         let menu_focus = focus.clone();
-                        div()
-                            .w_full()
-                            .h(px(ui.size(SFTP_ROW_HEIGHT)))
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .px(px(8.0))
-                            .py(px(4.0))
-                            .border_b_1()
-                            .border_color(rgba(theme.border << 8))
-                            .text_size(px(ui.text_xs))
-                            .text_color(if is_selected {
-                                rgb(theme.accent)
-                            } else {
-                                rgb(theme.text)
-                            })
-                            .bg(if is_selected {
-                                rgba((theme.accent << 8) | SFTP_SELECTED_BG_ALPHA)
-                            } else {
-                                rgba(theme.bg << 8)
-                            })
-                            .when(!is_selected, |row| {
-                                row.hover(move |row| {
-                                    row.bg(sftp_hover_bg(theme.bg_hover, has_background))
+                        Some(
+                            div()
+                                .w_full()
+                                .h(px(ui.size(SFTP_ROW_HEIGHT)))
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .px(px(8.0))
+                                .py(px(4.0))
+                                .border_b_1()
+                                .border_color(rgba(theme.border << 8))
+                                .text_size(px(ui.text_xs))
+                                .text_color(if is_selected {
+                                    rgb(theme.accent)
+                                } else {
+                                    rgb(theme.text)
                                 })
-                            })
-                            .cursor_pointer()
-                            .child(div().w(px(12.0 * row.depth as f32)).flex_none())
-                            .child(chevron)
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(px(8.0))
-                                    .child({
-                                        let icon = if is_directory {
-                                            oxideterm_gpui_ui::file_icons::folder_icon(
-                                                &file.name, false,
-                                            )
-                                        } else {
-                                            oxideterm_gpui_ui::file_icons::file_icon(&file.name)
-                                        };
-                                        icon.with_symlink(file.is_symlink)
-                                            .render(ui.size(SFTP_ICON_MD), &tokens)
+                                .bg(if is_selected {
+                                    rgba((theme.accent << 8) | SFTP_SELECTED_BG_ALPHA)
+                                } else {
+                                    rgba(theme.bg << 8)
+                                })
+                                .when(!is_selected, |row| {
+                                    row.hover(move |row| {
+                                        row.bg(sftp_hover_bg(theme.bg_hover, has_background))
                                     })
-                                    .child(div().truncate().child(display_name)),
-                            )
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                move |event: &MouseDownEvent, window, cx| {
-                                    window.focus(&row_focus, cx);
-                                    row_dispatch(
-                                        &SftpFileListRequest::TreePressed {
-                                            file: row_file.clone(),
-                                            activate: event.click_count >= 2,
-                                        },
-                                        window,
-                                        cx,
-                                    );
-                                    cx.stop_propagation();
-                                },
-                            )
-                            .on_mouse_down(
-                                MouseButton::Right,
-                                move |event: &MouseDownEvent, window, cx| {
-                                    window.focus(&menu_focus, cx);
-                                    menu_dispatch(
-                                        &SftpFileListRequest::Menu {
-                                            pane: SftpPane::Remote,
-                                            file: Some(menu_file.clone()),
-                                            tree: true,
-                                            event: event.clone(),
-                                        },
-                                        window,
-                                        cx,
-                                    );
-                                    cx.stop_propagation();
-                                },
-                            )
-                            .into_any_element()
+                                })
+                                .cursor_pointer()
+                                .child(div().w(px(12.0 * row.depth as f32)).flex_none())
+                                .child(chevron)
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(8.0))
+                                        .child({
+                                            let icon = if is_directory {
+                                                oxideterm_gpui_ui::file_icons::folder_icon(
+                                                    &file.name, false,
+                                                )
+                                            } else {
+                                                oxideterm_gpui_ui::file_icons::file_icon(&file.name)
+                                            };
+                                            icon.with_symlink(file.is_symlink)
+                                                .render(ui.size(SFTP_ICON_MD), &tokens)
+                                        })
+                                        .child(div().truncate().child(display_name)),
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    move |event: &MouseDownEvent, window, cx| {
+                                        window.focus(&row_focus, cx);
+                                        row_dispatch(
+                                            &SftpFileListRequest::TreePressed {
+                                                file: (*row_file).clone(),
+                                                activate: event.click_count >= 2,
+                                            },
+                                            window,
+                                            cx,
+                                        );
+                                        cx.stop_propagation();
+                                    },
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Right,
+                                    move |event: &MouseDownEvent, window, cx| {
+                                        window.focus(&menu_focus, cx);
+                                        menu_dispatch(
+                                            &SftpFileListRequest::Menu {
+                                                pane: SftpPane::Remote,
+                                                file: Some((*menu_file).clone()),
+                                                tree: true,
+                                                event: event.clone(),
+                                            },
+                                            window,
+                                            cx,
+                                        );
+                                        cx.stop_propagation();
+                                    },
+                                )
+                                .into_any_element(),
+                        )
                     })
                     .collect::<Vec<_>>()
             },
@@ -558,7 +582,7 @@ impl Render for SftpFileListView {
         }
 
         if tree_mode {
-            let rows = data.tree.rows();
+            let rows = data.tree.indices();
             if rows.is_empty() {
                 return self.render_sftp_empty_file_list(list, pane);
             }

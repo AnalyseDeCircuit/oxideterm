@@ -377,7 +377,7 @@ impl SftpBrowserView {
                 .border_color(sftp_border(theme.border, has_background))
                 .flex()
                 .flex_col();
-            for (index, session) in sessions.into_iter().enumerate() {
+            for (index, session) in sessions.iter().enumerate() {
                 use oxideterm_sftp::SftpExternalEditState;
                 let (status_text, status_color) = match &session.state {
                     SftpExternalEditState::Downloading => (

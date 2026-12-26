@@ -102,6 +102,50 @@ pub enum SftpExternalEditNoticeKind {
     LaunchFailed(String),
 }
 
+/// Identifies what changed, not whichever pane happens to be active on delivery.
+#[derive(Clone, Debug)]
+pub struct SftpDirectoryChange {
+    pub(crate) remote: Option<SftpRemoteId>,
+    pub(crate) path: String,
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) elevation: Option<std::sync::Weak<native::SftpElevatedHandle>>,
+}
+
+impl SftpDirectoryChange {
+    #[cfg(not(target_family = "wasm"))]
+    pub fn remote(remote: SftpRemoteId, path: String, backend: &native::SftpRemoteBackend) -> Self {
+        Self {
+            remote: Some(remote),
+            path,
+            elevation: match backend {
+                native::SftpRemoteBackend::Elevated { handle } => Some(Arc::downgrade(handle)),
+                _ => None,
+            },
+        }
+    }
+
+    pub(crate) fn matches(&self, state: &SftpWorkspaceEntity, pane: SftpPane) -> bool {
+        let endpoint = match pane {
+            SftpPane::Remote => &state.current_remote_id,
+            SftpPane::Local => &state.pair_primary_remote_id,
+        };
+        if &self.remote != endpoint || (pane == SftpPane::Remote && endpoint.is_none()) {
+            return false;
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            // A new elevation for the same user is not the old authorization scope.
+            match (&self.elevation, state.pane_elevated_handle(pane)) {
+                (None, None) => true,
+                (Some(previous), Some(active)) => previous.ptr_eq(&Arc::downgrade(&active)),
+                _ => false,
+            }
+        }
+        #[cfg(target_family = "wasm")]
+        true
+    }
+}
+
 #[derive(Debug)]
 pub enum SftpWorkerResult {
     #[cfg(not(target_family = "wasm"))]
@@ -171,8 +215,7 @@ pub enum SftpWorkerResult {
         transfer_id: String,
         id: u64,
         result: Result<(), String>,
-        refresh_remote: bool,
-        refresh_local: bool,
+        destination: Option<SftpDirectoryChange>,
     },
     ResumeIncompleteTransferLoaded {
         remote_id: SftpRemoteId,
@@ -181,8 +224,7 @@ pub enum SftpWorkerResult {
     },
     RemoteMutationComplete {
         result: Result<(), String>,
-        refresh_remote: bool,
-        refresh_local: bool,
+        changes: Vec<SftpDirectoryChange>,
         toast: Option<SftpMutationToast>,
     },
     IncompleteTransfersLoaded {
@@ -231,9 +273,9 @@ pub enum SftpWorkerResult {
         result: Result<oxideterm_sftp::SftpElevationInfo, oxideterm_sftp::SftpElevationError>,
     },
     ExternalEditUpdated {
-        sessions: Vec<oxideterm_sftp::SftpExternalEditSessionSnapshot>,
+        sessions: Arc<Vec<oxideterm_sftp::SftpExternalEditSessionSnapshot>>,
         conflict_session: Option<oxideterm_sftp::SftpExternalEditSessionSnapshot>,
-        refresh_remote: bool,
+        change: Option<SftpDirectoryChange>,
     },
     ExternalEditNotice {
         file_name: String,
@@ -610,8 +652,8 @@ pub struct SftpWorkspaceEntity {
     pub(crate) remote_sort_field: SftpSortField,
     pub(crate) local_sort_direction: SftpSortDirection,
     pub(crate) remote_sort_direction: SftpSortDirection,
-    pub local_selected: HashSet<String>,
-    pub remote_selected: HashSet<String>,
+    pub local_selected: oxideterm_gpui_file_manager::FileSelection,
+    pub remote_selected: oxideterm_gpui_file_manager::FileSelection,
     pub local_file_scroll: UniformListScrollHandle,
     pub file_row_height: f32,
     pub remote_file_scroll: UniformListScrollHandle,
@@ -639,13 +681,13 @@ pub struct SftpWorkspaceEntity {
     /// reload or navigation, which do not change `view_generation`.
     pub tree_generation: u64,
     pub tree_selected: Option<String>,
-    pub local_files: Vec<SftpFileEntry>,
+    pub local_files: Arc<Vec<SftpFileEntry>>,
     pub(crate) file_order: [file_list::FileOrder; 2],
     pub(crate) default_local_path: String,
     pub(crate) local_load_pending: bool,
     pub(crate) local_listing_task: Option<Task<()>>,
     pub(crate) local_completion_task: Option<Task<()>>,
-    pub remote_files: Vec<SftpFileEntry>,
+    pub remote_files: Arc<Vec<SftpFileEntry>>,
     #[cfg(not(target_family = "wasm"))]
     pub(crate) browse: [native::BrowseSlot; 2],
     pub remote_loading: bool,
@@ -697,7 +739,7 @@ pub struct SftpWorkspaceEntity {
     /// When true, `PreviewLoaded` text content automatically promotes straight into the built-in editor.
     pub preview_open_in_editor: bool,
     /// Active external-editor file-watch sessions displayed in the compact edit status bar.
-    pub external_edit_sessions: Vec<oxideterm_sftp::SftpExternalEditSessionSnapshot>,
+    pub external_edit_sessions: Arc<Vec<oxideterm_sftp::SftpExternalEditSessionSnapshot>>,
     pub external_edit_expanded: bool,
     // Preview payloads can contain large text or media buffers. Renderers share
     // immutable snapshots instead of cloning the payload on every frame.
@@ -793,8 +835,8 @@ impl SftpWorkspaceEntity {
             remote_sort_field: SftpSortField::Name,
             local_sort_direction: SftpSortDirection::Asc,
             remote_sort_direction: SftpSortDirection::Asc,
-            local_selected: HashSet::new(),
-            remote_selected: HashSet::new(),
+            local_selected: Default::default(),
+            remote_selected: Default::default(),
             local_file_scroll: UniformListScrollHandle::new(),
             file_row_height: SFTP_ROW_HEIGHT,
             remote_file_scroll: UniformListScrollHandle::new(),
@@ -819,14 +861,14 @@ impl SftpWorkspaceEntity {
             tree_pending: VecDeque::new(),
             tree_generation: 0,
             tree_selected: None,
-            local_files: Vec::new(),
+            local_files: Arc::default(),
             file_order: Default::default(),
             default_local_path: local_path,
             local_load_pending: false,
             local_listing_task: None,
             local_completion_task: None,
             local_host,
-            remote_files: Vec::new(),
+            remote_files: Arc::default(),
             #[cfg(not(target_family = "wasm"))]
             browse: Default::default(),
             remote_loading: false,
@@ -872,7 +914,7 @@ impl SftpWorkspaceEntity {
             preview_pane: None,
             preview_path: None,
             preview_open_in_editor: false,
-            external_edit_sessions: Vec::new(),
+            external_edit_sessions: Arc::default(),
             external_edit_expanded: true,
             preview_content: None,
             preview_image: None,
@@ -1370,9 +1412,25 @@ impl SftpWorkspaceEntity {
         changed || bookmark_changed || action_changed
     }
 
+    pub(crate) fn invalidate_tree_rows(&mut self, path: Option<&str>) {
+        self.file_order[SftpPane::Remote as usize]
+            .tree
+            .invalidate(path);
+        #[cfg(not(target_family = "wasm"))]
+        self.browse[SftpPane::Remote as usize]
+            .preview_order
+            .tree
+            .invalidate(path);
+    }
+
     /// Collapse the sidebar tree whenever the root listing is replaced.
     pub fn clear_sftp_tree_state(&mut self) {
         self.tree_generation = self.tree_generation.wrapping_add(1);
+        self.file_order[SftpPane::Remote as usize].tree = Default::default();
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.browse[SftpPane::Remote as usize].preview_order.tree = Default::default();
+        }
         self.tree_expanded.clear();
         self.tree_children.clear();
         self.tree_loading.clear();
@@ -1388,6 +1446,7 @@ impl SftpWorkspaceEntity {
     }
 
     pub(crate) fn toggle_tree_directory(&mut self, path: String, cx: &mut Context<Self>) {
+        self.invalidate_tree_rows(None);
         if self.tree_expanded.remove(&path) {
             // A collapsed directory should not keep a queued expansion.
             self.tree_pending.retain(|pending| pending != &path);

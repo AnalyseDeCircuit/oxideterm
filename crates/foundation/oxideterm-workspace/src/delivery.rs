@@ -175,6 +175,10 @@ impl<T> ActiveDeliverySender<T> {
         Ok(())
     }
 
+    pub fn same_channel(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.sender_count, &other.sender_count)
+    }
+
     pub fn wake(&self) -> ActiveDeliveryWake {
         self.wake.clone()
     }

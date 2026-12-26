@@ -467,7 +467,7 @@ impl SftpWorkspaceEntity {
         let mut by_name = HashMap::new();
         if !matches!(selected_names.size_hint().1, Some(0 | 1)) {
             by_name.reserve(source_files.len());
-            for file in source_files {
+            for file in source_files.iter() {
                 by_name.entry(file.name.as_str()).or_insert(file);
             }
         }

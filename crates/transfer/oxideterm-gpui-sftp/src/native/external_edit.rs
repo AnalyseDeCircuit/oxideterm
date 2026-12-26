@@ -67,11 +67,15 @@ impl SftpExternalEditManager {
 
     pub fn register_listener(&self, tx: delivery::ActiveDeliverySender<SftpWorkerResult>) {
         let mut store = self.inner.lock();
-        store.listeners.push(tx);
-        // Keep listener list bounded to active SFTP surfaces.
-        if store.listeners.len() > 16 {
-            let excess = store.listeners.len() - 16;
-            store.listeners.drain(0..excess);
+        store
+            .listeners
+            .retain(|listener| !listener.wake().is_stopped());
+        if !store
+            .listeners
+            .iter()
+            .any(|listener| listener.same_channel(&tx))
+        {
+            store.listeners.push(tx);
         }
     }
 
@@ -190,7 +194,7 @@ impl SftpExternalEditManager {
                 _route_lease: launch.route_lease,
             });
         }
-        self.broadcast(None, None, false);
+        self.broadcast(None, None, None);
     }
 
     pub fn sync_now(&self, session_id: &str, force_overwrite: bool) {
@@ -284,7 +288,7 @@ impl SftpExternalEditManager {
             }
         }
         if changed {
-            self.broadcast(None, None, false);
+            self.broadcast(None, None, None);
         }
     }
 
@@ -327,16 +331,21 @@ impl SftpExternalEditManager {
         &self,
         conflict_session: Option<SftpExternalEditSessionSnapshot>,
         notice: Option<(String, SftpExternalEditNoticeKind)>,
-        refresh_remote: bool,
+        change: Option<SftpDirectoryChange>,
     ) {
         let (sessions, listeners) = {
-            let store = self.inner.lock();
+            let mut store = self.inner.lock();
+            store
+                .listeners
+                .retain(|listener| !listener.wake().is_stopped());
             (
-                store
-                    .sessions
-                    .iter()
-                    .map(|item| item.snapshot.clone())
-                    .collect::<Vec<_>>(),
+                Arc::new(
+                    store
+                        .sessions
+                        .iter()
+                        .map(|item| item.snapshot.clone())
+                        .collect::<Vec<_>>(),
+                ),
                 store.listeners.clone(),
             )
         };
@@ -344,7 +353,7 @@ impl SftpExternalEditManager {
             let _ = tx.send(SftpWorkerResult::ExternalEditUpdated {
                 sessions: sessions.clone(),
                 conflict_session: conflict_session.clone(),
-                refresh_remote,
+                change: change.clone(),
             });
             if let Some((file_name, outcome)) = notice.as_ref() {
                 let _ = tx.send(SftpWorkerResult::ExternalEditNotice {
@@ -364,7 +373,7 @@ async fn run_external_edit_loop(
     local_path: PathBuf,
     backend: SftpRemoteBackend,
     elevated_handle: Option<Arc<SftpElevatedHandle>>,
-    _remote_id: SftpRemoteId,
+    remote_id: SftpRemoteId,
     remote_path: String,
     file_name: String,
     target: SftpExternalEditTarget,
@@ -381,7 +390,7 @@ async fn run_external_edit_loop(
             manager.broadcast(
                 None,
                 Some((file_name, SftpExternalEditNoticeKind::LaunchFailed(err))),
-                false,
+                None,
             );
             return;
         }
@@ -406,7 +415,7 @@ async fn run_external_edit_loop(
                     file_name,
                     SftpExternalEditNoticeKind::LaunchFailed(err.to_string()),
                 )),
-                false,
+                None,
             );
             return;
         }
@@ -421,7 +430,7 @@ async fn run_external_edit_loop(
         manager.broadcast(
             None,
             Some((file_name, SftpExternalEditNoticeKind::LaunchFailed(err))),
-            false,
+            None,
         );
         return;
     }
@@ -438,7 +447,7 @@ async fn run_external_edit_loop(
                     file_name,
                     SftpExternalEditNoticeKind::LaunchFailed(err.to_string()),
                 )),
-                false,
+                None,
             );
             return;
         }
@@ -447,7 +456,7 @@ async fn run_external_edit_loop(
     manager.update_session(&session_id, |snapshot| {
         snapshot.state = SftpExternalEditState::Watching;
     });
-    manager.broadcast(None, None, false);
+    manager.broadcast(None, None, None);
 
     let mut pending_conflict = false;
     loop {
@@ -475,7 +484,7 @@ async fn run_external_edit_loop(
                 manager.update_session(&session_id, |snapshot| {
                     snapshot.auto_upload = enabled;
                 });
-                manager.broadcast(None, None, false);
+                manager.broadcast(None, None, None);
             }
             LoopEvent::Command(Some(ExternalEditCommand::ReloadRemote)) => {
                 if let Some(handle) = elevated_handle.as_ref()
@@ -487,7 +496,7 @@ async fn run_external_edit_loop(
                             "Elevated SFTP session disconnected".into(),
                         );
                     });
-                    manager.broadcast(None, None, false);
+                    manager.broadcast(None, None, None);
                     continue;
                 }
                 if elevated_handle.is_none() && active_sftp.is_closed() {
@@ -497,7 +506,7 @@ async fn run_external_edit_loop(
                             manager.update_session(&session_id, |snapshot| {
                                 snapshot.state = SftpExternalEditState::UploadFailed(err.clone());
                             });
-                            manager.broadcast(None, None, false);
+                            manager.broadcast(None, None, None);
                             continue;
                         }
                     }
@@ -520,14 +529,14 @@ async fn run_external_edit_loop(
                         manager.broadcast(
                             None,
                             Some((file_name.clone(), SftpExternalEditNoticeKind::Reloaded)),
-                            false,
+                            None,
                         );
                     }
                     Err(err) => {
                         manager.update_session(&session_id, |snapshot| {
                             snapshot.state = SftpExternalEditState::UploadFailed(err.to_string());
                         });
-                        manager.broadcast(None, None, false);
+                        manager.broadcast(None, None, None);
                     }
                 }
             }
@@ -555,7 +564,7 @@ async fn run_external_edit_loop(
                         manager.update_session(&session_id, |snapshot| {
                             snapshot.has_unsynced_changes = true;
                         });
-                        manager.broadcast(None, None, false);
+                        manager.broadcast(None, None, None);
                     }
                     continue;
                 }
@@ -575,7 +584,7 @@ async fn run_external_edit_loop(
                     manager.broadcast(
                         None,
                         Some((file_name.clone(), SftpExternalEditNoticeKind::ElevationLost)),
-                        false,
+                        None,
                     );
                     continue;
                 }
@@ -595,7 +604,7 @@ async fn run_external_edit_loop(
                                     file_name.clone(),
                                     SftpExternalEditNoticeKind::SyncFailed(err),
                                 )),
-                                false,
+                                None,
                             );
                             continue;
                         }
@@ -605,7 +614,7 @@ async fn run_external_edit_loop(
                 manager.update_session(&session_id, |snapshot| {
                     snapshot.state = SftpExternalEditState::Uploading;
                 });
-                manager.broadcast(None, None, false);
+                manager.broadcast(None, None, None);
 
                 let mut outcome = sync_local_file_to_sftp(
                     &active_sftp,
@@ -643,7 +652,11 @@ async fn run_external_edit_loop(
                         manager.broadcast(
                             None,
                             Some((file_name.clone(), SftpExternalEditNoticeKind::Synced)),
-                            true,
+                            Some(SftpDirectoryChange::remote(
+                                remote_id.clone(),
+                                oxideterm_sftp::remote_parent_path(&remote_path),
+                                &backend,
+                            )),
                         );
                     }
                     ExternalEditSyncOutcome::Unchanged => {
@@ -655,7 +668,7 @@ async fn run_external_edit_loop(
                             };
                             snapshot.has_unsynced_changes = false;
                         });
-                        manager.broadcast(None, None, false);
+                        manager.broadcast(None, None, None);
                     }
                     ExternalEditSyncOutcome::Conflict => {
                         pending_conflict = true;
@@ -674,7 +687,7 @@ async fn run_external_edit_loop(
                         manager.broadcast(
                             if keep_local { None } else { updated },
                             Some((file_name.clone(), SftpExternalEditNoticeKind::Conflict)),
-                            false,
+                            None,
                         );
                     }
                     ExternalEditSyncOutcome::Failed(err) => {
@@ -703,7 +716,7 @@ async fn run_external_edit_loop(
                                     SftpExternalEditNoticeKind::SyncFailed(err)
                                 },
                             )),
-                            false,
+                            None,
                         );
                     }
                 }
@@ -717,5 +730,5 @@ async fn run_external_edit_loop(
         .map(|(_, unsynced)| unsynced)
         .unwrap_or(true);
     cleanup_external_edit_dir(&session_dir, unsynced);
-    manager.broadcast(None, None, false);
+    manager.broadcast(None, None, None);
 }

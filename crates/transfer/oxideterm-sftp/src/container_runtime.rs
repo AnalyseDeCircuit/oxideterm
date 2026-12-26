@@ -77,7 +77,7 @@ impl ContainerRuntime {
             .collect();
         Ok(RemoteSftpListing {
             cwd: listing.cwd,
-            files,
+            files: std::sync::Arc::new(files),
         })
     }
 

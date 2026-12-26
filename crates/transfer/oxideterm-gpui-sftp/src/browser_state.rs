@@ -91,6 +91,7 @@ impl SftpWorkspaceEntity {
     }
 
     pub fn apply_pair_primary_path(&mut self, path: String) {
+        self.local_load_pending = false;
         self.completion_selection.remove(&SftpPane::Local);
         self.local_path_completion.dismiss();
         self.set_browser_directory(SftpPane::Local, normalize_remote_path(&path));
@@ -113,6 +114,9 @@ impl SftpWorkspaceEntity {
     }
 
     pub fn toggle_sort(&mut self, pane: SftpPane, field: SftpSortField) {
+        if pane == SftpPane::Remote {
+            self.invalidate_tree_rows(None);
+        }
         let (sort_field, sort_direction) = match pane {
             SftpPane::Local => (&mut self.local_sort_field, &mut self.local_sort_direction),
             SftpPane::Remote => (&mut self.remote_sort_field, &mut self.remote_sort_direction),
@@ -130,10 +134,20 @@ impl SftpWorkspaceEntity {
 
     // A replacement can have the same path and length but different names or metadata.
     pub fn replace_pane_files(&mut self, pane: SftpPane, files: Vec<SftpFileEntry>) {
+        self.replace_shared_files(pane, Arc::new(files));
+    }
+
+    pub(crate) fn replace_shared_files(&mut self, pane: SftpPane, files: Arc<Vec<SftpFileEntry>>) {
         self.file_order[pane as usize] = Default::default();
         match pane {
-            SftpPane::Local => self.local_files = files,
-            SftpPane::Remote => self.remote_files = files,
+            SftpPane::Local => {
+                self.local_selected.invalidate_size();
+                self.local_files = files;
+            }
+            SftpPane::Remote => {
+                self.remote_selected.invalidate_size();
+                self.remote_files = files;
+            }
         }
     }
 
@@ -285,16 +299,20 @@ impl SftpWorkspaceEntity {
         }
         let spec = sftp_file_list_virtual_spec(self.file_row_height);
         if tree {
-            let rows = self.flatten_sftp_tree_rows();
-            let current = rows
-                .iter()
-                .position(|row| Some(&row.entry.path) == self.tree_selected.as_ref());
+            let tree = self.sftp_tree_data();
+            let rows = tree.indices();
+            let current = rows.iter().position(|row| {
+                tree.entry(row).map(|file| &file.path) == self.tree_selected.as_ref()
+            });
             let Some(next) =
                 key.navigate_rows(&self.remote_file_scroll, spec, current, rows.len(), true)
             else {
                 return false;
             };
-            self.select_tree_file(rows[next].entry.path.clone());
+            let Some(file) = tree.entry(&rows[next]) else {
+                return false;
+            };
+            self.select_tree_file(file.path.clone());
             return true;
         }
 
@@ -443,6 +461,7 @@ impl SftpWorkspaceEntity {
 impl SftpWorkspaceEntity {
     pub fn sftp_tree_data(&self) -> SftpTreeData<'_> {
         SftpTreeData {
+            order: &self.file_order[SftpPane::Remote as usize],
             root: &self.remote_files,
             tree_expanded: &self.tree_expanded,
             tree_loading: &self.tree_loading,
@@ -459,10 +478,12 @@ impl SftpWorkspaceEntity {
 
     pub fn selected_tree_file(&self) -> Option<SftpFileEntry> {
         let selected = self.tree_selected.as_deref()?;
-        self.flatten_sftp_tree_rows()
-            .into_iter()
-            .find(|row| row.entry.path == selected)
-            .map(|row| row.entry)
+        let tree = self.sftp_tree_data();
+        tree.indices()
+            .iter()
+            .filter_map(|row| tree.entry(row))
+            .find(|file| file.path == selected)
+            .cloned()
     }
 
     pub fn select_tree_file(&mut self, path: String) {
@@ -561,6 +582,9 @@ impl SftpWorkspaceEntity {
         } else {
             order
         };
+        if pane == SftpPane::Remote {
+            tree.order = order;
+        }
         SftpFileListData {
             order,
             files,
@@ -602,24 +626,13 @@ fn pane_counts_and_selected_size(data: SftpFileListData<'_>) -> (usize, usize, O
     } else {
         data.visible_indices().len()
     };
-    let mut selected_bytes = 0u64;
-    let mut has_known_file_size = false;
-    if !selected.is_empty() {
-        for file in files {
-            if selected.contains(&file.name)
-                && file.file_type != SftpFileType::Directory
-                && file.size_known
-            {
-                selected_bytes = selected_bytes.saturating_add(file.size);
-                has_known_file_size = true;
-            }
-        }
-    }
-    (
-        total_count,
-        visible_count,
-        has_known_file_size.then_some(selected_bytes),
-    )
+    let selected_bytes = selected.selected_bytes(files.iter().map(|file| {
+        (file.file_type != SftpFileType::Directory
+            && file.size_known
+            && selected.contains(&file.name))
+        .then_some(file.size)
+    }));
+    (total_count, visible_count, selected_bytes)
 }
 
 pub struct SftpSurfaceRenderSnapshot {
@@ -732,14 +745,14 @@ mod tests {
         ];
         let mut state = SftpWorkspaceEntity::default();
         state.replace_pane_files(SftpPane::Remote, files);
-        state.remote_selected = HashSet::from(["docs".to_string()]);
+        *state.remote_selected = HashSet::from(["docs".to_string()]);
         assert_eq!(
             pane_counts_and_selected_size(state.browser_list_data(SftpPane::Remote)),
             (4, 4, None)
         );
 
         state.remote_filter = "LOG".into();
-        state.remote_selected = HashSet::from([
+        *state.remote_selected = HashSet::from([
             "docs".to_string(),
             "report.log".to_string(),
             "archive.log".to_string(),

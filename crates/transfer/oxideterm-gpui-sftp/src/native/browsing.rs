@@ -385,8 +385,7 @@ impl SftpWorkers<'_> {
             let result = load_remote_sftp_completion_listing(backend, &parent_path)
                 .await
                 .map(|listing| {
-                    listing
-                        .files
+                    Arc::unwrap_or_clone(listing.files)
                         .into_iter()
                         .map(sftp_path_completion_candidate)
                         .collect()

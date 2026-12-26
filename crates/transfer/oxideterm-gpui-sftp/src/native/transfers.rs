@@ -263,8 +263,7 @@ impl SftpWorkers<'_> {
                 transfer_id,
                 id,
                 result: Err("SFTP source endpoint is no longer available".to_string()),
-                refresh_remote: false,
-                refresh_local: false,
+                destination: None,
             });
             return;
         };
@@ -282,8 +281,7 @@ impl SftpWorkers<'_> {
                 transfer_id,
                 id,
                 result: Err("SFTP destination endpoint is no longer available".to_string()),
-                refresh_remote: false,
-                refresh_local: false,
+                destination: None,
             });
             return;
         };
@@ -298,6 +296,11 @@ impl SftpWorkers<'_> {
         });
         launch.bind_profile_revision(profile_revision);
         let request = launch.request;
+        let destination_change = SftpDirectoryChange::remote(
+            launch.destination,
+            oxideterm_sftp::remote_parent_path(&request.destination_path),
+            &destination_backend,
+        );
         runtime.spawn(async move {
             // Both leases outlive the tab and are released together when the relay finishes.
             let _source_lease = source_lease;
@@ -312,8 +315,7 @@ impl SftpWorkers<'_> {
                         transfer_id,
                         id,
                         result: Err(error),
-                        refresh_remote: false,
-                        refresh_local: false,
+                        destination: None,
                     });
                     return;
                 }
@@ -326,8 +328,7 @@ impl SftpWorkers<'_> {
                         transfer_id,
                         id,
                         result: Err(error),
-                        refresh_remote: false,
-                        refresh_local: false,
+                        destination: None,
                     });
                     return;
                 }
@@ -351,8 +352,7 @@ impl SftpWorkers<'_> {
                 transfer_id,
                 id,
                 result,
-                refresh_remote: can_refresh,
-                refresh_local: can_refresh,
+                destination: can_refresh.then_some(destination_change),
             });
         });
     }
@@ -394,8 +394,7 @@ impl SftpWorkers<'_> {
                 transfer_id,
                 id,
                 result: Err("SFTP endpoint is no longer available".to_string()),
-                refresh_remote: false,
-                refresh_local: false,
+                destination: None,
             });
             return;
         };
@@ -410,6 +409,18 @@ impl SftpWorkers<'_> {
         });
         // The runtime owns cancellation from enqueue through completion, even
         // while no SFTP tab is visible or a jump-chain reconnect is in flight.
+        let destination = match direction {
+            SftpTransferDirection::Upload => SftpDirectoryChange::remote(
+                remote_id.clone(),
+                oxideterm_sftp::remote_parent_path(&remote_path),
+                &backend,
+            ),
+            SftpTransferDirection::Download => SftpDirectoryChange {
+                remote: None,
+                path: oxideterm_sftp::browser_files::parent_path(&local_path, false),
+                elevation: None,
+            },
+        };
         let remote_storage_key = remote_id.storage_key();
         let _control = manager.register_for_node(&transfer_id, remote_storage_key.clone());
         let scoped_request = request_audit.clone();
@@ -427,8 +438,7 @@ impl SftpWorkers<'_> {
                     transfer_id,
                     id,
                     result: Err(error.to_string()),
-                    refresh_remote: false,
-                    refresh_local: false,
+                    destination: None,
                 });
                 return;
             }
@@ -456,8 +466,7 @@ impl SftpWorkers<'_> {
                     transfer_id,
                     id,
                     result,
-                    refresh_remote: direction == SftpTransferDirection::Upload,
-                    refresh_local: direction == SftpTransferDirection::Download,
+                    destination: Some(destination),
                 });
                 return;
             }
@@ -485,8 +494,7 @@ impl SftpWorkers<'_> {
                     transfer_id,
                     id,
                     result,
-                    refresh_remote: direction == SftpTransferDirection::Upload,
-                    refresh_local: direction == SftpTransferDirection::Download,
+                    destination: Some(destination),
                 });
                 return;
             }
@@ -498,8 +506,7 @@ impl SftpWorkers<'_> {
                         transfer_id,
                         id,
                         result: Err(error),
-                        refresh_remote: false,
-                        refresh_local: false,
+                        destination: None,
                     });
                     return;
                 }
@@ -591,8 +598,7 @@ impl SftpWorkers<'_> {
                 transfer_id,
                 id,
                 result,
-                refresh_remote: started && direction == SftpTransferDirection::Upload,
-                refresh_local: started && direction == SftpTransferDirection::Download,
+                destination: started.then_some(destination),
             });
         };
         runtime.spawn(async move {

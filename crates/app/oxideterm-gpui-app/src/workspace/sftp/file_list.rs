@@ -116,8 +116,8 @@ mod drag_tests {
                     .edit_settings(|settings| settings.appearance.ui_font_size = font_size, cx);
             });
             view.update(cx, |sftp, cx| {
-                sftp.local_files = vec![file("/local/drag.txt")];
-                sftp.remote_files = vec![file("/remote/drag.txt")];
+                sftp.local_files = std::sync::Arc::new(vec![file("/local/drag.txt")]);
+                sftp.remote_files = std::sync::Arc::new(vec![file("/remote/drag.txt")]);
                 sftp.local_selected.clear();
                 sftp.remote_selected.clear();
                 sftp.local_path = downloads.path().to_string_lossy().into_owned();
@@ -238,11 +238,11 @@ mod drag_tests {
                 sftp.init_error = None;
                 // The sidebar has no local listing, even when the destination exists.
                 sftp.local_path = downloads.path().to_string_lossy().into_owned();
-                sftp.local_files.clear();
+                sftp.local_files = Default::default();
                 let mut directory = file("/remote/dir");
                 directory.name = "dir".into();
                 directory.file_type = SftpFileType::Directory;
-                sftp.remote_files = vec![directory, file("/remote/drag.txt")];
+                sftp.remote_files = std::sync::Arc::new(vec![directory, file("/remote/drag.txt")]);
                 sftp.tree_children
                     .insert("/remote/dir".into(), vec![file("/remote/dir/drag.txt")]);
                 sftp.tree_expanded.insert("/remote/dir".into());

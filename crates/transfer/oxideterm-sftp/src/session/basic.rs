@@ -171,6 +171,13 @@ impl SftpSession {
         Ok((cwd, entries))
     }
 
+    /// The IDE sorts after mapping file kinds so Agent and SFTP rows share one order.
+    pub async fn list_dir_unsorted(&self, path: &str) -> Result<Vec<FileInfo>, SftpError> {
+        self.list_dir_while(path, None, &|| true)
+            .await
+            .map(|(_, entries)| entries)
+    }
+
     // Return server order. Browser callers sort by lossless path components,
     // whereas the general API above orders FileInfo display names.
     pub(crate) async fn list_dir_while(

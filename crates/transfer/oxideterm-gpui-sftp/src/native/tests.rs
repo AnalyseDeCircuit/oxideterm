@@ -15,8 +15,7 @@ mod entity_delivery_tests {
     fn completion(index: usize) -> SftpWorkerResult {
         SftpWorkerResult::RemoteMutationComplete {
             result: Ok(()),
-            refresh_remote: false,
-            refresh_local: false,
+            changes: Vec::new(),
             toast: Some(SftpMutationToast {
                 success_title: format!("completed-{index}"),
                 success_description: None,
@@ -80,7 +79,7 @@ mod entity_delivery_tests {
         });
 
         entity.update(cx, |sftp, cx| {
-            sftp.local_files = vec![file_entry("alpha"), file_entry("beta")];
+            sftp.local_files = std::sync::Arc::new(vec![file_entry("alpha"), file_entry("beta")]);
             sftp.select_file(
                 SftpPane::Local,
                 "alpha".to_string(),
@@ -103,6 +102,8 @@ mod entity_delivery_tests {
             sftp.current_remote_id = Some(first.remote_id.clone());
             sftp.current_surface_id = Some(SftpSurfaceId::Tab(TabId(1)));
             sftp.pair_primary_remote_id = Some(SftpRemoteId::Node(NodeId::new("other")));
+            sftp.remote_path = "/right".into();
+            sftp.local_path = "/left".into();
             sftp.transfers.push(first);
             sftp.transfers.push(SftpTransferItem {
                 id: 17,
@@ -149,14 +150,64 @@ mod entity_delivery_tests {
                     transfer_id: format!("transfer-{id}"),
                     id,
                     result: Ok(()),
-                    refresh_remote: true,
-                    refresh_local: true,
+                    destination: Some(SftpDirectoryChange {
+                        remote: Some(SftpRemoteId::Node(NodeId::new(if id == 1 {
+                            "delivery-test"
+                        } else {
+                            "other"
+                        }))),
+                        path: if id == 1 { "/right" } else { "/left" }.into(),
+                        elevation: None,
+                    }),
                 })
                 .expect("SFTP completion delivery");
         }
         cx.run_until_parked();
 
         assert!(observed_completed_state.load(Ordering::Acquire));
+    }
+
+    #[gpui::test]
+    fn writes_refresh_only_the_matching_endpoint_and_directory(cx: &mut TestAppContext) {
+        let entity = cx.new(SftpWorkspaceEntity::new);
+        entity.update(cx, |s, cx| {
+            let endpoint = |name: &str| SftpRemoteId::Node(NodeId::new(name.to_owned()));
+            s.current_surface_id = Some(SftpSurfaceId::Tab(TabId(1)));
+            s.current_remote_id = Some(endpoint("right"));
+            s.pair_primary_remote_id = Some(endpoint("left"));
+            s.remote_path = "/shared".into();
+            s.local_path = "/shared".into();
+            let change = |node: &str, path: &str| SftpDirectoryChange {
+                remote: Some(endpoint(node)),
+                path: path.to_owned(),
+                elevation: None,
+            };
+            let mut effects = VecDeque::new();
+            s.reduce_worker_result(
+                SftpWorkerResult::RemoteMutationComplete {
+                    result: Ok(()),
+                    changes: vec![change("right", "/previous"), change("unrelated", "/shared")],
+                    toast: None,
+                },
+                &mut effects,
+                cx,
+            );
+            assert!(effects.is_empty());
+            s.reduce_worker_result(
+                SftpWorkerResult::ExternalEditUpdated {
+                    sessions: Arc::default(),
+                    conflict_session: None,
+                    change: Some(change("left", "/shared")),
+                },
+                &mut effects,
+                cx,
+            );
+            assert!(matches!(
+                effects.pop_front(),
+                Some(SftpWorkspaceEffect::ReloadPairPrimaryDirectory)
+            ));
+            assert!(effects.is_empty() && !s.remote_load_pending);
+        });
     }
 
     #[gpui::test]
@@ -219,7 +270,7 @@ mod entity_delivery_tests {
                     path: path.into(),
                     result: Ok(RemoteSftpListing {
                         cwd: path.into(),
-                        files: vec![file_entry(name)],
+                        files: std::sync::Arc::new(vec![file_entry(name)]),
                     }),
                 })
                 .unwrap();
@@ -280,7 +331,7 @@ mod entity_delivery_tests {
                 path: "/stale".to_string(),
                 result: Ok(RemoteSftpListing {
                     cwd: "/stale".to_string(),
-                    files: Vec::new(),
+                    files: std::sync::Arc::new(Vec::new()),
                 }),
             })
             .expect("stale SFTP delivery");
@@ -295,7 +346,7 @@ mod entity_delivery_tests {
             let remote = sftp.current_remote_id.clone().unwrap();
             let surface = sftp.current_surface_id.unwrap();
             sftp.remote_path = "/current".into();
-            sftp.remote_files = vec![file_entry("original")];
+            sftp.remote_files = std::sync::Arc::new(vec![file_entry("original")]);
             sftp.request_remote_load();
             let old = sftp.start_remote_load(surface, &remote).unwrap();
             old.ticket.finish(
@@ -308,7 +359,7 @@ mod entity_delivery_tests {
                     path: "/current".into(),
                     result: Ok(RemoteSftpListing {
                         cwd: "/current".into(),
-                        files: vec![file_entry("wrong")],
+                        files: std::sync::Arc::new(vec![file_entry("wrong")]),
                     }),
                 },
             );
@@ -338,12 +389,13 @@ mod entity_delivery_tests {
         let ticket = slot.begin(SftpPane::Remote);
         let (tx, rx) = delivery::ActiveDeliverySender::channel();
         let owner = Arc::downgrade(&first);
+        let original = Arc::new(vec![file_entry("private.txt")]);
         ticket.remember(
             &owner,
             "/private",
             &Ok(RemoteSftpListing {
                 cwd: "/private".into(),
-                files: vec![file_entry("private.txt")],
+                files: original.clone(),
             }),
         );
         let next = slot.begin(SftpPane::Remote);
@@ -353,7 +405,7 @@ mod entity_delivery_tests {
         .await;
         assert!(matches!(rx.try_recv(), Ok(SftpWorkerResult::Browse {
             update: BrowseUpdate::Preview(files), ..
-        }) if files[0].name == "private.txt"));
+        }) if files[0].name == "private.txt" && Arc::ptr_eq(&original,&files)));
         next.preview(&tx, &Arc::downgrade(&replacement), "/private");
         assert!(matches!(
             rx.try_recv(),
@@ -386,7 +438,7 @@ mod entity_delivery_tests {
                 path: "/root".to_string(),
                 result: Ok(RemoteSftpListing {
                     cwd: "/root".to_string(),
-                    files: Vec::new(),
+                    files: std::sync::Arc::new(Vec::new()),
                 }),
             })
             .expect("inflight SFTP directory delivery");
@@ -682,7 +734,7 @@ mod tests {
             path: path.to_string(),
             result: Ok(RemoteSftpListing {
                 cwd: path.to_string(),
-                files: Vec::new(),
+                files: std::sync::Arc::new(Vec::new()),
             }),
         };
         let mut effects = VecDeque::new();
@@ -751,7 +803,7 @@ mod tree_tests {
     fn listing(cwd: &str, files: Vec<SftpFileEntry>) -> RemoteSftpListing {
         RemoteSftpListing {
             cwd: cwd.to_string(),
-            files,
+            files: std::sync::Arc::new(files),
         }
     }
 
@@ -771,12 +823,12 @@ mod tree_tests {
     fn flatten_orders_directories_children_and_loading_markers(cx: &mut TestAppContext) {
         let entity = prepare_entity(cx);
         entity.update(cx, |sftp, _cx| {
-            sftp.remote_files = vec![
+            sftp.remote_files = std::sync::Arc::new(vec![
                 file("b.txt", "/root/b.txt", SftpFileType::File),
                 file("dir2", "/root/dir2", SftpFileType::Directory),
                 file("dir1", "/root/dir1", SftpFileType::Directory),
                 file("queued", "/root/queued", SftpFileType::Directory),
-            ];
+            ]);
             sftp.tree_expanded.insert("/root/dir1".to_string());
             sftp.tree_expanded.insert("/root/queued".to_string());
             sftp.tree_loading.insert("/root/dir1".to_string());
@@ -800,6 +852,21 @@ mod tree_tests {
         assert_eq!(rows[1].depth, 1);
         assert!(!rows[2].expanded && !rows[2].loading);
         assert!(rows[3].loading, "queued directories also need a spinner");
+        entity.update(cx, |sftp, cx| {
+            let before = sftp.sftp_tree_data().indices();
+            assert!(std::rc::Rc::ptr_eq(
+                &before,
+                &sftp.sftp_tree_data().indices()
+            ));
+            sftp.toggle_tree_directory("/root/dir1".into(), cx);
+            assert_eq!(
+                sftp.flatten_sftp_tree_rows()
+                    .iter()
+                    .map(|row| row.entry.name.as_str())
+                    .collect::<Vec<_>>(),
+                ["dir1", "dir2", "queued", "b.txt"]
+            );
+        });
     }
 
     #[gpui::test]
@@ -809,7 +876,7 @@ mod tree_tests {
             let first = file("first", "/root/first", SftpFileType::Directory);
             let second = file("second", "/root/second", SftpFileType::Directory);
             let shared = file("shared", "/target/shared", SftpFileType::Directory);
-            sftp.remote_files = vec![first.clone(), second];
+            sftp.remote_files = std::sync::Arc::new(vec![first.clone(), second]);
             sftp.tree_expanded.extend([
                 "/root/first".into(),
                 "/root/second".into(),
@@ -844,7 +911,7 @@ mod tree_tests {
         let entity = prepare_entity(cx);
         entity.update(cx, |sftp, cx| {
             let dir = file("dir", "/root/dir", SftpFileType::Directory);
-            sftp.remote_files = vec![dir.clone()];
+            sftp.remote_files = std::sync::Arc::new(vec![dir.clone()]);
             sftp.tree_expanded.insert("/root/dir".into());
             sftp.tree_children.insert(
                 "/root/dir".into(),

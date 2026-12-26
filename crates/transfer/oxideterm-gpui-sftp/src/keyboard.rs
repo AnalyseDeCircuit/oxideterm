@@ -80,20 +80,20 @@ mod tests {
         cx.update(|window, cx| {
             view.update(cx, |s, cx| {
                 let name = "README.md";
-                s.remote_files = vec![sftp_file_entry(
+                s.remote_files = std::sync::Arc::new(vec![sftp_file_entry(
                     name.into(),
                     "/right/README.md".into(),
                     SftpFileType::File,
                     3,
                     None,
-                )];
-                s.local_files = vec![sftp_file_entry(
+                )]);
+                s.local_files = std::sync::Arc::new(vec![sftp_file_entry(
                     name.into(),
                     "/left/README.md".into(),
                     SftpFileType::File,
                     5,
                     None,
-                )];
+                )]);
                 s.remote_selected.insert(name.into());
                 s.local_selected.insert(name.into());
                 let chord = Keystroke::parse("f6").unwrap();

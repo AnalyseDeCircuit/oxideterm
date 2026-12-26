@@ -154,7 +154,7 @@ impl Browser {
                         let files = entries.into_iter().map(row).collect();
                         oxideterm_sftp::RemoteSftpListing {
                             cwd: path.clone(),
-                            files,
+                            files: std::sync::Arc::new(files),
                         }
                     })
                     .map_err(|e| b.i18n.t(error_key(e)));

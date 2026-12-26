@@ -31,7 +31,7 @@ pub struct SftpFileEntry {
 #[derive(Clone, Debug)]
 pub struct RemoteSftpListing {
     pub cwd: String,
-    pub files: Vec<SftpFileEntry>,
+    pub files: std::sync::Arc<Vec<SftpFileEntry>>,
 }
 
 pub fn remote_listing_from_file_infos(cwd: String, entries: Vec<FileInfo>) -> RemoteSftpListing {
@@ -65,7 +65,10 @@ pub fn remote_listing_from_file_infos(cwd: String, entries: Vec<FileInfo>) -> Re
             file.name.to_lowercase(),
         )
     });
-    RemoteSftpListing { cwd, files }
+    RemoteSftpListing {
+        cwd,
+        files: std::sync::Arc::new(files),
+    }
 }
 
 #[derive(Clone, Debug)]
