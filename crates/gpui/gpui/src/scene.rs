@@ -485,8 +485,12 @@ impl Scene {
         }
 
         let kind = primitive.kind();
-        if let Some(&layer) = self.layer_stack.last() {
-            let layer = &mut self.layers[layer];
+        // A flushed layer stays on the stack only to balance its eventual pop.
+        if let Some(layer) = self
+            .layer_stack
+            .last()
+            .and_then(|&index| self.layers.get_mut(index))
+        {
             layer.bounds = layer.bounds.join(&clipped_bounds);
             layer.max_kind = layer.max_kind.max(kind);
             layer.max_shared_kind = layer.max_shared_kind.min(kind.max_shared_kind());
@@ -2862,12 +2866,15 @@ mod tests {
     #[test]
     fn content_filter_group_brackets_its_children() {
         let mut scene = Scene::default();
+        // The boundary submits the layer before its matching pop.
+        scene.push_layer();
         // Background painted before the filtered element.
         scene.insert_primitive(quad());
         // A content-filtered element: start marker, its child, end marker.
         scene.insert_primitive(boundary(true));
         scene.insert_primitive(quad());
         scene.insert_primitive(boundary(false));
+        scene.pop_layer();
 
         // The start must precede the group's child and the end must follow it, so the
         // renderer can redirect rendering for exactly the group's span.
