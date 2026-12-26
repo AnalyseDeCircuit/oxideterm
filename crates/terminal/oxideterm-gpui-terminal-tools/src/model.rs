@@ -48,6 +48,8 @@ impl Drop for PanelJob {
 
 /// Owns terminal-wide delivery channels and their foreground cancellation lifecycle.
 pub struct TerminalTools {
+    fig_refresh: std::cell::RefCell<Option<Task<()>>>,
+    fig_checked: std::cell::Cell<Option<std::time::Instant>>,
     pub(crate) history: std::cell::RefCell<crate::history::HistoryCache>,
     git_tx: delivery::ActiveDeliverySender<TerminalGitProbeDelivery>,
     git_rx: std::sync::mpsc::Receiver<TerminalGitProbeDelivery>,
@@ -131,6 +133,8 @@ impl TerminalTools {
         .detach();
 
         Self {
+            fig_refresh: Default::default(),
+            fig_checked: Default::default(),
             history: Default::default(),
             git_tx,
             git_rx,
@@ -160,6 +164,45 @@ impl TerminalTools {
         }
     }
 
+    pub fn refresh_fig_specs<W: 'static>(
+        owner: gpui::Entity<Self>,
+        path: &std::path::Path,
+        cx: &mut Context<W>,
+    ) {
+        use oxideterm_terminal::command_completion::{cached_fig_specs, terminal_fig_specs};
+        let model = owner.read(cx);
+        if model.fig_refresh.borrow().is_some() {
+            return;
+        }
+        let before = cached_fig_specs(path);
+        if before.is_some()
+            && model
+                .fig_checked
+                .get()
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(2))
+        {
+            return;
+        }
+        let path = path.to_owned();
+        let job = cx
+            .background_executor()
+            .spawn(async move { terminal_fig_specs(&path) });
+        let weak = owner.downgrade();
+        let task = cx.spawn(async move |window, cx| {
+            let after = job.await;
+            let _ = window.update(cx, |_, cx| {
+                if let Some(owner) = weak.upgrade() {
+                    let model = owner.read(cx);
+                    model.fig_checked.set(Some(std::time::Instant::now()));
+                    model.fig_refresh.borrow_mut().take();
+                    if before.is_none_or(|old| !Arc::ptr_eq(&old, &after)) {
+                        cx.notify();
+                    }
+                }
+            });
+        });
+        *owner.read(cx).fig_refresh.borrow_mut() = Some(task);
+    }
     pub fn project_snapshot(&self, key: &ProjectProbeKey) -> Option<Arc<ProjectSnapshot>> {
         self.project_store.shared_snapshot(key)
     }

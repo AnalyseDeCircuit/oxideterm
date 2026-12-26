@@ -5,10 +5,7 @@ use oxideterm_connections::ConnectionStore;
 use oxideterm_sftp::{FileType as RemotePathFileType, ListFilter, SortOrder};
 use oxideterm_ssh::{NodeId, NodeRouter};
 use oxideterm_terminal::{
-    command_completion::{
-        TerminalCommandSuggestion, TerminalPathEntry, terminal_command_fig_suggestions,
-        terminal_fig_specs,
-    },
+    command_completion::{TerminalCommandSuggestion, TerminalPathEntry, cached_fig_suggestions},
     tokenize_terminal_command_line,
 };
 use oxideterm_terminal_triggers::{SavedConnectionKind, SavedConnectionRef};
@@ -79,21 +76,40 @@ pub fn saved_console_history_identity(
     };
     Some((scope.to_string(), label.clone()))
 }
+fn parse_input(input: &str, cursor: usize) -> Option<oxideterm_terminal::TerminalShellParseResult> {
+    if input.trim().is_empty() || input.contains(['\n', '\r']) {
+        return None;
+    }
+    let parsed = tokenize_terminal_command_line(input, cursor);
+    parsed.reliable.then_some(parsed)
+}
+
+/// Standalone callers do not own a GPUI refresh task.
 pub fn spec_suggestions(
     path: &std::path::Path,
     input: &str,
     cursor: usize,
 ) -> Vec<TerminalCommandSuggestion> {
-    if input.trim().is_empty() || input.contains(['\n', '\r']) {
+    use oxideterm_terminal::command_completion::{
+        terminal_command_fig_suggestions, terminal_fig_specs,
+    };
+    let Some(parsed) = parse_input(input, cursor) else {
         return Vec::new();
-    }
-    let parsed = tokenize_terminal_command_line(input, cursor);
-    if !parsed.reliable {
-        return Vec::new();
-    }
-    let specs = terminal_fig_specs(path);
-    terminal_command_fig_suggestions(&parsed, &specs)
+    };
+    terminal_command_fig_suggestions(&parsed, &terminal_fig_specs(path))
 }
+
+pub fn cached_spec_suggestions(
+    path: &std::path::Path,
+    input: &str,
+    cursor: usize,
+) -> Vec<TerminalCommandSuggestion> {
+    let Some(parsed) = parse_input(input, cursor) else {
+        return Vec::new();
+    };
+    cached_fig_suggestions(path, &parsed)
+}
+
 pub async fn remote_paths(
     node_router: NodeRouter,
     node_id: NodeId,

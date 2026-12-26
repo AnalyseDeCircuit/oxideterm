@@ -15,7 +15,7 @@ impl WorkspaceApp {
         {
             return Vec::new();
         }
-        oxideterm_terminal_tools::completion::spec_suggestions(
+        oxideterm_terminal_tools::completion::cached_spec_suggestions(
             self.settings_store.path(),
             input,
             cursor,

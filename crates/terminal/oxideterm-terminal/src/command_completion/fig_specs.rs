@@ -9,6 +9,7 @@ static TERMINAL_FIG_SPECS: Mutex<Option<TerminalFigSpecCache>> = Mutex::new(None
 
 #[derive(Clone)]
 struct TerminalFigSpecCache {
+    index: Arc<super::fig_provider::FigIndex>,
     path: std::path::PathBuf,
     modified: Option<std::time::SystemTime>,
     specs: Arc<[TerminalFigSpec]>,
@@ -165,6 +166,29 @@ fn terminal_fig_arg_type_value(arg_type: TerminalFigArgType) -> &'static str {
     }
 }
 
+pub fn cached_fig_suggestions(
+    settings: &std::path::Path,
+    parsed: &crate::TerminalShellParseResult,
+) -> Vec<super::TerminalCommandSuggestion> {
+    let path = terminal_command_specs_path(settings);
+    let cached = TERMINAL_FIG_SPECS
+        .lock()
+        .ok()
+        .and_then(|c| c.as_ref().filter(|s| s.path == path).cloned());
+    let Some(cached) = cached else {
+        return Vec::new();
+    };
+    super::fig_provider::suggestions(parsed, &cached.specs, Some(&cached.index))
+}
+pub fn cached_fig_specs(settings: &std::path::Path) -> Option<Arc<[TerminalFigSpec]>> {
+    let path = terminal_command_specs_path(settings);
+    TERMINAL_FIG_SPECS
+        .lock()
+        .ok()?
+        .as_ref()
+        .filter(|s| s.path == path)
+        .map(|s| s.specs.clone())
+}
 pub fn terminal_fig_specs(settings_path: &std::path::Path) -> Arc<[TerminalFigSpec]> {
     load_terminal_fig_specs(settings_path).specs
 }
@@ -272,6 +296,10 @@ fn load_terminal_fig_specs(settings_path: &std::path::Path) -> TerminalFigSpecCa
         None => Vec::new(),
     };
     let mut specs = built_in_terminal_fig_specs();
+    let mut positions = std::collections::HashMap::new();
+    for (i, s) in specs.iter().enumerate() {
+        positions.entry(s.name.clone()).or_insert(i);
+    }
     let mut user_count = 0;
     for config in configs
         .into_iter()
@@ -279,13 +307,15 @@ fn load_terminal_fig_specs(settings_path: &std::path::Path) -> TerminalFigSpecCa
     {
         let custom = TerminalFigSpec::from(config);
         user_count += 1;
-        if let Some(existing) = specs.iter_mut().find(|spec| spec.name == custom.name) {
-            *existing = custom;
+        if let Some(&pos) = positions.get(&custom.name) {
+            specs[pos] = custom;
         } else {
+            positions.insert(custom.name.clone(), specs.len());
             specs.push(custom);
         }
     }
     let snapshot = TerminalFigSpecCache {
+        index: Arc::new(super::fig_provider::FigIndex::new(&specs)),
         path,
         modified,
         specs: specs.into(),

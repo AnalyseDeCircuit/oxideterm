@@ -74,6 +74,20 @@ impl WorkspaceApp {
         if !snapshot.supports_suggestions() {
             return Vec::new();
         }
+        if mode == CompactSuggestionMode::Automatic
+            && self
+                .settings_store
+                .settings()
+                .terminal
+                .command_bar
+                .smart_completion
+        {
+            oxideterm_gpui_terminal_tools::TerminalTools::refresh_fig_specs(
+                self.terminal_tools.clone(),
+                self.settings_store.path(),
+                cx,
+            );
+        }
         let draft = self
             .terminal_command_sender
             .read(cx)

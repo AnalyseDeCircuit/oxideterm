@@ -4,14 +4,41 @@ use super::{
 };
 use crate::TerminalShellParseResult;
 
+#[derive(Default)]
+pub(super) struct FigIndex {
+    commands: std::collections::HashMap<String, usize>,
+    subcommands: Vec<std::collections::HashMap<String, usize>>,
+}
+impl FigIndex {
+    pub(super) fn new(specs: &[TerminalFigSpec]) -> Self {
+        let mut result = Self::default();
+        for (i, s) in specs.iter().enumerate() {
+            result.commands.entry(s.name.clone()).or_insert(i);
+            let mut subs = std::collections::HashMap::new();
+            for (j, sub) in s.subcommands.iter().enumerate() {
+                subs.entry(sub.name.clone()).or_insert(j);
+            }
+            result.subcommands.push(subs);
+        }
+        result
+    }
+}
 pub fn terminal_command_fig_suggestions(
     parsed: &TerminalShellParseResult,
     specs: &[TerminalFigSpec],
 ) -> Vec<TerminalCommandSuggestion> {
+    suggestions(parsed, specs, None)
+}
+pub(super) fn suggestions(
+    parsed: &TerminalShellParseResult,
+    specs: &[TerminalFigSpec],
+    index: Option<&FigIndex>,
+) -> Vec<TerminalCommandSuggestion> {
     if !parsed.reliable {
         return Vec::new();
     }
-    let query = parsed.current_token.value.as_str();
+    let folded = zeroize::Zeroizing::new(parsed.current_token.value.to_lowercase());
+    let query = folded.as_str();
     if parsed.current_token_index <= 0 {
         if query.is_empty() {
             return Vec::new();
@@ -39,25 +66,35 @@ pub fn terminal_command_fig_suggestions(
     let Some(command_name) = parsed.command_name.as_deref() else {
         return Vec::new();
     };
-    let Some(spec) = specs
-        .iter()
-        .find(|candidate| candidate.name == command_name)
-    else {
-        return Vec::new();
+    let pos = match index {
+        Some(idx) => idx.commands.get(command_name).copied(),
+        None => specs
+            .iter()
+            .position(|candidate| candidate.name == command_name),
     };
-
-    let active_subcommand = active_fig_subcommand(parsed, spec);
+    let Some(pos) = pos else { return Vec::new() };
+    let spec = &specs[pos];
+    let active_subcommand = match index {
+        Some(idx) if parsed.current_token_index > 1 => parsed.tokens
+            [1..parsed.current_token_index as usize]
+            .iter()
+            .find_map(|t| {
+                idx.subcommands[pos]
+                    .get(&t.value)
+                    .map(|&i| &spec.subcommands[i])
+            }),
+        Some(_) => None,
+        None => active_fig_subcommand(parsed, spec),
+    };
     let mut suggestions = Vec::new();
     if query.starts_with('-') {
-        let mut options = Vec::new();
-        if let Some(subcommand) = active_subcommand {
-            options.extend(subcommand.options.iter().cloned());
-        }
-        options.extend(spec.options.iter().cloned());
-        for option in options {
-            if !terminal_matches_prefix(&option.name, query) {
-                continue;
-            }
+        for option in active_subcommand
+            .into_iter()
+            .flat_map(|s| &s.options)
+            .chain(&spec.options)
+            .filter(|o| terminal_matches_prefix(&o.name, query))
+            .take(12)
+        {
             suggestions.push(TerminalCommandSuggestion {
                 kind: TerminalCommandSuggestionKind::Option,
                 label: option.name.clone(),
@@ -66,7 +103,7 @@ pub fn terminal_command_fig_suggestions(
                 } else {
                     option.name.clone()
                 },
-                description: option.description,
+                description: option.description.clone(),
                 executable: false,
                 replacement: parsed.current_token.start..parsed.current_token.end,
                 group_label_key: "terminal.command_bar.group_option",
@@ -76,15 +113,16 @@ pub fn terminal_command_fig_suggestions(
                 inline_safe: true,
             });
         }
-        suggestions.truncate(12);
         return suggestions;
     }
 
     if active_subcommand.is_none() {
-        for subcommand in &spec.subcommands {
-            if !query.is_empty() && !terminal_matches_prefix(&subcommand.name, query) {
-                continue;
-            }
+        for subcommand in spec
+            .subcommands
+            .iter()
+            .filter(|s| query.is_empty() || terminal_matches_prefix(&s.name, query))
+            .take(12)
+        {
             suggestions.push(TerminalCommandSuggestion {
                 kind: TerminalCommandSuggestionKind::Subcommand,
                 label: subcommand.name.clone(),
@@ -100,7 +138,6 @@ pub fn terminal_command_fig_suggestions(
             });
         }
     }
-    suggestions.truncate(12);
     suggestions
 }
 
@@ -184,6 +221,5 @@ fn subcommand_token_index(
 }
 
 fn terminal_matches_prefix(value: &str, query: &str) -> bool {
-    let query = zeroize::Zeroizing::new(query.to_lowercase());
-    value.to_lowercase().starts_with(query.as_str())
+    value.to_lowercase().starts_with(query)
 }
