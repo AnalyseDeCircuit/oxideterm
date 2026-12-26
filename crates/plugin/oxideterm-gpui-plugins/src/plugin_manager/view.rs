@@ -411,10 +411,10 @@ impl ManagerPanel {
         Some(
             div()
                 .w_full()
-                .rounded(px(self.frame.tokens.radii.md))
+                .rounded(px(self.frame.tokens.radii.lg))
                 .border_1()
-                .border_color(rgba((border_color << 8) | 0x99))
-                .bg(rgb(theme.bg_panel))
+                .border_color(rgba((border_color << 8) | 0x66))
+                .bg(rgb(theme.bg_card))
                 .p(px(14.0))
                 .flex()
                 .flex_col()
@@ -546,7 +546,10 @@ impl ManagerPanel {
                                 div()
                                     .rounded(px(self.frame.tokens.radii.sm))
                                     .border_1()
-                                    .border_color(rgba((theme.border << 8) | 0x99))
+                                    .border_color(oxideterm_gpui_ui::chrome_seam_color(
+                                        &self.frame.tokens,
+                                        false,
+                                    ))
                                     .bg(rgb(theme.bg_card))
                                     .px(px(6.0))
                                     .py(px(1.0))

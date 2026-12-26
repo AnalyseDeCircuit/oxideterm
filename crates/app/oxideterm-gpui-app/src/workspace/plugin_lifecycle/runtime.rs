@@ -76,7 +76,6 @@ impl WorkspaceApp {
                         }
                         plugin_entity::PluginRuntimeAdapterRefresh::All => {
                             self.refresh_native_plugin_terminal_hooks(cx);
-                            self.refresh_native_plugin_terminal_input_interceptors(cx);
                         }
                     }
                 }
@@ -259,15 +258,22 @@ impl WorkspaceApp {
         &self,
         cx: &mut Context<Self>,
     ) -> plugin_runtime::NativeHostApiResolver {
+        let nodes = self.node_router.node_metadata_snapshots();
+        let profiler_node_connection_ids = native_plugin_profiler_node_connection_ids(self, &nodes);
         oxideterm_plugin_host_api::bridge::dispatch::HostServices {
-            snapshot: native_plugin_host_api_snapshot_from_workspace(self, cx),
+            snapshot: native_plugin_host_api_snapshot_from_workspace(
+                self,
+                nodes,
+                &profiler_node_connection_ids,
+                cx,
+            ),
             request_senders: self.plugin_entity.read(cx).runtime_request_senders(),
             sftp_router: self.node_router.clone(),
             forwarding_registry: self.forwarding_service.registry().clone(),
             runtime: self.forwarding_runtime.clone(),
             transfer_manager: self.sftp_transfer_manager.clone(),
             profiler_registry: self.host_tools.read(cx).profiler_registry().clone(),
-            profiler_node_connection_ids: native_plugin_profiler_node_connection_ids(self),
+            profiler_node_connection_ids,
             ide_snapshot: self.native_plugin_ide_snapshot(cx),
             ai_snapshot: self.native_plugin_ai_snapshot(cx),
             sync_connection_store: self.connection_store.clone(),
@@ -296,7 +302,13 @@ impl WorkspaceApp {
                 method,
                 args,
                 ..
-            } => self.handle_native_plugin_host_call(plugin_id, &namespace, &method, args, cx),
+            } => self.handle_native_plugin_host_call(
+                plugin_id,
+                &namespace,
+                &method,
+                std::sync::Arc::unwrap_or_clone(args),
+                cx,
+            ),
             plugin_runtime::PluginOutboundEffect::Progress {
                 registration_id,
                 value,

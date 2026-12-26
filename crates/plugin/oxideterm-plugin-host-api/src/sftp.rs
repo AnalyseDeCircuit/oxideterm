@@ -551,7 +551,7 @@ fn native_plugin_sftp_list_filter_arg(args: &Value) -> Result<Option<ListFilter>
     if filter.is_null() {
         return Ok(None);
     }
-    serde_json::from_value(filter.clone())
+    serde::Deserialize::deserialize(filter)
         .map(Some)
         .map_err(|error| {
             format!("sftp list_dir args.filter does not match the native ListFilter shape: {error}")

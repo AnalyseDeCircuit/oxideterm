@@ -75,7 +75,7 @@ fn discovery_process_failure_preserves_only_handed_off_host_ssh(cx: &mut TestApp
                     request_id: "tab".into(),
                     namespace: "ui".into(),
                     method: "openTab".into(),
-                    args: serde_json::json!({"tabId":"credentials"}),
+                    args: serde_json::json!({"tabId":"credentials"}).into(),
                 }],
             }),
         });

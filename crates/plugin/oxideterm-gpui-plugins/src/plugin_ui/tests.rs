@@ -63,6 +63,23 @@ fn plugin_schema_localizes_owned_labels_without_changing_command_identity() {
     let option = &schema.controls[0].options.as_ref().unwrap()[0];
     assert_eq!(option.label, "执行");
     assert_eq!(option.value["command"], "base64.encode");
+
+    let mut nested = serde_json::from_value(serde_json::json!({
+        "translations":{"en":{"run":"Run"}},
+        "sections":[{"id":"actions","title":"@run","controls":[
+            {"kind":"group","children":[{"kind":"table","rows":[{"@run":["@run","@missing"]}],
+             "columnDefs":[{"key":"cmd","label":"@run"}]}]}
+        ]}]
+    }))
+    .unwrap();
+    super::localize_native_plugin_schema(&mut nested, oxideterm_i18n::Locale::ZhCn);
+    assert_eq!(nested.sections[0].title.as_deref(), Some("Run"));
+    let table = &nested.sections[0].controls[0].children[0];
+    assert_eq!(
+        table.rows.as_ref().unwrap()[0]["@run"],
+        serde_json::json!(["Run", "@missing"])
+    );
+    assert_eq!(table.column_defs.as_ref().unwrap()[0].label, "Run");
 }
 
 #[test]

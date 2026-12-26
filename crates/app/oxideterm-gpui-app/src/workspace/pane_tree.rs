@@ -315,7 +315,7 @@ impl WorkspaceApp {
                 .unwrap_or_else(|error| error.into_inner())
                 .insert(session_id, handle);
         }
-        self.refresh_native_plugin_terminal_hooks(cx);
+        self.install_native_plugin_terminal_hooks(std::slice::from_ref(&pane), cx);
         // A newly registered pane has no stored toolbar state, so its chips
         // render the contributed default states with live plugin availability
         // without touching the states other panes display.
@@ -1187,6 +1187,7 @@ impl WorkspaceApp {
         if mounted {
             self.bind_terminal_location(target.tab_id, pane_id, session_id, cx);
             self.mark_manual_terminal_split(target.active_pane_id, session_id, cx);
+            self.persist_session_tree_snapshot();
             self.sync_sftp_sidebar_on_pane_selection(cx);
             self.needs_active_pane_focus = true;
             self.focus_active_pane(window, cx);

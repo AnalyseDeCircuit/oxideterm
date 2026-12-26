@@ -422,7 +422,7 @@ impl WorkspaceApp {
         self.stop_public_mcp_recordings_for_session(session, cx);
         self.plugin_entity
             .update(cx, |plugins, _| plugins.release_discovery_terminal(&old));
-        self.refresh_native_plugin_terminal_hooks(cx);
+        self.install_native_plugin_terminal_hooks(std::slice::from_ref(&pane), cx);
         Ok(next)
     }
 }

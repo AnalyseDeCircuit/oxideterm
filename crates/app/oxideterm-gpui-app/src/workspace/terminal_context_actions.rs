@@ -208,6 +208,7 @@ impl WorkspaceApp {
             pane.read(cx).shared_session(),
             cx,
         );
+        self.persist_session_tree_snapshot();
         self.terminal.update(cx, |terminal, _| {
             terminal
                 .broadcast

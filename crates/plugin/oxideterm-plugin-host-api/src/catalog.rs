@@ -1433,20 +1433,23 @@ pub static HOST_API_CATALOG: &[HostApiDescriptor] = &[
 
 /// Returns the catalog in its plugin-facing JSON representation.
 pub fn host_api_catalog_json() -> Value {
-    let version = oxideterm_environment::app_version();
-    Value::Array(
-        HOST_API_CATALOG
-            .iter()
-            .map(|descriptor| {
-                let mut value = serde_json::to_value(descriptor)
-                    .expect("static host API descriptors must serialize");
-                if let Some(map) = value.as_object_mut() {
-                    map.insert("since".to_string(), Value::String(version.to_string()));
-                }
-                value
-            })
-            .collect(),
-    )
+    static CATALOG: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
+        let version = oxideterm_environment::app_version();
+        Value::Array(
+            HOST_API_CATALOG
+                .iter()
+                .map(|descriptor| {
+                    let mut value = serde_json::to_value(descriptor)
+                        .expect("static host API descriptors must serialize");
+                    if let Some(map) = value.as_object_mut() {
+                        map.insert("since".to_string(), Value::String(version.to_string()));
+                    }
+                    value
+                })
+                .collect(),
+        )
+    });
+    CATALOG.clone()
 }
 
 /// Returns whether a capability controls at least one supported host API.

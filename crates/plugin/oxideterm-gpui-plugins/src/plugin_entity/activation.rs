@@ -2,6 +2,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+
+// The queued task owns credentials until the zeroizing protocol request takes them.
+struct ConnectionArguments(serde_json::Value);
+
+impl Drop for ConnectionArguments {
+    fn drop(&mut self) {
+        oxideterm_plugin_protocol::zeroize_json_value(&mut self.0);
+    }
+}
+
 impl PluginWorkspaceEntity {
     pub fn set_plugin_setting_value(
         &mut self,
@@ -171,17 +181,12 @@ impl PluginWorkspaceEntity {
         cancel: tokio_util::sync::CancellationToken,
         resolver: plugin_runtime::NativeHostApiResolver,
     ) {
-        let mut arguments = arguments;
+        let mut arguments = ConnectionArguments(arguments);
         let Some(generation) = self.runtime_generations.get(&plugin_id).copied() else {
-            oxideterm_plugin_protocol::zeroize_json_value(&mut arguments);
             return;
         };
         let host = self.runtime_hosts.for_plugin(&plugin_id);
         let delivery = self.runtime_delivery_tx.clone();
-        // The owned task and protocol request erase credentials even when activation is retired.
-        let encoded =
-            Zeroizing::new(serde_json::to_string(&arguments).expect("JSON value serializes"));
-        oxideterm_plugin_protocol::zeroize_json_value(&mut arguments);
         self.spawn_owned_task(async move {
             let mut host = tokio::select! {
                 _ = cancel.cancelled() => return,
@@ -189,8 +194,7 @@ impl PluginWorkspaceEntity {
             };
             if cancel.is_cancelled() || host.process_generation(&plugin_id) != Some(generation) { return; }
             host.set_host_api_resolver(resolver);
-            let arguments = serde_json::from_str(&encoded).expect("host serialized JSON");
-            drop(encoded);
+            let arguments = arguments.0.take();
             let result = host.dispatch_command(&plugin_id, "connection.open".into(), arguments, NATIVE_PLUGIN_LIFECYCLE_TIMEOUT).await;
             if result.is_err() {
                 // A timed-out stream cannot safely correlate later responses.

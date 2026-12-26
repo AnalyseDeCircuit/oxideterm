@@ -110,6 +110,17 @@ fn catalog_history_delivery_keeps_the_current_snapshot_and_page(cx: &mut TestApp
             cx,
         );
         assert!(entity.manager_state.marketplace_entries[0].history_pending());
+        // A page from the open view must not overwrite a newer cached catalog.
+        let mut newer = summary.clone();
+        newer.name = "Updated catalog".into();
+        plugin_host::NativePluginRegistry::cache_official_catalog(
+            &settings,
+            &plugin_host::NativePluginRegistryIndex {
+                version: 2,
+                plugins: vec![newer],
+            },
+        )
+        .unwrap();
         entity.manager_state.history_page_ids = vec![summary.id.clone()];
         entity.apply_manager_delivery(
             plugin_manager::NativePluginManagerDelivery::CatalogHistories {
@@ -124,6 +135,10 @@ fn catalog_history_delivery_keeps_the_current_snapshot_and_page(cx: &mut TestApp
             entity.manager_state.marketplace_entries[0].packages[0].download_url,
             "https://example.com/demo-1.zip"
         );
+        let cached = plugin_host::NativePluginRegistry::cached_official_catalog(&settings, &[])
+            .unwrap()
+            .unwrap();
+        assert_eq!(cached.plugins[0].name, "Updated catalog");
         assert!(!entity.manager_state.pending_histories.contains(&summary.id));
         let mut uninstalled = history;
         uninstalled.id = "com.example.other".into();
@@ -1073,7 +1088,7 @@ fn hidden_plugin_manager_keeps_runtime_and_reliable_deliveries_alive(cx: &mut Te
                 entity.subscription_samples(),
                 vec![PluginSubscriptionSample::Profiler]
             );
-            assert!(entity.runtime_profiler_metrics_due(Duration::from_secs(1)));
+            assert!(entity.runtime_profiler_metrics_due(Duration::from_secs(1), cx.background_executor().now()));
             entity.configure_subscription_samples(Vec::new(), None, cx);
         });
     assert_eq!(confirm_response_rx.try_recv(), Ok(true));
@@ -1308,14 +1323,65 @@ fn subscription_sampling_state_and_lifecycle_are_entity_owned(cx: &mut TestAppCo
         assert_eq!(previous, Some(serde_json::json!({"tabCount": 1})));
         assert_eq!(current, next_layout);
 
-        assert!(entity.transfer_progress_due(Duration::from_secs(1)));
-        assert!(!entity.transfer_progress_due(Duration::from_secs(1)));
-        assert!(entity.runtime_profiler_metrics_due(Duration::from_secs(1)));
-        assert!(!entity.runtime_profiler_metrics_due(Duration::from_secs(1)));
+        let now = cx.background_executor().now();
+        assert!(entity.transfer_progress_due(Duration::from_secs(1), now));
+        assert!(!entity.transfer_progress_due(Duration::from_secs(1), now));
+        assert!(entity.runtime_profiler_metrics_due(Duration::from_secs(1), now));
+        assert!(!entity.runtime_profiler_metrics_due(Duration::from_secs(1), now));
         assert_eq!(entity.advance_event_log_last_id(9), 7);
 
         entity.configure_subscription_samples(Vec::new(), None, cx);
         assert!(!entity.subscription_sampler_running);
         assert!(entity.subscription_samples().is_empty());
     });
+
+    use PluginSubscriptionSample::{Ai, Layout, Profiler};
+    let metrics =
+        |timestamp| serde_json::json!([{"nodeId":"node-a","metrics":{"timestamp":timestamp}}]);
+    let mut events = cx.events::<PluginWorkspaceEvent, _>(&entity);
+    entity.update(cx, |entity, cx| {
+        entity.configure_subscription_samples(
+            vec![
+                (Layout, initial_layout),
+                (Profiler, metrics(0)),
+                (Ai, serde_json::json!([])),
+            ],
+            None,
+            cx,
+        );
+        entity.request_subscription_samples(&[Ai]);
+        entity.request_subscription_samples(&[Ai]);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        events.try_recv().unwrap(),
+        PluginWorkspaceEvent::RuntimeSubscriptionSampleDue
+    );
+    entity.update(cx, |entity, cx| {
+        assert_eq!(entity.take_pending_subscription_samples(), vec![Ai]);
+        let first = entity.record_sample(Profiler, metrics(1), cx).unwrap();
+        assert_eq!(first.next, metrics(1));
+        assert!(entity.record_sample(Profiler, metrics(2), cx).is_none());
+    });
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_millis(900));
+    cx.run_until_parked();
+    assert!(events.try_recv().is_err());
+    cx.executor().advance_clock(Duration::from_millis(100));
+    cx.run_until_parked();
+    assert_eq!(
+        events.try_recv().unwrap(),
+        PluginWorkspaceEvent::RuntimeSubscriptionSampleDue
+    );
+    entity.update(cx, |entity, cx| {
+        assert_eq!(entity.take_pending_subscription_samples(), vec![Profiler]);
+        let final_change = entity.record_sample(Profiler, metrics(2), cx).unwrap();
+        assert_eq!(final_change.previous, Some(metrics(1)));
+        assert_eq!(final_change.next, metrics(2));
+        assert!(entity.record_sample(Profiler, metrics(3), cx).is_none());
+        entity.configure_subscription_samples(Vec::new(), None, cx);
+    });
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    assert!(events.try_recv().is_err());
 }

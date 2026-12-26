@@ -9,40 +9,36 @@ impl ManagerPanel {
         has_background: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (plugin_rows, diagnostics) = {
-            let plugins = self.plugin_entity.read(cx);
-            let registry = plugins.registry();
-            let dismissed_diagnostic_keys = &plugins.manager_state().dismissed_diagnostic_keys;
-            (
-                registry
-                    .plugins()
-                    .iter()
-                    .filter(|plugin| {
-                        native_plugin_tag_matches(
-                            native_plugin_tags_for_id(
-                                &plugin.manifest.id,
-                                &plugins.manager_state().marketplace_entries,
-                                registry,
-                            ),
-                            plugins.manager_state().installed_tag.as_deref(),
-                        )
-                    })
-                    .cloned()
-                    .collect::<Vec<_>>(),
-                registry
-                    .diagnostics()
-                    .iter()
-                    .filter(|diagnostic| {
-                        native_plugin_diagnostic_is_visible(diagnostic, dismissed_diagnostic_keys)
-                    })
-                    .cloned()
-                    .collect::<Vec<_>>(),
-            )
-        };
-        let installed_filter_active = self.plugin_manager_state(cx).installed_tag.is_some();
+        let plugins = self.plugin_entity.read(cx);
+        let registry = plugins.registry_snapshot();
+        let manager = plugins.manager_state();
+        let tag_index = native_plugin_tag_index(&manager.marketplace_entries);
+        let mut tags = Vec::new();
+        let plugin_rows = registry
+            .plugins()
+            .iter()
+            .filter(|plugin| {
+                let id = plugin.manifest.id.as_str();
+                let values = tag_index
+                    .get(id)
+                    .copied()
+                    .unwrap_or_else(|| registry.installed_tags(plugin));
+                tags.extend(values.iter().map(String::as_str));
+                native_plugin_tag_matches(values, manager.installed_tag.as_deref())
+            })
+            .collect::<Vec<_>>();
+        let tags = native_plugin_filter_tags(tags.into_iter());
+        let diagnostics = registry
+            .diagnostics()
+            .iter()
+            .filter(|diagnostic| {
+                native_plugin_diagnostic_is_visible(diagnostic, &manager.dismissed_diagnostic_keys)
+            })
+            .collect::<Vec<_>>();
+        let installed_filter_active = manager.installed_tag.is_some();
         let card = self
             .plugin_page()
-            .installed(self.render_plugin_tag_filter(NativePluginManagerTab::Installed, cx))
+            .installed(self.render_plugin_tag_filter(NativePluginManagerTab::Installed, tags, cx))
             .when(
                 self.plugin_manager_state(cx).installed_tag.as_deref() == Some("acp"),
                 |card| card.child(self.host.control(ManagerControl::AcpSettings, cx)),

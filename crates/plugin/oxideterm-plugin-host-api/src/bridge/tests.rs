@@ -541,6 +541,65 @@ fn sync_plugin_export_projects_shared_logins_and_filters_selected_settings() {
 }
 
 #[test]
+fn transfer_subscriptions_deliver_transitions_once_per_registration() {
+    use super::subscriptions::{PluginSubscriptionSample, SampleChange, Subscriptions};
+    let mut registry = test_host_api_snapshot_with_declared_api_commands().registry;
+    for (id, method) in [
+        ("watch", "onProgress"),
+        ("done-a", "onComplete"),
+        ("done-b", "onComplete"),
+        ("failed", "onError"),
+    ] {
+        Arc::make_mut(&mut registry)
+            .apply_runtime_registration(plugin_runtime::PluginRegistration {
+                plugin_id: "com.example.demo".into(),
+                registration_id: id.into(),
+                kind: plugin_runtime::PluginRegistrationKind::EventSubscription,
+                metadata: json!({"namespace":"transfers", "method":method}),
+            })
+            .unwrap();
+    }
+    let mut delivered = Vec::new();
+    Subscriptions::new(&registry, |_, name, event| {
+        delivered.push((name.to_owned(), event));
+    })
+    .changes(SampleChange {
+        kind: PluginSubscriptionSample::Transfers,
+        previous: Some(
+            json!([{"id":"old","state":"completed"},{"id":"finished","state":"active"}]),
+        ),
+        next: json!([
+            {"id":"old","state":"completed"},
+            {"id":"broken","state":"error"},
+            {"id":"copy","state":"active","transferred":22},
+            {"id":"finished","state":"completed"}
+        ]),
+        progress_due: true,
+    });
+    assert_eq!(
+        delivered,
+        vec![
+            (
+                "transfers.progress".to_string(),
+                json!({"id":"copy","state":"active","transferred":22,"registrationId":"watch"})
+            ),
+            (
+                "transfers.complete".to_string(),
+                json!({"id":"finished","state":"completed","registrationId":"done-a"})
+            ),
+            (
+                "transfers.complete".to_string(),
+                json!({"id":"finished","state":"completed","registrationId":"done-b"})
+            ),
+            (
+                "transfers.error".to_string(),
+                json!({"id":"broken","state":"error","registrationId":"failed"})
+            ),
+        ]
+    );
+}
+
+#[test]
 fn profiler_history_limits_and_subscription_filters_are_node_scoped() {
     let registry = ProfilerRegistry::new();
     registry.start("conn-1");
@@ -807,6 +866,23 @@ fn ai_host_calls_return_sanitized_messages_and_provider_info() {
     assert_eq!(messages.as_array().unwrap().len(), 1);
     assert_eq!(messages[0]["role"], "user");
     assert_eq!(messages[0]["content"], "Authorization: Bearer [REDACTED]");
+
+    let sample = crate::ai::native_plugin_ai_message_sample(&chat);
+    let events = crate::ai::native_plugin_ai_new_message_events(sample.clone(), &json!([]))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        events,
+        vec![json!({
+            "conversationId": "conversation-1",
+            "messageId": "message-user-1",
+            "role": "user"
+        })]
+    );
+    assert!(
+        crate::ai::native_plugin_ai_new_message_events(sample.clone(), &sample)
+            .next()
+            .is_none()
+    );
 
     let active_provider_response = native_plugin_ai_response(
         plugin_runtime::PluginHostCall {

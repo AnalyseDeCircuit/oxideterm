@@ -157,74 +157,45 @@ fn native_plugin_transfer_state_label(state: BackgroundTransferState) -> &'stati
     }
 }
 
-pub fn native_plugin_transfer_state_map(
-    transfers: &Value,
-) -> HashMap<String, BackgroundTransferState> {
+pub(crate) fn native_plugin_transfer_state_map(transfers: &Value) -> HashMap<&str, &str> {
     transfers
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|transfer| {
-            let id = transfer.get("id").and_then(Value::as_str)?;
-            let state = transfer
-                .get("state")
-                .and_then(Value::as_str)
-                .and_then(native_plugin_transfer_state_from_label)?;
-            Some((id.to_string(), state))
+            Some((
+                transfer.get("id")?.as_str()?,
+                transfer.get("state")?.as_str()?,
+            ))
         })
         .collect()
 }
 
-fn native_plugin_transfer_state_from_label(state: &str) -> Option<BackgroundTransferState> {
-    match state {
-        "pending" => Some(BackgroundTransferState::Pending),
-        "active" => Some(BackgroundTransferState::Active),
-        "paused" => Some(BackgroundTransferState::Paused),
-        "completed" => Some(BackgroundTransferState::Completed),
-        "cancelled" => Some(BackgroundTransferState::Cancelled),
-        "error" => Some(BackgroundTransferState::Error),
-        _ => None,
-    }
-}
-
-pub fn native_plugin_transfer_values_by_state(
-    transfers: &Value,
+pub(crate) fn native_plugin_transfer_values_by_state<'a>(
+    transfers: &'a Value,
     state: BackgroundTransferState,
-) -> Vec<Value> {
+    previous: Option<&'a HashMap<&str, &str>>,
+) -> impl Iterator<Item = &'a Value> {
+    let target = native_plugin_transfer_state_label(state);
     transfers
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|transfer| {
-            transfer
-                .get("state")
-                .and_then(Value::as_str)
-                .and_then(native_plugin_transfer_state_from_label)
-                == Some(state)
+        .filter(move |transfer| {
+            transfer.get("state").and_then(Value::as_str) == Some(target)
+                && previous.is_none_or(|states| {
+                    transfer
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .is_some_and(|id| states.get(id).copied() != Some(target))
+                })
         })
-        .cloned()
-        .collect()
 }
 
-pub fn native_plugin_transfer_transition_values(
-    transfers: &Value,
-    previous_states: &HashMap<String, BackgroundTransferState>,
-    next_states: &HashMap<String, BackgroundTransferState>,
-    target_state: BackgroundTransferState,
-) -> Vec<Value> {
-    transfers
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|transfer| {
-            let Some(id) = transfer.get("id").and_then(Value::as_str) else {
-                return false;
-            };
-            next_states.get(id) == Some(&target_state)
-                && previous_states.get(id) != Some(&target_state)
-        })
-        .cloned()
-        .collect()
+pub fn native_plugin_has_active_transfer(transfers: &Value) -> bool {
+    native_plugin_transfer_values_by_state(transfers, BackgroundTransferState::Active, None)
+        .next()
+        .is_some()
 }
 
 pub fn native_plugin_transfer_progress_due(

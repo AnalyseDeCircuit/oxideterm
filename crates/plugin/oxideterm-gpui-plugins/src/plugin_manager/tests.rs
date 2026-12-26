@@ -150,6 +150,7 @@ fn dynamic_plugin_tags_filter_installed_ids_without_a_category_allowlist() {
     second.id = "com.example.second".into();
     second.tags = Some(vec!["preview".into(), "PREVIEW".into()]);
     let entries = [first, second];
+    let tags = native_plugin_tag_index(&entries);
     assert_eq!(
         native_plugin_filter_tags(
             entries
@@ -181,7 +182,12 @@ fn dynamic_plugin_tags_filter_installed_ids_without_a_category_allowlist() {
         ]
         .into_iter()
         .filter(|id| {
-            native_plugin_tag_matches(native_plugin_tags_for_id(id, &entries, &registry), selected)
+            native_plugin_tag_matches(
+                tags.get(id)
+                    .copied()
+                    .unwrap_or_else(|| registry.catalog_tags(id)),
+                selected,
+            )
         })
         .collect::<Vec<_>>();
         assert_eq!(actual, expected, "{selected:?}");
@@ -235,7 +241,7 @@ fn marketplace_sorting_uses_release_and_listing_dates_before_pagination() {
             ["c", "e", "a", "b", "d"],
         ),
     ] {
-        let mut sorted = entries.clone();
+        let mut sorted = entries.iter().collect::<Vec<_>>();
         sort_plugin_marketplace_entries(&mut sorted, sort);
         assert_eq!(
             sorted

@@ -391,38 +391,103 @@ pub fn localize_native_plugin_schema(
     let locale = native_plugin_locale_tag(locale);
     let Some(messages) = schema
         .translations
-        .get(locale)
-        .or_else(|| schema.translations.get("en"))
-        .cloned()
+        .remove(locale)
+        .or_else(|| schema.translations.remove("en"))
     else {
         return;
     };
     schema.translations.clear();
-    fn translate(value: &mut serde_json::Value, messages: &HashMap<String, String>) {
+
+    fn text(value: &mut String, messages: &HashMap<String, String>) {
+        if let Some(translated) = value.strip_prefix('@').and_then(|key| messages.get(key)) {
+            value.clone_from(translated);
+        }
+    }
+
+    fn dynamic(value: &mut serde_json::Value, messages: &HashMap<String, String>) {
         match value {
-            serde_json::Value::String(text) => {
-                if let Some(translated) = text.strip_prefix('@').and_then(|key| messages.get(key)) {
-                    *text = translated.clone();
-                }
-            }
+            serde_json::Value::String(s) => text(s, messages),
             serde_json::Value::Array(items) => {
                 for item in items {
-                    translate(item, messages)
+                    dynamic(item, messages);
                 }
             }
             serde_json::Value::Object(items) => {
                 for item in items.values_mut() {
-                    translate(item, messages)
+                    dynamic(item, messages);
                 }
             }
             _ => {}
         }
     }
-    if let Ok(mut value) = serde_json::to_value(&*schema) {
-        translate(&mut value, &messages);
-        if let Ok(localized) = serde_json::from_value(value) {
-            *schema = localized;
+
+    // The published schema allows translation tokens in any string value,
+    // including nested data, but never translates object keys.
+    fn controls(
+        items: &mut [plugin_host::NativePluginDeclarativeUiControl],
+        messages: &HashMap<String, String>,
+    ) {
+        for c in items {
+            text(&mut c.kind, messages);
+            for s in [
+                &mut c.discovery_use,
+                &mut c.id,
+                &mut c.label,
+                &mut c.description,
+                &mut c.placeholder,
+                &mut c.icon,
+                &mut c.tooltip,
+                &mut c.variant,
+                &mut c.tone,
+                &mut c.size,
+                &mut c.gap,
+                &mut c.text,
+                &mut c.language,
+                &mut c.row_key,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                text(s, messages);
+            }
+            for s in c.columns.iter_mut().chain(&mut c.secret_scope).flatten() {
+                text(s, messages);
+            }
+            for value in c.value.iter_mut().chain(c.rows.iter_mut().flatten()) {
+                dynamic(value, messages);
+            }
+            for option in c.options.iter_mut().flatten() {
+                text(&mut option.label, messages);
+                dynamic(&mut option.value, messages);
+            }
+            for column in c.column_defs.iter_mut().flatten() {
+                text(&mut column.key, messages);
+                text(&mut column.label, messages);
+                if let Some(style) = &mut column.style {
+                    text(style, messages);
+                }
+            }
+            controls(&mut c.children, messages);
         }
+    }
+
+    text(&mut schema.kind, &messages);
+    for s in [&mut schema.title, &mut schema.description]
+        .into_iter()
+        .flatten()
+    {
+        text(s, &messages);
+    }
+    controls(&mut schema.controls, &messages);
+    for section in &mut schema.sections {
+        text(&mut section.id, &messages);
+        for s in [&mut section.title, &mut section.description]
+            .into_iter()
+            .flatten()
+        {
+            text(s, &messages);
+        }
+        controls(&mut section.controls, &messages);
     }
 }
 

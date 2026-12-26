@@ -4,17 +4,14 @@
 //! Turn workspace samples into per-registration payloads without holding a UI entity borrow.
 use super::snapshots::native_plugin_event_log_entry_snapshot;
 use crate::{
-    ai::{native_plugin_ai_message_count_map, native_plugin_ai_new_message_events},
+    ai::native_plugin_ai_new_message_events,
     ide::{native_plugin_ide_active_file_path, native_plugin_ide_file_map},
     profiler::{
         native_plugin_profiler_changed_metric_entries, native_plugin_profiler_timestamp_map,
         native_plugin_subscription_allows_node,
     },
     readonly::native_plugin_session_state_map,
-    transfers::{
-        native_plugin_transfer_state_map, native_plugin_transfer_transition_values,
-        native_plugin_transfer_values_by_state,
-    },
+    transfers::{native_plugin_transfer_state_map, native_plugin_transfer_values_by_state},
 };
 use oxideterm_notification_center::EventLogEntry;
 use oxideterm_plugin_registry::{
@@ -131,17 +128,32 @@ impl<'a, F: FnMut(String, &str, Value)> Subscriptions<'a, F> {
         self.deliver(name, None, None, payload);
     }
 
-    fn deliver(&mut self, name: &str, plugin: Option<&str>, node: Option<&str>, payload: Value) {
-        for subscription in &self.registry.contributions().runtime_event_subscriptions {
-            if subscription.event != name
-                || plugin.is_some_and(|id| subscription.plugin_id != id)
-                || node.is_some_and(|id| {
-                    !native_plugin_subscription_allows_node(subscription.filter.as_ref(), id)
-                })
-            {
-                continue;
-            }
-            let mut event_payload = payload.clone();
+    fn deliver(
+        &mut self,
+        name: &str,
+        plugin: Option<&str>,
+        node: Option<&str>,
+        mut payload: Value,
+    ) {
+        let mut recipients = self
+            .registry
+            .contributions()
+            .runtime_event_subscriptions
+            .iter()
+            .filter(|subscription| {
+                subscription.event == name
+                    && plugin.is_none_or(|id| subscription.plugin_id == id)
+                    && node.is_none_or(|id| {
+                        native_plugin_subscription_allows_node(subscription.filter.as_ref(), id)
+                    })
+            })
+            .peekable();
+        while let Some(subscription) = recipients.next() {
+            let mut event_payload = if recipients.peek().is_some() {
+                payload.clone()
+            } else {
+                payload.take()
+            };
             if let Value::Object(fields) = &mut event_payload {
                 fields.insert(
                     "registrationId".into(),
@@ -163,9 +175,9 @@ impl<'a, F: FnMut(String, &str, Value)> Subscriptions<'a, F> {
         // Progress is periodic even when the transfer state did not change.
         if kind == Transfers && progress_due {
             for transfer in
-                native_plugin_transfer_values_by_state(&next, BackgroundTransferState::Active)
+                native_plugin_transfer_values_by_state(&next, BackgroundTransferState::Active, None)
             {
-                self.emit(NATIVE_PLUGIN_TRANSFER_PROGRESS_EVENT, transfer);
+                self.emit(NATIVE_PLUGIN_TRANSFER_PROGRESS_EVENT, transfer.clone());
             }
         }
         let Some(previous) = previous else {
@@ -179,9 +191,7 @@ impl<'a, F: FnMut(String, &str, Value)> Subscriptions<'a, F> {
             Profiler => self.metrics(previous, next),
             Ide => self.ide(previous, next),
             Ai => {
-                let previous_counts = native_plugin_ai_message_count_map(&previous);
-
-                for event in native_plugin_ai_new_message_events(&next, &previous_counts) {
+                for event in native_plugin_ai_new_message_events(next, &previous) {
                     // AI message events intentionally omit message content; plugins can
                     // explicitly request sanitized history through ctx.ai.getMessages.
                     self.emit(NATIVE_PLUGIN_AI_MESSAGE_EVENT, event);
@@ -228,8 +238,7 @@ impl<'a, F: FnMut(String, &str, Value)> Subscriptions<'a, F> {
     }
 
     fn transfers(&mut self, previous: Value, transfers: Value) {
-        let previous_states = native_plugin_transfer_state_map(&previous);
-        let next_states = native_plugin_transfer_state_map(&transfers);
+        let mut previous_states = None;
         for (name, state) in [
             (
                 NATIVE_PLUGIN_TRANSFER_COMPLETE_EVENT,
@@ -241,13 +250,12 @@ impl<'a, F: FnMut(String, &str, Value)> Subscriptions<'a, F> {
             ),
         ] {
             if has_subscribers(self.registry, name) {
-                for transfer in native_plugin_transfer_transition_values(
-                    &transfers,
-                    &previous_states,
-                    &next_states,
-                    state,
-                ) {
-                    self.emit(name, transfer);
+                let states = previous_states
+                    .get_or_insert_with(|| native_plugin_transfer_state_map(&previous));
+                for transfer in
+                    native_plugin_transfer_values_by_state(&transfers, state, Some(states))
+                {
+                    self.emit(name, transfer.clone());
                 }
             }
         }

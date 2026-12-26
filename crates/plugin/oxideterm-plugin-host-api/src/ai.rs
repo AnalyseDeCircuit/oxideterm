@@ -141,45 +141,34 @@ pub fn native_plugin_ai_snapshot_value(
         })
         .unwrap_or_default();
     let mut messages_by_conversation = Map::new();
+    let mut conversations = Vec::with_capacity(chat.conversations.len());
     for conversation in &chat.conversations {
-        messages_by_conversation.insert(
-            conversation.id.clone(),
-            Value::Array(
-                conversation
-                    .messages
-                    .iter()
-                    .filter_map(native_plugin_ai_message_snapshot)
-                    .collect(),
-            ),
-        );
-    }
-    json!({
-        "conversations": chat
-            .conversations
+        let messages: Vec<_> = conversation
+            .messages
             .iter()
-            .map(native_plugin_ai_conversation_snapshot)
-            .collect::<Vec<_>>(),
-        "messagesByConversation": messages_by_conversation,
-        "activeProvider": active_provider_value,
-        "availableModels": available_models,
-    })
-}
-
-fn native_plugin_ai_conversation_snapshot(conversation: &oxideterm_ai::AiConversation) -> Value {
-    // The plugin API does not expose tool-role messages, so the count follows
-    // the sanitized message projection used by getMessages and onMessage.
-    let visible_message_count = conversation
-        .messages
-        .iter()
-        .filter_map(native_plugin_ai_message_snapshot)
-        .count();
-    json!({
-        "id": &conversation.id,
-        "title": &conversation.title,
-        "messageCount": visible_message_count,
-        "createdAt": conversation.created_at_ms,
-        "updatedAt": conversation.updated_at_ms,
-    })
+            .filter_map(native_plugin_ai_message_snapshot)
+            .collect();
+        conversations.push(json!({
+            "id": &conversation.id,
+            "title": &conversation.title,
+            "messageCount": messages.len(),
+            "createdAt": conversation.created_at_ms,
+            "updatedAt": conversation.updated_at_ms,
+        }));
+        messages_by_conversation.insert(conversation.id.clone(), Value::Array(messages));
+    }
+    Value::Object(Map::from_iter([
+        ("conversations".into(), Value::Array(conversations)),
+        (
+            "messagesByConversation".into(),
+            Value::Object(messages_by_conversation),
+        ),
+        (
+            "activeProvider".into(),
+            active_provider_value.unwrap_or(Value::Null),
+        ),
+        ("availableModels".into(), Value::Array(available_models)),
+    ]))
 }
 
 fn native_plugin_ai_message_snapshot(message: &oxideterm_ai::AiChatMessage) -> Option<Value> {
@@ -201,58 +190,68 @@ fn native_plugin_ai_role_label(role: oxideterm_ai::AiChatRole) -> Option<&'stati
     }
 }
 
-pub fn native_plugin_ai_message_count_map(snapshot: &Value) -> HashMap<String, usize> {
+// Subscription samples never retain bodies, even while the last message is streaming.
+pub fn native_plugin_ai_message_sample(chat: &oxideterm_ai::AiChatState) -> Value {
+    Value::Array(
+        chat.conversations
+            .iter()
+            .filter_map(|conversation| {
+                let mut count = 0usize;
+                let mut last = None;
+                for message in &conversation.messages {
+                    if let Some(role) = native_plugin_ai_role_label(message.role) {
+                        count += 1;
+                        last = Some((&message.id, role));
+                    }
+                }
+                let (id, role) = last?;
+                Some(json!({
+                    "conversationId": &conversation.id,
+                    "messageCount": count,
+                    "messageId": id,
+                    "role": role,
+                }))
+            })
+            .collect(),
+    )
+}
+
+fn native_plugin_ai_message_count_map(snapshot: &Value) -> HashMap<&str, u64> {
     snapshot
-        .get("conversations")
-        .and_then(Value::as_array)
+        .as_array()
         .into_iter()
         .flatten()
         .filter_map(|conversation| {
-            let id = conversation.get("id").and_then(Value::as_str)?;
+            let id = conversation.get("conversationId").and_then(Value::as_str)?;
             let count = conversation
                 .get("messageCount")
                 .and_then(Value::as_u64)
-                .unwrap_or_default() as usize;
-            Some((id.to_string(), count))
+                .unwrap_or_default();
+            Some((id, count))
         })
         .collect()
 }
 
-pub fn native_plugin_ai_new_message_events(
-    snapshot: &Value,
-    previous_counts: &HashMap<String, usize>,
-) -> Vec<Value> {
-    let Some(conversations) = snapshot.get("conversations").and_then(Value::as_array) else {
-        return Vec::new();
+pub(crate) fn native_plugin_ai_new_message_events(
+    snapshot: Value,
+    previous: &Value,
+) -> impl Iterator<Item = Value> + '_ {
+    let previous_counts = native_plugin_ai_message_count_map(previous);
+    let messages = match snapshot {
+        Value::Array(messages) => messages,
+        _ => Vec::new(),
     };
-    conversations
-        .iter()
-        .filter_map(|conversation| {
-            let conversation_id = conversation.get("id").and_then(Value::as_str)?;
-            let count = conversation
-                .get("messageCount")
-                .and_then(Value::as_u64)
-                .unwrap_or_default() as usize;
-            if count
-                <= previous_counts
-                    .get(conversation_id)
-                    .copied()
-                    .unwrap_or_default()
-            {
-                return None;
-            }
-            let message = snapshot
-                .get("messagesByConversation")
-                .and_then(|messages| messages.get(conversation_id))
-                .and_then(Value::as_array)
-                .and_then(|messages| messages.last())?;
-            Some(json!({
-                "conversationId": conversation_id,
-                "messageId": message.get("id").and_then(Value::as_str).unwrap_or_default(),
-                "role": message.get("role").and_then(Value::as_str).unwrap_or_default(),
-            }))
+    messages.into_iter().filter_map(move |message| {
+        let count = message.get("messageCount")?.as_u64()?;
+        let id = message.get("conversationId")?.as_str()?;
+        (count > previous_counts.get(id).copied().unwrap_or_default()).then(|| {
+            json!({
+                "conversationId": id,
+                "messageId": message["messageId"],
+                "role": message["role"],
+            })
         })
-        .collect()
+    })
 }
 
 #[cfg(test)]

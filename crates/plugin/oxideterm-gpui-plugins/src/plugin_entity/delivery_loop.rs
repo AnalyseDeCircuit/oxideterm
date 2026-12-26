@@ -118,6 +118,8 @@ impl PluginWorkspaceEntity {
         self.subscription_sampler_running = false;
         self.subscription_sampler_generation = self.subscription_sampler_generation.wrapping_add(1);
         self.subscription_sampler_task.take();
+        self.sample_timers.clear();
+        self.pending_samples.set(0);
         self.subscription_samples.clear();
         self.subscription_snapshots.clear();
 
@@ -245,6 +247,10 @@ impl PluginWorkspaceEntity {
         let sample_kinds = samples.iter().map(|(kind, _)| *kind).collect::<Vec<_>>();
         self.subscription_samples = sample_kinds;
         self.subscription_snapshots = samples.into_iter().collect();
+        self.sample_timers.clear();
+        self.pending_samples.set(0);
+        self.runtime_profiler_last_emitted = None;
+        self.transfer_progress_last_emitted = None;
         if let Some(last_id) = event_log_last_id {
             self.event_log_last_id = last_id;
         }
@@ -258,13 +264,14 @@ impl PluginWorkspaceEntity {
             return;
         }
         if self.subscription_sampler_running {
-            self.subscription_wake.mark();
+            self.request_subscription_sample();
             return;
         }
 
         self.subscription_sampler_running = true;
         self.subscription_sampler_generation = self.subscription_sampler_generation.wrapping_add(1);
         self.subscription_wake = delivery::ActiveDeliveryWake::default();
+        self.request_subscription_samples(&[PluginSubscriptionSample::Transfers]);
         let generation = self.subscription_sampler_generation;
         let wake = self.subscription_wake.clone();
         self.subscription_sampler_task = Some(cx.spawn(async move |entity, cx| {
@@ -272,20 +279,20 @@ impl PluginWorkspaceEntity {
             // and coalesce bursts within one 80ms window.
             let mut last_sampled_at: Option<Instant> = None;
             loop {
-                if !wake.take() {
+                while !wake.take() {
                     if wake.is_stopped() {
-                        break;
+                        return;
                     }
                     wake.wait().await;
-                    if wake.is_stopped() && !wake.take() {
-                        break;
-                    }
                 }
                 if let Some(last) = last_sampled_at {
-                    let remaining =
-                        NATIVE_PLUGIN_DELIVERY_COALESCE_INTERVAL.saturating_sub(last.elapsed());
+                    let remaining = NATIVE_PLUGIN_DELIVERY_COALESCE_INTERVAL.saturating_sub(
+                        cx.background_executor()
+                            .now()
+                            .saturating_duration_since(last),
+                    );
                     if !remaining.is_zero() {
-                        Timer::after(remaining).await;
+                        cx.background_executor().timer(remaining).await;
                         if wake.is_stopped() {
                             break;
                         }
@@ -300,26 +307,55 @@ impl PluginWorkspaceEntity {
                         {
                             return false;
                         }
-                        cx.emit(PluginWorkspaceEvent::RuntimeSubscriptionSampleDue);
+                        if entity.pending_samples.get() != 0 {
+                            cx.emit(PluginWorkspaceEvent::RuntimeSubscriptionSampleDue);
+                        }
                         true
                     })
                     .unwrap_or(false);
                 if !keep_running {
                     break;
                 }
-                last_sampled_at = Some(Instant::now());
+                last_sampled_at = Some(cx.background_executor().now());
             }
         }));
     }
 
     pub fn request_subscription_sample(&self) {
-        if self.subscription_sampler_running {
+        self.request_subscription_samples(self.subscription_samples());
+    }
+
+    pub fn request_subscription_samples(&self, kinds: &[PluginSubscriptionSample]) {
+        if !self.subscription_sampler_running {
+            return;
+        }
+        let pending = self.pending_samples.get();
+        let mut next = pending;
+        for &kind in kinds {
+            if self.subscription_snapshots.contains_key(&kind)
+                && !(kind == PluginSubscriptionSample::Profiler
+                    && self.sample_timers.contains_key(&kind))
+            {
+                next |= 1 << kind as u8;
+            }
+        }
+        if next != pending {
+            self.pending_samples.set(next);
             self.subscription_wake.mark();
         }
     }
 
-    pub fn subscription_samples(&self) -> Vec<PluginSubscriptionSample> {
-        self.subscription_samples.clone()
+    pub fn subscription_samples(&self) -> &[PluginSubscriptionSample] {
+        &self.subscription_samples
+    }
+
+    pub fn take_pending_subscription_samples(&self) -> Vec<PluginSubscriptionSample> {
+        let pending = self.pending_samples.take();
+        self.subscription_samples
+            .iter()
+            .copied()
+            .filter(|&kind| pending & (1 << kind as u8) != 0)
+            .collect()
     }
 
     pub fn update_subscription_snapshot(
@@ -338,24 +374,24 @@ impl PluginWorkspaceEntity {
         (Some(previous), next)
     }
 
-    pub fn transfer_progress_due(&mut self, interval: Duration) -> bool {
+    pub fn transfer_progress_due(&mut self, interval: Duration, now: Instant) -> bool {
         let due = self
             .transfer_progress_last_emitted
-            .map(|last_emitted| last_emitted.elapsed() >= interval)
+            .map(|last_emitted| now.saturating_duration_since(last_emitted) >= interval)
             .unwrap_or(true);
         if due {
-            self.transfer_progress_last_emitted = Some(Instant::now());
+            self.transfer_progress_last_emitted = Some(now);
         }
         due
     }
 
-    pub fn runtime_profiler_metrics_due(&mut self, interval: Duration) -> bool {
+    pub fn runtime_profiler_metrics_due(&mut self, interval: Duration, now: Instant) -> bool {
         let due = self
             .runtime_profiler_last_emitted
-            .map(|last_emitted| last_emitted.elapsed() >= interval)
+            .map(|last_emitted| now.saturating_duration_since(last_emitted) >= interval)
             .unwrap_or(true);
         if due {
-            self.runtime_profiler_last_emitted = Some(Instant::now());
+            self.runtime_profiler_last_emitted = Some(now);
         }
         due
     }

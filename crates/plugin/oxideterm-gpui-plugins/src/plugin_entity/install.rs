@@ -308,10 +308,12 @@ impl PluginWorkspaceEntity {
             .plugins()
             .iter()
             .map(|plugin| plugin.manifest.id.as_str())
-            .collect::<Vec<_>>();
+            .collect::<HashSet<_>>();
+        let page = ids.iter().map(String::as_str).collect::<HashSet<_>>();
         for entry in &mut self.manager_state.marketplace_entries {
             if entry.history.is_some()
-                && !ids.contains(&entry.id)
+                && !entry.history_pending()
+                && !page.contains(entry.id.as_str())
                 && !installed.contains(&entry.id.as_str())
             {
                 *entry = plugin_host::NativePluginRegistry::registry_summary(entry);
@@ -322,7 +324,7 @@ impl PluginWorkspaceEntity {
             .marketplace_entries
             .iter()
             .filter(|entry| {
-                ids.contains(&entry.id)
+                page.contains(entry.id.as_str())
                     && entry.history_pending()
                     && !self.manager_state.pending_histories.contains(&entry.id)
                     && !self.manager_state.failed_histories.contains(&entry.id)
@@ -696,7 +698,6 @@ impl PluginWorkspaceEntity {
     ) -> bool {
         match delivery {
             plugin_manager::NativePluginManagerDelivery::CatalogHistories { expected, results } => {
-                let mut changed = false;
                 for (id, result) in results {
                     if !self.manager_state.history_page_ids.contains(&id) {
                         continue;
@@ -716,7 +717,6 @@ impl PluginWorkspaceEntity {
                     match result {
                         Ok(history) => {
                             *entry = history;
-                            changed = true;
                         }
                         Err(error) => {
                             drop(Zeroizing::new(error));
@@ -724,15 +724,8 @@ impl PluginWorkspaceEntity {
                         }
                     }
                 }
-                if changed {
-                    let _ = plugin_host::NativePluginRegistry::cache_official_catalog(
-                        settings_path,
-                        &plugin_host::NativePluginRegistryIndex {
-                            version: self.manager_state.catalog_version,
-                            plugins: self.manager_state.marketplace_entries.clone(),
-                        },
-                    );
-                }
+                // Verified histories already have their own files. A page cannot replace
+                // the root snapshot, which may have advanced while the request ran.
                 self.manager_state.section_list_state.splice(
                     plugin_manager::PLUGIN_MANAGER_TABBED_CONTENT_SECTION_INDEX
                         ..plugin_manager::PLUGIN_MANAGER_TABBED_CONTENT_SECTION_INDEX + 1,
@@ -870,14 +863,17 @@ impl PluginWorkspaceEntity {
             }
             plugin_manager::NativePluginManagerDelivery::LoadMarketplace(result) => {
                 let initial_refresh = std::mem::take(&mut self.compatibility_refresh_pending);
-                if initial_refresh && result.is_some() {
-                    self.replace_registry(
-                        plugin_host::NativePluginRegistry::discover(settings_path),
-                        cx,
-                    );
-                }
                 match result {
                     Some(registry) => {
+                        if initial_refresh {
+                            let changed = self.registry_mut().refresh_catalog(&registry);
+                            if changed
+                                .iter()
+                                .any(|id| id == oxideterm_ssh::SECURITY_KEY_PLUGIN_ID)
+                            {
+                                self.retire_security_key(None);
+                            }
+                        }
                         let installed = self
                             .registry
                             .plugins()
@@ -891,7 +887,6 @@ impl PluginWorkspaceEntity {
                             plugin_host::NativePluginRegistry::check_plugin_updates(
                                 &registry, &installed,
                             );
-                        self.manager_state.catalog_version = registry.version;
                         // Discovery already retained language hints, tags, and compatibility
                         // corrections. A tab opened mid-refresh needs the full result now.
                         if initial_refresh
@@ -905,8 +900,12 @@ impl PluginWorkspaceEntity {
                             self.manager_state.marketplace_load_state =
                                 plugin_manager::NativePluginMarketplaceLoadState::Loaded;
                         }
-                        self.sync_language_plugins(cx);
-                        self.sync_remote_agent_plugins();
+                        if initial_refresh {
+                            self.reconcile_registry(cx);
+                        } else {
+                            self.sync_language_plugins(cx);
+                            self.sync_remote_agent_plugins();
+                        }
                         self.manager_state.operation_status =
                             plugin_manager::NativePluginManagerOperationStatus::Idle;
                     }

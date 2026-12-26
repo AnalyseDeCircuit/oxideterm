@@ -27,7 +27,7 @@ pub(super) fn test_host_api_snapshot() -> NativePluginHostApiSnapshot {
         node_connection_ids: HashMap::new(),
         session_tree: Vec::new(),
         session_node_states: HashMap::new(),
-        event_log_entries: Vec::new(),
+        event_log_entries: Default::default(),
         active_terminal_target: Value::Null,
         terminal_nodes: HashMap::new(),
         notification_summary: serde_json::json!({
@@ -51,8 +51,9 @@ pub(super) fn test_host_api_snapshot() -> NativePluginHostApiSnapshot {
                 "warning": 0,
             },
             "byStatus": { "read": 0, "unread": 0 },
-        }),
-        notifications: serde_json::json!([]),
+        })
+        .into(),
+        notifications: serde_json::json!([]).into(),
         quick_command_metadata: serde_json::json!({
             "categories": [],
             "commands": [],

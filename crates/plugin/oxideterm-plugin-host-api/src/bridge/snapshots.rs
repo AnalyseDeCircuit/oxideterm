@@ -69,7 +69,9 @@ pub fn native_plugin_session_tree_from_nodes(
     titles: &HashMap<String, String>,
     terminal_ids_by_node: &HashMap<String, Vec<String>>,
 ) -> Vec<Value> {
-    nodes.sort_by_key(|node| (node.depth, node.created_at_ms, node.id.0.clone()));
+    nodes.sort_by(|a, b| {
+        (a.depth, a.created_at_ms, &a.id.0).cmp(&(b.depth, b.created_at_ms, &b.id.0))
+    });
     nodes
         .into_iter()
         .map(|node| native_plugin_session_node_snapshot(node, titles, terminal_ids_by_node))

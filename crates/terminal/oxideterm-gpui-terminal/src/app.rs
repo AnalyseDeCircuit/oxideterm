@@ -857,7 +857,7 @@ enum SshReconnectState {
     StartingShell,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct TerminalPluginTextAction {
     pub plugin_id: String,
     pub tab_id: String,
@@ -2700,8 +2700,12 @@ impl TerminalPane {
         self.archive_path_requested.take()
     }
 
-    pub fn set_plugin_text_actions(&mut self, actions: Vec<TerminalPluginTextAction>) {
-        self.plugin_text_actions = actions;
+    pub fn set_plugin_text_actions(&mut self, actions: &[TerminalPluginTextAction]) -> bool {
+        if self.plugin_text_actions == actions {
+            return false;
+        }
+        self.plugin_text_actions = actions.to_vec();
+        true
     }
 
     pub fn take_plugin_text_request(

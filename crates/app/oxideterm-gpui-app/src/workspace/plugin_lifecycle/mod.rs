@@ -50,7 +50,8 @@ use ui_helpers::*;
 pub(in crate::workspace) use ble::spawn_ble_notification_dispatcher;
 pub(in crate::workspace) use oxideterm_plugin_host_api::bridge::notifications::BleNotificationRouter;
 use oxideterm_plugin_host_api::{
-    ai::native_plugin_ai_snapshot_value, forwarding::native_plugin_forward_saved_forwards,
+    ai::{native_plugin_ai_message_sample, native_plugin_ai_snapshot_value},
+    forwarding::native_plugin_forward_saved_forwards,
     transfers::native_plugin_transfer_snapshot_array,
 };
 
@@ -529,6 +530,24 @@ impl WorkspaceApp {
     }
 
     pub(super) fn refresh_native_plugin_terminal_hooks(&mut self, cx: &mut Context<Self>) {
+        let panes = self
+            .tab_host
+            .read(cx)
+            .panes()
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+        self.install_native_plugin_terminal_hooks(&panes, cx);
+    }
+
+    pub(super) fn install_native_plugin_terminal_hooks(
+        &mut self,
+        panes: &[gpui::Entity<super::TerminalPane>],
+        cx: &mut Context<Self>,
+    ) {
+        if panes.is_empty() {
+            return;
+        }
         let contributions = self.plugin_entity.read(cx).registry().contributions();
         let mut actions = Vec::new();
         for menu in &contributions.runtime_context_menus {
@@ -558,6 +577,21 @@ impl WorkspaceApp {
                 });
             }
         }
+        let interceptor = self.native_terminal_interceptor(cx);
+        let processor = self.native_terminal_processor(cx);
+        for pane in panes {
+            pane.update(cx, |pane, cx| {
+                if pane.set_plugin_text_actions(&actions) {
+                    cx.notify();
+                }
+                pane.set_plugin_input_interceptor(interceptor.clone());
+                pane.set_plugin_output_processor(processor.clone());
+            });
+        }
+    }
+
+    fn refresh_native_plugin_terminal_input_interceptors(&mut self, cx: &mut Context<Self>) {
+        let interceptor = self.native_terminal_interceptor(cx);
         let panes = self
             .tab_host
             .read(cx)
@@ -566,16 +600,13 @@ impl WorkspaceApp {
             .cloned()
             .collect::<Vec<_>>();
         for pane in panes {
-            pane.update(cx, |pane, cx| {
-                pane.set_plugin_text_actions(actions.clone());
-                cx.notify();
+            pane.update(cx, |pane, _cx| {
+                pane.set_plugin_input_interceptor(interceptor.clone())
             });
         }
-        self.refresh_native_plugin_terminal_input_interceptors(cx);
-        self.refresh_native_plugin_terminal_output_processors(cx);
     }
 
-    fn refresh_native_plugin_terminal_input_interceptors(&mut self, cx: &mut Context<Self>) {
+    fn native_terminal_interceptor(&self, cx: &gpui::App) -> Option<TerminalInputInterceptor> {
         let (hooks, runtime_host) = {
             let plugins = self.plugin_entity.read(cx);
             (
@@ -587,7 +618,7 @@ impl WorkspaceApp {
                 plugins.runtime_hosts().clone(),
             )
         };
-        let interceptor = if hooks.is_empty() {
+        if hooks.is_empty() {
             None
         } else {
             let runtime = self.forwarding_runtime.clone();
@@ -602,24 +633,10 @@ impl WorkspaceApp {
                     host_api_resolver.clone(),
                 )
             }) as TerminalInputInterceptor)
-        };
-
-        // Drop the registry borrow before updating pane entities through GPUI.
-        let panes = self
-            .tab_host
-            .read(cx)
-            .panes()
-            .values()
-            .cloned()
-            .collect::<Vec<_>>();
-        for pane in panes {
-            pane.update(cx, |pane, _cx| {
-                pane.set_plugin_input_interceptor(interceptor.clone());
-            });
         }
     }
 
-    fn refresh_native_plugin_terminal_output_processors(&mut self, cx: &mut Context<Self>) {
+    fn native_terminal_processor(&self, cx: &gpui::App) -> Option<TerminalOutputProcessor> {
         let (hooks, runtime_host) = {
             let plugins = self.plugin_entity.read(cx);
             (
@@ -631,7 +648,7 @@ impl WorkspaceApp {
                 plugins.runtime_hosts().clone(),
             )
         };
-        let processor = if hooks.is_empty() {
+        if hooks.is_empty() {
             None
         } else {
             let runtime = self.forwarding_runtime.clone();
@@ -645,20 +662,6 @@ impl WorkspaceApp {
                     host_api_resolver.clone(),
                 )
             }) as TerminalOutputProcessor)
-        };
-
-        // Drop the registry borrow before updating pane entities through GPUI.
-        let panes = self
-            .tab_host
-            .read(cx)
-            .panes()
-            .values()
-            .cloned()
-            .collect::<Vec<_>>();
-        for pane in panes {
-            pane.update(cx, |pane, _cx| {
-                pane.set_plugin_output_processor(processor.clone());
-            });
         }
     }
 
@@ -734,7 +737,11 @@ impl WorkspaceApp {
     }
 
     pub(super) fn native_plugin_session_tree_snapshot(&self) -> Value {
-        json!(self.native_plugin_session_tree_snapshot_values())
+        Value::Array(
+            self.native_plugin_session_tree_snapshot_values(
+                self.node_router.node_metadata_snapshots(),
+            ),
+        )
     }
 
     pub(super) fn native_plugin_saved_forwards_snapshot(&self) -> Value {
@@ -749,7 +756,10 @@ impl WorkspaceApp {
     pub(super) fn native_plugin_profiler_snapshot(&self, cx: &mut Context<Self>) -> Value {
         native_plugin_profiler_snapshot_array(
             self.host_tools.read(cx).profiler_registry(),
-            &native_plugin_profiler_node_connection_ids(self),
+            &native_plugin_profiler_node_connection_ids(
+                self,
+                &self.node_router.node_metadata_snapshots(),
+            ),
         )
     }
 
@@ -769,7 +779,7 @@ impl WorkspaceApp {
     pub(super) fn native_plugin_ai_snapshot(&self, cx: &App) -> Value {
         let settings = self.settings_store.settings();
         native_plugin_ai_snapshot_value(
-            &self.ai.state.read(cx).conversation_state(),
+            self.ai.state.read(cx).conversation_state(),
             &settings.ai.providers,
             settings.ai.active_provider_id.as_deref(),
             &settings.ai.model_context_windows,
@@ -793,7 +803,9 @@ impl WorkspaceApp {
             PluginSubscriptionSample::Transfers => self.native_plugin_transfer_snapshot(),
             PluginSubscriptionSample::Profiler => self.native_plugin_profiler_snapshot(cx),
             PluginSubscriptionSample::Ide => self.native_plugin_ide_snapshot(cx),
-            PluginSubscriptionSample::Ai => self.native_plugin_ai_snapshot(cx),
+            PluginSubscriptionSample::Ai => {
+                native_plugin_ai_message_sample(self.ai.state.read(cx).conversation_state())
+            }
             PluginSubscriptionSample::EventLog => Value::Null,
         }
     }
@@ -816,10 +828,14 @@ impl WorkspaceApp {
         &mut self,
         cx: &mut Context<Self>,
     ) {
-        let sample_kinds = self.plugin_entity.read(cx).subscription_samples();
+        let sample_kinds = self
+            .plugin_entity
+            .read(cx)
+            .take_pending_subscription_samples();
+        // Only share the read snapshot within this synchronous delivery batch.
+        let registry = self.plugin_entity.read(cx).registry_snapshot();
+        let mut resolver = None;
         for kind in sample_kinds {
-            let registry = self.plugin_entity.read(cx).registry_snapshot();
-            let mut resolver = None;
             if kind == PluginSubscriptionSample::EventLog {
                 let next_last_id = self.native_plugin_last_event_log_id();
                 let last_seen = self.plugin_entity.update(cx, |plugins, _| {
@@ -844,7 +860,7 @@ impl WorkspaceApp {
                 let next = self.plugin_sample(kind, cx);
                 let change = self
                     .plugin_entity
-                    .update(cx, |plugins, _| plugins.record_sample(kind, next));
+                    .update(cx, |plugins, cx| plugins.record_sample(kind, next, cx));
                 if let Some(change) = change {
                     Subscriptions::new(&registry, |id, name, event| {
                         self.dispatch_batch_event(&mut resolver, id, name, event, cx)
@@ -855,30 +871,23 @@ impl WorkspaceApp {
         }
     }
 
-    fn native_plugin_session_tree_snapshot_values(&self) -> Vec<Value> {
-        let titles = self
+    fn native_plugin_session_tree_snapshot_values(
+        &self,
+        nodes: Vec<oxideterm_ssh::NodeMetadataSnapshot>,
+    ) -> Vec<Value> {
+        let (titles, terminal_ids): (HashMap<_, _>, HashMap<_, _>) = self
             .ssh_nodes
             .iter()
-            .map(|(node_id, node)| (node_id.0.clone(), node.title.clone()))
-            .collect::<HashMap<_, _>>();
-        let terminal_ids = self
-            .ssh_nodes
-            .iter()
-            .map(|(node_id, node)| {
-                (
-                    node_id.0.clone(),
-                    node.terminal_ids
-                        .iter()
-                        .map(|session_id| session_id.0.to_string())
-                        .collect::<Vec<_>>(),
-                )
+            .map(|(id, node)| {
+                let sessions = node
+                    .terminal_ids
+                    .iter()
+                    .map(|session| session.0.to_string())
+                    .collect::<Vec<_>>();
+                ((id.0.clone(), node.title.clone()), (id.0.clone(), sessions))
             })
-            .collect::<HashMap<_, _>>();
-        native_plugin_session_tree_from_nodes(
-            self.node_router.node_metadata_snapshots(),
-            &titles,
-            &terminal_ids,
-        )
+            .unzip();
+        native_plugin_session_tree_from_nodes(nodes, &titles, &terminal_ids)
     }
 }
 

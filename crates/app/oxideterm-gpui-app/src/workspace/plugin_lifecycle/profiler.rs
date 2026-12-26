@@ -8,15 +8,15 @@ pub(super) use oxideterm_plugin_host_api::profiler::native_plugin_profiler_snaps
 
 pub(super) fn native_plugin_profiler_node_connection_ids(
     workspace: &WorkspaceApp,
+    nodes: &[oxideterm_ssh::NodeMetadataSnapshot],
 ) -> HashMap<String, String> {
-    workspace
-        .node_router
-        .node_metadata_snapshots()
-        .into_iter()
+    nodes
+        .iter()
         .filter(|node| workspace.node_allows_host_tools(&node.id))
         .filter_map(|node| {
             node.connection_id
-                .map(|connection_id| (node.id.0, connection_id))
+                .as_ref()
+                .map(|connection_id| (node.id.0.clone(), connection_id.clone()))
         })
         .collect()
 }

@@ -44,7 +44,8 @@ pub enum PluginOutboundMessage {
         request_id: String,
         namespace: String,
         method: String,
-        args: Value,
+        // The public audit message and the workspace effect share immutable arguments.
+        args: std::sync::Arc<Value>,
     },
 }
 
@@ -63,7 +64,7 @@ impl PluginOutboundMessage {
             return;
         }
         if let Self::CallHostApi { args, .. } = self {
-            zeroize_json_value(args);
+            zeroize_json_value(std::sync::Arc::make_mut(args));
         }
     }
 
@@ -234,7 +235,7 @@ mod tests {
                 request_id: "secret-1".to_string(),
                 namespace: namespace.to_string(),
                 method: method.to_string(),
-                args,
+                args: args.into(),
             };
             let rendered = format!("{message:?}");
             assert!(rendered.contains("<redacted>"));

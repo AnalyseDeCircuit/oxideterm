@@ -189,6 +189,14 @@ impl PluginWorkspaceEntity {
     }
     pub(super) fn invalidate_toolbar(&mut self, cx: &mut Context<Self>) {
         let entries = &self.registry.contributions().terminal_toolbar_actions;
+        let mut definitions = HashMap::new();
+        if !self.toolbar.states.is_empty() {
+            for entry in entries {
+                definitions
+                    .entry((entry.plugin_id.as_str(), entry.definition.id.as_str()))
+                    .or_insert(&entry.definition);
+            }
+        }
         self.toolbar.members.retain(|pane, member| {
             let state = self
                 .toolbar
@@ -196,15 +204,9 @@ impl PluginWorkspaceEntity {
                 .get(&member.plugin_id)
                 .and_then(|actions| actions.get(&member.action_id))
                 .and_then(|states| states.by_pane.get(pane));
-            entries.iter().any(|entry| {
-                entry.plugin_id == member.plugin_id
-                    && entry.definition.id == member.action_id
-                    && entry
-                        .definition
-                        .states
-                        .iter()
-                        .any(|s| s.overlay && Some(&s.id) == state)
-            })
+            definitions
+                .get(&(member.plugin_id.as_str(), member.action_id.as_str()))
+                .is_some_and(|def| def.states.iter().any(|s| s.overlay && Some(&s.id) == state))
         });
         self.toolbar.holder = self
             .toolbar
@@ -212,16 +214,13 @@ impl PluginWorkspaceEntity {
             .filter(|pane| self.toolbar.members.contains_key(pane));
         self.toolbar.states.retain(|plugin, actions| {
             actions.retain(|id, state| {
-                let Some(entry) = entries
-                    .iter()
-                    .find(|e| e.plugin_id == *plugin && e.definition.id == *id)
-                else {
+                let Some(definition) = definitions.get(&(plugin.as_str(), id.as_str())) else {
                     return false;
                 };
                 state.engaged = state
                     .by_pane
                     .values()
-                    .filter(|value| **value != entry.definition.default_state)
+                    .filter(|value| **value != definition.default_state)
                     .count();
                 true
             });
@@ -237,15 +236,23 @@ impl PluginWorkspaceEntity {
 
     fn prepare_toolbar(&mut self, locale: Locale) {
         let entries = &self.registry.contributions().terminal_toolbar_actions;
-        let plugins = self.registry.plugins();
-        let available = |id: &str| {
+        let mut plugins = HashMap::new();
+        for entry in entries {
             plugins
-                .iter()
-                .any(|p| p.manifest.id == id && plugin_host::native_plugin_process_activatable(p))
-        };
+                .entry(entry.plugin_id.as_str())
+                .or_insert((None, false));
+        }
+        if !plugins.is_empty() {
+            for plugin in self.registry.plugins() {
+                if let Some((first, enabled)) = plugins.get_mut(plugin.manifest.id.as_str()) {
+                    first.get_or_insert(plugin);
+                    *enabled = *enabled || plugin_host::native_plugin_process_activatable(plugin);
+                }
+            }
+        }
         if self.toolbar.locale == Some(locale) {
             for (labels, entry) in self.toolbar.labels.iter_mut().zip(entries) {
-                let enabled = available(&entry.plugin_id);
+                let enabled = plugins[entry.plugin_id.as_str()].1;
                 self.toolbar.pending_refresh |= labels.enabled != enabled;
                 labels.enabled = enabled;
             }
@@ -256,10 +263,9 @@ impl PluginWorkspaceEntity {
         let labels = entries
             .iter()
             .map(|entry| {
+                let (plugin, enabled) = plugins[entry.plugin_id.as_str()];
                 let bundle = bundles.entry(entry.plugin_id.as_str()).or_insert_with(|| {
-                    plugins
-                        .iter()
-                        .find(|p| p.manifest.id == entry.plugin_id)
+                    plugin
                         .and_then(|p| {
                             Some(load_plugin_locale_bundle(
                                 &p.install_dir,
@@ -290,7 +296,7 @@ impl PluginWorkspaceEntity {
                         )
                     ),
                     disabled_hint: def.disabled_hint_key.as_deref().map(label),
-                    enabled: available(&entry.plugin_id),
+                    enabled,
                 }
             })
             .collect::<Vec<_>>();

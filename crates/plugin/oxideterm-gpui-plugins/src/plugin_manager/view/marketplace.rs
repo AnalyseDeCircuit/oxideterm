@@ -90,45 +90,72 @@ impl ManagerPanel {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.frame.tokens.ui;
-        let (entries, query, tag, updates_only, load_state) = {
-            let manager = self.plugin_manager_state(cx);
-            (
-                manager.marketplace_entries.clone(),
-                manager.marketplace_search_draft.clone(),
-                manager.marketplace_tag.clone(),
-                manager.marketplace_updates_only,
-                manager.marketplace_load_state,
-            )
-        };
-        let query = query.trim().to_lowercase();
-        let plugins = self.plugin_entity.read(cx).registry().plugins();
-        let mut visible_entries = entries
-            .into_iter()
+        let manager = self.plugin_manager_state(cx);
+        let query = manager.marketplace_search_draft.trim().to_lowercase();
+        let tag = manager.marketplace_tag.as_deref();
+        let unfiltered = query.is_empty() && tag.is_none();
+        let updates_only = manager.marketplace_updates_only;
+        let load_state = manager.marketplace_load_state;
+        let installed = self
+            .plugin_entity
+            .read(cx)
+            .registry()
+            .plugins()
+            .iter()
+            .map(|plugin| {
+                (
+                    plugin.manifest.id.as_str(),
+                    plugin.manifest.version.as_str(),
+                )
+            })
+            .collect::<std::collections::HashMap<_, _>>();
+        let mut visible_entries = manager
+            .marketplace_entries
+            .iter()
             .filter(|entry| {
-                let installed_version = plugins
-                    .iter()
-                    .find(|plugin| plugin.manifest.id == entry.id)
-                    .map(|plugin| plugin.manifest.version.as_str());
                 native_plugin_marketplace_entry_visible(
                     entry,
                     &query,
-                    tag.as_deref(),
+                    tag,
                     updates_only,
-                    installed_version,
+                    if updates_only {
+                        installed.get(entry.id.as_str()).copied()
+                    } else {
+                        None
+                    },
                 )
             })
             .collect::<Vec<_>>();
         let sort = self.frame.sort;
         sort_plugin_marketplace_entries(&mut visible_entries, sort);
         let entry_count = visible_entries.len();
-        let range = self
-            .update_plugin_manager_state(cx, |manager| manager.pagination[1].range(entry_count));
-        let requested = visible_entries[range.clone()]
-            .iter()
-            .map(|entry| entry.id.clone())
-            .collect();
-        self.plugin_entity
-            .update(cx, |entity, _| entity.start_catalog_history_load(requested));
+        // Finish borrowing the catalog before the history loader evicts off-page releases.
+        let mut pagination = manager.pagination[1];
+        let page = &visible_entries[pagination.range(entry_count)];
+        let requested = page.iter().map(|entry| entry.id.clone()).collect();
+        let rows = {
+            let view = self.manager_view(cx);
+            page.iter()
+                .map(|entry| {
+                    view.render_native_plugin_marketplace_row(
+                        entry,
+                        installed.get(entry.id.as_str()).copied(),
+                        has_background,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let tags = native_plugin_filter_tags(
+            manager
+                .marketplace_entries
+                .iter()
+                .flat_map(|entry| entry.tags.as_deref().unwrap_or_default())
+                .map(String::as_str),
+        );
+        self.plugin_entity.update(cx, |entity, _| {
+            entity.manager_state_mut().pagination[1] = pagination;
+            entity.start_catalog_history_load(requested);
+        });
 
         let card = self.plugin_page().marketplace(
             self.render_native_plugin_manager_icon_input(
@@ -146,7 +173,7 @@ impl ManagerPanel {
                     cx,
                 )
             },
-            self.render_plugin_tag_filter(NativePluginManagerTab::Marketplace, cx),
+            self.render_plugin_tag_filter(NativePluginManagerTab::Marketplace, tags, cx),
             Some(self.render_native_plugin_marketplace_filter(
                 self.frame.i18n.t("plugin.marketplace_updates_only"),
                 updates_only,
@@ -159,7 +186,7 @@ impl ManagerPanel {
             )),
         );
 
-        if visible_entries.is_empty() {
+        if entry_count == 0 {
             let (icon, message, color) = match load_state {
                 NativePluginMarketplaceLoadState::NotLoaded
                 | NativePluginMarketplaceLoadState::Cached
@@ -173,15 +200,11 @@ impl ManagerPanel {
                     self.frame.i18n.t("plugin.marketplace_load_error"),
                     theme.error,
                 ),
-                NativePluginMarketplaceLoadState::Loaded
-                    if query.is_empty() && tag.is_none() && !updates_only =>
-                {
-                    (
-                        LucideIcon::Puzzle,
-                        self.frame.i18n.t("plugin.marketplace_empty"),
-                        theme.text_muted,
-                    )
-                }
+                NativePluginMarketplaceLoadState::Loaded if unfiltered && !updates_only => (
+                    LucideIcon::Puzzle,
+                    self.frame.i18n.t("plugin.marketplace_empty"),
+                    theme.text_muted,
+                ),
                 NativePluginMarketplaceLoadState::Loaded => (
                     LucideIcon::Search,
                     self.frame.i18n.t("plugin.no_search_results"),
@@ -198,13 +221,6 @@ impl ManagerPanel {
             false,
             cx,
         );
-        let rows = {
-            let view = self.manager_view(cx);
-            visible_entries[range]
-                .iter()
-                .map(|entry| view.render_native_plugin_marketplace_row(entry, has_background))
-                .collect::<Vec<_>>()
-        };
         let footer = self.render_plugin_pagination(
             NativePluginManagerTab::Marketplace,
             entry_count,
@@ -217,36 +233,14 @@ impl ManagerPanel {
     pub(super) fn render_plugin_tag_filter(
         &self,
         tab: NativePluginManagerTab,
+        tags: Vec<String>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let plugins = self.plugin_entity.read(cx);
-        let manager = plugins.manager_state();
-        let registry = plugins.registry();
-        let (tag, tag_lists) = match tab {
-            NativePluginManagerTab::Installed => (
-                &manager.installed_tag,
-                registry
-                    .plugins()
-                    .iter()
-                    .map(|plugin| {
-                        native_plugin_tags_for_id(
-                            &plugin.manifest.id,
-                            &manager.marketplace_entries,
-                            registry,
-                        )
-                    })
-                    .collect::<Vec<_>>(),
-            ),
-            NativePluginManagerTab::Marketplace => (
-                &manager.marketplace_tag,
-                manager
-                    .marketplace_entries
-                    .iter()
-                    .map(|entry| entry.tags.as_deref().unwrap_or_default())
-                    .collect(),
-            ),
+        let manager = self.plugin_manager_state(cx);
+        let tag = match tab {
+            NativePluginManagerTab::Installed => &manager.installed_tag,
+            NativePluginManagerTab::Marketplace => &manager.marketplace_tag,
         };
-        let tags = native_plugin_filter_tags(tag_lists.into_iter().flatten().map(String::as_str));
         let owner = cx.entity();
         self.plugin_page().tags(tags, tag, move |value, _, cx| {
             owner.update(cx, |this, cx| {

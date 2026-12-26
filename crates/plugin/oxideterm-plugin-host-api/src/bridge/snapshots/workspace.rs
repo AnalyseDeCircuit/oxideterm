@@ -10,7 +10,58 @@ use oxideterm_notification_center::{
 use oxideterm_quick_commands::{QuickCommand, QuickCommandCategory};
 use oxideterm_theme::{BUILT_IN_THEMES, ThemeTokens};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
+
+/// One cache per plugin workspace. Immutable snapshots may outlive the next delivery.
+#[derive(Default)]
+pub struct ActivityCache {
+    events: Option<(u64, Arc<Vec<Value>>)>,
+    notices: Option<(u64, bool, Arc<Value>, Arc<Value>)>,
+}
+
+impl ActivityCache {
+    pub fn snapshot(
+        &mut self,
+        state: &oxideterm_notification_center::NotificationCenterState,
+    ) -> (Arc<Vec<Value>>, Arc<Value>, Arc<Value>) {
+        let log = &state.event_log;
+        let n = &state.notifications;
+        if self
+            .events
+            .as_ref()
+            .is_none_or(|(version, _)| *version != log.revision)
+        {
+            self.events = Some((
+                log.revision,
+                Arc::new(super::native_plugin_event_log_entries(log.entries.iter())),
+            ));
+        }
+        if self
+            .notices
+            .as_ref()
+            .is_none_or(|(version, dnd, ..)| *version != n.revision || *dnd != n.dnd_enabled)
+        {
+            let summary = native_plugin_notification_summary(
+                &n.entries,
+                n.unread_count,
+                n.unread_critical_count,
+                n.dnd_enabled,
+            );
+            let full = match &self.notices {
+                Some((version, _, _, full)) if *version == n.revision => full.clone(),
+                _ => Arc::new(native_plugin_notifications_snapshot(&n.entries)),
+            };
+            self.notices = Some((n.revision, n.dnd_enabled, Arc::new(summary), full));
+        }
+        let (_, _, summary, full) = self.notices.as_ref().unwrap();
+        (
+            self.events.as_ref().unwrap().1.clone(),
+            summary.clone(),
+            full.clone(),
+        )
+    }
+}
+
 /// Projects saved connection configuration without credential or local-path fields.
 pub fn native_plugin_saved_connection_snapshot(
     connection: &oxideterm_connections::ConnectionInfo,
@@ -70,7 +121,7 @@ pub fn native_plugin_saved_connection_snapshot(
 
 /// Exposes notification content only through the capability-gated full snapshot.
 pub fn native_plugin_notifications_snapshot(
-    entries: &std::collections::VecDeque<NotificationEntry>,
+    entries: &std::collections::VecDeque<Arc<NotificationEntry>>,
 ) -> Value {
     Value::Array(
         entries
@@ -121,7 +172,7 @@ pub fn native_plugin_available_themes(
 
 /// Projects notification state to counts so default access never reveals user-facing content.
 pub fn native_plugin_notification_summary(
-    entries: &std::collections::VecDeque<NotificationEntry>,
+    entries: &std::collections::VecDeque<Arc<NotificationEntry>>,
     unread_count: u32,
     unread_critical_count: u32,
     dnd_enabled: bool,
@@ -318,7 +369,7 @@ mod tests {
 
     #[test]
     fn notification_summary_counts_entries_without_exposing_content() {
-        let entries = VecDeque::from([NotificationEntry {
+        let entries = VecDeque::from([std::sync::Arc::new(NotificationEntry {
             id: 1,
             created_at: std::time::UNIX_EPOCH,
             kind: NotificationKind::Security,
@@ -328,7 +379,7 @@ mod tests {
             status: NotificationStatus::Unread,
             scope: NotificationScope::Node("private-node".to_string()),
             dedupe_key: Some("private-dedupe".to_string()),
-        }]);
+        })]);
 
         let summary = native_plugin_notification_summary(&entries, 1, 1, false);
         assert_eq!(summary["total"], 1);

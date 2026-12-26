@@ -27,30 +27,7 @@ pub fn native_plugin_apply_input_interceptors(
     host_api_resolver: plugin_runtime::NativeHostApiResolver,
 ) -> TerminalInputInterceptorResult {
     native_plugin_reduce_input_interceptors(bytes, session_id, hooks, |hook, args| {
-        // The UI thread waits only for the hook budget. A busy runtime, timeout,
-        // transport error, or malformed response falls through to fail-open.
-        let dispatch = runtime.block_on(async {
-            tokio::time::timeout(NATIVE_PLUGIN_TERMINAL_HOOK_TIMEOUT, async {
-                let host = runtime_hosts.for_plugin(&hook.plugin_id);
-                let mut host = host.lock().await;
-                host.set_host_api_resolver(host_api_resolver.clone());
-                host.dispatch_command(
-                    &hook.plugin_id,
-                    hook.command.clone(),
-                    args.clone(),
-                    NATIVE_PLUGIN_TERMINAL_HOOK_TIMEOUT,
-                )
-                .await
-            })
-            .await
-        });
-        let Ok(Ok(dispatch)) = dispatch else {
-            return None;
-        };
-        match dispatch.response.result {
-            PluginResponseResult::Ok { value } => Some(value),
-            PluginResponseResult::Error { .. } => None,
-        }
+        dispatch_hook(hook, args, runtime_hosts, &runtime, &host_api_resolver)
     })
 }
 
@@ -62,32 +39,41 @@ pub fn native_plugin_apply_output_processors(
     host_api_resolver: plugin_runtime::NativeHostApiResolver,
 ) -> Vec<u8> {
     native_plugin_reduce_output_processors(bytes, hooks, |hook, args| {
-        // Output processors are allowed to transform display bytes, but timeout
-        // and error semantics preserve the current byte stream to avoid terminal
-        // corruption.
-        let dispatch = runtime.block_on(async {
+        dispatch_hook(hook, args, runtime_hosts, &runtime, &host_api_resolver)
+    })
+}
+
+// Both hooks fail open on contention, timeout or a plugin error. The timeout
+// must cover acquiring the host as well as dispatching the command.
+fn dispatch_hook(
+    hook: &NativePluginRuntimeTerminalHookContribution,
+    args: Value,
+    runtime_hosts: &plugin_runtime::NativePluginRuntimeHosts,
+    runtime: &tokio::runtime::Runtime,
+    resolver: &plugin_runtime::NativeHostApiResolver,
+) -> Option<Value> {
+    let dispatch = runtime
+        .block_on(async {
             tokio::time::timeout(NATIVE_PLUGIN_TERMINAL_HOOK_TIMEOUT, async {
                 let host = runtime_hosts.for_plugin(&hook.plugin_id);
                 let mut host = host.lock().await;
-                host.set_host_api_resolver(host_api_resolver.clone());
+                host.set_host_api_resolver(resolver.clone());
                 host.dispatch_command(
                     &hook.plugin_id,
                     hook.command.clone(),
-                    args.clone(),
+                    args,
                     NATIVE_PLUGIN_TERMINAL_HOOK_TIMEOUT,
                 )
                 .await
             })
             .await
-        });
-        let Ok(Ok(dispatch)) = dispatch else {
-            return None;
-        };
-        match dispatch.response.result {
-            PluginResponseResult::Ok { value } => Some(value),
-            PluginResponseResult::Error { .. } => None,
-        }
-    })
+        })
+        .ok()?
+        .ok()?;
+    match dispatch.response.result {
+        PluginResponseResult::Ok { value } => Some(value),
+        PluginResponseResult::Error { .. } => None,
+    }
 }
 
 pub fn native_plugin_reduce_input_interceptors<F>(
@@ -99,18 +85,18 @@ pub fn native_plugin_reduce_input_interceptors<F>(
 where
     F: FnMut(&NativePluginRuntimeTerminalHookContribution, Value) -> Option<Value>,
 {
-    let mut current = String::from_utf8_lossy(bytes).to_string();
+    let mut current = String::from_utf8_lossy(bytes).into_owned();
     let mut echo: Vec<u8> = Vec::new();
     for hook in hooks {
         // terminalId carries the owning session so plugins can attribute the
         // keystrokes to a concrete terminal (it matches the sessionId exposed
         // by ble.sessions and other session projections).
         let args = json!({
-            "registrationId": hook.registration_id.clone(),
+            "registrationId": &hook.registration_id,
             "terminalId": session_id,
-            "data": current.clone(),
-            "text": current.clone(),
-            "bytes": current.as_bytes().to_vec(),
+            "data": &current,
+            "text": &current,
+            "bytes": current.as_bytes(),
         });
         let Some(value) = dispatch(hook, args) else {
             continue;
@@ -157,9 +143,9 @@ where
     let mut current = bytes.to_vec();
     for hook in hooks {
         let args = json!({
-            "registrationId": hook.registration_id.clone(),
-            "bytes": current.clone(),
-            "data": String::from_utf8_lossy(&current).to_string(),
+            "registrationId": &hook.registration_id,
+            "bytes": &current,
+            "data": String::from_utf8_lossy(&current),
         });
         let Some(value) = dispatch(hook, args) else {
             continue;

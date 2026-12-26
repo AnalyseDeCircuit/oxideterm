@@ -29,6 +29,13 @@ pub(super) fn parse_manifest(
     text: &str,
     root: &Path,
 ) -> Result<(NativePluginManifest, Vec<String>), String> {
+    // Keep serde's duplicate-field diagnostics on ordinary manifests. Escaped
+    // keys may spell discoveryProviders even without the literal in the text.
+    if !text.contains("discoveryProviders") && !text.contains("\\u") {
+        return serde_json::from_str(text)
+            .map(|manifest| (manifest, Vec::new()))
+            .map_err(|error| format!("Invalid plugin.json: {error}"));
+    }
     let mut json: Value =
         serde_json::from_str(text).map_err(|error| format!("Invalid plugin.json: {error}"))?;
     let Some(entries) = json
@@ -84,7 +91,7 @@ pub(super) fn parse_manifest(
             {
                 return Err("Duplicate discovery provider ID".into());
             }
-            let provider: NativePluginDiscoveryProviderDef = serde_json::from_value(entry.clone())
+            let provider: NativePluginDiscoveryProviderDef = serde::Deserialize::deserialize(entry)
                 .map_err(|_| "Unsupported discovery provider declaration")?;
             validate_provider(
                 &provider,

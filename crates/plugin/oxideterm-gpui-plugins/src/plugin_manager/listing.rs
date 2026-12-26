@@ -16,8 +16,10 @@ pub use plugin_host::catalog_browser::{
     filter_tags as native_plugin_filter_tags, tag_matches as native_plugin_tag_matches,
 };
 
-pub fn sort_plugin_marketplace_entries(
-    entries: &mut [plugin_host::NativePluginRegistryEntry],
+pub fn sort_plugin_marketplace_entries<
+    T: std::borrow::Borrow<plugin_host::NativePluginRegistryEntry>,
+>(
+    entries: &mut [T],
     sort: oxideterm_settings::PluginMarketplaceSort,
 ) {
     plugin_host::catalog_browser::sort_entries(entries, |entry| match sort {
@@ -29,16 +31,13 @@ pub fn sort_plugin_marketplace_entries(
     });
 }
 
-pub fn native_plugin_tags_for_id<'a>(
-    id: &str,
-    entries: &'a [plugin_host::NativePluginRegistryEntry],
-    registry: &'a plugin_host::NativePluginRegistry,
-) -> &'a [String] {
+pub fn native_plugin_tag_index(
+    entries: &[plugin_host::NativePluginRegistryEntry],
+) -> std::collections::HashMap<&str, &[String]> {
     entries
         .iter()
-        .find(|entry| entry.id == id)
-        .map(|entry| entry.tags.as_deref().unwrap_or_default())
-        .unwrap_or_else(|| registry.catalog_tags(id))
+        .map(|entry| (entry.id.as_str(), entry.tags.as_deref().unwrap_or_default()))
+        .collect()
 }
 
 pub fn native_plugin_marketplace_entry_visible(
@@ -52,11 +51,7 @@ pub fn native_plugin_marketplace_entry_visible(
         && native_plugin_tag_matches(entry.tags.as_deref().unwrap_or_default(), tag)
         && (!updates_only
             || installed_version.is_some_and(|version| {
-                plugin_host::NativePluginRegistry::select_registry_release(entry).is_some_and(
-                    |entry| {
-                        plugin_host::NativePluginRegistry::registry_entry_is_update(&entry, version)
-                    },
-                )
+                plugin_host::NativePluginRegistry::has_registry_update(entry, version)
             }))
 }
 

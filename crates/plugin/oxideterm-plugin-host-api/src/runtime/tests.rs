@@ -524,9 +524,21 @@ printf '%s\n' '{"protocolVersion":1,"requestId":"activate-test","payload":{"requ
             args: serde_json::json!({
                 "title": "Plugin ready",
                 "variant": "success",
-            }),
+            })
+            .into(),
         }
     );
+    let messages = runtime.drain_outbound_messages();
+    let PluginOutboundMessage::CallHostApi { args, .. } = &messages[0] else {
+        panic!("missing public host call");
+    };
+    let PluginOutboundEffect::HostCall {
+        args: delivered, ..
+    } = &effects[0]
+    else {
+        panic!("missing host call effect");
+    };
+    assert!(Arc::ptr_eq(args, delivered));
     runtime.kill().await.unwrap();
 }
 

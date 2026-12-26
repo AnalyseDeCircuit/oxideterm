@@ -1095,7 +1095,7 @@ pub(crate) fn runtime_declarative_ui_schema(
     metadata: &Value,
 ) -> Result<NativePluginDeclarativeUiSchema, String> {
     let schema = metadata.get("schema").unwrap_or(metadata);
-    serde_json::from_value(schema.clone())
+    serde::Deserialize::deserialize(schema)
         .map_err(|error| format!("Runtime declarative UI schema is invalid: {error}"))
 }
 

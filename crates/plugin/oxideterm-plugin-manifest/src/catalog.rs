@@ -21,11 +21,12 @@ pub fn read_summaries(bytes: &[u8]) -> Option<Vec<NativePluginRegistryEntry>> {
     .then_some(index.plugins)
 }
 
-pub fn sort_entries(
-    entries: &mut [NativePluginRegistryEntry],
+pub fn sort_entries<T: std::borrow::Borrow<NativePluginRegistryEntry>>(
+    entries: &mut [T],
     date: impl Fn(&NativePluginRegistryEntry) -> Option<&str>,
 ) {
     entries.sort_by_cached_key(|entry| {
+        let entry = entry.borrow();
         let date = date(entry)
             .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
             .map(|date| date.timestamp_millis());

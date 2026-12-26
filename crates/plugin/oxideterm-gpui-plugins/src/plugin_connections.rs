@@ -119,7 +119,7 @@ impl PluginConnections {
             if !matches!(session.status, "connecting" | "connected") || session.terminal.is_some() {
                 return Ok(());
             }
-            let schema = serde_json::from_value(registration.metadata["schema"].clone())
+            let schema = serde::Deserialize::deserialize(&registration.metadata["schema"])
                 .map_err(|_| "Invalid connection view")?;
             plugin_host::validate_native_plugin_declarative_ui_schema(&schema)?;
             session.schema = Some(schema);

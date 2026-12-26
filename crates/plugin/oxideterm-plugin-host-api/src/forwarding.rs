@@ -349,11 +349,7 @@ fn native_plugin_forward_snapshot_arg<T>(args: &Value) -> Result<T, String>
 where
     T: serde::de::DeserializeOwned,
 {
-    let value = args
-        .get("snapshot")
-        .cloned()
-        .unwrap_or_else(|| args.clone());
-    serde_json::from_value(value).map_err(|error| error.to_string())
+    T::deserialize(args.get("snapshot").unwrap_or(args)).map_err(|error| error.to_string())
 }
 
 #[derive(Clone)]

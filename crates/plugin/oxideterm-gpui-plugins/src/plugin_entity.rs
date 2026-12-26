@@ -3,7 +3,7 @@
 
 use super::{delivery, plugin_host, plugin_manager, plugin_runtime, plugin_ui};
 use gpui::AppContext;
-use gpui::{Context, Timer};
+use gpui::Context;
 use oxideterm_gpui_terminal::SharedTerminalSession;
 use oxideterm_i18n::I18n;
 use std::{
@@ -175,6 +175,8 @@ enum RuntimeStop {
 
 /// Owns plugin workers and reliable delivery independently from plugin page visibility.
 pub struct PluginWorkspaceEntity {
+    pub activity_cache:
+        std::cell::RefCell<oxideterm_plugin_host_api::bridge::snapshots::workspace::ActivityCache>,
     discovery_instances: discovery::DiscoveryInstances,
     discovery_lifetimes: HashMap<String, tokio_util::sync::CancellationToken>,
     discovery_catalog_changed: bool,
@@ -234,6 +236,8 @@ pub struct PluginWorkspaceEntity {
     next_oxide_import_id: u64,
     runtime_services_started: bool,
     subscription_samples: Vec<PluginSubscriptionSample>,
+    pending_samples: std::cell::Cell<u16>,
+    sample_timers: HashMap<PluginSubscriptionSample, Task<()>>,
     subscription_snapshots: HashMap<PluginSubscriptionSample, serde_json::Value>,
     subscription_wake: delivery::ActiveDeliveryWake,
     subscription_sampler_generation: u64,
@@ -266,6 +270,7 @@ impl PluginWorkspaceEntity {
         let (oxide_import_delivery_tx, oxide_import_delivery_rx) =
             delivery::ActiveDeliverySender::channel();
         let entity = Self {
+            activity_cache: Default::default(),
             discovery_instances: Default::default(),
             discovery_lifetimes: HashMap::new(),
             discovery_catalog_changed: false,
@@ -320,6 +325,8 @@ impl PluginWorkspaceEntity {
             next_oxide_import_id: 1,
             runtime_services_started: false,
             subscription_samples: Vec::new(),
+            pending_samples: std::cell::Cell::new(0),
+            sample_timers: HashMap::new(),
             subscription_snapshots: HashMap::new(),
             subscription_wake: delivery::ActiveDeliveryWake::default(),
             subscription_sampler_generation: 0,
@@ -711,7 +718,13 @@ impl PluginWorkspaceEntity {
         {
             self.retire_security_key(None);
         }
-        let enabled_runtime_plugin_ids = registry
+        self.registry = Arc::new(registry);
+        self.reconcile_registry(cx);
+    }
+
+    fn reconcile_registry(&mut self, cx: &mut Context<Self>) {
+        let enabled_runtime_plugin_ids = self
+            .registry
             .plugins()
             .iter()
             .filter(|plugin| {
@@ -731,7 +744,6 @@ impl PluginWorkspaceEntity {
             .filter(|plugin_id| !enabled_runtime_plugin_ids.contains(plugin_id.as_str()))
             .cloned()
             .collect::<Vec<_>>();
-        self.registry = Arc::new(registry);
         self.invalidate_toolbar(cx);
         #[cfg(windows)]
         self.sync_x11_runtime();

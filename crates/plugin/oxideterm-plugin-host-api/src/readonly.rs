@@ -47,13 +47,13 @@ pub struct NativePluginHostApiSnapshot {
     pub node_connection_ids: HashMap<String, String>,
     pub session_tree: Vec<Value>,
     pub session_node_states: HashMap<String, String>,
-    pub event_log_entries: Vec<Value>,
+    pub event_log_entries: Arc<Vec<Value>>,
     pub active_terminal_target: Value,
     pub terminal_nodes: HashMap<String, NativePluginTerminalNodeSnapshot>,
     /// Aggregate notification metadata; notification content never crosses this boundary.
-    pub notification_summary: Value,
+    pub notification_summary: Arc<Value>,
     /// Complete notification projections, guarded by notifications.read.
-    pub notifications: Value,
+    pub notifications: Arc<Value>,
     /// Quick-command discovery metadata without executable command text or host patterns.
     pub quick_command_metadata: Value,
     /// Complete quick-command definitions, guarded by quick_commands.read.
@@ -433,11 +433,11 @@ pub fn native_plugin_returnable_host_api_response(
         )),
         ("notifications", "getSummary") => Some(plugin_runtime::PluginResponse::ok(
             call.request_id,
-            snapshot.notification_summary.clone(),
+            snapshot.notification_summary.as_ref().clone(),
         )),
         ("notifications", "getAll") => Some(plugin_runtime::PluginResponse::ok(
             call.request_id,
-            snapshot.notifications.clone(),
+            snapshot.notifications.as_ref().clone(),
         )),
         ("quickCommands", "getMetadata") => Some(plugin_runtime::PluginResponse::ok(
             call.request_id,
@@ -1081,7 +1081,8 @@ mod tests {
                 "title": "Private host connected",
                 "detail": "credential leaked in event detail",
                 "source": "private.example.test",
-            })],
+            })]
+            .into(),
             active_terminal_target: Value::Null,
             terminal_nodes: HashMap::from([(
                 "node-1".to_string(),
@@ -1099,8 +1100,8 @@ mod tests {
                 "byKind": { "security": 2 },
                 "bySeverity": { "critical": 1, "info": 1 },
                 "byStatus": { "read": 1, "unread": 1 },
-            }),
-            notifications: json!([]),
+            }).into(),
+            notifications: json!([]).into(),
             quick_command_metadata: json!({
                 "categories": [{ "id": "ops", "name": "Operations", "icon": "server" }],
                 "commands": [{
@@ -1191,7 +1192,7 @@ mod tests {
                 "id": "idle-node", "connectionState": "idle", "terminalIds": ["idle-terminal"],
             }),
         );
-        snapshot.event_log_entries.insert(
+        std::sync::Arc::make_mut(&mut snapshot.event_log_entries).insert(
             0,
             json!({
                 "id": 2, "severity": "error", "category": "connection",

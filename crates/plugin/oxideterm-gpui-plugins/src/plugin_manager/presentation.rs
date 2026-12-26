@@ -88,14 +88,23 @@ impl ManagerStyle<'_> {
     }
 
     pub fn native_plugin_card_surface(&self, has_background: bool) -> Div {
-        semantic_surface(
+        let card = semantic_surface(
             &self.tokens,
             SurfaceOptions::new(SurfaceKind::Inspector)
                 .padding(SurfacePadding::Spacious)
                 .has_background_image(has_background),
         )
+        .border_color(oxideterm_gpui_ui::chrome_seam_color(
+            &self.tokens,
+            has_background,
+        ))
         .w_full()
-        .min_w(px(0.0))
+        .min_w(px(0.0));
+        if has_background {
+            card
+        } else {
+            oxideterm_gpui_ui::theme_card_surface_shadow(card, &self.tokens)
+        }
     }
 
     pub fn render_native_plugin_url_disclaimer(&self) -> AnyElement {
@@ -183,7 +192,7 @@ impl ManagerStyle<'_> {
         div()
             .rounded(px(self.tokens.radii.md))
             .border_1()
-            .border_color(rgb(theme.border))
+            .border_color(oxideterm_gpui_ui::control_border_color(&self.tokens))
             .bg(rgb(theme.bg_card))
             .px(px(10.0))
             .py(px(6.0))
@@ -476,6 +485,7 @@ impl ManagerView<'_> {
     pub fn render_native_plugin_marketplace_row(
         &self,
         entry: &plugin_host::NativePluginRegistryEntry,
+        installed_version: Option<&str>,
         has_background: bool,
     ) -> AnyElement {
         let theme = self.tokens.ui;
@@ -511,13 +521,7 @@ impl ManagerView<'_> {
                     .replace("{{requirement}}", &requirement)
             });
         let entry = compatible.as_ref().or(latest.as_ref()).unwrap_or(entry);
-        let installed_version = self
-            .entity
-            .registry()
-            .plugins()
-            .iter()
-            .find(|plugin| plugin.manifest.id == entry.id)
-            .map(|plugin| plugin.manifest.version.clone());
+        let installed_version = installed_version.map(str::to_owned);
         let update_available = compatible.is_some()
             && installed_version.as_deref().is_some_and(|version| {
                 plugin_host::NativePluginRegistry::registry_entry_is_update(entry, version)
@@ -708,7 +712,7 @@ impl ManagerView<'_> {
             .w_full()
             .rounded(px(self.tokens.radii.md))
             .border_1()
-            .border_color(rgb(theme.border))
+            .border_color(oxideterm_gpui_ui::control_border_color(&self.tokens))
             .bg(rgb(theme.bg_card))
             .p(px(10.0))
             .child(action_slot_row(

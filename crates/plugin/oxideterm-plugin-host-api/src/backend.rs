@@ -489,7 +489,7 @@ fn native_plugin_http_headers_arg(args: &Value) -> Result<HashMap<String, String
     if headers.is_null() {
         return Ok(HashMap::new());
     }
-    serde_json::from_value(headers.clone())
+    serde::Deserialize::deserialize(headers)
         .map_err(|error| format!("plugin_http_request args.headers must be a string map: {error}"))
 }
 

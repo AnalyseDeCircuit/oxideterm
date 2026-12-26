@@ -666,7 +666,6 @@ impl WorkspaceApp {
         });
 
         self.register_terminal_pane(pane_id, session_id, pane.clone(), window, cx);
-        self.refresh_native_plugin_terminal_hooks(cx);
         self.insert_tab_in_group(
             Tab {
                 id: tab_id,
@@ -860,7 +859,6 @@ impl WorkspaceApp {
         // Telnet is a local transport in the plugin API: it owns no SSH node,
         // but it still participates in the normal tab/pane/session registry.
         self.register_terminal_pane(pane_id, session_id, pane.clone(), window, cx);
-        self.refresh_native_plugin_terminal_hooks(cx);
         self.mount_standalone_terminal(
             tab_id,
             pane_id,
@@ -977,7 +975,6 @@ impl WorkspaceApp {
         // Same local-transport treatment as Telnet: no SSH node ownership, but
         // full tab/pane/session registry participation.
         self.register_terminal_pane(pane_id, session_id, pane.clone(), window, cx);
-        self.refresh_native_plugin_terminal_hooks(cx);
         self.mount_standalone_terminal(
             tab_id,
             pane_id,
@@ -1100,7 +1097,6 @@ impl WorkspaceApp {
         // Serial owns no SSH node and must not expose SFTP, forwarding, or ProxyJump.
         self.register_terminal_pane(pane_id, session_id, pane.clone(), window, cx);
         self.serial_terminal_configs.insert(session_id, config);
-        self.refresh_native_plugin_terminal_hooks(cx);
         self.mount_standalone_terminal(
             tab_id,
             pane_id,
@@ -1195,7 +1191,6 @@ impl WorkspaceApp {
 
         // Mosh owns one UDP terminal and deliberately has no SSH node capabilities.
         self.register_terminal_pane(pane_id, session_id, pane.clone(), window, cx);
-        self.refresh_native_plugin_terminal_hooks(cx);
         self.mount_standalone_terminal(
             tab_id,
             pane_id,
@@ -1243,7 +1238,6 @@ impl WorkspaceApp {
 
         // ET uses SSH only for bootstrap and does not register a workspace SSH node.
         self.register_terminal_pane(pane_id, session_id, pane.clone(), window, cx);
-        self.refresh_native_plugin_terminal_hooks(cx);
         self.mount_standalone_terminal(
             tab_id,
             pane_id,
@@ -1955,8 +1949,6 @@ impl WorkspaceApp {
                 cx,
             );
         }
-        self.refresh_native_plugin_terminal_hooks(cx);
-        self.persist_session_tree_snapshot();
         Ok((pane_id, session_id))
     }
 
@@ -2495,7 +2487,6 @@ impl WorkspaceApp {
         self.workspace_runtime
             .read(cx)
             .bind_ssh_terminal_endpoint(node_id, endpoint);
-        self.persist_session_tree_snapshot();
     }
 
     pub(in crate::workspace) fn open_settings_tab(

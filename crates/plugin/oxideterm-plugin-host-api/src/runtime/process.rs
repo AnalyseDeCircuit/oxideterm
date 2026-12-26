@@ -565,7 +565,8 @@ impl NativeProcessPluginRuntime {
                 request_id: request_id.clone(),
                 namespace: namespace.clone(),
                 method: method.clone(),
-                args: args.clone(),
+                // The resolver owns and may consume fields; the two queues share the original.
+                args: args.as_ref().clone(),
             },
             &|_| {},
         )
@@ -588,7 +589,7 @@ impl NativeProcessPluginRuntime {
             request_id,
             namespace,
             method,
-            args,
+            args: Arc::unwrap_or_clone(args),
         };
         let Some(handler) = self.host_call_handler.as_ref() else {
             call.zeroize_args();
@@ -893,6 +894,6 @@ fn take_sensitive_host_call_message(
         request_id,
         namespace,
         method,
-        args,
+        args: Arc::new(args),
     }))
 }

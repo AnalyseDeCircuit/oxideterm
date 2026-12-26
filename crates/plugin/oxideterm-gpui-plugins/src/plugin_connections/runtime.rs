@@ -38,10 +38,10 @@ pub(super) fn ssh_terminal_command(value: &serde_json::Value) -> Option<(NodeId,
         return None;
     }
     let node = NodeId::new(value.get("nodeId")?.as_str()?.to_string());
-    let argv = serde_json::from_value::<Vec<String>>(value.get("argv")?.clone()).ok()?;
+    let argv = <Vec<&str> as serde::Deserialize>::deserialize(value.get("argv")?).ok()?;
     // This is typed into an interactive shell: control characters can edit or submit
     // the command line before shell quoting has any effect.
-    if argv.first().is_none_or(String::is_empty)
+    if argv.first().is_none_or(|arg| arg.is_empty())
         || argv.iter().any(|arg| arg.chars().any(char::is_control))
     {
         return None;
@@ -285,7 +285,7 @@ impl PluginWorkspaceEntity {
             })?;
             match value.get("kind")?.as_str()? {
                 "workbench" => {
-                    let schema = serde_json::from_value(value.get("schema")?.clone()).ok()?;
+                    let schema = serde::Deserialize::deserialize(value.get("schema")?).ok()?;
                     plugin_host::validate_native_plugin_declarative_ui_schema(&schema).ok()?;
                     session.schema.get_or_insert(schema);
                     Some(ConnectionLaunch::Workbench)
@@ -295,7 +295,7 @@ impl PluginWorkspaceEntity {
                     let path =
                         plugin_runtime::resolve_process_runtime_entry(&info.install_dir, entry)
                             .ok()?;
-                    let arguments = serde_json::from_value(value.get("args")?.clone()).ok()?;
+                    let arguments = serde::Deserialize::deserialize(value.get("args")?).ok()?;
                     Some(ConnectionLaunch::Local { path, arguments })
                 }
                 "sshTerminal"

@@ -10,7 +10,7 @@ use super::WorkspaceApp;
 use crate::workspace::{TabId, TabKind};
 
 impl WorkspaceApp {
-    pub(super) fn native_plugin_workspace_summary(&self, cx: &App) -> Value {
+    pub(super) fn native_plugin_workspace_summary(&self, tree: &[Value], cx: &App) -> Value {
         let host = self.tab_host.read(cx);
         let tabs = host
             .tabs()
@@ -53,7 +53,6 @@ impl WorkspaceApp {
                 }))
             })
             .collect::<Vec<_>>();
-        let tree = self.native_plugin_session_tree_snapshot_values();
         let nodes = tree
             .iter()
             .map(|node| {

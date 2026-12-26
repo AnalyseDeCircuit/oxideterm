@@ -19,7 +19,7 @@ pub struct DiscoveredSshHost {
 
 pub fn discovered_ssh_host(args: &Value) -> Result<DiscoveredSshHost, &'static str> {
     let host: DiscoveredSshHost =
-        serde_json::from_value(args.clone()).map_err(|_| "Invalid discovered SSH host")?;
+        Deserialize::deserialize(args).map_err(|_| "Invalid discovered SSH host")?;
     if host.host.is_empty()
         || host.host.len() > 253
         || host.host.starts_with('-')
@@ -75,7 +75,7 @@ pub fn validate_workspace_destination(
     nodes: &std::collections::HashMap<String, String>,
 ) -> Result<WorkspaceDestination, &'static str> {
     let destination: WorkspaceDestination =
-        serde_json::from_value(args.clone()).map_err(|_| "Invalid workspace destination")?;
+        Deserialize::deserialize(args).map_err(|_| "Invalid workspace destination")?;
     match &destination {
         WorkspaceDestination::Tab { id } => {
             if !summary["tabs"]

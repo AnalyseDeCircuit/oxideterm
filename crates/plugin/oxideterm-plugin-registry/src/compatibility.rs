@@ -92,19 +92,25 @@ pub(crate) fn apply_catalog_compatibility(
     manifest: &mut NativePluginManifest,
     catalog: &NativePluginRegistryIndex,
 ) {
-    if let Some(release) = catalog
+    if let Some(engines) = catalog
         .plugins
         .iter()
         .find(|entry| entry.id == manifest.id)
-        .and_then(|entry| {
-            entry
-                .releases
-                .iter()
-                .find(|release| release.version == manifest.version)
-        })
+        .and_then(|entry| catalog_engines(entry, &manifest.version))
     {
-        manifest.engines = Some(release.effective_engines().clone());
+        manifest.engines = Some(engines.clone());
     }
+}
+
+pub(super) fn catalog_engines<'a>(
+    entry: &'a NativePluginRegistryEntry,
+    version: &str,
+) -> Option<&'a oxideterm_plugin_manifest::NativePluginEngines> {
+    entry
+        .releases
+        .iter()
+        .find(|release| release.version == version)
+        .map(|release| release.effective_engines())
 }
 
 #[cfg(test)]

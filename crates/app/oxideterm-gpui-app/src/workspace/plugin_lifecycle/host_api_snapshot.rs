@@ -23,6 +23,8 @@ pub(super) use oxideterm_plugin_host_api::readonly::{
 
 pub(super) fn native_plugin_host_api_snapshot_from_workspace(
     workspace: &WorkspaceApp,
+    nodes: Vec<oxideterm_ssh::NodeMetadataSnapshot>,
+    profiler_node_connection_ids: &HashMap<String, String>,
     cx: &mut Context<WorkspaceApp>,
 ) -> NativePluginHostApiSnapshot {
     let settings = workspace.settings_store.settings();
@@ -48,32 +50,25 @@ pub(super) fn native_plugin_host_api_snapshot_from_workspace(
             )
         })
         .collect::<HashMap<_, _>>();
-    let node_connection_ids = workspace
-        .node_router
-        .node_metadata_snapshots()
-        .into_iter()
+    let node_connection_ids = nodes
+        .iter()
         .filter_map(|node| {
             node.connection_id
-                .map(|connection_id| (node.id.0, connection_id))
+                .as_ref()
+                .map(|connection_id| (node.id.0.clone(), connection_id.clone()))
         })
         .collect::<HashMap<_, _>>();
-    let session_tree = workspace.native_plugin_session_tree_snapshot_values();
+    let session_tree = workspace.native_plugin_session_tree_snapshot_values(nodes);
+    let workspace_summary = workspace.native_plugin_workspace_summary(&session_tree, cx);
     let session_node_states = native_plugin_session_state_map_from_nodes(&session_tree);
-    let event_log_entries =
-        native_plugin_event_log_entries(workspace.notification_center.event_log.entries.iter());
+    let (event_log_entries, notification_summary, notifications) = workspace
+        .plugin_entity
+        .read(cx)
+        .activity_cache
+        .borrow_mut()
+        .snapshot(&workspace.notification_center);
     let (active_terminal_target, terminal_nodes) =
         native_plugin_terminal_snapshots(workspace, &connection_states, cx);
-    let notification_summary = native_plugin_notification_summary(
-        &workspace.notification_center.notifications.entries,
-        workspace.notification_center.notifications.unread_count,
-        workspace
-            .notification_center
-            .notifications
-            .unread_critical_count,
-        workspace.notification_center.notifications.dnd_enabled,
-    );
-    let notifications =
-        native_plugin_notifications_snapshot(&workspace.notification_center.notifications.entries);
     let terminal = workspace.terminal.read(cx);
     let quick_command_store = &terminal.quick_commands.store;
     let quick_command_metadata = native_plugin_quick_command_metadata(
@@ -104,7 +99,7 @@ pub(super) fn native_plugin_host_api_snapshot_from_workspace(
         oxideterm_plugin_host_api::host_tools::native_plugin_host_tools_snapshot_array(
             workspace.host_tools.read(cx).profiler_registry(),
             &workspace.node_router,
-            &native_plugin_profiler_node_connection_ids(workspace),
+            profiler_node_connection_ids,
         );
 
     NativePluginHostApiSnapshot {
@@ -138,6 +133,6 @@ pub(super) fn native_plugin_host_api_snapshot_from_workspace(
         cloud_sync_summary,
         cloud_sync_history,
         host_tools_snapshots,
-        workspace_summary: workspace.native_plugin_workspace_summary(cx),
+        workspace_summary,
     }
 }

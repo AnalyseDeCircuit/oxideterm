@@ -207,7 +207,7 @@ pub enum PluginOutboundEffect {
         request_id: String,
         namespace: String,
         method: String,
-        args: Value,
+        args: std::sync::Arc<Value>,
     },
 }
 
