@@ -4,7 +4,10 @@ use oxideterm_gpui_ui::{
     button::{ButtonRadius, IconButtonOptions, icon_button},
     icons::LucideIcon,
     motion::{DrawerEdge, SidebarMotion},
-    separator::{SIDEBAR_RESIZE_HOTZONE_WIDTH, sidebar_resize_hotzone_chrome_with_idle},
+    separator::{
+        MODERN_SIDEBAR_RESIZE_HOTZONE_INSET, SIDEBAR_RESIZE_HOTZONE_WIDTH,
+        modern_sidebar_resize_pill_hotzone, sidebar_resize_hotzone_chrome_with_idle,
+    },
 };
 use oxideterm_theme::ThemeTokens;
 
@@ -496,29 +499,34 @@ impl RailState {
             } else {
                 "context-right-sidebar-resize-hotzone"
             };
-            let (idle_line, hover_line) = if self.resizing {
-                let accent = rgb(env.tokens.ui.accent);
-                (accent, accent)
-            } else if self.floating || !env.tokens.is_modern_shell() {
-                let line = if left { env.left_divider } else { env.divider };
-                (line, line.alpha(1.0))
+            let modern_docked = !self.floating && !env.zen_mode && env.tokens.is_modern_shell();
+            let hotzone = if modern_docked {
+                let theme = env.tokens.ui;
+                let hover_pill =
+                    rgba((theme.text_muted << 8) | if theme.is_light() { 0x66 } else { 0x5c });
+                let active_pill = rgb(theme.accent);
+                modern_sidebar_resize_pill_hotzone(id, hover_pill, active_pill, self.resizing, left)
             } else {
-                // Keep pinned modern outer chrome grid-free at rest; reveal a crisp
-                // drag guide only when hovering the resize hotzone.
-                (rgba(0x00000000), rgb(env.tokens.ui.border))
-            };
-            let hotzone = sidebar_resize_hotzone_chrome_with_idle(id, idle_line, hover_line, left)
-                .top(px(top))
-                .bottom_0()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |host, _: &gpui::MouseDownEvent, window, cx| {
-                        host.request(ShellRequest::BeginResize(side), window, cx);
-                        window.prevent_default();
-                        cx.stop_propagation();
-                    }),
-                )
-                .child(workspace_sidebar_resize_cursor());
+                let (idle_line, hover_line) = if self.resizing {
+                    let accent = rgb(env.tokens.ui.accent);
+                    (accent, accent)
+                } else {
+                    let line = if left { env.left_divider } else { env.divider };
+                    (line, line.alpha(1.0))
+                };
+                sidebar_resize_hotzone_chrome_with_idle(id, idle_line, hover_line, left)
+            }
+            .top(px(top))
+            .bottom_0()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |host, _: &gpui::MouseDownEvent, window, cx| {
+                    host.request(ShellRequest::BeginResize(side), window, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }),
+            )
+            .child(workspace_sidebar_resize_cursor());
             let base = if self.floating {
                 0.0
             } else {
@@ -533,7 +541,12 @@ impl RailState {
                 },
                 hotzone,
                 move |edge, animated_width| {
-                    let offset = px(sidebar_resize_hotzone_origin(base + animated_width));
+                    let seam = base + animated_width;
+                    let offset = px(if modern_docked {
+                        modern_sidebar_resize_hotzone_origin(seam)
+                    } else {
+                        sidebar_resize_hotzone_origin(seam)
+                    });
                     if left {
                         edge.left(offset)
                     } else {
@@ -1043,6 +1056,12 @@ fn responsive(side: RailSide, width: f32, viewport: f32, tokens: &ThemeTokens) -
 
 pub fn sidebar_resize_hotzone_origin(seam: f32) -> f32 {
     seam - SIDEBAR_RESIZE_HOTZONE_WIDTH
+}
+
+/// Anchors docked Modern sidebar resize hotzones over the 6px workspace sheet
+/// gutter (`[seam - 2 .. seam + 7]`) instead of overlapping sidebar content.
+pub fn modern_sidebar_resize_hotzone_origin(seam: f32) -> f32 {
+    seam - MODERN_SIDEBAR_RESIZE_HOTZONE_INSET
 }
 
 pub fn workspace_sidebar_resize_cursor() -> impl IntoElement {
