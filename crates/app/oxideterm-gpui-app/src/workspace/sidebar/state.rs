@@ -335,12 +335,20 @@ impl WorkspaceApp {
         } else {
             f32::from(x)
         };
-        self.rails.width_for_drag(
-            side,
-            side.width_at(x, viewport, activity),
-            viewport,
-            &self.tokens,
-        )
+        let raw_width = side.width_at(x, viewport, activity)
+            - if side == RailSide::Right
+                && oxideterm_gpui_shell::modern_context_panel_in_sheet(
+                    &self.tokens,
+                    self.settings_store.settings().sidebar_ui.zen_mode,
+                    self.rails.right.floating(),
+                )
+            {
+                oxideterm_gpui_shell::MODERN_SHEET_GUTTER
+            } else {
+                0.0
+            };
+        self.rails
+            .width_for_drag(side, raw_width, viewport, &self.tokens)
     }
 
     pub(in crate::workspace) fn start_rail_resize(

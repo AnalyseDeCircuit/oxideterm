@@ -18,12 +18,14 @@ pub const TOOLS: [ContextSidebarTool; 12] = [
 ];
 
 pub const MONITORING_TOOL_COUNT: usize = 4;
+pub const OPERATIONS_TOOL_END: usize = 8;
 
 /// The pinned prefix and More always share a single ordering, including keyboard navigation.
 pub struct ToolOrder {
     tools: [ContextSidebarTool; TOOLS.len()],
     pinned: usize,
     monitoring: usize,
+    operations: usize,
     assistant: bool,
 }
 
@@ -33,20 +35,35 @@ impl ToolOrder {
             tools: TOOLS,
             pinned: TOOLS.len(),
             monitoring: MONITORING_TOOL_COUNT,
+            operations: OPERATIONS_TOOL_END - MONITORING_TOOL_COUNT,
             assistant: !hidden.contains("ai"),
         };
         if !hidden.is_empty() {
             order.pinned = 0;
             order.monitoring = 0;
+            order.operations = 0;
             for (index, tool) in TOOLS.into_iter().enumerate() {
                 if !hidden.contains(oxideterm_settings::HostToolId::from(tool).as_str()) {
                     order.tools[order.pinned..=index].rotate_right(1);
                     order.pinned += 1;
-                    order.monitoring += usize::from(index < MONITORING_TOOL_COUNT);
+                    if index < MONITORING_TOOL_COUNT {
+                        order.monitoring += 1;
+                    } else if index < OPERATIONS_TOOL_END {
+                        order.operations += 1;
+                    }
                 }
             }
         }
         order
+    }
+
+    pub(crate) fn has_separator_before(&self, index: usize) -> bool {
+        if index == 0 {
+            return false;
+        }
+        let ops_boundary = self.monitoring + self.operations;
+        (self.monitoring > 0 && index == self.monitoring)
+            || (self.operations > 0 && ops_boundary > 0 && index == ops_boundary)
     }
 
     fn visible_tool_count(
@@ -66,7 +83,11 @@ impl ToolOrder {
     }
 
     fn tool_stack_height(&self, count: usize, row_height: f32, separator_height: f32) -> f32 {
-        let groups = usize::from(self.monitoring > 0 && count > self.monitoring);
+        let monitoring_sep = usize::from(self.monitoring > 0 && count > self.monitoring);
+        let ops_boundary = self.monitoring + self.operations;
+        let operations_sep =
+            usize::from(self.operations > 0 && ops_boundary > 0 && count > ops_boundary);
+        let groups = monitoring_sep + operations_sep;
         let assistant = usize::from(self.assistant);
         (count + assistant) as f32 * row_height + (assistant + groups) as f32 * separator_height
     }
@@ -86,7 +107,7 @@ pub fn menu_items(
     if available {
         emit(None);
         for (index, tool) in TOOLS.into_iter().enumerate() {
-            if index == MONITORING_TOOL_COUNT {
+            if index == MONITORING_TOOL_COUNT || index == OPERATIONS_TOOL_END {
                 emit(None);
             }
             emit(Some((
@@ -159,8 +180,9 @@ mod tests {
         let row_height = 40.0;
         let separator_height = 9.0;
         let stack = |count| order.tool_stack_height(count, row_height, separator_height);
-        // All tools fit exactly without reserving an unnecessary More button.
-        let tall = 13.0 * row_height + 2.0 * separator_height;
+        // All tools fit exactly (AI + 4 monitoring + 4 operations + 4 resources,
+        // separated by 3 dividers) without reserving an unnecessary More button.
+        let tall = 13.0 * row_height + 3.0 * separator_height;
         assert_eq!(
             order.visible_tool_count(tall, row_height, separator_height),
             TOOLS.len()

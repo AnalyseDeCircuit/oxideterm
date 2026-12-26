@@ -126,6 +126,12 @@ impl Workspace {
                 }))
             });
 
+        let center_tabs_leading_align = (center_tabs.is_some()
+            && !env.swap_sidebars
+            && !env.zen_mode
+            && !self.rails.left.collapsed()
+            && !self.rails.left.floating())
+        .then(|| self.rails.left.occupied_width(t) + oxideterm_gpui_shell::MODERN_SHEET_GUTTER);
         WorkspaceTitlebar {
             style: TitlebarStyle::new(t),
             background: self.chrome_fill(t.ui.shell_bg()),
@@ -138,6 +144,7 @@ impl Workspace {
             left_fill: status.into_any_element(),
             right_fill: div().flex_1().into_any_element(),
             center_tabs,
+            center_tabs_leading_align,
             background_tasks: None,
             floating_toggle: Some(self.rails.titlebar_floating_button(
                 TitlebarStyle::new(t),

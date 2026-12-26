@@ -6,7 +6,8 @@ use oxideterm_gpui_ui::{
     motion::{DrawerEdge, SidebarMotion},
     separator::{
         MODERN_SIDEBAR_RESIZE_HOTZONE_INSET, SIDEBAR_RESIZE_HOTZONE_WIDTH,
-        modern_sidebar_resize_pill_hotzone, sidebar_resize_hotzone_chrome_with_idle,
+        modern_sidebar_resize_pill_hotzone, modern_workbench_split_hotzone,
+        sidebar_resize_hotzone_chrome_with_idle,
     },
 };
 use oxideterm_theme::ThemeTokens;
@@ -164,6 +165,15 @@ impl RailSide {
             Self::Right => "context-sidebar-toggle",
         }
     }
+}
+
+/// Outer horizontal/bottom gutter around the Modern rounded workbench sheet.
+pub const MODERN_SHEET_GUTTER: f32 = 6.0;
+
+/// Whether the logical right context panel (AI / Host Tools) lives inside the
+/// Modern rounded workbench sheet alongside the main canvas.
+pub fn modern_context_panel_in_sheet(tokens: &ThemeTokens, zen_mode: bool, floating: bool) -> bool {
+    !floating && !zen_mode && tokens.is_modern_shell()
 }
 
 pub fn clamp_responsive_sidebar_width(width: f32, viewport: f32, min: f32, max: f32) -> f32 {
@@ -500,12 +510,29 @@ impl RailState {
                 "context-right-sidebar-resize-hotzone"
             };
             let modern_docked = !self.floating && !env.zen_mode && env.tokens.is_modern_shell();
-            let hotzone = if modern_docked {
+            let context_in_sheet = side == RailSide::Right
+                && modern_context_panel_in_sheet(&env.tokens, env.zen_mode, self.floating);
+            let sheet_top_inset = if env.titlebar_visible {
+                2.0
+            } else {
+                MODERN_SHEET_GUTTER
+            };
+            let hotzone = if context_in_sheet {
+                let theme = env.tokens.ui;
+                let hover_line =
+                    rgba((theme.border_strong << 8) | if theme.is_light() { 0xb3 } else { 0x99 });
+                let active_line = rgb(theme.accent);
+                modern_workbench_split_hotzone(id, hover_line, active_line, self.resizing)
+                    .top(px(top + sheet_top_inset))
+                    .bottom(px(MODERN_SHEET_GUTTER))
+            } else if modern_docked {
                 let theme = env.tokens.ui;
                 let hover_pill =
                     rgba((theme.text_muted << 8) | if theme.is_light() { 0x66 } else { 0x5c });
                 let active_pill = rgb(theme.accent);
                 modern_sidebar_resize_pill_hotzone(id, hover_pill, active_pill, self.resizing, left)
+                    .top(px(top))
+                    .bottom_0()
             } else {
                 let (idle_line, hover_line) = if self.resizing {
                     let accent = rgb(env.tokens.ui.accent);
@@ -515,9 +542,9 @@ impl RailState {
                     (line, line.alpha(1.0))
                 };
                 sidebar_resize_hotzone_chrome_with_idle(id, idle_line, hover_line, left)
+                    .top(px(top))
+                    .bottom_0()
             }
-            .top(px(top))
-            .bottom_0()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |host, _: &gpui::MouseDownEvent, window, cx| {
@@ -542,7 +569,12 @@ impl RailState {
                 hotzone,
                 move |edge, animated_width| {
                     let seam = base + animated_width;
-                    let offset = px(if modern_docked {
+                    let offset = px(if context_in_sheet {
+                        // The docked context drawer sits inside the sheet, inset by
+                        // `MODERN_SHEET_GUTTER` from the outer rail; center the 9px
+                        // hotzone directly over that internal 1px split hairline.
+                        seam + MODERN_SHEET_GUTTER - SIDEBAR_RESIZE_HOTZONE_WIDTH * 0.5
+                    } else if modern_docked {
                         modern_sidebar_resize_hotzone_origin(seam)
                     } else {
                         sidebar_resize_hotzone_origin(seam)

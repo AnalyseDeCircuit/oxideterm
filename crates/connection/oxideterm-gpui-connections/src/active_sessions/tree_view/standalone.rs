@@ -34,7 +34,8 @@ impl SessionTree<'_> {
         let in_selection = self.active_sessions.selection.selected.contains(
             &ActiveSessionSelectionTarget::Standalone(session.connection_id.clone()),
         );
-        let active = tab_active || in_selection;
+        let show_bar = self.show_batch_selection_bar(in_selection);
+        let active = tab_active || show_bar;
         let status = self.session_node_status(row.node_view.status());
         let expanded = self
             .expanded_standalone_connections
@@ -184,7 +185,7 @@ impl SessionTree<'_> {
         let title_selector = format!("session-header-title-{}", row.node_id.0);
         let header = self
             .reorderable_session_row(
-                self.session_sidebar_row(active, in_selection, node_height),
+                self.session_sidebar_row(active, show_bar, node_height),
                 row.node_id.clone(),
                 None,
                 row.title.clone(),

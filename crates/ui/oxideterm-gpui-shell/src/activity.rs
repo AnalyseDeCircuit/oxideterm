@@ -1,6 +1,6 @@
 //! Workspace navigation layout. The host chooses available actions and owns plugin views.
 use crate::SidebarSection;
-use gpui::{AnyElement, Div, Rgba, Stateful, div, prelude::*, px};
+use gpui::{AnimationExt, AnyElement, Div, Rgba, Stateful, div, prelude::*, px, rgb, rgba};
 use oxideterm_gpui_ui::icons::LucideIcon;
 use oxideterm_theme::ThemeTokens;
 
@@ -20,10 +20,72 @@ pub fn primary(
     tokens: &ThemeTokens,
     divider: Rgba,
     separate_tools: bool,
+    active_section: Option<SidebarSection>,
     mut render: impl FnMut(SidebarSection, LucideIcon) -> Option<AnyElement>,
 ) -> Stateful<Div> {
-    let mut primary_items = div()
+    let mut children = Vec::new();
+    let mut rendered = false;
+    let mut divided = false;
+    let mut cursor_y = PRIMARY_SIDEBAR_CONTENT_TOP_INSET;
+    let mut active_y = None;
+    let item_step = tokens.metrics.activity_icon_size + tokens.metrics.activity_icon_gap;
+    let sep_step = tokens.metrics.divider_height + 4.0 + tokens.metrics.activity_icon_gap;
+    for (index, (section, icon)) in SidebarSection::PRIMARY_ITEMS.into_iter().enumerate() {
+        let Some(item) = render(section, icon) else {
+            continue;
+        };
+        if index >= 3 && separate_tools && !divided && rendered {
+            children.push(separator(tokens, divider).into_any_element());
+            cursor_y += sep_step;
+        }
+        if active_section == Some(section) {
+            active_y = Some(cursor_y);
+        }
+        rendered = true;
+        divided |= index >= 3;
+        children.push(item);
+        cursor_y += item_step;
+    }
+
+    let sliding_pill = (tokens.is_modern_shell())
+        .then_some(active_y)
+        .flatten()
+        .map(|target_y| {
+            let theme = tokens.ui;
+            let active_bg = if theme.is_light() {
+                rgb(theme.bg_card)
+            } else {
+                rgb(theme.bg_elevated)
+            };
+            let active_border =
+                rgba((theme.border_strong << 8) | if theme.is_light() { 0x88 } else { 0x78 });
+            let size = tokens.metrics.activity_icon_size;
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .h(px(size))
+                .flex()
+                .justify_center()
+                .child(oxideterm_gpui_ui::surface::opaque_control_surface(
+                    div()
+                        .size(px(size))
+                        .rounded(px(8.0))
+                        .bg(active_bg)
+                        .border_1()
+                        .border_color(active_border)
+                        .shadow(oxideterm_gpui_ui::surface::modern_pill_shadow(tokens)),
+                ))
+                .with_spring(
+                    "activity-primary-active-pill",
+                    oxideterm_gpui_ui::motion::glide_spring(tokens, target_y).with_epsilon(0.25),
+                    |pill, y| pill.top(px(y)),
+                )
+        });
+
+    div()
         .id("activity-primary-items")
+        .relative()
         .min_h_0()
         .flex_1()
         .w_full()
@@ -31,21 +93,9 @@ pub fn primary(
         .overflow_y_scroll()
         .flex()
         .flex_col()
-        .items_center();
-    let mut rendered = false;
-    let mut divided = false;
-    for (index, (section, icon)) in SidebarSection::PRIMARY_ITEMS.into_iter().enumerate() {
-        let Some(item) = render(section, icon) else {
-            continue;
-        };
-        if index >= 3 && separate_tools && !divided && rendered {
-            primary_items = primary_items.child(separator(tokens, divider));
-        }
-        rendered = true;
-        divided |= index >= 3;
-        primary_items = primary_items.child(item);
-    }
-    primary_items
+        .items_center()
+        .children(sliding_pill)
+        .children(children)
 }
 
 pub fn footer(tokens: &ThemeTokens, divider: Rgba) -> Div {

@@ -12,10 +12,11 @@ use oxideterm_workspace::TabKind;
 const CONTEXT_RAIL_IDLE_OPACITY: f32 = 0.78;
 // Modern mode lowers peripheral rail noise further so the right tools rail
 // stays quiet until hovered or active.
-const CONTEXT_RAIL_MODERN_IDLE_OPACITY: f32 = 0.64;
+const CONTEXT_RAIL_MODERN_IDLE_OPACITY: f32 = 0.48;
 // Recess unavailable context-rail buttons further when AI is off or the
 // workspace is not focused on a terminal/host surface.
 const CONTEXT_RAIL_MUTED_IDLE_OPACITY: f32 = 0.45;
+const CONTEXT_RAIL_MODERN_MUTED_IDLE_OPACITY: f32 = 0.28;
 const CONTEXT_RAIL_MUTED_HOVER_OPACITY: f32 = 0.85;
 
 pub fn context_rail_icon_color_hex(tokens: &ThemeTokens, active: bool, dimmed: bool) -> u32 {
@@ -66,7 +67,11 @@ pub fn context_rail_icon_button_options(
         idle_opacity: if active {
             1.0
         } else if muted {
-            CONTEXT_RAIL_MUTED_IDLE_OPACITY
+            if modern {
+                CONTEXT_RAIL_MODERN_MUTED_IDLE_OPACITY
+            } else {
+                CONTEXT_RAIL_MUTED_IDLE_OPACITY
+            }
         } else if modern {
             CONTEXT_RAIL_MODERN_IDLE_OPACITY
         } else {
@@ -85,6 +90,29 @@ pub fn activity_button(
     badge_count: u32,
     badge_color: u32,
 ) -> gpui::Div {
+    activity_button_with_pill(
+        tokens,
+        icon,
+        active,
+        dimmed,
+        active_background,
+        badge_count,
+        badge_color,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn activity_button_with_pill(
+    tokens: &ThemeTokens,
+    icon: LucideIcon,
+    active: bool,
+    dimmed: bool,
+    active_background: gpui::Rgba,
+    badge_count: u32,
+    badge_color: u32,
+    paint_active_pill: bool,
+) -> gpui::Div {
     let badge_text_color = if badge_color == tokens.ui.accent {
         tokens.ui.accent_text
     } else {
@@ -95,6 +123,14 @@ pub fn activity_button(
     } else {
         (tokens.metrics.activity_icon_glyph_size - 2.0).max(15.0)
     };
+    let mut options = context_rail_icon_button_options(tokens, active_background, active, dimmed);
+    if !paint_active_pill && tokens.is_modern_shell() && active {
+        // The parent rail paints a shared spring-gliding capsule behind primary icons.
+        options.has_background = false;
+        options.background = None;
+        options.border = None;
+        options.hover_background = Some(gpui::rgba(0x00000000));
+    }
     let button = icon_button(
         tokens,
         svg()
@@ -102,16 +138,19 @@ pub fn activity_button(
             .size(px(glyph_size))
             .text_color(rgb(context_rail_icon_color_hex(tokens, active, dimmed)))
             .into_any_element(),
-        context_rail_icon_button_options(tokens, active_background, active, dimmed),
+        options,
     );
     button
         .relative()
         .mb(px(tokens.metrics.activity_icon_gap))
-        .when(tokens.is_modern_shell() && active, |icon_el| {
-            icon_el
-                .rounded(px(8.0))
-                .shadow(oxideterm_gpui_ui::surface::modern_pill_shadow(tokens))
-        })
+        .when(
+            tokens.is_modern_shell() && active && paint_active_pill,
+            |icon_el| {
+                icon_el
+                    .rounded(px(8.0))
+                    .shadow(oxideterm_gpui_ui::surface::modern_pill_shadow(tokens))
+            },
+        )
         .when(badge_count > 0, |icon_el| {
             icon_el.child(
                 div()

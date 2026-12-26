@@ -30,10 +30,15 @@ impl ToolRail<'_> {
         } else {
             0.0
         };
+        let modern_sep_pad = if self.tokens.is_modern_shell() {
+            6.0
+        } else {
+            0.0
+        };
         self.order.visible_tool_count(
             f32::from(window.viewport_size().height) - self.header_height - self.inset - lock,
             row,
-            separator_height(m),
+            separator_height(m) + modern_sep_pad,
         )
     }
 
@@ -79,7 +84,7 @@ impl ToolRail<'_> {
                 column = column.child(group_sep());
             }
             for (index, tool) in self.order.tools.iter().take(count).enumerate() {
-                if index > 0 && index == self.order.monitoring {
+                if self.order.has_separator_before(index) {
                     column = column.child(group_sep());
                 }
                 column = column.child(slot(button(Some(*tool))));

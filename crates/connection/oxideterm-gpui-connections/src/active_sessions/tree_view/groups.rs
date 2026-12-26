@@ -29,6 +29,7 @@ impl SessionTree<'_> {
         let in_selection = member_target
             .as_ref()
             .is_some_and(|target| self.active_sessions.selection.selected.contains(target));
+        let show_bar = self.show_batch_selection_bar(in_selection);
         let default_expanded = !group.user_level;
 
         let expand = Disclosure::Group {
@@ -45,7 +46,7 @@ impl SessionTree<'_> {
             connection_name: group.connection_name.as_deref(),
             expanded,
             focused,
-            selected: in_selection,
+            selected: show_bar,
             privacy_mode: self.privacy_mode,
         }
         .render(self.tokens, self.i18n, move |_, window, cx| {
@@ -171,6 +172,7 @@ impl SessionTree<'_> {
             .selection
             .selected
             .contains(&member_target);
+        let show_bar = self.show_batch_selection_bar(in_selection);
         let owns_active_tab = self.focus.owns(&member.node_id);
         let enter = self.active_sessions.dispatch.clone();
         let leave = enter.clone();
@@ -190,7 +192,7 @@ impl SessionTree<'_> {
             member_port_text,
             route,
             mono_font_family,
-            in_selection,
+            in_selection: show_bar,
             owns_active_tab,
             dot_color: self
                 .session_node_status(member.node_view.status())

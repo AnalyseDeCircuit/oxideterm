@@ -22,7 +22,8 @@ impl SessionTree<'_> {
             .selection
             .selected
             .contains(&ActiveSessionSelectionTarget::Node(row.node_id.clone()));
-        let selected = owns_active_tab || in_selection;
+        let show_bar = self.show_batch_selection_bar(in_selection);
+        let selected = owns_active_tab || show_bar;
         let status = self.session_node_status(row.node_view.status());
         let motion_key = format!("session:{}:children", row.node_id.0);
         let mut children = Vec::new();
@@ -81,7 +82,7 @@ impl SessionTree<'_> {
             0,
             expanded,
             selected,
-            in_selection,
+            show_bar,
             status,
             row.terminal_group.clone(),
             cx,
@@ -121,7 +122,8 @@ impl SessionTree<'_> {
             .selection
             .selected
             .contains(&ActiveSessionSelectionTarget::Node(node_id.clone()));
-        let selected = focused || in_selection;
+        let show_bar = self.show_batch_selection_bar(in_selection);
+        let selected = focused || show_bar;
         let status = self.session_node_status(node_view.status());
         let mut children = Vec::new();
 
@@ -156,7 +158,7 @@ impl SessionTree<'_> {
             open_pages_count,
             expanded,
             selected,
-            in_selection,
+            show_bar,
             status,
             None,
             cx,

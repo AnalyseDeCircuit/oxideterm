@@ -2187,11 +2187,21 @@ impl ShellHost for Workspace {
             }
             ShellRequest::DragResize(x) => {
                 if let Some(side) = self.rails.resizing_side() {
-                    let width = side.width_at(
+                    let mut width = side.width_at(
                         x.into(),
                         w.viewport_size().width.into(),
                         self.tokens.metrics.activity_bar_width,
                     );
+                    let zen = self.settings.read(cx).settings(cx).sidebar_ui.zen_mode;
+                    if side == RailSide::Right
+                        && oxideterm_gpui_shell::modern_context_panel_in_sheet(
+                            &self.tokens,
+                            zen,
+                            self.rails.right.floating(),
+                        )
+                    {
+                        width -= oxideterm_gpui_shell::MODERN_SHEET_GUTTER;
+                    }
                     let width = self.rails.width_for_drag(
                         side,
                         width,

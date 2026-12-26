@@ -58,6 +58,10 @@ pub struct WorkspaceTitlebar {
     /// Optional tab strip merged directly into the titlebar in Modern mode so
     /// the top chrome collapses from two stacked bars into one unified row.
     pub center_tabs: Option<AnyElement>,
+    /// Target X coordinate (in logical px) of the rounded workbench sheet's left
+    /// edge when a docked left sidebar is open in Modern mode, so the first tab
+    /// pill aligns flush with the workbench below on wide viewports (`>= 960px`).
+    pub center_tabs_leading_align: Option<f32>,
     /// Keep the host's exit animation mounted even when the count reaches zero.
     pub background_tasks: Option<(usize, AnyElement)>,
     /// Single toolbar button toggling floating sidebar mode for both sides.
@@ -184,7 +188,21 @@ impl WorkspaceTitlebar {
             + if actions_on_left { 0.0 } else { actions_width };
         let side_min_width = left_min_width.max(right_min_width);
         let merged_tabs = self.center_tabs;
-        let scope_available_width = if merged_tabs.is_some() {
+        // Align the merged tab strip with the docked workbench left edge only
+        // when the viewport has room for a full left navigation column + tabs.
+        const MIN_ALIGNED_VIEWPORT_WIDTH: f32 = 960.0;
+        let tab_inner_leading = tokens.metrics.tabbar_leading_offset.max(8.0);
+        let aligned_leading_width = self
+            .center_tabs_leading_align
+            .filter(|&edge| {
+                merged_tabs.is_some()
+                    && viewport_width >= MIN_ALIGNED_VIEWPORT_WIDTH
+                    && edge > tab_inner_leading
+            })
+            .map(|edge| (edge - tab_inner_leading).max(0.0));
+        let scope_available_width = if let Some(leading_w) = aligned_leading_width {
+            (leading_w - left_controls_width - left_toggle_width - 12.0).clamp(64.0, 260.0)
+        } else if merged_tabs.is_some() {
             (viewport_width * 0.22).clamp(110.0, 220.0)
         } else {
             viewport_width - side_min_width * 2.0 - tokens.spacing.two * 2.0
@@ -267,6 +285,42 @@ impl WorkspaceTitlebar {
         if let Some(tabs) = merged_tabs {
             // Modern unified top bar: traffic lights / left caption + scope pill +
             // live tab strip + guaranteed drag handle + workspace actions in ONE row.
+            let left_cluster = if let Some(leading_w) = aligned_leading_width {
+                // Match the docked left navigation column so the first tab pill
+                // starts flush with the rounded workbench sheet's left edge.
+                div()
+                    .flex_none()
+                    .w(px(leading_w))
+                    .h_full()
+                    .overflow_hidden()
+                    .flex()
+                    .items_center()
+                    .children(self.left_controls.map(|(_, controls)| controls))
+                    .children(left_toggle_slot)
+                    .when_some(trigger, |row, scope_el| {
+                        row.child(div().flex_none().pl(px(4.0)).child(scope_el))
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .flex()
+                            .child(self.left_fill),
+                    )
+            } else {
+                div()
+                    .flex_none()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .children(self.left_controls.map(|(_, controls)| controls))
+                    .children(left_toggle_slot)
+                    .when_some(trigger, |row, scope_el| {
+                        row.child(div().flex_none().pl(px(4.0)).child(scope_el))
+                            .child(group_separator())
+                    })
+            };
             return div()
                 .w_full()
                 .h(px(tokens
@@ -280,19 +334,7 @@ impl WorkspaceTitlebar {
                 .bg(self.background)
                 .text_size(px(tokens.metrics.titlebar_label_font_size))
                 .text_color(rgb(text))
-                .child(
-                    div()
-                        .flex_none()
-                        .h_full()
-                        .flex()
-                        .items_center()
-                        .children(self.left_controls.map(|(_, controls)| controls))
-                        .children(left_toggle_slot)
-                        .when_some(trigger, |row, scope_el| {
-                            row.child(div().flex_none().pl(px(4.0)).child(scope_el))
-                                .child(group_separator())
-                        }),
-                )
+                .child(left_cluster)
                 .child(div().flex_1().min_w_0().h_full().child(tabs))
                 .child(
                     div()

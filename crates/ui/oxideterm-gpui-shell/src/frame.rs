@@ -139,10 +139,24 @@ impl Render for WorkspaceShell {
         let solid_chrome = env.chrome_background.a >= 0.99;
         let sheet_radius = oxideterm_gpui_ui::surface::modern_workspace_sheet_radius(&env.tokens);
         let title_row = slots.title_row.filter(|_| !env.zen_mode);
-        let top_gutter = if title_row.is_some() { 2.0 } else { 6.0 };
-        let bottom_gutter = 6.0;
-        let left_gutter = 6.0;
-        let right_gutter = 6.0;
+        let top_gutter = if title_row.is_some() {
+            2.0
+        } else {
+            crate::rails::MODERN_SHEET_GUTTER
+        };
+        let bottom_gutter = crate::rails::MODERN_SHEET_GUTTER;
+        let left_gutter = crate::rails::MODERN_SHEET_GUTTER;
+        let right_gutter = crate::rails::MODERN_SHEET_GUTTER;
+        // In Modern mode, dock the context sidebar (AI / Host Tools) inside the
+        // rounded workbench sheet alongside the main canvas (separated by a 1px
+        // internal hairline), while navigation remains on the outer matte chrome.
+        let sheet_left_drawer = (use_sheet && env.swap_sidebars && !left.floating)
+            .then(|| left.drawer.take())
+            .flatten();
+        let sheet_right_drawer = (use_sheet && !env.swap_sidebars && !right.floating)
+            .then(|| right.drawer.take())
+            .flatten();
+        let internal_seam = oxideterm_gpui_ui::hairline_divider_color(&env.tokens, !solid_chrome);
         let sheet_bg = gpui::rgb(env.tokens.ui.bg);
         let sheet_border = {
             // Blend smoothly across luminance instead of snapping at `is_light()` so
@@ -171,18 +185,25 @@ impl Render for WorkspaceShell {
             // sidebar and its popovers. Ordinary controls still get the press.
             .children(left.content_press.or(right.content_press));
         let center = if use_sheet {
-            // Frame the workspace tab strip and active canvas inside one
-            // cohesive GPU-clipped rounded sheet over the matte outer chrome.
-            // Drop shadow paints outside `clip_rounded()`, while background,
-            // children, and border clip cleanly to the exact 20px curve in both
-            // solid and wallpaper/frosted-glass modes.
+            // Frame the active canvas and docked context panel (AI / Host Tools)
+            // inside one cohesive GPU-clipped rounded workbench sheet over the
+            // matte outer navigation chrome.
+            let main_column = div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .children(slots.tab_bar)
+                .child(main_content);
             let sheet = div()
                 .flex_1()
                 .w_full()
                 .min_h_0()
                 .relative()
                 .flex()
-                .flex_col()
+                .flex_row()
                 .overflow_hidden()
                 .rounded(px(sheet_radius))
                 .clip_rounded()
@@ -190,8 +211,27 @@ impl Render for WorkspaceShell {
                 .border_1()
                 .border_color(sheet_border)
                 .shadow(oxideterm_gpui_ui::surface::modern_sheet_shadow(&env.tokens))
-                .children(slots.tab_bar)
-                .child(main_content);
+                .when_some(chrome(sheet_left_drawer), |sheet, drawer| {
+                    sheet.child(
+                        div()
+                            .flex_none()
+                            .h_full()
+                            .border_r_1()
+                            .border_color(internal_seam)
+                            .child(drawer),
+                    )
+                })
+                .child(main_column)
+                .when_some(chrome(sheet_right_drawer), |sheet, drawer| {
+                    sheet.child(
+                        div()
+                            .flex_none()
+                            .h_full()
+                            .border_l_1()
+                            .border_color(internal_seam)
+                            .child(drawer),
+                    )
+                });
             div()
                 .flex_1()
                 .min_w(px(env.tokens.metrics.min_main_width))

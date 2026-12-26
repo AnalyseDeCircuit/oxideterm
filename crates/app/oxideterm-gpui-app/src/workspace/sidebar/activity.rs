@@ -22,10 +22,23 @@ impl WorkspaceApp {
             .sidebar_ui
             .hidden_toolbar_items
             .navigation;
-        let mut primary_items = activity::primary(&self.tokens, divider, true, |section, icon| {
-            (!hidden.contains(section.as_settings_key()))
-                .then(|| self.render_activity_icon(section, icon, cx))
-        });
+        let active_primary = SidebarSection::PRIMARY_ITEMS
+            .into_iter()
+            .map(|(section, _)| section)
+            .find(|&section| {
+                !hidden.contains(section.as_settings_key())
+                    && self.is_activity_section_active(section, cx)
+            });
+        let mut primary_items = activity::primary(
+            &self.tokens,
+            divider,
+            true,
+            active_primary,
+            |section, icon| {
+                (!hidden.contains(section.as_settings_key()))
+                    .then(|| self.render_activity_icon_with_pill(section, icon, false, cx))
+            },
+        );
         let mut plugin_activity_items = self
             .plugin_entity
             .read(cx)
@@ -147,14 +160,8 @@ impl WorkspaceApp {
         )
     }
 
-    pub(in crate::workspace) fn render_activity_icon(
-        &self,
-        section: SidebarSection,
-        icon: LucideIcon,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let theme = self.tokens.ui;
-        let active = match section {
+    fn is_activity_section_active(&self, section: SidebarSection, cx: &App) -> bool {
+        match section {
             SidebarSection::Terminal => false,
             SidebarSection::Runtime => self
                 .active_content_tab(cx)
@@ -189,7 +196,27 @@ impl WorkspaceApp {
                     && self.rails.context_panel == ContextSidebarPanel::HostTools
             }
             _ => self.rails.section == section && !self.rails.left.collapsed(),
-        };
+        }
+    }
+
+    pub(in crate::workspace) fn render_activity_icon(
+        &self,
+        section: SidebarSection,
+        icon: LucideIcon,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.render_activity_icon_with_pill(section, icon, true, cx)
+    }
+
+    fn render_activity_icon_with_pill(
+        &self,
+        section: SidebarSection,
+        icon: LucideIcon,
+        paint_active_pill: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = self.tokens.ui;
+        let active = self.is_activity_section_active(section, cx);
         let tooltip = self.activity_icon_tooltip(section);
         let tooltip_id = format!("activity-icon-{}", section.as_settings_key());
         let tooltip_id_for_move = tooltip_id.clone();
@@ -213,7 +240,7 @@ impl WorkspaceApp {
         };
         let ai_disabled =
             section == SidebarSection::Assistant && !self.settings_store.settings().ai.enabled;
-        oxideterm_gpui_shell::chrome::activity_button(
+        oxideterm_gpui_shell::chrome::activity_button_with_pill(
             &self.tokens,
             icon,
             active,
@@ -221,8 +248,12 @@ impl WorkspaceApp {
             self.settings_panel_background(theme.shell_active_bg()),
             badge_count,
             badge_color,
+            paint_active_pill,
         )
         .id(("activity-icon", section as u64))
+        .when(self.tokens.is_modern_shell(), |el| {
+            el.active(|style| style.opacity(0.74))
+        })
         .role(gpui::Role::Button)
         .aria_label(tooltip.clone())
         .aria_toggled(if active {

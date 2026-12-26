@@ -91,6 +91,39 @@ pub fn modern_sidebar_resize_pill_hotzone(
         )
 }
 
+/// Internal split-seam resize hotzone for a docked context panel living inside
+/// the Modern rounded workbench sheet. Invisible at rest so the sheet's own
+/// 1px hairline stays crisp; reveals a centered 2px split guide on hover or
+/// active drag.
+pub fn modern_workbench_split_hotzone(
+    element_id: &'static str,
+    hover_color: gpui::Rgba,
+    active_color: gpui::Rgba,
+    active: bool,
+) -> gpui::Stateful<Div> {
+    div()
+        .id(element_id)
+        .group(element_id)
+        .absolute()
+        .w(px(SIDEBAR_RESIZE_HOTZONE_WIDTH))
+        .flex()
+        .justify_center()
+        .cursor_col_resize()
+        .occlude()
+        .bg(rgba(0x00000000))
+        .child(
+            div()
+                .w(px(2.0))
+                .h_full()
+                .cursor_col_resize()
+                .when(active, |line| line.bg(active_color))
+                .when(!active, |line| {
+                    line.bg(rgba(0x00000000))
+                        .group_hover(element_id, move |style| style.bg(hover_color))
+                }),
+        )
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SeparatorOrientation {
     Horizontal,

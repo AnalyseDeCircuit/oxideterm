@@ -4,7 +4,9 @@ use oxideterm_gpui_connections::session_manager::SessionManagerOpenTarget;
 use oxideterm_gpui_host_tools::rail::{ToolOrder, view::ToolRail};
 use oxideterm_gpui_shell::{
     activity::{self, PRIMARY_SIDEBAR_CONTENT_TOP_INSET},
-    chrome::{activity_button, context_rail_icon_button_options, context_rail_icon_color_hex},
+    chrome::{
+        activity_button_with_pill, context_rail_icon_button_options, context_rail_icon_color_hex,
+    },
     sessions::{
         self as session_view,
         tree::{self, SESSION_TREE_CHILD_ICON_SIZE, SESSION_TREE_ICON_SIZE, SessionActionVariant},
@@ -97,6 +99,35 @@ impl Workspace {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn rail_button_with_pill(
+        &self,
+        icon: LucideIcon,
+        id: impl Into<ElementId>,
+        label: String,
+        active: bool,
+        dimmed: bool,
+        count: u32,
+        paint_active_pill: bool,
+        cx: &Context<Self>,
+        activate: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + Clone + 'static,
+    ) -> AnyElement {
+        let t = &self.tokens;
+        let critical = icon == LucideIcon::Bell && self.notifications.unread_critical_count > 0;
+        let button = activity_button_with_pill(
+            t,
+            icon,
+            active,
+            dimmed,
+            rgb(t.ui.shell_active_bg()),
+            count,
+            if critical { t.ui.error } else { t.ui.accent },
+            paint_active_pill,
+        );
+        self.bind_button(button, id, label, None, cx, activate)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn rail_button(
         &self,
         icon: LucideIcon,
@@ -108,18 +139,7 @@ impl Workspace {
         cx: &Context<Self>,
         activate: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + Clone + 'static,
     ) -> AnyElement {
-        let t = &self.tokens;
-        let critical = icon == LucideIcon::Bell && self.notifications.unread_critical_count > 0;
-        let button = activity_button(
-            t,
-            icon,
-            active,
-            dimmed,
-            rgb(t.ui.shell_active_bg()),
-            count,
-            if critical { t.ui.error } else { t.ui.accent },
-        );
-        self.bind_button(button, id, label, None, cx, activate)
+        self.rail_button_with_pill(icon, id, label, active, dimmed, count, true, cx, activate)
     }
 
     fn page_button(
@@ -130,38 +150,53 @@ impl Workspace {
         key: &'static str,
         cx: &Context<Self>,
     ) -> AnyElement {
+        self.page_button_with_pill(action, icon, kind, key, true, cx)
+    }
+
+    fn page_button_with_pill(
+        &self,
+        action: Action,
+        icon: LucideIcon,
+        kind: TabKind,
+        key: &'static str,
+        paint_active_pill: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let active = self.layout.active_tab().is_some_and(|t| t.kind == kind);
         let count = if action == Action::Notifications && !self.notifications.dnd_enabled {
             self.notifications.unread_count
         } else {
             0
         };
-        self.rail_button(
+        self.rail_button_with_pill(
             icon,
             key,
             self.i18n.t(key),
             active,
             false,
             count,
+            paint_active_pill,
             cx,
             move |h, w, cx| h.action(action, w, cx),
         )
     }
 
-    fn drawer_button(
+    fn drawer_button_with_pill(
         &self,
         section: SidebarSection,
         icon: LucideIcon,
         key: &'static str,
+        paint_active_pill: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
-        self.rail_button(
+        self.rail_button_with_pill(
             icon,
             key,
             self.i18n.t(key),
             self.rails.section == section && !self.rails.left.collapsed(),
             false,
             0,
+            paint_active_pill,
             cx,
             move |h, w, cx| h.request(ShellRequest::Select(section), w, cx),
         )
@@ -210,29 +245,92 @@ impl Workspace {
             .sidebar_ui
             .hidden_toolbar_items
             .navigation;
-        let primary = activity::primary(&self.tokens, divider, self.demo, |section, icon| {
-            if hidden.contains(section.as_settings_key()) {
-                return None;
-            }
-            let label = self.navigation_label(section, cx)?;
-            match section {
-                Sessions => Some(self.drawer_button(section, icon, label, cx)),
-                Connections => Some(self.drawer_button(section, icon, label, cx)),
-                Runtime => {
-                    Some(self.page_button(Action::Runtime, icon, TabKind::Runtime, label, cx))
+        let active_primary = SidebarSection::PRIMARY_ITEMS
+            .into_iter()
+            .map(|(section, _)| section)
+            .find(|&section| {
+                if hidden.contains(section.as_settings_key())
+                    || self.navigation_label(section, cx).is_none()
+                {
+                    return false;
                 }
-                Extensions => {
-                    Some(self.page_button(Action::Plugins, icon, TabKind::PluginManager, label, cx))
+                match section {
+                    Sessions | Connections => {
+                        self.rails.section == section && !self.rails.left.collapsed()
+                    }
+                    Runtime => self
+                        .layout
+                        .active_tab()
+                        .is_some_and(|t| t.kind == TabKind::Runtime),
+                    Extensions => self
+                        .layout
+                        .active_tab()
+                        .is_some_and(|t| t.kind == TabKind::PluginManager),
+                    CloudSync => self
+                        .layout
+                        .active_tab()
+                        .is_some_and(|t| t.kind == TabKind::CloudSync),
+                    Knowledge => self
+                        .layout
+                        .active_tab()
+                        .is_some_and(|t| t.kind == TabKind::Knowledge),
+                    _ => false,
                 }
-                CloudSync => {
-                    Some(self.page_button(Action::CloudSync, icon, TabKind::CloudSync, label, cx))
+            });
+        let primary = activity::primary(
+            &self.tokens,
+            divider,
+            self.demo,
+            active_primary,
+            |section, icon| {
+                if hidden.contains(section.as_settings_key()) {
+                    return None;
                 }
-                Knowledge => {
-                    Some(self.page_button(Action::Knowledge, icon, TabKind::Knowledge, label, cx))
+                let label = self.navigation_label(section, cx)?;
+                let own_pill = active_primary != Some(section);
+                match section {
+                    Sessions => {
+                        Some(self.drawer_button_with_pill(section, icon, label, own_pill, cx))
+                    }
+                    Connections => {
+                        Some(self.drawer_button_with_pill(section, icon, label, own_pill, cx))
+                    }
+                    Runtime => Some(self.page_button_with_pill(
+                        Action::Runtime,
+                        icon,
+                        TabKind::Runtime,
+                        label,
+                        own_pill,
+                        cx,
+                    )),
+                    Extensions => Some(self.page_button_with_pill(
+                        Action::Plugins,
+                        icon,
+                        TabKind::PluginManager,
+                        label,
+                        own_pill,
+                        cx,
+                    )),
+                    CloudSync => Some(self.page_button_with_pill(
+                        Action::CloudSync,
+                        icon,
+                        TabKind::CloudSync,
+                        label,
+                        own_pill,
+                        cx,
+                    )),
+                    Knowledge => Some(self.page_button_with_pill(
+                        Action::Knowledge,
+                        icon,
+                        TabKind::Knowledge,
+                        label,
+                        own_pill,
+                        cx,
+                    )),
+                    _ => None,
                 }
-                _ => None,
-            }
-        });
+            },
+        );
         let body = activity::left_body(
             primary,
             activity::footer(&self.tokens, divider),
@@ -521,15 +619,25 @@ impl Workspace {
             glyph(icon, t.metrics.tab_icon_size, t.ui.text_secondary),
             self.i18n.t(key).into_any_element(),
         );
+        let zen = self.settings.read(cx).settings(cx).sidebar_ui.zen_mode;
+        let base_color = if oxideterm_gpui_shell::modern_context_panel_in_sheet(
+            &t,
+            zen,
+            self.rails.right.floating(),
+        ) {
+            t.ui.bg
+        } else {
+            t.ui.shell_bg()
+        };
         Some(oxideterm_gpui_shell::context_panel::panel(
             &t,
             div().flex_none(),
             title,
             toggle,
             content,
-            self.rail_fill(RailSide::Right, t.ui.shell_bg()),
+            self.rail_fill(RailSide::Right, base_color),
             self.chrome_divider(),
-            self.rail_fill(RailSide::Right, t.ui.shell_bg()),
+            self.rail_fill(RailSide::Right, base_color),
         ))
     }
 
@@ -1050,10 +1158,11 @@ impl Workspace {
                 cx.notify();
             };
         let selected = self.session_list.selected.contains(&group.node_id);
+        let show_bar = selected && (!t.is_modern_shell() || self.session_list.selected.len() > 1);
         let row = tree::node_row(
             &t,
-            owns_active_tab || selected,
-            selected,
+            owns_active_tab || show_bar,
+            show_bar,
             tree::node_height(&t),
         )
         .id(SharedString::from(format!(

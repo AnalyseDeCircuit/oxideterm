@@ -80,15 +80,24 @@ impl WorkspaceApp {
             ContextSidebarPanel::Assistant => self.ai.transcript.clone().into_any_element(),
             ContextSidebarPanel::HostTools => self.host_tools_panel.clone().into_any_element(),
         };
+        let base_color = if oxideterm_gpui_shell::modern_context_panel_in_sheet(
+            &self.tokens,
+            self.settings_store.settings().sidebar_ui.zen_mode,
+            self.rails.right.floating(),
+        ) {
+            theme.bg
+        } else {
+            theme.shell_bg()
+        };
         let region = context_panel::panel(
             &self.tokens,
             self.sidebar_placement_menu_target(cx),
             title,
             toggle,
             content,
-            self.rail_surface_background(RailSide::Right, theme.shell_bg()),
+            self.rail_surface_background(RailSide::Right, base_color),
             self.workspace_chrome_divider(),
-            self.rail_surface_background(RailSide::Right, theme.shell_bg()),
+            self.rail_surface_background(RailSide::Right, base_color),
         );
         if self.window_background_preferences().is_some()
             || oxideterm_gpui_ui::in_app_frosted_glass_enabled()
