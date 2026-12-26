@@ -129,11 +129,6 @@ impl FileManagerView {
                         self.file_manager.update(cx, |file_manager, cx| {
                             file_manager.preview_markdown_source =
                                 !file_manager.preview_markdown_source;
-                            if file_manager.preview_markdown_source {
-                                file_manager
-                                    .preview_markdown_cache
-                                    .release(&mut file_manager.preview_markdown_scroll);
-                            }
                             cx.notify();
                         });
                         return true;
@@ -890,6 +885,8 @@ impl FileManagerView {
         cx: &mut Context<Self>,
     ) {
         let audio_stop_error = self.file_manager.update(cx, |file_manager, cx| {
+            file_manager.dialog_exit_task = None;
+            file_manager.audio_tick = None;
             file_manager.preview_task = None;
             file_manager.stream_task = None;
             file_manager.dialog = Some(FileManagerDialog::Preview {
@@ -926,7 +923,7 @@ impl FileManagerView {
                 cx,
             );
         }
-        let work = self.file_manager.read(cx).fs.preview(&entry.path);
+        let work = self.file_manager.read(cx).fs.preview(&entry.path, cx);
         let task = work.deliver(self, cx, move |this, preview, cx| {
             this.show_file_preview(entry, preview, cx)
         });
@@ -948,7 +945,8 @@ impl FileManagerView {
                     .update(cx, |file_manager, _| file_manager.preview_plugin = view);
             }
             LocalPreview::Audio { path, .. } => {
-                if let Err(error) = self.file_manager.update(cx, |file_manager, _cx| {
+                if let Err(error) = self.file_manager.update(cx, |file_manager, cx| {
+                    file_manager.track_audio(cx);
                     file_manager.preview_audio.load(std::path::Path::new(path))
                 }) {
                     self.push_file_manager_toast(
@@ -962,26 +960,15 @@ impl FileManagerView {
             LocalPreview::Font { path, .. } => match self.file_manager.read(cx).fs.font_bytes(path)
             {
                 Ok(bytes) => {
-                    let family = font_family_name_from_bytes(&bytes).or_else(|| {
-                        std::path::Path::new(path)
-                            .file_stem()
-                            .and_then(|name| name.to_str())
-                            .map(str::to_string)
+                    let font = crate::FontSpecimen::new(bytes, entry.name.clone());
+                    self.file_manager.update(cx, |state, cx| {
+                        if font.is_none() {
+                            state.preview_font_error =
+                                Some(self.i18n.t("fileManager.fontLoadError"));
+                        }
+                        state.preview_font_family = font;
+                        cx.notify();
                     });
-                    match cx.text_system().add_fonts(vec![Cow::Owned(bytes)]) {
-                        Ok(()) => {
-                            self.file_manager.update(cx, |file_manager, cx| {
-                                file_manager.preview_font_family = family;
-                                cx.notify();
-                            });
-                        }
-                        Err(error) => {
-                            self.file_manager.update(cx, |file_manager, cx| {
-                                file_manager.preview_font_error = Some(error.to_string());
-                                cx.notify();
-                            });
-                        }
-                    }
                 }
                 Err(error) => {
                     self.file_manager.update(cx, |file_manager, cx| {
@@ -1004,7 +991,7 @@ impl FileManagerView {
                     };
                     cx.notify();
                 });
-                self.load_more_file_manager_stream_preview(cx);
+                self.load_file_manager_stream_page(0, cx);
             }
             _ => {}
         }
@@ -1025,55 +1012,30 @@ impl FileManagerView {
         });
     }
 
-    pub(super) fn load_more_file_manager_stream_preview(&mut self, cx: &mut Context<Self>) {
-        let request = self.file_manager.update(cx, |file_manager, cx| {
-            if file_manager.preview_stream.path.is_empty()
-                || file_manager.preview_stream.loading
-                || file_manager.preview_stream.eof
-                || file_manager.preview_stream.error.is_some()
-            {
-                return None;
-            }
-            file_manager.preview_stream.loading = true;
-            cx.notify();
-            Some((
-                file_manager.preview_stream.path.clone(),
-                file_manager.preview_stream.loaded_bytes,
-            ))
-        });
-        let Some((path, offset)) = request else {
-            return;
-        };
-        let result = self.file_manager.read(cx).fs.preview_range(
-            &path,
-            offset,
-            FILE_MANAGER_PREVIEW_STREAM_CHUNK_SIZE,
-        );
+    pub(super) fn load_file_manager_stream_page(&mut self, offset: u64, cx: &mut Context<Self>) {
         self.file_manager.update(cx, |state, cx| {
-            state.stream_task = result.deliver(state, cx, |file_manager, result, cx| {
-                file_manager.preview_stream.loading = false;
-                match result {
-                    Ok(chunk) => {
-                        file_manager.preview_stream.loaded_bytes += chunk.data.len() as u64;
-                        let stream = &mut file_manager.preview_stream;
-                        append_local_preview_chunk(
-                            &mut stream.lines,
-                            &mut stream.carry_text,
-                            &mut stream.carry_bytes,
-                            chunk.data,
-                            chunk.eof,
-                        );
-                        if chunk.eof
-                            || file_manager.preview_stream.loaded_bytes
-                                >= file_manager.preview_stream.size
-                        {
-                            file_manager.preview_stream.eof = true;
-                        }
-                    }
-                    Err(error) => {
-                        file_manager.preview_stream.error = Some(error);
-                        file_manager.preview_stream.eof = true;
-                    }
+            if state.dialog_exit_task.is_some() {
+                return;
+            }
+            let stream = &mut state.preview_stream;
+            if stream.loading || stream.error.is_some() || stream.path.is_empty() {
+                return;
+            }
+            stream.loading = true;
+            let result = state.fs.preview_range(
+                &stream.path,
+                offset,
+                FILE_MANAGER_PREVIEW_STREAM_CHUNK_SIZE.min(stream.size.saturating_sub(offset)),
+                cx,
+            );
+            state.stream_task = result.deliver(state, cx, move |state, result, cx| {
+                let stream = &mut state.preview_stream;
+                stream.loading = false;
+                if let Err(error) = result.and_then(|chunk| {
+                    let eof = chunk.eof || offset + chunk.data.len() as u64 >= stream.size;
+                    stream.pages.borrow_mut().insert(offset, chunk.data, eof)
+                }) {
+                    stream.error = Some(error);
                 }
                 cx.notify();
             });
@@ -1099,7 +1061,8 @@ impl FileManagerView {
     }
 
     pub(super) fn toggle_file_manager_preview_audio(&mut self, cx: &mut Context<Self>) {
-        if let Err(error) = self.file_manager.update(cx, |file_manager, _cx| {
+        if let Err(error) = self.file_manager.update(cx, |file_manager, cx| {
+            file_manager.track_audio(cx);
             file_manager
                 .preview_audio
                 .command(AudioPreviewCommand::PlayPause)
@@ -1119,7 +1082,8 @@ impl FileManagerView {
         position: std::time::Duration,
         cx: &mut Context<Self>,
     ) {
-        if let Err(error) = self.file_manager.update(cx, |file_manager, _cx| {
+        if let Err(error) = self.file_manager.update(cx, |file_manager, cx| {
+            file_manager.track_audio(cx);
             file_manager
                 .preview_audio
                 .command(AudioPreviewCommand::Seek(position))

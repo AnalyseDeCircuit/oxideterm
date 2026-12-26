@@ -362,7 +362,7 @@ impl FileSystemBridge for MemoryFs {
                 .map_err(|_| "sftp.toast.download_failed".into())
         })())
     }
-    fn preview(&self, p: &str) -> FileIo<LocalPreview> {
+    fn preview(&self, p: &str, _cx: &App) -> FileIo<LocalPreview> {
         FileIo::Ready(self.local_preview(p))
     }
     fn preview_range(
@@ -370,6 +370,7 @@ impl FileSystemBridge for MemoryFs {
         p: &str,
         offset: u64,
         len: u64,
+        _cx: &App,
     ) -> FileIo<Result<LocalPreviewChunk, String>> {
         FileIo::Ready((|| {
             let fs = self.files.borrow();

@@ -1,16 +1,24 @@
 use super::*;
 use oxideterm_audit::{AuditCategory, AuditEvidence, AuditOperation, AuditOutcome, AuditSource};
 use oxideterm_local_files::{
-    calculate_local_checksum, compress_local_files_audited, copy_dropped_local_files,
-    create_local_file, create_local_folder, delete_local_entries, duplicate_local_files,
-    extract_local_archive_audited, home_path, load_local_bookmarks, local_drives,
-    local_file_audit_context, local_file_operation, local_file_properties,
-    local_inspection_preview, local_preview_metadata, local_sidebar_locations, open_path_external,
-    paste_local_files, read_local_preview, read_local_preview_range, rename_local_entry,
-    reveal_path_external, save_local_bookmarks, unique_copy_path,
+    LocalPreviewReader, calculate_local_checksum, compress_local_files_audited,
+    copy_dropped_local_files, create_local_file, create_local_folder, delete_local_entries,
+    duplicate_local_files, extract_local_archive_audited, home_path, load_local_bookmarks,
+    local_drives, local_file_audit_context, local_file_operation, local_file_properties,
+    local_sidebar_locations, open_local_preview, open_path_external, paste_local_files,
+    rename_local_entry, reveal_path_external, save_local_bookmarks, unique_copy_path,
 };
 
-pub(crate) struct DesktopFileSystem;
+#[derive(Default)]
+pub(crate) struct DesktopFileSystem {
+    current: std::rc::Rc<std::cell::RefCell<Option<OpenPreview>>>,
+}
+struct OpenPreview {
+    path: String,
+    metadata: Option<LocalPreviewMetadata>,
+    reader: Option<std::sync::Arc<std::sync::Mutex<LocalPreviewReader>>>,
+    font: Option<Result<Vec<u8>, String>>,
+}
 
 // Writes must run to completion; the read probe timeout cannot cancel a mutation.
 fn mutation<T: Send + 'static>(
@@ -131,11 +139,20 @@ impl FileSystemBridge for DesktopFileSystem {
     }
 
     fn metadata(&self, path: &str) -> Option<LocalPreviewMetadata> {
-        local_preview_metadata(path)
+        self.current
+            .borrow()
+            .as_ref()
+            .filter(|p| p.path == path)
+            .and_then(|p| p.metadata.clone())
     }
 
     fn font_bytes(&self, path: &str) -> Result<Vec<u8>, String> {
-        std::fs::read(path).map_err(|error| error.to_string())
+        self.current
+            .borrow_mut()
+            .as_mut()
+            .filter(|p| p.path == path)
+            .and_then(|p| p.font.take())
+            .unwrap_or_else(|| Err("Missing preview font".into()))
     }
 
     fn image(&self, path: &str, quarter_turns: u8) -> ImageSource {
@@ -161,26 +178,53 @@ impl FileSystemBridge for DesktopFileSystem {
         Box::new(oxideterm_preview::RodioAudioPreviewBackend::default())
     }
 
-    fn preview(&self, path: &str) -> FileIo<LocalPreview> {
-        let audit = local_file_operation("file_preview", path);
-        let preview = local_inspection_preview(path, oxideterm_preview::inspection_mime_type)
-            .unwrap_or_else(|| read_local_preview(path));
-        audit.finish(
-            match &preview {
-                LocalPreview::Error(_) => AuditOutcome::Failed,
-                LocalPreview::TooLarge { .. } | LocalPreview::Unsupported(_) => {
-                    AuditOutcome::Unchanged
-                }
-                LocalPreview::Text { .. }
-                | LocalPreview::Markdown { .. }
-                | LocalPreview::Archive { .. } => AuditOutcome::Succeeded,
-                _ => AuditOutcome::Sent,
-            },
-            AuditEvidence::Protocol,
-            None,
-            None,
-        );
-        FileIo::Ready(preview)
+    fn release_preview(&self) {
+        self.current.borrow_mut().take();
+    }
+
+    fn preview(&self, path: &str, cx: &App) -> FileIo<LocalPreview> {
+        self.release_preview();
+        let slot = self.current.clone();
+        let path = path.to_owned();
+        let audit = local_file_operation("file_preview", &path);
+        let task = cx.background_executor().spawn(async move {
+            let (preview, metadata, mut reader) =
+                open_local_preview(&path, oxideterm_preview::inspection_mime_type);
+            let font = if matches!(preview, LocalPreview::Font { .. }) {
+                reader.take().map(LocalPreviewReader::into_bytes)
+            } else {
+                None
+            };
+            audit.finish(
+                match &preview {
+                    LocalPreview::Error(_) => AuditOutcome::Failed,
+                    LocalPreview::TooLarge { .. } | LocalPreview::Unsupported(_) => {
+                        AuditOutcome::Unchanged
+                    }
+                    LocalPreview::Text { .. }
+                    | LocalPreview::Markdown { .. }
+                    | LocalPreview::Archive { .. } => AuditOutcome::Succeeded,
+                    _ => AuditOutcome::Sent,
+                },
+                AuditEvidence::Protocol,
+                None,
+                None,
+            );
+            (
+                preview,
+                OpenPreview {
+                    path,
+                    metadata,
+                    font,
+                    reader: reader.map(|r| std::sync::Arc::new(std::sync::Mutex::new(r))),
+                },
+            )
+        });
+        FileIo::Pending(Box::pin(async move {
+            let (preview, current) = task.await;
+            slot.replace(Some(current));
+            preview
+        }))
     }
 
     fn preview_range(
@@ -188,20 +232,31 @@ impl FileSystemBridge for DesktopFileSystem {
         path: &str,
         offset: u64,
         length: u64,
+        cx: &App,
     ) -> FileIo<Result<LocalPreviewChunk, String>> {
-        let result = read_local_preview_range(path, offset, length);
+        let reader = self
+            .current
+            .borrow()
+            .as_ref()
+            .filter(|p| p.path == path)
+            .and_then(|p| p.reader.clone());
         let audit = local_file_operation("file_preview", &format!("path={path}; offset={offset}"));
-        audit.finish(
-            if result.is_ok() {
-                AuditOutcome::Succeeded
-            } else {
-                AuditOutcome::Failed
-            },
-            AuditEvidence::Protocol,
-            None,
-            result.as_ref().ok().map(|chunk| chunk.data.len() as u64),
-        );
-        FileIo::Ready(result)
+        FileIo::Pending(Box::pin(cx.background_executor().spawn(async move {
+            let result = reader
+                .ok_or_else(|| "File closed".to_string())
+                .and_then(|r| r.lock().unwrap().range(offset, length));
+            audit.finish(
+                if result.is_ok() {
+                    AuditOutcome::Succeeded
+                } else {
+                    AuditOutcome::Failed
+                },
+                AuditEvidence::Protocol,
+                None,
+                result.as_ref().ok().map(|chunk| chunk.data.len() as u64),
+            );
+            result
+        })))
     }
 
     fn pick_folder(&self, prompt: gpui::SharedString, cx: &mut App) -> FolderSelection {

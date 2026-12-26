@@ -253,7 +253,7 @@ impl FileSystemBridge for DeviceManager {
     fn release_preview(&self) {
         self.preview.borrow_mut().take();
     }
-    fn preview(&self, path: &str) -> FileIo<LocalPreview> {
+    fn preview(&self, path: &str, _cx: &App) -> FileIo<LocalPreview> {
         self.release_preview();
         let (root, path, slot) = (self.root.clone(), path.to_owned(), self.preview.clone());
         FileIo::Pending(Box::pin(async move {
@@ -312,6 +312,7 @@ impl FileSystemBridge for DeviceManager {
         path: &str,
         offset: u64,
         len: u64,
+        _cx: &App,
     ) -> FileIo<Result<LocalPreviewChunk, String>> {
         let file = self
             .preview

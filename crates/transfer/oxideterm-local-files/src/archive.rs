@@ -196,12 +196,66 @@ pub fn list_local_archive_contents(path: &str) -> Result<LocalArchiveInfo, Strin
     list_archive_contents(file)
 }
 
+const MAX_PREVIEW_ENTRIES: usize = 100_000;
+const PREVIEW_DIRECTORY_BUDGET: u64 = 32 * 1024 * 1024;
+
+/// ZipArchive allocates the directory before exposing len(). Check the declared
+/// budget first, including ZIP64, and still enforce actual entries below.
+fn check_preview_directory(
+    source: &mut (impl std::io::Read + std::io::Seek),
+) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind, SeekFrom};
+    let size = source.seek(SeekFrom::End(0))?;
+    let len = size.min(u16::MAX as u64 + 22 + 20);
+    source.seek(SeekFrom::Start(size - len))?;
+    let mut tail = vec![0; len as usize];
+    source.read_exact(&mut tail)?;
+    let invalid = || Error::new(ErrorKind::InvalidData, "Invalid archive directory");
+    let pos = tail
+        .windows(22)
+        .enumerate()
+        .rev()
+        .find_map(|(i, part)| {
+            (part.starts_with(b"PK\x05\x06")
+                && i + 22 + u16::from_le_bytes([part[20], part[21]]) as usize == tail.len())
+            .then_some(i)
+        })
+        .ok_or_else(invalid)?;
+    let end = &tail[pos..];
+    let mut entries = u16::from_le_bytes([end[10], end[11]]) as u64;
+    let mut bytes = u32::from_le_bytes(end[12..16].try_into().unwrap()) as u64;
+    if pos >= 20 && &tail[pos - 20..pos - 16] == b"PK\x06\x07" {
+        let offset = u64::from_le_bytes(tail[pos - 12..pos - 4].try_into().unwrap());
+        source.seek(SeekFrom::Start(offset))?;
+        let mut record = [0; 56];
+        source.read_exact(&mut record)?;
+        if !record.starts_with(b"PK\x06\x06") {
+            return Err(invalid());
+        }
+        entries = u64::from_le_bytes(record[32..40].try_into().unwrap());
+        bytes = u64::from_le_bytes(record[40..48].try_into().unwrap());
+    }
+    if entries > MAX_PREVIEW_ENTRIES as u64 || bytes > PREVIEW_DIRECTORY_BUDGET {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "Archive preview directory limit exceeded",
+        ));
+    }
+    source.rewind()
+}
+
 pub fn list_archive_contents(
-    source: impl std::io::Read + std::io::Seek,
+    mut source: impl std::io::Read + std::io::Seek,
 ) -> Result<LocalArchiveInfo, String> {
+    check_preview_directory(&mut source).map_err(|error| error.to_string())?;
     let mut archive =
         zip::ZipArchive::new(source).map_err(|error| format!("Failed to read archive: {error}"))?;
-    let mut entries = Vec::new();
+    const NAME_BUDGET: usize = 16 * 1024 * 1024;
+    if archive.len() > MAX_PREVIEW_ENTRIES {
+        return Err("Archive preview entry limit exceeded".into());
+    }
+    let mut remaining = NAME_BUDGET;
+    let mut entries = Vec::with_capacity(archive.len());
     let mut total_files = 0;
     let mut total_dirs = 0;
     let mut total_size = 0u64;
@@ -209,22 +263,24 @@ pub fn list_archive_contents(
 
     for index in 0..archive.len() {
         let file = archive
-            .by_index(index)
+            .by_index_raw(index)
             .map_err(|error| format!("Failed to read entry {index}: {error}"))?;
+        remaining = remaining
+            .checked_sub(file.name().len())
+            .ok_or("Archive preview name limit exceeded")?;
         let name = file.name().to_string();
         let is_dir = file.is_dir();
         let size = file.size();
         let comp_size = file.compressed_size();
         let modified = file.last_modified().map(|dt| {
-            format!(
-                "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+            [
                 dt.year(),
-                dt.month(),
-                dt.day(),
-                dt.hour(),
-                dt.minute(),
-                dt.second()
-            )
+                dt.month() as u16,
+                dt.day() as u16,
+                dt.hour() as u16,
+                dt.minute() as u16,
+                dt.second() as u16,
+            ]
         });
         if is_dir {
             total_dirs += 1;
@@ -304,6 +360,9 @@ mod tests {
                 (missing, ArchiveEntryOutcome::Skipped)
             ]
         );
+        let info = list_local_archive_contents(archive.to_str().unwrap()).unwrap();
+        assert_eq!(info.entries[0].path, "source.txt");
+        assert_eq!(info.total_size, 4);
         let mut zip = zip::ZipArchive::new(std::fs::File::open(&archive).unwrap()).unwrap();
         let mut content = String::new();
         zip.by_name("source.txt")

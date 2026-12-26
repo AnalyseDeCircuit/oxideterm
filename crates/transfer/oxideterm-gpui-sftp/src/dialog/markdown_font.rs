@@ -3,7 +3,7 @@ use super::*;
 impl SftpDialogView {
     pub(super) fn render_sftp_preview_markdown(
         &self,
-        source: &str,
+        _source: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut opts = self.markdown_options.clone();
@@ -19,20 +19,30 @@ impl SftpDialogView {
             // safe to hand to GPUI's local image renderer.
             opts = opts.with_source_path(source_path);
         }
-        let (document, markdown_scroll) = self.sftp_view().update(cx, |state, _| {
+        let (document, markdown_scroll) = self.sftp_view().update(cx, |state, cx| {
             let owner = state
                 .preview_content
                 .as_ref()
                 .expect("Markdown preview payload")
                 .clone();
-            let document = state.preview_markdown_cache.document(
+            let document = state.preview_markdown_cache.preview(
                 &owner,
-                source,
+                |value| match value {
+                    PreviewContent::Text { data, .. } => data,
+                    _ => unreachable!(),
+                },
                 opts.enable_smart_punctuation,
                 &mut state.preview_markdown_scroll,
+                cx,
             );
             (document, state.preview_markdown_scroll.clone())
         });
+        let Some(document) = document else {
+            return div()
+                .p_4()
+                .child(self.i18n.t("sftp.preview.loading"))
+                .into_any_element();
+        };
         let code_actions = &self.markdown_actions;
         div()
             .size_full()
@@ -68,13 +78,23 @@ impl SftpDialogView {
         };
         if let Some(error) = font_error.as_deref() {
             return self
-                .render_sftp_native_asset_status("Font", path, mime_type, error, cx)
+                .render_sftp_native_asset_status(
+                    "Font",
+                    path,
+                    mime_type,
+                    &if error == "fileManager.fontLoadError" {
+                        self.i18n.t("fileManager.fontLoadError")
+                    } else {
+                        error.to_string()
+                    },
+                    cx,
+                )
                 .into_any_element();
         }
         let Some(font_family) = font_family else {
             return self.render_sftp_preview_text(self.i18n.t("sftp.preview.loading"));
         };
-        let sample_font = SharedString::from(font_family.clone());
+        let sample_font = font_family.clone();
         div()
             .size_full()
             .flex()
@@ -141,7 +161,7 @@ impl SftpDialogView {
                             .truncate()
                             .text_size(px(ui.text_xs))
                             .text_color(rgb(theme.text_muted))
-                            .child(font_family),
+                            .child(font_family.family.clone()),
                     ),
             )
             .child(
@@ -153,7 +173,6 @@ impl SftpDialogView {
                     )
                     .p(px(24.0))
                     .bg(rgb(theme.bg_sunken))
-                    .font_family(sample_font.clone())
                     .text_color(rgb(theme.text))
                     .on_scroll(|_, _, cx| cx.stop_propagation())
                     .child(
@@ -258,7 +277,7 @@ impl SftpDialogView {
         &self,
         title: String,
         sample: &'static str,
-        font_family: SharedString,
+        font_family: Rc<oxideterm_gpui_file_manager::FontSpecimen>,
         font_size: f32,
         line_height: f32,
     ) -> AnyElement {
@@ -275,21 +294,14 @@ impl SftpDialogView {
                     .text_color(rgb(theme.text_muted))
                     .child(title),
             )
-            .child(
-                div()
-                    .font_family(font_family)
-                    .text_size(px(font_size))
-                    .line_height(px(font_size * line_height))
-                    .text_color(rgb(theme.text))
-                    .child(sample),
-            )
+            .child(font_family.render(sample, font_size, font_size * line_height, theme.text))
             .into_any_element()
     }
 
     pub(super) fn sftp_preview_uses_virtual_text(&self, cx: &App) -> bool {
         matches!(
             self.sftp_view().read(cx).preview_content.as_deref(),
-            Some(PreviewContent::Text { .. })
+            Some(PreviewContent::Text { .. } | PreviewContent::BinaryPage { .. })
         )
     }
 

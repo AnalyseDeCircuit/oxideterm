@@ -234,6 +234,7 @@ impl WorkspaceApp {
                 self.clear_workspace_tooltip(id, cx);
             }
             sftp::SftpWorkspaceEvent::PreviewSaveRequested {
+                has_bom,
                 expected_version,
                 path,
                 content,
@@ -248,6 +249,7 @@ impl WorkspaceApp {
                     content.clone(),
                     encoding.clone(),
                     *line_ending,
+                    *has_bom,
                     *generation,
                     delivery.clone(),
                     cx,

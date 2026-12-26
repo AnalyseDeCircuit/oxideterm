@@ -151,12 +151,13 @@ pub trait FileSystemBridge {
         Box::new(oxideterm_preview::UnsupportedAudioPreviewBackend)
     }
     fn release_preview(&self) {}
-    fn preview(&self, path: &str) -> FileIo<LocalPreview>;
+    fn preview(&self, path: &str, cx: &App) -> FileIo<LocalPreview>;
     fn preview_range(
         &self,
         path: &str,
         offset: u64,
         length: u64,
+        cx: &App,
     ) -> FileIo<Result<LocalPreviewChunk, String>>;
     fn can_pick_folder(&self) -> bool {
         true

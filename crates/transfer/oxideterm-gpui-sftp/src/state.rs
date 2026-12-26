@@ -424,6 +424,7 @@ pub enum SftpWorkspaceEvent {
         delivery: delivery::ActiveDeliverySender<SftpWorkerResult>,
     },
     PreviewSaveRequested {
+        has_bom: bool,
         expected_version: Option<String>,
         path: String,
         content: Arc<str>,
@@ -759,12 +760,16 @@ pub struct SftpWorkspaceEntity {
     pub preview_video_surface: SharedSftpNativeVideoSurface,
     pub preview_error: Option<String>,
     pub preview_loading: bool,
+    pub(crate) hex_pages: std::rc::Rc<RefCell<crate::hex::HexPages>>,
+    pub(crate) hex_scroll: UniformListScrollHandle,
     pub preview_hex_loading_more: bool,
     pub preview_markdown_source_mode: bool,
-    pub preview_font_family: Option<String>,
+    pub(crate) font_task: Option<Task<()>>,
+    pub preview_font_family: Option<std::rc::Rc<oxideterm_gpui_file_manager::FontSpecimen>>,
     pub preview_font_error: Option<String>,
     pub preview_font_size: f32,
     pub preview_editor: Option<Entity<TextEditorView>>,
+    pub(crate) preview_observed_version: Option<u64>,
     pub preview_editor_observer: Option<Subscription>,
     pub preview_editor_initial_content: Arc<str>,
     pub preview_editor_observed_content: Arc<str>,
@@ -932,12 +937,16 @@ impl SftpWorkspaceEntity {
             preview_video_surface: SharedSftpNativeVideoSurface::default(),
             preview_error: None,
             preview_loading: false,
+            hex_pages: Default::default(),
+            hex_scroll: UniformListScrollHandle::new(),
             preview_hex_loading_more: false,
             preview_markdown_source_mode: false,
+            font_task: None,
             preview_font_family: None,
             preview_font_error: None,
             preview_font_size: SFTP_PREVIEW_FONT_DEFAULT_SIZE,
             preview_editor: None,
+            preview_observed_version: None,
             preview_editor_observer: None,
             preview_editor_initial_content: Arc::from(""),
             preview_editor_observed_content: Arc::from(""),
@@ -1272,6 +1281,8 @@ impl SftpWorkspaceEntity {
         self.preview_open_in_editor = false;
         self.preview_error = None;
         self.preview_loading = false;
+        self.hex_pages = Default::default();
+        self.hex_scroll = UniformListScrollHandle::new();
         self.preview_hex_loading_more = false;
         self.preview_markdown_source_mode = false;
         self.preview_markdown_scroll = MarkdownVirtualListScrollHandle::new();
@@ -1289,6 +1300,7 @@ impl SftpWorkspaceEntity {
 
     pub fn reset_preview_editor(&mut self) {
         self.preview_editor = None;
+        self.preview_observed_version = None;
         self.preview_editor_observer = None;
         self.preview_editor_initial_content = Arc::from("");
         self.preview_editor_observed_content = Arc::from("");
@@ -1317,6 +1329,7 @@ impl SftpWorkspaceEntity {
 
     pub fn stop_preview_media(&mut self) {
         self.cancel_preview_load();
+        self.font_task = None;
         self.preview_plugin = None;
         let _ = self.preview_audio.command(AudioPreviewCommand::Stop);
         self.preview_audio_tick_active = false;
@@ -1351,7 +1364,7 @@ impl SftpWorkspaceEntity {
                     .update(cx, |sftp, cx| {
                         let playing = matches!(
                             sftp.preview_audio.snapshot().state,
-                            AudioPreviewState::Playing
+                            AudioPreviewState::Playing | AudioPreviewState::Loading
                         );
                         if !playing {
                             sftp.preview_audio_tick_active = false;

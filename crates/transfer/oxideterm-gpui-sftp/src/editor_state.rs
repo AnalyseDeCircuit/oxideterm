@@ -11,7 +11,12 @@ impl SftpWorkspaceEntity {
         editor: &Entity<TextEditorView>,
         cx: &mut Context<Self>,
     ) {
-        let content = editor.read(cx).buffer().text_snapshot();
+        let buffer = editor.read(cx).buffer();
+        if self.preview_observed_version == Some(buffer.version()) {
+            return;
+        }
+        self.preview_observed_version = Some(buffer.version());
+        let content = buffer.text_snapshot();
         let content_changed = content.as_ref() != self.preview_editor_observed_content.as_ref();
         self.preview_editor_dirty =
             content.as_ref() != self.preview_editor_initial_content.as_ref();
@@ -44,6 +49,10 @@ impl SftpWorkspaceEntity {
         self.preview_editor_network_error = false;
         self.preview_generation = self.preview_generation.wrapping_add(1);
         cx.emit(SftpWorkspaceEvent::PreviewSaveRequested {
+            has_bom: matches!(
+                self.preview_content.as_deref(),
+                Some(PreviewContent::Text { has_bom: true, .. })
+            ),
             expected_version: match self.preview_content.as_deref() {
                 Some(PreviewContent::Text { version, .. }) => version.clone(),
                 _ => None,
@@ -109,6 +118,8 @@ impl SftpWorkspaceEntity {
         self.font_preview_scroll = ScrollHandle::new();
         self.preview_error = None;
         self.preview_loading = true;
+        self.hex_pages = Default::default();
+        self.hex_scroll = UniformListScrollHandle::new();
         self.preview_hex_loading_more = false;
         self.preview_markdown_source_mode = false;
         self.preview_font_family = None;
@@ -157,34 +168,26 @@ impl SftpWorkspaceEntity {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((data, language, encoding, preview_path)) = ({
-            let sftp = &*self;
-            if !sftp.preview_pane_is_editable() {
-                None
-            } else {
-                match sftp.preview_content.as_deref() {
-                    Some(PreviewContent::Text {
-                        data,
-                        language,
-                        encoding,
-                        ..
-                    }) => Some((
-                        data.clone(),
-                        language.clone(),
-                        encoding.clone(),
-                        sftp.preview_path.clone(),
-                    )),
-                    _ => None,
-                }
-            }
-        }) else {
+        if !self.preview_pane_is_editable() {
+            return;
+        }
+        let Some(owner) = self.preview_content.clone() else {
             return;
         };
-
+        let PreviewContent::Text {
+            data,
+            language,
+            encoding,
+            ..
+        } = owner.as_ref()
+        else {
+            return;
+        };
+        let preview_path = self.preview_path.clone();
         self.stop_preview_media();
         let editor_language = sftp_editor_language(language.as_deref(), name);
         let syntax_language =
-            sftp_editor_language_id(language.as_deref(), preview_path.as_deref(), name, &data);
+            sftp_editor_language_id(language.as_deref(), preview_path.as_deref(), name, data);
         let syntax_path = preview_path.as_deref().unwrap_or(name).to_string();
         let context_menu_labels = EditorContextMenuLabels {
             copy: i18n.t("menu.copy"),
@@ -194,9 +197,16 @@ impl SftpWorkspaceEntity {
         };
         // The SFTP view owns its preview editor, so this backlink must be weak.
         let sftp_entity = cx.weak_entity();
-        let (editor_text, line_ending) = normalize_text_line_endings(&data);
-        let initial_editor_text: Arc<str> = editor_text.into();
         let existing_editor = self.preview_editor.clone();
+        let (initial_editor_text, line_ending) = if let Some(editor) = &existing_editor {
+            (
+                editor.read(cx).buffer().text_snapshot(),
+                oxideterm_preview::detect_text_line_ending(data),
+            )
+        } else {
+            let (normalized, ending) = normalize_text_line_endings(data);
+            (Arc::<str>::from(normalized), ending)
+        };
         let configure_editor =
             move |editor: &mut TextEditorView, cx: &mut Context<TextEditorView>| {
                 editor.set_read_only(false);
@@ -241,7 +251,8 @@ impl SftpWorkspaceEntity {
         self.preview_editor_initial_content = initial_editor_text.clone();
         self.preview_editor_observed_content = initial_editor_text;
         self.preview_editor_language = Some(editor_language);
-        self.preview_editor_encoding = encoding;
+        self.preview_editor_encoding = encoding.clone();
+        self.preview_observed_version = Some(editor.read(cx).buffer().version());
         self.preview_editor_line_ending = line_ending;
         self.preview_editor_dirty = false;
         self.preview_editor_saving = false;
@@ -281,10 +292,6 @@ impl SftpWorkspaceEntity {
 
     pub(crate) fn toggle_preview_source(&mut self, cx: &mut Context<Self>) {
         self.preview_markdown_source_mode = !self.preview_markdown_source_mode;
-        if self.preview_markdown_source_mode {
-            self.preview_markdown_cache
-                .release(&mut self.preview_markdown_scroll);
-        }
         cx.notify();
     }
 
@@ -328,15 +335,35 @@ impl SftpWorkspaceEntity {
             return None;
         }
         let path = self.preview_path.clone()?;
-        let PreviewContent::Hex {
+        let PreviewContent::BinaryPage {
             offset,
-            has_more: true,
+            chunk_size,
+            total_size,
+            bytes,
             ..
         } = self.preview_content.as_deref()?
         else {
             return None;
         };
-        let offset = offset.saturating_add(16 * 1024);
+        let offset = offset.checked_add(*chunk_size)?;
+        if offset >= *total_size || *chunk_size == 0 {
+            return None;
+        }
+        // FTP/container transports already delivered a size-limited snapshot.
+        if bytes.len() as u64 == *total_size {
+            let next = (*total_size - offset).min(*chunk_size);
+            if let PreviewContent::BinaryPage {
+                offset: at,
+                chunk_size: len,
+                ..
+            } = Arc::make_mut(self.preview_content.as_mut()?)
+            {
+                *at = offset;
+                *len = next;
+            }
+            cx.notify();
+            return None;
+        }
         self.preview_hex_loading_more = true;
         self.preview_error = None;
         cx.notify();

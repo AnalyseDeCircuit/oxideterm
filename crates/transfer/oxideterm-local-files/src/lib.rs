@@ -32,7 +32,9 @@ pub use paths::{
 pub use preview_format::{
     MAX_PREVIEW_SIZE, STREAM_PREVIEW_THRESHOLD, local_file_extension, mime_type_for_extension,
 };
-pub use preview_stream::{append_local_preview_chunk, append_local_preview_text};
+pub use preview_stream::{
+    PreviewPages, VisualRows, append_local_preview_chunk, append_local_preview_text,
+};
 
 #[cfg(not(target_family = "wasm"))]
 mod batch;
@@ -81,7 +83,8 @@ pub use paths::{
 };
 #[cfg(not(target_family = "wasm"))]
 pub use preview::{
-    local_inspection_preview, local_preview_metadata, read_local_preview, read_local_preview_range,
+    LocalPreviewReader, local_inspection_preview, local_preview_metadata, open_local_preview,
+    read_local_preview, read_local_preview_range,
 };
 #[cfg(not(target_family = "wasm"))]
 pub use properties::local_file_properties;

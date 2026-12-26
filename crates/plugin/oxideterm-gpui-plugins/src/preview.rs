@@ -28,6 +28,19 @@ enum RenderedPage {
     Inspection(InspectionPage),
 }
 
+type PreviewProvider = (plugin_host::NativePluginInfo, String);
+#[derive(Default)]
+struct PageSession {
+    process: Option<NativeProcessPluginRuntime>,
+    // Keep only the current and previous decoded PDF page, never live database results.
+    images: std::collections::VecDeque<(
+        (u32, u32, std::time::SystemTime, u64),
+        Arc<RenderImage>,
+        u32,
+        f32,
+    )>,
+}
+
 /// The preview owns both its source lease and its cancellable renderer job.
 pub struct PluginFilePreview {
     source: Option<PreviewAssetOwner>,
@@ -52,6 +65,10 @@ pub struct PluginFilePreview {
     aspect: f32,
     error_key: Option<&'static str>,
     loading: bool,
+    session: Arc<std::sync::Mutex<PageSession>>,
+    active_provider: Option<PreviewProvider>,
+    width_job: Option<gpui::Task<()>>,
+    requested_width: u32,
     job: Option<tokio::task::AbortHandle>,
     delivery: Option<gpui::Task<()>>,
     _registry_subscription: gpui::Subscription,
@@ -66,7 +83,17 @@ impl PluginFilePreview {
         cx: &mut Context<Self>,
     ) -> Self {
         let subscription = cx.observe(&plugins, |this, _, cx| {
-            if this.source.is_some() && this.provider(cx).is_none() {
+            if this.source.is_none() {
+                return;
+            }
+            let provider = this.provider(cx);
+            if provider == this.active_provider {
+                return;
+            }
+            this.session = Default::default();
+            this.active_provider = None;
+            this.width_job = None;
+            if provider.is_none() {
                 this.cancel();
                 if let Some(image) = this.image.take() {
                     cx.drop_image(image, None);
@@ -78,9 +105,7 @@ impl PluginFilePreview {
                 this.hex_editor = None;
                 this.offset_editor = None;
                 cx.notify();
-            } else if this.source.is_some()
-                && this.error_key == Some("file_preview.plugin_required")
-            {
+            } else {
                 this.render_page(cx);
             }
         });
@@ -113,6 +138,10 @@ impl PluginFilePreview {
             aspect: 1.0,
             error_key: None,
             loading: false,
+            session: Default::default(),
+            active_provider: None,
+            width_job: None,
+            requested_width: 0,
             job: None,
             delivery: None,
             _registry_subscription: subscription,
@@ -120,6 +149,10 @@ impl PluginFilePreview {
     }
 
     pub fn set_source(&mut self, source: PreviewAssetOwner, cx: &mut Context<Self>) {
+        self.session = Default::default();
+        self.active_provider = None;
+        self.width_job = None;
+        self.page_count = 0;
         self.source = Some(source);
         self.page = 0;
         self.selected_table = None;
@@ -144,6 +177,30 @@ impl PluginFilePreview {
         self.loading = false;
     }
 
+    fn pixel_width(&self) -> u32 {
+        (self.width * self.zoom * 2.).clamp(256., 2048.) as u32
+    }
+
+    fn resize_pdf(&mut self, cx: &mut Context<Self>) {
+        self.width_job = None;
+        if self.pixel_width() == self.requested_width || self.error_key.is_some() {
+            return;
+        }
+        self.width_job = Some(cx.spawn(async move |view, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(180))
+                .await;
+            let _ = view.update(cx, |this, cx| {
+                if !this.loading
+                    && this.requested_width != this.pixel_width()
+                    && this.error_key.is_none()
+                {
+                    this.render_page(cx);
+                }
+            });
+        }));
+    }
+
     fn render_page(&mut self, cx: &mut Context<Self>) {
         self.cancel();
         let Some(source) = self.source.clone() else {
@@ -157,8 +214,12 @@ impl PluginFilePreview {
         self.error_key = None;
         self.loading = true;
         let page = self.page;
-        let width = (self.width * self.zoom * 2.0).clamp(256.0, 2048.0) as u32;
+        self.width_job = None;
+        self.active_provider = Some((plugin.clone(), command.clone()));
+        let width = self.pixel_width();
+        self.requested_width = width;
         let task = self.runtime.spawn(render_page(
+            self.session.clone(),
             plugin,
             command,
             source,
@@ -183,6 +244,7 @@ impl PluginFilePreview {
                         this.image = Some(image);
                         this.page_count = page_count;
                         this.aspect = aspect;
+                        this.resize_pdf(cx);
                     }
                     Ok(RenderedPage::Table(table)) => {
                         this.selected_table = table.selected_table.clone();
@@ -273,6 +335,7 @@ impl Render for PluginFilePreview {
                     let width = f32::from(bounds.size.width).max(100.0);
                     if (this.width - width).abs() > 1.0 {
                         this.width = width;
+                        this.resize_pdf(cx);
                         cx.notify();
                     }
                 });
@@ -416,6 +479,7 @@ impl Render for PluginFilePreview {
 }
 
 async fn render_page(
+    session: Arc<std::sync::Mutex<PageSession>>,
     plugin: plugin_host::NativePluginInfo,
     command: String,
     source: PreviewAssetOwner,
@@ -439,29 +503,51 @@ async fn render_page(
     let plugin_host::NativePluginRuntimePlan::Process { entry } = plugin.runtime_plan else {
         return Err(fail);
     };
-    let mut runtime = NativeProcessPluginRuntime::new(
-        &plugin.manifest.id,
-        plugin.install_dir,
-        entry,
-        Duration::from_secs(15),
-    );
-    // A dedicated process avoids blocking other plugins behind a long PDF render.
-    // Dropping this future kills that process; the source lease outlives the job.
-    let activated = runtime
-        .activate(plugin_runtime::PluginActivateRequest {
-            request_id: "preview-activate".into(),
-            manifest: plugin.manifest,
-            permissions: plugin_runtime::PluginPermissionSet::default(),
-            timeout_ms: 15_000,
-        })
-        .await
-        .map_err(|_| fail)?;
-    if !matches!(
-        activated.result,
-        plugin_runtime::PluginResponseResult::Ok { .. }
-    ) {
-        return Err(fail);
+    let key = if !database {
+        tokio::fs::metadata(source.path())
+            .await
+            .ok()
+            .and_then(|m| Some((page, width, m.modified().ok()?, m.len())))
+    } else {
+        None
+    };
+    if let Some(key) = key {
+        let guard = session.lock().unwrap();
+        if let Some((_, image, count, aspect)) = guard.images.iter().find(|(k, ..)| *k == key) {
+            return Ok(RenderedPage::Image(image.clone(), *count, *aspect));
+        }
     }
+    // Remove the process while a request is in flight: cancelling a partially
+    // read response must kill that process, not reuse its protocol stream.
+    let previous = session.lock().unwrap().process.take();
+    let mut runtime = if let Some(previous) = previous {
+        previous
+    } else {
+        let mut runtime = NativeProcessPluginRuntime::new(
+            &plugin.manifest.id,
+            plugin.install_dir,
+            entry,
+            Duration::from_secs(15),
+        );
+        // A dedicated process avoids blocking other plugins behind a long PDF render.
+        // Dropping this future kills that process; the source lease outlives the job.
+        let activated = runtime
+            .activate(plugin_runtime::PluginActivateRequest {
+                request_id: "preview-activate".into(),
+                manifest: plugin.manifest,
+                permissions: plugin_runtime::PluginPermissionSet::default(),
+                timeout_ms: 15_000,
+            })
+            .await
+            .map_err(|_| fail)?;
+        if !matches!(
+            activated.result,
+            plugin_runtime::PluginResponseResult::Ok { .. }
+        ) {
+            return Err(fail);
+        }
+        runtime
+    };
     let response = runtime
         .call(plugin_runtime::PluginRequest {
             request_id: "preview-render".into(),
@@ -476,7 +562,7 @@ async fn render_page(
         })
         .await
         .map_err(|_| fail)?;
-    let _ = runtime.kill().await;
+    session.lock().unwrap().process = Some(runtime);
     let value = match response.result {
         plugin_runtime::PluginResponseResult::Ok { value } => value,
         plugin_runtime::PluginResponseResult::Error { error }
@@ -528,9 +614,14 @@ async fn render_page(
         pixel.swap(0, 2);
     }
     let image = image::RgbaImage::from_raw(w, h, pixels).ok_or(fail)?;
-    Ok(RenderedPage::Image(
-        Arc::new(RenderImage::new(vec![image::Frame::new(image)])),
-        count,
-        h as f32 / w as f32,
-    ))
+    let image = Arc::new(RenderImage::new(vec![image::Frame::new(image)]));
+    let aspect = h as f32 / w as f32;
+    if let Some(key) = key {
+        let mut guard = session.lock().unwrap();
+        guard.images.push_back((key, image.clone(), count, aspect));
+        if guard.images.len() > 2 {
+            guard.images.pop_front();
+        }
+    }
+    Ok(RenderedPage::Image(image, count, aspect))
 }

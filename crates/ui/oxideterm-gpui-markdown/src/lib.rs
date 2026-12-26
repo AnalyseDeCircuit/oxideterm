@@ -169,6 +169,10 @@ pub struct MarkdownPreviewCache<T> {
     owner: Option<std::sync::Weak<T>>,
     smart_punctuation: bool,
     document: Option<MarkdownDocument>,
+    pending: Option<(
+        gpui::Task<()>,
+        std::rc::Rc<std::cell::OnceCell<MarkdownDocument>>,
+    )>,
 }
 
 impl<T> Default for MarkdownPreviewCache<T> {
@@ -177,11 +181,51 @@ impl<T> Default for MarkdownPreviewCache<T> {
             owner: None,
             smart_punctuation: false,
             document: None,
+            pending: None,
         }
     }
 }
 
 impl<T> MarkdownPreviewCache<T> {
+    /// Parse large native documents away from layout. Dropping this cache
+    /// cancels delivery; a stale result has no reference to its replacement.
+    pub fn preview<V: 'static>(
+        &mut self,
+        owner: &std::sync::Arc<T>,
+        source: fn(&T) -> &str,
+        smart: bool,
+        scroll: &mut MarkdownVirtualListScrollHandle,
+        cx: &mut gpui::Context<V>,
+    ) -> Option<MarkdownDocument>
+    where
+        T: Send + Sync + 'static,
+    {
+        if cfg!(target_family = "wasm") || source(owner).len() < 64 * 1024 {
+            return Some(self.document(owner, source(owner), smart, scroll));
+        }
+        let key = std::sync::Arc::downgrade(owner);
+        if self.smart_punctuation != smart || self.owner.as_ref().is_none_or(|o| !o.ptr_eq(&key)) {
+            self.release(scroll);
+            self.owner = Some(key);
+            self.smart_punctuation = smart;
+        }
+        if let Some((_, cell)) = &self.pending {
+            return cell.get().cloned();
+        }
+        let cell = std::rc::Rc::new(std::cell::OnceCell::new());
+        let dest = cell.clone();
+        let payload = owner.clone();
+        let parse = cx
+            .background_executor()
+            .spawn(async move { parser::parse_with_smart_punctuation(source(&payload), smart) });
+        let task = cx.spawn(async move |view, cx| {
+            let _ = dest.set(parse.await);
+            let _ = view.update(cx, |_, cx| cx.notify());
+        });
+        self.pending = Some((task, cell));
+        None
+    }
+
     pub fn document(
         &mut self,
         owner: &std::sync::Arc<T>,
@@ -199,6 +243,7 @@ impl<T> MarkdownPreviewCache<T> {
             self.owner = Some(owner);
             self.smart_punctuation = smart_punctuation;
             self.document = None;
+            self.pending = None;
             scroll.invalidate_document_cache();
         }
         self.document
@@ -208,6 +253,7 @@ impl<T> MarkdownPreviewCache<T> {
 
     pub fn release(&mut self, scroll: &mut MarkdownVirtualListScrollHandle) {
         self.document = None;
+        self.pending = None;
         scroll.release_document_cache();
     }
 }

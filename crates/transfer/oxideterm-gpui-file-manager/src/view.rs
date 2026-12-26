@@ -45,10 +45,8 @@ use oxideterm_local_files::{
     LocalFileEntry, LocalFileType, LocalPreview, LocalPreviewMetadata, LocalSidebarLocation,
     LocalSidebarLocationKind, LocalSortDirection, LocalSortField,
 };
-use oxideterm_local_files::{append_local_preview_chunk, local_path_completion_request};
-use oxideterm_preview::{
-    AudioPreviewBackend, AudioPreviewCommand, AudioPreviewState, font_family_name_from_bytes,
-};
+use oxideterm_local_files::{PreviewPages, VisualRows, local_path_completion_request};
+use oxideterm_preview::{AudioPreviewBackend, AudioPreviewCommand, AudioPreviewState};
 use oxideterm_settings::{
     FILE_MANAGER_SIDEBAR_DEFAULT_WIDTH, FILE_MANAGER_SIDEBAR_MAX_WIDTH,
     FILE_MANAGER_SIDEBAR_MIN_WIDTH,
@@ -56,7 +54,6 @@ use oxideterm_settings::{
 use oxideterm_theme::ThemeTokens;
 use oxideterm_workspace::delivery;
 use std::{
-    borrow::Cow,
     cell::{Cell, RefCell},
     collections::{HashMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
@@ -227,18 +224,15 @@ pub(super) struct FileManagerOperationProgress {
     pub(super) active: bool,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(super) struct FileManagerPreviewStreamState {
     pub(super) path: String,
     pub(super) size: u64,
     pub(super) language: Option<String>,
-    pub(super) lines: Vec<String>,
-    pub(super) loaded_bytes: u64,
-    pub(super) eof: bool,
+    pub(super) pages: Rc<RefCell<PreviewPages>>,
+    pub(super) visual: Option<Arc<VisualRows>>,
     pub(super) loading: bool,
     pub(super) error: Option<String>,
-    pub(super) carry_text: String,
-    pub(super) carry_bytes: Vec<u8>,
 }
 
 #[derive(Debug)]
@@ -452,9 +446,10 @@ pub struct FileManagerState {
     pub(super) preview_archive_list_state: ListState,
     pub(super) preview_archive_list_cache: RefCell<VirtualListSignatureCache>,
     pub(super) preview_stream: FileManagerPreviewStreamState,
+    pub(super) audio_tick: Option<Task<()>>,
     pub(super) preview_audio: Box<dyn AudioPreviewBackend>,
     pub(super) preview_video_surface: FileManagerVideo,
-    pub(super) preview_font_family: Option<String>,
+    pub(super) preview_font_family: Option<std::rc::Rc<crate::FontSpecimen>>,
     pub(super) preview_font_error: Option<String>,
     pub(super) preview_font_size: f32,
     pub(super) operation_progress: Option<FileManagerOperationProgress>,
@@ -471,7 +466,7 @@ pub struct FileManagerState {
 impl Default for FileManagerState {
     fn default() -> Self {
         Self::initial(
-            Rc::new(DesktopFileSystem),
+            Rc::new(DesktopFileSystem::default()),
             oxideterm_local_files::default_file_manager_bookmarks_path(),
         )
     }
@@ -556,6 +551,7 @@ impl FileManagerState {
             .measure_all(),
             preview_archive_list_cache: RefCell::new(VirtualListSignatureCache::default()),
             preview_stream: FileManagerPreviewStreamState::default(),
+            audio_tick: None,
             preview_audio: fs.audio(),
             fs,
             preview_video_surface: FileManagerVideo::default(),
@@ -575,9 +571,39 @@ impl FileManagerState {
 }
 
 impl FileManagerState {
+    pub(super) fn track_audio(&mut self, cx: &mut Context<Self>) {
+        if self.audio_tick.is_some() {
+            return;
+        }
+        self.audio_tick = Some(cx.spawn(async move |entity, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+                let active = entity
+                    .update(cx, |state, cx| {
+                        let active = matches!(
+                            state.preview_audio.snapshot().state,
+                            AudioPreviewState::Playing | AudioPreviewState::Loading
+                        );
+                        if !active {
+                            state.audio_tick = None;
+                        }
+                        cx.notify();
+                        active
+                    })
+                    .unwrap_or(false);
+                if !active {
+                    break;
+                }
+            }
+        }));
+    }
+
     fn close_dialog(&mut self, cx: &mut Context<Self>) {
         self.preview_task = None;
         self.stream_task = None;
+        self.audio_tick = None;
         if let Err(error) = self.preview_audio.command(AudioPreviewCommand::Stop) {
             cx.emit(FileManagerWorkspaceEvent::Error(error));
         }
@@ -591,6 +617,8 @@ impl FileManagerState {
         self.fs.release_preview();
         self.preview_plugin = None;
         self.preview_editor = None;
+        self.preview_font_family = None;
+        self.preview_font_error = None;
         self.preview_metadata = None;
         self.preview_markdown_source = false;
         self.preview_code_scroll = UniformListScrollHandle::new();
@@ -616,6 +644,9 @@ impl FileManagerState {
         let Some(generation) = self.dialog_presence.begin_exit() else {
             return false;
         };
+        self.preview_task = None;
+        self.stream_task = None;
+        self.audio_tick = None;
         if let Err(error) = self.preview_audio.command(AudioPreviewCommand::Stop) {
             cx.emit(FileManagerWorkspaceEvent::Error(error));
         }
@@ -1739,7 +1770,14 @@ impl FileManagerViews {
         frame: FileManagerEnvironment,
         cx: &mut App,
     ) -> Self {
-        Self::with_bridge(path, Rc::new(DesktopFileSystem), video, bindings, frame, cx)
+        Self::with_bridge(
+            path,
+            Rc::new(DesktopFileSystem::default()),
+            video,
+            bindings,
+            frame,
+            cx,
+        )
     }
 
     pub fn with_bridge(

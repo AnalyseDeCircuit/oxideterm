@@ -17,6 +17,13 @@ pub trait SftpLocalHost {
     fn mutate(&self, directory: &str, operation: SftpFileOperation) -> io::Result<()>;
     fn read_text(&self, path: &str) -> io::Result<String>;
     fn font_bytes(&self, path: &Path) -> io::Result<Vec<u8>>;
+    fn preview_font(
+        &self,
+        source: oxideterm_preview::PreviewAssetOwner,
+        _cx: &gpui::App,
+    ) -> FileIo<io::Result<Vec<u8>>> {
+        FileIo::Ready(self.font_bytes(source.path()))
+    }
     fn image(&self, path: &str) -> gpui::ImageSource;
 }
 
@@ -54,6 +61,16 @@ impl SftpLocalHost for DesktopLocalHost {
         std::fs::read(path)
     }
 
+    fn preview_font(
+        &self,
+        source: oxideterm_preview::PreviewAssetOwner,
+        cx: &gpui::App,
+    ) -> FileIo<io::Result<Vec<u8>>> {
+        FileIo::Pending(Box::pin(
+            cx.background_executor()
+                .spawn(async move { std::fs::read(source.path()) }),
+        ))
+    }
     fn image(&self, path: &str) -> gpui::ImageSource {
         Path::new(path).into()
     }

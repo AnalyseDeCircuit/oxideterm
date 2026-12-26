@@ -59,12 +59,12 @@ async fn hex(file: &File, offset: u64) -> Result<PreviewContent, String> {
     let start = offset.min(size);
     let end = size.min(start.saturating_add(PreviewLoadOptions::default().hex_chunk_size));
     let bytes = slice(file, start, end).await?;
-    Ok(PreviewContent::Hex {
-        data: oxideterm_preview::generate_hex_dump(&bytes, start),
+    Ok(PreviewContent::BinaryPage {
+        bytes: std::sync::Arc::new(zeroize::Zeroizing::new(bytes)),
+        modified: None,
         total_size: size,
         offset: start,
         chunk_size: end - start,
-        has_more: end < size,
     })
 }
 
@@ -206,7 +206,7 @@ impl Browser {
             s.begin_remote_preview(SftpPane::Local, f, None, cx)
         });
         let path = f.path.clone();
-        self.device.preview = Some(cx.spawn(async move |view, cx| {
+        let task = cx.spawn(async move |view, cx| {
             let result = async {
                 let file = folder.snapshot(&path).await.map_err(error_key)?;
                 let data = preview(&file, &path).await?;
@@ -229,7 +229,9 @@ impl Browser {
                     cx.notify();
                 });
             });
-        }));
+        });
+        self.state
+            .update(cx, |s, _| s.preview_load_task = Some(task));
     }
 
     pub(super) fn device_hex(
@@ -240,11 +242,17 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let Some((_, file)) = self.device.snapshot.clone().filter(|(p, _)| p == &path) else {
+            let message = self.i18n.t("sftp.toast.load_more_failed");
+            self.state.update(cx, |s, cx| {
+                s.preview_hex_loading_more = false;
+                s.preview_error = Some(message);
+                cx.notify();
+            });
             return;
         };
         let tx = self.state.read(cx).worker_sender();
         let i = self.i18n.clone();
-        self.device.preview = Some(cx.spawn(async move |_, _| {
+        let task = cx.spawn(async move |_, _| {
             let result = hex(&file, offset).await.map_err(|k| i.t(&k));
             let _ = tx.send(SftpWorkerResult::PreviewHexLoaded {
                 generation,
@@ -252,7 +260,9 @@ impl Browser {
                 result,
                 error_prefix: i.t("sftp.toast.load_more_failed"),
             });
-        }));
+        });
+        self.state
+            .update(cx, |s, _| s.preview_load_task = Some(task));
     }
 
     pub(super) fn save_device_preview(

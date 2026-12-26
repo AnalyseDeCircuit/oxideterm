@@ -573,6 +573,63 @@ mod tests {
     }
 
     #[gpui::test]
+    fn preview_hex_uses_actual_chunk_boundaries_and_reuses_snapshot(cx: &mut gpui::TestAppContext) {
+        let entity = cx.new(SftpWorkspaceEntity::new);
+        entity.update(cx, |s, cx| {
+            let path = "/data.dat";
+            let gen_id = s.preview_generation;
+            let page =
+                |bytes: Vec<u8>, offset, chunk_size, total_size| PreviewContent::BinaryPage {
+                    bytes: Arc::new(Zeroizing::new(bytes)),
+                    offset,
+                    chunk_size,
+                    total_size,
+                    modified: None,
+                };
+            s.apply_preview_loaded(
+                gen_id,
+                path.into(),
+                Ok(page(b"ABC".to_vec(), 0, 3, 5)),
+                None,
+                cx,
+            );
+            assert_eq!(s.begin_hex_page(cx), Some((path.into(), 3, gen_id)));
+            s.apply_preview_hex_loaded(gen_id, path, Ok(page(b"DE".to_vec(), 3, 2, 5)), "failed");
+            assert!(
+                s.hex_pages
+                    .borrow()
+                    .line(0, 5)
+                    .starts_with("00000000  41 42 43 44 45 ")
+            );
+            let mut snapshot = vec![0; 65536];
+            snapshot.extend_from_slice(b"tail");
+            s.hex_pages = Default::default();
+            s.apply_preview_loaded(
+                gen_id,
+                path.into(),
+                Ok(page(snapshot, 0, 65536, 65540)),
+                None,
+                cx,
+            );
+            assert_eq!(s.begin_hex_page(cx), None);
+            assert!(matches!(
+                s.preview_content.as_deref(),
+                Some(PreviewContent::BinaryPage {
+                    offset: 65536,
+                    chunk_size: 4,
+                    ..
+                })
+            ));
+            assert!(
+                s.hex_pages
+                    .borrow()
+                    .line(4096, 65540)
+                    .starts_with("00010000  74 61 69 6C ")
+            );
+        });
+    }
+
+    #[gpui::test]
     fn closed_preview_releases_content_and_rejects_late_delivery(cx: &mut gpui::TestAppContext) {
         let entity = cx.new(SftpWorkspaceEntity::new);
         entity.update(cx, |sftp, cx| {
@@ -1131,6 +1188,29 @@ mod preview_tests {
             assert_eq!(
                 entity.read(cx).preview_editor_initial_content.as_ref(),
                 "saved\n中文"
+            );
+        });
+        entity.update(cx, |sftp, cx| {
+            sftp.preview_editor = Some(editor.clone());
+            sftp.apply_preview_saved(
+                sftp.preview_generation,
+                "/tmp/shared.txt".into(),
+                saved,
+                Ok(oxideterm_sftp::SftpPreviewSaveResult {
+                    version: Some("updated".into()),
+                    mtime: None,
+                    size: None,
+                    encoding_used: "UTF-8".into(),
+                    atomic_write: true,
+                }),
+                "",
+                cx,
+            );
+            assert!(sftp.preview_editor_dirty && editor.read(cx).buffer().is_dirty());
+            assert_eq!(&*sftp.preview_editor_initial_content, "new\nsaved\n中文");
+            assert_eq!(
+                &*sftp.preview_editor_observed_content,
+                "new\nlatersaved\n中文"
             );
         });
     }

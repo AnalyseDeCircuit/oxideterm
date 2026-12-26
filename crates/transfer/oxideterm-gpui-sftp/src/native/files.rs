@@ -196,12 +196,7 @@ pub async fn load_remote_sftp_preview_hex(
     path: &str,
     offset: u64,
 ) -> Result<PreviewContent, String> {
-    if let SftpRemoteBackend::Ftp { runtime } = &backend {
-        return runtime.preview(path, offset).await;
-    }
-    if let SftpRemoteBackend::Container { runtime } = &backend {
-        return runtime.preview(path, offset).await;
-    }
+    // Snapshot transports serve subsequent pages from the preview's own buffer.
     oxideterm_sftp::load_sftp_preview(|| backend.acquire_transfer_sftp(), path, Some(offset)).await
 }
 
@@ -212,8 +207,12 @@ pub async fn save_remote_sftp_preview(
     content: &str,
     encoding: &str,
     line_ending: TextLineEnding,
+    has_bom: bool,
+    encoding_error: String,
 ) -> Result<SftpPreviewSaveResult, SftpError> {
-    let (encoded, encoding) = oxideterm_sftp::encode_preview_text(content, encoding, line_ending);
+    let (encoded, encoding) =
+        oxideterm_sftp::encode_preview_text(content, encoding, line_ending, has_bom)
+            .ok_or(SftpError::WriteError(encoding_error))?;
     if let SftpRemoteBackend::Ftp { runtime } = &backend {
         return runtime
             .save(path, &encoded, encoding)
@@ -399,7 +398,7 @@ impl SftpWorkers<'_> {
         offset: u64,
         generation: u64,
         tx: delivery::ActiveDeliverySender<SftpWorkerResult>,
-    ) {
+    ) -> tokio::task::AbortHandle {
         let error_prefix = self.i18n.t("sftp.toast.load_more_failed");
         let runtime = self.runtime.clone();
         let audit_request = oxideterm_audit::AuditContext::current_request().or_else(|| {
@@ -408,7 +407,7 @@ impl SftpWorkers<'_> {
                 context
             })
         });
-        runtime.spawn(async move {
+        let job = runtime.spawn(async move {
             let task = load_remote_sftp_preview_hex(backend, &path, offset);
             let result = if let Some(context) = audit_request {
                 context.scope(task).await
@@ -422,6 +421,7 @@ impl SftpWorkers<'_> {
                 result,
             });
         });
+        job.abort_handle()
     }
 
     pub fn preview_save(
@@ -432,9 +432,11 @@ impl SftpWorkers<'_> {
         content: Arc<str>,
         encoding: Arc<str>,
         line_ending: TextLineEnding,
+        has_bom: bool,
         generation: u64,
         tx: delivery::ActiveDeliverySender<SftpWorkerResult>,
     ) -> bool {
+        let encoding_error = self.i18n.t("sftp.preview.unrepresentable");
         let network_error_message = self.i18n.t("sftp.preview.network_error");
         let conflict_message = self
             .i18n
@@ -455,6 +457,8 @@ impl SftpWorkers<'_> {
                 content.as_ref(),
                 encoding.as_ref(),
                 line_ending,
+                has_bom,
+                encoding_error,
             );
             let result = if let Some(context) = audit_request {
                 context.scope(task).await

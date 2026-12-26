@@ -1056,7 +1056,7 @@ impl Browser {
             elevate_password_ime: self.input_frame(SftpInput::ElevatePassword),
             elevate_server_path_ime: self.input_frame(SftpInput::ElevateServerPath),
             has_background: false,
-            selectable: Rc::new(|_, s, c| div().child(s).text_color(rgb(c)).into_any_element()),
+            selectable: Rc::new(|_, _, s, c| div().child(s).text_color(rgb(c)).into_any_element()),
             dispatch: Rc::new(move |r, _, cx| {
                 let _ = owner.update(cx, |b, cx| b.dialog(r, cx));
             }),

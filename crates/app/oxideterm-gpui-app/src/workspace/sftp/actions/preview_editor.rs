@@ -247,10 +247,16 @@ impl WorkspaceApp {
             SftpPane::Local => self.sftp_pair_primary_remote_id(cx),
             SftpPane::Remote => self.visible_sftp_remote_id(cx),
         };
-        let Some(remote_id) = remote_id else {
-            return;
-        };
-        let Some(backend) = self.sftp_pane_backend(pane, &remote_id, cx) else {
+        let Some(backend) = remote_id.and_then(|id| self.sftp_pane_backend(pane, &id, cx)) else {
+            let message = self.i18n.t("sftp.preview.network_error");
+            self.sftp_view().update(cx, |state, cx| {
+                if generation == state.preview_generation {
+                    state.preview_loading = false;
+                    state.preview_hex_loading_more = false;
+                    state.preview_error = Some(message);
+                    cx.notify();
+                }
+            });
             return;
         };
         let tx = self.sftp_view().read(cx).worker_sender();
@@ -264,7 +270,7 @@ impl WorkspaceApp {
         path: String,
         offset: u64,
         generation: u64,
-        cx: &App,
+        cx: &mut Context<Self>,
     ) {
         let pane = self
             .sftp_view()
@@ -275,15 +281,24 @@ impl WorkspaceApp {
             SftpPane::Local => self.sftp_pair_primary_remote_id(cx),
             SftpPane::Remote => self.visible_sftp_remote_id(cx),
         };
-        let Some(remote_id) = remote_id else {
-            return;
-        };
-        let Some(backend) = self.sftp_pane_backend(pane, &remote_id, cx) else {
+        let Some(backend) = remote_id.and_then(|id| self.sftp_pane_backend(pane, &id, cx)) else {
+            let message = self.i18n.t("sftp.preview.network_error");
+            self.sftp_view().update(cx, |state, cx| {
+                if generation == state.preview_generation {
+                    state.preview_loading = false;
+                    state.preview_hex_loading_more = false;
+                    state.preview_error = Some(message);
+                    cx.notify();
+                }
+            });
             return;
         };
         let tx = self.sftp_view().read(cx).worker_sender();
-        self.sftp_workers(cx)
+        let task = self
+            .sftp_workers(cx)
             .preview_hex(backend, path, offset, generation, tx);
+        self.sftp_view()
+            .update(cx, |state, _| state.preview_load_task = Some(task));
     }
     pub(in crate::workspace) fn spawn_remote_sftp_preview_save(
         &self,
@@ -292,6 +307,7 @@ impl WorkspaceApp {
         content: Arc<str>,
         encoding: Arc<str>,
         line_ending: TextLineEnding,
+        has_bom: bool,
         generation: u64,
         tx: delivery::ActiveDeliverySender<SftpWorkerResult>,
         cx: &App,
@@ -318,6 +334,7 @@ impl WorkspaceApp {
             content,
             encoding,
             line_ending,
+            has_bom,
             generation,
             tx,
         )

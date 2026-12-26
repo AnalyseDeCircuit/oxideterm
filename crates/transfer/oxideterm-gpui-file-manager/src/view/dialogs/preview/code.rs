@@ -3,7 +3,7 @@ use super::*;
 impl FileManagerView {
     pub(super) fn render_file_manager_preview_markdown(
         &self,
-        content: &str,
+        _content: &str,
         source_path: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -11,20 +11,30 @@ impl FileManagerView {
             .localized_markdown_options()
             .with_source_path(source_path);
         let code_actions = self.markdown_mermaid_actions(cx);
-        let (document, markdown_scroll) = self.file_manager.update(cx, |state, _| {
+        let (document, markdown_scroll) = self.file_manager.update(cx, |state, cx| {
             let owner = state
                 .preview
                 .as_ref()
                 .expect("Markdown preview payload")
                 .clone();
-            let document = state.preview_markdown_cache.document(
+            let document = state.preview_markdown_cache.preview(
                 &owner,
-                content,
+                |value| match value {
+                    LocalPreview::Markdown { content } => content,
+                    _ => unreachable!(),
+                },
                 opts.enable_smart_punctuation,
                 &mut state.preview_markdown_scroll,
+                cx,
             );
             (document, state.preview_markdown_scroll.clone())
         });
+        let Some(document) = document else {
+            return div()
+                .p_4()
+                .child(self.i18n.t("sftp.preview.loading"))
+                .into_any_element();
+        };
         div()
             .size_full()
             .p(px(16.0))
@@ -101,7 +111,16 @@ impl FileManagerView {
             .map(str::to_string)
             .unwrap_or_else(|| file_manager_preview_language_for_name(filename))
             .to_ascii_lowercase();
-        let lines = Arc::new(file_manager_preview_visual_lines(content));
+        let (owner, lines) = self.file_manager.update(cx, |state, _| {
+            let rows = state.preview_stream.visual.get_or_insert_with(|| {
+                Arc::new(VisualRows::new(
+                    content,
+                    FILE_MANAGER_PREVIEW_CODE_WRAP_COLUMNS,
+                ))
+            });
+            (state.preview.clone().expect("preview owner"), rows.clone())
+        });
+        let tokens = self.tokens;
         let row_count = lines.len();
         let list_lines = lines;
         let font_family = self.mono_font_family.clone();
@@ -127,21 +146,23 @@ impl FileManagerView {
                             let font_family = font_family.clone();
                             range
                                 .map(|index| {
-                                    let line = &list_lines[index];
+                                    let source = match owner.as_ref() {
+                                        LocalPreview::Text { content, .. }
+                                        | LocalPreview::Markdown { content } => content,
+                                        _ => unreachable!(),
+                                    };
+                                    let (line_number, line) = list_lines.row(source, index);
                                     let content: AnyElement = if language != "text"
                                         && language != "plain"
-                                        && let Some(runs) = highlight::highlight_code(
-                                            &language,
-                                            &line.content,
-                                            &opts,
-                                        ) {
-                                        let (text, text_runs) =
-                                            highlight::highlighted_runs_to_text_runs(&runs);
+                                        && let Some((text, text_runs)) =
+                                            highlight::highlight_code_for_theme(
+                                                &language, line, &tokens, &opts,
+                                            ) {
                                         StyledText::new(text)
                                             .with_runs(text_runs)
                                             .into_any_element()
                                     } else {
-                                        SharedString::from(line.content.clone()).into_any_element()
+                                        SharedString::from(line.to_owned()).into_any_element()
                                     };
                                     div()
                                         .h(px(row_height))
@@ -164,7 +185,7 @@ impl FileManagerView {
                                                         | FILE_MANAGER_PREVIEW_CODE_GUTTER_ALPHA,
                                                 ))
                                                 .child(
-                                                    line.line_number
+                                                    line_number
                                                         .map(|line_number| line_number.to_string())
                                                         .unwrap_or_default(),
                                                 ),
@@ -188,17 +209,17 @@ impl FileManagerView {
         has_background: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (stream_language, lines, error, eof, scroll) = {
-            let file_manager = self.file_manager.read(cx);
-            (
-                file_manager.preview_stream.language.clone(),
-                Arc::new(file_manager.preview_stream.lines.clone()),
-                file_manager.preview_stream.error.clone(),
-                file_manager.preview_stream.eof,
-                file_manager.preview_code_scroll.clone(),
-            )
-        };
-        if lines.is_empty() && eof && error.is_none() {
+        let state = self.file_manager.read(cx);
+        let stream = &state.preview_stream;
+        let stream_language = stream.language.clone();
+        let pages = stream.pages.clone();
+        let error = stream.error.clone();
+        let scroll = state.preview_code_scroll.clone();
+        let loaded = pages.borrow().rows();
+        let eof = pages.borrow().eof();
+        let view = cx.weak_entity();
+        let tokens = self.tokens;
+        if loaded == 0 && eof && error.is_none() {
             return self.render_file_manager_preview_text_status(
                 &self.i18n.t("fileManager.emptyFile"),
                 cx,
@@ -214,10 +235,10 @@ impl FileManagerView {
             .map(str::to_string)
             .unwrap_or_else(|| file_manager_preview_language_for_name(filename))
             .to_ascii_lowercase();
-        let row_count = lines.len() + usize::from(!eof || error.is_some());
+        let row_count = loaded + usize::from(!eof || error.is_some());
         let notice = oxideterm_gpui_editor::detect_language(
             Some(std::path::Path::new(filename)),
-            lines.first().map(String::as_str).unwrap_or_default(),
+            pages.borrow().row(0).map(|(_, s)| s).unwrap_or_default(),
             cx,
         )
         .and_then(|language| {
@@ -244,12 +265,30 @@ impl FileManagerView {
                             let opts = opts.clone();
                             let language = language.clone();
                             let font_family = font_family.clone();
-                            let lines = lines.clone();
+                            let lines = pages.borrow();
+                            if error.is_none()
+                                && let Some(offset) = lines.request(range.clone())
+                            {
+                                let pending = pages.clone();
+                                let range = range.clone();
+                                let view = view.clone();
+                                _cx.defer(move |cx| {
+                                    let _ = view.update(cx, |this, cx| {
+                                        let stream = &this.file_manager.read(cx).preview_stream;
+                                        if Rc::ptr_eq(&stream.pages, &pending)
+                                            && pending.borrow().request(range.clone())
+                                                == Some(offset)
+                                        {
+                                            this.load_file_manager_stream_page(offset, cx);
+                                        }
+                                    });
+                                });
+                            }
                             let error = error.clone();
                             let loading_label = loading_label.clone();
                             range
                                 .map(|index| {
-                                    if index >= lines.len() {
+                                    let Some((number, line)) = lines.row(index) else {
                                         let message =
                                             error.clone().unwrap_or_else(|| loading_label.clone());
                                         return div()
@@ -263,21 +302,18 @@ impl FileManagerView {
                                             .text_color(rgb(theme.text_muted))
                                             .child(message)
                                             .into_any_element();
-                                    }
-
-                                    let line = &lines[index];
+                                    };
                                     let content: AnyElement = if language != "text"
                                         && language != "plain"
-                                        && let Some(runs) =
-                                            highlight::highlight_code(&language, line, &opts)
-                                    {
-                                        let (text, text_runs) =
-                                            highlight::highlighted_runs_to_text_runs(&runs);
+                                        && let Some((text, text_runs)) =
+                                            highlight::highlight_code_for_theme(
+                                                &language, line, &tokens, &opts,
+                                            ) {
                                         StyledText::new(text)
                                             .with_runs(text_runs)
                                             .into_any_element()
                                     } else {
-                                        SharedString::from(line.clone()).into_any_element()
+                                        SharedString::from(line.to_owned()).into_any_element()
                                     };
                                     div()
                                         .h(px(row_height))
@@ -299,7 +335,11 @@ impl FileManagerView {
                                                     (theme.text_muted << 8)
                                                         | FILE_MANAGER_PREVIEW_CODE_GUTTER_ALPHA,
                                                 ))
-                                                .child((index + 1).to_string()),
+                                                .child(
+                                                    number
+                                                        .map(|n| n.to_string())
+                                                        .unwrap_or_default(),
+                                                ),
                                         )
                                         .child(div().min_w(px(0.0)).child(content))
                                         .into_any_element()
@@ -307,10 +347,7 @@ impl FileManagerView {
                                 .collect::<Vec<_>>()
                         },
                     )
-                    .on_scroll(cx.listener(|this, _event, _window, cx| {
-                        this.load_more_file_manager_stream_preview(cx);
-                        cx.stop_propagation();
-                    })),
+                    .on_scroll(|_, _, cx| cx.stop_propagation()),
                 ),
             )
             .into_any_element();

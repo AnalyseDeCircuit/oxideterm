@@ -159,7 +159,7 @@ pub struct SftpPreviewEditorPreferences {
     pub background_active: bool,
 }
 
-type Selectable = Rc<dyn Fn(u64, String, u32) -> AnyElement>;
+type Selectable = Rc<dyn Fn(u64, usize, String, u32) -> AnyElement>;
 type Dispatch = Rc<dyn Fn(SftpDialogRequest, &mut Window, &mut App)>;
 
 pub struct SftpDialogFrame {
@@ -270,7 +270,7 @@ impl SftpDialogView {
         _cx: &mut App,
     ) -> AnyElement {
         let text: String = text.into().to_string();
-        (self.selectable)(selectable_id(scope, (key, &text)), text, color)
+        (self.selectable)(selectable_id(scope, (key, &text)), 0, text, color)
     }
 
     fn render_selectable_display_text(
@@ -281,11 +281,7 @@ impl SftpDialogView {
         color: u32,
         _cx: &mut App,
     ) -> AnyElement {
-        (self.selectable)(
-            selectable_id(scope, ((key, text.as_str()), &text)),
-            text,
-            color,
-        )
+        (self.selectable)(selectable_id(scope, (key, &text)), 0, text, color)
     }
 
     fn render_sftp_diff_body(
@@ -305,7 +301,7 @@ impl SftpDialogView {
                             Some(path) => selectable_id(scope, (path, text.as_str())),
                             None => selectable_id(scope, ((), text.as_str())),
                         };
-                        selectable(id, text, color)
+                        selectable(id, 0, text, color)
                     }),
                 },
                 cx,

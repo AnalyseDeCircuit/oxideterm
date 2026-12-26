@@ -82,9 +82,7 @@ impl ContainerRuntime {
     }
 
     pub async fn preview(&self, path: &str, offset: u64) -> Result<PreviewContent, String> {
-        use base64::Engine;
-
-        let bytes =
+        let mut bytes =
             match read_container_file(&self.config, path, CONTAINER_PREVIEW_LIMIT_BYTES).await {
                 Ok(bytes) => zeroize::Zeroizing::new(bytes),
                 Err(ContainerError::FileTooLarge) => {
@@ -106,8 +104,8 @@ impl ContainerRuntime {
             extension.as_str(),
             "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp"
         ) {
-            return Ok(PreviewContent::Image {
-                data: base64::engine::general_purpose::STANDARD.encode(&*bytes),
+            return Ok(PreviewContent::ImageBytes {
+                data: std::mem::take(&mut *bytes),
                 mime_type: format!(
                     "image/{}",
                     if extension == "jpg" {
@@ -135,12 +133,12 @@ impl ContainerRuntime {
             .unwrap_or(usize::MAX)
             .min(bytes.len());
         let end = (start + 64 * 1024).min(bytes.len());
-        Ok(PreviewContent::Hex {
-            data: oxideterm_preview::generate_hex_dump(&bytes[start..end], start as u64),
+        Ok(PreviewContent::BinaryPage {
             total_size: bytes.len() as u64,
+            bytes: Arc::new(bytes),
             offset: start as u64,
             chunk_size: (end - start) as u64,
-            has_more: end < bytes.len(),
+            modified: None,
         })
     }
 

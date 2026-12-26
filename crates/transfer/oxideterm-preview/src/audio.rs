@@ -18,6 +18,7 @@ pub struct AudioPreviewSnapshot {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AudioPreviewState {
+    Loading,
     Stopped,
     Playing,
     Paused,
@@ -40,6 +41,135 @@ pub trait AudioPreviewBackend {
 #[cfg(not(target_family = "wasm"))]
 #[derive(Default)]
 pub struct RodioAudioPreviewBackend {
+    tx: Option<std::sync::mpsc::SyncSender<AudioPreviewCommand>>,
+    status: Option<std::sync::Arc<std::sync::Mutex<(AudioPreviewSnapshot, usize)>>>,
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl RodioAudioPreviewBackend {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn load_asset(
+        &mut self,
+        asset: crate::PreviewAssetOwner,
+    ) -> Result<AudioPreviewSnapshot, String> {
+        self.tx = None;
+        let (tx, rx) = std::sync::mpsc::sync_channel(16);
+        let state = std::sync::Arc::new(std::sync::Mutex::new((
+            AudioPreviewSnapshot {
+                state: AudioPreviewState::Loading,
+                position: Duration::ZERO,
+                duration: None,
+                error: None,
+            },
+            0usize,
+        )));
+        self.status = Some(state.clone());
+        // The decoder and its asset lease live until the last command sender drops.
+        let worker = std::thread::Builder::new()
+            .name("audio-preview".into())
+            .spawn(move || {
+                let mut player = AudioPlayer::default();
+                let mut result = player.load(asset.path());
+                let mut acknowledged = false;
+                loop {
+                    let snapshot = result.unwrap_or_else(|error| AudioPreviewSnapshot {
+                        state: AudioPreviewState::Error,
+                        position: Duration::ZERO,
+                        duration: None,
+                        error: Some(error),
+                    });
+                    let next = snapshot.state;
+                    {
+                        let mut guard = state.lock().unwrap();
+                        guard.0 = snapshot;
+                        if acknowledged {
+                            guard.1 = guard.1.saturating_sub(1);
+                        }
+                        if next == AudioPreviewState::Error {
+                            guard.1 = 0;
+                            break;
+                        }
+                    }
+                    acknowledged = false;
+                    let command = if next == AudioPreviewState::Playing {
+                        match rx.recv_timeout(Duration::from_millis(100)) {
+                            Ok(cmd) => cmd,
+                            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                                result = Ok(player.snapshot());
+                                continue;
+                            }
+                            Err(_) => break,
+                        }
+                    } else if let Ok(cmd) = rx.recv() {
+                        cmd
+                    } else {
+                        break;
+                    };
+                    acknowledged = true;
+                    if player.sink.as_ref().is_some_and(Sink::empty) {
+                        if let Err(err) = player.load(asset.path()) {
+                            result = Err(err);
+                            continue;
+                        }
+                    }
+                    result = player.command(command);
+                }
+            });
+        match worker {
+            Ok(_) => self.tx = Some(tx),
+            Err(error) => {
+                let message = error.to_string();
+                self.status = None;
+                return Err(message);
+            }
+        }
+        Ok(self.snapshot())
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl AudioPreviewBackend for RodioAudioPreviewBackend {
+    fn load(&mut self, path: &Path) -> Result<AudioPreviewSnapshot, String> {
+        self.load_asset(crate::PreviewAssetOwner::local(
+            path,
+            "audio",
+            crate::PreviewAssetKind::Audio,
+        ))
+    }
+    fn command(&mut self, command: AudioPreviewCommand) -> Result<AudioPreviewSnapshot, String> {
+        if command == AudioPreviewCommand::Stop {
+            self.tx = None;
+            self.status = None;
+        } else if let (Some(tx), Some(status)) = (&self.tx, &self.status) {
+            let mut guard = status.lock().unwrap();
+            tx.try_send(command).map_err(|e| e.to_string())?;
+            guard.1 += 1;
+        }
+        Ok(self.snapshot())
+    }
+    fn snapshot(&self) -> AudioPreviewSnapshot {
+        if let Some(status) = &self.status {
+            let guard = status.lock().unwrap();
+            let mut snapshot = guard.0.clone();
+            if guard.1 != 0 {
+                snapshot.state = AudioPreviewState::Loading;
+            }
+            return snapshot;
+        }
+        AudioPreviewSnapshot {
+            state: AudioPreviewState::Stopped,
+            position: Duration::ZERO,
+            duration: None,
+            error: None,
+        }
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[derive(Default)]
+struct AudioPlayer {
     stream: Option<OutputStream>,
     sink: Option<Sink>,
     duration: Option<Duration>,
@@ -50,8 +180,9 @@ pub struct RodioAudioPreviewBackend {
 pub struct UnsupportedAudioPreviewBackend;
 
 #[cfg(not(target_family = "wasm"))]
-impl AudioPreviewBackend for RodioAudioPreviewBackend {
+impl AudioPreviewBackend for AudioPlayer {
     fn load(&mut self, path: &Path) -> Result<AudioPreviewSnapshot, String> {
+        self.last_error = None;
         self.stop_current();
         let result = self.load_inner(path);
         if let Err(error) = &result {
@@ -103,14 +234,20 @@ impl AudioPreviewBackend for RodioAudioPreviewBackend {
                 error: None,
             };
         };
-        let state = if sink.is_paused() {
+        let state = if sink.empty() {
+            AudioPreviewState::Stopped
+        } else if sink.is_paused() {
             AudioPreviewState::Paused
         } else {
             AudioPreviewState::Playing
         };
         AudioPreviewSnapshot {
             state,
-            position: sink.get_pos(),
+            position: if state == AudioPreviewState::Stopped {
+                self.duration.unwrap_or_default()
+            } else {
+                sink.get_pos()
+            },
             duration: self.duration,
             error: None,
         }
@@ -118,11 +255,7 @@ impl AudioPreviewBackend for RodioAudioPreviewBackend {
 }
 
 #[cfg(not(target_family = "wasm"))]
-impl RodioAudioPreviewBackend {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
+impl AudioPlayer {
     fn load_inner(&mut self, path: &Path) -> Result<(), String> {
         let mut stream = OutputStreamBuilder::open_default_stream()
             .map_err(|error| format!("failed to open default audio output: {error}"))?;
@@ -133,9 +266,9 @@ impl RodioAudioPreviewBackend {
         let source = Decoder::try_from(file)
             .map_err(|error| format!("failed to decode audio preview file: {error}"))?;
         self.duration = source.total_duration();
-        sink.append(source);
-        // Tauri's <audio controls> loads media paused until the user presses play.
+        // Pause before enqueueing so opening a preview cannot leak the first sample.
         sink.pause();
+        sink.append(source);
         self.stream = Some(stream);
         self.sink = Some(sink);
         self.last_error = None;
@@ -147,11 +280,12 @@ impl RodioAudioPreviewBackend {
             sink.stop();
         }
         self.stream = None;
+        self.duration = None;
     }
 }
 
 #[cfg(not(target_family = "wasm"))]
-impl Drop for RodioAudioPreviewBackend {
+impl Drop for AudioPlayer {
     fn drop(&mut self) {
         self.stop_current();
     }

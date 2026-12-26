@@ -3,7 +3,7 @@ use std::{
     path::Path,
 };
 
-use crate::{LocalPreview, LocalPreviewChunk, LocalPreviewMetadata, list_local_archive_contents};
+use crate::{LocalPreview, LocalPreviewChunk, LocalPreviewMetadata, list_archive_contents};
 
 use crate::preview_format::{
     MAX_PREVIEW_SIZE, STREAM_PREVIEW_THRESHOLD, local_file_extension, mime_type_for_extension,
@@ -12,10 +12,115 @@ use crate::preview_format::{
 const MAX_PDF_PREVIEW_SIZE: u64 = 100 * 1024 * 1024;
 
 pub fn read_local_preview(path: &str) -> LocalPreview {
+    open_local_preview(path, |_, _| None).0
+}
+
+pub struct LocalPreviewReader {
+    file: std::io::BufReader<std::fs::File>,
+    size: u64,
+    position: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+impl LocalPreviewReader {
+    pub fn into_bytes(mut self) -> Result<Vec<u8>, String> {
+        if self.size > MAX_PREVIEW_SIZE {
+            return Err("File exceeds preview size".into());
+        }
+        self.read_range(0, self.size)
+            .map(|chunk| chunk.data)
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn range(&mut self, offset: u64, length: u64) -> Result<LocalPreviewChunk, String> {
+        self.read_range(offset, length.min(1024 * 1024))
+            .map_err(|e| e.to_string())
+    }
+    fn read_range(&mut self, offset: u64, length: u64) -> std::io::Result<LocalPreviewChunk> {
+        if self.position != offset {
+            if let Ok(delta) = i64::try_from(i128::from(offset) - i128::from(self.position)) {
+                self.file.seek_relative(delta)?;
+                self.position = offset;
+            } else {
+                self.position = self.file.seek(SeekFrom::Start(offset))?;
+            }
+        }
+        let len = self.size.saturating_sub(offset).min(length);
+        let mut data = vec![0; len as usize];
+        self.file.read_exact(&mut data)?;
+        self.position += len;
+        if self.position >= self.size {
+            let current = self.file.get_ref().metadata()?;
+            if current.len() < self.size
+                || (current.len() == self.size && current.modified().ok() != self.modified)
+            {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "File changed during preview",
+                ));
+            }
+        }
+        Ok(LocalPreviewChunk {
+            data,
+            eof: self.position >= self.size,
+        })
+    }
+}
+
+/// Keep the inspected file open for paging; replacement paths cannot splice two files.
+pub fn open_local_preview(
+    path: &str,
+    detect: impl FnOnce(&str, &[u8]) -> Option<&'static str>,
+) -> (
+    LocalPreview,
+    Option<LocalPreviewMetadata>,
+    Option<LocalPreviewReader>,
+) {
+    use std::io::BufRead;
+    let result = (|| -> std::io::Result<_> {
+        let mut file = std::io::BufReader::new(std::fs::File::open(path)?);
+        let metadata = file.get_ref().metadata()?;
+        let size = metadata.len();
+        let sample = file.fill_buf()?;
+        let ext = Path::new(path)
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let preview = if let Some(mime) = detect(&ext, &sample[..sample.len().min(64)]) {
+            if size > MAX_PREVIEW_SIZE {
+                LocalPreview::TooLarge { size }
+            } else {
+                LocalPreview::Document {
+                    path: path.into(),
+                    mime_type: mime.into(),
+                }
+            }
+        } else {
+            classify_local_preview(path, &metadata, &mut file)
+        };
+        let reader = matches!(
+            preview,
+            LocalPreview::TextStream { .. } | LocalPreview::Font { .. }
+        )
+        .then(|| LocalPreviewReader {
+            file,
+            size,
+            position: 0,
+            modified: metadata.modified().ok(),
+        });
+        Ok((preview, metadata_for(Path::new(path), metadata), reader))
+    })();
+    result.unwrap_or_else(|err| (LocalPreview::Error(err.to_string()), None, None))
+}
+
+fn classify_local_preview(
+    path: &str,
+    metadata: &std::fs::Metadata,
+    file: &mut std::io::BufReader<std::fs::File>,
+) -> LocalPreview {
+    use std::io::BufRead;
     let path_ref = Path::new(path);
-    let Ok(metadata) = std::fs::metadata(path_ref) else {
-        return LocalPreview::Error("Unable to read file metadata".to_string());
-    };
     let file_name = path_ref
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
@@ -55,10 +160,9 @@ pub fn read_local_preview(path: &str) -> LocalPreview {
     }
     let sqlite = matches!(ext.as_str(), "sqlite" | "sqlite3")
         || (matches!(ext.as_str(), "db" | "db3")
-            && std::fs::File::open(path_ref).is_ok_and(|mut file| {
-                let mut header = [0; 16];
-                file.read_exact(&mut header).is_ok() && &header == b"SQLite format 3\0"
-            }));
+            && file
+                .fill_buf()
+                .is_ok_and(|b| b.starts_with(b"SQLite format 3\0")));
     if ext == "pdf" || sqlite {
         let max_size = if sqlite {
             MAX_PREVIEW_SIZE
@@ -79,7 +183,7 @@ pub fn read_local_preview(path: &str) -> LocalPreview {
         };
     }
     if archive_extensions().contains(&ext.as_str()) {
-        return match list_local_archive_contents(path) {
+        return match list_archive_contents(file) {
             Ok(info) => LocalPreview::Archive { info },
             Err(_) => LocalPreview::Unsupported("fileManager.binaryFile".to_string()),
         };
@@ -92,32 +196,30 @@ pub fn read_local_preview(path: &str) -> LocalPreview {
         && !markdown_extensions().contains(&ext.as_str())
         && (language.is_some() || text_extensions().contains(&ext.as_str()))
     {
-        return match std::fs::File::open(path_ref) {
-            Ok(mut file) => {
-                let mut sample = vec![0u8; 4096usize.min(file_size as usize)];
-                match file.read(&mut sample) {
-                    Ok(bytes_read) => {
-                        sample.truncate(bytes_read);
-                        if looks_binary(&sample) {
-                            LocalPreview::Unsupported("fileManager.binaryFile".to_string())
-                        } else {
-                            LocalPreview::TextStream {
-                                path: path.to_string(),
-                                size: file_size,
-                                language,
-                            }
-                        }
-                    }
-                    Err(error) => LocalPreview::Error(error.to_string()),
-                }
+        return match file.fill_buf() {
+            Ok(sample) if looks_binary(sample) => {
+                LocalPreview::Unsupported("fileManager.binaryFile".into())
             }
+            Ok(_) => LocalPreview::TextStream {
+                path: path.into(),
+                size: file_size,
+                language,
+            },
             Err(error) => LocalPreview::Error(error.to_string()),
         };
     }
     if file_size > MAX_PREVIEW_SIZE {
         return LocalPreview::TooLarge { size: file_size };
     }
-    match std::fs::read(path) {
+    let mut bytes = Vec::with_capacity(file_size as usize);
+    match file
+        .take(MAX_PREVIEW_SIZE + 1)
+        .read_to_end(&mut bytes)
+        .map(|_| bytes)
+    {
+        Ok(bytes) if bytes.len() as u64 > MAX_PREVIEW_SIZE => LocalPreview::TooLarge {
+            size: bytes.len() as u64,
+        },
         Ok(bytes) if bytes.is_empty() => LocalPreview::Text {
             content: String::new(),
             language: language_for_extension(&ext, &file_name),
@@ -187,7 +289,10 @@ pub fn read_local_preview_range(
 
 pub fn local_preview_metadata(path: &str) -> Option<LocalPreviewMetadata> {
     let path = Path::new(path);
-    let metadata = std::fs::metadata(path).ok()?;
+    metadata_for(path, std::fs::metadata(path).ok()?)
+}
+
+fn metadata_for(path: &Path, metadata: std::fs::Metadata) -> Option<LocalPreviewMetadata> {
     let symlink_metadata = std::fs::symlink_metadata(path).ok();
     let is_symlink = symlink_metadata
         .as_ref()
@@ -364,6 +469,27 @@ fn language_for_extension(ext: &str, file_name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stream_preview_pins_original_end_and_rejects_truncation() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("growing.log");
+        let mut writer = std::fs::File::create(&path).unwrap();
+        writer
+            .write_all(&vec![b'x'; STREAM_PREVIEW_THRESHOLD as usize])
+            .unwrap();
+        writer.write_all("尾".as_bytes()).unwrap();
+        let (_, _, reader) = open_local_preview(path.to_str().unwrap(), |_, _| None);
+        let mut reader = reader.unwrap();
+        writer.write_all(b"later").unwrap();
+        let chunk = reader.range(STREAM_PREVIEW_THRESHOLD, 128).unwrap();
+        assert!(chunk.eof);
+        assert_eq!(chunk.data, "尾".as_bytes());
+        assert_eq!(reader.range(0, 3).unwrap().data, b"xxx");
+        writer.set_len(0).unwrap();
+        assert!(reader.range(STREAM_PREVIEW_THRESHOLD, 128).is_err());
+    }
 
     #[test]
     fn sqlite_preview_sniffs_ambiguous_db_files_and_preserves_other_previews() {

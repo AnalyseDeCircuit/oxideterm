@@ -1,6 +1,8 @@
 //! Local file-manager views and their workspace bindings.
 
 mod bridge;
+mod font_preview;
+pub use font_preview::FontSpecimen;
 pub mod filesystem;
 pub use filesystem::FileSystemBridge;
 mod path_completion;

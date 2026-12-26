@@ -172,7 +172,7 @@ pub struct LocalArchiveEntry {
     pub is_dir: bool,
     pub size: u64,
     pub compressed_size: u64,
-    pub modified: Option<String>,
+    pub modified: Option<[u16; 6]>,
 }
 
 #[derive(Clone, Debug)]

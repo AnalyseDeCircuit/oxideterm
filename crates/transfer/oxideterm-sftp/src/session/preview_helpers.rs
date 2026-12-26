@@ -1,7 +1,7 @@
 impl SftpSession {
     async fn preview_text(
         &self,
-        path: &str,
+        reader: impl tokio::io::AsyncRead + Unpin,
         extension: &str,
         mime_type: &str,
         file_size: u64,
@@ -13,7 +13,11 @@ impl SftpSession {
                 recommend_download: true,
             });
         }
-        let content = Zeroizing::new(self.read_file_limited(path, constants::MAX_TEXT_PREVIEW_SIZE as usize + 1).await?);
+        let mut content = Zeroizing::new(Vec::with_capacity(file_size as usize));
+        reader
+            .take(constants::MAX_TEXT_PREVIEW_SIZE + 1)
+            .read_to_end(&mut content)
+            .await?;
         if content.len() as u64 > constants::MAX_TEXT_PREVIEW_SIZE {
             return Ok(PreviewContent::TooLarge {
                 size: content.len() as u64,
@@ -35,6 +39,7 @@ impl SftpSession {
 
     async fn preview_image(
         &self,
+        reader: impl tokio::io::AsyncRead + Unpin,
         path: &str,
         size: u64,
         mime_type: &str,
@@ -48,19 +53,20 @@ impl SftpSession {
         }
         const INLINE_THRESHOLD: u64 = 512 * 1024;
         if size <= INLINE_THRESHOLD {
-            use base64::Engine;
-            let bytes = self.read_file_limited(path, size as usize).await?;
-            return Ok(PreviewContent::Image {
-                data: base64::engine::general_purpose::STANDARD.encode(bytes),
+            let mut data = Vec::with_capacity(size as usize);
+            reader.take(size).read_to_end(&mut data).await?;
+            return Ok(PreviewContent::ImageBytes {
+                data,
                 mime_type: mime_type.to_string(),
             });
         }
-        self.preview_asset(path, size, mime_type, AssetFileKind::Image)
+        self.preview_asset(reader, path, size, mime_type, AssetFileKind::Image)
             .await
     }
 
     async fn preview_asset(
         &self,
+        reader: impl tokio::io::AsyncRead + Unpin,
         path: &str,
         size: u64,
         mime_type: &str,
@@ -80,7 +86,7 @@ impl SftpSession {
                 recommend_download: true,
             });
         }
-        let path = self.download_to_temp(path, max_size).await?;
+        let path = self.download_to_temp(reader, path, max_size).await?;
         Ok(PreviewContent::AssetFile {
             path: path.to_string_lossy().to_string(),
             mime_type: mime_type.to_string(),
@@ -89,40 +95,23 @@ impl SftpSession {
     }
 
     async fn preview_hex(
-        &self,
-        path: &str,
+        reader: impl tokio::io::AsyncRead + Unpin,
         total_size: u64,
         offset: u64,
+        modified: Option<u32>,
     ) -> Result<PreviewContent, SftpError> {
-        if offset >= total_size {
-            return Ok(PreviewContent::Hex {
-                data: String::new(),
-                total_size,
-                offset,
-                chunk_size: 0,
-                has_more: false,
-            });
+        let size = constants::HEX_CHUNK_SIZE.min(total_size.saturating_sub(offset));
+        let mut bytes = Zeroizing::new(Vec::with_capacity(size as usize));
+        reader.take(size).read_to_end(&mut bytes).await?;
+        if bytes.len() as u64 != size {
+            return Err(SftpError::IoError(std::io::ErrorKind::UnexpectedEof.into()));
         }
-        let bytes_to_read = constants::HEX_CHUNK_SIZE.min(total_size - offset) as usize;
-        let mut file = self
-            .sftp
-            .open(path)
-            .await
-            .map_err(|error| self.map_sftp_error(error, path))?;
-        if offset > 0 {
-            file.seek(std::io::SeekFrom::Start(offset))
-                .await
-                .map_err(SftpError::IoError)?;
-        }
-        let mut buffer = vec![0u8; bytes_to_read];
-        let read = file.read(&mut buffer).await.map_err(SftpError::IoError)?;
-        buffer.truncate(read);
-        Ok(PreviewContent::Hex {
-            data: generate_hex_dump(&buffer, offset),
+        Ok(PreviewContent::BinaryPage {
+            bytes: Arc::new(bytes),
             total_size,
             offset,
-            chunk_size: read as u64,
-            has_more: offset + (read as u64) < total_size,
+            chunk_size: size,
+            modified,
         })
     }
 
@@ -157,6 +146,7 @@ impl SftpSession {
 
     async fn download_to_temp(
         &self,
+        reader: impl tokio::io::AsyncRead + Unpin,
         remote_path: &str,
         max_size: u64,
     ) -> Result<PathBuf, SftpError> {
@@ -174,11 +164,7 @@ impl SftpSession {
             .tempfile_in(temp_dir)
             .map_err(SftpError::IoError)?
             .into_temp_path();
-        let mut remote_file = self
-            .sftp
-            .open(remote_path)
-            .await
-            .map_err(|error| self.map_sftp_error(error, remote_path))?;
+        let mut remote_file = reader;
         let mut local_file = tokio::fs::File::create(&temp_path)
             .await
             .map_err(SftpError::IoError)?;

@@ -8,6 +8,34 @@ impl SftpSession {
         path: &str,
         offset: u64,
     ) -> Result<PreviewContent, SftpError> {
+        use base64::Engine;
+        Ok(match self.browser_preview(path, offset).await? {
+            PreviewContent::ImageBytes { data, mime_type } => PreviewContent::Image {
+                data: base64::engine::general_purpose::STANDARD.encode(data),
+                mime_type,
+            },
+            PreviewContent::BinaryPage {
+                bytes,
+                total_size,
+                offset,
+                chunk_size,
+                ..
+            } => PreviewContent::Hex {
+                data: generate_hex_dump(&bytes, offset),
+                total_size,
+                offset,
+                chunk_size,
+                has_more: offset + chunk_size < total_size,
+            },
+            other => other,
+        })
+    }
+
+    pub(crate) async fn browser_preview(
+        &self,
+        path: &str,
+        offset: u64,
+    ) -> Result<PreviewContent, SftpError> {
         let audit = self.audit_operation("file_preview", path);
         let audit_result = async {
             let canonical_path = self.resolve_path(path).await?;
@@ -17,31 +45,45 @@ impl SftpSession {
                 .await
                 .map_err(|error| self.map_sftp_error(error, &canonical_path))?;
             let file_size = metadata.size.unwrap_or(0);
+            let mut remote = self
+                .sftp
+                .open(&canonical_path)
+                .await
+                .map_err(|error| self.map_sftp_error(error, &canonical_path))?;
+            if offset > 0 {
+                remote.seek(std::io::SeekFrom::Start(offset)).await?;
+                return Self::preview_hex(remote, file_size, offset, metadata.mtime).await;
+            }
             let file_name = Path::new(&canonical_path)
                 .file_name()
-                .and_then(|name| name.to_str())
+                .and_then(|n| n.to_str())
                 .unwrap_or("");
             let extension = Path::new(&canonical_path)
                 .extension()
-                .and_then(|extension| extension.to_str())
+                .and_then(|e| e.to_str())
                 .unwrap_or("")
                 .to_ascii_lowercase();
             let mime_type = mime_guess::from_path(&canonical_path)
                 .first_or_octet_stream()
                 .to_string();
-            let header = zeroize::Zeroizing::new(
-                self.read_file_limited(&canonical_path, file_size.min(64) as usize)
-                    .await?,
-            );
+            let mut header = Zeroizing::new(Vec::with_capacity(8192));
+            (&mut remote).take(8192).read_to_end(&mut header).await?;
+            let reader = header.as_slice().chain(remote);
             if let Some(mime) = oxideterm_preview::inspection_mime_type(&extension, &header) {
                 return self
-                    .preview_asset(&canonical_path, file_size, mime, AssetFileKind::Document)
+                    .preview_asset(
+                        reader,
+                        &canonical_path,
+                        file_size,
+                        mime,
+                        AssetFileKind::Document,
+                    )
                     .await;
             }
 
             let sqlite = matches!(extension.as_str(), "sqlite" | "sqlite3")
                 || (matches!(extension.as_str(), "db" | "db3")
-                    && self.read_file_limited(&canonical_path, 16).await? == b"SQLite format 3\0");
+                    && header.starts_with(b"SQLite format 3\0"));
             if sqlite {
                 if file_size > constants::MAX_PREVIEW_SIZE {
                     return Ok(PreviewContent::TooLarge {
@@ -54,7 +96,7 @@ impl SftpSession {
                     return Ok(sqlite_snapshot_unavailable());
                 }
                 let downloaded = self
-                    .download_to_temp(&canonical_path, constants::MAX_PREVIEW_SIZE)
+                    .download_to_temp(reader, &canonical_path, constants::MAX_PREVIEW_SIZE)
                     .await?;
                 // Restore RAII ownership during the post-download checks and cancellation boundary.
                 let temp =
@@ -82,17 +124,18 @@ impl SftpSession {
 
             if is_text_extension(&extension) {
                 return self
-                    .preview_text(&canonical_path, &extension, &mime_type, file_size)
+                    .preview_text(reader, &extension, &mime_type, file_size)
                     .await;
             }
             if file_name.starts_with('.') && extension.is_empty() {
                 return self
-                    .preview_text(&canonical_path, "conf", &mime_type, file_size)
+                    .preview_text(reader, "conf", &mime_type, file_size)
                     .await;
             }
             if extension == "pdf" || mime_type == "application/pdf" {
                 return self
                     .preview_asset(
+                        reader,
                         &canonical_path,
                         file_size,
                         &mime_type,
@@ -103,6 +146,7 @@ impl SftpSession {
             if is_office_extension(&extension) {
                 return self
                     .preview_asset(
+                        reader,
                         &canonical_path,
                         file_size,
                         &mime_type,
@@ -114,6 +158,7 @@ impl SftpSession {
                 let font_mime_type = font_mime_type(&extension, &mime_type);
                 return self
                     .preview_asset(
+                        reader,
                         &canonical_path,
                         file_size,
                         &font_mime_type,
@@ -123,7 +168,7 @@ impl SftpSession {
             }
             if mime_type.starts_with("image/") {
                 return self
-                    .preview_image(&canonical_path, file_size, &mime_type)
+                    .preview_image(reader, &canonical_path, file_size, &mime_type)
                     .await;
             }
             if mime_type.starts_with("video/")
@@ -133,7 +178,13 @@ impl SftpSession {
                 )
             {
                 return self
-                    .preview_asset(&canonical_path, file_size, &mime_type, AssetFileKind::Video)
+                    .preview_asset(
+                        reader,
+                        &canonical_path,
+                        file_size,
+                        &mime_type,
+                        AssetFileKind::Video,
+                    )
                     .await;
             }
             if mime_type.starts_with("audio/")
@@ -143,7 +194,13 @@ impl SftpSession {
                 )
             {
                 return self
-                    .preview_asset(&canonical_path, file_size, &mime_type, AssetFileKind::Audio)
+                    .preview_asset(
+                        reader,
+                        &canonical_path,
+                        file_size,
+                        &mime_type,
+                        AssetFileKind::Audio,
+                    )
                     .await;
             }
 
@@ -158,23 +215,20 @@ impl SftpSession {
                 );
             if is_text_mime {
                 return self
-                    .preview_text(&canonical_path, &extension, &mime_type, file_size)
+                    .preview_text(reader, &extension, &mime_type, file_size)
                     .await;
             }
             if (extension.is_empty() || mime_type == "application/octet-stream")
                 && file_size <= constants::MAX_TEXT_PREVIEW_SIZE
             {
-                let sample = self
-                    .read_file_limited(&canonical_path, file_size.min(8192) as usize)
-                    .await?;
-                if is_likely_text_content(&sample) {
+                if is_likely_text_content(&header) {
                     return self
-                        .preview_text(&canonical_path, "txt", "text/plain", file_size)
+                        .preview_text(reader, "txt", "text/plain", file_size)
                         .await;
                 }
             }
 
-            self.preview_hex(&canonical_path, file_size, offset).await
+            Self::preview_hex(reader, file_size, offset, metadata.mtime).await
         }
         .await;
         audit.result(&audit_result);
@@ -223,6 +277,7 @@ mod preview_tests {
     fn fixture(path: &str) -> Option<&'static [u8]> {
         match path {
             "/manual.pdf" => Some(PDF),
+            "/short.dat" => Some(&[0; 16 * 1024 + 7]),
             "/bundle.pem" => Some(b"-----BEGIN PRIVATE KEY-----\nfixture"),
             "/executable" => Some(b"\x7fELF\x02\x01"),
             "/snapshot.db" | "/busy.sqlite" | "/changing.sqlite" => Some(SQLITE),
@@ -278,6 +333,11 @@ mod preview_tests {
             if path == "/changing.sqlite" {
                 self.changed = true;
             }
+            let len = if path == "/short.dat" {
+                len.min(333)
+            } else {
+                len
+            };
             let start = offset as usize;
             if start >= data.len() {
                 return Err(StatusCode::Eof);
@@ -320,6 +380,33 @@ mod preview_tests {
             cwd: "/".into(),
             request_timeout: SFTP_REQUEST_TIMEOUT,
         };
+        let first = session.browser_preview("/short.dat", 0).await.unwrap();
+        let PreviewContent::BinaryPage {
+            bytes,
+            offset,
+            chunk_size,
+            ..
+        } = first
+        else {
+            panic!("expected raw bytes")
+        };
+        assert_eq!((offset, chunk_size), (0, 16384));
+        assert_eq!(bytes.as_slice(), &[0; 16384]);
+        let tail = session
+            .browser_preview("/short.dat", chunk_size)
+            .await
+            .unwrap();
+        let PreviewContent::BinaryPage {
+            bytes,
+            offset,
+            chunk_size,
+            ..
+        } = tail
+        else {
+            panic!("expected tail")
+        };
+        assert_eq!((offset, chunk_size), (16384, 7));
+        assert_eq!(bytes.as_slice(), &[0; 7]);
         let content = session.preview("/manual.pdf").await.unwrap();
         let PreviewContent::AssetFile {
             path,

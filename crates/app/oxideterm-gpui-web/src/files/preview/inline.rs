@@ -1,4 +1,3 @@
-use base64::{Engine, engine::general_purpose::STANDARD};
 use oxideterm_local_files::{local_file_extension, mime_type_for_extension};
 use oxideterm_preview::{PreviewContent, PreviewKind, PreviewLoadOptions};
 use std::path::Path;
@@ -64,7 +63,11 @@ pub(crate) fn sftp_content(
     revision: u64,
     offset: u64,
 ) -> Result<PreviewContent, String> {
-    let (kind, mime) = format(path, bytes);
+    let (kind, mime) = if offset == 0 {
+        format(path, bytes)
+    } else {
+        (PreviewKind::Hex, String::new())
+    };
     let size = bytes.len() as u64;
     let limits = PreviewLoadOptions::default();
     let limit = match kind {
@@ -79,8 +82,8 @@ pub(crate) fn sftp_content(
             recommend_download: true,
         }
     } else if kind == PreviewKind::Image {
-        PreviewContent::Image {
-            data: STANDARD.encode(bytes),
+        PreviewContent::ImageBytes {
+            data: bytes.to_vec(),
             mime_type: mime,
         }
     } else if kind == PreviewKind::Text {
@@ -103,12 +106,14 @@ pub(crate) fn sftp_content(
     } else {
         let start = offset.min(size);
         let end = start.saturating_add(limits.hex_chunk_size).min(size);
-        PreviewContent::Hex {
-            data: oxideterm_preview::generate_hex_dump(&bytes[start as usize..end as usize], start),
+        PreviewContent::BinaryPage {
+            bytes: std::sync::Arc::new(zeroize::Zeroizing::new(
+                bytes[start as usize..end as usize].to_vec(),
+            )),
+            modified: None,
             total_size: size,
             offset: start,
             chunk_size: end - start,
-            has_more: end < size,
         }
     };
     Ok(content)
@@ -147,25 +152,28 @@ mod tests {
         );
         let mut binary = vec![0; 16 * 1024];
         binary.extend_from_slice(b"tail");
-        let PreviewContent::Hex {
-            has_more: true,
+        let PreviewContent::BinaryPage {
+            total_size: 16388,
+            offset: 0,
             chunk_size: 16384,
             ..
         } = sftp_content("output.log", &binary, 18, 0).unwrap()
         else {
             panic!("binary file labelled .log must be paged");
         };
-        let PreviewContent::Hex {
-            data,
+        let PreviewContent::BinaryPage {
+            bytes,
             total_size,
             offset,
-            has_more,
+            chunk_size,
             ..
         } = sftp_content("output.log", &binary, 18, 16384).unwrap()
         else {
             panic!("missing next page");
         };
-        assert_eq!((total_size, offset, has_more), (16388, 16384, false));
+        assert_eq!((total_size, offset, chunk_size), (16388, 16384, 4));
+        assert_eq!(bytes.as_slice(), b"tail");
+        let data = oxideterm_preview::generate_hex_dump(&bytes, offset);
         assert!(data.starts_with("00004000  74 61 69 6C"));
     }
 }

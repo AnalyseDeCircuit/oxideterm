@@ -120,7 +120,14 @@ pub enum TextLineEnding {
 pub fn normalize_text_line_endings(text: &str) -> (String, TextLineEnding) {
     let line_ending = detect_text_line_ending(text);
     // GPUI text buffers use LF internally; retaining CR would render it as a replacement glyph.
-    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut normalized = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once('\r') {
+        normalized.push_str(before);
+        normalized.push('\n');
+        rest = after.strip_prefix('\n').unwrap_or(after);
+    }
+    normalized.push_str(rest);
     (normalized, line_ending)
 }
 
@@ -133,7 +140,7 @@ pub fn restore_text_line_endings(text: &str, line_ending: TextLineEnding) -> Str
     }
 }
 
-fn detect_text_line_ending(text: &str) -> TextLineEnding {
+pub fn detect_text_line_ending(text: &str) -> TextLineEnding {
     let bytes = text.as_bytes();
     for (index, byte) in bytes.iter().enumerate() {
         match byte {
@@ -222,6 +229,38 @@ fn check_bom(bytes: &[u8]) -> (bool, Option<&'static encoding_rs::Encoding>) {
     (false, None)
 }
 
+/// Reject unrepresentable text instead of substituting numeric character references.
+pub fn encode_preview_bytes(
+    text: &str,
+    label: &str,
+    bom: bool,
+) -> Option<zeroize::Zeroizing<Vec<u8>>> {
+    use encoding_rs::{Encoding, UTF_8, UTF_16BE, UTF_16LE};
+    let encoding = Encoding::for_label(label.as_bytes())?;
+    let mut bytes = zeroize::Zeroizing::new(Vec::with_capacity(text.len()));
+    if encoding == UTF_16LE || encoding == UTF_16BE {
+        let little = encoding == UTF_16LE;
+        for unit in bom.then_some(0xfeff).into_iter().chain(text.encode_utf16()) {
+            let pair = if little {
+                unit.to_le_bytes()
+            } else {
+                unit.to_be_bytes()
+            };
+            bytes.extend_from_slice(&pair);
+        }
+    } else {
+        if bom && encoding == UTF_8 {
+            bytes.extend_from_slice(&[239, 187, 191]);
+        }
+        let (encoded, actual, errors) = encoding.encode(text);
+        if errors || actual != encoding {
+            return None;
+        }
+        bytes.extend_from_slice(&encoded);
+    }
+    Some(bytes)
+}
+
 pub fn encode_to_encoding(text: &str, encoding_name: &str) -> Vec<u8> {
     let encoding =
         encoding_rs::Encoding::for_label(encoding_name.as_bytes()).unwrap_or(encoding_rs::UTF_8);
@@ -235,6 +274,21 @@ pub fn encode_to_encoding(text: &str, encoding_name: &str) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_saves_preserve_byte_order_bom_and_reject_loss() {
+        for (label, expected) in [
+            ("UTF-16BE", &[254, 255, 0, 65, 78, 45][..]),
+            ("UTF-16LE", &[255, 254, 65, 0, 45, 78]),
+            ("UTF-8", &[239, 187, 191, 65, 228, 184, 173]),
+        ] {
+            assert_eq!(
+                encode_preview_bytes("A中", label, true).unwrap().as_slice(),
+                expected
+            );
+        }
+        assert!(encode_preview_bytes("🦀", "gbk", false).is_none());
+    }
 
     #[test]
     fn encoding_hint_takes_precedence_without_bom() {

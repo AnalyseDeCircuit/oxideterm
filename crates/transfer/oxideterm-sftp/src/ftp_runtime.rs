@@ -51,10 +51,9 @@ impl FtpRuntime {
         context
     }
     pub async fn preview(&self, path: &str, offset: u64) -> Result<PreviewContent, String> {
-        use base64::Engine;
         let mut session = self.transfer().await?;
         let limit = 10 * 1024 * 1024;
-        let bytes = match session.read(path, limit, &self.cancel).await {
+        let mut bytes = match session.read(path, limit, &self.cancel).await {
             Ok(bytes) => zeroize::Zeroizing::new(bytes),
             Err(oxideterm_ftp::Error::TooLarge) => {
                 return Ok(PreviewContent::TooLarge {
@@ -74,8 +73,8 @@ impl FtpRuntime {
             extension.as_str(),
             "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp"
         ) {
-            return Ok(PreviewContent::Image {
-                data: base64::engine::general_purpose::STANDARD.encode(&*bytes),
+            return Ok(PreviewContent::ImageBytes {
+                data: std::mem::take(&mut *bytes),
                 mime_type: format!(
                     "image/{}",
                     if extension == "jpg" {
@@ -103,12 +102,12 @@ impl FtpRuntime {
             .unwrap_or(usize::MAX)
             .min(bytes.len());
         let end = (start + 64 * 1024).min(bytes.len());
-        Ok(PreviewContent::Hex {
-            data: oxideterm_preview::generate_hex_dump(&bytes[start..end], start as u64),
+        Ok(PreviewContent::BinaryPage {
             total_size: bytes.len() as u64,
+            bytes: Arc::new(bytes),
             offset: start as u64,
             chunk_size: (end - start) as u64,
-            has_more: end < bytes.len(),
+            modified: None,
         })
     }
 

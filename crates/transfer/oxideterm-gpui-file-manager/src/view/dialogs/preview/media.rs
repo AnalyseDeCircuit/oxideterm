@@ -238,7 +238,7 @@ impl FileManagerView {
                 cx,
             );
         };
-        let sample_font = SharedString::from(font_family.clone());
+        let sample_font = font_family.clone();
         div()
             .size_full()
             .min_h(px(520.0))
@@ -340,54 +340,29 @@ impl FileManagerView {
                             .child(self.render_selectable_display_text(
                                 "file-manager-font-family",
                                 &name,
-                                font_family,
+                                font_family.family.clone(),
                                 theme.text_muted,
                                 cx,
                             )),
                     )
-                    .child(
-                        div()
-                            .font_family(sample_font.clone())
-                            .text_size(px(font_size))
-                            .line_height(px(font_size * 1.3))
-                            .text_color(rgb(theme.text))
-                            .child(self.render_selectable_display_text(
-                                "file-manager-font-sample-alpha",
-                                &name,
-                                "The quick brown fox jumps over the lazy dog.",
-                                theme.text,
-                                cx,
-                            )),
-                    )
-                    .child(
-                        div()
-                            .font_family(sample_font.clone())
-                            .text_size(px(font_size))
-                            .line_height(px(font_size * 1.3))
-                            .text_color(rgb(theme.text))
-                            .child(self.render_selectable_display_text(
-                                "file-manager-font-sample-symbols",
-                                &name,
-                                "0123456789 !@#$%^&*() []{} <>",
-                                theme.text,
-                                cx,
-                            )),
-                    )
-                    .child(
-                        div()
-                            .font_family(sample_font)
-                            .text_size(px(font_size))
-                            .line_height(px(font_size * 1.3))
-                            .text_color(rgb(theme.text))
-                            .child(self.render_display_text_with_role(
-                                SelectableTextRole::PlainDocument,
-                                "file-preview-font-sample",
-                                "zh",
-                                self.i18n.t("fileManager.fontPreviewSample"),
-                                theme.text,
-                                cx,
-                            )),
-                    ),
+                    .child(sample_font.render(
+                        "The quick brown fox jumps over the lazy dog.",
+                        font_size,
+                        font_size * 1.3,
+                        theme.text,
+                    ))
+                    .child(sample_font.render(
+                        "0123456789 !@#$%^&*() []{} <>",
+                        font_size,
+                        font_size * 1.3,
+                        theme.text,
+                    ))
+                    .child(sample_font.render(
+                        &self.i18n.t("fileManager.fontPreviewSample"),
+                        font_size,
+                        font_size * 1.3,
+                        theme.text,
+                    )),
             )
             .into_any_element()
     }

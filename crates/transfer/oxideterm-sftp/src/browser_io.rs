@@ -77,10 +77,9 @@ async fn read_preview(
     path: &str,
     offset: Option<u64>,
 ) -> Result<PreviewContent, SftpError> {
-    match offset {
-        Some(offset) => session.preview_with_offset(path, offset).await,
-        None => session.preview(path).await,
-    }
+    session
+        .browser_preview(path, offset.unwrap_or_default())
+        .await
 }
 
 pub async fn write_sftp_preview(

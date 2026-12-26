@@ -32,7 +32,8 @@ impl SftpDialogView {
             PreviewContent::Text { data, language, .. } => {
                 self.render_sftp_preview_code(data, language.as_deref(), cx)
             }
-            PreviewContent::Image { mime_type, .. } => {
+            PreviewContent::Image { mime_type, .. }
+            | PreviewContent::ImageBytes { mime_type, .. } => {
                 match self.sftp_view().read(cx).preview_image.clone() {
                     Some(image) => self.render_sftp_preview_image(image, mime_type.clone()),
                     None => self.render_sftp_preview_text(self.i18n.t("sftp.preview.unsupported")),
@@ -66,15 +67,19 @@ impl SftpDialogView {
                 mime_type,
                 kind: AssetFileKind::Font,
             } => self.render_sftp_preview_font(path, mime_type, cx),
-            PreviewContent::Hex {
-                data,
-                total_size,
+            PreviewContent::BinaryPage {
                 offset,
+                total_size,
                 chunk_size,
-                has_more,
-            } => {
-                self.render_sftp_preview_hex(data, *total_size, *offset, *chunk_size, *has_more, cx)
-            }
+                ..
+            } => self.render_sftp_preview_hex(
+                *total_size,
+                *offset,
+                *chunk_size,
+                offset.saturating_add(*chunk_size) < *total_size,
+                cx,
+            ),
+            PreviewContent::Hex { data, .. } => self.render_sftp_preview_text(data.clone()),
             PreviewContent::Unsupported { reason, .. }
                 if reason == "file_preview.sqlite_snapshot_required" =>
             {
@@ -88,7 +93,6 @@ impl SftpDialogView {
 
     fn render_sftp_preview_hex(
         &self,
-        data: &str,
         total_size: u64,
         offset: u64,
         chunk_size: u64,
@@ -98,8 +102,35 @@ impl SftpDialogView {
         let ui = self.sftp_ui_metrics();
         let theme = self.tokens.ui;
         let showing = offset.saturating_add(chunk_size).min(total_size);
-        let loading_more = self.sftp_view().read(cx).preview_hex_loading_more;
+        let state = self.sftp_view();
+        let s = state.read(cx);
+        let loading_more = s.preview_hex_loading_more;
+        let pages = s.hex_pages.clone();
+        let generation = s.preview_generation;
+        let selectable = self.selectable.clone();
+        let rows = gpui::uniform_list(
+            "sftp-hex-rows",
+            showing.div_ceil(16) as usize,
+            move |range, _, _| {
+                let pages = pages.borrow();
+                range
+                    .map(|index| {
+                        div().h(px(20.)).child(selectable(
+                            selectable_id("sftp-hex-row", (generation, index)),
+                            index + 1,
+                            pages.line(index, showing),
+                            theme.text,
+                        ))
+                    })
+                    .collect::<Vec<_>>()
+            },
+        )
+        .track_scroll(&s.hex_scroll)
+        .size_full();
+
         div()
+            .size_full()
+            .p_4()
             .flex()
             .flex_col()
             .child(
@@ -149,13 +180,9 @@ impl SftpDialogView {
                     .text_size(px(ui.text_xs))
                     .line_height(px(20.0))
                     .text_color(rgb(theme.text))
-                    .child(self.render_selectable_display_text(
-                        "sftp-preview-hex-data",
-                        &offset,
-                        data.to_string(),
-                        theme.text,
-                        cx,
-                    )),
+                    .flex_1()
+                    .min_h_0()
+                    .child(rows),
             )
             .when(has_more, |body| {
                 let label = if loading_more {

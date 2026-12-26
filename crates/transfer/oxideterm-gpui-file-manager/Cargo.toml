@@ -9,6 +9,7 @@ license.workspace = true
 
 [dependencies]
 gpui.workspace = true
+swash.workspace = true
 chrono.workspace = true
 oxideterm-editor-core.workspace = true
 oxideterm-gpui-editor.workspace = true

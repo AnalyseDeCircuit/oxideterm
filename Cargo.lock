@@ -8078,6 +8078,7 @@ dependencies = [
  "oxideterm-theme",
  "oxideterm-workspace",
  "serde_json",
+ "swash",
  "tempfile",
 ]
 

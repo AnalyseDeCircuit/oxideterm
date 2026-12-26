@@ -42,12 +42,12 @@ impl WorkspaceApp {
             elevate_password_ime: self.sftp_input_ime(surface, SftpInput::ElevatePassword, cx),
             elevate_server_path_ime: self.sftp_input_ime(surface, SftpInput::ElevateServerPath, cx),
             has_background,
-            selectable: Rc::new(move |id, value, color| {
+            selectable: Rc::new(move |id, order, value, color| {
                 text.render_display_text_with_id_in_group(
                     SelectableTextRole::PlainDocument,
                     selectable_document_group_id(),
                     id,
-                    0,
+                    order,
                     value,
                     color,
                 )

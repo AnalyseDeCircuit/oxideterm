@@ -160,6 +160,10 @@ pub fn preview_content_text(content: &PreviewContent) -> String {
                 confidence * 100.0
             )
         }
+        PreviewContent::BinaryPage { total_size, .. } => {
+            oxideterm_sftp::format_file_size(*total_size)
+        }
+        PreviewContent::ImageBytes { mime_type, .. } => mime_type.clone(),
         PreviewContent::Image { mime_type, data } => {
             format!(
                 "{mime_type}\nimage preview payload: {} base64 chars",

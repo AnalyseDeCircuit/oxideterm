@@ -54,7 +54,7 @@ use oxideterm_gpui_ui::{scroll::ScrollKey, virtual_list::uniform_list_edge_autos
 use oxideterm_local_files::PathCompletionCandidate;
 use oxideterm_preview::{
     AudioPreviewBackend, AudioPreviewCommand, AudioPreviewState, PreviewAssetOwner, TextLineEnding,
-    font_family_name_from_bytes, normalize_text_line_endings, restore_text_line_endings,
+    normalize_text_line_endings, restore_text_line_endings,
 };
 use oxideterm_sftp::{
     AssetFileKind, BackgroundTransferDirection, BackgroundTransferSnapshot,
@@ -67,7 +67,6 @@ use oxideterm_sftp::{
 };
 use oxideterm_workspace::{TabId, delivery};
 use std::{
-    borrow::Cow,
     cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
     path::Path,
@@ -85,6 +84,7 @@ pub use path_state::{SftpCompletionLoad, SftpPathLoad, remote_path_completion_re
 mod download;
 mod editor_state;
 mod file_mutation;
+mod hex;
 mod local_host;
 pub use file_mutation::{
     SftpDialogSubmission, SftpFileOperation, SftpRemoteMutation, sftp_i18n_count,

@@ -1113,7 +1113,7 @@ mod tests {
             elevate_password_ime: test_ime(103, None),
             elevate_server_path_ime: test_ime(104, None),
             has_background: false,
-            selectable: Rc::new(|_, text, _| div().child(text).into_any_element()),
+            selectable: Rc::new(|_, _, text, _| div().child(text).into_any_element()),
             dispatch: Rc::new(|_, _, _| {}),
         }
     }

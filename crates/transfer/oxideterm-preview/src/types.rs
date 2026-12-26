@@ -44,6 +44,20 @@ pub enum PreviewContent {
         #[serde(default)]
         has_bom: bool,
     },
+    /// In-process payloads never pass through the serialized plugin API.
+    #[serde(skip)]
+    ImageBytes {
+        data: Vec<u8>,
+        mime_type: String,
+    },
+    #[serde(skip)]
+    BinaryPage {
+        bytes: std::sync::Arc<zeroize::Zeroizing<Vec<u8>>>,
+        total_size: u64,
+        offset: u64,
+        chunk_size: u64,
+        modified: Option<u32>,
+    },
     Image {
         data: String,
         mime_type: String,
@@ -75,7 +89,7 @@ impl PreviewContent {
     pub fn kind(&self) -> PreviewKind {
         match self {
             Self::Text { .. } => PreviewKind::Text,
-            Self::Image { .. } => PreviewKind::Image,
+            Self::Image { .. } | Self::ImageBytes { .. } => PreviewKind::Image,
             Self::AssetFile { kind, .. } => match kind {
                 PreviewAssetKind::Image => PreviewKind::Image,
                 PreviewAssetKind::Video => PreviewKind::Video,
@@ -84,7 +98,7 @@ impl PreviewContent {
                 PreviewAssetKind::Font => PreviewKind::Font,
                 PreviewAssetKind::Document => PreviewKind::Document,
             },
-            Self::Hex { .. } => PreviewKind::Hex,
+            Self::Hex { .. } | Self::BinaryPage { .. } => PreviewKind::Hex,
             Self::TooLarge { .. } => PreviewKind::TooLarge,
             Self::Unsupported { .. } => PreviewKind::Unsupported,
         }
