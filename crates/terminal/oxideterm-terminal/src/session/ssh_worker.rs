@@ -36,6 +36,7 @@ struct Control {
 struct Controls {
     queue: VecDeque<Control>,
     bytes: usize,
+    graphics_limits: Option<crate::GraphicsLimits>,
 }
 
 struct Status {
@@ -448,14 +449,18 @@ fn run_worker(shared: &Shared, state: WorkerState) -> Option<Park> {
                 }
             }
             if control.is_none() {
-                let next = {
+                let (next, limits) = {
                     let mut queue = shared.controls.lock().expect("SSH parser controls");
                     let next = queue.queue.pop_front();
                     if let Some(next) = &next {
                         queue.bytes -= next.bytes;
                     }
-                    next
+                    (next, queue.graphics_limits.take())
                 };
+                if let Some(limits) = limits {
+                    core.set_graphics_limits(limits);
+                    progress = true;
+                }
                 if let Some(next) = next {
                     // A paste can be ordered behind unread output. Disarm the
                     // login sequence before that output can satisfy a step.
@@ -1195,6 +1200,16 @@ impl TerminalSessionBackend for SshPtySession {
             core.set_encoding(encoding);
             Ok(())
         });
+    }
+
+    fn set_graphics_limits(&mut self, limits: crate::GraphicsLimits) {
+        // Profile changes must not displace terminal input or fail a full queue.
+        self.shared
+            .controls
+            .lock()
+            .expect("SSH parser controls")
+            .graphics_limits = Some(limits);
+        self.shared.wake.notify();
     }
 
     fn set_palette(&mut self, palette: TerminalPalette) {

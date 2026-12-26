@@ -288,6 +288,7 @@ pub trait TerminalSessionBackend: Send {
     fn set_encoding(&mut self, encoding: TerminalEncoding);
     /// Replaces the colors used for ANSI/default cells and color-query replies.
     fn set_palette(&mut self, palette: TerminalPalette);
+    fn set_graphics_limits(&mut self, limits: crate::GraphicsLimits);
     /// Updates how Unicode grapheme clustering interacts with DEC Mode 2027.
     fn function_key(
         &self,

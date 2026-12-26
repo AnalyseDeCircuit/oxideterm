@@ -1072,6 +1072,18 @@ impl SshParser {
         self.write_input(&bytes)
     }
 
+    pub(super) fn set_graphics_limits(&mut self, limits: crate::GraphicsLimits) {
+        let mut changed = self
+            .engine
+            .set_graphics_limits(limits, GraphicsTarget::Direct(&mut self.graphics));
+        if let Some(controller) = &mut self.tmux_controller {
+            changed |= controller.set_graphics_limits(limits);
+        }
+        if changed {
+            self.pending_events.push(TerminalEvent::Wakeup);
+        }
+    }
+
     pub(super) fn set_palette(&mut self, palette: TerminalPalette) {
         if self.palette == palette {
             return;

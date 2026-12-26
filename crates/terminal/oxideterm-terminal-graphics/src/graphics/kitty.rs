@@ -638,6 +638,9 @@ impl GraphicsIngress {
                 ));
                 return;
             }
+            if self.options.storage_limit_mb == 0 {
+                assembly.decoded = None;
+            }
             assembly.append(payload);
             if more {
                 self.kitty_chunks = Some(previous.unwrap_or_else(|| Box::new(first)));
@@ -645,6 +648,10 @@ impl GraphicsIngress {
             }
             let assembly = previous.map_or(first, |pending| *pending);
             params = assembly.params;
+            if self.options.storage_limit_mb == 0 {
+                self.kitty_reply(&params, Err(&GraphicsError::StorageLimitExceeded), result);
+                return;
+            }
             if assembly.encoded_len % 4 == 0 {
                 decoded = assembly.decoded;
             }

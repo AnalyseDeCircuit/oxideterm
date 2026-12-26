@@ -123,7 +123,7 @@ impl RenderedPlaceholders {
 
 #[derive(Default)]
 struct ImageOrder {
-    by_id: HashMap<TerminalImageId, (u64, usize)>,
+    by_id: HashMap<TerminalImageId, (u64, usize, usize)>,
     unplaced: std::collections::BTreeMap<u64, TerminalImageId>,
     oldest: std::collections::BTreeMap<u64, TerminalImageId>,
     serial: u64,
@@ -136,21 +136,22 @@ impl ImageOrder {
         self.by_id.len()
     }
     fn remove(&mut self, id: TerminalImageId) -> usize {
-        let Some((order, size)) = self.by_id.remove(&id) else {
+        let Some((order, size, _)) = self.by_id.remove(&id) else {
             return 0;
         };
         self.unplaced.remove(&order);
         self.oldest.remove(&order);
         size
     }
-    fn update(&mut self, id: TerminalImageId, size: usize, renew: bool) -> usize {
-        if !renew && let Some((_, old)) = self.by_id.get_mut(&id) {
+    fn update(&mut self, id: TerminalImageId, size: usize, pixels: usize, renew: bool) -> usize {
+        if !renew && let Some((_, old, previous_pixels)) = self.by_id.get_mut(&id) {
+            *previous_pixels = pixels;
             return std::mem::replace(old, size);
         }
         let old = self.remove(id);
         self.serial += 1;
         self.oldest.insert(self.serial, id);
-        self.by_id.insert(id, (self.serial, size));
+        self.by_id.insert(id, (self.serial, size, pixels));
         old
     }
 }

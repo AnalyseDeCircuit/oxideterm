@@ -171,6 +171,10 @@ impl TerminalSessionBackend for LocalPtySession {
         LocalPtySession::set_output_capture(self, capture);
     }
 
+    fn set_graphics_limits(&mut self, limits: crate::GraphicsLimits) {
+        LocalPtySession::set_graphics_limits(self, limits);
+    }
+
     fn set_palette(&mut self, palette: TerminalPalette) {
         LocalPtySession::set_palette(self, palette);
     }

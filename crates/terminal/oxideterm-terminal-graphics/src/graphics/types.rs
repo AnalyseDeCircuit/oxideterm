@@ -156,6 +156,14 @@ impl PartialEq for KittyFileTransmissionControl {
 
 impl Eq for KittyFileTransmissionControl {}
 
+/// Live resource limits are independent of transport capabilities and file grants.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GraphicsLimits {
+    pub pixel_limit: u32,
+    /// Zero consumes the protocols without decoding payloads.
+    pub storage_limit_mb: u32,
+}
+
 #[derive(Clone, Debug)]
 pub struct GraphicsOptions {
     pub enabled: bool,
@@ -166,6 +174,13 @@ pub struct GraphicsOptions {
     pub storage_limit_mb: u32,
     pub show_placeholder: bool,
     pub kitty_file_transmission: KittyFileTransmissionControl,
+}
+
+impl GraphicsOptions {
+    pub fn set_limits(&mut self, limits: GraphicsLimits) {
+        self.pixel_limit = limits.pixel_limit;
+        self.storage_limit_mb = limits.storage_limit_mb;
+    }
 }
 
 impl PartialEq for GraphicsOptions {

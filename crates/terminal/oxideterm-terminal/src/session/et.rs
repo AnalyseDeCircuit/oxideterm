@@ -711,6 +711,10 @@ impl TerminalSessionBackend for EtTerminalSession {
         self.parser_state.set_encoding(encoding)
     }
 
+    fn set_graphics_limits(&mut self, limits: crate::GraphicsLimits) {
+        self.parser_state.set_graphics_limits(limits);
+    }
+
     fn set_palette(&mut self, palette: TerminalPalette) {
         self.parser_state.set_palette(palette)
     }

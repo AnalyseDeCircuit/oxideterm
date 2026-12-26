@@ -159,7 +159,7 @@ fn decode_kitty_payload(
         None => Ok(bytes),
         Some("z") => {
             let decoder = flate2::read::ZlibDecoder::new(bytes.as_slice());
-            let transfer_limit = storage_limit_mb.max(1) as u64 * 1024 * 1024;
+            let transfer_limit = storage_limit_mb as u64 * 1024 * 1024;
             let limit = match params.get("f").map(String::as_str).unwrap_or("32") {
                 "24" | "32" => {
                     let (width, height) = raw_dimensions(params)?;
@@ -538,7 +538,7 @@ fn enforce_pixel_limit(width: u32, height: u32, pixel_limit: u32) -> Result<(), 
 }
 
 fn enforce_storage_limit(bytes: usize, storage_limit_mb: u32) -> Result<(), GraphicsError> {
-    let limit = storage_limit_mb.max(1) as usize * 1024 * 1024;
+    let limit = (storage_limit_mb as usize).saturating_mul(1024 * 1024);
     if bytes <= limit {
         Ok(())
     } else {

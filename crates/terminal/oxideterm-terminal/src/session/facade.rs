@@ -686,6 +686,10 @@ impl TerminalSession {
         self.backend.set_palette(palette);
     }
 
+    pub fn set_graphics_limits(&mut self, limits: crate::GraphicsLimits) {
+        self.backend.set_graphics_limits(limits);
+    }
+
     pub fn function_key(
         &self,
         n: u8,

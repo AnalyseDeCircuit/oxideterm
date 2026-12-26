@@ -1385,6 +1385,9 @@ impl TerminalPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Self> {
+        terminal
+            .lock()
+            .set_graphics_limits(graphics_limits(&preferences));
         Self::from_session(terminal, preferences, window, cx)
     }
 
@@ -2882,6 +2885,14 @@ impl TerminalPane {
         self.apply_theme_transition(preferences.theme.clone(), cx);
         self.command_history = preferences.command_history.clone();
         self.suggestion_cache = Default::default();
+        if self.preferences.render_policy.terminal_graphics
+            != preferences.render_policy.terminal_graphics
+        {
+            let limits = graphics_limits(&preferences);
+            self.terminal.lock().set_graphics_limits(limits);
+            self.image_cache.apply_limits(limits);
+            self.snapshot_dirty = true;
+        }
         let image_budget_changed = self.preferences.render_policy.image_cache_bytes
             != preferences.render_policy.image_cache_bytes;
         let overlay_enabled_now =
@@ -6561,19 +6572,31 @@ fn terminal_trigger_input(text: &str, append_enter: bool) -> Option<Zeroizing<St
     Some(input)
 }
 
-fn graphics_options_from_preferences(preferences: &TerminalUiPreferences) -> GraphicsOptions {
+fn graphics_limits(preferences: &TerminalUiPreferences) -> oxideterm_terminal::GraphicsLimits {
     let graphics = preferences.render_policy.terminal_graphics;
-    let storage_limit_mb = graphics.storage_limit_bytes.div_ceil(1024 * 1024);
-    GraphicsOptions {
-        enabled: true,
-        sixel: true,
-        iterm2_inline: true,
-        kitty: true,
+    oxideterm_terminal::GraphicsLimits {
         pixel_limit: graphics.pixel_limit.min(u32::MAX as usize) as u32,
-        storage_limit_mb: storage_limit_mb.min(u32::MAX as usize) as u32,
-        show_placeholder: graphics.show_placeholders,
-        kitty_file_transmission: KittyFileTransmissionControl::new(),
+        storage_limit_mb: if graphics.decode_images {
+            graphics
+                .storage_limit_bytes
+                .div_ceil(1024 * 1024)
+                .min(u32::MAX as usize) as u32
+        } else {
+            0
+        },
     }
+}
+
+fn graphics_options_from_preferences(preferences: &TerminalUiPreferences) -> GraphicsOptions {
+    let mut options = GraphicsOptions {
+        show_placeholder: preferences
+            .render_policy
+            .terminal_graphics
+            .show_placeholders,
+        ..GraphicsOptions::default()
+    };
+    options.set_limits(graphics_limits(preferences));
+    options
 }
 
 fn hex_color(color: u32) -> String {

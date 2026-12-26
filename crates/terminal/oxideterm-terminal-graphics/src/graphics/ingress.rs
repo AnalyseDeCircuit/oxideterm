@@ -516,6 +516,43 @@ impl GraphicsIngress {
         &self.options
     }
 
+    pub fn set_limits(&mut self, limits: GraphicsLimits) -> Vec<TerminalGraphicsEvent> {
+        let shrink_pixels = limits.pixel_limit < self.options.pixel_limit;
+        let shrink_storage = limits.storage_limit_mb < self.options.storage_limit_mb;
+        self.options.set_limits(limits);
+        if !shrink_pixels && !shrink_storage {
+            return Vec::new();
+        }
+        if limits.storage_limit_mb == 0 {
+            // Retain the header until the final chunk so the reply uses the original ID.
+            if let Some(chunks) = &mut self.kitty_chunks {
+                chunks.decoded = None;
+            }
+            if self.image_order.len() == 0 {
+                return Vec::new();
+            }
+            let clear = TerminalGraphicsEvent::Delete { id: None };
+            self.account_image_event(&clear);
+            return vec![clear];
+        }
+        let mut events = Vec::new();
+        if shrink_pixels {
+            let oversized: Vec<_> = self.image_order.by_id.iter()
+                .filter_map(|(&id, &(_, _, pixels))| (pixels > limits.pixel_limit as usize).then_some(id))
+                .collect();
+            for id in oversized {
+                let delete = TerminalGraphicsEvent::Delete { id: Some(id) };
+                self.account_image_event(&delete);
+                events.push(delete);
+            }
+        }
+        for id in self.evict_images_over_budget() {
+            events.push(TerminalGraphicsEvent::Delete { id: Some(id) });
+        }
+        self.cascade_missing_parents(&mut events);
+        events
+    }
+
     pub fn sync_deadline(&self) -> Option<web_time::Instant> {
         self.sync_deadline
     }
@@ -535,6 +572,7 @@ impl GraphicsIngress {
                 self.storage_bytes -= self.image_order.update(
                     image.id,
                     bytes,
+                    image.rgba.len() / 4,
                     matches!(event, TerminalGraphicsEvent::ImageReady(_)),
                 );
                 self.storage_bytes += bytes;
@@ -613,10 +651,10 @@ impl GraphicsIngress {
         }
     }
     fn evict_images_over_budget(&mut self) -> Vec<TerminalImageId> {
-        let limit = self.options.storage_limit_mb.max(1) as usize * 1024 * 1024;
+        let limit = (self.options.storage_limit_mb as usize).saturating_mul(1024 * 1024);
         let mut evicted = Vec::new();
         for id in self.kitty_placements.changed.drain() {
-            if let Some(&(slot, _)) = self.image_order.by_id.get(&id) {
+            if let Some(&(slot, _, _)) = self.image_order.by_id.get(&id) {
                 if self.kitty_placements.counts.contains_key(&id) {
                     self.image_order.unplaced.remove(&slot);
                 } else {
@@ -845,6 +883,9 @@ impl GraphicsIngress {
             return;
         }
 
+        if self.options.storage_limit_mb == 0 {
+            return;
+        }
         match self.decode_iterm2(&data[b"1337;File=".len()..], cursor()) {
             Ok((image, placement, advance)) => {
                 result.events.push(TerminalGraphicsEvent::ImageReady(image));
@@ -879,6 +920,9 @@ impl GraphicsIngress {
     }
 
     fn emit_sixel(&mut self, sequence: &[u8], cursor: GraphicsCursor, result: &mut GraphicsAdvance) {
+        if self.options.storage_limit_mb == 0 {
+            return;
+        }
         match self.decode_sixel(sequence, cursor) {
             Ok((image, placement, advance)) => {
                 result.events.push(TerminalGraphicsEvent::ImageReady(image));

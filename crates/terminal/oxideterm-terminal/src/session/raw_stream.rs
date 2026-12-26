@@ -252,6 +252,10 @@ macro_rules! raw_stream_backend_methods {
         self.encoding_detector.set_encoding(self.encoding);
     }
 
+    fn set_graphics_limits(&mut self, limits: crate::GraphicsLimits) {
+        self.engine.set_graphics_limits(limits, GraphicsTarget::Direct(&mut self.graphics));
+    }
+
     fn set_palette(&mut self, palette: TerminalPalette) {
         if self.palette == palette {
             return;

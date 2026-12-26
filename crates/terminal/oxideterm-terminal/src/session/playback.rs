@@ -269,6 +269,14 @@ impl TerminalSessionBackend for PlaybackTerminalSession {
         Ok(())
     }
 
+    fn set_graphics_limits(&mut self, limits: crate::GraphicsLimits) {
+        self.graphics_options.set_limits(limits);
+        self.engine.set_graphics_limits(limits, GraphicsTarget::Direct(&mut self.graphics));
+        if let Some(checkpoint) = &mut self.checkpoint {
+            checkpoint.engine.set_graphics_limits(limits, GraphicsTarget::Direct(&mut checkpoint.graphics));
+        }
+    }
+
     fn set_palette(&mut self, palette: TerminalPalette) {
         if self.palette == palette {
             return;

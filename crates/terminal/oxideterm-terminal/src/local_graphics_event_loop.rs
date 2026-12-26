@@ -79,6 +79,7 @@ pub(crate) enum LocalGraphicsMsg {
     ),
     SetEncoding(TerminalEncoding),
     SetPalette(TerminalPalette),
+    SetGraphicsLimits(crate::GraphicsLimits),
     SetOutputProcessor(Option<TerminalOutputProcessor>),
     ManualRecording(Option<oxideterm_terminal_recording::RecordingFeed>),
     SetOutputCapture(crate::OutputCapture),
@@ -766,6 +767,22 @@ where
                 }
                 LocalGraphicsMsg::SetEncoding(encoding) => {
                     state.set_encoding(encoding);
+                }
+                LocalGraphicsMsg::SetGraphicsLimits(limits) => {
+                    self.graphics_options.set_limits(limits);
+                    let mut events = Vec::new();
+                    let mut changed = state
+                        .engine
+                        .set_graphics_limits(limits, GraphicsTarget::Deferred(&mut events));
+                    for event in events {
+                        let _ = self.graphics_tx.send(event);
+                    }
+                    if let Some(controller) = &mut state.tmux_controller {
+                        changed |= controller.set_graphics_limits(limits);
+                    }
+                    if changed {
+                        self.event_proxy.send_event(Event::Wakeup);
+                    }
                 }
                 LocalGraphicsMsg::SetPalette(palette) => {
                     state.protocol.palette = palette;

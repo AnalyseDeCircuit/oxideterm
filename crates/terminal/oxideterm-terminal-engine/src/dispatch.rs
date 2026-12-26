@@ -97,6 +97,21 @@ impl TerminalEngine {
         self.ingress.options()
     }
 
+    pub fn set_graphics_limits(
+        &mut self,
+        limits: oxideterm_terminal_graphics::GraphicsLimits,
+        mut target: GraphicsTarget<'_>,
+    ) -> bool {
+        let events = self.ingress.set_limits(limits);
+        if events.is_empty() {
+            return false;
+        }
+        self.display_revision = self.display_revision.wrapping_add(1);
+        // Eviction cannot generate a reply or advance a synchronized frame.
+        target.apply(TerminalGraphicsEvent::Batch(events));
+        true
+    }
+
     pub fn sync_deadline(&self) -> Option<Instant> {
         self.ingress
             .sync_deadline()

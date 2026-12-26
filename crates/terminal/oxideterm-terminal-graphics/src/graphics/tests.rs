@@ -150,6 +150,23 @@ mod tests {
         assert!(events.iter().any(|event| matches!(event,
             TerminalGraphicsEvent::Place(placement) if placement.id == TerminalImageId(2)
                 && placement.source_width == 512 && placement.source_height == 512)));
+        let control = ingress.options().kitty_file_transmission.clone();
+        let prompt = control.authorization_prompt().unwrap();
+        assert_eq!(ingress.set_limits(GraphicsLimits { pixel_limit: 1, storage_limit_mb: 0 }),
+            [TerminalGraphicsEvent::Delete { id: None }]);
+        let result = ingress.advance(b"before\x1b_Ga=t,f=32,s=1,v=1,i=3,m=1;/wAA\x1b\\", cursor());
+        assert_eq!(result.terminal_bytes, b"before");
+        assert!(result.events.is_empty());
+        let result = ingress.advance(b"\x1b_Gm=0;/w==\x1b\\after", cursor());
+        assert_eq!(result.terminal_bytes, b"after");
+        assert_eq!(result.events, [TerminalGraphicsEvent::Respond(
+            b"\x1b_Gi=3;ENOSPC:Graphics resource limit exceeded\x1b\\".to_vec()
+        )]);
+        ingress.set_limits(GraphicsLimits { pixel_limit: 1024, storage_limit_mb: 1 });
+        assert!(prompt.resolve(true).unwrap());
+        let result = ingress.advance(b"\x1b_Ga=t,f=32,s=1,v=1,i=4;/wAA/w==\x1b\\", cursor());
+        assert!(result.events.iter().any(|event| matches!(event,
+            TerminalGraphicsEvent::ImageReady(image) if image.rgba.as_ref() == [255, 0, 0, 255])));
     }
 
     #[test]

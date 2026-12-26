@@ -626,6 +626,10 @@ impl LocalPtySession {
         let _ = self.notifier.0.send(LocalGraphicsMsg::SetOutputCapture(capture));
     }
 
+    pub(crate) fn set_graphics_limits(&self, limits: crate::GraphicsLimits) {
+        let _ = self.notifier.0.send(LocalGraphicsMsg::SetGraphicsLimits(limits));
+    }
+
     pub fn set_palette(&mut self, palette: TerminalPalette) {
         if self.palette == palette {
             return;

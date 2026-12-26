@@ -1341,6 +1341,25 @@ impl TmuxController {
         Ok(outcome)
     }
 
+    pub(crate) fn set_graphics_limits(&mut self, limits: crate::GraphicsLimits) -> bool {
+        self.graphics_options.set_limits(limits);
+        let mut changed = false;
+        for pane in self.panes.values_mut() {
+            let mut graphics = pane.graphics.lock().unwrap_or_else(|p| p.into_inner());
+            changed |= pane
+                .engine
+                .set_graphics_limits(limits, GraphicsTarget::Direct(&mut graphics));
+        }
+        if changed {
+            self.display
+                .snapshot_cache
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clear();
+        }
+        changed
+    }
+
     pub(crate) fn set_encoding(&mut self, encoding: TerminalEncoding) {
         if self.encoding == encoding {
             return;

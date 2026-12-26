@@ -716,6 +716,10 @@ impl TerminalSessionBackend for MoshTerminalSession {
         self.queue_user_input(&bytes, PredictionAction::Barrier)
     }
 
+    fn set_graphics_limits(&mut self, limits: crate::GraphicsLimits) {
+        self.engine.set_graphics_limits(limits, GraphicsTarget::Direct(&mut self.graphics));
+    }
+
     fn set_palette(&mut self, palette: TerminalPalette) {
         if self.palette == palette {
             return;

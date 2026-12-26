@@ -83,6 +83,24 @@ impl Default for ImageRenderCache {
 }
 
 impl ImageRenderCache {
+    pub(crate) fn apply_limits(&mut self, limits: oxideterm_terminal::GraphicsLimits) {
+        self.desired.clear();
+        self.retry_after.clear();
+        let bytes = (limits.storage_limit_mb as usize).saturating_mul(1024 * 1024);
+        let obsolete: Vec<_> = self
+            .entries
+            .iter()
+            .filter_map(|(&key, entry)| {
+                (entry.bytes > bytes || entry.source.rgba.len() / 4 > limits.pixel_limit as usize)
+                    .then_some(key)
+            })
+            .collect();
+        for key in obsolete {
+            self.retire(key);
+        }
+        self.clocks.retain(|_, clock| clock.within_limits(limits));
+    }
+
     pub(crate) fn suspend(&mut self) -> Vec<Arc<RenderImage>> {
         let now = Instant::now();
         for clock in self.clocks.values_mut() {
@@ -646,6 +664,15 @@ mod tests {
             })),
         };
 
+        let enabled = cache.render_images(std::slice::from_ref(&snapshot), true);
+        assert_eq!(
+            enabled[0].render_image.as_ref().unwrap().as_bytes(0),
+            Some([0, 0, 255, 255].as_slice())
+        );
+        cache.apply_limits(oxideterm_terminal::GraphicsLimits {
+            pixel_limit: 1,
+            storage_limit_mb: 0,
+        });
         let rendered = cache.render_images(&[snapshot], false);
 
         assert!(rendered[0].render_image.is_none());

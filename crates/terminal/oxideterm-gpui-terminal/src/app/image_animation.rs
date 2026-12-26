@@ -18,6 +18,17 @@ pub(super) struct ImageClock {
 }
 
 impl ImageClock {
+    pub(super) fn within_limits(&self, limits: oxideterm_terminal::GraphicsLimits) -> bool {
+        let pixels = self.source.rgba.len() / 4;
+        pixels <= limits.pixel_limit as usize
+            && self
+                .source
+                .rgba
+                .len()
+                .saturating_mul(self.source.frames.len().max(1))
+                <= (limits.storage_limit_mb as usize).saturating_mul(1024 * 1024)
+    }
+
     pub(super) fn new(source: Arc<TerminalImageData>, now: Instant) -> Self {
         let held_frame = (!source.animation.running).then_some(source.animation.current_frame);
         let mut clock = Self {

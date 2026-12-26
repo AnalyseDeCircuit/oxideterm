@@ -103,6 +103,7 @@ pub use oxideterm_terminal_engine::screen::{
     TERMINAL_EMULATION_MODES, TermMode, TerminalEmulationMode, UnicodeWidthPolicy,
 };
 pub use oxideterm_terminal_engine::signals;
+pub use oxideterm_terminal_graphics::GraphicsLimits;
 pub use oxideterm_trzsz::{TrzszTransferDirection, TrzszTransferPolicy, TrzszTransferSelection};
 pub use privilege_prompt::{
     TerminalPrivilegePrompt, TerminalPrivilegePromptEvent, detect_terminal_privilege_prompt,
