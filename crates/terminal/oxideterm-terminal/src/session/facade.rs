@@ -584,10 +584,16 @@ impl TerminalSession {
         self.backend.activity_receiver()
     }
 
+    pub fn has_pending_display_change(&self) -> bool {
+        self.backend.has_pending_display_change()
+    }
     pub fn set_background_output(&self, background: bool) {
         self.backend.set_background_output(background);
     }
 
+    pub fn take_frame_events(&mut self, budget: TerminalDrainBudget) -> (Vec<TerminalEvent>, bool) {
+        self.backend.take_frame_events(budget)
+    }
     pub fn take_events(&mut self) -> Vec<TerminalEvent> {
         self.backend.take_events()
     }

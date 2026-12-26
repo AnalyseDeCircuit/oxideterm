@@ -702,8 +702,23 @@ fn ssh_stalled_ui_bounds_events_and_close_unblocks_the_producer() {
             .0,
         b"\x03"
     );
+    let (first, more) = fixture
+        .terminal
+        .take_frame_events(TerminalDrainBudget::new(4096, 1));
+    assert!(more);
+    assert_eq!(first.len(), 1);
+    let mut batch = first;
+    batch.extend(fixture.terminal.take_events());
+    let captured: Vec<_> = batch
+        .into_iter()
+        .filter_map(|event| match event {
+            TerminalEvent::Output(bytes) => Some(bytes),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert!(captured.len() >= 4096 && captured.iter().all(|&byte| byte == b'x'));
     // Draining a full queue must restart the producer without a new input edge.
-    drop(fixture.terminal.take_events());
     wait_until(|| fixture.terminal.shared.event_bytes.load(Ordering::Acquire) >= EVENT_BYTES);
     assert!(fixture.terminal.shared.core.lock().consumed_sequence > sequence);
     let started = Instant::now();

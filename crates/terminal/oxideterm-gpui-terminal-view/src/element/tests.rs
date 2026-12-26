@@ -1153,6 +1153,12 @@ fn frame_layout_cache_reuses_unchanged_frames_and_invalidates_on_layout_changes(
     let mut pane = element(terminal.snapshot())
         .layout_cache(Rc::new(RefCell::new(TerminalLayoutCache::default())));
     let bounds = Bounds::new(point(px(0.), px(0.)), size(px(320.), px(400.)));
+    let mut labels = TerminalRowTimestampStore::default();
+    labels.insert_millis(
+        terminal_row_timestamp_identity(&pane.snapshot.lines[1]),
+        1000,
+    );
+    pane.row_timestamps = Some(Arc::new(labels));
     let original = pane.cached_layout_for_bounds(bounds);
     let _ = terminal.feed_bytes(b"new");
     pane.snapshot = terminal.incremental_snapshot(&pane.snapshot);
@@ -1163,7 +1169,16 @@ fn frame_layout_cache_reuses_unchanged_frames_and_invalidates_on_layout_changes(
             .map(|edit| edit.ranges.as_ref()),
         Some(&[1..2][..])
     );
+    let mut labels = TerminalRowTimestampStore::default();
+    labels.insert_millis(
+        terminal_row_timestamp_identity(&pane.snapshot.lines[1]),
+        2500,
+    );
+    pane.row_timestamps = Some(Arc::new(labels));
     let current = pane.cached_layout_for_bounds(bounds);
+    assert_eq!(current.patch.as_ref().unwrap().1.as_ref(), &[1..2]);
+    assert_eq!(current.timestamp_runs[0].text.as_ref(), "[00:00:02.500]");
+    assert_eq!(original.timestamp_runs[0].text.as_ref(), "[00:00:01.000]");
     assert_eq!(
         original.cached_rows[1].layout.text_runs[0].text.as_ref(),
         "old"

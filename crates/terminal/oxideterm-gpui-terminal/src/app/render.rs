@@ -599,9 +599,17 @@ impl Render for TerminalPane {
             // Sample after folded/smooth-scroll snapshots and image cache retirements settle.
             self.refresh_terminal_memory_stats_if_due(now, self.render_stats.memory_bytes == 0);
         }
-        let row_timestamps = self
-            .terminal_timestamps_enabled
-            .then(|| Arc::new(self.row_timestamps.for_rows(&snapshot.lines)));
+        let row_timestamps = self.terminal_timestamps_enabled.then(|| {
+            let signature = snapshot.lines.layout_signature(0..snapshot.lines.len());
+            if let Some((previous, store)) = &self.visible_timestamps
+                && *previous == signature
+            {
+                return Arc::clone(store);
+            }
+            let store = Arc::new(self.row_timestamps.for_rows(&snapshot.lines));
+            self.visible_timestamps = Some((signature, store.clone()));
+            store
+        });
         let search_matches = self.displayed_search_matches(self.current_search_matches());
         let display_hits = if self.long_line_view_active() {
             self.long_line_view

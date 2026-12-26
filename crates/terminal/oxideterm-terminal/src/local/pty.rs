@@ -1283,7 +1283,9 @@ impl LocalPtySession {
         let mut term = if allow_defer {
             self.term.try_lock_unfair()?
         } else {
-            self.term.lock()
+            self.term.try_lock_until(
+                std::time::Instant::now() + crate::backpressure::PARSER_TURN_BUDGET,
+            )?
         };
         let snapshot = oxideterm_terminal_emulator::convert::render_snapshot_from_term(
             &mut term,

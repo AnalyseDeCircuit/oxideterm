@@ -593,6 +593,7 @@ pub struct TerminalPane {
     // Visual-only metadata keyed by stable snapshot line identity; never write this
     // into the PTY buffer, copied text, or search/indexed terminal content.
     row_timestamps: TerminalRowTimestampStore,
+    visible_timestamps: Option<(u64, Arc<TerminalRowTimestampStore>)>,
     metrics: TerminalMetrics,
     metrics_dirty: bool,
     metrics_scale_factor_bits: u32,
@@ -1651,6 +1652,7 @@ impl TerminalPane {
             next_snapshot_line_id,
             terminal_timestamps_enabled: false,
             row_timestamps: TerminalRowTimestampStore::default(),
+            visible_timestamps: None,
             metrics,
             metrics_dirty: false,
             metrics_scale_factor_bits,
@@ -2077,6 +2079,7 @@ impl TerminalPane {
             // snapshots still receive the equality fallback used by reset and resize paths.
             snapshot.reuse_unchanged_rows_from(&self.snapshot);
         }
+        self.visible_timestamps = None;
         self.record_snapshot_row_timestamps(&snapshot, retired);
         self.snapshot_generation = self.snapshot_generation.wrapping_add(1);
         if self.snapshot_generation == 0 {
@@ -4736,7 +4739,8 @@ impl TerminalPane {
 
     fn finish_tick(&mut self, report: TerminalDrainReport, cx: &mut Context<Self>) {
         let now = Instant::now();
-        let (events, mode) = {
+        let budget = self.next_drain_budget();
+        let (events, more, mode) = {
             let mut terminal = self.terminal.lock();
             if self.session_kind == TerminalSessionKind::LocalPty
                 && report.drained_bytes > 0
@@ -4744,11 +4748,11 @@ impl TerminalPane {
             {
                 cx.emit(TerminalPaneEvent::LocalHistoryFile(file));
             }
-            let events = terminal.take_events();
+            let (events, more) = terminal.take_frame_events(budget);
             let mode = terminal.maintenance_mode();
-            (events, mode)
+            (events, more, mode)
         };
-        self.last_drain_budget_exhausted = report.budget_exhausted;
+        self.last_drain_budget_exhausted = more || report.budget_exhausted;
         self.apply_terminal_drain_activity(&report, now, cx);
         let render_stats_changed = self.is_presented() && self.update_render_stats(&report, now);
 

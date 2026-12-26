@@ -259,6 +259,7 @@ where
             (decoded, valid)
         });
         let guard;
+        let mut manual_outputs = Vec::new();
         let mut parsed_bytes = 0usize;
         let mut graphics_events = Vec::new();
         let mut priority_writes = Vec::new();
@@ -319,8 +320,7 @@ where
                                 state.manual.output(&recordable);
                                 delivery.emit(TerminalEvent::Output(recordable));
                             } else {
-                                shell_integration
-                                    .recycle_capture(state.manual.output_owned(recordable));
+                                manual_outputs.push(recordable);
                             }
                         }
                         if delivery.prompt_changes != 0 {
@@ -369,6 +369,13 @@ where
         self.published_mode
             .store(guard.mode().bits(), std::sync::atomic::Ordering::Release);
         drop(guard);
+        // The parser is the sole producer. A recorder waiting on its own queue
+        // must not prevent a renderer from reading the committed grid.
+        for bytes in manual_outputs {
+            state
+                .shell_integration
+                .recycle_capture(state.manual.output_owned(bytes));
+        }
         delivery.finish();
         state.push_priority_writes(priority_writes);
         (parsed_bytes, graphics_changed)

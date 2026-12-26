@@ -762,22 +762,10 @@ impl<H: 'static> TerminalElement<H> {
         }
         visible_image_count.hash(&mut hasher);
 
-        if let Some(store) = &self.row_timestamps {
-            true.hash(&mut hasher);
+        self.row_timestamps.is_some().hash(&mut hasher);
+        if self.row_timestamps.is_some() {
             self.theme.header_foreground.hash(&mut hasher);
-            for row_index in visible_rows.clone() {
-                let label = self
-                    .snapshot
-                    .lines
-                    .get(row_index)
-                    .and_then(|row| store.get(terminal_row_timestamp_identity(row)))
-                    .map(|timestamp| timestamp.millis);
-                label.hash(&mut hasher);
-            }
-        } else {
-            false.hash(&mut hasher);
         }
-
         hasher
     }
 
@@ -806,8 +794,29 @@ impl<H: 'static> TerminalElement<H> {
             self.snapshot.context_signature(),
         );
         let mut cache = cache.borrow_mut();
+        // Row identities and content belong to the frame key. A producer may
+        // also retimestamp an unchanged row independently of terminal damage.
+        let labels_match =
+            |outside: &[Range<usize>]| match (&cache.frame_timestamps, &self.row_timestamps) {
+                (None, None) => true,
+                (Some(old), Some(new)) => {
+                    Arc::ptr_eq(old, new)
+                        || visible_rows.clone().all(|i| {
+                            let index = outside.partition_point(|r| r.end <= i);
+                            if outside.get(index).is_some_and(|r| r.contains(&i)) {
+                                return true;
+                            }
+                            self.snapshot.lines.get(i).is_none_or(|row| {
+                                let id = terminal_row_timestamp_identity(row);
+                                old.get(id).map(|t| t.millis) == new.get(id).map(|t| t.millis)
+                            })
+                        })
+                }
+                _ => false,
+            };
         if let Some((cached_key, layout)) = &cache.last_frame
             && *cached_key == frame_key
+            && labels_match(&[])
         {
             let layout = Arc::clone(layout);
             if self.performance_metrics_enabled {
@@ -832,7 +841,7 @@ impl<H: 'static> TerminalElement<H> {
             .lines
             .layout_edit(&visible_rows)
             .filter(|edit| {
-                self.row_timestamps.is_none()
+                labels_match(&edit.ranges)
                     && self.rendered_images.is_empty()
                     && cache.last_frame.as_ref().is_some_and(|(key, layout)| {
                         *key == frame_key_for(edit.previous_rows, edit.previous_context)
@@ -851,6 +860,10 @@ impl<H: 'static> TerminalElement<H> {
             layout.highlight_backgrounds.retain(retain);
             layout.highlight_underlines.retain(retain);
             layout.highlight_outlines.retain(retain);
+            layout.timestamp_runs.retain(|run| {
+                let i = edit.ranges.partition_point(|r| r.end <= run.row);
+                edit.ranges.get(i).is_none_or(|r| r.start > run.row)
+            });
             for range in edit.ranges.iter() {
                 let patch =
                     self.base_layout_for_rows(range.clone(), Some(&mut cache), style.clone());
@@ -877,7 +890,9 @@ impl<H: 'static> TerminalElement<H> {
                     .extend(patch.highlight_underlines);
                 layout.highlight_outlines.extend(patch.highlight_outlines);
                 layout.command_mark_overlays = patch.command_mark_overlays;
+                layout.timestamp_runs.extend(patch.timestamp_runs);
             }
+            layout.timestamp_runs.sort_unstable_by_key(|run| run.row);
             frame
         } else {
             let mut layout = self.base_layout_for_rows(visible_rows, Some(&mut cache), style);
@@ -887,6 +902,7 @@ impl<H: 'static> TerminalElement<H> {
         if self.performance_metrics_enabled {
             cache.performance.text_frames_built += 1;
         }
+        cache.frame_timestamps = self.row_timestamps.clone();
         cache.last_frame = Some((frame_key, Arc::clone(&layout)));
         layout
     }

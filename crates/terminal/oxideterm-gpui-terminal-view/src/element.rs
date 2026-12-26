@@ -620,6 +620,7 @@ pub struct TerminalLayoutCache {
     cursor_row: Weak<Vec<TerminalCell>>,
     cursor_columns: Vec<Option<usize>>,
     last_frame: Option<(u64, Arc<TerminalElementLayout>)>,
+    frame_timestamps: Option<Arc<TerminalRowTimestampStore>>,
     rows: RecentCache<TerminalRowLayoutCacheKey, Arc<TerminalRowLayout>>,
     recent_row_keys: RecentCache<u64, TerminalRowLayoutCacheKey>,
     reuse_metrics: Option<[u32; 3]>,
@@ -643,6 +644,7 @@ impl Default for TerminalLayoutCache {
     fn default() -> Self {
         Self {
             last_frame: None,
+            frame_timestamps: None,
             rules: None,
             pointer: None,
             paint: None,
@@ -843,8 +845,14 @@ impl TerminalLayoutCache {
         self.performance
     }
 
+    pub fn release_paint(&mut self) {
+        self.paint = None;
+        self.pointer = None;
+    }
+
     pub fn clear(&mut self) {
         self.last_frame = None;
+        self.frame_timestamps = None;
         self.paint = None;
         self.cursor_row = Weak::new();
         self.cursor_columns = Vec::new();
