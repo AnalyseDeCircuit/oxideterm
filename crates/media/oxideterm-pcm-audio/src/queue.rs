@@ -1,15 +1,10 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::{
-    collections::VecDeque,
-    sync::{
-        Mutex, TryLockError,
-        atomic::{AtomicBool, Ordering},
-    },
-};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use cpal::{FromSample, Sample};
+use crossbeam_queue::ArrayQueue;
 
 const PCM_BYTES_PER_SAMPLE: usize = size_of::<i16>();
 // Ignore +/-3 LSB idle dither (~-78 dBFS) so silent remote desktops do not claim AirPods.
@@ -22,10 +17,26 @@ pub(crate) fn pcm_has_audible_signal(bytes: &[u8]) -> bool {
     })
 }
 
+// Mono, stereo and surround frames travel inline; preserve wider device formats.
+#[derive(Debug)]
+enum AudioFrame {
+    Inline([i16; MAX_RESAMPLER_CHANNELS]),
+    Wide(Box<[i16]>),
+}
+
+impl AudioFrame {
+    fn samples(&self) -> &[i16] {
+        match self {
+            Self::Inline(frame) => frame,
+            Self::Wide(frame) => frame,
+        }
+    }
+}
+
 /// Buffers complete PCM frames without waiting in producers or callbacks.
 #[derive(Debug)]
 pub(crate) struct BoundedPcmQueue {
-    samples: Mutex<VecDeque<i16>>,
+    frames: ArrayQueue<AudioFrame>,
     capacity_samples: usize,
     channels: usize,
     reset_pending: AtomicBool,
@@ -37,7 +48,7 @@ impl BoundedPcmQueue {
         let channels = channels.max(1);
         let aligned_capacity = capacity_samples - capacity_samples % channels;
         Self {
-            samples: Mutex::new(VecDeque::with_capacity(aligned_capacity)),
+            frames: ArrayQueue::new((aligned_capacity / channels).max(1)),
             capacity_samples: aligned_capacity,
             channels,
             reset_pending: AtomicBool::new(false),
@@ -46,45 +57,39 @@ impl BoundedPcmQueue {
 
     /// Appends complete frames and drops the oldest complete frames on overflow.
     pub(crate) fn push_pcm(&self, bytes: &[u8]) {
-        let mut samples = match self.samples.lock() {
-            Ok(samples) => samples,
-            Err(error) => error.into_inner(),
-        };
         let bytes_per_frame = self.channels * PCM_BYTES_PER_SAMPLE;
         let complete_bytes = bytes.len() - bytes.len() % bytes_per_frame;
         let retained_bytes = self.capacity_samples * PCM_BYTES_PER_SAMPLE;
         let first_byte = complete_bytes.saturating_sub(retained_bytes);
-        let incoming_samples = (complete_bytes - first_byte) / PCM_BYTES_PER_SAMPLE;
-        let overflow_samples = samples
-            .len()
-            .saturating_add(incoming_samples)
-            .saturating_sub(self.capacity_samples);
-        let samples_to_drop = overflow_samples.div_ceil(self.channels) * self.channels;
-
-        for _ in 0..samples_to_drop.min(samples.len()) {
-            samples.pop_front();
-        }
-        for sample in bytes[first_byte..complete_bytes].chunks_exact(PCM_BYTES_PER_SAMPLE) {
-            samples.push_back(i16::from_le_bytes([sample[0], sample[1]]));
+        for bytes in bytes[first_byte..complete_bytes].chunks_exact(bytes_per_frame) {
+            let samples = bytes
+                .chunks_exact(2)
+                .map(|p| i16::from_le_bytes([p[0], p[1]]));
+            let frame = if self.channels <= MAX_RESAMPLER_CHANNELS {
+                let mut frame = [0; MAX_RESAMPLER_CHANNELS];
+                for (out, sample) in frame.iter_mut().zip(samples) {
+                    *out = sample;
+                }
+                AudioFrame::Inline(frame)
+            } else {
+                AudioFrame::Wide(samples.collect())
+            };
+            self.frames.force_push(frame);
         }
     }
 
-    /// Fills the real-time callback and writes silence instead of waiting.
     pub(crate) fn fill<T>(&self, output: &mut [T])
     where
         T: Sample + FromSample<i16>,
     {
-        let mut samples = match self.samples.try_lock() {
-            Ok(samples) => Some(samples),
-            Err(TryLockError::Poisoned(error)) => Some(error.into_inner()),
-            Err(TryLockError::WouldBlock) => None,
-        };
-        for output_sample in output {
-            let pcm_sample = samples
-                .as_mut()
-                .and_then(|samples| samples.pop_front())
-                .unwrap_or(0);
-            *output_sample = T::from_sample(pcm_sample);
+        for dst in output.chunks_mut(self.channels) {
+            if let Some(frame) = self.frames.pop() {
+                for (out, sample) in dst.iter_mut().zip(frame.samples()) {
+                    *out = T::from_sample(*sample);
+                }
+            } else {
+                dst.fill(T::from_sample(0));
+            }
         }
     }
 
@@ -97,37 +102,23 @@ impl BoundedPcmQueue {
         if self.reset_pending.swap(false, Ordering::Acquire) {
             resampler.reset();
         }
-        let mut samples = match self.samples.try_lock() {
-            Ok(samples) => Some(samples),
-            Err(TryLockError::Poisoned(error)) => Some(error.into_inner()),
-            Err(TryLockError::WouldBlock) => None,
-        };
         let out_channels = resampler.output_channels;
         let in_channels = self.channels;
         for out_frame in output.chunks_exact_mut(out_channels) {
-            let Some(samples) = samples.as_mut() else {
-                for sample in out_frame {
-                    *sample = T::from_sample(0);
-                }
-                continue;
-            };
-            if !resampler.ensure_frames(samples, in_channels) {
+            if !resampler.ensure_frames(&self.frames, in_channels) {
                 for sample in out_frame {
                     *sample = T::from_sample(0);
                 }
                 continue;
             }
             resampler.write_interpolated_frame(out_frame, in_channels);
-            resampler.advance(samples, in_channels);
+            resampler.advance(&self.frames, in_channels);
         }
     }
 
     /// Clears pending frames and schedules a resampler reset on the next callback.
     pub(crate) fn clear(&self) {
-        match self.samples.lock() {
-            Ok(mut samples) => samples.clear(),
-            Err(error) => error.into_inner().clear(),
-        }
+        while self.frames.pop().is_some() {}
         self.reset_pending.store(true, Ordering::Release);
     }
 }
@@ -167,20 +158,16 @@ impl PcmResampler {
         self.has_next = false;
     }
 
-    fn pop_frame(samples: &mut VecDeque<i16>, in_channels: usize, dst: &mut [i16]) -> bool {
-        if samples.len() < in_channels {
+    fn pop_frame(samples: &ArrayQueue<AudioFrame>, in_channels: usize, dst: &mut [i16]) -> bool {
+        let Some(frame) = samples.pop() else {
             return false;
-        }
-        for channel in 0..in_channels {
-            let sample = samples.pop_front().unwrap_or(0);
-            if channel < dst.len() {
-                dst[channel] = sample;
-            }
-        }
+        };
+        let count = in_channels.min(dst.len());
+        dst[..count].copy_from_slice(&frame.samples()[..count]);
         true
     }
 
-    fn ensure_frames(&mut self, samples: &mut VecDeque<i16>, in_channels: usize) -> bool {
+    fn ensure_frames(&mut self, samples: &ArrayQueue<AudioFrame>, in_channels: usize) -> bool {
         if !self.has_prev {
             if !Self::pop_frame(samples, in_channels, &mut self.prev) {
                 return false;
@@ -228,7 +215,7 @@ impl PcmResampler {
         }
     }
 
-    fn advance(&mut self, samples: &mut VecDeque<i16>, in_channels: usize) {
+    fn advance(&mut self, samples: &ArrayQueue<AudioFrame>, in_channels: usize) {
         self.phase += self.step;
         while self.phase >= 1.0 {
             self.phase -= 1.0;
@@ -290,5 +277,9 @@ mod tests {
 
         // Input stereo averages are [50, 150, 250]; 2x upsampling interpolates midpoints.
         assert_eq!(output, [50, 100, 150, 200]);
+        queue.clear();
+        queue.push_pcm(&pcm_bytes(&[600, 800, 800, 1000]));
+        queue.fill_resampled(&mut output, &mut resampler);
+        assert_eq!(output, [700, 800, 900, 900]);
     }
 }

@@ -20,10 +20,37 @@ const AUDIO_CAPTURE_THREAD_NAME: &str = "oxideterm-pcm-capture";
 pub struct PcmS16LeCapture {
     shutdown_tx: Option<SyncSender<()>>,
     handle: Option<JoinHandle<()>>,
+    starting: Option<mpsc::Receiver<Result<(), String>>>,
 }
 
 impl PcmS16LeCapture {
     pub fn start<F>(
+        sample_rate: u32,
+        channels: u16,
+        frames_per_packet: usize,
+        on_packet: F,
+    ) -> Result<Self, String>
+    where
+        F: FnMut(Vec<u8>) + Send + 'static,
+    {
+        let mut capture =
+            Self::start_background(sample_rate, channels, frames_per_packet, on_packet)?;
+        let startup_rx = capture
+            .starting
+            .take()
+            .expect("new worker has a startup receiver");
+        match startup_rx.recv_timeout(CAPTURE_START_TIMEOUT) {
+            Ok(Ok(())) => Ok(capture),
+            Ok(Err(error)) => Err(error),
+            Err(error) => {
+                capture.starting = Some(startup_rx);
+                Err(format!("microphone startup timed out: {error}"))
+            }
+        }
+    }
+
+    /// Starts the device without waiting for OS discovery on an input dispatch thread.
+    pub fn start_background<F>(
         sample_rate: u32,
         channels: u16,
         frames_per_packet: usize,
@@ -51,27 +78,27 @@ impl PcmS16LeCapture {
                 );
             })
             .map_err(|error| format!("start microphone thread: {error}"))?;
-        match startup_rx.recv_timeout(CAPTURE_START_TIMEOUT) {
-            Ok(Ok(())) => Ok(Self {
-                shutdown_tx: Some(shutdown_tx),
-                handle: Some(handle),
-            }),
-            Ok(Err(error)) => {
-                let _ = handle.join();
-                Err(error)
-            }
-            Err(error) => {
-                let _ = shutdown_tx.try_send(());
-                let _ = handle.join();
-                Err(format!("microphone startup timed out: {error}"))
-            }
-        }
+        Ok(Self {
+            shutdown_tx: Some(shutdown_tx),
+            handle: Some(handle),
+            starting: Some(startup_rx),
+        })
     }
 
     /// Stops the device before joining its owner thread.
     pub fn stop(&mut self) {
         if let Some(shutdown_tx) = self.shutdown_tx.take() {
             let _ = shutdown_tx.try_send(());
+        }
+        // The device may still be blocked in OS discovery. Cancellation is
+        // checked before play, so teardown need not join a stalled open.
+        if self
+            .starting
+            .take()
+            .is_some_and(|ready| matches!(ready.try_recv(), Err(mpsc::TryRecvError::Empty)))
+        {
+            drop(self.handle.take());
+            return;
         }
         if let Some(handle) = self.handle.take()
             && let Err(error) = handle.join()
@@ -98,6 +125,7 @@ fn run_pcm_input<F>(
     F: FnMut(Vec<u8>) + Send + 'static,
 {
     let result = (|| {
+        let started = std::time::Instant::now();
         let host = cpal::default_host();
         let device = host
             .default_input_device()
@@ -105,6 +133,12 @@ fn run_pcm_input<F>(
         let (config, sample_format) = compatible_input_config(&device, sample_rate, channels)?;
         let stream =
             build_input_stream(&device, &config, sample_format, packet_samples, on_packet)?;
+        if started.elapsed() >= CAPTURE_START_TIMEOUT {
+            return Err("microphone startup timed out".into());
+        }
+        if !matches!(shutdown_rx.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+            return Ok(());
+        }
         stream
             .play()
             .map_err(|error| format!("start input stream: {error}"))?;
@@ -113,6 +147,7 @@ fn run_pcm_input<F>(
         Ok::<_, String>(())
     })();
     if let Err(error) = result {
+        tracing::warn!(%error, "PCM microphone startup failed");
         let _ = startup_tx.try_send(Err(error));
     }
 }
@@ -220,19 +255,19 @@ where
     i16: FromSample<T>,
     F: FnMut(Vec<u8>) + Send + 'static,
 {
-    let mut pending_samples = Vec::with_capacity(packet_samples);
+    let packet_bytes = packet_samples * size_of::<i16>();
+    let mut pending = Vec::with_capacity(packet_bytes);
     device
         .build_input_stream::<T, _, _>(
             config,
             move |input, _| {
                 for sample in input {
-                    pending_samples.push(i16::from_sample(*sample));
-                    if pending_samples.len() == packet_samples {
-                        let mut packet = Vec::with_capacity(packet_samples * size_of::<i16>());
-                        for sample in pending_samples.drain(..) {
-                            packet.extend_from_slice(&sample.to_le_bytes());
-                        }
-                        on_packet(packet);
+                    pending.extend_from_slice(&i16::from_sample(*sample).to_le_bytes());
+                    if pending.len() == packet_bytes {
+                        on_packet(std::mem::replace(
+                            &mut pending,
+                            Vec::with_capacity(packet_bytes),
+                        ));
                     }
                 }
             },

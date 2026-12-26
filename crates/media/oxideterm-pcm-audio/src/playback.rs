@@ -157,6 +157,8 @@ pub struct PcmS16LePlayback {
     accept_silence: Arc<AtomicBool>,
     host_routing: Option<HostAudioRoutingBridge>,
     worker: Option<AudioPlaybackWorker>,
+    retry_after: Option<std::time::Instant>,
+    retiring: Option<JoinHandle<()>>,
 }
 
 impl PcmS16LePlayback {
@@ -178,6 +180,8 @@ impl PcmS16LePlayback {
             accept_silence: Arc::new(AtomicBool::new(!cfg!(target_os = "macos"))),
             host_routing: None,
             worker: None,
+            retry_after: None,
+            retiring: None,
         }
     }
 
@@ -194,30 +198,70 @@ impl PcmS16LePlayback {
 
     /// Opens the output worker once for the active protocol stream.
     pub fn start(&mut self) -> Result<(), String> {
-        if self.worker.is_some() {
+        self.start_worker(true)
+    }
+
+    /// Starts opening the device without stalling the protocol reader. The queue
+    /// absorbs startup latency, and a failed open is retried at most once per second.
+    pub fn start_background(&mut self) -> Result<(), String> {
+        self.start_worker(false)
+    }
+
+    fn start_worker(&mut self, wait: bool) -> Result<(), String> {
+        if self
+            .worker
+            .as_ref()
+            .is_some_and(|worker| worker.handle.as_ref().is_some_and(JoinHandle::is_finished))
+        {
+            self.stop();
+            self.retry_after = Some(std::time::Instant::now() + std::time::Duration::from_secs(1));
+        }
+        if !wait
+            && self
+                .retry_after
+                .is_some_and(|deadline| std::time::Instant::now() < deadline)
+        {
             return Ok(());
         }
-        let worker = AudioPlaybackWorker::spawn(
-            Arc::clone(&self.queue),
-            Arc::clone(&self.audible_pending),
-            Arc::clone(&self.accept_silence),
-            self.host_routing.clone(),
-            self.sample_rate,
-            self.channels,
-        )?;
-        self.worker = Some(worker);
+        if self.worker.is_none() {
+            self.retry_after = None;
+            if self.retiring.is_some() {
+                let mut fresh = Self::new(self.sample_rate, self.channels);
+                std::mem::swap(&mut self.queue, &mut fresh.queue);
+                std::mem::swap(&mut self.accept_silence, &mut fresh.accept_silence);
+                std::mem::swap(&mut self.audible_pending, &mut fresh.audible_pending);
+            }
+            let worker = AudioPlaybackWorker::spawn(
+                self.retiring.take(),
+                Arc::clone(&self.queue),
+                Arc::clone(&self.audible_pending),
+                Arc::clone(&self.accept_silence),
+                self.host_routing.clone(),
+                self.sample_rate,
+                self.channels,
+            )?;
+            self.worker = Some(worker);
+        }
+        if wait && let Some(ready) = self.worker.as_mut().and_then(|worker| worker.ready.take()) {
+            let result = ready.recv().unwrap_or_else(|_| {
+                Err("playback worker exited before opening output stream".into())
+            });
+            if result.is_err() {
+                self.stop();
+            }
+            return result;
+        }
         Ok(())
     }
 
     /// Queues complete interleaved frames and discards stale frames on overload.
     pub fn push(&self, bytes: &[u8]) {
-        let audible = pcm_has_audible_signal(bytes);
+        let audible = cfg!(target_os = "macos") && pcm_has_audible_signal(bytes);
         if !audible && !self.accept_silence.load(Ordering::Acquire) {
             return;
         }
         self.queue.push_pcm(bytes);
-        if audible {
-            self.audible_pending.store(true, Ordering::Release);
+        if audible && !self.audible_pending.swap(true, Ordering::AcqRel) {
             if let Some(worker) = self.worker.as_ref() {
                 worker.notify_audio_active();
             }
@@ -230,8 +274,23 @@ impl PcmS16LePlayback {
         self.audible_pending.store(false, Ordering::Release);
     }
 
+    /// Cancel from the protocol loop. A subsequent worker joins its predecessor
+    /// before opening the device; if no stream follows, the owner joins on drop.
+    pub fn stop_background(&mut self) {
+        if let Some(mut worker) = self.worker.take() {
+            worker.cancel();
+            self.retiring = worker.handle.take();
+        }
+        self.reset();
+        self.accept_silence
+            .store(!cfg!(target_os = "macos"), Ordering::Release);
+    }
+
     /// Stops and joins the device thread before clearing queued samples.
     pub fn stop(&mut self) {
+        if let Some(previous) = self.retiring.take() {
+            let _ = previous.join();
+        }
         if let Some(mut worker) = self.worker.take() {
             worker.shutdown();
         }
@@ -251,14 +310,16 @@ impl Drop for PcmS16LePlayback {
 /// Owns the non-Send CPAL stream on a dedicated, joinable thread.
 #[derive(Debug)]
 struct AudioPlaybackWorker {
+    ready: Option<mpsc::Receiver<Result<(), String>>>,
     event_tx: Option<SyncSender<WorkerEvent>>,
     shutdown_requested: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
 }
 
 impl AudioPlaybackWorker {
-    /// Spawns a session-owned worker and waits until the output backend is ready.
+    /// The protocol owner can choose whether to wait for readiness.
     fn spawn(
+        retiring: Option<JoinHandle<()>>,
         queue: Arc<BoundedPcmQueue>,
         audible_pending: Arc<AtomicBool>,
         accept_silence: Arc<AtomicBool>,
@@ -274,6 +335,12 @@ impl AudioPlaybackWorker {
         let handle = thread::Builder::new()
             .name(AUDIO_PLAYBACK_THREAD_NAME.to_string())
             .spawn(move || {
+                if let Some(previous) = retiring {
+                    let _ = previous.join();
+                }
+                if worker_shutdown.load(Ordering::Acquire) {
+                    return;
+                }
                 run_pcm_output(
                     queue,
                     audible_pending,
@@ -288,21 +355,12 @@ impl AudioPlaybackWorker {
                 );
             })
             .map_err(|error| format!("spawn playback worker: {error}"))?;
-        match ready_rx.recv() {
-            Ok(Ok(())) => Ok(Self {
-                event_tx: Some(event_tx),
-                shutdown_requested,
-                handle: Some(handle),
-            }),
-            Ok(Err(error)) => {
-                let _ = handle.join();
-                Err(error)
-            }
-            Err(_) => {
-                let _ = handle.join();
-                Err("playback worker exited before opening output stream".to_string())
-            }
-        }
+        Ok(Self {
+            ready: Some(ready_rx),
+            event_tx: Some(event_tx),
+            shutdown_requested,
+            handle: Some(handle),
+        })
     }
 
     fn notify_audio_active(&self) {
@@ -311,12 +369,15 @@ impl AudioPlaybackWorker {
         }
     }
 
-    /// Cancels the device loop and joins its owner thread deterministically.
-    fn shutdown(&mut self) {
+    fn cancel(&mut self) {
         self.shutdown_requested.store(true, Ordering::Release);
         if let Some(event_tx) = self.event_tx.take() {
             let _ = event_tx.try_send(WorkerEvent::Shutdown);
         }
+    }
+
+    fn shutdown(&mut self) {
+        self.cancel();
         if let Some(handle) = self.handle.take()
             && let Err(error) = handle.join()
         {

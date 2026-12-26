@@ -8,9 +8,10 @@ license.workspace = true
 version = "0.1.0"
 [features]
 default = ["playback"]
-playback = ["dep:cpal", "dep:objc2-core-audio"]
+playback = ["dep:crossbeam-queue", "dep:cpal", "dep:objc2-core-audio"]
 
 [dependencies]
+crossbeam-queue = { version = "0.3", optional = true }
 cpal = { version = "0.16", optional = true }
 tracing.workspace = true
 

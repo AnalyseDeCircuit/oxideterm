@@ -8805,6 +8805,7 @@ version = "0.1.0"
 dependencies = [
  "block2 0.6.2",
  "cpal",
+ "crossbeam-queue",
  "objc2 0.6.4",
  "objc2-avf-audio",
  "objc2-core-audio",
