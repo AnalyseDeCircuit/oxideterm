@@ -173,6 +173,25 @@ impl RunningCommand {
     }
 }
 
+pub(super) async fn run(command: &str) -> io::Result<i32> {
+    let mut running = RunningCommand::spawn(command)?;
+    // The waiter owns only a duplicated process handle. The async caller owns
+    // the Job, so timeout/cancellation still terminates its entire process tree.
+    let handle = running.child.try_clone()?;
+    tokio::task::spawn_blocking(move || {
+        if unsafe { WaitForSingleObject(raw(&handle), u32::MAX) } == WAIT_OBJECT_0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    })
+    .await
+    .map_err(io::Error::other)??;
+    running
+        .try_wait()?
+        .ok_or_else(|| io::Error::other("command did not exit"))
+}
+
 impl Drop for RunningCommand {
     fn drop(&mut self) {
         if !self.succeeded {

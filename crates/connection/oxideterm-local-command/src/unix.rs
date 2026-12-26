@@ -27,16 +27,48 @@ fn default_shell_path() -> PathBuf {
         })
 }
 
+fn shell(command: &str) -> Command {
+    let mut shell = Command::new(default_shell_path());
+    shell
+        .arg("-c")
+        .arg(command)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0);
+    shell
+}
+
+struct ProcessGroup(libc::pid_t);
+
+impl Drop for ProcessGroup {
+    fn drop(&mut self) {
+        if self.0 > 0 {
+            // Only target the group created before exec for this command.
+            let _ = unsafe { libc::kill(-self.0, libc::SIGKILL) };
+        }
+    }
+}
+
+pub(super) async fn run(command: &str) -> io::Result<i32> {
+    let mut child = tokio::process::Command::from(shell(command))
+        .kill_on_drop(true)
+        .spawn()?;
+    let mut group = ProcessGroup(
+        child
+            .id()
+            .ok_or_else(|| io::Error::other("missing child pid"))? as libc::pid_t,
+    );
+    let status = child.wait().await?;
+    if status.success() {
+        group.0 = 0;
+    }
+    Ok(status.code().unwrap_or(-1))
+}
+
 impl RunningCommand {
     pub(super) fn spawn(command: &str) -> io::Result<Self> {
-        let child = Command::new(default_shell_path())
-            .arg("-c")
-            .arg(command)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .process_group(0)
-            .spawn()?;
+        let child = shell(command).spawn()?;
         Ok(Self {
             child,
             succeeded: false,
@@ -54,10 +86,7 @@ impl RunningCommand {
 impl Drop for RunningCommand {
     fn drop(&mut self) {
         if !self.succeeded {
-            // The shell gets its own process group before exec, so cancellation
-            // also reaches ordinary descendants, without touching the caller.
-            let pgid = self.child.id() as libc::pid_t;
-            let _ = unsafe { libc::kill(-pgid, libc::SIGKILL) };
+            drop(ProcessGroup(self.child.id() as libc::pid_t));
             let _ = self.child.kill();
             let _ = self.child.wait();
         }

@@ -33,9 +33,17 @@ fn command_output_never_reaches_the_caller() {
     );
 }
 
-#[test]
+#[tokio::test]
 #[cfg(unix)]
-fn timeout_stops_a_hung_command() {
+async fn timeout_stops_a_hung_command() {
+    assert_eq!(
+        run("exit 7", Duration::from_secs(5)).await,
+        Err(LocalCommandFailure::Exit(7))
+    );
+    assert_eq!(
+        run("sleep 30", Duration::from_millis(100)).await,
+        Err(LocalCommandFailure::Timeout)
+    );
     assert_eq!(
         run_pre_connect_command("sleep 30", Duration::from_millis(100)),
         Err(LocalCommandFailure::Timeout)

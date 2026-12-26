@@ -54,7 +54,7 @@ impl fmt::Display for LocalCommandFailure {
     }
 }
 
-fn spawn(command: &str) -> Result<Option<process::RunningCommand>, LocalCommandFailure> {
+fn validated(command: &str) -> Result<Option<&str>, LocalCommandFailure> {
     let command = command.trim();
     if command.is_empty() {
         return Ok(None);
@@ -62,9 +62,7 @@ fn spawn(command: &str) -> Result<Option<process::RunningCommand>, LocalCommandF
     if command.len() > PRE_CONNECT_COMMAND_MAX_BYTES {
         return Err(LocalCommandFailure::TooLong);
     }
-    process::RunningCommand::spawn(command)
-        .map(Some)
-        .map_err(|_| LocalCommandFailure::Spawn)
+    Ok(Some(command))
 }
 
 fn poll(
@@ -87,9 +85,11 @@ pub fn run_blocking(
     if is_cancelled() {
         return Err(LocalCommandFailure::Cancelled);
     }
-    let Some(mut child) = spawn(command)? else {
+    let Some(command) = validated(command)? else {
         return Ok(());
     };
+    let mut child =
+        process::RunningCommand::spawn(command).map_err(|_| LocalCommandFailure::Spawn)?;
     let deadline = Instant::now() + timeout;
     loop {
         if is_cancelled() {
@@ -98,21 +98,23 @@ pub fn run_blocking(
         if poll(&mut child, deadline)?.is_some() {
             return Ok(());
         }
-        std::thread::sleep(POLL_INTERVAL);
+        std::thread::sleep(POLL_INTERVAL.min(deadline.saturating_duration_since(Instant::now())));
     }
 }
 
 pub async fn run(command: &str, timeout: Duration) -> Result<(), LocalCommandFailure> {
     // The waiting future directly owns the process group/job. Cancelling the
     // owning connection attempt drops it, rather than detaching a blocking task.
-    let Some(mut child) = spawn(command)? else {
+    let Some(command) = validated(command)? else {
         return Ok(());
     };
-    let deadline = Instant::now() + timeout;
-    loop {
-        if poll(&mut child, deadline)?.is_some() {
-            return Ok(());
-        }
-        tokio::time::sleep(POLL_INTERVAL).await;
+    let code = tokio::time::timeout(timeout, process::run(command))
+        .await
+        .map_err(|_| LocalCommandFailure::Timeout)?
+        .map_err(|_| LocalCommandFailure::Spawn)?;
+    if code == 0 {
+        Ok(())
+    } else {
+        Err(LocalCommandFailure::Exit(code))
     }
 }
