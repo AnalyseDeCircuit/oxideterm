@@ -1,6 +1,6 @@
 use gpui::{
     BoxShadow, CursorStyle, Div, ElementId, InteractiveElement, ParentElement, SharedString,
-    Stateful, Styled, div, point, px, relative, rgb, rgba,
+    Stateful, Styled, div, point, prelude::FluentBuilder, px, relative, rgb, rgba,
 };
 use oxideterm_theme::ThemeTokens;
 
@@ -9,10 +9,9 @@ const SLIDER_THUMB_COLOR: u32 = 0xffffff;
 const SLIDER_THUMB_LIGHT_BORDER_ALPHA: u32 = 0x29;
 const SLIDER_THUMB_DARK_BORDER_ALPHA: u32 = 0x18;
 const SLIDER_THUMB_DROP_SHADOW_ALPHA: u32 = 0x33;
-// Modern elongated horizontal capsule slider thumb (24x14px over a 5px track).
-const MODERN_SLIDER_THUMB_EXTRA_WIDTH: f32 = 8.0;
-const MODERN_SLIDER_THUMB_MIN_WIDTH: f32 = 24.0;
-const MODERN_SLIDER_THUMB_MIN_HEIGHT: f32 = 14.0;
+// Modern elongated horizontal capsule slider thumb (25x16px over a 5px track).
+const MODERN_SLIDER_THUMB_EXTRA_WIDTH: f32 = 9.0;
+const MODERN_SLIDER_THUMB_MIN_WIDTH: f32 = 25.0;
 
 /// Horizontal thumb width for the active shell style; pointer mapping must use
 /// this width so dragging aligns with the thumb center at 0% and 100%.
@@ -56,11 +55,7 @@ pub fn slider(tokens: &ThemeTokens, view: SliderView) -> Div {
     let pct = view.percent();
     let modern = tokens.is_modern_shell();
     let thumb_width = slider_thumb_width(tokens);
-    let thumb_height = if modern {
-        (tokens.metrics.ui_slider_thumb_size - 2.0).max(MODERN_SLIDER_THUMB_MIN_HEIGHT)
-    } else {
-        tokens.metrics.ui_slider_thumb_size
-    };
+    let thumb_height = tokens.metrics.ui_slider_thumb_size;
     let track_height = if modern {
         (tokens.metrics.ui_slider_track_height - 1.0).max(4.0)
     } else {
@@ -71,35 +66,27 @@ pub fn slider(tokens: &ThemeTokens, view: SliderView) -> Div {
     } else {
         rgba((tokens.ui.text << 8) | SLIDER_TRACK_UNFILLED_ALPHA)
     };
-    let thumb_border = if modern {
-        if tokens.ui.is_light() {
-            rgba((tokens.ui.text << 8) | 0x24)
-        } else {
-            rgba(0xffffff22)
-        }
-    } else {
-        rgba(
-            (tokens.ui.text << 8)
-                | if tokens.ui.is_light() {
-                    SLIDER_THUMB_LIGHT_BORDER_ALPHA
-                } else {
-                    SLIDER_THUMB_DARK_BORDER_ALPHA
-                },
-        )
-    };
+    let classic_thumb_border = rgba(
+        (tokens.ui.text << 8)
+            | if tokens.ui.is_light() {
+                SLIDER_THUMB_LIGHT_BORDER_ALPHA
+            } else {
+                SLIDER_THUMB_DARK_BORDER_ALPHA
+            },
+    );
     let thumb_shadows = if modern {
         vec![
             BoxShadow {
-                color: rgba(0x0000001a).into(),
+                color: rgba(0x0000001c).into(),
                 offset: point(px(0.0), px(0.5)),
-                blur_radius: px(1.0),
+                blur_radius: px(1.2),
                 spread_radius: px(0.0),
                 inset: false,
             },
             BoxShadow {
-                color: rgba(0x0000002e).into(),
-                offset: point(px(0.0), px(1.0)),
-                blur_radius: px(3.0),
+                color: rgba(0x00000026).into(),
+                offset: point(px(0.0), px(1.5)),
+                blur_radius: px(4.0),
                 spread_radius: px(0.0),
                 inset: false,
             },
@@ -152,8 +139,9 @@ pub fn slider(tokens: &ThemeTokens, view: SliderView) -> Div {
                         .w(px(thumb_width))
                         .h(px(thumb_height))
                         .rounded_full()
-                        .border_1()
-                        .border_color(thumb_border)
+                        .when(!modern, |thumb| {
+                            thumb.border_1().border_color(classic_thumb_border)
+                        })
                         .bg(rgb(SLIDER_THUMB_COLOR))
                         .shadow(thumb_shadows)
                         .left(relative(pct))

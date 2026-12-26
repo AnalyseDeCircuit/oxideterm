@@ -427,7 +427,7 @@ pub fn semantic_surface(tokens: &ThemeTokens, options: SurfaceOptions) -> Div {
     // Semantic surfaces keep old Tauri shadows available, but the caller now
     // chooses by native surface kind instead of by migration history.
     // Flat in-plane cards rely on surface stepping and hairline borders rather
-    // than drop shadows (matching Open Vetta / MyPlayerGO).
+    // than drop shadows.
     match options.kind {
         SurfaceKind::ElevatedPopover | SurfaceKind::TerminalOverlay => {
             let overlay = material_surface(tokens, surface, MaterialRole::Popover);
@@ -654,9 +654,8 @@ pub fn theme_card_shadow(tokens: &ThemeTokens) -> Vec<BoxShadow> {
     )
 }
 
-/// Crisp corner radius for the Modern inset workspace sheet (aligned with
-/// MyPlayerGO / Open Vetta) so corners stay refined without biting into dense
-/// terminal, SFTP, or IDE edge content.
+/// Crisp corner radius for the Modern inset workspace sheet so corners stay
+/// refined without biting into dense terminal, SFTP, or IDE edge content.
 pub const MODERN_WORKSPACE_SHEET_RADIUS: f32 = 12.0;
 
 pub fn modern_workspace_sheet_radius(tokens: &ThemeTokens) -> f32 {
