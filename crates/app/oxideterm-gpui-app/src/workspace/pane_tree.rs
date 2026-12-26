@@ -348,15 +348,7 @@ impl WorkspaceApp {
                     .terminal
                     .autosuggest
                     .local_shell_history;
-                let history = self
-                    .local_terminal_histories
-                    .entry(file)
-                    .or_insert_with_key(|file| {
-                        let history = SharedTerminalCommandHistory::default();
-                        history.set_local_shell_history(enabled, || file.commands());
-                        history
-                    })
-                    .clone();
+                let history = self.local_terminal_histories.bind(file, enabled);
                 pane.update(cx, |pane, cx| pane.bind_local_shell_history(history, cx));
             }
             TerminalPaneEvent::SshShellFailed(stage) => {

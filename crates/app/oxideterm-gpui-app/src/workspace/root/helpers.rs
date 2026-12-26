@@ -1192,11 +1192,39 @@ impl WorkspaceApp {
         }
     }
 
-    pub(in crate::workspace) fn persist_session_tree_snapshot(&self) {
+    pub(in crate::workspace) fn enqueue_session_tree_snapshot(&self) -> bool {
         // Build the disk projection inside the SSH runtime so secret-bearing
         // configs and endpoint tokens are never cloned into an app snapshot.
         let persisted = self.node_router.export_persistence_snapshot();
         let path = default_session_tree_path();
+        self.session_retention
+            .tree_writer
+            .pending
+            .lock()
+            .replace((path, persisted))
+            .is_none()
+    }
+
+    pub(in crate::workspace) fn persist_session_tree_snapshot(&self) {
+        self.enqueue_session_tree_snapshot();
+        self.session_retention.tree_writer.flush();
+    }
+}
+
+#[derive(Default)]
+pub(in crate::workspace) struct SessionTreeWriter {
+    pending: parking_lot::Mutex<Option<(std::path::PathBuf, NodeTreePersistenceSnapshot)>>,
+    serial: parking_lot::Mutex<()>,
+}
+
+impl SessionTreeWriter {
+    pub(in crate::workspace) fn flush(&self) {
+        // Take the latest snapshot only after acquiring the writer. An older
+        // background job must never overwrite a later structural edit or quit.
+        let _guard = self.serial.lock();
+        let Some((path, persisted)) = self.pending.lock().take() else {
+            return;
+        };
         if let Err(error) = write_session_tree_snapshot(&path, &persisted) {
             tracing::warn!(
                 path = %path.display(),

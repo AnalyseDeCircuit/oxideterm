@@ -163,9 +163,7 @@ impl WorkspaceApp {
         }
         let local_history = settings.terminal.autosuggest.local_shell_history;
         if previous_settings.terminal.autosuggest.local_shell_history != local_history {
-            for (file, history) in &self.local_terminal_histories {
-                history.set_local_shell_history(local_history, || file.commands());
-            }
+            self.local_terminal_histories.set_enabled(local_history);
             if self.active_terminal_kind(cx)
                 == Some(oxideterm_terminal::TerminalSessionKind::LocalPty)
             {

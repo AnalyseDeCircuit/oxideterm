@@ -1102,7 +1102,7 @@ impl WorkspaceApp {
             terminal_saved_connection_refs: HashMap::new(),
             terminal_command_sender,
             sender_views,
-            local_terminal_histories: HashMap::new(),
+            local_terminal_histories: Default::default(),
             terminal_history_store,
             _terminal_history_updates: terminal_history_updates,
             terminal_history_all_connections: false,
@@ -1470,6 +1470,7 @@ impl WorkspaceApp {
         cx.on_release(|workspace, cx| {
             workspace.mosh_plugin_sessions.set_available(false);
             workspace.et_plugin_sessions.set_available(false);
+            workspace.flush_session_tree_snapshot();
             workspace.flush_main_window_state(cx);
             workspace.flush_palette_mru(cx);
             workspace.shutdown_terminal_trigger_runtime();

@@ -413,8 +413,7 @@ pub(crate) struct WorkspaceApp {
         HashMap<TerminalSessionId, oxideterm_terminal_triggers::SavedConnectionRef>,
     terminal_command_sender: Entity<terminal_command_sender::TerminalCommandSenderEntity>,
     sender_views: terminal_command_sender::compact::SenderViews<Self>,
-    local_terminal_histories:
-        HashMap<oxideterm_terminal::LocalShellHistoryFile, SharedTerminalCommandHistory>,
+    local_terminal_histories: oxideterm_gpui_terminal::LocalShellHistories,
     terminal_history_store: TerminalHistoryStore,
     _terminal_history_updates: Task<()>,
     terminal_history_all_connections: bool,

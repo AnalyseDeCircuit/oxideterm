@@ -436,9 +436,12 @@ impl WorkspaceApp {
             let _ = forwarding_registry.remove(&forwarding_session_id).await;
         });
 
+        let batching = self.tab_host.read(cx).closing_batch;
         let node_id = self.workspace_runtime.update(cx, |runtime, cx| {
             let removed = runtime.unregister_ssh_terminal_session(session_id);
-            runtime.sync_background_timers(cx);
+            if !batching {
+                runtime.sync_background_timers(cx);
+            }
             removed
         });
         if node_id.is_some() {
@@ -449,26 +452,29 @@ impl WorkspaceApp {
         // that the node-owned SSH transport died, and probing on the last
         // terminal close can incorrectly drive the node into LinkDown.
         let mut projection_changed = false;
-        for (projected_node_id, node) in &mut self.ssh_nodes {
-            if node_id
-                .as_ref()
-                .is_some_and(|runtime_node_id| runtime_node_id != projected_node_id)
-            {
-                continue;
+        let mut remove = |ids: &mut Vec<TerminalSessionId>| {
+            let terminal_count = ids.len();
+            ids.retain(|id| *id != session_id);
+            projection_changed |= ids.len() != terminal_count;
+        };
+        if let Some(id) = &node_id {
+            if let Some(node) = self.ssh_nodes.get_mut(id) {
+                remove(&mut node.terminal_ids);
             }
-            let terminal_count = node.terminal_ids.len();
-            node.terminal_ids.retain(|id| *id != session_id);
-            projection_changed |= node.terminal_ids.len() != terminal_count;
+        } else {
+            // The runtime mapping may already be gone during teardown.
+            for node in self.ssh_nodes.values_mut() {
+                remove(&mut node.terminal_ids);
+            }
         }
         if projection_changed {
-            self.persist_session_tree_snapshot();
+            self.schedule_session_tree_snapshot(cx);
         }
         if let Some(node_id) = node_id
-            && self
+            && !self
                 .workspace_runtime
                 .read(cx)
-                .ssh_terminal_session_ids_for_node(&node_id)
-                .is_empty()
+                .has_ssh_terminal_for_node(&node_id)
         {
             self.close_embedded_sftp_for_node(&node_id, cx);
         }
@@ -753,10 +759,37 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(index) = self.tabs(cx).iter().position(|tab| tab.id == tab_id) else {
+        let Some(index) = self.tab_index_by_id(tab_id, cx) else {
             return;
         };
         self.close_tab_at_index(index, window, cx);
+    }
+
+    fn close_tab_batch(&mut self, ids: Vec<TabId>, window: &mut Window, cx: &mut Context<Self>) {
+        let previous = self.active_tab_id(cx);
+        let count = self.tabs(cx).len();
+        let batch = ids.len() > 1 && !self.tab_host.read(cx).closing_batch;
+        if batch {
+            self.tab_host
+                .update(cx, |host, _| host.closing_batch = true);
+        }
+        // Each close still runs its own guards, lease release and animation.
+        for id in ids {
+            self.close_tab_by_id(id, window, cx);
+        }
+        if batch {
+            let removed = self.tabs(cx).len() < count;
+            if removed {
+                self.remove_empty_workspace_tabs(Some(window), cx);
+            }
+            self.tab_host
+                .update(cx, |host, _| host.closing_batch = false);
+            if removed {
+                self.workspace_runtime
+                    .update(cx, |runtime, cx| runtime.sync_background_timers(cx));
+                self.sync_after_tab_removal(previous, self.active_tab_id(cx), Some(window), cx);
+            }
+        }
     }
 
     pub(in crate::workspace) fn request_close_other_tabs_or_active_pane(
@@ -884,7 +917,7 @@ impl WorkspaceApp {
             let tab_host = self.tab_host.read(cx);
             tab_ids
                 .iter()
-                .filter_map(|tab_id| self.tabs(cx).iter().find(|tab| tab.id == *tab_id))
+                .filter_map(|tab_id| tab_host.tab_by_id(*tab_id))
                 .filter_map(|tab| tab.root_pane.as_ref())
                 .flat_map(|root_pane| {
                     let mut pane_ids = Vec::new();
@@ -917,9 +950,7 @@ impl WorkspaceApp {
                     self.close_tab_by_id(tab_id, window, cx);
                 }
                 LocalTerminalCloseCheck::Batch { tab_ids } => {
-                    for tab_id in tab_ids {
-                        self.close_tab_by_id(tab_id, window, cx);
-                    }
+                    self.close_tab_batch(tab_ids, window, cx);
                 }
             }
             return;
@@ -980,9 +1011,7 @@ impl WorkspaceApp {
                     });
                     cx.notify();
                 } else {
-                    for tab_id in tab_ids {
-                        self.close_tab_by_id(tab_id, window, cx);
-                    }
+                    self.close_tab_batch(tab_ids, window, cx);
                 }
             }
         }
@@ -1083,9 +1112,7 @@ impl WorkspaceApp {
                 );
             }
             TabCloseConfirm::LocalChildProcessBatch { tab_ids } => {
-                for tab_id in tab_ids {
-                    self.close_tab_by_id(tab_id, window, cx);
-                }
+                self.close_tab_batch(tab_ids, window, cx);
             }
         }
     }
@@ -1269,7 +1296,7 @@ impl WorkspaceApp {
             .authority
             .update(cx, |runtime, _cx| runtime.revoke_app_surface(tab.id));
         self.apply_tab_mount_cleanup(mount_cleanup, window.as_deref_mut(), cx);
-        self.sync_host_tools_lifecycle(false, cx);
+        let batching = self.tab_host.read(cx).closing_batch;
         if self
             .tab_context_menu
             .as_ref()
@@ -1354,8 +1381,36 @@ impl WorkspaceApp {
             self.close_terminal_pane(&pane_id, cx);
         }
 
+        if !batching {
+            self.sync_after_tab_removal(
+                previous_active_tab_id,
+                next_active_tab_id,
+                window.as_deref_mut(),
+                cx,
+            );
+        }
+        if let Some(exiting_visual) = exiting_visual {
+            self.begin_tab_visual_exit(exiting_visual, cx);
+        }
+        if !batching {
+            self.remove_empty_workspace_tabs(window, cx);
+        }
+    }
+
+    fn sync_after_tab_removal(
+        &mut self,
+        previous_active_tab_id: Option<TabId>,
+        next_active_tab_id: Option<TabId>,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
         self.sync_collapsed_workspace_tabs(cx);
         self.sync_session_retention(cx);
+        let host = self.tab_host.read(cx);
+        if host.synced_main_tabs == [host.group_selection(false), host.group_selection(true)] {
+            // Otherwise the visible-tab transition below already updates these consumers.
+            self.sync_host_tools_lifecycle(false, cx);
+        }
         self.apply_main_window_active_tab_change(previous_active_tab_id, next_active_tab_id, cx);
         self.sync_active_tab_surface(cx);
         self.needs_active_pane_focus = self
@@ -1363,13 +1418,18 @@ impl WorkspaceApp {
             .is_some_and(|tab| is_terminal_tab_kind(&tab.kind));
         // A closed shell has no window to focus. The surviving main window
         // observes the session change and consumes needs_active_pane_focus.
-        if let Some(window) = window.as_deref_mut() {
+        if let Some(window) = window {
             self.focus_active_pane(window, cx);
             self.reveal_active_tab(window, cx);
         }
-        if let Some(exiting_visual) = exiting_visual {
-            self.begin_tab_visual_exit(exiting_visual, cx);
-        }
+        cx.notify();
+    }
+
+    fn remove_empty_workspace_tabs(
+        &mut self,
+        mut window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
         let empty = self
             .tabs(cx)
             .iter()
@@ -1385,7 +1445,6 @@ impl WorkspaceApp {
                 self.finish_tab_removal(transition, None, window.as_deref_mut(), cx);
             }
         }
-        cx.notify();
     }
 
     pub(super) fn tab_exit_visual(

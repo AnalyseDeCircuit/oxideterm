@@ -11,6 +11,7 @@ const RECORDING_ELAPSED_TICK_INTERVAL: Duration = Duration::from_millis(530);
 pub(in crate::workspace) struct WorkspaceTabHostEntity {
     layout: TabLayout<TabAffinity, TabMount>,
     pub(super) standalone_surface_revision: u64,
+    pub(super) closing_batch: bool,
     pub(super) synced_main_tabs: [Option<TabId>; 2],
     next_session_id: u64,
     panes: HashMap<PaneId, Entity<TerminalPane>>,
@@ -90,6 +91,7 @@ pub(in crate::workspace) struct TabReturnTransition {
 
 #[derive(Clone, Copy)]
 struct TerminalPaneWindowAffinity {
+    session_id: TerminalSessionId,
     missed_output: bool,
     home: AnyWindowHandle,
     current: AnyWindowHandle,
@@ -155,6 +157,7 @@ impl WorkspaceTabHostEntity {
         Self {
             layout: TabLayout::default(),
             standalone_surface_revision: 0,
+            closing_batch: false,
             synced_main_tabs: [None; 2],
             next_session_id: 1,
             panes: HashMap::new(),
@@ -390,6 +393,7 @@ impl WorkspaceTabHostEntity {
         self.pane_window_affinities.insert(
             pane_id,
             TerminalPaneWindowAffinity {
+                session_id,
                 missed_output: false,
                 home: window_handle,
                 current: window_handle,
@@ -444,10 +448,10 @@ impl WorkspaceTabHostEntity {
         pane_id: PaneId,
     ) -> Option<Entity<TerminalPane>> {
         self.pane_subscriptions.remove(&pane_id);
-        self.pane_window_affinities.remove(&pane_id);
         if let Some(session_id) = self.unbind_terminal_location_for_pane(pane_id) {
             self.local_sessions.remove(&session_id);
         }
+        self.pane_window_affinities.remove(&pane_id);
         self.panes.remove(&pane_id)
     }
 
@@ -513,6 +517,15 @@ impl WorkspaceTabHostEntity {
         &self,
         pane_id: PaneId,
     ) -> Option<TerminalSessionId> {
+        if let Some(binding) = self.pane_window_affinities.get(&pane_id)
+            && self
+                .terminal_locations
+                .get(&binding.session_id)
+                .is_some_and(|location| location.pane_id == pane_id)
+        {
+            return Some(binding.session_id);
+        }
+        // Layouts can bind a location before its pane is mounted.
         self.terminal_locations
             .iter()
             .find_map(|(session_id, location)| (location.pane_id == pane_id).then_some(*session_id))
@@ -522,12 +535,7 @@ impl WorkspaceTabHostEntity {
         &mut self,
         pane_id: PaneId,
     ) -> Option<TerminalSessionId> {
-        let session_id = self
-            .terminal_locations
-            .iter()
-            .find_map(|(session_id, location)| {
-                (location.pane_id == pane_id).then_some(*session_id)
-            })?;
+        let session_id = self.terminal_session_id_for_pane(pane_id)?;
         self.terminal_locations.remove(&session_id);
         self.invalidate_affinities();
         Some(session_id)

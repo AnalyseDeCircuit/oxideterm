@@ -71,6 +71,10 @@ impl WorkspaceRuntimeEntity {
             .collect()
     }
 
+    pub fn has_ssh_terminal_for_node(&self, node_id: &NodeId) -> bool {
+        self.terminal_ssh_nodes.values().any(|id| id == node_id)
+    }
+
     pub fn ssh_terminal_session_ids_for_node(&self, node_id: &NodeId) -> Vec<TerminalSessionId> {
         let mut session_ids = self
             .terminal_ssh_nodes

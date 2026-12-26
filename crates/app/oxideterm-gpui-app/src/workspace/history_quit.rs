@@ -38,6 +38,7 @@ fn start_app_quit(cx: &mut App) {
     for session in &sessions {
         session.update(cx, |workspace, cx| {
             workspace.finish_settings_slider_drag(cx);
+            workspace.flush_session_tree_snapshot();
             workspace.stop_ai_for_quit(cx);
         });
     }

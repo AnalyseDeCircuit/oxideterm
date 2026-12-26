@@ -94,6 +94,50 @@ pub struct SharedTerminalCommandHistory {
     state: Arc<Mutex<TerminalCommandHistoryState>>,
 }
 
+/// Panes own live histories. Only a small recent set survives its last pane.
+#[derive(Default)]
+pub struct LocalShellHistories {
+    files: HashMap<
+        oxideterm_terminal::LocalShellHistoryFile,
+        std::sync::Weak<Mutex<TerminalCommandHistoryState>>,
+    >,
+    recent: std::collections::VecDeque<SharedTerminalCommandHistory>,
+}
+
+impl LocalShellHistories {
+    pub fn bind(
+        &mut self,
+        file: oxideterm_terminal::LocalShellHistoryFile,
+        enabled: bool,
+    ) -> SharedTerminalCommandHistory {
+        const RECENT_FILES: usize = 8;
+        let history = if let Some(state) = self.files.get(&file).and_then(std::sync::Weak::upgrade)
+        {
+            self.recent
+                .retain(|entry| !Arc::ptr_eq(&entry.state, &state));
+            SharedTerminalCommandHistory { state }
+        } else {
+            let history = SharedTerminalCommandHistory::default();
+            history.set_local_shell_history(enabled, || file.commands());
+            self.files.insert(file, Arc::downgrade(&history.state));
+            history
+        };
+        self.recent.push_front(history.clone());
+        self.recent.truncate(RECENT_FILES);
+        self.files.retain(|_, state| state.strong_count() != 0);
+        history
+    }
+
+    pub fn set_enabled(&self, enabled: bool) {
+        for (file, history) in &self.files {
+            if let Some(state) = history.upgrade() {
+                SharedTerminalCommandHistory { state }
+                    .set_local_shell_history(enabled, || file.commands());
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 struct TerminalCommandHistoryState {
     records: Vec<TerminalAutosuggestCommandRecord>,

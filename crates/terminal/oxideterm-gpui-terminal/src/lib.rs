@@ -27,9 +27,9 @@ pub use background_cache::{
     BackgroundImageRenderCache, BackgroundImageTargetSize, background_display_target,
 };
 pub use command_facts::{
-    SharedTerminalCommandHistory, TerminalAiCommandRecord, TerminalAutosuggestCommandRecord,
-    TerminalAutosuggestInputState, TerminalCommandFact, TerminalCommandFactStatus,
-    TerminalHistoryStore,
+    LocalShellHistories, SharedTerminalCommandHistory, TerminalAiCommandRecord,
+    TerminalAutosuggestCommandRecord, TerminalAutosuggestInputState, TerminalCommandFact,
+    TerminalCommandFactStatus, TerminalHistoryStore,
 };
 pub use oxideterm_gpui_terminal_view::metrics::TerminalCjkLoader;
 pub use oxideterm_gpui_terminal_view::theme::terminal_highlight_rules;
