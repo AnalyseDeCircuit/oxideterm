@@ -50,6 +50,9 @@ impl AiBackgroundHost for DesktopTasks {
     fn snapshots_for_owner(&self, conversation_id: &str) -> Vec<BackgroundTaskSnapshot> {
         self.runtime.snapshots_for_owner(conversation_id)
     }
+    fn recent_active(&self, conversation_id: &str, limit: usize) -> Vec<BackgroundTaskSnapshot> {
+        self.runtime.recent_active(conversation_id, limit)
+    }
     fn snapshot(&self, id: &BackgroundTaskId) -> Option<BackgroundTaskSnapshot> {
         self.runtime.snapshot(id)
     }

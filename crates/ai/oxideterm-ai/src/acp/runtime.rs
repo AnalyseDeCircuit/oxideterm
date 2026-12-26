@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     fmt,
     path::PathBuf,
     sync::{
@@ -36,6 +36,40 @@ pub enum AcpControlOperation {
     Mode,
 }
 
+/// Only the first pending line schedules a foreground delivery. Protocol traffic
+/// stays on its original ordered channel and is never dropped with diagnostics.
+#[derive(Clone, Default)]
+pub struct AcpDiagnosticBatch(Arc<Mutex<VecDeque<String>>>);
+
+impl AcpDiagnosticBatch {
+    const LIMIT: usize = 100;
+
+    fn push(&self, line: String) -> bool {
+        let mut pending = self.0.lock();
+        let wake = pending.is_empty();
+        if pending.len() == Self::LIMIT {
+            pending.pop_front();
+        }
+        pending.push_back(line);
+        wake
+    }
+
+    pub fn drain_into(&self, history: &mut VecDeque<String>) {
+        let mut pending = self.0.lock();
+        let excess = (history.len() + pending.len()).saturating_sub(Self::LIMIT);
+        history.drain(..excess);
+        history.append(&mut pending);
+    }
+}
+
+impl From<String> for AcpDiagnosticBatch {
+    fn from(line: String) -> Self {
+        let batch = Self::default();
+        batch.push(line);
+        batch
+    }
+}
+
 /// Events produced by the persistent ACP connection owner.
 pub enum AcpManagedEvent {
     ConnectionState {
@@ -47,7 +81,7 @@ pub enum AcpManagedEvent {
     Diagnostic {
         agent_id: String,
         connection_id: u64,
-        message: String,
+        messages: AcpDiagnosticBatch,
     },
     AuthenticationMethods {
         agent_id: String,
@@ -700,20 +734,20 @@ async fn run_connection(
             return;
         }
     };
-    const DIAGNOSTIC_CHANNEL_CAPACITY: usize = 100;
-
-    let (diagnostic_tx, mut diagnostic_rx) = mpsc::channel(DIAGNOSTIC_CHANNEL_CAPACITY);
+    let (diagnostic_tx, mut diagnostic_rx) = mpsc::channel(AcpDiagnosticBatch::LIMIT);
     let diagnostic_agent_id = agent_id.clone();
     let diagnostic_event_tx = event_tx.clone();
     let diagnostic_relay = tokio::spawn(async move {
+        let messages = AcpDiagnosticBatch::default();
         while let Some(message) = diagnostic_rx.recv().await {
-            if diagnostic_event_tx
-                .send(AcpManagedEvent::Diagnostic {
-                    agent_id: diagnostic_agent_id.clone(),
-                    connection_id,
-                    message,
-                })
-                .is_err()
+            if messages.push(message)
+                && diagnostic_event_tx
+                    .send(AcpManagedEvent::Diagnostic {
+                        agent_id: diagnostic_agent_id.clone(),
+                        connection_id,
+                        messages: messages.clone(),
+                    })
+                    .is_err()
             {
                 break;
             }
@@ -843,7 +877,7 @@ async fn run_connection_commands(
                                 let _ = event_tx.send(AcpManagedEvent::Diagnostic {
                                     agent_id: agent_id.clone(),
                                     connection_id,
-                                    message: "The ACP agent does not advertise the transport required by an OxideTerm MCP server.".to_string(),
+                                    messages: "The ACP agent does not advertise the transport required by an OxideTerm MCP server.".to_string().into(),
                                 });
                             }
                             let session = match runtime
@@ -1305,6 +1339,25 @@ fn hash_component(hasher: &mut Sha256, component: &[u8]) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn diagnostic_burst_wakes_once_and_retains_the_latest_lines_in_order() {
+        use super::*;
+        let batch = AcpDiagnosticBatch::default();
+        let mut history = VecDeque::from(["old".to_string()]);
+        for n in 0..125 {
+            assert_eq!(batch.push(n.to_string()), n == 0);
+        }
+        batch.drain_into(&mut history);
+        assert_eq!(
+            history,
+            (25..125).map(|n| n.to_string()).collect::<VecDeque<_>>()
+        );
+        assert!(batch.push("125".into()));
+        batch.drain_into(&mut history);
+        assert_eq!(history.front().unwrap(), "26");
+        assert_eq!(history.back().unwrap(), "125");
+    }
+
     #[test]
     fn image_input_acp_requires_negotiation_and_emits_native_content() {
         use super::*;

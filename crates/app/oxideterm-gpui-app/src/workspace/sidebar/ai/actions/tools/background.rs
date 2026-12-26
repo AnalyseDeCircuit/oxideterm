@@ -9,7 +9,7 @@ impl WorkspaceApp {
     ) {
         let (events, requests) = self.ai.background.read(cx).drain_tool_events(&self.i18n);
         for request in requests {
-            if request.response.is_closed() {
+            if request.response.is_closed() || request.execution.is_cancelled() {
                 continue;
             }
             let context = request.execution.audit_context.clone();

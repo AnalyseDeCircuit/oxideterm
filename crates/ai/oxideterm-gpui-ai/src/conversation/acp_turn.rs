@@ -217,7 +217,7 @@ impl<Node: Clone + Eq + Hash + 'static, Terminal: Clone + 'static>
                     tool_session_id,
                     conversation_id: conversation_id.clone(),
                     assistant_id: assistant_id.clone(),
-                    cancelled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                    cancelled: tokio::sync::watch::Sender::new(false),
                 },
                 request: oxideterm_ai::AcpManagedPromptRequest {
                     images,

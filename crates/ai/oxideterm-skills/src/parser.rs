@@ -31,11 +31,43 @@ pub struct ParsedSkill {
 
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn parse_skill_file(path: &Path) -> Result<ParsedSkill, SkillRegistryError> {
-    let bytes = std::fs::read(path).map_err(|source| SkillRegistryError::Io {
+    let bytes = read_bounded(path, MAX_SKILL_FILE_BYTES)?;
+    parse_skill(path, &bytes)
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn current_version_matches(
+    path: &Path,
+    expected: &str,
+) -> Result<bool, SkillRegistryError> {
+    let bytes = read_bounded(path, MAX_SKILL_FILE_BYTES)?;
+    Ok(bytes.len() <= MAX_SKILL_FILE_BYTES && content_hash(&bytes) == expected)
+}
+
+fn content_hash(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, SkillRegistryError> {
+    use std::io::Read;
+    let io_error = |source| SkillRegistryError::Io {
         path: path.to_path_buf(),
         source,
-    })?;
-    parse_skill(path, &bytes)
+    };
+    if !std::fs::metadata(path).map_err(io_error)?.is_file() {
+        return Err(SkillRegistryError::Invalid {
+            path: path.to_path_buf(),
+            message: "expected a regular file".into(),
+        });
+    }
+    let file = std::fs::File::open(path).map_err(io_error)?;
+    // The extra byte detects oversize files even if they grow after opening.
+    let mut bytes = Vec::new();
+    file.take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(io_error)?;
+    Ok(bytes)
 }
 
 pub fn parse_skill(path: &Path, bytes: &[u8]) -> Result<ParsedSkill, SkillRegistryError> {
@@ -77,7 +109,7 @@ pub fn parse_skill(path: &Path, bytes: &[u8]) -> Result<ParsedSkill, SkillRegist
             message: "skill name must match its parent directory".to_string(),
         });
     }
-    let content_hash = format!("{:x}", Sha256::digest(bytes));
+    let content_hash = content_hash(bytes);
     Ok(ParsedSkill {
         name: metadata.name,
         description: metadata.description.trim().to_string(),

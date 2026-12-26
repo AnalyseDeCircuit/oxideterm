@@ -5,8 +5,10 @@ use std::{collections::BTreeMap, path::Path};
 
 use crate::{
     SkillCatalogEntry, SkillDiagnostic, SkillDiagnosticKind, SkillDiscoveryOptions, SkillRecord,
-    SkillRegistryError, discovery::discovery_roots, model::MAX_RESOURCE_BYTES,
-    parser::parse_skill_file,
+    SkillRegistryError,
+    discovery::discovery_roots,
+    model::MAX_RESOURCE_BYTES,
+    parser::{ParsedSkill, parse_skill_file, read_bounded},
 };
 
 #[derive(Clone, Debug, Default)]
@@ -104,12 +106,49 @@ impl SkillRegistry {
     }
 
     pub fn load(&self, id: &str) -> Result<String, SkillRegistryError> {
-        let skill = self
-            .skills
-            .get(id)
-            .filter(|skill| skill.enabled)
+        Ok(self.load_parsed(id)?.body)
+    }
+
+    fn load_parsed(&self, id: &str) -> Result<ParsedSkill, SkillRegistryError> {
+        parse_skill_file(self.checked_path(id)?)
+    }
+
+    fn checked_path(&self, id: &str) -> Result<&Path, SkillRegistryError> {
+        let record = self
+            .enabled_record(id)
             .ok_or_else(|| SkillRegistryError::NotFound(id.to_string()))?;
-        Ok(parse_skill_file(&skill.skill_path)?.body)
+        // Discovery admitted this canonical file, not a later redirection.
+        let path =
+            std::fs::canonicalize(&record.skill_path).map_err(|source| SkillRegistryError::Io {
+                path: record.skill_path.clone(),
+                source,
+            })?;
+        if path != record.skill_path {
+            return Err(SkillRegistryError::ResourceOutsideRoot);
+        }
+        Ok(&record.skill_path)
+    }
+
+    /// Publish metadata from exactly the bytes returned to the conversation.
+    pub fn load_current(&mut self, id: &str) -> Result<ParsedSkill, SkillRegistryError> {
+        let parsed = self.load_parsed(id)?;
+        let record = self.skills.get_mut(id).expect("enabled record just loaded");
+        if record.content_hash != parsed.content_hash {
+            record.content_hash.clone_from(&parsed.content_hash);
+            record.description.clone_from(&parsed.description);
+            record.compatibility.clone_from(&parsed.compatibility);
+        }
+        Ok(parsed)
+    }
+
+    pub fn version_matches(&self, id: &str, expected: &str) -> Result<bool, SkillRegistryError> {
+        if !self
+            .enabled_record(id)
+            .is_some_and(|record| record.content_hash == expected)
+        {
+            return Ok(false);
+        }
+        crate::parser::current_version_matches(self.checked_path(id)?, expected)
     }
 
     pub fn read_resource(
@@ -132,10 +171,7 @@ impl SkillRegistry {
         if !candidate.starts_with(&skill.root) || candidate == skill.skill_path {
             return Err(SkillRegistryError::ResourceOutsideRoot);
         }
-        let bytes = std::fs::read(&candidate).map_err(|source| SkillRegistryError::Io {
-            path: candidate,
-            source,
-        })?;
+        let bytes = read_bounded(&candidate, MAX_RESOURCE_BYTES)?;
         if bytes.len() > MAX_RESOURCE_BYTES {
             return Err(SkillRegistryError::ResourceTooLarge);
         }

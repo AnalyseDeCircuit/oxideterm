@@ -11,17 +11,16 @@ pub struct AcpApplicationToolTurn {
     pub tool_session_id: ToolSessionId,
     pub conversation_id: String,
     pub assistant_id: String,
-    pub cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub cancelled: tokio::sync::watch::Sender<bool>,
 }
 
 impl AcpApplicationToolTurn {
     pub fn cancel(&self) {
-        self.cancelled
-            .store(true, std::sync::atomic::Ordering::Release);
+        self.cancelled.send_replace(true);
     }
 
     pub fn is_cancelled(&self) -> bool {
-        self.cancelled.load(std::sync::atomic::Ordering::Acquire)
+        *self.cancelled.borrow()
     }
 }
 
@@ -37,7 +36,7 @@ pub async fn handle_acp_application_tool_call(
         ));
         return;
     };
-    if turn.is_cancelled() {
+    if turn.is_cancelled() || !call.is_current() {
         respond_to_cancelled_acp_tool(call);
         return;
     }
@@ -63,7 +62,8 @@ pub async fn handle_acp_application_tool_call(
     };
 
     let status_source = StatusCall::from_parsed(&status_call, &canonical_arguments);
-    if let Some(executed) = preflight_ai_tool(
+    let mut cancellation = turn.cancelled.subscribe();
+    let preflight = preflight_ai_tool(
         &turn.ui_tx,
         turn.generation,
         &turn.tool_session_id,
@@ -72,9 +72,16 @@ pub async fn handle_acp_application_tool_call(
         call.id.clone(),
         call.name.clone(),
         &canonical_arguments,
-    )
-    .await
-    {
+    );
+    let preflight = tokio::select! {
+        biased;
+        _ = cancellation.wait_for(|cancelled| *cancelled) => {
+            respond_to_cancelled_acp_tool(call);
+            return;
+        }
+        result = preflight => result,
+    };
+    if let Some(executed) = preflight {
         let _ = send_ai_tool_status(
             &turn.ui_tx,
             turn.generation,
@@ -136,7 +143,14 @@ pub async fn handle_acp_application_tool_call(
                 },
             )
             .is_err()
-                || !approval_rx.await.unwrap_or(false)
+                || !tokio::select! {
+                    biased;
+                    _ = cancellation.wait_for(|cancelled| *cancelled) => {
+                        respond_to_cancelled_acp_tool(call);
+                        return;
+                    }
+                    approved = approval_rx => approved.unwrap_or(false),
+                }
             {
                 let _ = send_ai_tool_status(
                     &turn.ui_tx,
@@ -156,7 +170,7 @@ pub async fn handle_acp_application_tool_call(
                     "Tool call rejected by user.",
                 )
             } else {
-                if turn.is_cancelled() {
+                if turn.is_cancelled() || !call.is_current() {
                     respond_to_cancelled_acp_tool(call);
                     return;
                 }
@@ -202,7 +216,7 @@ pub async fn handle_acp_application_tool_call(
             }
         }
         crate::AiPolicyDecisionKind::Allow => {
-            if turn.is_cancelled() {
+            if turn.is_cancelled() || !call.is_current() {
                 respond_to_cancelled_acp_tool(call);
                 return;
             }

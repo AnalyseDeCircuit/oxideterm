@@ -33,7 +33,7 @@ use agent_client_protocol::{
         },
     },
 };
-use futures::{AsyncBufReadExt, AsyncWriteExt, FutureExt, StreamExt, pin_mut};
+use futures::{AsyncBufReadExt, AsyncWriteExt, FutureExt, pin_mut};
 use thiserror::Error;
 use tokio::sync::{mpsc, oneshot};
 use zeroize::{Zeroize, ZeroizeOnDrop};
@@ -840,17 +840,7 @@ impl<R: Role> ConnectTo<R> for AcpStdioLauncher {
         let mut child = AcpChildGuard(child);
         let stderr_future = async move {
             if let Some(stderr) = stderr {
-                let mut lines = futures::io::BufReader::new(stderr).lines();
-                while let Some(line) = lines.next().await {
-                    let Ok(line) = line else {
-                        break;
-                    };
-                    if let Some(diagnostic_tx) = diagnostic_tx.as_ref() {
-                        // Diagnostics are best-effort. A noisy agent must not
-                        // grow an unbounded queue behind the GPUI consumer.
-                        let _ = diagnostic_tx.try_send(sanitize_acp_diagnostic_line(&line));
-                    }
-                }
+                drain_acp_stderr(futures::io::BufReader::new(stderr), diagnostic_tx.as_ref()).await;
             }
         };
         let incoming = Box::pin(futures::io::BufReader::new(stdout).lines());
@@ -928,6 +918,55 @@ pub fn build_acp_stdio_launcher(
         config,
         diagnostic_tx: None,
     })
+}
+
+async fn drain_acp_stderr(
+    mut reader: impl futures::io::AsyncBufRead + Unpin,
+    diagnostics: Option<&mpsc::Sender<String>>,
+) {
+    // Do not redact a partial secret or interpret the tail of a long line as a new one.
+    const MAX_RAW_LINE: usize = 8192;
+    let mut line = zeroize::Zeroizing::new(Vec::new());
+    let mut discard = false;
+    let mut processed = 0;
+    while let Ok(bytes) = reader.fill_buf().await {
+        let eof = bytes.is_empty();
+        let newline = bytes.iter().position(|&b| b == b'\n');
+        let end = newline.unwrap_or(bytes.len());
+        if !discard && diagnostics.is_some() {
+            if line.len() + end > MAX_RAW_LINE {
+                discard = true;
+            } else {
+                line.extend_from_slice(&bytes[..end]);
+            }
+        }
+        if newline.is_some() || eof {
+            if !discard
+                && (!eof || !line.is_empty())
+                && let Some(sender) = diagnostics
+                && let Ok(text) = std::str::from_utf8(&line)
+                && let Ok(permit) = sender.try_reserve()
+            {
+                permit.send(sanitize_acp_diagnostic_line(
+                    text.strip_suffix('\r').unwrap_or(text),
+                ));
+            }
+            line.as_mut_slice().zeroize();
+            line.clear();
+            discard = false;
+        }
+        if eof {
+            break;
+        }
+        let consumed = end + usize::from(newline.is_some());
+        reader.consume_unpin(consumed);
+        processed += consumed;
+        if processed >= 64 * 1024 {
+            // Keep protocol I/O responsive even if the child never stops writing stderr.
+            tokio::task::yield_now().await;
+            processed = 0;
+        }
+    }
 }
 
 fn sanitize_acp_diagnostic_line(line: &str) -> String {
@@ -1993,6 +2032,20 @@ mod tests {
         assert!(!sanitized.contains(raw_secret));
         assert!(sanitized.contains("Authorization: Bearer [REDACTED]"));
         assert!(sanitized.len() <= 2 * 1024 + '…'.len_utf8());
+
+        let input = format!(
+            "{}{}\nready\r\n{oversized}\nlast",
+            "x".repeat(100_000),
+            raw_secret
+        );
+        let (tx, mut rx) = mpsc::channel(4);
+        futures::executor::block_on(drain_acp_stderr(
+            futures::io::BufReader::with_capacity(37, input.as_bytes()),
+            Some(&tx),
+        ));
+        assert_eq!(rx.try_recv().unwrap(), "ready");
+        assert_eq!(rx.try_recv().unwrap(), sanitized);
+        assert_eq!(rx.try_recv().unwrap(), "last");
     }
 
     #[test]

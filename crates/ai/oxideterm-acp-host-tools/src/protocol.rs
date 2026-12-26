@@ -1,4 +1,7 @@
-use std::{collections::HashMap, sync::RwLock};
+use std::{
+    collections::HashMap,
+    sync::{Arc, RwLock, Weak},
+};
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -17,6 +20,7 @@ pub(crate) struct AcpHostToolsProtocol {
 }
 
 struct AcpHostToolCatalog {
+    turn: Arc<()>,
     definitions: Vec<AcpHostToolDefinition>,
     execution_names: HashMap<String, String>,
 }
@@ -28,6 +32,7 @@ impl AcpHostToolCatalog {
             .map(|definition| (definition.name.clone(), definition.execution_name.clone()))
             .collect();
         Self {
+            turn: Arc::new(()),
             definitions,
             execution_names,
         }
@@ -63,7 +68,17 @@ impl AcpHostToolsProtocol {
             .into()
     }
 
-    pub(crate) async fn handle_message(&self, request: Value) -> ProtocolResponse {
+    pub(crate) fn turn(&self) -> Weak<()> {
+        Arc::downgrade(
+            &self
+                .catalog
+                .read()
+                .expect("ACP tool catalog read lock")
+                .turn,
+        )
+    }
+
+    pub(crate) async fn handle_message(&self, request: Value, turn: Weak<()>) -> ProtocolResponse {
         let Some(object) = request.as_object() else {
             return ProtocolResponse::json(json_rpc_error(
                 Value::Null,
@@ -115,22 +130,31 @@ impl AcpHostToolsProtocol {
                     .collect::<Vec<_>>();
                 ProtocolResponse::json(json_rpc_result(id, json!({ "tools": tools })))
             }
-            "tools/call" => self.handle_tool_call(id, &request).await,
+            "tools/call" => self.handle_tool_call(id, &request, turn).await,
             _ => ProtocolResponse::json(json_rpc_error(id, -32601, "MCP method not found.")),
         }
     }
 
-    async fn handle_tool_call(&self, id: Value, request: &Value) -> ProtocolResponse {
+    async fn handle_tool_call(
+        &self,
+        id: Value,
+        request: &Value,
+        turn: Weak<()>,
+    ) -> ProtocolResponse {
         let Some(name) = request.pointer("/params/name").and_then(Value::as_str) else {
             return ProtocolResponse::json(json_rpc_error(id, -32602, "Tool name is required."));
         };
-        let execution_name = self
-            .catalog
-            .read()
-            .expect("ACP tool catalog read lock")
-            .execution_names
-            .get(name)
-            .cloned();
+        let execution_name = {
+            let catalog = self.catalog.read().expect("ACP tool catalog read lock");
+            if turn.strong_count() == 0 {
+                return ProtocolResponse::json(json_rpc_error(
+                    id,
+                    -32603,
+                    "The OxideTerm ACP tool turn is no longer active.",
+                ));
+            }
+            catalog.execution_names.get(name).cloned()
+        };
         let Some(execution_name) = execution_name else {
             return ProtocolResponse::json(json_rpc_error(
                 id,
@@ -154,6 +178,7 @@ impl AcpHostToolsProtocol {
             uuid::Uuid::new_v4().to_string(),
             execution_name,
             arguments,
+            turn,
             response_tx,
         );
         if let Err(error) = self.call_tx.try_send(call) {
@@ -225,6 +250,29 @@ mod tests {
     use crate::AcpHostToolDefinition;
 
     #[tokio::test]
+    async fn replacing_identical_tools_invalidates_queued_and_slow_requests() {
+        let (tx, mut rx) = mpsc::channel(2);
+        let tools = vec![AcpHostToolDefinition::new("inspect", "Inspect", json!({}))];
+        let protocol = AcpHostToolsProtocol::new(tools.clone(), tx, "Bearer test");
+        let request = json!({"id": 1, "method": "tools/call", "params": {"name": "inspect"}});
+        let slow = protocol.turn();
+        let pending = protocol.handle_message(request.clone(), protocol.turn());
+        tokio::pin!(pending);
+        tokio::select! {
+            biased;
+            _ = &mut pending => panic!("queued call must wait for a response"),
+            _ = std::future::ready(()) => {}
+        }
+        let call = rx.try_recv().unwrap();
+        assert!(call.is_current());
+        protocol.replace_definitions(tools);
+        assert!(!call.is_current());
+        let stale = protocol.handle_message(request, slow).await;
+        assert_eq!(stale.body.unwrap()["error"]["code"], -32603);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
     async fn full_executor_queue_rejects_additional_tool_calls() {
         let (call_tx, _call_rx) = mpsc::channel(1);
         let (response_tx, _response_rx) = oneshot::channel();
@@ -233,6 +281,7 @@ mod tests {
                 "pending-call".to_string(),
                 "inspect_host_tools".to_string(),
                 json!({}),
+                Weak::new(),
                 response_tx,
             ))
             .unwrap();
@@ -247,15 +296,18 @@ mod tests {
         );
 
         let response = protocol
-            .handle_message(json!({
-                "jsonrpc": "2.0",
-                "id": 2,
-                "method": "tools/call",
-                "params": {
-                    "name": "inspect_host_tools",
-                    "arguments": {},
-                },
-            }))
+            .handle_message(
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "inspect_host_tools",
+                        "arguments": {},
+                    },
+                }),
+                protocol.turn(),
+            )
             .await;
 
         assert_eq!(

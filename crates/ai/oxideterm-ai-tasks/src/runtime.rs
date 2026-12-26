@@ -38,14 +38,19 @@ pub trait BackgroundTaskExecutor: Send + Sync + 'static {
 }
 
 struct OwnedTask {
-    audit: Option<AuditContext>,
     snapshot: BackgroundTaskSnapshot,
+    live: Option<LiveTask>,
+    // Shutdown must still be able to stop a cancelled executor until it returns.
+    abort_handle: Option<AbortHandle>,
+}
+
+struct LiveTask {
+    audit: Option<AuditContext>,
     arguments_json: Zeroizing<String>,
-    last_fingerprint: Option<String>,
+    last_fingerprint: Option<Zeroizing<String>>,
     had_failure: bool,
     cancelled: Arc<AtomicBool>,
     cancellation: Arc<Notify>,
-    abort_handle: Option<AbortHandle>,
 }
 
 #[derive(Clone)]
@@ -150,13 +155,15 @@ impl BackgroundTaskRuntime {
             tasks.insert(
                 task_id.clone(),
                 OwnedTask {
-                    audit: context,
                     snapshot: snapshot.clone(),
-                    arguments_json: spec.arguments_json,
-                    last_fingerprint: None,
-                    had_failure: false,
-                    cancelled: cancelled,
-                    cancellation: cancellation,
+                    live: Some(LiveTask {
+                        audit: context,
+                        arguments_json: spec.arguments_json,
+                        last_fingerprint: None,
+                        had_failure: false,
+                        cancelled,
+                        cancellation,
+                    }),
                     abort_handle: None,
                 },
             );
@@ -173,13 +180,17 @@ impl BackgroundTaskRuntime {
         );
         self.emit(BackgroundTaskEvent::Changed(snapshot));
 
-        let runtime = self.clone();
-        let spawned_task_id = task_id.clone();
-        let join_handle = self.runtime.spawn(async move {
-            runtime.run_task(spawned_task_id).await;
-        });
-        if let Some(owned_task) = self.inner.lock().get_mut(&task_id) {
-            owned_task.abort_handle = Some(join_handle.abort_handle());
+        let mut tasks = self.inner.lock();
+        if let Some(task) = tasks.get_mut(&task_id).filter(|task| task.live.is_some()) {
+            let runtime = self.clone();
+            let id = task_id.clone();
+            let handle = self.runtime.spawn(async move {
+                runtime.run_task(&id).await;
+                if let Some(task) = runtime.inner.lock().get_mut(&id) {
+                    task.abort_handle = None;
+                }
+            });
+            task.abort_handle = Some(handle.abort_handle());
         }
         Ok(task_id)
     }
@@ -190,15 +201,10 @@ impl BackgroundTaskRuntime {
             let Some(task) = tasks.get_mut(task_id) else {
                 return false;
             };
-            if matches!(
-                task.snapshot.state,
-                BackgroundTaskState::Completed
-                    | BackgroundTaskState::Failed
-                    | BackgroundTaskState::Cancelled
-            ) {
+            let Some(live) = task.live.take() else {
                 return false;
-            }
-            let mut context = task.audit.clone();
+            };
+            let mut context = live.audit;
             if let Some(context) = &mut context {
                 *context = context.for_request();
                 if AuditContext::current_request().is_none() {
@@ -218,8 +224,10 @@ impl BackgroundTaskRuntime {
                 None,
                 None,
             );
-            task.cancelled.store(true, Ordering::Release);
-            task.cancellation.notify_waiters();
+            live.cancelled.store(true, Ordering::Release);
+            // Only the interval sleeper waits here. Retain the permit even if
+            // cancellation races the transition from execution to sleep.
+            live.cancellation.notify_one();
             task.snapshot.state = BackgroundTaskState::Cancelled;
             task.snapshot.updated_at = Utc::now();
             task.snapshot.clone()
@@ -257,7 +265,7 @@ impl BackgroundTaskRuntime {
                 .inner
                 .lock()
                 .get(&task_id)
-                .and_then(|task| task.audit.clone())
+                .and_then(|task| task.live.as_ref()?.audit.clone())
                 .map(|mut context| {
                     context.source = AuditSource::System;
                     context.agent_id = None;
@@ -268,8 +276,8 @@ impl BackgroundTaskRuntime {
             });
         }
         for task in self.inner.lock().values_mut() {
-            if let Some(abort_handle) = task.abort_handle.take() {
-                abort_handle.abort();
+            if let Some(handle) = task.abort_handle.take() {
+                handle.abort();
             }
         }
     }
@@ -293,9 +301,32 @@ impl BackgroundTaskRuntime {
         snapshots
     }
 
-    async fn run_task(&self, task_id: BackgroundTaskId) {
+    /// Same ordering as the reversed owner history, without copying retired tasks.
+    pub fn recent_active(
+        &self,
+        conversation_id: &str,
+        limit: usize,
+    ) -> Vec<BackgroundTaskSnapshot> {
+        let tasks = self.inner.lock();
+        let mut recent: Vec<&BackgroundTaskSnapshot> = Vec::with_capacity(limit.min(tasks.len()));
+        for task in tasks.values() {
+            if task.live.is_none() || task.snapshot.owner.conversation_id != conversation_id {
+                continue;
+            }
+            let index = recent.partition_point(|item| item.created_at > task.snapshot.created_at);
+            if index < limit {
+                if recent.len() == limit {
+                    recent.pop();
+                }
+                recent.insert(index, &task.snapshot);
+            }
+        }
+        recent.into_iter().cloned().collect()
+    }
+
+    async fn run_task(&self, task_id: &BackgroundTaskId) {
         loop {
-            let Some(mut execution) = self.prepare_execution(&task_id) else {
+            let Some(mut execution) = self.prepare_execution(task_id) else {
                 break;
             };
             let mut context = execution.audit_context.clone();
@@ -332,7 +363,7 @@ impl BackgroundTaskRuntime {
                 None,
                 None,
             );
-            let decision = self.apply_execution_result(&task_id, result);
+            let decision = self.apply_execution_result(task_id, result);
             match decision {
                 NextRun::Stop => break,
                 NextRun::Wait {
@@ -352,18 +383,17 @@ impl BackgroundTaskRuntime {
         let (execution, snapshot) = {
             let mut tasks = self.inner.lock();
             let task = tasks.get_mut(task_id)?;
-            if task.cancelled.load(Ordering::Acquire) {
-                return None;
-            }
+            let live = task.live.as_ref()?;
             task.snapshot.state = BackgroundTaskState::Running;
             task.snapshot.run_count = task.snapshot.run_count.saturating_add(1);
             task.snapshot.updated_at = Utc::now();
             (
                 BackgroundTaskExecution {
-                    audit_context: task.audit.clone(),
+                    audit_context: live.audit.clone(),
+                    cancelled: live.cancelled.clone(),
                     task_id: task_id.clone(),
                     tool_name: task.snapshot.tool_name.clone(),
-                    arguments_json: Zeroizing::new(task.arguments_json.to_string()),
+                    arguments_json: live.arguments_json.clone(),
                     run_number: task.snapshot.run_count,
                 },
                 task.snapshot.clone(),
@@ -383,20 +413,28 @@ impl BackgroundTaskRuntime {
             let Some(task) = tasks.get_mut(task_id) else {
                 return NextRun::Stop;
             };
-            if task.cancelled.load(Ordering::Acquire) {
+            let Some(live) = task.live.as_mut() else {
                 return NextRun::Stop;
-            }
+            };
 
             let condition_matched = match result {
                 Ok(result) => {
                     let matched = condition_matches(
                         &task.snapshot.mode,
-                        task.last_fingerprint.as_deref(),
-                        task.had_failure,
+                        live.last_fingerprint.as_deref().map(String::as_str),
+                        live.had_failure,
                         &result,
                     );
-                    task.last_fingerprint = Some(result.fingerprint.clone());
-                    task.had_failure = false;
+                    if matches!(
+                        task.snapshot.mode,
+                        BackgroundTaskMode::Condition {
+                            condition: BackgroundTaskCondition::ResultChanged,
+                            ..
+                        }
+                    ) {
+                        live.last_fingerprint = Some(Zeroizing::new(result.fingerprint.clone()));
+                    }
+                    live.had_failure = false;
                     task.snapshot.last_summary = Some(result.summary.clone());
                     task.snapshot.last_error_code = None;
                     matched
@@ -412,7 +450,7 @@ impl BackgroundTaskRuntime {
                             ..
                         }
                     );
-                    task.had_failure = true;
+                    live.had_failure = true;
                     task.snapshot.last_summary = None;
                     task.snapshot.last_error_code = Some("execution_failed".to_string());
                     matched
@@ -431,6 +469,7 @@ impl BackgroundTaskRuntime {
                         BackgroundTaskState::Completed
                     };
                 task.snapshot.updated_at = Utc::now();
+                task.live = None;
                 (NextRun::Stop, task.snapshot.clone())
             } else {
                 task.snapshot.state = BackgroundTaskState::Waiting;
@@ -438,7 +477,7 @@ impl BackgroundTaskRuntime {
                 (
                     NextRun::Wait {
                         interval: Duration::from_secs(interval_seconds(&task.snapshot.mode)),
-                        cancellation: task.cancellation.clone(),
+                        cancellation: live.cancellation.clone(),
                     },
                     task.snapshot.clone(),
                 )
@@ -744,11 +783,64 @@ mod tests {
         {
             let _ = tokio::time::timeout(Duration::from_secs(1), events.recv()).await;
         }
+        let worker = runtime.inner.lock()[&task_id].abort_handle.clone().unwrap();
         assert_eq!(runtime.cancel_owner("conversation"), 1);
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while !worker.is_finished() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("cancellation must wake the worker before its next interval");
         assert_eq!(
             runtime.snapshot(&task_id).map(|snapshot| snapshot.state),
             Some(BackgroundTaskState::Cancelled)
         );
+    }
+
+    #[tokio::test]
+    async fn recent_active_skips_other_owners_and_retired_tasks_without_changing_history() {
+        let (runtime, _events) = BackgroundTaskRuntime::new(
+            Arc::new(CountingExecutor {
+                calls: AtomicU32::new(0),
+            }),
+            tokio::runtime::Handle::current(),
+        );
+        let mut ids = Vec::new();
+        for index in 0..6 {
+            let mut task = spec(BackgroundTaskMode::OneShot);
+            if index == 5 {
+                task.owner.conversation_id = "other".into();
+            }
+            let id = runtime.create(task).unwrap();
+            // Fix ordering independently of the wall clock's resolution.
+            runtime
+                .inner
+                .lock()
+                .get_mut(&id)
+                .unwrap()
+                .snapshot
+                .created_at = chrono::DateTime::from_timestamp(index, 0).unwrap();
+            ids.push(id);
+        }
+        runtime.cancel(&ids[3]);
+        assert_eq!(
+            runtime
+                .recent_active("conversation", 3)
+                .into_iter()
+                .map(|s| s.id)
+                .collect::<Vec<_>>(),
+            [ids[4].clone(), ids[2].clone(), ids[1].clone()]
+        );
+        assert_eq!(
+            runtime
+                .snapshots_for_owner("conversation")
+                .into_iter()
+                .map(|s| s.id)
+                .collect::<Vec<_>>(),
+            ids[..5]
+        );
+        runtime.shutdown();
     }
 
     #[tokio::test]

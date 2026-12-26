@@ -436,7 +436,11 @@ impl<Terminal: Clone + 'static> AcpWorkspaceEntity<Terminal> {
             let relay_turn = active_turn.clone();
             let relay = self.task_runtime.spawn(async move {
                 while let Some(call) = calls.recv().await {
-                    let turn = relay_turn.read().clone();
+                    let turn = relay_turn
+                        .read()
+                        .as_ref()
+                        .filter(|_| call.is_current())
+                        .cloned();
                     oxideterm_ai::tool_loop::handle_acp_application_tool_call(call, turn).await;
                 }
             });
@@ -453,17 +457,14 @@ impl<Terminal: Clone + 'static> AcpWorkspaceEntity<Terminal> {
             .application_tool_bridges
             .get(&conversation_id)
             .expect("ACP application tool bridge was created above");
-        bridge
-            .server
-            .replace_definitions(acp_application_tool_definitions(
-                &start.application_tool_definitions,
-            ));
-        if let Some(previous_turn) = bridge
-            .active_turn
-            .write()
-            .replace(start.application_tool_turn)
+        let definitions = acp_application_tool_definitions(&start.application_tool_definitions);
         {
-            previous_turn.cancel();
+            // The relay must observe the catalog and authority from the same turn.
+            let mut active = bridge.active_turn.write();
+            bridge.server.replace_definitions(definitions);
+            if let Some(previous_turn) = active.replace(start.application_tool_turn) {
+                previous_turn.cancel();
+            }
         }
         // The manager installs MCP servers only when it creates or resumes the session.
         start.request.mcp_servers = vec![bridge.server.mcp_server()];
@@ -503,6 +504,11 @@ impl<Terminal: Clone + 'static> AcpWorkspaceEntity<Terminal> {
             .threads
             .get(conversation_id)
             .ok_or(oxideterm_ai::AcpConnectionError::Unavailable)?;
+        if let Some(bridge) = self.application_tool_bridges.get(conversation_id)
+            && let Some(turn) = bridge.active_turn.write().take()
+        {
+            turn.cancel();
+        }
         self.manager.cancel(&thread.agent_id, conversation_id)
     }
 
@@ -814,15 +820,11 @@ impl<Terminal: Clone + 'static> AcpWorkspaceEntity<Terminal> {
                 }
             }
             oxideterm_ai::AcpManagedEvent::Diagnostic {
-                agent_id, message, ..
+                agent_id, messages, ..
             } => {
-                const MAX_DIAGNOSTIC_LINES: usize = 100;
-
-                let diagnostics = self.diagnostics.entry(agent_id.clone()).or_default();
-                diagnostics.push_back(message.clone());
-                while diagnostics.len() > MAX_DIAGNOSTIC_LINES {
-                    diagnostics.pop_front();
-                }
+                // Diagnostics do not change the conversation or any visible thread state.
+                messages.drain_into(self.diagnostics.entry(agent_id.clone()).or_default());
+                return;
             }
             oxideterm_ai::AcpManagedEvent::AuthenticationMethods {
                 agent_id, methods, ..
@@ -1339,12 +1341,12 @@ mod tests {
             let stale_diagnostic = oxideterm_ai::AcpManagedEvent::Diagnostic {
                 agent_id: "agent-current".to_string(),
                 connection_id: 1,
-                message: "stale".to_string(),
+                messages: "stale".to_string().into(),
             };
             let current_diagnostic = oxideterm_ai::AcpManagedEvent::Diagnostic {
                 agent_id: "agent-current".to_string(),
                 connection_id: 2,
-                message: "current".to_string(),
+                messages: "current".to_string().into(),
             };
             assert!(entity.accepts_event(&current_connecting));
             assert!(!entity.accepts_event(&stale_diagnostic));

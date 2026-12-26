@@ -24,6 +24,7 @@ pub trait AiBackgroundHost {
         spec: BackgroundTaskSpec,
     ) -> Result<BackgroundTaskId, BackgroundTaskValidationError>;
     fn snapshots_for_owner(&self, conversation_id: &str) -> Vec<BackgroundTaskSnapshot>;
+    fn recent_active(&self, conversation_id: &str, limit: usize) -> Vec<BackgroundTaskSnapshot>;
     fn snapshot(&self, id: &BackgroundTaskId) -> Option<BackgroundTaskSnapshot>;
     fn cancel(&self, id: &BackgroundTaskId) -> bool;
     fn cancel_owner(&self, conversation_id: &str) -> usize;
@@ -103,12 +104,25 @@ impl AiBackgroundTaskEntity {
     pub fn take_execution_requests(&self) -> Vec<AiBackgroundExecutionRequest> {
         self.request_rx
             .as_ref()
-            .map(|rx| delivery::drain_channel(rx, delivery::USER_ACTION_DELIVERY_BUDGET).items)
+            .map(|rx| self.drain_delivery(rx, delivery::USER_ACTION_DELIVERY_BUDGET))
             .unwrap_or_default()
     }
 
     pub fn take_events(&self) -> Vec<BackgroundTaskEvent> {
-        delivery::drain_channel(&self.event_rx, delivery::NOTIFICATION_DELIVERY_BUDGET).items
+        self.drain_delivery(&self.event_rx, delivery::NOTIFICATION_DELIVERY_BUDGET)
+    }
+
+    fn drain_delivery<T>(
+        &self,
+        rx: &std::sync::mpsc::Receiver<T>,
+        budget: delivery::DeliveryBudget,
+    ) -> Vec<T> {
+        let batch = delivery::drain_channel(rx, budget);
+        // A coalesced wake can represent more than one foreground budget.
+        if batch.outcome.backlog_remaining {
+            self.delivery_wake.mark();
+        }
+        batch.items
     }
 
     fn schedule_delivery(&self, cx: &mut Context<Self>) {

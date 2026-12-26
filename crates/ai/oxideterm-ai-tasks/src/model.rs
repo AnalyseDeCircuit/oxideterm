@@ -120,6 +120,14 @@ pub struct BackgroundTaskExecution {
     pub tool_name: String,
     pub arguments_json: Zeroizing<String>,
     pub run_number: u32,
+    pub(crate) cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl BackgroundTaskExecution {
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(std::sync::atomic::Ordering::Acquire)
+    }
 }
 
 #[cfg(not(target_family = "wasm"))]

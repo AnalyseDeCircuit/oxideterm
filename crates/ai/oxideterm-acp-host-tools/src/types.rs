@@ -48,6 +48,7 @@ pub struct AcpHostToolCall {
     pub id: String,
     pub name: String,
     pub arguments: Value,
+    turn: std::sync::Weak<()>,
     response_tx: oneshot::Sender<AcpHostToolResponse>,
 }
 
@@ -56,14 +57,21 @@ impl AcpHostToolCall {
         id: String,
         name: String,
         arguments: Value,
+        turn: std::sync::Weak<()>,
         response_tx: oneshot::Sender<AcpHostToolResponse>,
     ) -> Self {
         Self {
             id,
             name,
             arguments,
+            turn,
             response_tx,
         }
+    }
+
+    /// Check under the same lock used to install the next application turn.
+    pub fn is_current(&self) -> bool {
+        self.turn.strong_count() != 0 && !self.response_tx.is_closed()
     }
 
     /// Completes the pending MCP request. A closed receiver means its ACP owner ended.

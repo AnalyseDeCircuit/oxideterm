@@ -271,6 +271,9 @@ impl AiBackgroundHost for LocalOnly {
     fn snapshots_for_owner(&self, _conversation_id: &str) -> Vec<BackgroundTaskSnapshot> {
         vec![]
     }
+    fn recent_active(&self, _conversation_id: &str, _limit: usize) -> Vec<BackgroundTaskSnapshot> {
+        vec![]
+    }
     fn snapshot(&self, _id: &BackgroundTaskId) -> Option<BackgroundTaskSnapshot> {
         None
     }

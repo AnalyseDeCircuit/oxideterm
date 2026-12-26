@@ -125,6 +125,11 @@ fn resource_reader_rejects_paths_outside_skill_root() {
     fs::create_dir_all(skill_root.join("references")).unwrap();
     fs::write(skill_root.join("references/details.md"), "safe").unwrap();
     fs::write(directory.path().join("outside.md"), "unsafe").unwrap();
+    let large = skill_root.join("large.txt");
+    fs::File::create(&large)
+        .unwrap()
+        .set_len(4 * 1024 * 1024)
+        .unwrap();
     let registry = SkillRegistry::discover(&SkillDiscoveryOptions {
         workspace_root: Some(directory.path().to_path_buf()),
         ..SkillDiscoveryOptions::default()
@@ -136,6 +141,14 @@ fn resource_reader_rejects_paths_outside_skill_root() {
             .unwrap(),
         "safe"
     );
+    assert_eq!(
+        crate::parser::read_bounded(&large, 64).unwrap(),
+        vec![0; 65]
+    );
+    assert!(matches!(
+        registry.read_resource("bounded", Path::new("large.txt")),
+        Err(crate::SkillRegistryError::ResourceTooLarge)
+    ));
     assert!(
         registry
             .read_resource("bounded", Path::new("../../../outside.md"))
@@ -207,13 +220,25 @@ fn skill_symlink_cannot_escape_discovery_root() {
         "unsafe",
     );
     let discovery_root = directory.path().join(".agents/skills");
-    fs::create_dir_all(&discovery_root).unwrap();
+    let original = write_skill(&discovery_root, "local", "Local skill", "Safe instructions");
     symlink(outside_root.join("escaped"), discovery_root.join("escaped")).unwrap();
     let registry = SkillRegistry::discover(&SkillDiscoveryOptions {
         workspace_root: Some(directory.path().to_path_buf()),
         ..SkillDiscoveryOptions::default()
     });
 
+    let replacement = write_skill(
+        &outside_root,
+        "local",
+        "Different skill",
+        "Outside instructions",
+    );
+    fs::remove_file(&original).unwrap();
+    symlink(replacement, &original).unwrap();
+    assert!(matches!(
+        registry.load("local"),
+        Err(crate::SkillRegistryError::ResourceOutsideRoot)
+    ));
     assert!(registry.catalog().iter().all(|skill| skill.id != "escaped"));
     assert!(
         registry

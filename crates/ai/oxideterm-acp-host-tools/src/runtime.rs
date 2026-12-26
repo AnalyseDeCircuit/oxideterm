@@ -107,6 +107,7 @@ pub fn start_acp_host_tools_server(
         loop {
             tokio::select! {
                 _ = &mut shutdown_rx => break,
+                _ = connections.join_next(), if !connections.is_empty() => {},
                 accepted = listener.accept() => {
                     let Ok((stream, peer)) = accepted else {
                         break;
@@ -160,6 +161,8 @@ async fn handle_http_request(
     if !protocol.authorized(authorization) {
         return Ok(empty_response(StatusCode::UNAUTHORIZED));
     }
+    // Bind before awaiting the body: even a slow upload belongs to this turn.
+    let turn = protocol.turn();
     let body = match Limited::new(request.into_body(), MCP_REQUEST_BODY_LIMIT)
         .collect()
         .await
@@ -171,7 +174,7 @@ async fn handle_http_request(
         Ok(message) => message,
         Err(_) => return Ok(empty_response(StatusCode::BAD_REQUEST)),
     };
-    let protocol_response = protocol.handle_message(message).await;
+    let protocol_response = protocol.handle_message(message, turn).await;
     let Some(body) = protocol_response.body else {
         return Ok(empty_response(protocol_response.status));
     };

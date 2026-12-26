@@ -78,19 +78,8 @@ impl AiBackgroundTaskView {
         let active_tasks = self
             .ai_background_tasks
             .read(cx)
-            .snapshots_for_owner(&conversation_id)
-            .into_iter()
-            .filter(|task| {
-                matches!(
-                    task.state,
-                    oxideterm_ai_tasks::BackgroundTaskState::Queued
-                        | oxideterm_ai_tasks::BackgroundTaskState::Running
-                        | oxideterm_ai_tasks::BackgroundTaskState::Waiting
-                )
-            })
-            .rev()
-            .take(MAX_VISIBLE_TASKS)
-            .collect::<Vec<_>>();
+            .runtime
+            .recent_active(&conversation_id, MAX_VISIBLE_TASKS);
         if active_tasks.is_empty() {
             return None;
         }

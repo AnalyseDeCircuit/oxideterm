@@ -9,6 +9,7 @@ fn debug_output_redacts_tool_arguments_and_content() {
         "call-1".to_string(),
         "run_command".to_string(),
         json!({ "command": "TOKEN=supersecret" }),
+        std::sync::Weak::new(),
         response_tx,
     );
     assert!(!format!("{call:?}").contains("supersecret"));
