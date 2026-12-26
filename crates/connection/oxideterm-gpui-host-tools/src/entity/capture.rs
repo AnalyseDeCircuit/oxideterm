@@ -146,6 +146,9 @@ impl HostToolsEntity {
             self.cancel_container_discovery();
             self.host_container.capture_epoch = self.host_container.capture_epoch.wrapping_add(1);
             self.host_container.snapshot_running = false;
+            if self.host_container.stats_running {
+                self.host_container.stats_at = None;
+            }
             self.host_container.stats_running = false;
             self.host_container.registries_running = false;
             self.invalidate_container_text_dialog(cx);

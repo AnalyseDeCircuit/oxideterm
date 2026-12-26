@@ -44,8 +44,8 @@ pub use engine::ContainerEngine;
 pub use instance::{ContainerInstance, dedupe_instances, preferred_instance};
 pub use model::{
     Container, ContainerSnapshot, ContainerStatus, Image, ImageSort, Network, Pod, Volume,
-    container_row_signature, container_state_label_key, pod_row_signature, pod_state_label_key,
-    sort_images,
+    compare_images, container_row_signature, container_state_label_key, pod_row_signature,
+    pod_state_label_key, sort_images,
 };
 pub use parse::{parse_snapshot, recover_single_image_manifest, split_json_prefix};
 pub use quote::{DEFAULT_REGISTRY, normalized_registry, qualified_image_reference};

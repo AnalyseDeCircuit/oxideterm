@@ -9,7 +9,7 @@ pub(crate) type MonitorOwner = (String, SshTransportIdentity);
 // container action state should ever acquire this inventory or channel.
 pub(crate) struct MonitorSession {
     owner: MonitorOwner,
-    pub(crate) sample: Option<Result<DockerMonitorSample, DockerMonitorError>>,
+    pub(crate) sample: Option<Result<Arc<DockerMonitorSample>, DockerMonitorError>>,
     cadence: watch::Sender<Duration>,
     worker: tokio::task::AbortHandle,
     _delivery: Task<()>,
@@ -179,7 +179,7 @@ impl HostToolsEntity {
                     else {
                         return false;
                     };
-                    session.sample = Some(sample);
+                    session.sample = Some(sample.map(Arc::new));
                     cx.notify();
                     true
                 });

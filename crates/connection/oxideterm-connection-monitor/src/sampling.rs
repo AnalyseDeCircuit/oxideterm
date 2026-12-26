@@ -170,6 +170,18 @@ impl SamplingSessions {
 }
 
 impl ProfilerRegistry {
+    pub fn stopped_container_engines(&self, id: &str) -> Vec<ContainerEngine> {
+        let Some(reads) = lock(&self.sampling.0).get(id).cloned() else {
+            return Vec::new();
+        };
+        lock(&reads)
+            .iter()
+            .filter_map(|(target, read)| match target {
+                SamplingTarget::Engine(engine) if read.stopped => Some(*engine),
+                _ => None,
+            })
+            .collect()
+    }
     pub fn sampling_status(&self, id: &str, target: SamplingTarget) -> SamplingStatus {
         let Some(reads) = lock(&self.sampling.0).get(id).cloned() else {
             return SamplingStatus::default();

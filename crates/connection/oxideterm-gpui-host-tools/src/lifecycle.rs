@@ -38,6 +38,8 @@ impl HostToolsEntity {
         self.host_container.snapshot_connection_id = None;
         self.host_container.snapshot_running = false;
         self.host_container.stats = None;
+        self.host_container.stats_at = None;
+        self.host_container.rows.take();
         self.host_container.stats_error = None;
         self.host_container.stats_running = false;
         self.host_container.registries = None;
@@ -74,6 +76,8 @@ impl HostToolsEntity {
             self.host_container.snapshot_connection_id = None;
             self.host_container.snapshot_running = false;
             self.host_container.stats = None;
+            self.host_container.stats_at = None;
+            self.host_container.rows.take();
             self.host_container.stats_error = None;
             self.host_container.stats_running = false;
             self.host_container.registries = None;

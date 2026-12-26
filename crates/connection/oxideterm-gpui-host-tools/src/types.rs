@@ -1095,17 +1095,17 @@ pub struct HostContainerCaptureRequest {
     pub failure_fallback: String,
 }
 
-pub struct HostContainerCaptureDelivery {
+pub struct HostContainerCaptureDelivery<T = HostCommandOutput> {
     pub request: HostContainerCaptureRequest,
-    pub result: Result<HostCommandOutput, ()>,
+    pub result: Result<T, ()>,
 }
 
 pub struct HostContainerTextDialog {
     pub title: String,
-    pub output: Option<Arc<zeroize::Zeroizing<String>>>,
+    pub output: Option<Arc<CapturedLines>>,
     pub error: Option<String>,
     pub loading: bool,
-    pub scroll_handle: gpui::ScrollHandle,
+    pub scroll_handle: gpui::UniformListScrollHandle,
 }
 
 #[derive(Clone, Copy)]
@@ -1130,7 +1130,7 @@ pub struct HostContainerState {
     pub selected_instance_id: Option<String>,
     pub snapshot_connection_id: Option<String>,
     pub(crate) snapshot_inventory_at: Option<u64>,
-    pub snapshot: Option<oxideterm_connection_monitor::container::ContainerSnapshot>,
+    pub snapshot: Option<Arc<oxideterm_connection_monitor::container::ContainerSnapshot>>,
     pub snapshot_running: bool,
     pub tab: HostContainerTab,
     pub confirm: Option<HostToolConfirmState<HostContainerConfirmRequest>>,
@@ -1150,8 +1150,8 @@ pub struct HostContainerState {
     /// User-chosen capture dialog size, kept across openings.
     pub text_dialog_size: (f32, f32),
     pub text_dialog_resize: Option<HostToolsDialogResizeDrag>,
-    /// In-flight image search; results land in the open input dialog.
-    pub stats: Option<Vec<oxideterm_connection_monitor::container::ContainerStat>>,
+    pub stats: Option<Arc<[oxideterm_connection_monitor::container::ContainerStat]>>,
+    pub(crate) stats_at: Option<u64>,
     pub stats_running: bool,
     /// Read failure for the stats tab, kept apart from the table so an error
     /// does not render as an empty result.
@@ -1170,6 +1170,7 @@ pub struct HostContainerState {
     /// One virtual list serves every inventory tab.
     pub list_state: ListState,
     pub list_cache: std::cell::RefCell<VirtualListSignatureCache>,
+    pub(crate) rows: RefCell<crate::health::container::rows::Cache>,
     pub(crate) capture_epoch: u64,
     pub(crate) discovery_generation: u64,
 }
@@ -1200,6 +1201,7 @@ impl HostContainerState {
                 HOST_CONTAINER_CAPTURE_DIALOG_DEFAULT_HEIGHT,
             ),
             text_dialog_resize: None,
+            stats_at: None,
             stats: None,
             stats_running: false,
             stats_error: None,
@@ -1215,6 +1217,7 @@ impl HostContainerState {
                 ListAlignment::Top,
                 TauriVirtualListSpec::new(px(88.0), 6),
             ),
+            rows: Default::default(),
             list_cache: std::cell::RefCell::new(VirtualListSignatureCache::default()),
             capture_epoch: 0,
             discovery_generation: 0,

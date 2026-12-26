@@ -1331,14 +1331,13 @@ impl HostToolsEntity {
         // Capture output stays inside the Entity and is parsed before render.
         let owner = request.connection_id.clone();
         let task = runtime.spawn(async move {
-            let (result, details) = target
+            let (result, mut details) = target
                 .capture_observed(&command, timeout, max_output_size)
                 .await;
+            let delivery = HostContainerCaptureDelivery { request, result }.prepare(&mut details);
             let _ = delivery_tx.send_observed(
                 details,
-                super::delivery::HostToolsReliableDelivery::ContainerCapture(
-                    HostContainerCaptureDelivery { request, result },
-                ),
+                super::delivery::HostToolsReliableDelivery::ContainerCapture(delivery),
             );
         });
         self.track_snapshot_task(owner, ContextSidebarTool::Container, &task);

@@ -154,24 +154,30 @@ pub enum ImageSort {
 /// Sorts images by parsed metadata. Rows whose value is missing stay last in
 /// both directions so an unparsed engine field cannot hide real images.
 pub fn sort_images(images: &mut [Image], sort: ImageSort, descending: bool) {
-    images.sort_by(|left, right| {
-        let (left_value, right_value) = match sort {
-            ImageSort::Size => (left.size_bytes, right.size_bytes),
-            ImageSort::Created => (
-                left.created_at.map(|value| value as u64),
-                right.created_at.map(|value| value as u64),
-            ),
-        };
-        match (left_value, right_value) {
-            (Some(left), Some(right)) => {
-                let order = left.cmp(&right);
-                if descending { order.reverse() } else { order }
-            }
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => std::cmp::Ordering::Equal,
+    images.sort_by(|left, right| compare_images(left, right, sort, descending));
+}
+pub fn compare_images(
+    left: &Image,
+    right: &Image,
+    sort: ImageSort,
+    descending: bool,
+) -> std::cmp::Ordering {
+    let (left_value, right_value) = match sort {
+        ImageSort::Size => (left.size_bytes, right.size_bytes),
+        ImageSort::Created => (
+            left.created_at.map(|value| value as u64),
+            right.created_at.map(|value| value as u64),
+        ),
+    };
+    match (left_value, right_value) {
+        (Some(left), Some(right)) => {
+            let order = left.cmp(&right);
+            if descending { order.reverse() } else { order }
         }
-    });
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    }
 }
 
 pub fn container_state_label_key(state: &str) -> &'static str {

@@ -5,6 +5,9 @@
 //! renders the unified inventory and forwards composed commands.
 
 use super::*;
+mod prepare;
+pub(crate) mod rows;
+pub(crate) use prepare::ContainerPayload;
 
 use oxideterm_connection_monitor::container::{
     Container, ContainerCapture, ContainerInstance, ContainerStat, ContainerStatus, DockerIssue,
@@ -121,11 +124,8 @@ fn stat_prefix(id: &str) -> [u8; 12] {
     prefix
 }
 
-fn matched_containers<'a>(
-    source: &'a [Container],
-    query: &str,
-    stats: &[ContainerStat],
-) -> Vec<(&'a Container, Option<usize>)> {
+type StatIndex = HashMap<[u8; 12], Vec<usize>>;
+fn index_stats(stats: &[ContainerStat]) -> StatIndex {
     let mut by_prefix = HashMap::with_capacity(stats.len());
     for (index, stat) in stats.iter().enumerate() {
         by_prefix
@@ -133,10 +133,17 @@ fn matched_containers<'a>(
             .or_insert_with(Vec::new)
             .push(index);
     }
+    by_prefix
+}
+fn matched_containers(
+    source: &[Container],
+    stats: &[ContainerStat],
+    by_prefix: &StatIndex,
+) -> Vec<(usize, Option<usize>)> {
     source
         .iter()
-        .filter(|c| c.matches_query(query))
-        .map(|container| {
+        .enumerate()
+        .map(|(row, container)| {
             let index = by_prefix
                 .get(&stat_prefix(&container.id))
                 .and_then(|bucket| {
@@ -145,14 +152,14 @@ fn matched_containers<'a>(
                         .copied()
                         .find(|&i| stat_matches(&stats[i].id, &container.id))
                 });
-            (container, index)
+            (row, index)
         })
         .collect()
 }
 
 /// Rows without a stats sample keep the engine's relative order at the end.
 fn sort_containers(
-    containers: &mut [(&Container, Option<usize>)],
+    containers: &mut [(usize, Option<usize>)],
     sort: ContainerSort,
     stats: &[ContainerStat],
 ) {
@@ -288,12 +295,12 @@ pub fn confirm_label_key(kind: HostContainerConfirmKind) -> &'static str {
 
 /// A row in the shared virtual list. One list serves every inventory tab.
 #[derive(Clone)]
-enum ContainerRow {
-    Container(Container, Option<usize>),
-    Image(oxideterm_connection_monitor::container::Image),
-    Volume(oxideterm_connection_monitor::container::Volume),
-    Network(oxideterm_connection_monitor::container::Network),
-    Pod(oxideterm_connection_monitor::container::Pod),
+enum ContainerRow<'a> {
+    Container(&'a Container, Option<usize>),
+    Image(&'a oxideterm_connection_monitor::container::Image),
+    Volume(&'a oxideterm_connection_monitor::container::Volume),
+    Network(&'a oxideterm_connection_monitor::container::Network),
+    Pod(&'a oxideterm_connection_monitor::container::Pod),
 }
 
 /// Header action for the current inventory tab.
@@ -307,23 +314,7 @@ enum ContainerCountAction {
     Confirm(HostContainerConfirmKind),
 }
 
-/// Whether the row's action strip is expanded. Expanding changes the row
-/// height, so the virtual list must see it in the signature.
-fn container_row_is_selected(row: &ContainerRow, selected_row: Option<&str>) -> bool {
-    let Some(selected) = selected_row else {
-        return false;
-    };
-    match row {
-        ContainerRow::Container(container, _) => container.id == selected,
-        ContainerRow::Image(image) => image_row_identity(image) == selected,
-        // Volumes and networks always show their actions.
-        ContainerRow::Volume(_) | ContainerRow::Network(_) => false,
-        ContainerRow::Pod(pod) => pod.id == selected,
-    }
-}
-
-/// Row identity for the virtual list: sampling updates must not reset scroll,
-/// but selection changes the row height and must remeasure it.
+// Geometry changes caused by expansion are tracked independently of the inventory.
 fn container_row_signature(row: &ContainerRow, selected: bool) -> u64 {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
@@ -357,16 +348,14 @@ fn container_row_signature(row: &ContainerRow, selected: bool) -> u64 {
 
 /// Keeps the virtual list's item count in step with the rendered rows; without
 /// this the list stays empty while the count label already shows the total.
-fn sync_container_list_state(
+fn sync_container_list_state<'a>(
     state: &ListState,
     cache: &mut VirtualListSignatureCache,
     identity: &str,
-    rows: &[ContainerRow],
-    selected_row: Option<&str>,
+    rows: impl Iterator<Item = ContainerRow<'a>>,
 ) {
     let signatures = rows
-        .iter()
-        .map(|row| container_row_signature(row, container_row_is_selected(row, selected_row)))
+        .map(|row| container_row_signature(&row, false))
         .collect::<Vec<_>>();
     sync_tauri_variable_list_state_by_signatures(
         state,
@@ -381,71 +370,82 @@ struct HostContainerPanelSnapshot {
     docker_issue: Option<DockerIssue>,
     read_only: bool,
     selected_connection_id: String,
-    instances: Vec<ContainerInstance>,
+    instances: Arc<[ContainerInstance]>,
     instance: Option<ContainerInstance>,
     failure: Option<HostContainerCaptureKind>,
     status: ContainerStatus,
     tab: HostContainerTab,
-    rows: Vec<ContainerRow>,
+    rows: std::rc::Rc<rows::Rows>,
 }
 
 /// Read-only view of the capture dialog so rendering never touches the Entity
 /// while the dialog closure borrows it.
 pub struct HostContainerTextDialogView {
     pub title: String,
-    pub output: Option<Arc<zeroize::Zeroizing<String>>>,
+    pub output: Option<Arc<CapturedLines>>,
     pub error: Option<String>,
     pub loading: bool,
-    pub scroll_handle: gpui::ScrollHandle,
+    pub scroll_handle: gpui::UniformListScrollHandle,
+}
+
+impl HostContainerState {
+    fn stats_due(&self, sampled_at_ms: u64) -> bool {
+        !self.stats_running
+            && (self.stats_at != Some(sampled_at_ms)
+                || (self.stats.is_none() && self.stats_error.is_none()))
+    }
 }
 
 impl HostToolsEntity {
     // ---- state ----
 
-    fn container_instances(&self) -> Vec<ContainerInstance> {
+    fn container_instances(&self) -> Arc<[ContainerInstance]> {
         let Some(id) = self
             .selected_connection_id()
             .or(self.host_container.discovery_connection_id.as_deref())
         else {
-            return Vec::new();
+            return Arc::default();
         };
-        self.instances_for_inventory(id, self.container_sampling(id).as_deref())
+        self.instances_for_inventory(id, self.container_sampling(id).as_ref())
     }
 
     fn instances_for_inventory(
         &self,
         id: &str,
-        sampling: Option<&oxideterm_connection_monitor::container::ContainerSamplingSnapshot>,
-    ) -> Vec<ContainerInstance> {
-        // Once the sampler has answered, an old panel probe must never
-        // resurrect an engine removed by subsequent discovery.
-        let instances = match sampling {
-            Some(sample) => sample
-                .engines
-                .iter()
-                .map(|row| row.instance.clone())
-                .collect(),
-            None => self
-                .host_container
-                .discovery
-                .as_ref()
-                .filter(|_| self.host_container.discovery_connection_id.as_deref() == Some(id))
-                .map(|discovery| discovery.instances.clone())
-                .unwrap_or_default(),
-        };
+        sampling: Option<&Arc<oxideterm_connection_monitor::container::ContainerSamplingSnapshot>>,
+    ) -> Arc<[ContainerInstance]> {
+        let mut cache = self.host_container.rows.borrow_mut();
         #[cfg(not(target_family = "wasm"))]
-        let mut instances = instances;
-        #[cfg(not(target_family = "wasm"))]
-        instances.retain(|instance| {
-            !self
-                .profiler_registry
-                .sampling_status(
-                    id,
-                    oxideterm_connection_monitor::SamplingTarget::Engine(instance.engine),
-                )
-                .stopped
+        let stopped = self.profiler_registry.stopped_container_engines(id);
+        #[cfg(target_family = "wasm")]
+        let stopped = Vec::new();
+        if let Some(s) = sampling
+            && cache.sampling.ptr_eq(&Arc::downgrade(s))
+            && cache.stopped == stopped
+        {
+            return cache.instances.clone();
+        }
+        // A sampler response supersedes discovery, including an authoritative empty response.
+        let manual = self.host_container.discovery.as_ref().filter(|_| {
+            sampling.is_none() && self.host_container.discovery_connection_id.as_deref() == Some(id)
         });
-        instances
+        let instances = sampling
+            .into_iter()
+            .flat_map(|s| s.engines.iter().map(|r| &r.instance))
+            .chain(manual.into_iter().flat_map(|d| d.instances.iter()))
+            .filter(|i| !stopped.contains(&i.engine));
+        cache.sampling = sampling.map(Arc::downgrade).unwrap_or_default();
+        if !instances.clone().eq(cache.instances.iter()) {
+            cache.instances = instances.cloned().collect();
+            cache.by_id = cache
+                .instances
+                .iter()
+                .enumerate()
+                .map(|(i, item)| (item.id(), i))
+                .collect();
+        }
+        cache.stopped = stopped;
+        cache.instances.clone()
     }
 
     pub(super) fn container_sampling(
@@ -470,12 +470,12 @@ impl HostToolsEntity {
             return None;
         }
         let instances = self.container_instances();
-        if let Some(selected) = self.host_container.selected_instance_id.as_deref()
-            && let Some(instance) = instances.iter().find(|instance| instance.id() == selected)
-        {
-            return Some(instance.clone());
-        }
-        oxideterm_connection_monitor::container::preferred_instance(&instances).cloned()
+        self.host_container
+            .rows
+            .borrow()
+            .selected(self.host_container.selected_instance_id.as_deref())
+            .or_else(|| oxideterm_connection_monitor::container::preferred_instance(&instances))
+            .cloned()
     }
 
     pub(crate) fn visible_container_failure(&self) -> Option<HostContainerCaptureKind> {
@@ -499,7 +499,7 @@ impl HostToolsEntity {
                 read_only: true,
                 docker_issue: None,
                 selected_connection_id,
-                instances: Vec::new(),
+                instances: Arc::default(),
                 instance: None,
                 failure: None,
                 status: if sample.is_some() {
@@ -510,7 +510,14 @@ impl HostToolsEntity {
                 tab: HostContainerTab::Containers,
                 rows: sample
                     .filter(|_| include_rows)
-                    .map(|sample| self.container_rows(&sample.containers, &sample.stats))
+                    .map(|sample| {
+                        self.host_container.rows.borrow_mut().visible(
+                            rows::Inventory::Monitor(sample.clone()),
+                            HostContainerTab::Containers,
+                            &self.ui.host_container_search_query,
+                            &self.host_container,
+                        )
+                    })
                     .unwrap_or_default(),
             });
         }
@@ -527,55 +534,42 @@ impl HostToolsEntity {
                 })
                 .and_then(|discovery| discovery.docker_issue()),
         };
-        let instances = self.instances_for_inventory(&selected_connection_id, sampling.as_deref());
+        let instances = self.instances_for_inventory(&selected_connection_id, sampling.as_ref());
         let instance = self
             .host_container
-            .selected_instance_id
-            .as_deref()
-            .and_then(|selected| {
-                instances
-                    .iter()
-                    .find(|instance| instance.id() == selected)
-                    .cloned()
-            })
-            .or_else(|| {
-                self.host_container
-                    .selected_instance_id
-                    .is_none()
-                    .then(|| {
-                        oxideterm_connection_monitor::container::preferred_instance(&instances)
-                            .cloned()
-                    })
-                    .flatten()
-            });
+            .rows
+            .borrow()
+            .selected(self.host_container.selected_instance_id.as_deref())
+            .cloned();
         // Strict (engine, instance) match: a background sample for the default
         // instance must never overwrite the containers of another instance the
         // user selected manually.
         let sampled_engine = instance.as_ref().and_then(|instance| {
             sampling.as_ref().and_then(|sampling| {
-                let instance_id = instance.id();
-                sampling.engines.iter().find(|engine| {
-                    engine.instance.engine == instance.engine && engine.instance.id() == instance_id
-                })
+                sampling
+                    .engines
+                    .iter()
+                    .position(|engine| engine.instance == *instance)
             })
         });
         let snapshot_matches = self.host_container.snapshot_connection_id.as_deref()
             == Some(selected_connection_id.as_str())
-            && instance.as_ref().is_some_and(|instance| {
-                self.host_container.selected_instance_id.as_deref() == Some(instance.id().as_str())
-            });
+            && instance.is_some()
+            && self.host_container.selected_instance_id.is_some();
         let snapshot = self
             .host_container
             .snapshot
             .as_ref()
             .filter(|_| snapshot_matches);
         let tab = self.host_container.tab;
-        let manual = snapshot.map(|snapshot| (&snapshot.status, snapshot.containers.as_slice()));
+        let manual = snapshot.map(|s| (&s.status, rows::Inventory::Manual(s.clone())));
         let inventory = match tab {
             HostContainerTab::Registries => None,
             HostContainerTab::Containers => {
-                let sampled =
-                    sampled_engine.map(|engine| (&engine.status, engine.containers.as_slice()));
+                let sampled = sampling
+                    .as_ref()
+                    .zip(sampled_engine)
+                    .map(|(s, i)| (&s.engines[i].status, rows::Inventory::Sample(s.clone(), i)));
                 // Keep a manual result visible until a subsequent inventory tick.
                 if self.host_container.snapshot_inventory_at
                     == sampling.as_ref().map(|sample| sample.sampled_at_ms)
@@ -587,68 +581,19 @@ impl HostToolsEntity {
             }
             _ => manual,
         };
-        let status = inventory
-            .map(|(status, _)| status.clone())
+        let (status, source) = inventory
+            .map(|(s, source)| (s.clone(), source))
             .unwrap_or_default();
-        let mut rows = Vec::new();
-        if include_rows && tab == HostContainerTab::Containers {
-            if let Some((_, source)) = inventory {
-                rows = self.container_rows(
-                    source,
-                    self.host_container.stats.as_deref().unwrap_or_default(),
-                );
-            }
-        } else if include_rows && let Some(snapshot) = snapshot {
-            let query = self.ui.host_container_search_query.trim().to_lowercase();
-            let matches = |value: &str| query.is_empty() || value.to_lowercase().contains(&query);
-            match tab {
-                HostContainerTab::Images => {
-                    let mut images = snapshot
-                        .images
-                        .iter()
-                        .filter(|image| {
-                            matches(&image.repository) || matches(&image.tag) || matches(&image.id)
-                        })
-                        .cloned()
-                        .collect::<Vec<_>>();
-                    if let Some(sort) = self.host_container.image_sort {
-                        oxideterm_connection_monitor::container::sort_images(
-                            &mut images,
-                            sort,
-                            self.host_container.image_sort_descending,
-                        );
-                    }
-                    rows.extend(images.into_iter().map(ContainerRow::Image));
-                }
-                HostContainerTab::Volumes => rows.extend(
-                    snapshot
-                        .volumes
-                        .iter()
-                        .filter(|volume| matches(&volume.name))
-                        .cloned()
-                        .map(ContainerRow::Volume),
-                ),
-                HostContainerTab::Networks => rows.extend(
-                    snapshot
-                        .networks
-                        .iter()
-                        .filter(|network| matches(&network.name))
-                        .cloned()
-                        .map(ContainerRow::Network),
-                ),
-                HostContainerTab::Pods => rows.extend(
-                    snapshot
-                        .pods
-                        .iter()
-                        .filter(|pod| pod.matches_query(&query))
-                        .cloned()
-                        .map(ContainerRow::Pod),
-                ),
-                // Registries are captured on demand and rendered from their own
-                // snapshot, not from the inventory list.
-                HostContainerTab::Registries | HostContainerTab::Containers => {}
-            }
-        }
+        let rows = if include_rows {
+            self.host_container.rows.borrow_mut().visible(
+                source,
+                tab,
+                &self.ui.host_container_search_query,
+                &self.host_container,
+            )
+        } else {
+            Default::default()
+        };
         let discovery_failed = match sampling.as_ref() {
             Some(sample) => matches!(
                 sample.status,
@@ -703,22 +648,6 @@ impl HostToolsEntity {
             tab,
             rows,
         })
-    }
-
-    fn container_rows(
-        &self,
-        source: &[oxideterm_connection_monitor::container::Container],
-        stats: &[oxideterm_connection_monitor::container::ContainerStat],
-    ) -> Vec<ContainerRow> {
-        let query = self.ui.host_container_search_query.trim().to_lowercase();
-        let mut containers = matched_containers(source, &query, stats);
-        if let Some(sort) = self.host_container.container_sort {
-            sort_containers(&mut containers, sort, stats);
-        }
-        containers
-            .into_iter()
-            .map(|(container, stat)| ContainerRow::Container(container.clone(), stat))
-            .collect()
     }
 
     pub fn container_text_dialog(&self) -> Option<HostContainerTextDialogView> {
@@ -974,7 +903,7 @@ impl HostToolsEntity {
                 .h(px(26.0))
                 .p(px(2.0))
                 .rounded(px(tokens.radii.sm));
-            for instance in &panel.instances {
+            for instance in panel.instances.iter() {
                 let mut label = i18n.t(instance.engine.label_key());
                 if let Some(version) = instance.server_version.as_deref() {
                     label.push_str(" · ");
@@ -1784,8 +1713,9 @@ impl HostToolsEntity {
             );
         }
         let identity = format!(
-            "host-container:{}:{:?}:{}:{}:{:?}:{:?}:{}",
+            "host-container:{}:{:?}:{:?}:{}:{}:{:?}:{:?}:{}",
             panel.selected_connection_id,
+            panel.instance.as_ref().map(ContainerInstance::id),
             panel.tab,
             panel.read_only,
             self.ui.host_container_search_query,
@@ -1793,13 +1723,10 @@ impl HostToolsEntity {
             self.host_container.image_sort,
             self.host_container.image_sort_descending
         );
-        sync_container_list_state(
-            &self.host_container.list_state,
-            &mut self.host_container.list_cache.borrow_mut(),
-            &identity,
-            &panel.rows,
-            self.host_container.selected_row.as_deref(),
-        );
+        self.host_container
+            .rows
+            .borrow_mut()
+            .sync(&self.host_container, identity, &panel.rows);
         let rows = panel.rows;
         let instance = panel.instance;
         let connection_id = panel.selected_connection_id;
@@ -2005,7 +1932,7 @@ impl HostToolsEntity {
 
     fn render_container_row(
         &self,
-        row: Option<&ContainerRow>,
+        row: Option<ContainerRow<'_>>,
         instance: Option<ContainerInstance>,
         connection_id: &str,
         tokens: &ThemeTokens,
@@ -2013,7 +1940,6 @@ impl HostToolsEntity {
         mono_font_family: SharedString,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let terminal_os_type = self.connection_os_type(connection_id).unwrap_or_default();
         let theme = tokens.ui;
         let Some(row) = row else {
             return div().h(px(0.0)).into_any_element();
@@ -2057,9 +1983,11 @@ impl HostToolsEntity {
                     }
                     return shell.into_any_element();
                 };
-                let availability = container_action_availability(&container.state);
                 let selected =
                     self.host_container.selected_row.as_deref() == Some(container.id.as_str());
+                let actions=selected.then(||{
+let availability = container_action_availability(&container.state);
+let terminal_os_type=self.connection_os_type(connection_id).unwrap_or_default();
                 let id = container.id.clone();
                 let name = container.name.clone();
                 let connection_id_owned = connection_id.to_string();
@@ -2134,13 +2062,11 @@ impl HostToolsEntity {
                         "{} · {name}",
                         i18n.t("sidebar.host_container.actions.follow_logs")
                     );
-                    let Ok(command) = oxideterm_connection_monitor::container::follow_logs_command(
+                    if let Ok(command) = oxideterm_connection_monitor::container::follow_logs_command(
                         &terminal_os_type,
                         &instance,
                         &id,
-                    ) else {
-                        return shell.into_any_element();
-                    };
+){
                     self.render_row_action(
                         &mut actions,
                         tokens,
@@ -2163,19 +2089,17 @@ impl HostToolsEntity {
                             );
                         },
                     );
-                }
+}}
                 {
                     let id = container.id.clone();
                     let connection_id = connection_id_owned.clone();
                     let title =
                         format!("{} · {name}", i18n.t("sidebar.host_container.actions.exec"));
-                    let Ok(command) = oxideterm_connection_monitor::container::exec_shell_command(
+                    if let Ok(command) = oxideterm_connection_monitor::container::exec_shell_command(
                         &terminal_os_type,
                         &instance,
                         &id,
-                    ) else {
-                        return shell.into_any_element();
-                    };
+){
                     self.render_row_action(
                         &mut actions,
                         tokens,
@@ -2198,7 +2122,7 @@ impl HostToolsEntity {
                             );
                         },
                     );
-                }
+}}
                 {
                     let id = container.id.clone();
                     let connection_id = connection_id_owned.clone();
@@ -2401,6 +2325,7 @@ impl HostToolsEntity {
                         },
                     );
                 }
+actions });
                 Self::render_container_summary(
                     shell.when(selected, |row| row.bg(rgb(theme.bg_hover))),
                     container,
@@ -2412,7 +2337,7 @@ impl HostToolsEntity {
                     i18n,
                     mono_font_family,
                 )
-                .when(selected, |row| row.child(actions))
+                .children(actions)
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener({
@@ -2438,6 +2363,7 @@ impl HostToolsEntity {
                 let row_identity = image_row_identity(&image);
                 let selected =
                     self.host_container.selected_row.as_deref() == Some(row_identity.as_str());
+                let actions=selected.then(||{
                 let connection_id_owned = connection_id.to_string();
                 let mut actions = div()
                     .w_full()
@@ -2666,6 +2592,7 @@ impl HostToolsEntity {
                         },
                     );
                 }
+actions });
                 // Tag and ID are the long fields; size and creation time sit at
                 // the end of each line so they stay readable next to them.
                 shell
@@ -2722,7 +2649,7 @@ impl HostToolsEntity {
                                     .child(image_created_label(&image)),
                             ),
                     )
-                    .when(selected, |row| row.child(actions))
+                    .children(actions)
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener({
@@ -2976,127 +2903,131 @@ impl HostToolsEntity {
                 let Some(instance) = instance else {
                     return shell.into_any_element();
                 };
-                let availability = pod_action_availability(&pod.status);
                 let selected = self.host_container.selected_row.as_deref() == Some(pod.id.as_str());
-                let connection_id_owned = connection_id.to_string();
-                let mut actions = div()
-                    .w_full()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_end()
-                    .gap(px(1.0));
-                {
-                    let pod_id = pod.id.clone();
-                    let title = format!(
-                        "{} · {}",
-                        i18n.t("sidebar.host_container.actions.inspect"),
-                        pod.name
-                    );
-                    self.render_row_action(
-                        &mut actions,
-                        tokens,
-                        "lucide/info.svg",
-                        i18n.t("sidebar.host_container.actions.inspect"),
-                        host_tools_row_id(
-                            "host-container-pod-inspect",
-                            &connection_id_owned,
-                            pod.id.clone(),
-                        ),
-                        true,
-                        cx,
-                        move |host_tools, _window, cx| {
-                            host_tools.open_container_text_capture(
-                                ContainerCapture::PodInspect {
-                                    pod_id: pod_id.clone(),
-                                },
-                                title.clone(),
-                                cx,
-                            );
-                        },
-                    );
-                }
-                for (action, icon, enabled) in [
-                    (
-                        oxideterm_connection_monitor::container::PodAction::Start,
-                        "lucide/play.svg",
-                        availability.can_start,
-                    ),
-                    (
-                        oxideterm_connection_monitor::container::PodAction::Stop,
-                        "lucide/circle-stop.svg",
-                        availability.can_stop,
-                    ),
-                    (
-                        oxideterm_connection_monitor::container::PodAction::Restart,
-                        "lucide/refresh-cw.svg",
-                        availability.can_restart,
-                    ),
-                    (
-                        oxideterm_connection_monitor::container::PodAction::Pause,
-                        "lucide/pause.svg",
-                        availability.can_pause,
-                    ),
-                    (
-                        oxideterm_connection_monitor::container::PodAction::Unpause,
-                        "lucide/play.svg",
-                        availability.can_unpause,
-                    ),
-                    (
-                        oxideterm_connection_monitor::container::PodAction::Remove,
-                        "lucide/trash-2.svg",
-                        availability.can_remove,
-                    ),
-                ] {
-                    let target = pod.id.clone();
-                    let label = pod.name.clone();
-                    let instance = instance.clone();
-                    let connection_id = connection_id_owned.clone();
-                    self.render_row_action(
-                        &mut actions,
-                        tokens,
-                        icon,
-                        i18n.t(action.label_key()),
-                        host_tools_row_id(
-                            match action {
-                                oxideterm_connection_monitor::container::PodAction::Start => {
-                                    "host-container-pod-start"
-                                }
-                                oxideterm_connection_monitor::container::PodAction::Stop => {
-                                    "host-container-pod-stop"
-                                }
-                                oxideterm_connection_monitor::container::PodAction::Restart => {
-                                    "host-container-pod-restart"
-                                }
-                                oxideterm_connection_monitor::container::PodAction::Pause => {
-                                    "host-container-pod-pause"
-                                }
-                                oxideterm_connection_monitor::container::PodAction::Unpause => {
-                                    "host-container-pod-unpause"
-                                }
-                                oxideterm_connection_monitor::container::PodAction::Remove => {
-                                    "host-container-pod-remove"
-                                }
+                let actions = selected.then(|| {
+                    let availability = pod_action_availability(&pod.status);
+                    let connection_id_owned = connection_id.to_string();
+                    let mut actions = div()
+                        .w_full()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(1.0));
+                    {
+                        let pod_id = pod.id.clone();
+                        let title = format!(
+                            "{} · {}",
+                            i18n.t("sidebar.host_container.actions.inspect"),
+                            pod.name
+                        );
+                        self.render_row_action(
+                            &mut actions,
+                            tokens,
+                            "lucide/info.svg",
+                            i18n.t("sidebar.host_container.actions.inspect"),
+                            host_tools_row_id(
+                                "host-container-pod-inspect",
+                                &connection_id_owned,
+                                pod.id.clone(),
+                            ),
+                            true,
+                            cx,
+                            move |host_tools, _window, cx| {
+                                host_tools.open_container_text_capture(
+                                    ContainerCapture::PodInspect {
+                                        pod_id: pod_id.clone(),
+                                    },
+                                    title.clone(),
+                                    cx,
+                                );
                             },
-                            &connection_id_owned,
-                            pod.id.clone(),
+                        );
+                    }
+                    for (action, icon, enabled) in [
+                        (
+                            oxideterm_connection_monitor::container::PodAction::Start,
+                            "lucide/play.svg",
+                            availability.can_start,
                         ),
-                        enabled,
-                        cx,
-                        move |host_tools, _window, cx| {
-                            host_tools.open_container_confirm(
-                                HostContainerConfirmRequest {
-                                    connection_id: connection_id.clone(),
-                                    instance: instance.clone(),
-                                    target_id: target.clone(),
-                                    label: label.clone(),
-                                    kind: HostContainerConfirmKind::Pod(action),
+                        (
+                            oxideterm_connection_monitor::container::PodAction::Stop,
+                            "lucide/circle-stop.svg",
+                            availability.can_stop,
+                        ),
+                        (
+                            oxideterm_connection_monitor::container::PodAction::Restart,
+                            "lucide/refresh-cw.svg",
+                            availability.can_restart,
+                        ),
+                        (
+                            oxideterm_connection_monitor::container::PodAction::Pause,
+                            "lucide/pause.svg",
+                            availability.can_pause,
+                        ),
+                        (
+                            oxideterm_connection_monitor::container::PodAction::Unpause,
+                            "lucide/play.svg",
+                            availability.can_unpause,
+                        ),
+                        (
+                            oxideterm_connection_monitor::container::PodAction::Remove,
+                            "lucide/trash-2.svg",
+                            availability.can_remove,
+                        ),
+                    ] {
+                        let target = pod.id.clone();
+                        let label = pod.name.clone();
+                        let instance = instance.clone();
+                        let connection_id = connection_id_owned.clone();
+                        self.render_row_action(
+                            &mut actions,
+                            tokens,
+                            icon,
+                            i18n.t(action.label_key()),
+                            host_tools_row_id(
+                                match action {
+                                    oxideterm_connection_monitor::container::PodAction::Start => {
+                                        "host-container-pod-start"
+                                    }
+                                    oxideterm_connection_monitor::container::PodAction::Stop => {
+                                        "host-container-pod-stop"
+                                    }
+                                    oxideterm_connection_monitor::container::PodAction::Restart => {
+                                        "host-container-pod-restart"
+                                    }
+                                    oxideterm_connection_monitor::container::PodAction::Pause => {
+                                        "host-container-pod-pause"
+                                    }
+                                    oxideterm_connection_monitor::container::PodAction::Unpause => {
+                                        "host-container-pod-unpause"
+                                    }
+                                    oxideterm_connection_monitor::container::PodAction::Remove => {
+                                        "host-container-pod-remove"
+                                    }
                                 },
-                                cx,
-                            );
-                        },
-                    );
-                }
+                                &connection_id_owned,
+                                pod.id.clone(),
+                            ),
+                            enabled,
+                            cx,
+                            move |host_tools, _window, cx| {
+                                host_tools.open_container_confirm(
+                                    HostContainerConfirmRequest {
+                                        connection_id: connection_id.clone(),
+                                        instance: instance.clone(),
+                                        target_id: target.clone(),
+                                        label: label.clone(),
+                                        kind: HostContainerConfirmKind::Pod(action),
+                                    },
+                                    cx,
+                                );
+                            },
+                        );
+                    }
+
+                    actions
+                });
                 shell
                     .when(selected, |row| row.bg(rgb(theme.bg_hover)))
                     .flex_col()
@@ -3174,7 +3105,7 @@ impl HostToolsEntity {
                                     .child(pod.created.clone().unwrap_or_default()),
                             ),
                     )
-                    .when(selected, |row| row.child(actions))
+.children(actions)
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener({
@@ -3247,8 +3178,9 @@ impl HostToolsEntity {
     ) {
         let Some(instance) = self
             .container_instances()
-            .into_iter()
+            .iter()
             .find(|instance| instance.id() == instance_id)
+            .cloned()
         else {
             return;
         };
@@ -3283,6 +3215,8 @@ impl HostToolsEntity {
         state.snapshot_connection_id = None;
         state.snapshot_inventory_at = None;
         state.stats = None;
+        state.stats_at = None;
+        state.rows.take();
         state.stats_error = None;
         state.registries = None;
         state.registries_error = None;
@@ -3337,14 +3271,12 @@ impl HostToolsEntity {
         // one on-demand snapshot, and an explicit refresh replaces it once.
         if !refresh
             && self.host_container.tab == HostContainerTab::Containers
-            && self.container_sampling(&id).is_some_and(|sample| {
-                sample.engines.iter().any(|row| {
-                    row.instance.id() == instance.id()
-                        && matches!(row.status, ContainerStatus::Available)
-                })
+            && let Some(sample) = self.container_sampling(&id)
+            && sample.engines.iter().any(|row| {
+                row.instance == instance && matches!(row.status, ContainerStatus::Available)
             })
         {
-            if self.host_container.stats.is_none() && self.host_container.stats_error.is_none() {
+            if self.host_container.stats_due(sample.sampled_at_ms) {
                 self.request_container_stats(id, cx);
             }
         } else if refresh || self.host_container.snapshot_connection_id.as_deref() != Some(&id) {
@@ -3546,13 +3478,15 @@ impl HostToolsEntity {
                         .container_sampling(&request.connection_id)
                         .map(|sample| sample.sampled_at_ms);
                     self.host_container.snapshot_connection_id = Some(request.connection_id);
-                    self.host_container.snapshot =
-                        Some(oxideterm_connection_monitor::container::ContainerSnapshot {
+                    self.host_container.snapshot = Some(
+                        oxideterm_connection_monitor::container::ContainerSnapshot {
                             status: ContainerStatus::Error {
                                 message: request.failure_fallback,
                             },
                             ..Default::default()
-                        });
+                        }
+                        .into(),
+                    );
                     self.host_container.snapshot_running = false;
                     cx.notify();
                     return;
@@ -3596,7 +3530,7 @@ impl HostToolsEntity {
             output: None,
             error: None,
             loading: true,
-            scroll_handle: gpui::ScrollHandle::new(),
+            scroll_handle: gpui::UniformListScrollHandle::new(),
         });
         let request = HostContainerCaptureRequest {
             connection_id,
@@ -3688,7 +3622,7 @@ impl HostToolsEntity {
 
     pub(crate) fn finish_host_container_capture(
         &mut self,
-        delivery: HostContainerCaptureDelivery,
+        delivery: HostContainerCaptureDelivery<ContainerPayload>,
         cx: &mut Context<Self>,
     ) {
         if delivery.request.capture_epoch != self.host_container.capture_epoch {
@@ -3734,14 +3668,7 @@ impl HostToolsEntity {
                 }
                 self.host_container.discovery_task = None;
                 self.host_container.discovery_running = false;
-                let discovery = delivery.result.ok().and_then(|mut output| {
-                    let parsed = container_action_succeeded(&output).then(|| {
-                        oxideterm_connection_monitor::container::parse_discovery(&output.stdout)
-                    });
-                    zeroize_host_snapshot_output(&mut output);
-                    parsed
-                });
-                let Some(discovery) = discovery else {
+                let Ok(ContainerPayload::Discovery(discovery)) = delivery.result else {
                     self.host_container.discovery_failed_connection_id =
                         Some(delivery.request.connection_id.clone());
                     // A visible inventory keeps its rows. Only that case needs
@@ -3772,13 +3699,10 @@ impl HostToolsEntity {
                     cx.notify();
                     return;
                 }
-                let registries = delivery.result.ok().and_then(|mut output| {
-                    let parsed = (output.exit_code.unwrap_or(0) == 0).then(|| {
-                        oxideterm_connection_monitor::container::parse_registries(&output.stdout)
-                    });
-                    zeroize_host_snapshot_output(&mut output);
-                    parsed
-                });
+                let registries = match delivery.result {
+                    Ok(ContainerPayload::Registries(r)) => Some(r),
+                    _ => None,
+                };
                 self.host_container.registries_error = registries
                     .is_none()
                     .then_some(delivery.request.failure_fallback);
@@ -3791,19 +3715,20 @@ impl HostToolsEntity {
                     cx.notify();
                     return;
                 }
-                let stats = delivery.result.ok().and_then(|mut output| {
-                    let parsed = (output.exit_code.unwrap_or(0) == 0)
-                        .then(|| {
-                            oxideterm_connection_monitor::container::parse_stats(&output.stdout)
-                                .ok()
-                        })
-                        .flatten();
-                    zeroize_host_snapshot_output(&mut output);
-                    parsed
-                });
+                let stats = match delivery.result {
+                    Ok(ContainerPayload::Stats(s)) => Some(s),
+                    _ => None,
+                };
                 self.host_container.stats_error =
                     stats.is_none().then_some(delivery.request.failure_fallback);
-                self.host_container.stats = Some(stats.unwrap_or_default());
+                self.host_container.stats = Some(stats.unwrap_or_default().into());
+                if self.host_container.tab == HostContainerTab::Containers
+                    && self
+                        .container_sampling(&delivery.request.connection_id)
+                        .is_some_and(|s| self.host_container.stats_due(s.sampled_at_ms))
+                {
+                    self.request_container_stats(delivery.request.connection_id, cx);
+                }
                 cx.notify();
             }
             HostContainerCaptureKind::Snapshot(instance) => {
@@ -3820,19 +3745,10 @@ impl HostToolsEntity {
                     cx.notify();
                     return;
                 }
-                let mut snapshot = delivery
-                    .result
-                    .ok()
-                    .map(|mut output| {
-                        let parsed = if output.exit_code.unwrap_or(0) == 0 {
-                            oxideterm_connection_monitor::container::parse_snapshot(&output.stdout)
-                        } else {
-                            Default::default()
-                        };
-                        zeroize_host_snapshot_output(&mut output);
-                        parsed
-                    })
-                    .unwrap_or_default();
+                let mut snapshot = match delivery.result {
+                    Ok(ContainerPayload::Snapshot(s)) => s,
+                    _ => Default::default(),
+                };
                 // Missing sections and raw engine errors share the same safe
                 // read failure. Partial inventories keep the rows that parsed.
                 match &mut snapshot.status {
@@ -3856,7 +3772,7 @@ impl HostToolsEntity {
                 self.host_container.snapshot_connection_id =
                     Some(delivery.request.connection_id.clone());
                 self.host_container.selected_instance_id = Some(instance.id());
-                self.host_container.snapshot = Some(snapshot);
+                self.host_container.snapshot = Some(Arc::new(snapshot));
                 // The rows now show sampled CPU/memory, so a fresh inventory
                 // must also refresh the samples that belong to it.
                 if self.host_container.tab == HostContainerTab::Containers
@@ -3877,15 +3793,6 @@ impl HostToolsEntity {
                 // this one ran; only the request opened for the current dialog
                 // generation may fill it.
                 if !self.owns_container_text_capture(&delivery.request) {
-                    // A superseded capture must not clear the newer request's
-                    // marker, or its dialog would stay loading forever. Its
-                    // inspect/log output may hold secrets, so wipe it instead
-                    // of handing the strings back to the allocator.
-                    if let Ok(output) = delivery.result {
-                        let mut output = output;
-                        zeroize::Zeroize::zeroize(&mut output.stdout);
-                        zeroize::Zeroize::zeroize(&mut output.stderr);
-                    }
                     cx.notify();
                     return;
                 }
@@ -3897,43 +3804,11 @@ impl HostToolsEntity {
                     return;
                 };
                 dialog.loading = false;
-                match delivery.result {
-                    Ok(mut output) if container_capture_succeeded(&output) => {
-                        let text = std::mem::take(&mut output.stdout);
-                        zeroize::Zeroize::zeroize(&mut output.stderr);
-                        dialog.output = Some(Arc::new(zeroize::Zeroizing::new(text)));
-                        dialog.error = None;
-                    }
-                    Ok(mut output) => {
-                        // `podman manifest inspect` refuses single-image
-                        // manifests but prints the fetched blob in that error,
-                        // so recovering it keeps the action useful instead of
-                        // showing a wall of escaped JSON.
-                        let recovered = matches!(
-                            &delivery.request.kind,
-                            HostContainerCaptureKind::Text {
-                                capture:
-                                    oxideterm_connection_monitor::container::ContainerCapture::ManifestInspect { .. },
-                                ..
-                            }
-                        )
-                        .then(|| {
-                            oxideterm_connection_monitor::container::recover_single_image_manifest(
-                                &output.stderr,
-                            )
-                        })
-                        .flatten();
-                        zeroize_host_snapshot_output(&mut output);
-                        if let Some(manifest) = recovered {
-                            dialog.output = Some(Arc::new(zeroize::Zeroizing::new(manifest)));
-                            dialog.error = None;
-                        } else {
-                            dialog.error = Some(delivery.request.failure_fallback);
-                        }
-                    }
-                    Err(_) => {
-                        dialog.error = Some(delivery.request.failure_fallback.clone());
-                    }
+                if let Ok(ContainerPayload::Text(text)) = delivery.result {
+                    dialog.output = Some(Arc::new(text));
+                    dialog.error = None;
+                } else {
+                    dialog.error = Some(delivery.request.failure_fallback);
                 }
                 cx.notify();
             }
@@ -4258,6 +4133,9 @@ impl HostToolsEntity {
         if !self.container_read_allowed(&connection_id, &instance) {
             return;
         }
+        let sampled_at = self
+            .container_sampling(&connection_id)
+            .map(|sample| sample.sampled_at_ms);
         let request = HostContainerCaptureRequest {
             connection_id,
             kind: HostContainerCaptureKind::Stats,
@@ -4275,6 +4153,7 @@ impl HostToolsEntity {
             match oxideterm_connection_monitor::container::stats_command(&os_type, &instance) {
                 Ok(command) => command,
                 Err(_) => {
+                    self.host_container.stats_at = sampled_at;
                     self.host_container.stats_error = Some(request.failure_fallback);
                     self.host_container.stats_running = false;
                     cx.notify();
@@ -4288,6 +4167,7 @@ impl HostToolsEntity {
             HOST_CONTAINER_CAPTURE_MAX_OUTPUT,
             runtime,
         ) {
+            self.host_container.stats_at = sampled_at;
             self.host_container.stats_running = true;
             self.host_container.stats_error = None;
             cx.notify();
@@ -4779,7 +4659,7 @@ mod tests {
             container("bbbbbbbbbbbbbbbbbbbb", "api"),
             container("cccccccccccccccccccc", "no-stats"),
         ];
-        let mut containers = matched_containers(&source, "", &stats);
+        let mut containers = matched_containers(&source, &stats, &index_stats(&stats));
         sort_containers(
             &mut containers,
             ContainerSort {
@@ -4788,7 +4668,10 @@ mod tests {
             },
             &stats,
         );
-        let names: Vec<&str> = containers.iter().map(|(c, _)| c.name.as_str()).collect();
+        let names: Vec<&str> = containers
+            .iter()
+            .map(|(c, _)| source[*c].name.as_str())
+            .collect();
         // Unknown samples stay last in both directions.
         assert_eq!(names, ["web", "api", "no-stats"]);
 
@@ -4800,7 +4683,10 @@ mod tests {
             },
             &stats,
         );
-        let names: Vec<&str> = containers.iter().map(|(c, _)| c.name.as_str()).collect();
+        let names: Vec<&str> = containers
+            .iter()
+            .map(|(c, _)| source[*c].name.as_str())
+            .collect();
         assert_eq!(names, ["api", "web", "no-stats"]);
     }
 
@@ -4858,14 +4744,14 @@ mod tests {
             entity.select_tool(ContextSidebarTool::Container, cx);
             entity.host_container.tab = HostContainerTab::Images;
             entity.host_container.snapshot_connection_id = Some("local".into());
-            entity.host_container.snapshot = Some(ContainerSnapshot {
+            entity.host_container.snapshot = Some(Arc::new(ContainerSnapshot {
                 status: ContainerStatus::Available,
                 images: vec![Image {
                     id: "wsl-only".into(),
                     ..Default::default()
                 }],
                 ..Default::default()
-            });
+            }));
             let podman = entity.host_container.discovery.as_ref().unwrap().instances[0].clone();
             let tick = |sampled_at_ms| ContainerSamplingSnapshot {
                 docker_issue: None,
@@ -4899,27 +4785,44 @@ mod tests {
             entity.host_container.tab = HostContainerTab::Containers;
             entity.host_container.snapshot_connection_id = Some("local".into());
             entity.host_container.snapshot_inventory_at = Some(1);
-            entity.host_container.snapshot = Some(ContainerSnapshot {
+            entity.host_container.snapshot = Some(Arc::new(ContainerSnapshot {
                 status: ContainerStatus::Available,
                 containers: vec![Container {
                     id: "manual".into(),
                     ..Default::default()
                 }],
                 ..Default::default()
-            });
+            }));
             let first_container = |entity: &HostToolsEntity| {
                 let panel = entity.container_panel_snapshot().unwrap();
-                let ContainerRow::Container(row, _) = &panel.rows[0] else {
+                let Some(ContainerRow::Container(row, _)) = panel.rows.get(0) else {
                     panic!("container expected")
                 };
                 row.id.clone()
             };
             assert_eq!(first_container(entity), "manual");
+            entity.host_container.stats_at = Some(1);
+            entity.host_container.stats_error = Some("first capture failed".into());
+            assert!(!entity.host_container.stats_due(1));
+            assert!(entity.host_container.stats_due(2));
+            entity.host_container.stats_running = true;
+            assert!(!entity.host_container.stats_due(2));
+            entity.host_container.stats_running = false;
             assert!(
                 entity
                     .profiler_registry
                     .record_containers("local", 0, tick(2))
             );
+            assert_eq!(first_container(entity), "podman-live");
+            let visible = entity.container_panel_snapshot().unwrap().rows;
+            entity.host_container.selected_row = Some("podman-live".into());
+            assert!(std::rc::Rc::ptr_eq(
+                &visible,
+                &entity.container_panel_snapshot().unwrap().rows
+            ));
+            entity.ui.host_container_search_query = "WSL".into();
+            assert!(entity.container_panel_snapshot().unwrap().rows.is_empty());
+            entity.ui.host_container_search_query = "PoDmAn".into();
             assert_eq!(first_container(entity), "podman-live");
         });
     }
@@ -4953,8 +4856,8 @@ mod tests {
         // Virtual-list signatures must follow the same identity, otherwise a
         // shared digest would collapse two rows into one entry.
         assert_ne!(
-            container_row_signature(&ContainerRow::Image(latest), false),
-            container_row_signature(&ContainerRow::Image(stable), false)
+            container_row_signature(&ContainerRow::Image(&latest), false),
+            container_row_signature(&ContainerRow::Image(&stable), false)
         );
     }
 
@@ -4998,18 +4901,26 @@ mod tests {
             TauriVirtualListSpec::new(px(64.0), 6),
         );
         let mut cache = VirtualListSignatureCache::default();
-        let pod = |id: &str| {
-            ContainerRow::Pod(oxideterm_connection_monitor::container::Pod {
-                id: id.to_string(),
-                name: id.to_string(),
-                ..oxideterm_connection_monitor::container::Pod::default()
-            })
+        let pod = |id: &str| oxideterm_connection_monitor::container::Pod {
+            id: id.to_string(),
+            name: id.to_string(),
+            ..oxideterm_connection_monitor::container::Pod::default()
         };
         let rows = vec![pod("a"), pod("b"), pod("c")];
-        sync_container_list_state(&state, &mut cache, "rows", &rows, None);
+        sync_container_list_state(
+            &state,
+            &mut cache,
+            "rows",
+            rows.iter().map(ContainerRow::Pod),
+        );
         assert_eq!(state.item_count(), 3);
         // Filtering shrinks the same list instead of leaving stale rows behind.
-        sync_container_list_state(&state, &mut cache, "rows", &rows[..1], None);
+        sync_container_list_state(
+            &state,
+            &mut cache,
+            "rows",
+            rows[..1].iter().map(ContainerRow::Pod),
+        );
         assert_eq!(state.item_count(), 1);
     }
 }

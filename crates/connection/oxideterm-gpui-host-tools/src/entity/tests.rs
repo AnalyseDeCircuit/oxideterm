@@ -2259,7 +2259,7 @@ fn disabling_containers_cancels_discovery_and_rejects_late_inventory(cx: &mut Te
         entity.host_container.snapshot_running = true;
         entity.host_container.registries_running = true;
         entity.host_container.stats_running = true;
-        entity.host_container.stats = Some(vec![]);
+        entity.host_container.stats = Some(Arc::default());
         entity.host_container.stats_error = Some("previous failure".into());
 
         let output = "===CONTAINER_DISCOVER===\nINST\tDOCKER\tCLI\t\t28.0.1\t0\n===CONTAINER_DISCOVER_END===";
@@ -2294,7 +2294,7 @@ fn disabling_containers_cancels_discovery_and_rejects_late_inventory(cx: &mut Te
             result: Ok(SshCommandOutput {
                 stdout: output.into(), stderr: String::new(), exit_code: Some(0), truncated: false,
             }),
-        }, cx);
+        }.prepare(&mut Default::default()), cx);
         assert!(entity.host_container.discovery.is_none());
         assert!(!entity.host_container.snapshot_running);
         entity.request_container_discovery_if_needed(cx);
@@ -2335,7 +2335,7 @@ fn disabling_containers_cancels_discovery_and_rejects_late_inventory(cx: &mut Te
                 exit_code: Some(0),
                 truncated: false,
             }),
-        }, cx);
+        }.prepare(&mut Default::default()), cx);
         let state = &entity.host_container;
         assert!(state.snapshot.is_none() && state.snapshot_connection_id.is_none());
         assert!(state.selected_instance_id.is_none());
@@ -2426,7 +2426,7 @@ fn disabling_containers_retires_a_running_text_capture_dialog(cx: &mut TestAppCo
                     exit_code: Some(0),
                     truncated: false,
                 }),
-            },
+            }.prepare(&mut Default::default()),
             cx,
         );
         let dialog = entity.host_container.text_dialog.as_ref().unwrap();
@@ -2440,7 +2440,7 @@ fn disabling_containers_retires_a_running_text_capture_dialog(cx: &mut TestAppCo
             cx,
         );
         entity.finish_host_container_capture(
-            HostContainerCaptureDelivery { request: replaced, result: Err(()) }, cx,
+            HostContainerCaptureDelivery { request: replaced, result: Err(()) }.prepare(&mut Default::default()), cx,
         );
         assert!(entity.container_text_dialog().unwrap().loading);
         let mut request = entity.host_container.text_dialog_running.clone().unwrap();
@@ -2455,7 +2455,7 @@ fn disabling_containers_retires_a_running_text_capture_dialog(cx: &mut TestAppCo
                     exit_code: Some(1),
                     truncated: false,
                 }),
-            },
+            }.prepare(&mut Default::default()),
             cx,
         );
         let dialog = entity.container_text_dialog().unwrap();
@@ -2481,10 +2481,7 @@ fn paused_container_snapshot_keeps_diagnostics_until_cancelled(cx: &mut TestAppC
         host.host_container.selected_instance_id = Some(instance.id());
         let mut details = SnapshotDetails::default();
         details.ssh.channel = Some(oxideterm_ssh::SshCommandChannel::PtyShell);
-        host.reliable_delivery_tx
-            .send_observed(
-                details,
-                HostToolsReliableDelivery::ContainerCapture(HostContainerCaptureDelivery {
+        let delivery=HostContainerCaptureDelivery {
                     request: HostContainerCaptureRequest {
                         connection_id: "alpha".into(),
                         instance_id: Some(instance.id()),
@@ -2500,7 +2497,8 @@ fn paused_container_snapshot_keeps_diagnostics_until_cancelled(cx: &mut TestAppC
                         exit_code: Some(0),
                         truncated: false,
                     }),
-                }),
+                }.prepare(&mut details);
+host.reliable_delivery_tx.send_observed(details,HostToolsReliableDelivery::ContainerCapture(delivery),
             )
             .unwrap();
     });
@@ -2546,7 +2544,8 @@ fn failed_container_discovery_is_silent_and_one_shot_until_refreshed(cx: &mut Te
                     failure_fallback: "detection failed".into(),
                 },
                 result: Err(()),
-            },
+            }
+            .prepare(&mut Default::default()),
             cx,
         );
         assert!(entity.host_container.discovery.is_none());
@@ -2602,7 +2601,8 @@ fn failed_container_discovery_is_silent_and_one_shot_until_refreshed(cx: &mut Te
                     exit_code: Some(127),
                     truncated: false,
                 }),
-            },
+            }
+            .prepare(&mut Default::default()),
             cx,
         );
         assert!(entity.host_container.discovery.is_none());
@@ -2689,7 +2689,7 @@ fn failed_container_discovery_is_silent_and_one_shot_until_refreshed(cx: &mut Te
                     failure_fallback: "detection failed".into(),
                 },
                 result: Err(()),
-            },
+            }.prepare(&mut Default::default()),
             cx,
         );
     });
@@ -2739,7 +2739,7 @@ fn closing_container_connection_resets_discovery_and_rejects_old_deliveries(
         entity.host_container.snapshot = Some(Default::default());
         entity.host_container.snapshot_connection_id = Some(connection_id.clone());
         entity.host_container.snapshot_running = true;
-        entity.host_container.stats = Some(Vec::new());
+        entity.host_container.stats = Some(Arc::default());
         entity.host_container.stats_error = Some("stale stats".into());
         entity.host_container.stats_running = true;
         entity.host_container.registries = Some(Vec::new());
@@ -2776,7 +2776,7 @@ fn closing_container_connection_resets_discovery_and_rejects_old_deliveries(
                     exit_code: Some(0),
                     truncated: false,
                 }),
-            },
+            }.prepare(&mut Default::default()),
             cx,
         );
         assert!(entity.host_container.discovery.is_none());
