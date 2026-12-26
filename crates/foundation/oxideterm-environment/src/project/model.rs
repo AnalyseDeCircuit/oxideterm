@@ -29,8 +29,7 @@ pub struct ProjectProbeKey {
 impl ProjectProbeKey {
     pub fn new(scope: ProjectProbeScope, cwd: impl Into<String>) -> Option<Self> {
         let cwd = cwd.into();
-        let cwd = cwd.trim();
-        if cwd.is_empty() || cwd.chars().any(char::is_control) {
+        if cwd.trim().is_empty() || cwd.chars().any(char::is_control) {
             return None;
         }
         Some(Self {
@@ -72,8 +71,7 @@ pub struct ProjectManifestEntry {
 impl ProjectManifestEntry {
     pub fn new(path: impl Into<String>, content: impl Into<String>) -> Option<Self> {
         let path = path.into();
-        let path = path.trim();
-        if path.is_empty() || path.chars().any(char::is_control) {
+        if path.trim().is_empty() || path.chars().any(char::is_control) {
             return None;
         }
         Some(Self {
@@ -359,11 +357,10 @@ pub enum ProjectProbeOutcome {
 
 fn normalize_project_path(path: impl Into<String>) -> Option<String> {
     let path = path.into();
-    let path = path.trim();
-    if path.is_empty() || path.chars().any(char::is_control) {
+    if path.trim().is_empty() || path.chars().any(char::is_control) {
         return None;
     }
-    Some(trim_trailing_project_separators(path))
+    Some(trim_trailing_project_separators(&path))
 }
 
 fn trim_trailing_project_separators(path: &str) -> String {

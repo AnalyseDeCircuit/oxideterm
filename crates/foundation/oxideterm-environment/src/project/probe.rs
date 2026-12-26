@@ -158,7 +158,6 @@ fn remote_project_probe_body() -> String {
 }
 
 fn remote_project_cd_target(cwd: &str) -> String {
-    let cwd = cwd.trim();
     if cwd == "~" {
         return "\"$HOME\"".to_string();
     }

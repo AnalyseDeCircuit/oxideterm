@@ -188,21 +188,19 @@ impl TerminalTools {
         was_open
     }
 
-    pub fn visible_project_tasks(&self, key: &ProjectProbeKey) -> Vec<ProjectTask> {
-        let Some(snapshot) = self.project_store.snapshot(key) else {
-            return Vec::new();
-        };
-        let query = self.project_panel.query.trim().to_ascii_lowercase();
-        snapshot.tasks_matching(|task| {
-            query.is_empty()
-                || task.label().to_ascii_lowercase().contains(&query)
-                || task.command().to_ascii_lowercase().contains(&query)
-                || task
-                    .source()
-                    .display_name()
-                    .to_ascii_lowercase()
-                    .contains(&query)
-        })
+    pub fn visible_project_tasks(&self, key: &ProjectProbeKey) -> Arc<[Arc<ProjectTask>]> {
+        self.project_snapshot(key)
+            .map(|s| self.project_panel.tasks(s))
+            .unwrap_or_default()
+    }
+    pub(crate) fn project_list_state(&self) -> gpui::ListState {
+        self.project_panel
+            .rows
+            .borrow()
+            .as_ref()
+            .expect("visible project tasks")
+            .scroll
+            .clone()
     }
 
     pub fn replace_project_query(
@@ -221,11 +219,11 @@ impl TerminalTools {
     }
 
     pub fn ensure_project_task_highlight(&mut self, key: &ProjectProbeKey) {
+        if !self.project_panel.open {
+            return;
+        }
         let tasks = self.visible_project_tasks(key);
-        if tasks
-            .iter()
-            .any(|task| Some(task.id()) == self.project_panel.highlighted_task_id.as_deref())
-        {
+        if self.project_panel.position().is_some() {
             return;
         }
         self.project_panel.highlighted_task_id = tasks.first().map(|task| task.id().to_string());
@@ -237,11 +235,7 @@ impl TerminalTools {
             self.project_panel.highlighted_task_id = None;
             return;
         }
-        let current = self
-            .project_panel
-            .highlighted_task_id
-            .as_deref()
-            .and_then(|id| tasks.iter().position(|task| task.id() == id));
+        let current = self.project_panel.position();
         let next = match (current, forward) {
             (Some(index), true) => (index + 1).min(tasks.len() - 1),
             (Some(index), false) => index.saturating_sub(1),
@@ -249,12 +243,16 @@ impl TerminalTools {
             (None, false) => tasks.len() - 1,
         };
         self.project_panel.highlighted_task_id = Some(tasks[next].id().to_string());
+        self.project_list_state().scroll_to_reveal_item(next);
     }
 
     pub fn highlight_project_task_edge(&mut self, key: &ProjectProbeKey, last: bool) {
         let tasks = self.visible_project_tasks(key);
         self.project_panel.highlighted_task_id =
             if last { tasks.last() } else { tasks.first() }.map(|task| task.id().to_string());
+        if let Some(i) = self.project_panel.position() {
+            self.project_list_state().scroll_to_reveal_item(i);
+        }
     }
 
     pub fn set_project_task_highlight(&mut self, task_id: &str) -> bool {
@@ -266,10 +264,10 @@ impl TerminalTools {
     }
 
     pub fn selected_project_task(&self, key: &ProjectProbeKey) -> Option<ProjectTask> {
-        let highlighted_task_id = self.project_panel.highlighted_task_id.as_deref()?;
-        self.visible_project_tasks(key)
-            .into_iter()
-            .find(|task| task.id() == highlighted_task_id)
+        let tasks = self.visible_project_tasks(key);
+        tasks
+            .get(self.project_panel.position()?)
+            .map(|t| t.as_ref().clone())
     }
 
     pub fn project_task_command(
