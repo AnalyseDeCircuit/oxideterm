@@ -1216,6 +1216,7 @@ impl WorkspaceApp {
         } = transition;
         self.close_plugin_connection_tab(tab.id, cx);
         if tab.kind == TabKind::Settings {
+            self.finish_settings_slider_drag(cx);
             if self
                 .settings_workspace
                 .read(cx)

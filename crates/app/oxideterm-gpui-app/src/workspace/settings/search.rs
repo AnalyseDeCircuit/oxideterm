@@ -82,6 +82,7 @@ impl WorkspaceApp {
                 cx.notify();
             });
         }
+        self.finish_settings_slider_drag(cx);
         let tab = result.tab;
         self.settings_workspace.update(cx, |settings, cx| {
             settings.navigate_to_search_result(&result, cx)

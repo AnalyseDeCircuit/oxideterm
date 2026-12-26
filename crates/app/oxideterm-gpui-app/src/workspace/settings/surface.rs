@@ -8,6 +8,7 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.finish_settings_slider_drag(cx);
         self.settings_workspace.update(cx, |state, cx| {
             state.navigate_to_destination(destination, cx)
         });
@@ -82,8 +83,7 @@ impl WorkspaceApp {
             settings.close_settings_search(true, cx);
         });
         self.focused_settings_input = None;
-        self.settings_workspace
-            .update(cx, |settings, _| settings.set_slider_drag(None));
+        self.finish_settings_slider_drag(cx);
         if close_active_settings_tab {
             if let Some(tab_id) = self.active_content_tab_id(cx) {
                 self.close_tab_by_id(tab_id, window, cx);
@@ -262,24 +262,50 @@ impl WorkspaceApp {
         edit: impl FnOnce(&mut PersistedSettings),
         cx: &mut Context<Self>,
     ) {
-        let previous_settings = self.settings_store.settings().clone();
+        if self.settings_workspace.read(cx).slider_baseline.is_some() {
+            self.finish_settings_slider_drag(cx);
+        }
+        let previous = self.settings_store.snapshot();
         edit(self.settings_store.settings_mut());
-        let settings = self.settings_store.settings().clone();
-        let providers_changed = previous_settings.ai.providers != settings.ai.providers;
-        if providers_changed {
-            let Ok(saved) = self.settings_store.save() else {
-                *self.settings_store.settings_mut() = previous_settings;
-                self.push_ai_settings_toast(
-                    self.i18n.t("settings_view.ai.provider_save_failed"),
-                    TerminalNoticeVariant::Error,
-                    cx,
-                );
-                return;
+        self.commit_settings_edit(previous, false, cx);
+    }
+
+    pub(super) fn commit_settings_edit(
+        &mut self,
+        previous_settings: std::sync::Arc<PersistedSettings>,
+        previewed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let providers_changed =
+            previous_settings.ai.providers != self.settings_store.settings().ai.providers;
+        if self.settings_store.save_current().is_err() {
+            if previewed {
+                let preview = self.settings_store.snapshot();
+                // A window geometry save may have occurred independently during a drag.
+                let previous = std::sync::Arc::unwrap_or_clone(previous_settings);
+                let current = self.settings_store.settings_mut();
+                current.terminal = previous.terminal;
+                current.appearance = previous.appearance;
+                let restored = self.settings_store.snapshot();
+                self.apply_loaded_settings_to_runtime(&preview, &restored, cx);
+                cx.refresh_windows();
+            } else {
+                *self.settings_store.settings_mut() =
+                    std::sync::Arc::unwrap_or_clone(previous_settings);
+            }
+            let message = if providers_changed {
+                self.i18n.t("settings_view.ai.provider_save_failed")
+            } else {
+                self.i18n.t("settings_view.save_failed")
             };
-            let retired = oxideterm_ai::provider_proxy::retired_passwords(
-                &previous_settings,
-                &saved.settings,
-            );
+            self.send_settings_notice(message, TerminalNoticeVariant::Error, cx);
+            cx.notify();
+            return;
+        }
+        let settings = self.settings_store.snapshot();
+        if providers_changed {
+            let retired =
+                oxideterm_ai::provider_proxy::retired_passwords(&previous_settings, &settings);
             if !retired.is_empty() {
                 cx.background_executor()
                     .spawn(async move {
@@ -294,14 +320,13 @@ impl WorkspaceApp {
             }
         }
         self.apply_loaded_settings_to_runtime(&previous_settings, &settings, cx);
-        if !providers_changed {
-            let _ = self.settings_store.save();
-        }
         self.settings_workspace
             .update(cx, |state, _| state.acknowledge_external_store_state());
         self.refresh_ai_settings_views(&previous_settings, &settings, cx);
         self.emit_native_plugin_settings_events(&previous_settings, &settings, cx);
-        self.sync_tab_titles(cx);
+        if previous_settings.general.language != settings.general.language {
+            self.sync_tab_titles(cx);
+        }
         self.notify_onboarding_view(cx);
         cx.notify();
     }
@@ -328,7 +353,7 @@ impl WorkspaceApp {
         change: oxideterm_gpui_settings_view::entity::ExternalStoreChange,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let previous_settings = self.settings_store.settings().clone();
+        let previous_settings = self.settings_store.snapshot();
         let next_settings = change
             .settings
             .then(|| {
@@ -348,13 +373,20 @@ impl WorkspaceApp {
             })
             .transpose()?;
         if let Some(next_settings) = next_settings {
+            // An external replacement owns the new preferences. Never write a stale
+            // preview over it when the pointer is released.
+            self.settings_workspace.update(cx, |state, _| {
+                if state.slider_baseline.take().is_some() {
+                    state.set_slider_drag(None);
+                }
+            });
             self.settings_store = next_settings;
         }
         if let Some(next_connections) = next_connections {
             self.connection_store = next_connections;
             self.sync_saved_ssh_tools(cx);
         }
-        let settings = self.settings_store.settings().clone();
+        let settings = self.settings_store.snapshot();
         if !change.connections && settings == previous_settings {
             return Ok(());
         }
@@ -371,7 +403,7 @@ impl WorkspaceApp {
             );
             oxideterm_ai::provider_proxy::configure(&settings, &self.connection_store);
         }
-        self.apply_loaded_settings_to_runtime(&previous_settings, &settings, cx);
+        self.apply_settings_changes(&previous_settings, &settings, change.connections, cx);
         self.refresh_ai_settings_views(&previous_settings, &settings, cx);
         self.refresh_ai_skill_registry(cx);
         self.emit_native_plugin_settings_events(&previous_settings, &settings, cx);

@@ -1,5 +1,6 @@
 {
   "settings_view": {
+    "save_failed": "Não foi possível salvar as configurações. Verifique as permissões do arquivo de configurações e do diretório de dados.",
     "web_limits": {
       "terminal": "Este recurso só está disponível no terminal para desktop.",
       "desktop": "O navegador não pode alterar as configurações do aplicativo de desktop ou do sistema.",

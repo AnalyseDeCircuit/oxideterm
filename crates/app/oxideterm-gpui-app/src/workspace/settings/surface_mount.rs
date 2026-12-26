@@ -385,8 +385,7 @@ impl SettingsSurfaceHost for WorkspaceApp {
                 let had_select = self.open_settings_select.is_some();
                 self.close_settings_select();
                 self.focused_settings_input = None;
-                self.settings_workspace
-                    .update(cx, |settings, _| settings.set_slider_drag(None));
+                self.finish_settings_slider_drag(cx);
                 self.clear_ime_selection();
                 self.refresh_settings_tab_services(tab, cx);
                 if had_select {

@@ -1,5 +1,6 @@
 {
   "settings_view": {
+    "save_failed": "無法儲存設定。請檢查設定檔和資料目錄的權限。",
     "web_limits": {
       "terminal": "此功能目前僅適用於桌面終端機。",
       "desktop": "瀏覽器無法修改桌面應用程式或作業系統的設定。",

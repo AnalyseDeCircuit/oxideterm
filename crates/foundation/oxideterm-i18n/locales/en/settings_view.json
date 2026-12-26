@@ -1,5 +1,6 @@
 {
   "settings_view": {
+    "save_failed": "Couldn’t save settings. Check the settings file and data directory permissions.",
     "web_limits": {
       "terminal": "This feature is currently available only in the desktop terminal.",
       "desktop": "The browser cannot change desktop app or operating system settings.",

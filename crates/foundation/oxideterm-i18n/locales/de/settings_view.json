@@ -1,5 +1,6 @@
 {
   "settings_view": {
+    "save_failed": "Einstellungen konnten nicht gespeichert werden. Prüfe die Berechtigungen der Einstellungsdatei und des Datenverzeichnisses.",
     "web_limits": {
       "terminal": "Diese Funktion ist derzeit nur im Desktop-Terminal verfügbar.",
       "desktop": "Der Browser kann die Einstellungen der Desktop-App oder des Betriebssystems nicht ändern.",

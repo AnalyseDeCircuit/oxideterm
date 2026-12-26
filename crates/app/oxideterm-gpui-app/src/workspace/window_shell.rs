@@ -352,6 +352,7 @@ impl WorkspaceWindowShell {
         let session_on_close = session.clone();
         let close_subscription = observe_window_close(window, cx, move |window_id, cx| {
             session_on_close.update(cx, |session, cx| {
+                session.finish_settings_slider_drag(cx);
                 session.release_workspace_window(window_registration, window_id, cx);
             });
         });

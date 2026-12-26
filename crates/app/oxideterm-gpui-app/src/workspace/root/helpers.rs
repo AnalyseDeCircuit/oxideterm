@@ -936,8 +936,7 @@ impl WorkspaceApp {
         // active IME-owned value before the modal replaces the focus owner.
         self.apply_focused_cloud_sync_input_draft(cx);
         self.focused_settings_input = None;
-        self.settings_workspace
-            .update(cx, |settings, _| settings.set_slider_drag(None));
+        self.finish_settings_slider_drag(cx);
         self.ime_marked_text = None;
         self.clear_all_workspace_tooltips(cx);
     }

@@ -1,5 +1,6 @@
 {
   "settings_view": {
+    "save_failed": "Impossible d’enregistrer les paramètres. Vérifiez les autorisations du fichier de configuration et du dossier de données.",
     "web_limits": {
       "terminal": "Cette fonction est actuellement réservée au terminal de bureau.",
       "desktop": "Le navigateur ne peut pas modifier les réglages de l’application de bureau ni du système.",

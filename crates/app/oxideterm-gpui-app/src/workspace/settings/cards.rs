@@ -102,24 +102,94 @@ impl WorkspaceApp {
             )
         });
         match edit {
-            Some(SliderEdit::Settings(edit)) => self.edit_settings(edit, cx),
+            Some(SliderEdit::Settings(edit)) => self.preview_settings_slider(edit, cx),
             Some(SliderEdit::WindowOpacity(value)) => {
-                self.edit_settings(|settings| settings.appearance.window_opacity = value, cx);
+                self.preview_settings_slider(
+                    |settings| settings.appearance.window_opacity = value,
+                    cx,
+                );
                 // Detached windows also consume this setting.
                 cx.refresh_windows();
             }
-            Some(SliderEdit::Background(edit)) => self.edit_background_style(edit, cx),
+            Some(SliderEdit::Background(edit)) => {
+                if self.settings_workspace.read(cx).theme_editor().is_some() {
+                    self.edit_background_style(edit, cx);
+                } else {
+                    let dark = self.appearance_edit_scheme(cx);
+                    let mut style = self
+                        .settings_store
+                        .settings()
+                        .terminal
+                        .background_for_scheme(dark);
+                    let previous = style.clone();
+                    edit(&mut style);
+                    if style != previous {
+                        self.preview_settings_slider(
+                            move |settings| {
+                                settings.terminal.set_background_for_scheme(dark, style)
+                            },
+                            cx,
+                        );
+                    }
+                }
+            }
             None => {}
         }
     }
 
-    pub(in crate::workspace) fn finish_settings_slider_drag(&mut self, cx: &mut Context<Self>) {
-        if self
-            .settings_workspace
-            .update(cx, |settings, cx| settings.finish_slider_drag(cx))
-        {
-            cx.notify();
+    fn preview_settings_slider(
+        &mut self,
+        edit: impl FnOnce(&mut PersistedSettings),
+        cx: &mut Context<Self>,
+    ) {
+        let state = self.settings_workspace.read(cx);
+        if state.slider_drag().is_none() {
+            self.edit_settings(edit, cx);
+            return;
         }
+        let chrome_only = matches!(
+            state.slider_drag(),
+            Some(
+                SettingsSlider::AppearanceWindowOpacity
+                    | SettingsSlider::AppearanceFrostedGlassOpacity
+                    | SettingsSlider::AppearanceFrostedGlassBlurStrength
+            )
+        );
+        if state.slider_baseline.is_none() {
+            let baseline = self.settings_store.snapshot();
+            self.settings_workspace
+                .update(cx, |state, _| state.slider_baseline = Some(baseline));
+        }
+        edit(self.settings_store.settings_mut());
+        let settings = self.settings_store.snapshot();
+        self.refresh_settings_visuals(&settings, cx);
+        // Keep the live previews, but do not restart services, notify plugins
+        // or serialize the settings envelope on every pointer movement.
+        if !chrome_only {
+            self.apply_terminal_preferences_to_panes(cx);
+            self.apply_ide_runtime_settings_to_surfaces(cx);
+            self.sync_terminal_command_sender_appearance(cx);
+            self.sync_search_editor_appearance(cx);
+        }
+        self.notify_onboarding_view(cx);
+        cx.notify();
+    }
+
+    pub(in crate::workspace) fn finish_settings_slider_drag(&mut self, cx: &mut Context<Self>) {
+        let state = self.settings_workspace.read(cx);
+        if state.slider_drag().is_none() && state.slider_baseline.is_none() {
+            return;
+        }
+        let baseline = self.settings_workspace.update(cx, |state, cx| {
+            state.finish_slider_drag(cx);
+            state.slider_baseline.take()
+        });
+        if let Some(previous) = baseline
+            && self.settings_store.settings() != previous.as_ref()
+        {
+            self.commit_settings_edit(previous, true, cx);
+        }
+        cx.notify();
     }
 
     pub(in crate::workspace) fn close_settings_select(&mut self) {
@@ -234,5 +304,109 @@ impl WorkspaceApp {
             DraftTarget::External => {}
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workspace::{
+        session_manager::tests::isolated_workspace_fixture, window_shell::WorkspaceWindowShell,
+    };
+    use gpui::TestAppContext;
+    use oxideterm_gpui_settings_view::components::SettingsWindowRequest;
+    use oxideterm_gpui_ui::select::OverlayAnchor;
+
+    #[gpui::test]
+    fn slider_previews_in_memory_and_commits_on_release_or_focus_loss(cx: &mut TestAppContext) {
+        let Some(_dir) = isolated_workspace_fixture(cx, "OXIDETERM_SETTINGS_DRAG_DIR") else {
+            return;
+        };
+        cx.executor().allow_parking();
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            let workspace = cx.new(|cx| WorkspaceApp::new(window, cx, None, None).unwrap());
+            WorkspaceWindowShell::new(workspace, window, cx)
+        });
+        let workspace = shell.read_with(cx, |shell, _| shell.session_entity());
+        let slider = SettingsSlider::TerminalFontSize;
+        cx.update(|window, cx| {
+            let dispatch = WorkspaceApp::settings_window_dispatch_for(workspace.downgrade());
+            let path = workspace.read(cx).settings_store.path().to_owned();
+            let original = std::fs::read(&path).unwrap();
+            dispatch(
+                SettingsWindowRequest::SliderAnchor(OverlayAnchor {
+                    id: settings_slider_anchor_id(slider),
+                    bounds: gpui::Bounds::new(
+                        gpui::point(px(0.), px(0.)),
+                        gpui::size(px(200.), px(20.)),
+                    ),
+                }),
+                window,
+                cx,
+            );
+            dispatch(SettingsWindowRequest::BeginSlider(slider, 0.), window, cx);
+            assert_eq!(
+                workspace
+                    .read(cx)
+                    .settings_store
+                    .settings()
+                    .terminal
+                    .font_size,
+                8
+            );
+            workspace.update(cx, |app, cx| {
+                app.apply_settings_slider_from_position(slider, 200., cx)
+            });
+            assert_eq!(
+                workspace
+                    .read(cx)
+                    .settings_store
+                    .settings()
+                    .terminal
+                    .font_size,
+                32
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), original);
+            dispatch(SettingsWindowRequest::FinishSlider, window, cx);
+            assert_eq!(
+                SettingsStore::load_from_path(&path)
+                    .unwrap()
+                    .settings()
+                    .terminal
+                    .font_size,
+                32
+            );
+
+            dispatch(SettingsWindowRequest::BeginSlider(slider, 0.), window, cx);
+            workspace.update(cx, |app, cx| {
+                app.handle_window_activation_change(false, true, cx)
+            });
+            assert_eq!(
+                SettingsStore::load_from_path(&path)
+                    .unwrap()
+                    .settings()
+                    .terminal
+                    .font_size,
+                8
+            );
+            workspace.update(cx, |app, cx| {
+                app.update_settings_slider_drag(
+                    &gpui::MouseMoveEvent {
+                        position: gpui::point(px(200.), px(0.)),
+                        ..Default::default()
+                    },
+                    cx,
+                )
+            });
+            assert_eq!(
+                workspace
+                    .read(cx)
+                    .settings_store
+                    .settings()
+                    .terminal
+                    .font_size,
+                8
+            );
+        });
     }
 }

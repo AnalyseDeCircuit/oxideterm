@@ -1,5 +1,6 @@
 {
   "settings_view": {
+    "save_failed": "Impossibile salvare le impostazioni. Verifica i permessi del file delle impostazioni e della cartella dei dati.",
     "web_limits": {
       "terminal": "Questa funzione è disponibile solo nel terminale desktop.",
       "desktop": "Il browser non può modificare le impostazioni dell’app desktop o del sistema operativo.",

@@ -1,5 +1,6 @@
 {
   "settings_view": {
+    "save_failed": "No se pudo guardar la configuración. Comprueba los permisos del archivo de configuración y del directorio de datos.",
     "web_limits": {
       "terminal": "Esta función solo está disponible en el terminal de escritorio.",
       "desktop": "El navegador no puede cambiar la configuración de la aplicación de escritorio ni del sistema.",

@@ -28,7 +28,8 @@ impl WorkspaceApp {
                 SettingsWindowRequest::SetAiAgentConcurrency(limit) => {
                     let limit = limit.clamp(1, oxideterm_ai::agent::MAX_AGENT_CONCURRENCY);
                     app.edit_settings(move |settings| oxideterm_gpui_settings_view::ai::subagents::set_agent_concurrency(settings, limit), cx);
-                    app.ai.state.read(cx).agents.services.runtime.set_concurrency(limit);
+                    let committed = oxideterm_gpui_settings_view::ai::subagents::agent_concurrency(app.settings_store.settings());
+                    app.ai.state.read(cx).agents.services.runtime.set_concurrency(committed);
                 }
                 SettingsWindowRequest::OpenPluginManager => app.open_plugin_manager_tab(window, cx),
                 SettingsWindowRequest::ConfirmAiEnable => {
@@ -91,6 +92,7 @@ impl WorkspaceApp {
                 }
                 SettingsWindowRequest::SliderAnchor(anchor) => app.update_select_anchor(anchor, cx),
                 SettingsWindowRequest::BeginSlider(slider, position) => {
+                    app.finish_settings_slider_drag(cx);
                     app.close_settings_select();
                     app.focused_settings_input = None;
                     app.settings_workspace.update(cx, |settings, _| settings.set_slider_drag(Some(slider)));

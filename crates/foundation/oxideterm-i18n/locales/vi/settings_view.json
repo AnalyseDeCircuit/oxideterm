@@ -1,5 +1,6 @@
 {
   "settings_view": {
+    "save_failed": "Không thể lưu cài đặt. Hãy kiểm tra quyền truy cập tệp cài đặt và thư mục dữ liệu.",
     "web_limits": {
       "terminal": "Hiện chỉ có thể dùng tính năng này trên ứng dụng máy tính.",
       "desktop": "Trình duyệt không thể thay đổi cài đặt của ứng dụng máy tính hoặc hệ điều hành.",

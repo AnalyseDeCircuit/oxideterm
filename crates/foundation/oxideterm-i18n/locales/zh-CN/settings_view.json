@@ -1,5 +1,6 @@
 {
   "settings_view": {
+    "save_failed": "无法保存设置。请检查设置文件和数据目录的权限。",
     "web_limits": {
       "terminal": "此功能目前仅在桌面终端中可用。",
       "desktop": "浏览器无法修改桌面应用或操作系统的设置。",
