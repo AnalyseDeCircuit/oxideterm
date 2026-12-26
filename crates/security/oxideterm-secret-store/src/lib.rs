@@ -97,13 +97,15 @@ impl NativeSecretStore {
             return self.store_os_raw(account, secret);
         }
         let writer = vault::WRITER.lock();
-        let mut core = vault::MANAGER.write();
+        let mut core = vault::MANAGER.read().clone();
         if !core.initialized() {
             drop(core);
             drop(writer);
             return self.store_os_raw(account, secret);
         }
-        Ok(core.update_secret(&self.service, account, Some(secret))?)
+        let result = core.update_secret(&self.service, account, Some(secret));
+        vault::publish_core(&vault::MANAGER, core);
+        Ok(result?)
     }
 
     fn store_os_raw(&self, account: &str, secret: &str) -> Result<()> {

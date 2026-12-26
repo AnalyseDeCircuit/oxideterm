@@ -17,7 +17,7 @@ use parking_lot::RwLock;
 use zeroize::Zeroizing;
 
 use crypto::Key;
-use format::{Envelope, Header, OsManagedSlot, Payload, Secrets};
+use format::{Envelope, Header, OsManagedSlot, Payload, Secret, Secrets};
 use storage::WriteGuard;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -125,8 +125,9 @@ impl OsKekStore for SystemKeychain {
     }
 }
 
+#[derive(Clone)]
 struct Session {
-    dek: Key,
+    dek: Arc<Key>,
     payload: Payload,
 }
 
@@ -139,21 +140,34 @@ impl fmt::Debug for Session {
     }
 }
 
-#[derive(Clone)]
 pub(super) struct VaultCore<K> {
-    os: K,
+    os: Arc<K>,
     path: Option<PathBuf>,
     legacy_hint: bool,
-    envelope: Option<Envelope>,
+    envelope: Option<Arc<Envelope>>,
     session: Option<Arc<Session>>,
     password_verified: bool,
     bootstrap: VaultBootstrapStatus,
 }
 
+impl<K> Clone for VaultCore<K> {
+    fn clone(&self) -> Self {
+        Self {
+            os: self.os.clone(),
+            path: self.path.clone(),
+            legacy_hint: self.legacy_hint,
+            envelope: self.envelope.clone(),
+            session: self.session.clone(),
+            password_verified: self.password_verified,
+            bootstrap: self.bootstrap,
+        }
+    }
+}
+
 impl<K: OsKekStore> VaultCore<K> {
     fn new(os: K) -> Self {
         Self {
-            os,
+            os: Arc::new(os),
             path: None,
             legacy_hint: false,
             envelope: None,
@@ -169,7 +183,7 @@ impl<K: OsKekStore> VaultCore<K> {
 
     fn envelope(&self) -> Result<&Envelope> {
         self.path()?;
-        self.envelope.as_ref().ok_or(VaultError::Missing)
+        self.envelope.as_deref().ok_or(VaultError::Missing)
     }
 
     pub(super) fn initialized(&self) -> bool {
@@ -181,10 +195,10 @@ impl<K: OsKekStore> VaultCore<K> {
         self.session.as_deref().ok_or(VaultError::Locked)
     }
 
-    // The writer gate excludes administrative snapshots during payload edits.
+    // Writers edit a private snapshot; unchanged accounts share zeroizing values.
     fn session_mut(&mut self) -> Result<&mut Session> {
         let session = self.session.as_mut().ok_or(VaultError::Locked)?;
-        Ok(Arc::get_mut(session).expect("exclusive vault writer"))
+        Ok(Arc::make_mut(session))
     }
 
     fn snapshot(&self) -> VaultStatusSnapshot {
@@ -236,7 +250,7 @@ impl<K: OsKekStore> VaultCore<K> {
             Err(e) => return Err(e),
         };
         let has_os = env.header.slots.os_managed.is_some();
-        self.envelope = Some(env);
+        self.envelope = Some(Arc::new(env));
         if has_os {
             match self.unlock_os_envelope() {
                 Ok(_) | Err(VaultError::OsKeychainUnavailable) => (),
@@ -259,7 +273,7 @@ impl<K: OsKekStore> VaultCore<K> {
     fn create(&mut self, password: Option<&str>) -> Result<VaultStatusSnapshot> {
         let guard = WriteGuard::acquire(self.path()?, None)?;
         let session = Session {
-            dek: crypto::random_key()?,
+            dek: Arc::new(crypto::random_key()?),
             payload: Payload::default(),
         };
         let mut header = Header::new(self.legacy_hint);
@@ -283,7 +297,7 @@ impl<K: OsKekStore> VaultCore<K> {
             }
             Ok(saved) => saved,
         };
-        self.envelope = Some(env);
+        self.envelope = Some(Arc::new(env));
         self.session = Some(Arc::new(session));
         self.password_verified = password.is_some();
         self.bootstrap = VaultBootstrapStatus::Ready;
@@ -304,7 +318,10 @@ impl<K: OsKekStore> VaultCore<K> {
 
     fn unlock(&mut self, dek: Key, password_verified: bool) -> Result<VaultStatusSnapshot> {
         let payload = crypto::decrypt(self.envelope()?, &dek)?;
-        self.session = Some(Arc::new(Session { dek, payload }));
+        self.session = Some(Arc::new(Session {
+            dek: Arc::new(dek),
+            payload,
+        }));
         self.password_verified = password_verified;
         self.bootstrap = VaultBootstrapStatus::Ready;
         Ok(self.snapshot())
@@ -346,11 +363,11 @@ impl<K: OsKekStore> VaultCore<K> {
     fn reload_for_unlock(&mut self) -> Result<()> {
         // Slot revocation by another process also applies to this locked session.
         let result = storage::read(self.path()?);
-        if !matches!((&result, self.envelope.as_ref()), (Ok(new), Some(old)) if new == old) {
+        if !matches!((&result, self.envelope.as_deref()), (Ok(new), Some(old)) if new == old) {
             self.lock();
         }
         self.envelope = None;
-        self.envelope = Some(result?);
+        self.envelope = Some(Arc::new(result?));
         Ok(())
     }
 
@@ -381,7 +398,7 @@ impl<K: OsKekStore> VaultCore<K> {
         let id = header.vault_id.clone();
         match self.persist(&guard, header, session) {
             Ok((env, published)) => {
-                self.envelope = Some(env);
+                self.envelope = Some(Arc::new(env));
                 published.into_result()?;
                 if had_os && !has_os {
                     self.os.delete(&id);
@@ -474,13 +491,13 @@ impl<K: OsKekStore> VaultCore<K> {
 
     fn disable_legacy_os_fallback(&mut self) -> Result<VaultStatusSnapshot> {
         let mut header = self.envelope()?.header.clone();
-        let guard = WriteGuard::acquire(self.path()?, self.envelope.as_ref())?;
+        let guard = WriteGuard::acquire(self.path()?, self.envelope.as_deref())?;
         header.legacy_os_fallback = false;
         let session = self.session_mut()?;
         let tombstones = std::mem::take(&mut session.payload.legacy_tombstones);
         match self.persist(&guard, header, self.session()?) {
             Ok((env, published)) => {
-                self.envelope = Some(env);
+                self.envelope = Some(Arc::new(env));
                 published.into_result()?;
                 Ok(self.snapshot())
             }
@@ -507,7 +524,8 @@ impl<K: OsKekStore> VaultCore<K> {
         Ok(payload
             .secrets
             .get(service)
-            .and_then(|accounts| accounts.get(account)))
+            .and_then(|accounts| accounts.get(account))
+            .map(Arc::as_ref))
     }
 
     pub(super) fn update_secret(
@@ -519,8 +537,8 @@ impl<K: OsKekStore> VaultCore<K> {
         let existing = self.lookup(service, account)?;
         let tombstone = value.is_none() && self.legacy_enabled();
         let previous_tombstone = self.session()?.payload.tombstoned(service, account);
-        let guard = WriteGuard::acquire(self.path()?, self.envelope.as_ref())?;
-        if value.is_none() && existing.is_none() && tombstone == previous_tombstone {
+        let guard = WriteGuard::acquire(self.path()?, self.envelope.as_deref())?;
+        if existing.map(|v| v.as_str()) == value && tombstone == previous_tombstone {
             return Ok(());
         }
         let header = self.envelope()?.header.clone();
@@ -530,14 +548,14 @@ impl<K: OsKekStore> VaultCore<K> {
             &mut session.payload.secrets,
             service,
             account,
-            value.map(|s| Zeroizing::new(s.to_owned())),
+            value.map(|s| Arc::new(Zeroizing::new(s.to_owned()))),
         );
         session.payload.set_tombstone(service, account, tombstone);
         let result = crypto::encrypt(header, &session.dek, &session.payload)
             .and_then(|env| Ok((storage::write(&guard, self.path()?, &env)?, env)));
         match result {
             Ok((published, env)) => {
-                self.envelope = Some(env);
+                self.envelope = Some(Arc::new(env));
                 published.into_result()?;
                 Ok(())
             }
@@ -603,8 +621,24 @@ pub(super) fn read_through<K: OsKekStore>(
         Err(_) if purpose == ReadPurpose::Get => None,
         Err(_) => return Err(VaultError::OsKeychainUnavailable.into()),
     };
+    // A miss can race a concurrent insert but never needs the writer gate.
+    let Some(value) = legacy_value else {
+        let core = manager.read();
+        if core.envelope()?.header.vault_id != source {
+            return Err(VaultError::ConcurrentChange.into());
+        }
+        let value = core.lookup(service, account)?;
+        return Ok((
+            if purpose == ReadPurpose::Migrate {
+                None
+            } else {
+                value.cloned()
+            },
+            false,
+        ));
+    };
     let _writer = WRITER.lock();
-    let mut core = manager.write();
+    let mut core = manager.read().clone();
     if core.envelope()?.header.vault_id != source {
         return Err(VaultError::ConcurrentChange.into());
     }
@@ -617,10 +651,9 @@ pub(super) fn read_through<K: OsKekStore>(
     if core.legacy_source(service, account)?.is_none() {
         return Ok((None, false));
     }
-    let Some(value) = legacy_value else {
-        return Ok((None, false));
-    };
-    core.update_secret(service, account, Some(&value))?;
+    let result = core.update_secret(service, account, Some(&value));
+    publish_core(manager, core);
+    result?;
     Ok(((purpose != ReadPurpose::Migrate).then_some(value), true))
 }
 
@@ -631,15 +664,16 @@ pub(super) fn delete_through<K: OsKekStore>(
     raw: impl FnOnce() -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
     let writer = WRITER.lock();
-    let mut core = manager.write();
+    let mut core = manager.read().clone();
     if !core.initialized() {
         drop(core);
         drop(writer);
         return raw();
     }
-    core.update_secret(service, account, None)?;
+    let result = core.update_secret(service, account, None);
     let cleanup = core.legacy_enabled();
-    drop(core);
+    publish_core(manager, core);
+    result?;
     drop(writer);
     if cleanup {
         let _ = raw();
@@ -684,20 +718,128 @@ fn replace_secret(
     secrets: &mut Secrets,
     service: &str,
     account: &str,
-    value: Option<Zeroizing<String>>,
-) -> Option<Zeroizing<String>> {
+    value: Option<Secret>,
+) -> Option<Secret> {
     if let Some(value) = value {
-        return secrets
-            .entry(service.to_owned())
-            .or_default()
-            .insert(account.to_owned(), value);
+        let accounts = secrets.entry(service.to_owned()).or_default();
+        return Arc::make_mut(accounts).insert(account.to_owned(), value);
     }
-    let accounts = secrets.get_mut(service)?;
+    let accounts = Arc::make_mut(secrets.get_mut(service)?);
     let old = accounts.remove(account);
     if accounts.is_empty() {
         secrets.remove(service);
     }
     old
+}
+
+// Collect OS reads without holding the writer gate or retaining an unlocked
+// session. A replaced envelope invalidates the entire inventory.
+pub struct LegacyMigration {
+    source: Arc<Envelope>,
+    pending: Vec<(String, String, Secret)>,
+}
+impl LegacyMigration {
+    pub fn begin() -> Result<Self> {
+        Self::from_core(&MANAGER.read())
+    }
+    fn from_core<K: OsKekStore>(core: &VaultCore<K>) -> Result<Self> {
+        core.session()?;
+        let source = core.envelope.clone().ok_or(VaultError::Missing)?;
+        Ok(Self {
+            source,
+            pending: Vec::new(),
+        })
+    }
+    fn check<K: OsKekStore>(&self, core: &VaultCore<K>) -> Result<()> {
+        core.session()?;
+        if !core
+            .envelope
+            .as_ref()
+            .is_some_and(|e| Arc::ptr_eq(e, &self.source))
+        {
+            return Err(VaultError::ConcurrentChange);
+        }
+        Ok(())
+    }
+    fn stage<K: OsKekStore>(
+        &mut self,
+        manager: &RwLock<VaultCore<K>>,
+        target: crate::LegacyVaultTarget,
+        raw: impl FnOnce(&str, &str, crate::LegacyReadMode) -> anyhow::Result<Option<Zeroizing<String>>>,
+    ) -> Result<Option<Secret>> {
+        let crate::LegacyVaultTarget {
+            service,
+            account,
+            mode,
+        } = target;
+        {
+            let core = manager.read();
+            self.check(&core)?;
+            let payload = &core.session()?.payload;
+            if payload.tombstoned(&service, &account) {
+                return Ok(None);
+            }
+            if let Some(found) = payload.secrets.get(&service).and_then(|m| m.get(&account)) {
+                return Ok(Some(found.clone()));
+            }
+            if !core.legacy_enabled() {
+                return Ok(None);
+            }
+        }
+        let value = raw(&service, &account, mode)
+            .map_err(|_| VaultError::OsKeychainUnavailable)?
+            .map(Arc::new);
+        if let Some(secret) = &value {
+            self.pending.push((service, account, secret.clone()));
+        }
+        Ok(value)
+    }
+    fn collect(&mut self, target: crate::LegacyVaultTarget) -> Result<Option<Secret>> {
+        self.stage(&MANAGER, target, |service, account, mode| {
+            let store = crate::NativeSecretStore::new(service);
+            match mode {
+                crate::LegacyReadMode::Standard => store.get_os_raw(account),
+                crate::LegacyReadMode::Text => store.get_preserving_text_os_raw(account),
+                crate::LegacyReadMode::Multiline => store.get_preserving_multiline_os_raw(account),
+            }
+        })
+    }
+    pub fn inventory(
+        &mut self,
+        target: crate::LegacyVaultTarget,
+    ) -> Result<Option<Zeroizing<String>>> {
+        Ok(self.collect(target)?.map(|s| (*s).clone()))
+    }
+    pub fn finish(
+        mut self,
+        mut targets: Vec<crate::LegacyVaultTarget>,
+    ) -> Result<VaultStatusSnapshot> {
+        targets.sort_unstable();
+        targets.dedup();
+        for target in targets {
+            self.collect(target)?;
+        }
+        self.commit(&MANAGER)
+    }
+    fn commit<K: OsKekStore>(self, manager: &RwLock<VaultCore<K>>) -> Result<VaultStatusSnapshot> {
+        let _writer = WRITER.lock();
+        let mut next = manager.read().clone();
+        self.check(&next)?;
+        if !next.legacy_enabled() {
+            return Ok(next.snapshot());
+        }
+        let session = next.session_mut()?;
+        for (service, account, value) in self.pending {
+            let accounts = session.payload.secrets.entry(service).or_default();
+            Arc::make_mut(accounts).entry(account).or_insert(value);
+        }
+        let result = next.disable_legacy_os_fallback();
+        // A failed directory sync after rename still published the new envelope.
+        if !next.legacy_enabled() {
+            publish_core(manager, next);
+        }
+        result
+    }
 }
 
 type VaultManager = VaultCore<SystemKeychain>;
@@ -708,11 +850,16 @@ pub(super) static MANAGER: LazyLock<RwLock<VaultManager>> =
 // operate on an administrative snapshot, leaving status and cached reads available.
 pub(super) static WRITER: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
+pub(super) fn publish_core<K>(manager: &RwLock<VaultCore<K>>, next: VaultCore<K>) {
+    // Drop the old buffers only after releasing the publication lock.
+    let old = std::mem::replace(&mut *manager.write(), next);
+    drop(old);
+}
 fn administer<T>(work: impl FnOnce(&mut VaultManager) -> Result<T>) -> Result<T> {
     let _writer = WRITER.lock();
     let mut core = MANAGER.read().clone();
     let result = work(&mut core);
-    *MANAGER.write() = core;
+    publish_core(&MANAGER, core);
     result
 }
 
@@ -742,9 +889,9 @@ pub fn initialize_default_vault(
     let _writer = WRITER.lock();
     let mut core = VaultCore::new(SystemKeychain);
     core.path = Some(path.clone());
-    *MANAGER.write() = core.clone();
+    publish_core(&MANAGER, core.clone());
     let result = core.initialize(path, legacy_os_fallback);
-    *MANAGER.write() = core;
+    publish_core(&MANAGER, core);
     result
 }
 pub fn create_password_vault(password: &str) -> Result<VaultStatusSnapshot> {
@@ -758,7 +905,9 @@ pub fn retry_os_unlock() -> Result<VaultStatusSnapshot> {
 }
 pub fn lock() {
     let _writer = WRITER.lock();
-    MANAGER.write().lock()
+    let mut next = MANAGER.read().clone();
+    next.lock();
+    publish_core(&MANAGER, next);
 }
 pub fn enable_master_password(
     password: &str,
@@ -779,8 +928,7 @@ pub fn remove_master_password() -> Result<VaultStatusSnapshot> {
     administer(VaultManager::remove_master_password)
 }
 pub fn disable_legacy_os_fallback() -> Result<VaultStatusSnapshot> {
-    let _writer = WRITER.lock();
-    MANAGER.write().disable_legacy_os_fallback()
+    administer(VaultManager::disable_legacy_os_fallback)
 }
 pub fn status_snapshot() -> VaultStatusSnapshot {
     MANAGER.read().snapshot()
@@ -807,14 +955,10 @@ pub fn get_secret(service: &str, account: &str) -> Result<Option<Zeroizing<Strin
     Ok(MANAGER.read().lookup(service, account)?.cloned())
 }
 pub fn store_secret(service: &str, account: &str, secret: &str) -> Result<()> {
-    let _writer = WRITER.lock();
-    MANAGER
-        .write()
-        .update_secret(service, account, Some(secret))
+    administer(|core| core.update_secret(service, account, Some(secret)))
 }
 pub fn delete_secret(service: &str, account: &str) -> Result<()> {
-    let _writer = WRITER.lock();
-    MANAGER.write().update_secret(service, account, None)
+    administer(|core| core.update_secret(service, account, None))
 }
 pub fn secret_exists(service: &str, account: &str) -> Result<bool> {
     Ok(MANAGER.read().lookup(service, account)?.is_some())

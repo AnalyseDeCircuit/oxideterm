@@ -333,10 +333,18 @@ impl AiProviderKeyStore {
         LegacyVaultTarget::new(&self.service, self.account(id), LegacyReadMode::Text)
     }
 
-    /// The strict inventory read migrates the inventory itself before expanding its live entries.
-    pub fn legacy_inventory_targets(&self) -> Result<Vec<LegacyVaultTarget>> {
-        Ok(self
-            .sync_accounts()?
+    /// Stage the protected inventory in the same publication as its live entries.
+    pub fn legacy_inventory_targets(
+        &self,
+        migration: &mut oxideterm_secret_store::vault::LegacyMigration,
+    ) -> Result<Vec<LegacyVaultTarget>> {
+        let accounts = if portable_keychain_enabled()? {
+            self.sync_accounts()?
+        } else {
+            let raw = migration.inventory(self.legacy_vault_target(SYNC_INVENTORY_ACCOUNT))?;
+            Self::parse_inventory(raw)?
+        };
+        Ok(accounts
             .into_iter()
             .filter(|(_, removed)| !removed)
             .map(|(id, _)| self.legacy_vault_target(&id))
@@ -352,6 +360,12 @@ impl AiProviderKeyStore {
             NativeSecretStore::new(&self.service)
                 .get_strict(&self.account(SYNC_INVENTORY_ACCOUNT))?
         };
+        Self::parse_inventory(raw)
+    }
+
+    fn parse_inventory(
+        raw: Option<Zeroizing<String>>,
+    ) -> Result<std::collections::BTreeMap<String, bool>> {
         raw.map(|raw| {
             serde_json::from_str(raw.as_str())
                 .map_err(|_| anyhow!("Invalid protected secret inventory"))

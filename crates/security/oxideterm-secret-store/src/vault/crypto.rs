@@ -34,15 +34,10 @@ fn open(
     key: &Key,
     aad: &[u8],
     nonce: &str,
-    ciphertext: &str,
+    mut bytes: Zeroizing<Vec<u8>>,
     auth_error: VaultError,
 ) -> Result<Zeroizing<Vec<u8>>, VaultError> {
     let nonce = decode::<12>(nonce)?;
-    let mut bytes = Zeroizing::new(
-        STANDARD
-            .decode(ciphertext)
-            .map_err(|_| VaultError::Corrupted)?,
-    );
     ChaCha20Poly1305::new((&**key).into())
         .decrypt_in_place((&nonce).into(), aad, &mut *bytes)
         .map_err(|_| auth_error)?;
@@ -68,7 +63,11 @@ pub(super) fn unwrap_key(
         kek,
         id.as_bytes(),
         &slot.nonce,
-        &slot.wrapped_dek,
+        Zeroizing::new(
+            STANDARD
+                .decode(&slot.wrapped_dek)
+                .map_err(|_| VaultError::Corrupted)?,
+        ),
         auth_error,
     )?;
     let mut dek = Key::default();
@@ -154,7 +153,7 @@ pub(super) fn encrypt(
     Ok(Envelope {
         header,
         payload_nonce,
-        payload_ciphertext: STANDARD.encode(&*bytes),
+        payload_ciphertext: std::mem::take(&mut *bytes),
     })
 }
 
@@ -163,7 +162,7 @@ pub(super) fn decrypt(env: &Envelope, dek: &Key) -> Result<Payload, VaultError> 
         dek,
         &serde_json::to_vec(&env.header)?,
         &env.payload_nonce,
-        &env.payload_ciphertext,
+        Zeroizing::new(env.payload_ciphertext.clone()),
         VaultError::Corrupted,
     )?;
     rmp_serde::from_slice(&bytes).map_err(|_| VaultError::Corrupted)

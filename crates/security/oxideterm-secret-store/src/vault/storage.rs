@@ -1,10 +1,7 @@
 use std::{fs, io, path::Path};
 
 #[cfg(unix)]
-use std::{
-    io::Write,
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
-};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 
 use super::{VaultError, format::Envelope};
 
@@ -16,6 +13,41 @@ pub(super) fn read(path: &Path) -> Result<Envelope, VaultError> {
     let env: Envelope = serde_json::from_slice(&bytes).map_err(|_| VaultError::Corrupted)?;
     env.validate()?;
     Ok(env)
+}
+
+// Compare the canonical stream under the sibling lock. The usual write needs
+// neither a second envelope nor another decode of the encrypted payload.
+fn matches_disk(path: &Path, expected: &Envelope) -> Result<bool, VaultError> {
+    use std::io::{BufRead, BufReader, Write};
+
+    struct Compare(BufReader<fs::File>);
+    impl Write for Compare {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            let input = self.0.fill_buf()?;
+            let n = input.len().min(bytes.len());
+            if (n == 0 && !bytes.is_empty()) || input[..n] != bytes[..n] {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            self.0.consume(n);
+            Ok(n)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut disk = Compare(BufReader::new(fs::File::open(path).map_err(
+        |err| match err.kind() {
+            io::ErrorKind::NotFound => VaultError::Missing,
+            _ => err.into(),
+        },
+    )?));
+    if serde_json::to_writer(&mut disk, expected).is_ok() && disk.0.fill_buf()?.is_empty() {
+        return Ok(true);
+    }
+    // Older writers may differ in whitespace or field order. Preserve their
+    // semantic comparison and distinguish corruption from another valid write.
+    Ok(read(path)? == *expected)
 }
 
 pub(super) struct WriteGuard {
@@ -51,7 +83,7 @@ impl WriteGuard {
                 Err(e) => return Err(e.into()),
             },
             Some(env) => {
-                if read(path)? != *env {
+                if !matches_disk(path, env)? {
                     return Err(VaultError::ConcurrentChange);
                 }
             }
@@ -69,13 +101,13 @@ pub(super) fn write(
     path: &Path,
     env: &Envelope,
 ) -> Result<Published, VaultError> {
-    let bytes = serde_json::to_vec(env)?;
-    #[cfg(unix)]
+    use std::io::{BufWriter, Write};
     let result = oxideterm_atomic_file::publish_stream(path, |file| {
+        #[cfg(unix)]
         file.set_permissions(fs::Permissions::from_mode(0o600))?;
-        file.write_all(&bytes)
+        let mut writer = BufWriter::new(file);
+        serde_json::to_writer(&mut writer, env).map_err(io::Error::other)?;
+        writer.flush()
     });
-    #[cfg(not(unix))]
-    let result = oxideterm_atomic_file::publish(path, &bytes);
     result.map_err(Into::into)
 }

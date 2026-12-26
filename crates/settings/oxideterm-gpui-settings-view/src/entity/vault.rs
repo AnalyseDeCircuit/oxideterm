@@ -209,6 +209,7 @@ impl SettingsWorkspaceEntity {
             None,
             move || {
                 let mut targets = targets?;
+                let mut migration = vault::LegacyMigration::begin()?;
                 #[cfg(target_os = "macos")]
                 if !vault::is_password_only_unlocked() {
                     oxideterm_secret_store::require_device_owner(&reason)
@@ -217,7 +218,7 @@ impl SettingsWorkspaceEntity {
                 // Neither the protected inventory nor a credential value enters the UI entity.
                 targets.extend(
                     oxideterm_ai::AiProviderKeyStore::new()
-                        .legacy_inventory_targets()
+                        .legacy_inventory_targets(&mut migration)
                         .map_err(|error| {
                             error
                                 .downcast::<VaultError>()
@@ -232,12 +233,7 @@ impl SettingsWorkspaceEntity {
                     )
                     .map_err(|_| VaultError::InvalidOperation("cannot read audit key metadata"))?,
                 );
-                targets.sort_unstable();
-                targets.dedup();
-                for target in targets {
-                    target.migrate()?;
-                }
-                vault::disable_legacy_os_fallback()
+                migration.finish(targets)
             },
             cx,
         );

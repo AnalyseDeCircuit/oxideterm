@@ -54,6 +54,8 @@ fn os_slot_reopens_private_vault_without_replacing_an_unavailable_key() {
     let (account, secret) = ("fixture-account", "fixture-private-value");
     core.update_secret("ssh", account, Some(secret)).unwrap();
     let stored = fs::read_to_string(&path).unwrap();
+    core.update_secret("ssh", account, Some(secret)).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), stored);
     assert_ne!(storage::read(&path).unwrap().payload_nonce, initial_nonce);
     assert!(!stored.contains(account) && !stored.contains(secret));
     let debug = format!("{:?}", core.session().unwrap());
@@ -91,6 +93,12 @@ fn os_slot_reopens_private_vault_without_replacing_an_unavailable_key() {
     let reopened = core.retry_os_unlock().unwrap();
     assert_eq!(reopened.unlock_mode, Some(VaultUnlockMode::OsManagedOnly));
     assert!(!reopened.legacy_os_fallback);
+    let mut stale = core.clone();
+    core.update_secret("ssh", "other", Some("newer")).unwrap();
+    assert!(matches!(
+        stale.update_secret("ssh", account, Some(secret)),
+        Err(VaultError::ConcurrentChange)
+    ));
     assert_eq!(
         core.lookup("ssh", account).unwrap().map(|s| s.as_str()),
         Some(secret)
@@ -358,6 +366,77 @@ fn legacy_reads_migrate_exact_text_and_respect_delete_and_opt_out() {
             .unwrap()
             .is_none()
     );
+}
+
+#[test]
+fn legacy_batch_publishes_only_after_all_reads_and_rejects_stale_inventory() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("vault.enc");
+    let manager = RwLock::new(VaultCore::new(MemoryKeychain::default()));
+    manager.write().initialize(path.clone(), true).unwrap();
+    let target = |account: &str| {
+        crate::LegacyVaultTarget::new("keys", account.into(), crate::LegacyReadMode::Text)
+    };
+    let start = || {
+        let mut batch = LegacyMigration::from_core(&manager.read()).unwrap();
+        batch
+            .stage(&manager, target("inventory"), |_, _, _| {
+                Ok(Some(Zeroizing::new("first".into())))
+            })
+            .unwrap();
+        batch
+    };
+
+    let before = fs::read(&path).unwrap();
+    let mut failed = start();
+    assert!(matches!(
+        failed.stage(&manager, target("first"), |_, _, _| anyhow::bail!(
+            "read failed"
+        )),
+        Err(VaultError::OsKeychainUnavailable)
+    ));
+    drop(failed);
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert!(
+        manager
+            .read()
+            .lookup("keys", "inventory")
+            .unwrap()
+            .is_none()
+    );
+    assert!(manager.read().legacy_enabled());
+
+    let stale = start();
+    manager
+        .write()
+        .update_secret("keys", "other", Some("current"))
+        .unwrap();
+    assert!(matches!(
+        stale.commit(&manager),
+        Err(VaultError::ConcurrentChange)
+    ));
+    assert!(manager.read().legacy_enabled());
+
+    let mut batch = start();
+    batch
+        .stage(&manager, target("first"), |_, _, _| {
+            Ok(Some(Zeroizing::new("line\n".into())))
+        })
+        .unwrap();
+    batch.commit(&manager).unwrap();
+    let mut core = manager.write();
+    core.initialize(path, true).unwrap();
+    assert!(!core.legacy_enabled());
+    for (account, expected) in [
+        ("inventory", "first"),
+        ("first", "line\n"),
+        ("other", "current"),
+    ] {
+        assert_eq!(
+            core.lookup("keys", account).unwrap().map(|v| v.as_str()),
+            Some(expected)
+        );
+    }
 }
 
 #[test]

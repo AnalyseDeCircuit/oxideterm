@@ -1,6 +1,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
+    sync::Arc,
 };
 
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -10,9 +11,10 @@ use zeroize::Zeroizing;
 
 use super::{VaultError, VaultUnlockMode};
 
-pub(super) type Secrets = BTreeMap<String, BTreeMap<String, Zeroizing<String>>>;
+pub(super) type Secret = Arc<Zeroizing<String>>;
+pub(super) type Secrets = BTreeMap<String, Arc<BTreeMap<String, Secret>>>;
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub(super) struct Payload {
     pub secrets: Secrets,
     #[serde(default)]
@@ -108,7 +110,8 @@ pub(super) struct Envelope {
     #[serde(flatten)]
     pub header: Header,
     pub payload_nonce: String,
-    pub payload_ciphertext: String,
+    #[serde(with = "ciphertext")]
+    pub payload_ciphertext: Vec<u8>,
 }
 
 pub(super) fn decode<const N: usize>(text: &str) -> Result<[u8; N], VaultError> {
@@ -119,6 +122,22 @@ pub(super) fn decode<const N: usize>(text: &str) -> Result<[u8; N], VaultError> 
     }
 }
 
+// The on-disk field remains a Base64 string. Keep the validated bytes for
+// unlock, and let JSON stream the encoded representation during publication.
+mod ciphertext {
+    use super::*;
+    pub fn serialize<S: serde::Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(&base64::display::Base64Display::new(bytes, &STANDARD))
+    }
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Vec<u8>, D::Error> {
+        #[derive(Deserialize)]
+        struct Encoded<'a>(#[serde(borrow)] std::borrow::Cow<'a, str>);
+        let Encoded(encoded) = Encoded::deserialize(de)?;
+        STANDARD
+            .decode(encoded.as_bytes())
+            .map_err(serde::de::Error::custom)
+    }
+}
 impl Envelope {
     pub fn validate(&self) -> Result<(), VaultError> {
         let header = &self.header;
@@ -148,10 +167,7 @@ impl Envelope {
             decode::<48>(&slot.wrapped_dek)?;
         }
         decode::<12>(&self.payload_nonce)?;
-        let ciphertext = STANDARD
-            .decode(&self.payload_ciphertext)
-            .map_err(|_| VaultError::Corrupted)?;
-        if ciphertext.len() < 16 {
+        if self.payload_ciphertext.len() < 16 {
             return Err(VaultError::Corrupted);
         }
         Ok(())
