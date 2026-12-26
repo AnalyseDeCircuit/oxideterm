@@ -112,8 +112,7 @@ impl SettingsSurfaceBindings {
                     groups: SettingsNavigationLayout::from_persisted_groups(
                         &controls.settings.settings_navigation.groups,
                     )
-                    .groups()
-                    .to_vec(),
+                    .into_groups(),
                     counts,
                     signatures,
                     divider,

@@ -167,6 +167,10 @@ impl SettingsNavigationLayout {
         &self.groups
     }
 
+    pub fn into_groups(self) -> Vec<Vec<SettingsTab>> {
+        self.groups
+    }
+
     pub fn group_count(&self) -> usize {
         self.groups.len()
     }

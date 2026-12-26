@@ -807,18 +807,11 @@ impl PageState {
         let layout = SettingsNavigationLayout::from_persisted_groups(
             &self.settings.settings_navigation.groups,
         );
-        let groups = layout
-            .groups()
-            .iter()
-            .filter_map(|group| {
-                let tabs: Vec<_> = group
-                    .iter()
-                    .copied()
-                    .filter(|&tab| !self.sections_for(tab, counts).is_empty())
-                    .collect();
-                (!tabs.is_empty()).then_some(tabs)
-            })
-            .collect();
+        let mut groups = layout.into_groups();
+        for group in &mut groups {
+            group.retain(|&tab| !self.sections_for(tab, counts).is_empty());
+        }
+        groups.retain(|group| !group.is_empty());
         let sections = self.sections_for(route.active_tab, counts);
         let signatures = std::iter::once(None)
             .chain(sections.iter().copied().map(Some))
