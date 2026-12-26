@@ -69,6 +69,12 @@ impl ScopeTrigger {
             let max_width = available_width.clamp(0.0, 280.0);
             let hover_text = theme.text;
             let count_color = rgba((text_color << 8) | 0xc8);
+            let modern = tokens.is_modern_shell();
+            let trigger_hover_bg = if modern {
+                oxideterm_gpui_ui::control_soft_hover_color(tokens)
+            } else {
+                rgb(hover_bg)
+            };
             let trigger = div()
                 .group("titlebar-tab-scope")
                 .id("titlebar-tab-scope")
@@ -78,7 +84,11 @@ impl ScopeTrigger {
                 .flex_none()
                 .mx(px(tokens.spacing.two))
                 .px(px(8.0))
-                .rounded(px(tokens.radii.md))
+                .rounded(px(if modern {
+                    tokens.radii.md.max(8.0)
+                } else {
+                    tokens.radii.md
+                }))
                 .bg(rgba(0x00000000))
                 .overflow_hidden()
                 .occlude()
@@ -89,7 +99,7 @@ impl ScopeTrigger {
                 .gap(px(5.0))
                 .text_size(px(tokens.metrics.ui_text_xs))
                 .text_color(rgb(text_color))
-                .hover(move |trigger| trigger.bg(rgb(hover_bg)).text_color(rgb(hover_text)))
+                .hover(move |trigger| trigger.bg(trigger_hover_bg).text_color(rgb(hover_text)))
                 .child(div().flex_initial().min_w(px(0.0)).truncate().child(label))
                 .child(
                     div()

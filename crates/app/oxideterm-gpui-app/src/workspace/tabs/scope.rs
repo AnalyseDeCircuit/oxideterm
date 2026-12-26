@@ -236,7 +236,7 @@ impl WorkspaceApp {
     ) -> Option<AnyElement> {
         use oxideterm_gpui_shell::tabs::scope::{ScopeButton, ScopeTrigger};
         let host = self.tab_host.read(cx);
-        ScopeTrigger {
+        let trigger = ScopeTrigger {
             label: self.tab_scope_label(host.scope(), cx),
             filtered: *host.scope() != TabScope::All,
             visible_count: host.main_tabs().count(),
@@ -283,7 +283,18 @@ impl WorkspaceApp {
                         cx.stop_propagation();
                     }),
                 )
-        })
+        })?;
+        let workspace = cx.weak_entity();
+        Some(
+            select_anchor_probe(
+                SelectAnchorId::TitlebarTabScope,
+                trigger,
+                move |anchor, _, cx| {
+                    let _ = workspace.update(cx, |this, cx| this.update_select_anchor(anchor, cx));
+                },
+            )
+            .into_any_element(),
+        )
     }
 
     pub(in crate::workspace) fn render_empty_tab_scope(

@@ -87,6 +87,10 @@ impl WorkspaceApp {
                     .read(cx)
                     .view_mode_menu_open)
             || (anchor.id == SelectAnchorId::ActiveSessionSort && self.session_sort_menu_open)
+            || (anchor.id == SelectAnchorId::TitlebarTabScope
+                && self.command_palette.read(cx).is_open()
+                && self.command_palette.read(cx).content()
+                    == oxideterm_gpui_shell::palette::PaletteContent::TabScopes)
             || (anchor.id == SelectAnchorId::SessionManagerSort
                 && self.connections.session_manager.read(cx).sort_menu_open)
             || (anchor.id == SelectAnchorId::SessionManagerBatchMove
@@ -144,6 +148,7 @@ pub(in crate::workspace) fn select_anchor_tracks_while_closed(anchor_id: SelectA
     matches!(
         anchor_id,
         SelectAnchorId::ActiveSessionSort
+            | SelectAnchorId::TitlebarTabScope
             | SelectAnchorId::SettingsAppearanceUiFontSizeSlider
             | SelectAnchorId::SettingsAppearanceBorderRadiusSlider
             | SelectAnchorId::OnboardingBorderRadiusSlider

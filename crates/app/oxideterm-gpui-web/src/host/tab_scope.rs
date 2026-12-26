@@ -277,7 +277,7 @@ impl Workspace {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let tokens = self.tokens;
-        ScopeTrigger {
+        let trigger = ScopeTrigger {
             label: self.scope_label(self.layout.scope()).0,
             filtered: *self.layout.scope() != Scope::All,
             visible_count: self.layout.main_tabs().count(),
@@ -304,7 +304,20 @@ impl Workspace {
                         cx.stop_propagation();
                     }),
                 )
-        })
+        })?;
+        let owner = cx.weak_entity();
+        Some(
+            oxideterm_gpui_ui::select::select_anchor_probe(
+                oxideterm_gpui_ui::select::SelectAnchorId::TitlebarTabScope,
+                trigger,
+                move |anchor, _, cx| {
+                    let _ = owner.update(cx, |h, _| {
+                        h.palette.tab_scope_anchor = Some(anchor.bounds);
+                    });
+                },
+            )
+            .into_any_element(),
+        )
     }
 
     pub(super) fn empty_scope(&self, cx: &Context<Self>) -> AnyElement {

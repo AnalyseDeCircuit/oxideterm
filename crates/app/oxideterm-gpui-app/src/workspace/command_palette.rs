@@ -1110,6 +1110,13 @@ impl WorkspaceApp {
                 host.unfiltered_main_tabs().count()
             )
         });
+        let anchor = (palette.content == PaletteContent::TabScopes)
+            .then(|| {
+                self.select_anchors
+                    .get(&SelectAnchorId::TitlebarTabScope)
+                    .map(|anchor| anchor.bounds)
+            })
+            .flatten();
         palette::PaletteFrame {
             tokens: self.tokens,
             i18n: self.i18n.clone(),
@@ -1120,6 +1127,7 @@ impl WorkspaceApp {
             palette,
             titlebar_height: self.window_titlebar_height(window),
             scope_counts,
+            anchor,
             input,
         }
     }

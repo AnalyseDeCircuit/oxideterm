@@ -67,6 +67,7 @@ pub struct Palette {
     pub model: Entity<PaletteModel<WebProvider>>,
     pub view: Entity<ShellPalette<PaletteAction>>,
     pub(crate) input: Entity<LineField>,
+    pub(crate) tab_scope_anchor: Option<Bounds<Pixels>>,
     commands: Vec<CommandSpec>,
     help: Vec<CommandSpec>,
 }
@@ -138,6 +139,9 @@ impl Palette {
                                         )
                                     },
                                 ),
+                                anchor: (m.content() == PaletteContent::TabScopes)
+                                    .then_some(h.palette.tab_scope_anchor)
+                                    .flatten(),
                                 input: div()
                                     .flex_1()
                                     .min_w_0()
@@ -168,6 +172,7 @@ impl Palette {
             view,
             model,
             input,
+            tab_scope_anchor: None,
             commands: catalog::commands(|cmd| browser_command(cmd, demo)),
             help: catalog::help(|cmd| browser_command(cmd, demo)),
         }

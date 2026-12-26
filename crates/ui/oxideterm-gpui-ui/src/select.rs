@@ -348,6 +348,7 @@ pub enum SelectAnchorId {
     SessionManagerSort,
     SessionManagerSidebarSort,
     SessionManagerBatchMove,
+    TitlebarTabScope,
 }
 
 impl SelectAnchorId {
