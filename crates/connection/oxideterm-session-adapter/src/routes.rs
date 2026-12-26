@@ -183,11 +183,12 @@ pub fn saved_node_owner_matches_connection(
         .is_some_and(|snapshot| snapshot.origin.saved_connection_id() == Some(saved_connection_id))
 }
 
-pub fn updated_saved_node_config_for_connect(
+/// The connection worker reads the router's config when it actually needs it.
+pub fn refresh_saved_node_for_connect(
     node_router: &NodeRouter,
     node_id: &NodeId,
     accepted_config: &SshConfig,
-) -> Option<SshConfig> {
+) -> Option<()> {
     if let Some(hops) = accepted_config
         .proxy_chain
         .as_ref()
@@ -212,12 +213,13 @@ fn refresh_saved_node_credentials(
     node_router: &NodeRouter,
     node_id: &NodeId,
     requested: &SshConfig,
-) -> Option<SshConfig> {
+) -> Option<()> {
+    if !saved_node_can_refresh_credentials(node_router, node_id) {
+        // A live connection retains its authentication owner, including on a second tab.
+        return node_router.contains_node(node_id).then_some(());
+    }
     let runtime_snapshot = node_router.node_runtime_snapshot(node_id)?;
     let mut config = runtime_snapshot.config;
-    if !saved_node_can_refresh_credentials(node_router, node_id) {
-        return Some(config);
-    }
     // An offline hop owns its own credentials; refresh them before the worker clones its config.
     config.auth = requested.auth.clone();
     config.totp = requested.totp.clone();
@@ -234,9 +236,8 @@ fn refresh_saved_node_credentials(
         .direct_preflight
         .clone_from(&requested.direct_preflight);
     copy_host_key_policy(&mut config, requested);
-    let action_config = config.clone();
     node_router.upsert_node_with_origin(node_id.clone(), config, runtime_snapshot.origin);
-    Some(action_config)
+    Some(())
 }
 
 pub fn reusable_direct_root_node_for_saved_config(

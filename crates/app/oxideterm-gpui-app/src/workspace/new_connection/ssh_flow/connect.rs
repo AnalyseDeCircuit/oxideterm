@@ -287,19 +287,18 @@ impl WorkspaceApp {
             open_sftp_on_connect,
             ..
         } = &mut intent
-            && let Some((node_id, node_config)) =
-                oxideterm_gpui_ssh_runtime::nodes::prepare_saved_proxy_reuse(
-                    &mut self.saved_ssh_nodes,
-                    &mut self.ssh_nodes,
-                    &self.node_router,
-                    &self.connection_store,
-                    id,
-                    &config,
-                    &title,
-                )
+            && let Some(node_id) = oxideterm_gpui_ssh_runtime::nodes::prepare_saved_proxy_reuse(
+                &mut self.saved_ssh_nodes,
+                &mut self.ssh_nodes,
+                &self.node_router,
+                &self.connection_store,
+                id,
+                &config,
+                &title,
+            )
         {
             self.associate_existing_node_with_saved_connection(&node_id, id);
-            self.sync_saved_ssh_tools(cx);
+            self.sync_ssh_tool_policies(Some(&node_id), cx);
             self.arm_saved_auth_save(&node_id, auth_save_target.take());
             let open_sftp = self.resolve_open_sftp_on_connect(Some(id), *open_sftp_on_connect);
             let (id, origin) = (id.clone(), *origin);
@@ -323,7 +322,6 @@ impl WorkspaceApp {
                 node_id,
                 SshOpenPreflight::Verified(attempt.as_deref()),
                 config.post_connect_command.take(),
-                node_config,
                 title,
                 Some(id.clone()),
                 Some(id),
@@ -496,7 +494,6 @@ impl WorkspaceApp {
             terminal.node_id,
             SshOpenPreflight::Verified(None),
             post_connect_command,
-            terminal.config,
             terminal.title,
             terminal.saved_id.clone(),
             terminal.saved_id,
@@ -973,14 +970,14 @@ impl WorkspaceApp {
             self.restore_discovery_transport(node, config, cx);
             return Ok(());
         }
-        let (node_id, direct_config) = match route {
-            VerifiedManualSshRoute::Direct => (
-                self.materialize_ssh_root_node(config.clone(), title.clone(), None),
-                Some(config),
-            ),
+        let post_connect_command = config.post_connect_command.clone();
+        let node_id = match route {
+            VerifiedManualSshRoute::Direct => {
+                self.materialize_ssh_root_node(config, title.clone(), None)
+            }
             VerifiedManualSshRoute::SessionTree => {
-                let expansion = self.expand_ssh_connection_tree(None, config, title.clone())?;
-                (expansion.target_node_id, None)
+                self.expand_ssh_connection_tree(None, config, title.clone())?
+                    .target_node_id
             }
         };
         let open_sftp_on_connect = options.resolves_open_sftp_on_connect(
@@ -991,22 +988,11 @@ impl WorkspaceApp {
             node.dedicated_new_terminal_connection = options.dedicated_new_terminal_connection;
             node.ssh_channel_strategy = options.ssh_channel_strategy;
         }
-        let Some(config) = direct_config.or_else(|| {
-            self.node_router
-                .node_runtime_snapshot(&node_id)
-                .map(|snapshot| snapshot.config)
-        }) else {
-            return Err(anyhow::anyhow!(
-                self.i18n.t("ssh.form.runtime_node_missing")
-            ));
-        };
-        let post_connect_command = config.post_connect_command.clone();
         self.queue_ssh_terminal_tab_for_node_with_mark_used(
             options.origin,
             node_id,
             SshOpenPreflight::Verified(preflight),
             post_connect_command,
-            config,
             title,
             None,
             None,

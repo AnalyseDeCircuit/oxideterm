@@ -119,20 +119,16 @@ fn saved_node_reconnect_uses_credentials_entered_after_restore() {
             entered.expected_host_key_fingerprint = Some("SHA256:accepted-test-key".to_string());
         }
         assert!(saved_node_route_matches_config(&router, &node_id, &entered));
-        let launched = updated_saved_node_config_for_connect(&router, &node_id, &entered).unwrap();
+        refresh_saved_node_for_connect(&router, &node_id, &entered).unwrap();
+        let owner = router.node_runtime_snapshot(&node_id).unwrap();
         assert_eq!(
-            launched.expected_host_key_fingerprint.as_deref(),
+            owner.config.expected_host_key_fingerprint.as_deref(),
             accept_new_host_key.then_some("SHA256:accepted-test-key")
         );
         assert_eq!(
-            launched.auth,
+            owner.config.auth,
             AuthMethod::password("entered-test-secret"),
             "the first transport must receive the entered password: accept_new_host_key={accept_new_host_key}",
-        );
-        let owner = router.node_runtime_snapshot(&node_id).unwrap();
-        assert_eq!(
-            owner.config.auth,
-            AuthMethod::password("entered-test-secret")
         );
         assert_eq!(owner.origin.saved_connection_id(), Some("saved-a"));
     }
@@ -163,8 +159,7 @@ fn saved_node_in_use_retains_its_current_authentication_owner() {
             .bind_connection(&node_id, handle.connection_id().to_string())
             .unwrap();
         let entered = SshConfig::password("target.example.com", 22, "ops", "entered-test-secret");
-        let config = updated_saved_node_config_for_connect(&router, &node_id, &entered).unwrap();
-        assert_eq!(config.auth, AuthMethod::password("active-test-secret"));
+        refresh_saved_node_for_connect(&router, &node_id, &entered).unwrap();
         assert_eq!(
             router.node_runtime_snapshot(&node_id).unwrap().config.auth,
             AuthMethod::password("active-test-secret")
@@ -221,7 +216,7 @@ fn saved_node_route_rejects_a_different_proxy_chain() {
         &expansion.target_node_id,
         &requested
     ));
-    updated_saved_node_config_for_connect(&router, &expansion.target_node_id, &requested).unwrap();
+    refresh_saved_node_for_connect(&router, &expansion.target_node_id, &requested).unwrap();
     let approved = router.node_runtime_snapshot(hop_id).unwrap().config;
     assert_eq!(
         approved.expected_host_key_fingerprint.as_deref(),

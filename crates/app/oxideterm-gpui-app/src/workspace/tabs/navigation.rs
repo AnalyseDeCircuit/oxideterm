@@ -478,7 +478,7 @@ impl WorkspaceApp {
             }
         }
         if projection_changed {
-            self.schedule_session_tree_snapshot(cx);
+            self.queue_ssh_open_writes(Vec::new(), true, cx);
         }
         if let Some(node_id) = node_id
             && !self

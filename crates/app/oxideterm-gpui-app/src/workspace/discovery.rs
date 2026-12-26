@@ -61,8 +61,28 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn sync_saved_ssh_tools(&mut self, cx: &mut Context<Self>) {
+        self.sync_ssh_tool_policies(None, cx);
+    }
+
+    pub(in crate::workspace) fn sync_ssh_tool_policies(
+        &mut self,
+        only: Option<&NodeId>,
+        cx: &mut Context<Self>,
+    ) {
+        let nodes = match only {
+            Some(id) => self.node_router.node_metadata(id).into_iter().collect(),
+            None => self.node_router.node_metadata_snapshots(),
+        };
+        let profiles = only.is_none().then(|| {
+            self.connection_store
+                .connections()
+                .iter()
+                .enumerate()
+                .map(|(index, item)| (item.id.clone(), index))
+                .collect::<HashMap<_, _>>()
+        });
         let mut host_policy_changed = false;
-        for node in self.node_router.node_metadata_snapshots() {
+        for node in nodes {
             let runtime = self.node_router.runtime_store();
             let saved = runtime
                 .host_tool_preferences(&node.id)
@@ -72,7 +92,12 @@ impl WorkspaceApp {
             let Some(id) = node.origin.ssh_tools_profile_id().or(saved.as_deref()) else {
                 continue;
             };
-            let profile = self.connection_store.get(id);
+            let profile = match &profiles {
+                Some(indices) => indices
+                    .get(id)
+                    .and_then(|&index| self.connection_store.connections().get(index)),
+                None => self.connection_store.get(id),
+            };
             host_policy_changed |= runtime.sync_host_tool_profile(&node.id, profile);
             let Some(tools) = profile.map(|profile| profile.options.ssh_tools) else {
                 continue;

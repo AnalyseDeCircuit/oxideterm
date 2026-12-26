@@ -11,9 +11,9 @@ use oxideterm_gpui_connections::{
 use oxideterm_session_adapter::{
     restore::{deduplicate_restored_routes, saved_tree_node_profile},
     routes::{
-        saved_connection_proxy_route, saved_node_owner_matches_connection,
-        saved_node_route_matches_config, saved_node_route_matches_endpoints,
-        updated_saved_node_config_for_connect,
+        refresh_saved_node_for_connect, saved_connection_proxy_route,
+        saved_node_owner_matches_connection, saved_node_route_matches_config,
+        saved_node_route_matches_endpoints,
     },
 };
 use oxideterm_ssh::{
@@ -171,14 +171,14 @@ pub fn prepare_saved_proxy_reuse(
     id: &str,
     config: &SshConfig,
     title: &str,
-) -> Option<(NodeId, SshConfig)> {
+) -> Option<NodeId> {
     let Some(target) = reusable_indexed_saved_node_for_config(index, nodes, router, id, config)
     else {
         // Invalidate only the lookup. Historical transports and their consumers keep their owners.
         index.remove(id);
         return None;
     };
-    let target_config = updated_saved_node_config_for_connect(router, &target, config)?;
+    refresh_saved_node_for_connect(router, &target, config)?;
     for node_id in router.path_to_node(&target).ok()? {
         let Some(node) = nodes.get_mut(&node_id) else {
             continue;
@@ -202,7 +202,7 @@ pub fn prepare_saved_proxy_reuse(
             node.ssh_channel_strategy = SshChannelStrategy::default();
         }
     }
-    Some((target, target_config))
+    Some(target)
 }
 
 pub fn indexed_saved_node_matches_saved_connection(
@@ -381,7 +381,7 @@ impl SavedNodeIndex<'_> {
                 saved_connection_id,
                 &config,
             )
-            && updated_saved_node_config_for_connect(self.node_router, &node_id, &config).is_some()
+            && refresh_saved_node_for_connect(self.node_router, &node_id, &config).is_some()
         {
             let changed = self.associate(&node_id, saved_connection_id);
             return (node_id, changed);

@@ -641,7 +641,8 @@ impl SshConfig {
             && self.proxy_chain.as_ref().is_none_or(Vec::is_empty)
             && self.proxy_command.is_none()
             && self.upstream_proxy.is_none()
-            && self.pre_connect_command.is_none()
+            // Only the one-shot attempt which already passed its local gate may resume.
+            && (self.pre_connect_command.is_none() || self.pre_connect_completed)
     }
 
     pub async fn preflight_direct_terminal(&mut self) -> HostKeyStatus {

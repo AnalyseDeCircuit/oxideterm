@@ -351,13 +351,9 @@ impl WorkspaceApp {
             self.reconnect_discovered_node(&node_id, window, cx);
             return Ok(());
         }
-        let config = self
-            .node_router
-            .node_runtime_snapshot(&node_id)
-            .map(|snapshot| snapshot.config)
-            .ok_or_else(|| anyhow::anyhow!("SSH node {} has no runtime config", node_id.0))?;
-        // Keep secret-bearing config out of virtual rows and retained listeners.
-        // A disconnected node copies it only at the explicit connect action.
+        if !self.node_router.contains_node(&node_id) {
+            anyhow::bail!("SSH node {} has no runtime config", node_id.0);
+        }
         let open_sftp_on_connect = self.resolve_open_sftp_on_connect(
             saved_connection_id.as_deref(),
             open_sftp_on_connect_override,
@@ -367,7 +363,6 @@ impl WorkspaceApp {
             node_id,
             crate::workspace::tabs::SshOpenPreflight::SessionTree,
             post_connect_command,
-            config,
             title,
             saved_connection_id,
             None,

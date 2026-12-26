@@ -13,6 +13,57 @@ pub(in crate::workspace) use oxideterm_gpui_connections::saved_auth::{
 };
 
 impl WorkspaceApp {
+    pub(in crate::workspace) fn queue_ssh_open_writes(
+        &mut self,
+        used: Vec<(NodeId, String)>,
+        tree: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if used.is_empty() && !tree {
+            return;
+        }
+        let scheduled = self.tab_host.update(cx, |host, _| {
+            host.ssh_usage.extend(used);
+            host.ssh_tree_dirty |= tree;
+            host.ssh_flush_task.is_some()
+        });
+        if scheduled {
+            return;
+        }
+        // Use one fixed, bounded window for a burst of opens and closes. Structural
+        // edits remain durable immediately; shutdown drains the last usage batch.
+        let task = cx.spawn(async move |weak, cx| {
+            gpui::Timer::after(std::time::Duration::from_millis(120)).await;
+            let _ = weak.update(cx, |workspace, cx| {
+                if workspace.drain_ssh_writes(cx) {
+                    let writer = workspace.session_retention.tree_writer.clone();
+                    cx.background_executor()
+                        .spawn(async move { writer.flush() })
+                        .detach();
+                }
+            });
+        });
+        self.tab_host
+            .update(cx, |host, _| host.ssh_flush_task = Some(task));
+    }
+
+    pub(in crate::workspace) fn flush_ssh_open_writes(&mut self, cx: &mut gpui::App) {
+        self.drain_ssh_writes(cx);
+        self.session_retention.tree_writer.flush();
+    }
+
+    fn drain_ssh_writes(&mut self, cx: &mut gpui::App) -> bool {
+        let (used, tree) = self.tab_host.update(cx, |host, _| {
+            host.ssh_flush_task = None;
+            (
+                std::mem::take(&mut host.ssh_usage),
+                std::mem::take(&mut host.ssh_tree_dirty),
+            )
+        });
+        self.mark_saved_connections_used(&used);
+        tree && self.enqueue_session_tree_snapshot()
+    }
+
     pub(in crate::workspace) fn mark_saved_connections_used(
         &mut self,
         opened: &[(NodeId, String)],
@@ -27,8 +78,11 @@ impl WorkspaceApp {
                 self.ssh_nodes
                     .get(node_id)
                     .and_then(|node| node.pending_auth_save_target.as_ref())
-                    .zip(self.connection_store.get(id))
-                    .is_some_and(|(target, connection)| target.is_current(connection))
+                    .is_some_and(|target| {
+                        self.connection_store
+                            .get(id)
+                            .is_some_and(|connection| target.is_current(connection))
+                    })
             })
             .collect::<Vec<_>>();
         if !matches!(

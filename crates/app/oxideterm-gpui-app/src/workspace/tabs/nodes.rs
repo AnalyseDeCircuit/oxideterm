@@ -314,7 +314,7 @@ impl WorkspaceApp {
                         }
                     }
                     self.resume_forward_starts(&node_id, &projected_readiness, cx);
-                    self.persist_session_tree_snapshot();
+                    self.queue_ssh_open_writes(Vec::new(),true,cx);
                     let connection_chain_node = self
                         .workspace_runtime
                         .read(cx)

@@ -905,6 +905,10 @@ mod tests {
             let mut direct = crate::SshConfig::password("127.0.0.1", port, "fixture", "unused");
             direct.strict_host_key_checking = true;
             direct.timeout_secs = 5;
+            // The completed gate belongs only to this attempt. Reusing the live
+            // handshake must still recheck the server key after trust changes.
+            direct.pre_connect_command = Some("fixture-gate".into());
+            direct.pre_connect_completed = true;
             let before = accepted.load(std::sync::atomic::Ordering::SeqCst);
             assert_eq!(
                 direct.preflight_direct_terminal().await,

@@ -1511,16 +1511,27 @@ impl ConnectionStore {
     pub fn mark_used_batch<'a>(&mut self, ids: impl IntoIterator<Item = &'a str>) -> Result<bool> {
         let mut touched = Vec::new();
         let mut recent = None;
+        let ids = ids.into_iter().collect::<Vec<_>>();
+        let mut indices = std::collections::HashMap::new();
+        if ids.len() > 1 {
+            // Index only requested profiles, retaining caller order and repeated touches.
+            indices.extend(ids.iter().map(|id| (*id, None)));
+            for (index, conn) in self.data.connections.iter().enumerate() {
+                if let Some(slot) = indices.get_mut(conn.id.as_str()) {
+                    slot.get_or_insert(index);
+                }
+            }
+        }
         for id in ids {
-            let Some((index, conn)) = self
-                .data
-                .connections
-                .iter_mut()
-                .enumerate()
-                .find(|(_, conn)| conn.id == id)
-            else {
+            let index = if indices.is_empty() {
+                self.data.connections.iter().position(|conn| conn.id == id)
+            } else {
+                indices.get(id).copied().flatten()
+            };
+            let Some(index) = index else {
                 continue;
             };
+            let conn = &mut self.data.connections[index];
             recent.get_or_insert_with(|| self.data.recent.clone());
             touched.push((index, conn.last_used_at, conn.updated_at));
             conn.touch();

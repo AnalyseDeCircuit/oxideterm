@@ -5,7 +5,6 @@ use oxideterm_workspace::session_retention::SessionRetention;
 #[derive(Default)]
 pub(super) struct RetentionRuntime {
     pub(super) tree_writer: Arc<SessionTreeWriter>,
-    tree_flush: Option<Task<()>>,
     duration: Option<Duration>,
     // Freshly materialized SSH nodes also start disconnected. Only a close or restore admits one.
     closed_nodes: HashSet<NodeId>,
@@ -14,32 +13,6 @@ pub(super) struct RetentionRuntime {
 }
 
 impl WorkspaceApp {
-    pub(super) fn schedule_session_tree_snapshot(&mut self, cx: &mut Context<Self>) {
-        if self.session_retention.tree_flush.is_some() {
-            return;
-        }
-        // A burst of closes shares one deadline, even when new closes keep arriving.
-        self.session_retention.tree_flush = Some(cx.spawn(async move |weak, cx| {
-            gpui::Timer::after(Duration::from_millis(120)).await;
-            let _ = weak.update(cx, |workspace, cx| {
-                workspace.session_retention.tree_flush = None;
-                if workspace.enqueue_session_tree_snapshot() {
-                    let writer = workspace.session_retention.tree_writer.clone();
-                    cx.background_executor()
-                        .spawn(async move { writer.flush() })
-                        .detach();
-                }
-            });
-        }));
-    }
-
-    pub(super) fn flush_session_tree_snapshot(&mut self) {
-        if self.session_retention.tree_flush.take().is_some() {
-            self.enqueue_session_tree_snapshot();
-        }
-        self.session_retention.tree_writer.flush();
-    }
-
     pub(super) fn configure_session_retention(&mut self, cx: &mut Context<Self>) {
         let seconds = self
             .settings_store

@@ -16,9 +16,7 @@ use oxideterm_gpui_ssh_runtime::nodes::reusable_indexed_saved_node_for_config;
 use oxideterm_gpui_ssh_runtime::nodes::{
     SavedNodeIndex, indexed_saved_node_matches_saved_connection,
 };
-use oxideterm_session_adapter::routes::{
-    ssh_config_from_proxy_hop, updated_saved_node_config_for_connect,
-};
+use oxideterm_session_adapter::routes::{refresh_saved_node_for_connect, ssh_config_from_proxy_hop};
 
 enum DuplicateTerminalTarget {
     Local {
@@ -1364,7 +1362,12 @@ impl WorkspaceApp {
         }
         let mut owner = Some(saved_connection_id.clone());
         let mut title = title;
-        let (node_id, config, source) = match route {
+        let post_connect_command = config.post_connect_command.clone();
+        let refresh = |router: &oxideterm_ssh::NodeRouter, id: &NodeId, config: &SshConfig| {
+            refresh_saved_node_for_connect(router, id, config)
+                .ok_or_else(|| anyhow::anyhow!("SSH node {} has no runtime config", id.0))
+        };
+        let (node_id, source) = match route {
             SavedRoute::Proxy => {
                 // Each hop must remain a real ancestor of the target in the runtime tree.
                 let expansion = self.expand_ssh_connection_tree(
@@ -1373,62 +1376,47 @@ impl WorkspaceApp {
                     title.clone(),
                 )?;
                 let id = expansion.target_node_id;
-                let target = self
-                    .node_router
-                    .node_runtime_snapshot(&id)
-                    .ok_or_else(|| anyhow::anyhow!("target node was not materialized"))?;
+                if !self.node_router.contains_node(&id) {
+                    anyhow::bail!("target node was not materialized");
+                }
                 self.arm_saved_auth_save(&id, auth_save_target.take());
-                (id, target.config, Opened::Expanded)
+                (id, Opened::Expanded)
             }
             SavedRoute::Indexed(id) => {
                 self.associate_existing_node_with_saved_connection(&id, &saved_connection_id);
-                self.sync_saved_ssh_tools(cx);
                 self.arm_saved_auth_save(&id, auth_save_target.take());
-                (id, config, Opened::Reused)
+                refresh(&self.node_router, &id, &config)?;
+                (id, Opened::Reused)
             }
             SavedRoute::Direct(id) => {
                 self.ensure_workspace_ssh_node_from_runtime(&id);
                 self.arm_saved_auth_save(&id, auth_save_target.take());
                 self.associate_existing_node_with_saved_connection(&id, &saved_connection_id);
-                self.sync_saved_ssh_tools(cx);
                 if let Some(node) = self.ssh_nodes.get(&id) {
                     title = node.title.clone();
                     owner = node.saved_connection_id.clone();
-                    (id, config, Opened::Reused)
+                    refresh(&self.node_router, &id, &config)?;
+                    (id, Opened::Reused)
                 } else {
-                    let id = self.materialize_ssh_root_node(
-                        config.clone(),
-                        title.clone(),
-                        owner.clone(),
-                    );
-                    (id, config, Opened::Created)
+                    let id = self.materialize_ssh_root_node(config, title.clone(), owner.clone());
+                    (id, Opened::Created)
                 }
             }
             SavedRoute::Fresh => {
-                let id =
-                    self.materialize_ssh_root_node(config.clone(), title.clone(), owner.clone());
+                let id = self.materialize_ssh_root_node(config, title.clone(), owner.clone());
                 self.arm_saved_auth_save(&id, auth_save_target.take());
-                (id, config, Opened::Created)
+                (id, Opened::Created)
             }
         };
         if let Some(node) = self.ssh_nodes.get_mut(&node_id) {
             node.apply_saved_terminal_policy(&self.connection_store, &saved_connection_id);
         }
-        // Reuse the verified transport, but honor the accepted startup command.
-        let post_connect_command = config.post_connect_command.clone();
-        let node_config = if matches!(source, Opened::Reused) {
-            updated_saved_node_config_for_connect(&self.node_router, &node_id, &config)
-                .ok_or_else(|| anyhow::anyhow!("SSH node {} has no runtime config", node_id.0))?
-        } else {
-            config
-        };
         let cleanup_node_id = matches!(source, Opened::Created).then(|| node_id.clone());
         self.queue_ssh_terminal_tab_for_node_with_mark_used(
             origin,
             node_id,
             SshOpenPreflight::Verified(preflight),
             post_connect_command,
-            node_config,
             title,
             owner,
             Some(saved_connection_id),
@@ -2237,7 +2225,7 @@ impl WorkspaceApp {
         self.needs_active_pane_focus = true;
         self.focus_active_pane(window, cx);
         self.reveal_active_tab(window, cx);
-        self.persist_session_tree_snapshot();
+        // Attaching a terminal changes no persisted route fields.
         // The node remains the route owner even when the new tab has a
         // dedicated physical connection.
         self.start_remote_shell_integration_terminal_gate(node_id.clone(), false, cx);
@@ -2308,7 +2296,6 @@ impl WorkspaceApp {
         node_id: NodeId,
         preflight: SshOpenPreflight<'_>,
         post_connect_command: Option<String>,
-        config: SshConfig,
         title: String,
         saved_connection_id: Option<String>,
         mark_used_connection_id: Option<String>,
@@ -2317,19 +2304,15 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
-        self.ssh_nodes.entry(node_id.clone()).or_insert_with(|| {
-            WorkspaceSshNode::new(
-                saved_connection_id.clone(),
-                &config,
-                title.clone(),
-                Vec::new(),
-                NodeReadiness::Disconnected,
-            )
-        });
+        if !self.ssh_nodes.contains_key(&node_id)
+            && !self.ensure_workspace_ssh_node_from_runtime(&node_id)
+        {
+            anyhow::bail!("SSH node {} has no runtime config", node_id.0);
+        }
         if let Some(saved_connection_id) = saved_connection_id.as_deref() {
             self.associate_existing_node_with_saved_connection(&node_id, saved_connection_id);
             self.remember_node_icon(&node_id, cx);
-            self.sync_saved_ssh_tools(cx);
+            self.sync_ssh_tool_policies(Some(&node_id), cx);
         }
         // An explicit "new terminal" on a saved node still needs a fresh shell.
         let existing = mark_used_connection_id
@@ -2364,7 +2347,7 @@ impl WorkspaceApp {
                 self.save_connection_after_terminal_open(request, cx);
             }
             if let Some(connection_id) = mark_used_connection_id {
-                self.mark_saved_connections_used(&[(node_id, connection_id)]);
+                self.queue_ssh_open_writes(vec![(node_id, connection_id)], false, cx);
             }
             return Ok(());
         }
@@ -2500,8 +2483,8 @@ impl WorkspaceApp {
                 continue;
             }
             if let Some(save_request) = request.save_after_open {
-                self.mark_saved_connections_used(&used);
-                used.clear();
+                self.queue_ssh_open_writes(std::mem::take(&mut used), false, cx);
+                self.flush_ssh_open_writes(cx);
                 self.save_connection_after_terminal_open(save_request, cx);
             }
             if let Some(connection_id) = request.mark_used_connection_id {
@@ -2509,7 +2492,7 @@ impl WorkspaceApp {
             }
             opened = true;
         }
-        self.mark_saved_connections_used(&used);
+        self.queue_ssh_open_writes(used, false, cx);
         opened
     }
 

@@ -132,9 +132,15 @@ pub async fn inspect_remote_shell_integration(
     let mut package_matches = true;
     // The status covers the complete owned package, including editor adapters,
     // so a partial or legacy installation can be repaired deterministically.
-    for (name, expected_content) in integration_files() {
-        let path = join_remote(&layout.integration_directory, name);
-        let content = match read_optional_text(sftp, &path).await {
+    use futures_util::{StreamExt, stream};
+    let directory = &layout.integration_directory;
+    let mut files = stream::iter(integration_files().map(|(name, expected)| async move {
+        let path = join_remote(directory, name);
+        (expected, read_optional_text(sftp, &path).await)
+    }))
+    .buffered(4);
+    while let Some((expected_content, result)) = files.next().await {
+        let content = match result {
             // Owned package files may be repaired even when their bytes are
             // invalid UTF-8. The user's startup file still requires valid text.
             Err(RemoteShellIntegrationError::InvalidText) => {
@@ -155,6 +161,7 @@ pub async fn inspect_remote_shell_integration(
             .as_deref()
             .is_some_and(|content| content == expected_content.as_ref());
     }
+    drop(files);
     let state = if newer_version {
         RemoteShellIntegrationState::NewerVersion
     } else {

@@ -1548,7 +1548,7 @@ impl WorkspaceApp {
         cx.on_release(|workspace, cx| {
             workspace.mosh_plugin_sessions.set_available(false);
             workspace.et_plugin_sessions.set_available(false);
-            workspace.flush_session_tree_snapshot();
+            workspace.flush_ssh_open_writes(cx);
             workspace.flush_main_window_state(cx);
             workspace.flush_palette_mru(cx);
             workspace.shutdown_terminal_trigger_runtime();
