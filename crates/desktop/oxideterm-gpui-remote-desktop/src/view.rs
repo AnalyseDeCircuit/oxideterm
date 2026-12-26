@@ -14,14 +14,13 @@ use gpui::{
 use oxideterm_gpui_ui::{empty_state, error_state, icons::LucideIcon};
 use oxideterm_i18n::I18n;
 use oxideterm_remote_desktop::{
-    RemoteDesktopCursorShape, RemoteDesktopFrameFormat, RemoteDesktopProtocol,
-    RemoteDesktopSessionStatus,
+    RemoteDesktopFrameFormat, RemoteDesktopProtocol, RemoteDesktopSessionStatus, RemoteDesktopSize,
 };
 use oxideterm_theme::ThemeTokens;
 
 use crate::{
-    FALLBACK_POINTER_SIZE, RemoteDesktopCursorState, RemoteDesktopViewState,
-    SharedRemoteDesktopGeometry, fallback_cursor_image, state::RemoteDesktopFrameSurface,
+    FALLBACK_POINTER_SIZE, RemoteDesktopViewState, SharedRemoteDesktopGeometry,
+    fallback_cursor_image, state::RemoteDesktopFrameSurface,
 };
 
 const VIEW_PADDING: f32 = 14.0;
@@ -74,7 +73,7 @@ pub fn remote_desktop_surface_with_appearance(
     i18n: Option<&I18n>,
     has_background: bool,
 ) -> AnyElement {
-    let snapshot = state.snapshot();
+    let snapshot = state.presentation();
     div()
         .size_full()
         .min_w(px(0.0))
@@ -87,7 +86,9 @@ pub fn remote_desktop_surface_with_appearance(
         })
         .flex()
         .child(div().min_h(px(0.0)).flex_1().child(match snapshot.status {
-            RemoteDesktopSessionStatus::Failed => error_body(tokens, snapshot.message, i18n),
+            RemoteDesktopSessionStatus::Failed => {
+                error_body(tokens, snapshot.message.map(str::to_owned), i18n)
+            }
             status if should_render_remote_frame(status, snapshot.has_frame) => {
                 // Keep the last framebuffer visible while an engine performs an
                 // internal resize reconnect. The footer already exposes the
@@ -108,7 +109,7 @@ pub fn remote_desktop_surface_with_appearance(
                 tokens,
                 snapshot.protocol,
                 snapshot.status,
-                snapshot.message,
+                snapshot.message.map(str::to_owned),
                 geometry,
                 i18n,
             ),
@@ -144,7 +145,17 @@ fn frame_body(
             }
             return corrupted_frame_body(tokens, state, i18n).into_any_element();
         };
-        let cursor = state.cursor().clone();
+        let current = state.cursor();
+        let cursor = CursorGeometry {
+            x: current.x,
+            y: current.y,
+            visible: current.visible,
+            shape: current.shape.as_ref().map(|shape| CursorShapeGeometry {
+                size: shape.size,
+                hotspot_x: shape.hotspot_x,
+                hotspot_y: shape.hotspot_y,
+            }),
+        };
         let cursor_image = state.cursor_image();
         // A captured pointer cannot use the hardware cursor, so the session
         // falls back to the guest or fallback cursor image in that case.
@@ -259,9 +270,22 @@ fn corrupted_frame_body(
         )
 }
 
+struct CursorGeometry {
+    x: u32,
+    y: u32,
+    visible: bool,
+    shape: Option<CursorShapeGeometry>,
+}
+
+struct CursorShapeGeometry {
+    size: RemoteDesktopSize,
+    hotspot_x: u32,
+    hotspot_y: u32,
+}
+
 fn remote_desktop_frame_canvas(
     surface: RemoteDesktopFrameSurface,
-    cursor: RemoteDesktopCursorState,
+    cursor: CursorGeometry,
     cursor_image: Option<Arc<RenderImage>>,
     geometry: Option<SharedRemoteDesktopGeometry>,
     fit: ObjectFit,
@@ -295,13 +319,14 @@ fn remote_desktop_frame_canvas(
                 .then(|| window.insert_hitbox(image_bounds, HitboxBehavior::Normal));
             (image_bounds, cursor_hitbox)
         },
-        move |bounds, (image_bounds, cursor_hitbox), window: &mut Window, _cx| {
+        move |bounds, (image_bounds, cursor_hitbox), window: &mut Window, cx| {
             if let Some(hitbox) = cursor_hitbox {
                 window.set_cursor_style(CursorStyle::None, &hitbox);
             }
             if !has_background {
                 window.paint_quad(fill(bounds, rgb(0x000000)));
             }
+            surface.bind_renderer(window.window_handle(), cx);
             paint_remote_desktop_surface(window, image_bounds, &surface);
             if local_cursor {
                 return;
@@ -358,7 +383,7 @@ fn paint_remote_desktop_surface(
     let renderer_resource_generation = window.renderer_resource_generation();
     let updates = surface.pending_texture_uploads(renderer_resource_generation);
     let mut uploaded_count = 0usize;
-    for update in &updates {
+    for update in updates.iter() {
         let rect_pixels =
             u64::from(update.rect.width).saturating_mul(u64::from(update.rect.height));
         let rect_bytes = update.bytes.len();
@@ -373,7 +398,7 @@ fn paint_remote_desktop_surface(
             ),
         );
         if window
-            .update_dynamic_texture(&surface.texture, update_bounds, update.bytes.as_slice())
+            .update_dynamic_texture_shared(&surface.texture, update_bounds, &update.bytes)
             .is_ok()
         {
             uploaded_count = uploaded_count.saturating_add(1);
@@ -427,10 +452,7 @@ fn ratio_per_mille(value: u64, total: u64) -> u64 {
     value.saturating_mul(1_000) / total
 }
 
-fn should_hide_system_cursor(
-    cursor: &RemoteDesktopCursorState,
-    cursor_image_available: bool,
-) -> bool {
+fn should_hide_system_cursor(cursor: &CursorGeometry, cursor_image_available: bool) -> bool {
     !cursor.visible || cursor_image_available
 }
 
@@ -461,7 +483,7 @@ fn fallback_cursor_bounds(
     image_bounds: Bounds<Pixels>,
     frame_width: u32,
     frame_height: u32,
-    cursor: &RemoteDesktopCursorState,
+    cursor: &CursorGeometry,
 ) -> Option<Bounds<Pixels>> {
     if frame_width == 0 || frame_height == 0 {
         return None;
@@ -484,8 +506,8 @@ fn cursor_bounds(
     image_bounds: Bounds<Pixels>,
     frame_width: u32,
     frame_height: u32,
-    cursor: &RemoteDesktopCursorState,
-    shape: &RemoteDesktopCursorShape,
+    cursor: &CursorGeometry,
+    shape: &CursorShapeGeometry,
 ) -> Option<Bounds<Pixels>> {
     if frame_width == 0 || frame_height == 0 {
         return None;

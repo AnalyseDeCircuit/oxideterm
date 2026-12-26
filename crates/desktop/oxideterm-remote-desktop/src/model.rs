@@ -1088,8 +1088,41 @@ impl RemoteDesktopFrameUpdate {
         let Some(len) = union.expected_len(self.format) else {
             return false;
         };
-        let mut bytes = vec![0; len];
         let pixel_size = self.format.bytes_per_pixel();
+        if union == self.rect
+            || (union.x == self.rect.x && union.y == self.rect.y && union.width == self.rect.width)
+        {
+            // The existing rows already have the final stride. Only the
+            // uncovered suffix (if any) needs storage.
+            if union != self.rect {
+                let offset =
+                    (incoming.rect.y - union.y) as usize * union.width as usize * pixel_size;
+                self.bytes.truncate(offset);
+                self.bytes.extend_from_slice(&incoming.bytes);
+                debug_assert_eq!(self.bytes.len(), len);
+            } else {
+                let local = RemoteDesktopRect::new(
+                    incoming.rect.x - union.x,
+                    incoming.rect.y - union.y,
+                    incoming.rect.width,
+                    incoming.rect.height,
+                );
+                if !copy_rect_bytes(
+                    &mut self.bytes,
+                    union.width,
+                    local,
+                    &incoming.bytes,
+                    incoming.rect.width,
+                    pixel_size,
+                ) {
+                    return false;
+                }
+            }
+            self.rect = union;
+            self.trace_id = incoming.trace_id.or(self.trace_id);
+            return true;
+        }
+        let mut bytes = vec![0; len];
         if !copy_rect_bytes(
             &mut bytes,
             union.width,
@@ -1124,6 +1157,37 @@ impl RemoteDesktopFrameUpdate {
         self.trace_id = incoming.trace_id.or(self.trace_id);
         self.bytes = bytes;
         true
+    }
+
+    // A failed merge leaves both buffers available for ordered delivery.
+    pub(crate) fn merge_owned(&mut self, incoming: &mut Self) -> bool {
+        if self.size != incoming.size
+            || self.format != incoming.format
+            || self.graphics_epoch != incoming.graphics_epoch
+            || self.compression != RemoteDesktopFrameCompression::None
+            || incoming.compression != RemoteDesktopFrameCompression::None
+            || !self.is_complete()
+            || !incoming.is_complete()
+        {
+            return false;
+        }
+        let Some(union) = self.rect.union(incoming.rect) else {
+            return false;
+        };
+        if union == incoming.rect {
+            incoming.trace_id = incoming.trace_id.or(self.trace_id);
+            std::mem::swap(self, incoming);
+            return true;
+        }
+        // Avoid repeatedly repacking a growing surface when its row stride
+        // or origin changes. Independent regions can be uploaded together.
+        if union != self.rect
+            && (union.width != self.rect.width || union.y != self.rect.y)
+            && self.bytes.len() > incoming.bytes.len()
+        {
+            return false;
+        }
+        self.merge(incoming)
     }
 }
 
@@ -1176,17 +1240,22 @@ impl RemoteDesktopFrameUpdateBatch {
             return Err(incoming);
         }
 
-        for incoming_update in incoming.updates {
-            let mut incoming_update = Some(incoming_update);
+        'next: for mut incoming_update in incoming.updates {
             for existing_update in self.updates.iter_mut().rev() {
-                if existing_update.merge(incoming_update.as_ref().expect("update is available")) {
-                    incoming_update = None;
+                if existing_update.merge_owned(&mut incoming_update) {
+                    continue 'next;
+                }
+                // Moving an incoming write across an overlapping, unmerged
+                // region would let the earlier pixels win.
+                if existing_update
+                    .rect
+                    .intersection(incoming_update.rect)
+                    .is_some()
+                {
                     break;
                 }
             }
-            if let Some(incoming_update) = incoming_update {
-                self.updates.push(incoming_update);
-            }
+            self.updates.push(incoming_update);
         }
         Ok(())
     }
@@ -1486,6 +1555,33 @@ mod tests {
         assert_eq!(queued.updates[0].rect, RemoteDesktopRect::new(0, 0, 1, 1));
         assert_eq!(queued.updates[0].bytes, vec![2, 2, 2, 0xff]);
         assert_eq!(queued.updates[1].rect, RemoteDesktopRect::new(2, 0, 1, 1));
+
+        let size = RemoteDesktopSize {
+            width: 2,
+            height: 2,
+        };
+        let region = |rect, color| {
+            RemoteDesktopFrameUpdate::new(
+                size,
+                rect,
+                RemoteDesktopFrameFormat::Bgra8,
+                vec![color; 8],
+            )
+        };
+        let row = RemoteDesktopRect::new(0, 0, 2, 1);
+        let mut crossed = RemoteDesktopFrameUpdateBatch::new(vec![
+            region(row, 1),
+            region(RemoteDesktopRect::new(1, 0, 1, 2), 2),
+        ]);
+        crossed
+            .merge(RemoteDesktopFrameUpdateBatch::new(vec![region(row, 3)]), 16)
+            .unwrap();
+        let mut frame = RemoteDesktopFrame::new(size, RemoteDesktopFrameFormat::Bgra8, vec![0; 16]);
+        assert!(frame.apply_update_batch(&crossed));
+        assert_eq!(
+            frame.bytes,
+            [3, 3, 3, 3, 3, 3, 3, 3, 0, 0, 0, 0, 2, 2, 2, 2]
+        );
     }
 
     #[test]

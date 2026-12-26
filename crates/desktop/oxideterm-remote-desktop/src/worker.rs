@@ -490,7 +490,7 @@ fn read_remote_desktop_events(
         match read_event_line_with_frame_buffer(&mut reader, &mut |len| {
             frame_slot.take_reusable_frame_buffer(len)
         }) {
-            Ok(Some(mut event)) => {
+            Ok(Some(event)) => {
                 match &event {
                     RemoteDesktopHelperEvent::Connected { size } => {
                         tracing::info!(
@@ -525,7 +525,6 @@ fn read_remote_desktop_events(
                 if is_terminal_helper_event(&event) {
                     outcome.terminal_delivery_sent = true;
                 }
-                normalize_frame_event_to_opaque_bgra(&mut event);
                 deliver_worker_event(&worker_id, event, &delivery_tx, &frame_slot);
             }
             Ok(None) => break,
@@ -649,7 +648,7 @@ fn deliver_pending_transport_failure(
 
 fn deliver_worker_event(
     worker_id: &RemoteDesktopWorkerId,
-    event: RemoteDesktopHelperEvent,
+    mut event: RemoteDesktopHelperEvent,
     delivery_tx: &mpsc::Sender<RemoteDesktopWorkerDelivery>,
     frame_slot: &RemoteDesktopFrameDeliverySlot,
 ) {
@@ -664,6 +663,8 @@ fn deliver_worker_event(
         return;
     }
 
+    // Both real and preview workers publish the same opaque BGRA contract.
+    normalize_frame_event_to_opaque_bgra(&mut event);
     let decision = frame_slot.push(event);
     if decision.recovery_required {
         send_delivery(

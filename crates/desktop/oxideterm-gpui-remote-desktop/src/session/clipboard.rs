@@ -20,18 +20,13 @@ impl RemoteDesktopSessionEntity {
         self.profile.session_options.clipboard.images
             && self.provider.capabilities.clipboard_data
             && (self.profile.protocol != RemoteDesktopProtocol::Vnc
-                || self
-                    .state
-                    .snapshot()
-                    .negotiated_capabilities
-                    .as_ref()
-                    .is_some_and(|capabilities| {
-                        capabilities.extended_clipboard == NegotiatedCapabilityStatus::Supported
-                            && capabilities
-                                .extended_clipboard_formats
-                                .iter()
-                                .any(|format| format == "dib-v5")
-                    }))
+                || self.state.capabilities().is_some_and(|capabilities| {
+                    capabilities.extended_clipboard == NegotiatedCapabilityStatus::Supported
+                        && capabilities
+                            .extended_clipboard_formats
+                            .iter()
+                            .any(|format| format == "dib-v5")
+                }))
     }
 
     fn local_text_clipboard_sync_enabled(&self) -> bool {
@@ -64,13 +59,14 @@ impl RemoteDesktopSessionEntity {
     /// the surface does not produce a jump-sized delta.
     pub(super) fn reset_local_pointer(&mut self) {
         self.local_pointer_position = None;
+        self.last_absolute_move = None;
     }
 
     pub(super) fn sync_local_clipboard(&mut self, cx: &App) {
         if !self.local_clipboard_sync_enabled()
             || !self.ui_frame_visible
             || self.worker.is_none()
-            || self.state.snapshot().status != RemoteDesktopSessionStatus::Connected
+            || self.state.status() != RemoteDesktopSessionStatus::Connected
         {
             return;
         }

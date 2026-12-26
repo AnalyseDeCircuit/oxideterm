@@ -1,7 +1,7 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
     AnchoredPositionMode, AnyElement, Corner, MouseButton, MouseDownEvent, MouseMoveEvent,
@@ -59,7 +59,16 @@ pub enum DesktopWindowAction {
 
 type WindowActionHandler = Rc<dyn Fn(DesktopWindowAction, &mut Window, &mut App)>;
 
+struct CapabilitySummary {
+    locale: oxideterm_i18n::Locale,
+    protocol: RemoteDesktopProtocol,
+    capabilities: Option<NegotiatedCapabilities>,
+    label: String,
+    tooltip: Rc<str>,
+}
+
 pub(super) struct DesktopChrome<'a> {
+    capability_summary: &'a RefCell<Option<CapabilitySummary>>,
     pub(super) tokens: &'a ThemeTokens,
     pub(super) i18n: &'a I18n,
     pub(super) has_background: bool,
@@ -71,6 +80,8 @@ type DesktopAppearance = Box<dyn Fn(&App) -> Option<RemoteDesktopPanelAppearance
 type CertificateFont = Box<dyn Fn(&App) -> SharedString>;
 
 pub struct RemoteDesktopPanelView {
+    capability_summary: RefCell<Option<CapabilitySummary>>,
+    _displays_changed: Subscription,
     session: WeakEntity<RemoteDesktopSessionEntity>,
     desktops: WeakEntity<RemoteDesktopWorkspaceEntity>,
     appearance: DesktopAppearance,
@@ -90,7 +101,17 @@ impl RemoteDesktopPanelView {
     ) {
         let panel = cx.new(|cx: &mut Context<Self>| {
             let session_changed = cx.observe(session, |_, _, cx| cx.notify());
+            let owner = session.downgrade();
+            let displays_changed = cx.observe_displays(move |_, cx| {
+                let _ = owner.update(cx, |session, cx| {
+                    if session.worker.is_some() {
+                        session.sync_monitor_layout(cx);
+                    }
+                });
+            });
             Self {
+                capability_summary: RefCell::default(),
+                _displays_changed: displays_changed,
                 session: session.downgrade(),
                 desktops: desktops.downgrade(),
                 appearance: Box::new(appearance),
@@ -116,6 +137,7 @@ impl Render for RemoteDesktopPanelView {
         let resize_menu_open = desktops.read(cx).resize_menu_open(tab_id);
 
         let chrome = DesktopChrome {
+            capability_summary: &self.capability_summary,
             tokens: &appearance.tokens,
             i18n: &appearance.i18n,
             has_background: appearance.has_background,
@@ -189,9 +211,25 @@ impl DesktopChrome<'_> {
                 Some(self.i18n),
                 self.has_background,
             ))
-            .on_mouse_move(cx.listener(|session, event: &MouseMoveEvent, _window, cx| {
-                if session.handle_mouse_move(event.position, event.relative_delta) {
-                    cx.notify();
+            .on_mouse_move(cx.listener(|session, event: &MouseMoveEvent, window, cx| {
+                let before = (session.state.cursor().x, session.state.cursor().y);
+                session.handle_mouse_move(event.position, event.relative_delta);
+                let cursor = session.state.cursor();
+                if !session.cursor_repaint_pending
+                    && (!session.state.local_cursor || session.pointer_is_captured())
+                    && (cursor.visible || session.pointer_is_captured())
+                    && before != (cursor.x, cursor.y)
+                {
+                    session.cursor_repaint_pending = true;
+                    let owner = cx.entity().downgrade();
+                    window.on_next_frame(move |_, cx| {
+                        let _ = owner.update(cx, |session, cx| {
+                            session.cursor_repaint_pending = false;
+                            if let Some(panel) = &session.panel {
+                                App::notify(cx, panel.entity_id());
+                            }
+                        });
+                    });
                 }
                 cx.stop_propagation();
             }))
@@ -501,7 +539,7 @@ impl DesktopChrome<'_> {
             return div().into_any_element();
         };
         let desktops = self.desktops.clone();
-        let snapshot = session.state.snapshot();
+        let snapshot = session.state.presentation();
         let disabled = session.uses_monitor_layout() || !session.resize_capability().is_supported();
         let follow_window_size = session.follow_window_size && !disabled;
         let current_size = snapshot.size;
@@ -661,7 +699,7 @@ impl DesktopChrome<'_> {
     ) -> AnyElement {
         let tab_id = session.tab_id;
         let theme = self.tokens.ui;
-        let snapshot = session.state.snapshot();
+        let snapshot = session.state.presentation();
         let status = snapshot.status;
         let status_color = remote_desktop_status_color(self.tokens, status);
         let reconnect_disabled = !remote_desktop_reconnect_enabled(status);
@@ -691,20 +729,38 @@ impl DesktopChrome<'_> {
                     | RemoteDesktopSessionStatus::Reconnecting
                     | RemoteDesktopSessionStatus::Connected
             );
-        let vnc_capability_presentation = if show_capability_presentation {
-            match snapshot.protocol {
-                RemoteDesktopProtocol::Vnc => {
-                    Some(self.remote_desktop_vnc_capability_presentation(
-                        snapshot.negotiated_capabilities.as_ref(),
-                    ))
-                }
-                RemoteDesktopProtocol::Spice => {
-                    Some(self.remote_desktop_spice_capability_presentation(
-                        snapshot.negotiated_capabilities.as_ref(),
-                    ))
-                }
-                _ => None,
+        let vnc_capability_presentation = if show_capability_presentation
+            && matches!(
+                snapshot.protocol,
+                RemoteDesktopProtocol::Vnc | RemoteDesktopProtocol::Spice
+            ) {
+            let mut cache = self.capability_summary.borrow_mut();
+            let locale = self.i18n.locale();
+            if cache.as_ref().is_none_or(|old| {
+                old.locale != locale
+                    || old.protocol != snapshot.protocol
+                    || old.capabilities.as_ref() != snapshot.negotiated_capabilities
+            }) {
+                let (label, tooltip) = if snapshot.protocol == RemoteDesktopProtocol::Vnc {
+                    self.remote_desktop_vnc_capability_presentation(
+                        snapshot.negotiated_capabilities,
+                    )
+                } else {
+                    self.remote_desktop_spice_capability_presentation(
+                        snapshot.negotiated_capabilities,
+                    )
+                };
+                *cache = Some(CapabilitySummary {
+                    locale,
+                    protocol: snapshot.protocol,
+                    capabilities: snapshot.negotiated_capabilities.cloned(),
+                    label,
+                    tooltip: tooltip.into(),
+                });
             }
+            cache
+                .as_ref()
+                .map(|item| (item.label.clone(), item.tooltip.clone()))
         } else {
             None
         };
@@ -812,7 +868,7 @@ impl DesktopChrome<'_> {
                                     move |event: &MouseMoveEvent, window, cx| {
                                         action(
                                             DesktopWindowAction::ShowCapabilityTooltip {
-                                                text: tooltip_for_move.clone(),
+                                                text: tooltip_for_move.to_string(),
                                                 position: event.position,
                                             },
                                             window,
@@ -1329,7 +1385,8 @@ impl DesktopChrome<'_> {
             NegotiatedCapabilityStatus::Unknown => unknown.as_str(),
         };
         let is_pending = capabilities.is_none();
-        let capabilities = capabilities.cloned().unwrap_or_default();
+        let unknown_capabilities = NegotiatedCapabilities::default();
+        let capabilities = capabilities.unwrap_or(&unknown_capabilities);
         let feature_statuses = [
             capabilities.resize,
             capabilities.multi_monitor,

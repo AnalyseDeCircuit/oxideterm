@@ -29,9 +29,7 @@ impl RemoteDesktopSessionEntity {
             && (self.provider.capabilities.spice_usb_cdrom
                 || self
                     .state
-                    .snapshot()
-                    .negotiated_capabilities
-                    .as_ref()
+                    .capabilities()
                     .is_some_and(|c| c.spice_usb_cdrom.is_supported()))
     }
 
@@ -41,9 +39,7 @@ impl RemoteDesktopSessionEntity {
             && (self.provider.capabilities.spice_usb_redirection
                 || self
                     .state
-                    .snapshot()
-                    .negotiated_capabilities
-                    .as_ref()
+                    .capabilities()
                     .is_some_and(|c| c.spice_usb_redirection.is_supported()))
     }
 
@@ -86,9 +82,7 @@ impl RemoteDesktopSessionEntity {
             && (self.provider.capabilities.spice_file_upload
                 || self
                     .state
-                    .snapshot()
-                    .negotiated_capabilities
-                    .as_ref()
+                    .capabilities()
                     .is_some_and(|c| c.spice_file_upload.is_supported()))
     }
 

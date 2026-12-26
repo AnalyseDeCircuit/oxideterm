@@ -140,6 +140,9 @@ impl RemoteDesktopSessionEntity {
         let window_changed = self.window_handle != window_handle;
         self.window_handle = window_handle;
         if window_changed {
+            self.cursor_repaint_pending = false;
+            self.reset_local_pointer();
+            self.pending_viewport_resize = None;
             self.clipboard_activation = None;
             self.resize_anchor = None;
             self.suppressed_mapped_keys.clear();
@@ -153,6 +156,8 @@ impl RemoteDesktopSessionEntity {
     }
 
     pub(super) fn shutdown_worker(&mut self) {
+        self.pending_viewport_resize = None;
+        self.reset_local_pointer();
         self.reset_keys_menu();
         self.reset_keyboard_input();
         self.audio_routing_lease.release();
@@ -289,17 +294,13 @@ impl RemoteDesktopSessionEntity {
     ) -> RemoteDesktopDeliveryOutcome {
         let drain = delivery::drain_channel(&self.delivery_rx, REMOTE_DESKTOP_DELIVERY_BUDGET);
         let mut changed = false;
-        let mut frame_changed = false;
         let mut intents = Vec::new();
         for delivery in drain.items {
             match delivery {
                 RemoteDesktopWorkerDelivery::FrameReady { tab_id, generation } => {
                     debug_assert_eq!(tab_id, self.tab_id);
-                    if self.frame_slot.is_visible()
-                        && self.apply_frame_ready(generation, window, cx)
-                    {
-                        frame_changed = true;
-                    }
+                    // Frame delivery owns panel invalidation, including delayed frames.
+                    self.apply_frame_ready(generation, window, cx);
                 }
                 RemoteDesktopWorkerDelivery::FrameRecoveryRequired { tab_id, generation } => {
                     debug_assert_eq!(tab_id, self.tab_id);
@@ -331,6 +332,7 @@ impl RemoteDesktopSessionEntity {
                         RemoteDesktopHelperEvent::CredentialsRequired { challenge_id } => {
                             self.handle_credentials_required(generation, challenge_id);
                         }
+                        RemoteDesktopHelperEvent::AudioStatus { .. } => continue,
                         RemoteDesktopHelperEvent::AudioPlaybackState {
                             active,
                             generation: audio_generation,
@@ -651,6 +653,7 @@ impl RemoteDesktopSessionEntity {
                             }
                             if matches!(&event, RemoteDesktopHelperEvent::Cursor { .. }) {
                                 self.relative_cursor_estimate = None;
+                                self.last_absolute_move = None;
                             }
                             self.state.apply_event(event);
                             if connection_established {
@@ -721,15 +724,12 @@ impl RemoteDesktopSessionEntity {
             }
         }
 
-        if changed {
-            if self.state.status() != RemoteDesktopSessionStatus::Connected {
-                self.reset_keys_menu();
-                self.suppressed_mapped_keys.clear();
-            }
-            cx.notify();
+        if changed && self.state.status() != RemoteDesktopSessionStatus::Connected {
+            self.reset_keys_menu();
+            self.suppressed_mapped_keys.clear();
         }
         RemoteDesktopDeliveryOutcome {
-            changed: changed || frame_changed,
+            changed,
             backlog_remaining: drain.outcome.backlog_remaining,
             intents,
         }
@@ -751,40 +751,42 @@ impl RemoteDesktopSessionEntity {
             return false;
         }
 
-        let mut events = Vec::new();
-        let started_at = Instant::now();
-        let mut budget_hit = false;
-        for index in 0..REMOTE_DESKTOP_FRAME_READY_DRAIN_LIMIT {
-            if index > 0 && started_at.elapsed() >= REMOTE_DESKTOP_FRAME_READY_DRAIN_BUDGET {
-                budget_hit = true;
-                break;
+        let apply_started_at = Instant::now();
+        let previous_status = self.state.status();
+        // Poll after each applied region, not after collecting an entire
+        // batch. The slot owns any tail until the next presentation.
+        let mut drained_events = 0;
+        let events = std::iter::from_fn(|| {
+            if drained_events >= REMOTE_DESKTOP_FRAME_READY_DRAIN_LIMIT
+                || (drained_events > 0
+                    && apply_started_at.elapsed() >= REMOTE_DESKTOP_FRAME_READY_DRAIN_BUDGET)
+            {
+                return None;
             }
-            let Some(event) = frame_slot.take() else {
-                break;
-            };
-            // Apply one bounded batch so image uploads cannot monopolize GPUI.
-            events.push(event);
-        }
-        let drained_events = events.len();
+            let event = frame_slot.take_region()?;
+            if drained_events == 0 {
+                frame_slot.mark_frame_presented();
+            }
+            drained_events += 1;
+            Some(event)
+        });
+        let apply_stats = self.state.apply_delivered_frames(events, Some(&frame_slot));
         if drained_events == 0 {
-            frame_slot.complete_delivery();
+            if frame_slot.complete_delivery() && frame_slot.mark_frame_ready_queued() {
+                self.schedule_frame_apply(generation, frame_slot.next_frame_ready_delay(), cx);
+            }
             return false;
         }
 
-        frame_slot.mark_frame_presented();
-        let apply_started_at = Instant::now();
-        let previous_status = self.state.status();
-        let apply_stats = self.state.apply_frame_events(events);
         let status = self.state.status();
         if status == RemoteDesktopSessionStatus::Connected {
             self.mark_connection_established();
         }
         let apply_elapsed = apply_started_at.elapsed();
+        let budget_hit = drained_events == REMOTE_DESKTOP_FRAME_READY_DRAIN_LIMIT
+            || apply_elapsed >= REMOTE_DESKTOP_FRAME_READY_DRAIN_BUDGET;
         let retired_images = self.state.take_retired_images();
         let retired_textures = self.state.take_retired_textures();
-        for buffer in self.state.take_recycled_frame_buffers() {
-            frame_slot.recycle_frame_buffer(buffer);
-        }
         let retired_image_count = retired_images.len();
         let retired_texture_count = retired_textures.len();
         self.render_diagnostics.record_batch(
@@ -949,7 +951,8 @@ impl RemoteDesktopSessionEntity {
         self.last_sent_resize = None;
         self.last_viewport_scale_factor = scale_factor;
         self.last_monitor_layout = monitor_layout;
-        self.resize_generation = Arc::new(AtomicU64::new(0));
+        self.pending_viewport_resize = None;
+        self.reset_local_pointer();
         self.wheel_pixel_remainder = remote_desktop_empty_wheel_delta();
         if let Some(previous_worker_wake) = previous_worker_wake {
             previous_worker_wake.stop();
@@ -959,7 +962,7 @@ impl RemoteDesktopSessionEntity {
         self.schedule_worker_wake(generation, worker_wake, cx);
     }
 
-    fn sync_monitor_layout(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn sync_monitor_layout(&mut self, cx: &mut Context<Self>) {
         if !self.profile.session_options.display.use_all_monitors
             || !self.provider.capabilities.multi_monitor
         {
@@ -983,7 +986,7 @@ impl RemoteDesktopSessionEntity {
         if layout == self.last_monitor_layout {
             return;
         }
-        self.resize_generation.fetch_add(1, Ordering::Relaxed);
+        self.pending_viewport_resize = None;
         self.last_sent_resize = None;
         let mut requested = layout.clone();
         if requested.monitors.len() == 1 {
@@ -1024,9 +1027,7 @@ impl RemoteDesktopSessionEntity {
 
     pub(super) fn resize_capability(&self) -> NegotiatedCapabilityStatus {
         self.state
-            .snapshot()
-            .negotiated_capabilities
-            .as_ref()
+            .capabilities()
             .map(|capabilities| capabilities.resize)
             .unwrap_or(NegotiatedCapabilityStatus::Unknown)
     }
@@ -1038,7 +1039,7 @@ impl RemoteDesktopSessionEntity {
         cx: &mut Context<Self>,
     ) -> bool {
         if self.uses_monitor_layout()
-            || self.state.snapshot().status != RemoteDesktopSessionStatus::Connected
+            || self.state.status() != RemoteDesktopSessionStatus::Connected
             || !self.resize_capability().is_supported()
         {
             return false;
@@ -1051,7 +1052,7 @@ impl RemoteDesktopSessionEntity {
 
         // Explicit actions cancel any pending layout debounce and cross the
         // existing session-owned helper channel without changing its lifetime.
-        self.resize_generation.fetch_add(1, Ordering::Relaxed);
+        self.pending_viewport_resize = None;
         self.last_sent_resize = Some(resize_request);
         self.state.mark_resize_requested(size);
         worker.send(RemoteDesktopHelperRequest::Resize { size, scale_factor });
@@ -1087,6 +1088,7 @@ impl RemoteDesktopSessionEntity {
             return false;
         }
         self.follow_window_size = enabled;
+        self.pending_viewport_resize = None;
         if enabled {
             self.fit_current_viewport_immediately(scale_factor, cx);
         }
@@ -1119,11 +1121,8 @@ impl RemoteDesktopSessionEntity {
             // before deciding whether the helper can start.
             self.last_viewport_scale_factor = Some(scale_factor);
         }
-        // Local layout passes also run without incoming RDP frames (for example after hotplug).
-        if self.worker.is_some() {
-            self.sync_monitor_layout(cx);
-        }
-        let snapshot = self.state.snapshot();
+        let snapshot = self.state.presentation();
+        let status = snapshot.status;
         let Some(viewport_size) = self.geometry.viewport_size() else {
             return false;
         };
@@ -1141,7 +1140,7 @@ impl RemoteDesktopSessionEntity {
                 return false;
             }
             if matches!(
-                snapshot.status,
+                status,
                 RemoteDesktopSessionStatus::Idle
                     | RemoteDesktopSessionStatus::Connecting
                     | RemoteDesktopSessionStatus::Reconnecting
@@ -1155,11 +1154,17 @@ impl RemoteDesktopSessionEntity {
             }
             return false;
         }
-        if snapshot.status != RemoteDesktopSessionStatus::Connected {
+        if status != RemoteDesktopSessionStatus::Connected {
             return false;
         }
         if self.uses_monitor_layout() || !self.follow_window_size {
             return false;
+        }
+        if let Some((scheduled, _)) = &self.pending_viewport_resize {
+            if *scheduled == resize_request {
+                return false;
+            }
+            self.pending_viewport_resize = None;
         }
         let should_send_resize = remote_desktop_resize_request_needed_for_capability(
             self.resize_capability().is_supported(),
@@ -1179,30 +1184,26 @@ impl RemoteDesktopSessionEntity {
             return false;
         }
 
-        self.last_sent_resize = Some(resize_request);
-        self.state.mark_resize_requested(request_size);
-        let generation = self.resize_generation.fetch_add(1, Ordering::Relaxed) + 1;
-        let resize_generation = self.resize_generation.clone();
-        let Some(request_tx) = self
-            .worker
-            .as_ref()
-            .and_then(RemoteDesktopWorkerOwner::request_sender_cloned)
-        else {
-            return true;
-        };
-        thread::Builder::new()
-            .name("remote-desktop-resize-debounce".to_string())
-            .spawn(move || {
-                thread::sleep(REMOTE_DESKTOP_RESIZE_DEBOUNCE);
-                if resize_generation.load(Ordering::Relaxed) == generation {
-                    let _ = request_tx.send(RemoteDesktopHelperRequest::Resize {
-                        size: resize_request.size,
-                        scale_factor: resize_request.scale_factor,
-                    });
+        let generation = self.worker_generation;
+        let deadline = cx
+            .background_executor()
+            .timer(REMOTE_DESKTOP_RESIZE_DEBOUNCE);
+        let task = cx.spawn(async move |session, cx| {
+            deadline.await;
+            let _ = session.update(cx, |session, cx| {
+                if session.worker_generation != generation || !session.follow_window_size {
+                    return;
                 }
-            })
-            .ok();
-        true
+                session.pending_viewport_resize = None;
+                session.send_resize_immediately(
+                    resize_request.size,
+                    resize_request.scale_factor,
+                    cx,
+                );
+            });
+        });
+        self.pending_viewport_resize = Some((resize_request, task));
+        false
     }
 
     pub fn schedule_initial_layout_probe(

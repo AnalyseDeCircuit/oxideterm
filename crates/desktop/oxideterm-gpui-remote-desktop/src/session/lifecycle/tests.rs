@@ -268,6 +268,32 @@ fn display_topology_owns_size_until_the_last_external_screen_is_removed(cx: &mut
             .collect::<Vec<_>>(),
         vec![(0, 0, 1500, 900, true)]
     );
+    // A burst of layouts may send only the last viewport, and an explicit
+    // preset must supersede a later pending automatic request.
+    let drag = |width, cx: &mut TestAppContext| {
+        session.update(cx, |session, cx| {
+            let size = RemoteDesktopSize { width, height: 720 };
+            session.geometry.update(None, None, Some(size), 1.0);
+            session.schedule_viewport_resize(Some(100), cx);
+        });
+        cx.run_until_parked();
+    };
+    drag(1220, cx);
+    drag(1360, cx);
+    assert!(rx.try_recv().is_err());
+    cx.executor().advance_clock(REMOTE_DESKTOP_RESIZE_DEBOUNCE);
+    cx.run_until_parked();
+    assert!(matches!(
+        rx.try_recv().unwrap(),
+        RemoteDesktopHelperRequest::Resize {
+            size: RemoteDesktopSize {
+                width: 1360,
+                height: 720
+            },
+            scale_factor: Some(100),
+        }
+    ));
+    drag(1480, cx);
     session.update(cx, |session, cx| {
         assert!(session.request_preset_size(
             RemoteDesktopSize {
@@ -288,6 +314,9 @@ fn display_topology_owns_size_until_the_last_external_screen_is_removed(cx: &mut
             scale_factor: Some(150)
         }
     ));
+    cx.executor().advance_clock(REMOTE_DESKTOP_RESIZE_DEBOUNCE);
+    cx.run_until_parked();
+    assert!(rx.try_recv().is_err());
     drop(session);
     cx.run_until_parked();
 }
@@ -1176,7 +1205,15 @@ fn connected_frames_notify_the_panel_without_notifying_session_observers(cx: &mu
                         })
                         .frame_ready
                 );
-                assert!(session.apply_frame_ready(1, window, cx));
+                session
+                    .delivery_tx
+                    .send(RemoteDesktopWorkerDelivery::FrameReady {
+                        tab_id: TabId(40),
+                        generation: 1,
+                    })
+                    .unwrap();
+                let outcome = session.poll_deliveries(window, cx);
+                assert!(!outcome.changed);
                 assert_eq!(session.state.frame_snapshot().unwrap().bgra_bytes, pixels);
             });
         })
@@ -1473,6 +1510,18 @@ fn audio_playback_state_coordinates_host_arbitration_and_releases_on_stop_or_dis
     });
 
     let delivery_tx = cx.read(|cx| session.read(cx).delivery_tx.clone());
+    delivery_tx
+        .send(RemoteDesktopWorkerDelivery::Event {
+            tab_id,
+            generation: 1,
+            event: RemoteDesktopHelperEvent::AudioStatus {
+                channel_id: 1,
+                playing: true,
+                muted: false,
+                volumes: vec![100, 200],
+            },
+        })
+        .unwrap();
     delivery_tx
         .send(RemoteDesktopWorkerDelivery::Event {
             tab_id,

@@ -208,8 +208,10 @@ impl RemoteDesktopSessionEntity {
             return false;
         }
         if let RemoteDesktopHelperRequest::Resize { size, .. } = &request {
+            self.pending_viewport_resize = None;
             self.state.mark_resize_requested(*size);
         }
+        self.last_absolute_move = None;
         let clipboard = match &request {
             RemoteDesktopHelperRequest::ClipboardText { text } => {
                 Some(("local_to_remote text", Some(text.len() as u64)))
@@ -376,10 +378,15 @@ impl RemoteDesktopSessionEntity {
         let Some(point) = self.map_pointer_position(position) else {
             return false;
         };
-        self.send_request(RemoteDesktopHelperRequest::MouseMove {
+        if self.last_absolute_move == Some(point) {
+            return false;
+        }
+        if self.try_send_request(RemoteDesktopHelperRequest::MouseMove {
             x: point.x,
             y: point.y,
-        });
+        }) {
+            self.last_absolute_move = Some(point);
+        }
         true
     }
 

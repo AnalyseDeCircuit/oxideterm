@@ -61,13 +61,12 @@ impl RemoteDesktopSessionEntity {
         self.vnc_files.transfer = None;
     }
 
-    fn vnc_file_capabilities(&self) -> Option<NegotiatedCapabilities> {
-        let snapshot = self.state.snapshot();
+    fn vnc_file_capabilities(&self) -> Option<&NegotiatedCapabilities> {
         if self.profile.protocol == RemoteDesktopProtocol::Vnc
             && self.profile.session_options.clipboard.files
-            && snapshot.status == RemoteDesktopSessionStatus::Connected
+            && self.state.status() == RemoteDesktopSessionStatus::Connected
         {
-            snapshot.negotiated_capabilities
+            self.state.capabilities()
         } else {
             None
         }

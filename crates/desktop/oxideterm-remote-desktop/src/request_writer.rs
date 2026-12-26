@@ -4,7 +4,6 @@
 use std::{
     io::Write,
     sync::mpsc,
-    thread,
     time::{Duration, Instant},
 };
 
@@ -12,14 +11,9 @@ use crate::{RemoteDesktopHelperRequest, RemoteDesktopJsonLineError, write_reques
 
 const REQUEST_DRAIN_LIMIT: usize = 128;
 
-/// A locked pointer reports motion as deltas, and raw input devices can deliver
-/// them at several thousand hertz. Summing them per batch is lossless for the
-/// server, but writing every batch immediately still floods the helper (and the
-/// server's input queue) with edges it cannot apply at that rate, which shows up
-/// as stuttering pointer motion. Relative motion is therefore paced to at most
-/// one write per interval; the deltas that arrive meanwhile are summed into the
-/// next batch, so no movement is lost.
-const RELATIVE_MOTION_MIN_INTERVAL: Duration = Duration::from_millis(8);
+// Only uninterrupted motion is paced. A button, key, or mode change
+// immediately commits the preceding position before the ordered edge.
+const MOTION_MIN_INTERVAL: Duration = Duration::from_millis(8);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum RemoteDesktopRequestBatchOutcome {
@@ -41,10 +35,16 @@ impl RemoteDesktopRequestWriteCoalescer {
     ) {
         match request {
             RemoteDesktopHelperRequest::MouseMove { .. } => {
+                if self.pending_relative_move.is_some() {
+                    self.flush(output);
+                }
                 // Mouse movement is lossy state, while key and button edges are ordered.
                 self.pending_mouse_move = Some(request);
             }
             RemoteDesktopHelperRequest::RelativeMouseMove { dx, dy } => {
+                if self.pending_mouse_move.is_some() {
+                    self.flush(output);
+                }
                 // Deltas are additive, so a batch can carry their sum instead of
                 // replaying every device report to the server.
                 let (pending_dx, pending_dy) = self.pending_relative_move.unwrap_or((0.0, 0.0));
@@ -69,35 +69,24 @@ impl RemoteDesktopRequestWriteCoalescer {
     }
 }
 
-/// Enforces [`RELATIVE_MOTION_MIN_INTERVAL`] between writes that carry relative
-/// pointer motion. Keyboard and button requests still write immediately.
+/// Scratch storage belongs to one helper and never holds encoded secrets.
 #[derive(Default)]
 pub(crate) struct RemoteDesktopRequestPacing {
-    last_relative_write: Option<Instant>,
+    last_motion_write: Option<Instant>,
+    requests: Vec<RemoteDesktopHelperRequest>,
+    encoded: Vec<u8>,
 }
 
-impl RemoteDesktopRequestPacing {
-    /// Sleeps until the next relative-motion slot is free. Called before the
-    /// batch is written so the reports arriving during the pause are summed by
-    /// the following batch instead of becoming separate server edges.
-    fn wait_for_relative_slot(&self, carries_relative_motion: bool) {
-        if !carries_relative_motion {
-            return;
-        }
-        let Some(last_write) = self.last_relative_write else {
-            return;
-        };
-        let elapsed = last_write.elapsed();
-        if let Some(remaining) = RELATIVE_MOTION_MIN_INTERVAL.checked_sub(elapsed) {
-            thread::sleep(remaining);
-        }
+fn flush_encoded(
+    writer: &mut impl Write,
+    encoded: &mut Vec<u8>,
+) -> Result<(), RemoteDesktopJsonLineError> {
+    if !encoded.is_empty() {
+        writer.write_all(encoded)?;
+        encoded.clear();
+        writer.flush()?;
     }
-
-    fn observe(&mut self, wrote_relative_motion: bool) {
-        if wrote_relative_motion {
-            self.last_relative_write = Some(Instant::now());
-        }
-    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -148,58 +137,63 @@ fn write_remote_desktop_request_batch_from_first(
 ) -> Result<RemoteDesktopRequestBatchOutcome, RemoteDesktopJsonLineError> {
     let mut disconnected = false;
     let mut coalescer = RemoteDesktopRequestWriteCoalescer::default();
-    let mut requests = Vec::new();
-    coalescer.push(first_request, &mut requests);
-
+    let requests = &mut pacing.requests;
+    coalescer.push(first_request, requests);
     for _ in 0..REQUEST_DRAIN_LIMIT {
-        match request_rx.try_recv() {
-            Ok(request) => coalescer.push(request, &mut requests),
-            Err(mpsc::TryRecvError::Empty) => break,
-            Err(mpsc::TryRecvError::Disconnected) => {
+        let wait = pacing
+            .last_motion_write
+            .filter(|_| requests.is_empty())
+            .map(|last| MOTION_MIN_INTERVAL.saturating_sub(last.elapsed()))
+            .unwrap_or_default();
+        match request_rx.recv_timeout(wait) {
+            Ok(request) => coalescer.push(request, requests),
+            Err(mpsc::RecvTimeoutError::Timeout) => break,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
                 disconnected = true;
                 break;
             }
         }
     }
-    coalescer.flush(&mut requests);
-
-    let carries_relative_motion = requests.iter().any(|request| {
-        matches!(
+    // A saturated device can fill the bounded drain before the slot opens.
+    if requests.is_empty()
+        && let Some(last) = pacing.last_motion_write
+    {
+        let remaining = MOTION_MIN_INTERVAL.saturating_sub(last.elapsed());
+        if !remaining.is_zero() && !disconnected {
+            std::thread::sleep(remaining);
+        }
+    }
+    coalescer.flush(requests);
+    let mut motion = false;
+    for request in requests.drain(..) {
+        if matches!(
             request,
-            RemoteDesktopHelperRequest::RelativeMouseMove { .. }
-        )
-    });
-    pacing.wait_for_relative_slot(carries_relative_motion);
-    // Sleep first so deltas queued while waiting fold into this same batch.
-    if carries_relative_motion {
-        loop {
-            match request_rx.try_recv() {
-                Ok(request) => coalescer.push(request, &mut requests),
-                Err(mpsc::TryRecvError::Empty) => break,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    disconnected = true;
-                    break;
-                }
+            RemoteDesktopHelperRequest::MouseMove { .. }
+                | RemoteDesktopHelperRequest::RelativeMouseMove { .. }
+                | RemoteDesktopHelperRequest::MouseButton { .. }
+        ) {
+            motion |= !matches!(request, RemoteDesktopHelperRequest::MouseButton { .. });
+            serde_json::to_writer(&mut pacing.encoded, &request)?;
+            pacing.encoded.push(b'\n');
+        } else {
+            // Keep clipboard payloads and sensitive input on the codec's
+            // dedicated binary and zeroizing paths.
+            flush_encoded(writer, &mut pacing.encoded)?;
+            write_request_line(writer, &request)?;
+            if matches!(request, RemoteDesktopHelperRequest::Close) {
+                return Ok(RemoteDesktopRequestBatchOutcome::ShutdownRequested);
             }
         }
-        coalescer.flush(&mut requests);
     }
-
-    for request in &requests {
-        let should_close = matches!(request, RemoteDesktopHelperRequest::Close);
-        write_request_line(writer, request)?;
-        if should_close {
-            pacing.observe(carries_relative_motion);
-            return Ok(RemoteDesktopRequestBatchOutcome::ShutdownRequested);
-        }
+    flush_encoded(writer, &mut pacing.encoded)?;
+    if motion {
+        pacing.last_motion_write = Some(Instant::now());
     }
-    pacing.observe(carries_relative_motion);
-
-    if disconnected {
-        Ok(RemoteDesktopRequestBatchOutcome::ShutdownRequested)
+    Ok(if disconnected {
+        RemoteDesktopRequestBatchOutcome::ShutdownRequested
     } else {
-        Ok(RemoteDesktopRequestBatchOutcome::Continue)
-    }
+        RemoteDesktopRequestBatchOutcome::Continue
+    })
 }
 
 #[cfg(test)]
@@ -227,6 +221,12 @@ mod tests {
         request_tx
             .send(RemoteDesktopHelperRequest::MouseMove { x: 50, y: 60 })
             .unwrap();
+        request_tx
+            .send(RemoteDesktopHelperRequest::RelativeMouseMove { dx: 4.0, dy: 2.0 })
+            .unwrap();
+        request_tx
+            .send(RemoteDesktopHelperRequest::MouseMove { x: 55, y: 66 })
+            .unwrap();
         drop(request_tx);
 
         let mut output = Vec::new();
@@ -246,6 +246,8 @@ mod tests {
                     state: RemoteDesktopMouseButtonState::Pressed,
                 },
                 RemoteDesktopHelperRequest::MouseMove { x: 50, y: 60 },
+                RemoteDesktopHelperRequest::RelativeMouseMove { dx: 4.0, dy: 2.0 },
+                RemoteDesktopHelperRequest::MouseMove { x: 55, y: 66 },
             ]
         );
     }
@@ -366,6 +368,6 @@ mod tests {
         assert!(started.elapsed() < Duration::from_millis(100));
         // Ordered edges never open a relative-motion window, so a following
         // motion batch is not delayed on their account.
-        assert!(pacing.last_relative_write.is_none());
+        assert!(pacing.last_motion_write.is_none());
     }
 }
