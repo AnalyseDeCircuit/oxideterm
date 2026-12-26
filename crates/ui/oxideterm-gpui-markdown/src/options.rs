@@ -12,6 +12,7 @@ pub const MARKDOWN_IMAGE_CACHE_ID: &str = "oxideterm-markdown-images";
 /// Options that control markdown rendering behaviour.
 #[derive(Clone, Debug)]
 pub struct MarkdownOptions {
+    pub code_windows: Option<crate::highlight::CodeWindows>,
     pub scroll_sync: Option<crate::scroll_sync::MarkdownScrollSync>,
     pub(crate) code_source: Option<crate::model::SourceSpan>,
     pub(crate) list_depth: usize,
@@ -127,6 +128,7 @@ impl MarkdownOptions {
     /// Build markdown renderer options from UI metrics.
     pub fn from_metrics(metrics: UiMetrics) -> Self {
         Self {
+            code_windows: None,
             scroll_sync: None,
             code_source: None,
             list_depth: 0,

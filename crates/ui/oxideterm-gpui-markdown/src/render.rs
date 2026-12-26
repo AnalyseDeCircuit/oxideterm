@@ -1199,7 +1199,7 @@ fn render_code_block(
     render_code_block_shell(
         &scroll_key,
         language,
-        code,
+        std::sync::Arc::from(code),
         tokens,
         opts,
         code_actions,
@@ -1226,6 +1226,52 @@ fn render_selectable_code_block(
         return render_mermaid_block(code, tokens, opts, code_actions);
     }
 
+    if let Some(cache) = &opts.code_windows {
+        let slice = cache.render(path, language, code, tokens, opts);
+        let runs = slice
+            .runs
+            .unwrap_or_else(|| vec![plain_code_run(&slice.text, tokens, opts)]);
+        let text = render_text(format!("{path}:code").into(), slice.text, runs, Vec::new());
+        let mut body = div()
+            .relative()
+            .w_full()
+            .flex()
+            .flex_col()
+            .when(slice.before > 0., |d| {
+                d.child(div().h(px(slice.before)).flex_none())
+            })
+            .child(text)
+            .when(slice.after > 0., |d| {
+                d.child(div().h(px(slice.after)).flex_none())
+            });
+        if let Some((origin, _)) = cache.viewport {
+            let top = slice.top;
+            body = body.child(
+                gpui::canvas(
+                    move |bounds, window, _| {
+                        let local = (origin - f32::from(bounds.origin.y)).max(0.);
+                        if (top.replace(local) - local).abs() > 1. {
+                            window.refresh();
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            );
+        }
+        let key = format!("{}:{path}", cache.owner);
+        return render_code_block_shell(
+            &key,
+            language,
+            slice.source,
+            tokens,
+            opts,
+            code_actions,
+            body.into_any_element(),
+        )
+        .into_any_element();
+    }
     let display_code = code_display_text(code);
     let code_element: AnyElement = if let Some(lang) = language {
         if let Some((text, text_runs)) =
@@ -1253,7 +1299,7 @@ fn render_selectable_code_block(
     render_code_block_shell(
         &scroll_key,
         language,
-        code,
+        std::sync::Arc::from(code),
         tokens,
         opts,
         code_actions,
@@ -1420,7 +1466,7 @@ pub(crate) fn render_mermaid_body(
 fn render_code_block_shell(
     scroll_key: &str,
     language: Option<&str>,
-    code: &str,
+    code: std::sync::Arc<str>,
     tokens: &ThemeTokens,
     opts: &MarkdownOptions,
     code_actions: Option<&MarkdownCodeBlockActions>,
@@ -1470,7 +1516,7 @@ fn render_code_block_shell(
 fn render_code_block_header(
     scroll_key: &str,
     language: Option<&str>,
-    code: &str,
+    code: std::sync::Arc<str>,
     tokens: &ThemeTokens,
     opts: &MarkdownOptions,
     code_actions: Option<&MarkdownCodeBlockActions>,
@@ -1517,7 +1563,7 @@ fn render_code_block_header(
 fn render_code_actions(
     scroll_key: &str,
     language: Option<&str>,
-    code: &str,
+    code: std::sync::Arc<str>,
     tokens: &ThemeTokens,
     opts: &MarkdownOptions,
     code_actions: Option<&MarkdownCodeBlockActions>,
@@ -1527,14 +1573,14 @@ fn render_code_actions(
     if is_shell_language(language)
         && let Some(on_run) = code_actions.and_then(|actions| actions.on_run.clone())
     {
-        actions = actions.child(render_code_run_action(code, tokens, opts, on_run));
+        actions = actions.child(render_code_run_action(code.clone(), tokens, opts, on_run));
     }
 
     actions
         .child(
             CodeCopyAction {
                 key: scroll_key.to_string(),
-                code: code.to_string(),
+                code,
                 tokens: *tokens,
                 opts: opts.clone(),
             }
@@ -1544,12 +1590,11 @@ fn render_code_actions(
 }
 
 fn render_code_run_action(
-    code: &str,
+    code: std::sync::Arc<str>,
     tokens: &ThemeTokens,
     opts: &MarkdownOptions,
     on_run: MarkdownCodeRunHandler,
 ) -> AnyElement {
-    let code = code.to_string();
     let hover_color = style::accent_color(tokens);
 
     render_code_action_button(
@@ -1562,7 +1607,7 @@ fn render_code_run_action(
     )
     .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
         // Tauri emits ai-insert-command; the caller maps that to the active terminal surface.
-        on_run(code.clone(), window, cx);
+        on_run(code.to_string(), window, cx);
         cx.stop_propagation();
     })
     .into_any_element()
@@ -1595,7 +1640,7 @@ impl CodeCopyState {
 #[derive(IntoElement)]
 struct CodeCopyAction {
     key: String,
-    code: String,
+    code: std::sync::Arc<str>,
     tokens: ThemeTokens,
     opts: MarkdownOptions,
 }
@@ -1635,7 +1680,7 @@ impl RenderOnce for CodeCopyAction {
         )
         .on_mouse_down(MouseButton::Left, move |_event, _window, cx| {
             // Keep COPY local to the markdown renderer; command insertion belongs to the AI workspace.
-            cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
+            cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()));
             state.update(cx, |state, cx| state.mark_copied(cx));
             cx.stop_propagation();
         })

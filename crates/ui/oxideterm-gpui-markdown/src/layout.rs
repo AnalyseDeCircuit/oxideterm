@@ -157,7 +157,7 @@ pub struct MarkdownBlockLayout {
 }
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct MarkdownMeasurements(Rc<RefCell<Option<MeasurementState>>>);
+pub struct MarkdownMeasurements(Rc<RefCell<Option<MeasurementState>>>);
 
 #[derive(Debug)]
 struct MeasurementState {
@@ -176,7 +176,7 @@ impl MarkdownMeasurements {
         }
     }
 
-    pub(crate) fn prepare(
+    pub fn prepare(
         &self,
         document: &MarkdownDocument,
         width: f32,

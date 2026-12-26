@@ -103,6 +103,9 @@ fn highlight_cache_insert(key: HighlightCacheKey, value: (SharedString, Vec<Text
     }
 }
 
+mod windows;
+pub use windows::CodeWindows;
+
 // ─── public API ─────────────────────────────────────────────────────────
 
 /// A single highlighted run of text with font and colour information,
@@ -337,6 +340,39 @@ mod tests {
             }
             assert_eq!(offset, code.len());
         }
+    }
+
+    #[test]
+    fn growing_fence_keeps_multiline_syntax_and_windows_without_truncating_actions() {
+        let tokens = oxideterm_theme::default_tokens();
+        let opts = MarkdownOptions::default();
+        let mut windows = CodeWindows::default();
+        windows.viewport = Some((0., 100.));
+        let first = windows.render("block", Some("rust"), "/* open\npartial", &tokens, &opts);
+        assert_eq!(first.text.as_ref(), "/* open\npartial");
+        let line = "let x = 1;\n";
+        let source = format!("/* open\npartial */\n{}// tail\n", line.repeat(150));
+        windows.revision += 1;
+        let start = windows.render("block", Some("rust"), &source, &tokens, &opts);
+        assert!(start.text.starts_with("/* open\npartial */\nlet x = 1;"));
+        let runs = start.runs.as_ref().unwrap();
+        assert_eq!(runs.iter().map(|r| r.len).sum::<usize>(), start.text.len());
+        assert_eq!(
+            runs[0].color,
+            runs.iter()
+                .scan(0, |pos, run| {
+                    *pos += run.len;
+                    Some((*pos, run.color))
+                })
+                .find(|(pos, _)| *pos > 8)
+                .unwrap()
+                .1
+        );
+        assert!(start.after > 0. && !start.text.contains("tail"));
+        start.top.set(10000.);
+        let end = windows.render("block", Some("rust"), &source, &tokens, &opts);
+        assert!(end.before > 0. && end.text.ends_with("// tail"));
+        assert_eq!(end.source.as_ref(), source);
     }
 
     #[test]
