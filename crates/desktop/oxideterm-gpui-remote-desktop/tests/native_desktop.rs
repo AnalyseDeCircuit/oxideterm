@@ -35,6 +35,31 @@ fn serve() {
         }
         let mut pixels = [blue, 17, 29, 0].repeat(513 * 512);
         pixels[4] = 99;
+        if blue == 3 {
+            let mut attempted = false;
+            let stager = writer.stager();
+            let cancelled = stager.try_stage_gpu(SIZE, 7, None, |_| {
+                attempted = true;
+                false
+            });
+            assert!(cancelled.is_none());
+            if cfg!(target_os = "macos") {
+                assert_eq!(attempted, stager.supports_gpu_canvas());
+            }
+            assert!(
+                stager
+                    .try_stage_gpu(SIZE, 6, None, |_| panic!("stale epoch"))
+                    .is_none()
+            );
+            #[cfg(target_os = "macos")]
+            if attempted {
+                let staged = stager
+                    .try_stage_gpu(SIZE, 7, None, |surface| surface.write(&pixels).is_ok())
+                    .unwrap();
+                writer.write_staged(&mut output, staged).unwrap();
+                continue;
+            }
+        }
         if let Some(frame) =
             writer
                 .stager()
@@ -138,6 +163,11 @@ fn exercise(native: bool) {
         assert_eq!(third.native.is_some(), native);
     }
     let held = third.native.clone();
+    #[cfg(target_os = "macos")]
+    assert_eq!(
+        held.as_ref().is_some_and(|ticket| ticket.gpu_produced()),
+        native
+    );
     let mut state = RemoteDesktopViewState::new("VM", Protocol::Rdp);
     state.apply_frame_events([Event::Frame { frame: third }]);
     #[cfg(target_os = "macos")]

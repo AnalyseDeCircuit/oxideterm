@@ -60,6 +60,7 @@ struct Resource {
 }
 
 struct Lease {
+    gpu: bool,
     size: crate::RemoteDesktopSize,
     shared: Arc<Shared>,
     resource: Arc<Resource>,
@@ -106,6 +107,10 @@ impl PartialEq for NativeFrame {
 impl Eq for NativeFrame {}
 
 impl NativeFrame {
+    pub fn gpu_produced(&self) -> bool {
+        self.0.gpu
+    }
+
     pub fn size(&self) -> crate::RemoteDesktopSize {
         self.0.size
     }
@@ -127,10 +132,14 @@ impl NativeFrame {
         let range = self.0.read.as_ref().ok_or_else(invalid)?.payload_range();
         let mut pixels = vec![0; range.len()];
         #[cfg(windows)]
-        self.0
-            .shared
-            .mapping
-            .read_opaque_bgra(range.start, &mut pixels, false)?;
+        if self.gpu_produced() {
+            self.surface().read(&mut pixels)?;
+        } else {
+            self.0
+                .shared
+                .mapping
+                .read_opaque_bgra(range.start, &mut pixels, false)?;
+        }
         #[cfg(unix)]
         self.surface().read(&mut pixels)?;
         Ok(pixels)
@@ -167,6 +176,7 @@ impl HostFrames {
             state.bootstrap = Some(FrameChannel {
                 commands,
                 native_surfaces,
+                gpu_canvas: native_surfaces,
                 endpoint,
                 version: SHARED_FRAME_VERSION,
             });
@@ -323,7 +333,7 @@ impl HostFrames {
                         pool.surfaces.clear();
                     }
                 }
-                Message::SurfaceReady { ticket, trace } => {
+                Message::SurfaceReady { ticket, trace, gpu } => {
                     let pool = self.pool.as_ref().ok_or_else(invalid)?;
                     let offer = pool.layout.offer();
                     if !pool.active || pending.is_some() || ticket.pool_id != offer.pool_id {
@@ -354,6 +364,7 @@ impl HostFrames {
                         .with_graphics_epoch(offer.graphics_epoch);
                     frame.trace_id = trace;
                     frame.native = Some(NativeFrame(Arc::new(Lease {
+                        gpu,
                         size,
                         shared: pool.shared.clone(),
                         resource: resource.clone(),

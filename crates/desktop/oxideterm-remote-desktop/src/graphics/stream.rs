@@ -44,6 +44,8 @@ enum Message {
     SurfaceReady {
         ticket: super::FrameTicket,
         trace: Option<u64>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        gpu: bool,
     },
     Ready {
         frame: FrameReady,

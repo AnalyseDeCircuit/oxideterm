@@ -18,7 +18,7 @@ pub(super) type Storage = Arc<Mutex<Slots>>;
 pub(super) struct Slots {
     pub layout: PoolLayout,
     pub mapping: ChildMapping,
-    pub surfaces: Vec<oxideterm_remote_surface::surface::Surface>,
+    pub surfaces: Vec<Option<oxideterm_remote_surface::surface::Surface>>,
     pending: [Weak<()>; MAX_SLOTS as usize],
 }
 
@@ -38,6 +38,7 @@ impl Slots {
 pub struct FrameStager {
     storage: Arc<Mutex<Weak<Mutex<Slots>>>>,
     pub(super) commands: bool,
+    pub(super) gpu_canvas: bool,
 }
 
 pub struct StagedFrame {
@@ -48,6 +49,7 @@ pub struct StagedFrame {
     bytes: usize,
     base: bool,
     pub(super) native: bool,
+    pub(super) gpu: bool,
     pub(super) request_surfaces: bool,
     _reservation: Arc<()>,
 }
@@ -62,6 +64,51 @@ impl std::fmt::Debug for StagedFrame {
 }
 
 impl FrameStager {
+    pub fn supports_gpu_canvas(&self) -> bool {
+        self.gpu_canvas
+    }
+
+    /// Reserve before queuing GPU work. The callback must finish writing the
+    /// entire opaque desktop before returning true. Never hold the transport
+    /// mutex during driver calls, or publish a sequence on a failed write.
+    pub fn try_stage_gpu(
+        &self,
+        size: Size,
+        epoch: u64,
+        trace_id: Option<u64>,
+        render: impl FnOnce(&mut super::super::DesktopSurface) -> bool,
+    ) -> Option<StagedFrame> {
+        if !self.gpu_canvas {
+            return None;
+        }
+        let mut target = None;
+        let regions = [Rect::new(0, 0, size.width, size.height)];
+        let mut frame = self.pack(
+            size,
+            Format::Bgra8,
+            epoch,
+            trace_id,
+            &regions,
+            |slots, slot, _, _| {
+                if slots.mapping.surfaces_disabled() {
+                    return None;
+                }
+                target = Some(slots.surfaces.get_mut(usize::from(slot))?.take()?);
+                Some(true)
+            },
+        )?;
+        let mut target = target?;
+        let complete = render(&mut target);
+        let mut slots = frame.storage.lock().ok()?;
+        slots.surfaces[usize::from(frame.slot)] = Some(target);
+        if !complete || slots.mapping.surfaces_disabled() {
+            return None;
+        }
+        drop(slots);
+        frame.gpu = true;
+        Some(frame)
+    }
+
     pub fn supports_commands(&self) -> bool {
         self.commands
     }
@@ -107,6 +154,7 @@ impl FrameStager {
             |slots, slot, range, _| {
                 if !slots.mapping.surfaces_disabled()
                     && let Some(surface) = slots.surfaces.get_mut(usize::from(slot))
+                    && let Some(surface) = surface.as_mut()
                     && slots
                         .mapping
                         .write_surface(surface, range.start, pixels)
@@ -231,6 +279,7 @@ impl FrameStager {
             bytes: range.len(),
             base,
             native,
+            gpu: false,
             request_surfaces: false,
             _reservation: reservation,
         })
@@ -258,14 +307,14 @@ impl StagedFrame {
         let mut updates = Vec::with_capacity(self.regions.len());
         for &rect in &self.regions {
             let mut bytes = vec![0; rect.expected_len(offer.format).ok_or_else(invalid)?];
-            #[cfg(unix)]
-            if self.native {
-                slots.surfaces[usize::from(self.slot)].read(&mut bytes)?;
+            if self.gpu || (cfg!(unix) && self.native) {
+                slots.surfaces[usize::from(self.slot)]
+                    .as_ref()
+                    .ok_or_else(super::invalid)?
+                    .read(&mut bytes)?;
             } else {
                 slots.mapping.recover(offset, &mut bytes)?;
             }
-            #[cfg(windows)]
-            slots.mapping.recover(offset, &mut bytes)?;
             offset += bytes.len();
             let mut update = Update::new(offer.size, rect, offer.format, bytes)
                 .with_graphics_epoch(offer.graphics_epoch);

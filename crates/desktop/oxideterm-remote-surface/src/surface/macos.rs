@@ -224,6 +224,10 @@ impl Surface {
         self.buffer.clone()
     }
 
+    pub fn pixel_buffer_ptr(&self) -> *const std::ffi::c_void {
+        std::ptr::from_ref(&*self.buffer).cast()
+    }
+
     fn access(
         &self,
         flags: CVPixelBufferLockFlags,

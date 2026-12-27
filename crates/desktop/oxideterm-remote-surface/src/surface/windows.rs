@@ -61,7 +61,7 @@ fn description(layout: Layout) -> D3D11_TEXTURE2D_DESC {
             Quality: 0,
         },
         Usage: D3D11_USAGE_DEFAULT,
-        BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+        BindFlags: (D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET).0 as u32,
         ..Default::default()
     }
 }
@@ -113,6 +113,68 @@ pub struct Surface {
 }
 
 impl Surface {
+    pub fn shared_handle(&self) -> std::os::windows::io::RawHandle {
+        self.handle.as_raw_handle()
+    }
+
+    // Snapshot into a device-local texture while holding the key only for
+    // CopyResource. Retained GPUI scenes must not block a later MCP capture.
+    fn copy_to(&self, device: &ID3D11Device, staging: bool) -> io::Result<ID3D11Texture2D> {
+        let shared = open(device, &self.handle)?;
+        let mut desc = description(self.layout);
+        if staging {
+            desc.Usage = D3D11_USAGE_STAGING;
+            desc.BindFlags = 0;
+            desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+        }
+        let texture = create(device, &desc)?;
+        // SAFETY: both resources have identical dimensions and format on this device.
+        unsafe {
+            let context = device.GetImmediateContext().map_err(io::Error::other)?;
+            let key = acquire(&shared)?;
+            context.CopyResource(&texture, &shared);
+            key.ReleaseSync(0).map_err(io::Error::other)?;
+        }
+        Ok(texture)
+    }
+
+    pub fn import_canvas(&self, device: &ID3D11Device) -> io::Result<ID3D11ShaderResourceView> {
+        let texture = self.copy_to(device, false)?;
+        let mut view = None;
+        // SAFETY: the view retains the private copy after this call.
+        unsafe { device.CreateShaderResourceView(&texture, None, Some(&mut view)) }
+            .map_err(io::Error::other)?;
+        view.ok_or_else(invalid)
+    }
+
+    pub fn read(&self, output: &mut [u8]) -> io::Result<()> {
+        if output.len() != self.layout.bytes {
+            return Err(invalid());
+        }
+        // Only explicit capture or recovery pays for a CPU staging allocation.
+        unsafe {
+            let device = self.texture.GetDevice().map_err(io::Error::other)?;
+            let staging = self.copy_to(&device, true)?;
+            let context = device.GetImmediateContext().map_err(io::Error::other)?;
+            let mut map = D3D11_MAPPED_SUBRESOURCE::default();
+            context
+                .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut map))
+                .map_err(io::Error::other)?;
+            let pitch = map.RowPitch as usize;
+            let width = self.layout.width as usize * 4;
+            if map.pData.is_null() || pitch < width {
+                context.Unmap(&staging, 0);
+                return Err(invalid());
+            }
+            for (y, row) in output.chunks_exact_mut(width).enumerate() {
+                oxideterm_pixels::Transform::ForceOpaque
+                    .copy_from_ptr(map.pData.cast::<u8>().add(y * pitch), row);
+            }
+            context.Unmap(&staging, 0);
+        }
+        Ok(())
+    }
+
     pub(super) fn grant(
         channel: &mut HostChannel,
         layout: Layout,

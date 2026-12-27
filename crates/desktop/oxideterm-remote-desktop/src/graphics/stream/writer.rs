@@ -30,6 +30,7 @@ pub struct SharedFrameWriter {
     stager: FrameStager,
     command_sequence: u64,
     native_surfaces: bool,
+    eager_canvas: bool,
 }
 
 impl SharedFrameWriter {
@@ -47,6 +48,7 @@ impl SharedFrameWriter {
             writer.channel = unsafe { ChildChannel::take(offer.endpoint) }.ok();
             writer.stager.commands = offer.commands && writer.channel.is_some();
             writer.native_surfaces = offer.native_surfaces && writer.channel.is_some();
+            writer.stager.gpu_canvas = writer.native_surfaces && offer.gpu_canvas;
         }
         writer
     }
@@ -113,6 +115,13 @@ impl SharedFrameWriter {
         self.stager.clone()
     }
 
+    /// A GPU producer can begin with a small or partial update immediately
+    /// after the first base. Other producers keep the repeated-frame probe.
+    pub fn enable_gpu_canvas(&mut self) -> bool {
+        self.eager_canvas = self.stager.gpu_canvas;
+        self.eager_canvas
+    }
+
     fn open_surfaces(&mut self, output: &mut impl Write) -> Result<(), Error> {
         let (Some(pool), Some(channel)) = (&mut self.pool, &mut self.channel) else {
             return Ok(());
@@ -160,7 +169,8 @@ impl SharedFrameWriter {
         }
         .write(output)?;
         if active {
-            pool.storage.lock().map_err(|_| super::invalid())?.surfaces = surfaces;
+            pool.storage.lock().map_err(|_| super::invalid())?.surfaces =
+                surfaces.into_iter().map(Some).collect();
         }
         Ok(())
     }
@@ -187,6 +197,7 @@ impl SharedFrameWriter {
                 return Message::SurfaceReady {
                     ticket: ready.ticket,
                     trace: frame.trace_id,
+                    gpu: frame.gpu,
                 }
                 .write(output);
             }
@@ -316,7 +327,11 @@ impl SharedFrameWriter {
                     .mapping
                     .publish(frame.ticket.slot, frame.ticket.sequence)?;
                 drop(slots);
-                return Message::Ready { frame, traces }.write(output);
+                Message::Ready { frame, traces }.write(output)?;
+                if base && self.eager_canvas && !pool.attempted {
+                    self.open_surfaces(output)?;
+                }
+                return Ok(());
             }
         }
         write_event_line(output, event)

@@ -63,6 +63,13 @@ impl NativeDisplay {
     fn import(&self, window: &Window) -> Option<Texture> {
         use windows::Win32::Graphics::Direct3D11::ID3D11Device;
         let device = window.gpu_context()?.downcast::<ID3D11Device>().ok()?;
+        if self.frame.gpu_produced() {
+            let view = self.frame.surface().import_canvas(&device).ok()?;
+            return Some(Arc::new(gpui::LeasedTexture {
+                view,
+                lease: Box::new(self.frame.clone()),
+            }));
+        }
         let (view, lease) = self
             .frame
             .surface()

@@ -20,6 +20,8 @@ mod publisher;
 mod receiver;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod stream;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub use oxideterm_remote_surface::surface::Surface as DesktopSurface;
 pub use publisher::{FramePublisher, WriteLease};
 pub use receiver::{FrameDecision, FrameReceiver, ReadLease};
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -46,6 +48,13 @@ pub struct FrameChannel {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub(crate) native_surfaces: bool,
+    /// The receiver can capture a texture even without an L1 pixel mirror.
+    #[serde(
+        default,
+        rename = "gpuCanvas",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub(crate) gpu_canvas: bool,
 }
 
 /// One immutable offer per mapping. A new pool ID is required even when
