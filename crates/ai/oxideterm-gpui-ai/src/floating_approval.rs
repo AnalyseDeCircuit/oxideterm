@@ -511,18 +511,27 @@ impl Render for FloatingApprovalOverlay {
             .size(px(16.0))
             .flex_none()
             .text_color(rgb(theme.accent));
-        let shell = div()
-            .absolute()
-            .bottom(px(20.0))
-            .right(px(20.0 + frame.right_offset))
-            .occlude()
-            .flex()
-            .bg(rgb(theme.bg_elevated))
-            .border_1()
-            .border_color(rgb(theme.border))
-            .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(&tokens))
-            .text_size(px(tokens.metrics.ui_text_sm))
-            .text_color(rgb(theme.text));
+        let modern = tokens.is_modern_shell();
+        let shell = oxideterm_gpui_ui::material_surface(
+            &tokens,
+            div(),
+            oxideterm_gpui_ui::MaterialRole::Popover,
+        )
+        .absolute()
+        .bottom(px(20.0))
+        .right(px(20.0 + frame.right_offset))
+        .occlude()
+        .flex()
+        .when(!modern, |el| el.bg(rgb(theme.bg_elevated)))
+        .border_1()
+        .border_color(if modern {
+            oxideterm_gpui_ui::surface::modern_popover_border_color(&tokens)
+        } else {
+            rgb(theme.border)
+        })
+        .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(&tokens))
+        .text_size(px(tokens.metrics.ui_text_sm))
+        .text_color(rgb(theme.text));
 
         if self.collapsed || (remote_desktop_fullscreen && !expanded) {
             let pill_label = if has_external {
@@ -536,7 +545,12 @@ impl Render for FloatingApprovalOverlay {
             };
             return shell
                 .id("ai-approval-pill")
-                .rounded_full()
+                .rounded(px(if modern {
+                    tokens.radii.modern_toast_pill()
+                } else {
+                    999.0
+                }))
+                .when(modern, |el| el.clip_rounded())
                 .items_center()
                 .gap(px(6.0))
                 .px(px(12.0))
@@ -763,11 +777,26 @@ impl Render for FloatingApprovalOverlay {
         let viewport = window.viewport_size();
         let width = (viewport.width - px(40.0 + frame.right_offset)).max(px(1.0));
         let preview_height = (viewport.height - px(240.0)).max(px(60.0));
+        let card_radius = if modern {
+            if expanded {
+                tokens.radii.modern_modal()
+            } else {
+                tokens.radii.modern_toast()
+            }
+        } else {
+            tokens.radii.lg
+        };
+        let preview_radius = if modern {
+            oxideterm_theme::UiRadii::modern_concentric(card_radius, 12.0)
+        } else {
+            tokens.radii.md
+        };
         shell
             // Let the preview scroll first, then keep the wheel event off the terminal.
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .w(width.min(px(if expanded { 680.0 } else { 380.0 })))
-            .rounded(px(tokens.radii.lg))
+            .rounded(px(card_radius))
+            .when(modern, |el| el.clip_rounded())
             .flex_col()
             .p(px(12.0))
             .gap(px(10.0))
@@ -783,8 +812,16 @@ impl Render for FloatingApprovalOverlay {
                             div()
                                 .min_w_0()
                                 .when(!expanded, |label| label.truncate())
-                                .bg(rgb(theme.bg_panel))
-                                .rounded(px(tokens.radii.sm))
+                                .bg(if modern {
+                                    oxideterm_gpui_ui::control_soft_fill_color(&tokens)
+                                } else {
+                                    rgb(theme.bg_panel)
+                                })
+                                .rounded(px(if modern {
+                                    tokens.radii.modern_row()
+                                } else {
+                                    tokens.radii.sm
+                                }))
                                 .px(px(6.0))
                                 .py(px(2.0))
                                 .text_color(rgb(theme.text_muted))
@@ -817,8 +854,18 @@ impl Render for FloatingApprovalOverlay {
                         .max_h(preview_height.min(px(if expanded { 480.0 } else { 180.0 })))
                         .overflow_y_scrollbar()
                         .whitespace_normal()
-                        .bg(rgb(theme.bg))
-                        .rounded(px(tokens.radii.md))
+                        .bg(if modern {
+                            rgb(theme.bg_secondary)
+                        } else {
+                            rgb(theme.bg)
+                        })
+                        .when(modern, |el| {
+                            el.border_1()
+                                .border_color(oxideterm_gpui_ui::hairline_divider_color(
+                                    &tokens, false,
+                                ))
+                        })
+                        .rounded(px(preview_radius))
                         .p(px(8.0))
                         .font_family("monospace")
                         .text_size(px(tokens.metrics.ui_text_xs))

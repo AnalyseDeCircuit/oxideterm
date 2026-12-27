@@ -61,10 +61,16 @@ impl Render for AiChatHeaderView {
             .map(|chat| chat.title.clone());
         let new_disabled = ai.chat_initialization_error().is_some();
         let tokens = frame.tokens;
+        let modern = tokens.is_modern_shell();
         let border = tokens.ui.border;
+        let hover_bg = oxideterm_gpui_ui::control_soft_hover_color(&tokens);
         let icon_options = |disabled| IconButtonOptions {
             disabled,
-            hover_background: Some(rgba((border << 8) | 0x1a)),
+            hover_background: Some(if modern {
+                hover_bg
+            } else {
+                rgba((border << 8) | 0x1a)
+            }),
             ..IconButtonOptions::opaque_toolbar(22.0, ButtonRadius::Md)
         };
 
@@ -103,7 +109,6 @@ impl Render for AiChatHeaderView {
         );
         let title_is_none = title.is_none();
         let more_anchor = self.anchor.clone();
-        let hover_bg = oxideterm_gpui_ui::control_soft_hover_color(&tokens);
         div()
             .w_full()
             .min_w_0()
@@ -115,9 +120,11 @@ impl Render for AiChatHeaderView {
             .gap(px(6.0))
             .px(px(10.0))
             .border_b_1()
-            .border_color(rgba(
-                (border << 8) | oxideterm_gpui_ui::HAIRLINE_DIVIDER_ALPHA,
-            ))
+            .border_color(if modern {
+                oxideterm_gpui_ui::hairline_divider_color(&tokens, false)
+            } else {
+                rgba((border << 8) | oxideterm_gpui_ui::HAIRLINE_DIVIDER_ALPHA)
+            })
             .bg(frame.background)
             .child(
                 div()
@@ -134,7 +141,11 @@ impl Render for AiChatHeaderView {
                                 .min_w_0()
                                 .h(px(22.0))
                                 .px(px(6.0))
-                                .rounded(px(tokens.radii.sm))
+                                .rounded(px(if modern {
+                                    tokens.radii.modern_row()
+                                } else {
+                                    tokens.radii.sm
+                                }))
                                 .flex()
                                 .items_center()
                                 .gap(px(4.0))

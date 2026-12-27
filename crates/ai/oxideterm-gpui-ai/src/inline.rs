@@ -474,17 +474,32 @@ impl AiInlinePanelView {
             .when(
                 (panel_loading || !response_is_empty) && panel_error.is_none(),
                 |panel| {
+                    let modern = self.tokens.is_modern_shell();
+                    let divider = if modern {
+                        oxideterm_gpui_ui::hairline_divider_color(&self.tokens, false)
+                    } else {
+                        rgb(theme.border)
+                    };
+                    let shell_radius = if modern {
+                        self.tokens.radii.modern_palette()
+                    } else {
+                        self.tokens.radii.md
+                    };
                     panel.child(
                         div()
                             .border_t_1()
-                            .border_color(rgb(theme.border))
+                            .border_color(divider)
                             .child(
                                 div()
                                     .max_h(px(120.0))
                                     .overflow_hidden()
                                     .px(px(12.0))
                                     .py(px(8.0))
-                                    .bg(rgb(theme.bg_sunken))
+                                    .bg(if modern {
+                                        rgb(theme.bg_secondary)
+                                    } else {
+                                        rgb(theme.bg_sunken)
+                                    })
                                     .font_family(frame.mono_font.clone())
                                     .text_size(px(13.0))
                                     .line_height(px(20.0))
@@ -502,11 +517,11 @@ impl AiInlinePanelView {
                                         .items_center()
                                         .gap(px(4.0))
                                         .border_t_1()
-                                        .border_color(rgb(theme.border))
+                                        .border_color(divider)
                                         .bg(rgb(theme.bg_elevated))
                                         .rounded_b(px(
                                             oxideterm_gpui_ui::modal::rounded_shell_child_radius(
-                                                self.tokens.radii.md,
+                                                shell_radius,
                                             ),
                                         ))
                                         .px(px(8.0))
@@ -614,9 +629,22 @@ struct AiInlinePanelPlacement {
 }
 
 fn inline_ai_keycap(tokens: &ThemeTokens, label: String) -> AnyElement {
+    let modern = tokens.is_modern_shell();
     div()
-        .rounded(px(tokens.radii.sm))
-        .bg(rgb(tokens.ui.bg_hover))
+        .rounded(px(if modern {
+            tokens.radii.xs.min(6.0)
+        } else {
+            tokens.radii.sm
+        }))
+        .bg(if modern {
+            oxideterm_gpui_ui::control_soft_fill_color(tokens)
+        } else {
+            rgb(tokens.ui.bg_hover)
+        })
+        .when(modern, |el| {
+            el.border_1()
+                .border_color(oxideterm_gpui_ui::control_border_color(tokens))
+        })
         .px(px(4.0))
         .py(px(1.0))
         .text_size(px(tokens.metrics.ui_text_2xs))

@@ -4,17 +4,24 @@ use super::*;
 
 use gpui::{Div, StatefulInteractiveElement};
 use oxideterm_connection_monitor::{
-    CompactMonitorOptions, CompactMonitorRow, MonitorSectionKind, MonitorSparklineKind,
-    MonitorUsageKind, ProfilerFailure, ProfilerState, ResourceTrendSample,
-    compact_monitor_row_signature, compact_monitor_rows_with_options, format_boot_time,
-    format_compact_system_parts, format_compact_uptime, has_cpu_trend_series,
-    has_network_trend_series, metrics_source_label_key, rtt_level,
+    MonitorCpuCoreCell, ProfilerFailure, ProfilerState, ResourceTrendSample, capacity_percent,
+    format_boot_time, format_compact_capacity, format_compact_system_parts, format_compact_uptime,
+    format_rate, gpu_label, has_cpu_trend_series, has_network_trend_series, has_sampled_cpu_cores,
+    metrics_source_label_key, resource_metrics_is_rtt_only, rtt_level,
 };
 
 mod charts;
 use charts::{
-    render_compact_usage_row, render_cpu_core_pair_row, render_sparkline, usage_value_color,
+    hero_value_color, render_cpu_core_cell, render_cpu_hero_sparkline, render_network_area_chart,
+    render_stacked_memory_bar, render_usage_bar, usage_value_color,
 };
+
+const MONITOR_DUAL_HERO_MIN_WIDTH: f32 = 250.0;
+const MONITOR_FOUR_COL_CORES_MIN_WIDTH: f32 = 420.0;
+const MONITOR_MAX_MOUNTS: usize = 8;
+const MONITOR_MAX_INTERFACES: usize = 8;
+const MONITOR_MAX_GPUS: usize = 4;
+const MONITOR_MAX_TOP_PROCESSES: usize = 5;
 
 pub struct MonitorRenderContext {
     pub tokens: ThemeTokens,
@@ -22,16 +29,6 @@ pub struct MonitorRenderContext {
     pub mono_font_family: SharedString,
     pub selectable_text: HostToolsText,
     pub sidebar_width: f32,
-}
-
-#[derive(Clone)]
-struct CompactMonitorRenderContext {
-    tokens: ThemeTokens,
-    i18n: I18n,
-    mono_font_family: SharedString,
-    connection_id: String,
-    cpu_level: MonitorValueLevel,
-    history: Arc<[ResourceTrendSample]>,
 }
 
 impl HostToolsEntity {
@@ -79,22 +76,18 @@ impl HostToolsEntity {
             .w_full()
             .min_w_0()
             .px_3()
-            .pt_3()
-            .pb_2()
+            .pt_2p5()
+            .pb_2p5()
             .flex()
             .flex_col()
-            .gap(px(4.0))
+            .gap(px(5.0))
             .border_b_1()
-            .border_color(if render.tokens.is_modern_shell() {
-                oxideterm_gpui_ui::hairline_divider_color(&render.tokens, false)
-            } else {
-                rgba((theme.border << 8) | MONITOR_BORDER_ALPHA)
-            })
+            .border_color(crate::helpers::host_tools_divider(&render.tokens))
             .when_some(metrics, |header, metrics| {
                 self.render_monitor_header_summary(header, selected_id, metrics, render, cx)
             });
         let body = if let Some(metrics) = metrics {
-            self.render_compact_monitor_metrics(metrics, selected_id, failure_key, render, cx)
+            self.render_monitor_dashboard(metrics, selected_id, failure_key, render, cx)
         } else if let Some(reason) = failure_key {
             self.render_inventory_failure(
                 selected_id,
@@ -374,19 +367,32 @@ impl HostToolsEntity {
     ) -> Div {
         let tokens = render.tokens;
         let theme = tokens.ui;
+        let modern = tokens.is_modern_shell();
         let info = metrics.system_info.as_ref();
         let show_source = matches!(
             metrics.source,
             MetricsSource::Partial | MetricsSource::RttOnly
         );
+        let status_dot_color = match metrics.source {
+            MetricsSource::Full => theme.success,
+            MetricsSource::Partial | MetricsSource::RttOnly => theme.warning,
+            MetricsSource::Failed | MetricsSource::Unsupported => theme.error,
+        };
         let left = if let Some(uptime) = info.and_then(|info| info.uptime_seconds) {
             let uptime_row = div()
                 .min_w_0()
                 .flex_1()
                 .flex()
                 .items_center()
-                .gap_1()
+                .gap(px(5.0))
                 .text_color(rgb(theme.text_muted))
+                .child(
+                    div()
+                        .flex_none()
+                        .size(px(6.0))
+                        .rounded_full()
+                        .bg(rgb(status_dot_color)),
+                )
                 .child(
                     div()
                         .min_w_0()
@@ -397,6 +403,8 @@ impl HostToolsEntity {
                     div()
                         .flex_none()
                         .font_family(render.mono_font_family.clone())
+                        .font_features(oxideterm_gpui_ui::tabular_nums_features())
+                        .text_color(rgb(theme.text_secondary))
                         .child(format_compact_uptime(uptime)),
                 );
             if let Some(boot_time) = info
@@ -426,10 +434,24 @@ impl HostToolsEntity {
             div()
                 .min_w_0()
                 .flex_1()
-                .truncate()
+                .flex()
+                .items_center()
+                .gap(px(5.0))
                 .text_color(rgb(theme.text_muted))
                 .when(show_source, |row| {
-                    row.child(monitor_source_label(&render.i18n, metrics.source))
+                    row.child(
+                        div()
+                            .flex_none()
+                            .size(px(6.0))
+                            .rounded_full()
+                            .bg(rgb(status_dot_color)),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .child(monitor_source_label(&render.i18n, metrics.source)),
+                    )
                 })
                 .into_any_element()
         };
@@ -437,11 +459,15 @@ impl HostToolsEntity {
         let (os_label, arch_label) = info
             .map(format_compact_system_parts)
             .unwrap_or((None, None));
+        let pill_radius = if modern {
+            tokens.radii.modern_capsule(18.0)
+        } else {
+            tokens.radii.sm
+        };
         header
             .when(os_label.is_some() || arch_label.is_some(), |header| {
                 header.child(
                     div()
-                        .px_1()
                         .w_full()
                         .min_w_0()
                         .flex()
@@ -455,13 +481,14 @@ impl HostToolsEntity {
                                     .min_w_0()
                                     .truncate()
                                     .text_size(px(tokens.metrics.ui_text_xs))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
                                     .child(Self::render_monitor_text_with_role(
                                         render,
                                         HostToolsTextRole::PlainDocument,
                                         "host-monitor-system",
                                         selected_id,
                                         os,
-                                        theme.text_secondary,
+                                        theme.text,
                                         cx,
                                     )),
                             )
@@ -470,6 +497,10 @@ impl HostToolsEntity {
                             row.child(
                                 div()
                                     .flex_none()
+                                    .px(px(6.0))
+                                    .py(px(1.5))
+                                    .rounded(px(pill_radius))
+                                    .bg(crate::helpers::host_tools_icon_bg(&tokens))
                                     .font_family(render.mono_font_family.clone())
                                     .text_size(px(tokens.metrics.ui_text_2xs))
                                     .text_color(rgb(theme.text_muted))
@@ -481,7 +512,6 @@ impl HostToolsEntity {
             .when(has_left || metrics.ssh_rtt_ms.is_some(), |header| {
                 header.child(
                     div()
-                        .px_1()
                         .w_full()
                         .min_w_0()
                         .flex()
@@ -490,37 +520,50 @@ impl HostToolsEntity {
                         .gap_2()
                         .text_size(px(tokens.metrics.ui_text_2xs))
                         .child(left)
-                        .child(div().flex_none().flex().items_center().gap_2().when_some(
-                            metrics.ssh_rtt_ms,
-                            |row, ms| {
-                                row.child(
-                                    div()
-                                        .flex_none()
-                                        .flex()
-                                        .items_center()
-                                        .gap_1()
-                                        .child(
-                                            div()
-                                                .text_color(rgb(theme.text_muted))
-                                                .child(render.i18n.t("profiler.panel.rtt")),
-                                        )
-                                        .child(
-                                            div()
-                                                .font_family(render.mono_font_family.clone())
-                                                .text_color(usage_value_color(
-                                                    rtt_level(Some(ms)),
-                                                    &theme,
-                                                ))
-                                                .child(format!("{ms} ms")),
-                                        ),
-                                )
-                            },
-                        )),
+                        .when_some(metrics.ssh_rtt_ms, |row, ms| {
+                            let level = rtt_level(Some(ms));
+                            let accent = match level {
+                                MonitorValueLevel::Critical => theme.error,
+                                MonitorValueLevel::Warning => theme.warning,
+                                MonitorValueLevel::Normal => theme.success,
+                                MonitorValueLevel::Muted => theme.text_muted,
+                            };
+                            row.child(
+                                div()
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.0))
+                                    .px(px(6.0))
+                                    .py(px(1.5))
+                                    .rounded(px(pill_radius))
+                                    .bg(rgba(
+                                        (accent << 8) | if theme.is_light() { 0x18 } else { 0x22 },
+                                    ))
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .size(px(5.0))
+                                            .rounded_full()
+                                            .bg(rgb(accent)),
+                                    )
+                                    .child(
+                                        div()
+                                            .font_family(render.mono_font_family.clone())
+                                            .font_features(
+                                                oxideterm_gpui_ui::tabular_nums_features(),
+                                            )
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(rgb(accent))
+                                            .child(format!("{ms} ms")),
+                                    ),
+                            )
+                        }),
                 )
             })
     }
 
-    fn render_compact_monitor_metrics(
+    fn render_monitor_dashboard(
         &self,
         metrics: &ResourceMetrics,
         connection_id: &str,
@@ -528,23 +571,7 @@ impl HostToolsEntity {
         render: &MonitorRenderContext,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let history: Arc<[ResourceTrendSample]> = self.monitor_trend_history(connection_id).into();
-        let options = CompactMonitorOptions {
-            cpu_cores_expanded: self.monitor_cpu_cores_expanded(connection_id),
-            show_cpu_sparkline: has_cpu_trend_series(&history),
-            show_network_sparkline: has_network_trend_series(&history),
-        };
-        let rows = compact_monitor_rows_with_options(metrics, options, None);
-        let layout = compact_monitor_layout_for_width(render.sidebar_width);
-        let signatures = rows
-            .iter()
-            .map(compact_monitor_row_signature)
-            .collect::<Vec<_>>();
-        self.sync_compact_monitor_list_signatures(
-            &compact_monitor_list_identity(connection_id, layout),
-            &signatures,
-        );
-        if rows.is_empty() {
+        if resource_metrics_is_rtt_only(metrics) {
             if let Some(key) = failure_key {
                 return self.render_inventory_failure(
                     connection_id,
@@ -563,45 +590,91 @@ impl HostToolsEntity {
                 cx,
             );
         }
-        let row_render = CompactMonitorRenderContext {
-            tokens: render.tokens,
-            i18n: render.i18n.clone(),
-            mono_font_family: render.mono_font_family.clone(),
-            connection_id: connection_id.to_owned(),
-            cpu_level: percent_level(metrics.cpu_percent.filter(|value| value.is_finite())),
-            history,
-        };
-        let state = self.compact_monitor_list_state();
-        let spec = TauriVirtualListSpec::new(
-            px(COMPACT_MONITOR_LIST_ESTIMATED_ROW_HEIGHT),
-            COMPACT_MONITOR_LIST_OVERSCAN,
+
+        let history: Arc<[ResourceTrendSample]> = self.monitor_trend_history(connection_id).into();
+        let cpu_cores_expanded =
+            has_sampled_cpu_cores(metrics) && self.monitor_cpu_cores_expanded(connection_id);
+        let stacked_layout = render.sidebar_width <= COMPACT_MONITOR_STACKED_LAYOUT_MAX_WIDTH;
+        let dual_hero = render.sidebar_width >= MONITOR_DUAL_HERO_MIN_WIDTH;
+
+        let mut stack = div()
+            .w_full()
+            .min_w_0()
+            .px(px(10.0))
+            .py(px(10.0))
+            .flex()
+            .flex_col()
+            .gap(px(8.0));
+
+        // 1. Focal hero vitals: CPU + Memory side by side (stacking only on ultra-narrow sidebars).
+        let cpu_card = self.render_cpu_hero_card(
+            metrics,
+            connection_id,
+            &history,
+            cpu_cores_expanded,
+            render,
+            cx,
         );
-        let host_tools = cx.entity();
-        let list = div()
+        let mem_card = render_memory_hero_card(metrics, render);
+        let hero_grid = if dual_hero {
+            div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_row()
+                .gap(px(8.0))
+                .child(div().flex_1().min_w_0().child(cpu_card))
+                .child(div().flex_1().min_w_0().child(mem_card))
+        } else {
+            div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(cpu_card)
+                .child(mem_card)
+        };
+        stack = stack.child(hero_grid);
+
+        // 2. Expandable per-core breakdown directly below the hero vitals.
+        if cpu_cores_expanded && !metrics.cpu_per_core.is_empty() {
+            stack = stack.child(render_cpu_cores_card(metrics, render));
+        }
+
+        // 3. Network throughput + live dual-series area chart + interfaces.
+        if let Some(network_card) = render_network_card(metrics, &history, stacked_layout, render) {
+            stack = stack.child(network_card);
+        }
+
+        // 4. Storage capacity + live disk I/O + mounts.
+        if let Some(storage_card) = render_storage_card(metrics, render) {
+            stack = stack.child(storage_card);
+        }
+
+        // 5. GPUs (when present).
+        if let Some(gpu_card) = render_gpu_summary_card(metrics, render) {
+            stack = stack.child(gpu_card);
+        }
+
+        // 6. Top memory processes with subtle inline proportion bars.
+        if let Some(process_card) = render_top_processes_card(metrics, render) {
+            stack = stack.child(process_card);
+        }
+
+        let scroll_handle = self.monitor_scroll_handle();
+        let body = div()
             .id("host-tools-monitor-metrics-scroll")
             .w_full()
+            .min_w_0()
             .flex_1()
             .min_h_0()
-            .child(tauri_virtual_list(
-                state,
-                spec,
-                move |index, _window, cx| {
-                    host_tools.update(cx, |host_tools, cx| {
-                        rows.get(index).map_or_else(
-                            || div().into_any_element(),
-                            |row| {
-                                host_tools.render_compact_monitor_virtual_row(
-                                    row,
-                                    layout,
-                                    &row_render,
-                                    cx,
-                                )
-                            },
-                        )
-                    })
-                },
-            ))
+            .overflow_y_scroll()
+            .track_scroll(&scroll_handle)
+            .vertical_scrollbar(&scroll_handle)
+            .child(stack)
             .into_any_element();
+
         match failure_key {
             Some(key) => div()
                 .flex()
@@ -616,196 +689,133 @@ impl HostToolsEntity {
                     &render.selectable_text,
                     cx,
                 ))
-                .child(list)
+                .child(body)
                 .into_any_element(),
-            None => list,
+            None => body,
         }
     }
 
-    fn render_compact_monitor_virtual_row(
+    fn render_cpu_hero_card(
         &self,
-        row: &CompactMonitorRow,
-        layout: CompactMonitorLayout,
-        render: &CompactMonitorRenderContext,
+        metrics: &ResourceMetrics,
+        connection_id: &str,
+        history: &[ResourceTrendSample],
+        expanded: bool,
+        render: &MonitorRenderContext,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let tokens = render.tokens;
-        let theme = tokens.ui;
-        match row {
-            CompactMonitorRow::Usage {
-                kind,
-                detail,
-                percent,
-                level,
-            } => {
-                let row =
-                    render_compact_usage_row(kind, detail.as_deref(), *percent, *level, render);
-                if matches!(
-                    kind,
-                    MonitorUsageKind::Cpu {
-                        expandable: true,
-                        ..
-                    }
-                ) {
-                    let connection_id = render.connection_id.clone();
-                    row.id(host_tools_row_id(
-                        "host-monitor-cpu-row",
-                        &connection_id,
-                        "cpu",
-                    ))
-                    .cursor_pointer()
-                    .hover(move |row| row.bg(rgb(theme.bg_hover)))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |host_tools, _event, _window, cx| {
-                            host_tools.toggle_monitor_cpu_cores(connection_id.clone(), cx);
-                            cx.stop_propagation();
-                        }),
-                    )
-                    .into_any_element()
-                } else {
-                    row.into_any_element()
-                }
-            }
-            CompactMonitorRow::CpuCorePair { left, right } => {
-                render_cpu_core_pair_row(left, right.as_ref(), render).into_any_element()
-            }
-            CompactMonitorRow::LoadAverage { value } => {
-                compact_row(COMPACT_MONITOR_METRIC_ROW_HEIGHT)
+        let tokens = &render.tokens;
+        let ui = tokens.ui;
+        let cpu_pct = normalized_percent(metrics.cpu_percent);
+        let level = percent_level(cpu_pct);
+        let core_count = metrics.cpu_cores.filter(|&count| count > 0).or_else(|| {
+            (!metrics.cpu_per_core.is_empty()).then_some(metrics.cpu_per_core.len() as u32)
+        });
+        let expandable = has_sampled_cpu_cores(metrics);
+        let value_text = cpu_pct.map_or_else(|| "—".to_string(), |v| format!("{v:.1}%"));
+        let load_text = metrics.load_avg_1.map(|load1| {
+            format!(
+                "{load1:.2} · {:.2} · {:.2}",
+                metrics.load_avg_5.unwrap_or_default(),
+                metrics.load_avg_15.unwrap_or_default(),
+            )
+        });
+        let show_sparkline = has_cpu_trend_series(history);
+
+        let card = monitor_card(tokens)
+            .h_full()
+            .justify_between()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
                     .justify_between()
-                    .text_size(px(tokens.metrics.ui_text_xs))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(rgb(theme.text_muted))
-                            .child(render.i18n.t("profiler.panel.load_avg")),
-                    )
+                    .gap_1()
+                    .child(card_section_label(
+                        &render.i18n.t("profiler.panel.cpu"),
+                        tokens,
+                    ))
                     .child(
                         div()
                             .flex_none()
-                            .font_family(render.mono_font_family.clone())
-                            .text_color(rgb(theme.text_secondary))
-                            .child(value.clone()),
-                    )
-                    .into_any_element()
-            }
-            CompactMonitorRow::Sparkline { kind } => {
-                render_sparkline(render, *kind == MonitorSparklineKind::Cpu).into_any_element()
-            }
-            CompactMonitorRow::SectionHeader { kind, disk_io } => {
-                let modern = tokens.is_modern_shell();
-                compact_row(COMPACT_MONITOR_SECTION_ROW_HEIGHT)
-                    .justify_between()
-                    .bg(if modern {
-                        rgb(theme.bg)
-                    } else {
-                        rgba((theme.bg_sunken << 8) | 0x45)
-                    })
-                    .border_t_1()
-                    .border_color(crate::helpers::host_tools_divider(&tokens))
-                    .child(compact_section_label(
-                        monitor_section_label_key(*kind),
-                        render,
-                    ))
-                    .when_some(disk_io.as_ref(), |row, meta| {
-                        row.child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .font_family(render.mono_font_family.clone())
-                                .text_size(px(tokens.metrics.ui_text_2xs))
-                                .text_color(rgb(if meta.active {
-                                    theme.text_secondary
-                                } else {
-                                    theme.text_muted
-                                }))
-                                .child(format!("R {} · W {}", meta.read, meta.write)),
-                        )
-                    })
-                    .into_any_element()
-            }
-            CompactMonitorRow::NetworkSummary {
-                rx,
-                tx,
-                rx_active,
-                tx_active,
-            } => {
-                let rates =
-                    render_bandwidth(rx.as_deref(), tx.as_deref(), *rx_active, *tx_active, render)
-                        .text_size(px(tokens.metrics.ui_text_xs));
-                render_bandwidth_row(
-                    compact_section_label("profiler.panel.network", render),
-                    rates,
-                    COMPACT_MONITOR_NETWORK_SUMMARY_ROW_HEIGHT,
-                    layout,
-                )
-                .bg(if tokens.is_modern_shell() {
-                    rgb(theme.bg)
-                } else {
-                    rgba((theme.bg_sunken << 8) | 0x45)
-                })
-                .border_t_1()
-                .border_color(crate::helpers::host_tools_divider(&tokens))
-                .into_any_element()
-            }
-            CompactMonitorRow::Interface {
-                name,
-                rx,
-                tx,
-                rx_active,
-                tx_active,
-            } => {
-                let label = div()
+                            .flex()
+                            .items_center()
+                            .gap(px(3.0))
+                            .when_some(core_count, |row, count| {
+                                row.child(
+                                    div()
+                                        .font_family(render.mono_font_family.clone())
+                                        .font_features(oxideterm_gpui_ui::tabular_nums_features())
+                                        .text_size(px(tokens.metrics.ui_text_2xs))
+                                        .text_color(rgb(ui.text_muted))
+                                        .child(format!("{count}C")),
+                                )
+                            })
+                            .when(expandable, |row| {
+                                row.child(render_lucide_icon(
+                                    if expanded {
+                                        "lucide/chevron-down.svg"
+                                    } else {
+                                        "lucide/chevron-right.svg"
+                                    },
+                                    11.0,
+                                    rgb(ui.text_muted),
+                                ))
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .font_family(render.mono_font_family.clone())
+                    .font_features(oxideterm_gpui_ui::tabular_nums_features())
+                    .text_size(px(20.0))
+                    .line_height(px(24.0))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(hero_value_color(level, &ui))
+                    .child(value_text),
+            )
+            .child(if show_sparkline {
+                render_cpu_hero_sparkline(history, level, tokens, 30.0)
+            } else {
+                div()
+                    .py(px(4.0))
+                    .child(render_usage_bar(cpu_pct, level, tokens, 5.0))
+            })
+            .child(
+                div()
+                    .w_full()
                     .min_w_0()
                     .truncate()
                     .font_family(render.mono_font_family.clone())
-                    .text_size(px(tokens.metrics.ui_text_xs))
-                    .text_color(rgb(theme.text_secondary))
-                    .child(name.clone());
-                let rates = render_bandwidth(Some(rx), Some(tx), *rx_active, *tx_active, render)
-                    .text_size(px(tokens.metrics.ui_text_2xs));
-                render_bandwidth_row(label, rates, COMPACT_MONITOR_INTERFACE_ROW_HEIGHT, layout)
-                    .into_any_element()
-            }
-            CompactMonitorRow::Process {
-                pid,
-                command,
-                memory_percent,
-                level,
-            } => compact_row(COMPACT_MONITOR_PROCESS_ROW_HEIGHT)
-                .text_size(px(tokens.metrics.ui_text_xs))
-                .justify_between()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(rgb(theme.text))
-                        .child(command.clone()),
-                )
-                .child(
-                    div()
-                        .w(px(62.0))
-                        .flex_none()
-                        .truncate()
-                        .text_align(gpui::TextAlign::Right)
-                        .font_family(render.mono_font_family.clone())
-                        .text_size(px(tokens.metrics.ui_text_2xs))
-                        .text_color(rgb(theme.text_muted))
-                        .child(format!("#{pid}")),
-                )
-                .child(
-                    div()
-                        .w(px(40.0))
-                        .flex_none()
-                        .text_align(gpui::TextAlign::Right)
-                        .font_family(render.mono_font_family.clone())
-                        .text_color(usage_value_color(*level, &theme))
-                        .child(memory_percent.clone()),
-                )
-                .into_any_element(),
-            CompactMonitorRow::Retry { .. } => div().into_any_element(),
+                    .font_features(oxideterm_gpui_ui::tabular_nums_features())
+                    .text_size(px(tokens.metrics.ui_text_2xs))
+                    .text_color(rgb(ui.text_muted))
+                    .child(load_text.unwrap_or_else(|| render.i18n.t("profiler.detail.load_avg"))),
+            );
+
+        if expandable {
+            let connection_id = connection_id.to_string();
+            let hover_bg = crate::helpers::host_tools_soft_hover_bg(tokens);
+            card.id(host_tools_row_id(
+                "host-monitor-cpu-row",
+                &connection_id,
+                "cpu",
+            ))
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover_bg))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |host_tools, _event, _window, cx| {
+                    host_tools.toggle_monitor_cpu_cores(connection_id.clone(), cx);
+                    cx.stop_propagation();
+                }),
+            )
+            .into_any_element()
+        } else {
+            card.into_any_element()
         }
     }
 
@@ -822,6 +832,727 @@ impl HostToolsEntity {
             .selectable_text
             .render_label(role, scope, key, text, color, cx)
     }
+}
+
+fn normalized_percent(percent: Option<f64>) -> Option<f64> {
+    percent
+        .filter(|value| value.is_finite())
+        .map(|value| value.clamp(0.0, 100.0))
+}
+
+fn format_percent_compact(percent: Option<f64>) -> String {
+    percent.map_or_else(
+        || "—".to_string(),
+        |value| {
+            if value > 0.0 && value < 1.0 {
+                "<1%".to_string()
+            } else {
+                format!("{value:.0}%")
+            }
+        },
+    )
+}
+
+/// Shared card chrome for Host Monitor telemetry blocks in both Classic and Modern modes.
+fn monitor_card(tokens: &ThemeTokens) -> Div {
+    let modern = tokens.is_modern_shell();
+    div()
+        .w_full()
+        .min_w_0()
+        .p(px(10.0))
+        .flex()
+        .flex_col()
+        .rounded(px(if modern {
+            tokens.radii.lg
+        } else {
+            tokens.radii.md
+        }))
+        .border_1()
+        .border_color(crate::helpers::host_tools_divider(tokens))
+        .bg(if modern {
+            rgb(tokens.ui.bg_secondary)
+        } else {
+            rgba((tokens.ui.bg_panel << 8) | 0xb8)
+        })
+}
+
+fn card_section_label(label: &str, tokens: &ThemeTokens) -> Div {
+    div()
+        .min_w_0()
+        .truncate()
+        .text_size(px(tokens.metrics.ui_text_2xs))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(rgb(tokens.ui.text_muted))
+        .child(label.to_owned())
+}
+
+fn render_memory_hero_card(metrics: &ResourceMetrics, render: &MonitorRenderContext) -> Div {
+    let tokens = &render.tokens;
+    let ui = tokens.ui;
+    let mem_pct = normalized_percent(metrics.memory_percent).or_else(|| {
+        metrics
+            .memory_used
+            .zip(metrics.memory_total)
+            .filter(|&(_, total)| total > 0)
+            .and_then(|(used, total)| capacity_percent(used, total))
+    });
+    let level = percent_level(mem_pct);
+    let capacity_label = metrics
+        .memory_used
+        .zip(metrics.memory_total)
+        .filter(|&(_, total)| total > 0)
+        .map(|(used, total)| format_compact_capacity(used, total))
+        .unwrap_or_else(|| "—".to_string());
+    let cached_pct = metrics
+        .memory_total
+        .filter(|&total| total > 0)
+        .and_then(|total| {
+            let reclaimable = metrics
+                .memory_buffers
+                .unwrap_or_default()
+                .saturating_add(metrics.memory_cached.unwrap_or_default());
+            (reclaimable > 0).then(|| (reclaimable as f64 / total as f64) * 100.0)
+        });
+    let swap_badge = metrics
+        .swap_used
+        .zip(metrics.swap_total)
+        .filter(|&(_, total)| total > 0)
+        .map(|(used, total)| {
+            let pct =
+                normalized_percent(metrics.swap_percent).or_else(|| capacity_percent(used, total));
+            let swap_level = percent_level(pct);
+            (
+                format!(
+                    "{} {}",
+                    render.i18n.t("profiler.panel.swap"),
+                    format_percent_compact(pct)
+                ),
+                swap_level,
+            )
+        });
+
+    monitor_card(tokens)
+        .h_full()
+        .justify_between()
+        .gap(px(6.0))
+        .child(
+            div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_1()
+                .child(card_section_label(
+                    &render.i18n.t("profiler.panel.memory"),
+                    tokens,
+                ))
+                .when_some(swap_badge, |row, (label, swap_level)| {
+                    row.child(
+                        div()
+                            .flex_none()
+                            .font_family(render.mono_font_family.clone())
+                            .font_features(oxideterm_gpui_ui::tabular_nums_features())
+                            .text_size(px(tokens.metrics.ui_text_2xs))
+                            .text_color(usage_value_color(swap_level, &ui))
+                            .child(label),
+                    )
+                }),
+        )
+        .child(
+            div()
+                .font_family(render.mono_font_family.clone())
+                .font_features(oxideterm_gpui_ui::tabular_nums_features())
+                .text_size(px(20.0))
+                .line_height(px(24.0))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(hero_value_color(level, &ui))
+                .child(format_percent_compact(mem_pct)),
+        )
+        .child(
+            div()
+                .w_full()
+                .h(px(30.0))
+                .flex()
+                .flex_col()
+                .justify_center()
+                .gap(px(5.0))
+                .child(render_stacked_memory_bar(
+                    mem_pct, cached_pct, level, tokens, 6.0,
+                ))
+                .when_some(
+                    metrics
+                        .swap_used
+                        .zip(metrics.swap_total)
+                        .filter(|&(used, total)| total > 0 && used > 0),
+                    |bars, (used, total)| {
+                        let swap_pct = normalized_percent(metrics.swap_percent)
+                            .or_else(|| capacity_percent(used, total));
+                        bars.child(render_usage_bar(
+                            swap_pct,
+                            percent_level(swap_pct),
+                            tokens,
+                            3.0,
+                        ))
+                    },
+                ),
+        )
+        .child(
+            div()
+                .w_full()
+                .min_w_0()
+                .truncate()
+                .font_family(render.mono_font_family.clone())
+                .font_features(oxideterm_gpui_ui::tabular_nums_features())
+                .text_size(px(tokens.metrics.ui_text_2xs))
+                .text_color(rgb(ui.text_muted))
+                .child(capacity_label),
+        )
+}
+
+fn render_cpu_cores_card(metrics: &ResourceMetrics, render: &MonitorRenderContext) -> Div {
+    let tokens = &render.tokens;
+    let columns = if render.sidebar_width >= MONITOR_FOUR_COL_CORES_MIN_WIDTH {
+        4
+    } else {
+        2
+    };
+    let cells: Vec<MonitorCpuCoreCell> = metrics
+        .cpu_per_core
+        .iter()
+        .map(|core| {
+            let percent = normalized_percent(core.percent);
+            MonitorCpuCoreCell {
+                index: core.index,
+                percent,
+                level: percent_level(percent),
+            }
+        })
+        .collect();
+    let mut grid = div().w_full().flex().flex_col().gap(px(4.0));
+    for chunk in cells.chunks(columns) {
+        let mut row = div().w_full().flex().items_center().gap(px(12.0));
+        for core in chunk {
+            row = row.child(render_cpu_core_cell(core, tokens, &render.mono_font_family));
+        }
+        for _ in chunk.len()..columns {
+            row = row.child(div().flex_1().min_w_0());
+        }
+        grid = grid.child(row);
+    }
+    monitor_card(tokens)
+        .gap(px(6.0))
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(card_section_label(
+                    &render.i18n.t("profiler.detail.cpu_cores"),
+                    tokens,
+                ))
+                .child(
+                    div()
+                        .font_family(render.mono_font_family.clone())
+                        .font_features(oxideterm_gpui_ui::tabular_nums_features())
+                        .text_size(px(tokens.metrics.ui_text_2xs))
+                        .text_color(rgb(tokens.ui.text_muted))
+                        .child(format!("{}", cells.len())),
+                ),
+        )
+        .child(grid)
+}
+
+fn render_network_card(
+    metrics: &ResourceMetrics,
+    history: &[ResourceTrendSample],
+    stacked_layout: bool,
+    render: &MonitorRenderContext,
+) -> Option<Div> {
+    let has_rates =
+        metrics.net_rx_bytes_per_sec.is_some() || metrics.net_tx_bytes_per_sec.is_some();
+    if !has_rates && metrics.net_interfaces.is_empty() {
+        return None;
+    }
+    let tokens = &render.tokens;
+    let ui = tokens.ui;
+    let rx = metrics.net_rx_bytes_per_sec.unwrap_or_default();
+    let tx = metrics.net_tx_bytes_per_sec.unwrap_or_default();
+    let show_chart = has_network_trend_series(history);
+    let rates = render_dual_bandwidth(
+        has_rates.then(|| format_rate(rx)),
+        has_rates.then(|| format_rate(tx)),
+        rx > 0,
+        tx > 0,
+        tokens,
+        &render.mono_font_family,
+    )
+    .text_size(px(tokens.metrics.ui_text_xs));
+
+    let mut card = monitor_card(tokens).gap(px(8.0)).child(
+        div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .when(stacked_layout, |row| row.flex_col().items_start().gap_1())
+            .when(!stacked_layout, |row| {
+                row.items_center().justify_between().gap_2()
+            })
+            .child(card_section_label(
+                &render.i18n.t("profiler.panel.network"),
+                tokens,
+            ))
+            .child(rates),
+    );
+
+    if show_chart {
+        card = card.child(render_network_area_chart(
+            history,
+            tokens,
+            &render.mono_font_family,
+        ));
+    }
+
+    if !metrics.net_interfaces.is_empty() {
+        let mut list = div()
+            .w_full()
+            .min_w_0()
+            .pt(px(6.0))
+            .border_t_1()
+            .border_color(crate::helpers::host_tools_divider(tokens))
+            .flex()
+            .flex_col()
+            .gap(px(4.0));
+        for iface in metrics.net_interfaces.iter().take(MONITOR_MAX_INTERFACES) {
+            let rx_rate = iface.rx_bytes_per_sec.unwrap_or_default();
+            let tx_rate = iface.tx_bytes_per_sec.unwrap_or_default();
+            let iface_rates = render_dual_bandwidth(
+                Some(
+                    iface
+                        .rx_bytes_per_sec
+                        .map(format_rate)
+                        .unwrap_or_else(|| "—".to_string()),
+                ),
+                Some(
+                    iface
+                        .tx_bytes_per_sec
+                        .map(format_rate)
+                        .unwrap_or_else(|| "—".to_string()),
+                ),
+                rx_rate > 0,
+                tx_rate > 0,
+                tokens,
+                &render.mono_font_family,
+            )
+            .text_size(px(tokens.metrics.ui_text_2xs));
+            list = list.child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .when(stacked_layout, |row| {
+                        row.flex_col().items_start().gap(px(2.0))
+                    })
+                    .when(!stacked_layout, |row| {
+                        row.items_center().justify_between().gap_2()
+                    })
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .truncate()
+                            .font_family(render.mono_font_family.clone())
+                            .text_size(px(tokens.metrics.ui_text_xs))
+                            .text_color(rgb(ui.text_secondary))
+                            .child(iface.name.clone()),
+                    )
+                    .child(iface_rates),
+            );
+        }
+        card = card.child(list);
+    }
+
+    Some(card)
+}
+
+fn render_dual_bandwidth(
+    rx: Option<String>,
+    tx: Option<String>,
+    rx_active: bool,
+    tx_active: bool,
+    tokens: &ThemeTokens,
+    mono_font_family: &SharedString,
+) -> Div {
+    let ui = tokens.ui;
+    let mut values = div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .font_family(mono_font_family.clone())
+        .font_features(oxideterm_gpui_ui::tabular_nums_features());
+    if let Some(rx) = rx.as_ref() {
+        values = values.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(2.0))
+                .child(
+                    div()
+                        .text_color(rgb(if rx_active { ui.accent } else { ui.text_muted }))
+                        .child("↓"),
+                )
+                .child(
+                    div()
+                        .text_color(rgb(if rx_active { ui.text } else { ui.text_muted }))
+                        .child(rx.clone()),
+                ),
+        );
+    }
+    if let Some(tx) = tx.as_ref() {
+        values = values.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(2.0))
+                .child(
+                    div()
+                        .text_color(rgb(if tx_active { ui.info } else { ui.text_muted }))
+                        .child("↑"),
+                )
+                .child(
+                    div()
+                        .text_color(rgb(if tx_active { ui.text } else { ui.text_muted }))
+                        .child(tx.clone()),
+                ),
+        );
+    }
+    values.when(rx.is_none() && tx.is_none(), |v| {
+        v.text_color(rgb(ui.text_muted)).child("—")
+    })
+}
+
+fn render_storage_card(metrics: &ResourceMetrics, render: &MonitorRenderContext) -> Option<Div> {
+    let tokens = &render.tokens;
+    let ui = tokens.ui;
+    let disk_io = (metrics.disk_read_bytes_per_sec.is_some()
+        || metrics.disk_write_bytes_per_sec.is_some())
+    .then(|| {
+        let read = metrics.disk_read_bytes_per_sec.unwrap_or_default();
+        let write = metrics.disk_write_bytes_per_sec.unwrap_or_default();
+        (
+            format!("R {} · W {}", format_rate(read), format_rate(write)),
+            read > 0 || write > 0,
+        )
+    });
+    let disk_capacity = metrics
+        .disk_used
+        .zip(metrics.disk_total)
+        .filter(|&(_, total)| total > 0);
+    if metrics.disks.is_empty() && disk_capacity.is_none() && disk_io.is_none() {
+        return None;
+    }
+
+    let heading_key = if metrics.disks.is_empty() {
+        "profiler.panel.disk"
+    } else {
+        "profiler.panel.mounts"
+    };
+    let mut card = monitor_card(tokens).gap(px(8.0)).child(
+        div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(card_section_label(&render.i18n.t(heading_key), tokens))
+            .when_some(disk_io, |row, (io_label, active)| {
+                row.child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .font_family(render.mono_font_family.clone())
+                        .font_features(oxideterm_gpui_ui::tabular_nums_features())
+                        .text_size(px(tokens.metrics.ui_text_2xs))
+                        .text_color(rgb(if active {
+                            ui.text_secondary
+                        } else {
+                            ui.text_muted
+                        }))
+                        .child(io_label),
+                )
+            }),
+    );
+
+    if metrics.disks.is_empty() {
+        if let Some((used, total)) = disk_capacity {
+            let pct =
+                normalized_percent(metrics.disk_percent).or_else(|| capacity_percent(used, total));
+            card = card.child(render_capacity_meter_row(
+                render.i18n.t("profiler.panel.disk"),
+                false,
+                Some(format_compact_capacity(used, total)),
+                pct,
+                tokens,
+                &render.mono_font_family,
+            ));
+        }
+    } else {
+        let mut rows = div().w_full().min_w_0().flex().flex_col().gap(px(8.0));
+        for disk in metrics.disks.iter().take(MONITOR_MAX_MOUNTS) {
+            let pct = normalized_percent(disk.percent).or_else(|| {
+                (disk.total > 0)
+                    .then(|| capacity_percent(disk.used, disk.total))
+                    .flatten()
+            });
+            let detail = (disk.total > 0).then(|| format_compact_capacity(disk.used, disk.total));
+            rows = rows.child(render_capacity_meter_row(
+                disk.mount_point.clone(),
+                true,
+                detail,
+                pct,
+                tokens,
+                &render.mono_font_family,
+            ));
+        }
+        card = card.child(rows);
+    }
+
+    Some(card)
+}
+
+fn render_gpu_summary_card(
+    metrics: &ResourceMetrics,
+    render: &MonitorRenderContext,
+) -> Option<Div> {
+    if metrics.gpus.is_empty() {
+        return None;
+    }
+    let tokens = &render.tokens;
+    let mut rows = div().w_full().min_w_0().flex().flex_col().gap(px(8.0));
+    for gpu in metrics.gpus.iter().take(MONITOR_MAX_GPUS) {
+        let capacity = gpu
+            .memory_used
+            .zip(gpu.memory_total)
+            .filter(|&(_, total)| total > 0);
+        let detail = capacity.map(|(used, total)| format_compact_capacity(used, total));
+        let pct = normalized_percent(gpu.utilization_percent)
+            .or_else(|| normalized_percent(gpu.memory_percent))
+            .or_else(|| capacity.and_then(|(used, total)| capacity_percent(used, total)));
+        let label = if gpu.name.trim().is_empty() {
+            gpu_label(gpu)
+        } else {
+            format!("GPU {} · {}", gpu.index, gpu.name.trim())
+        };
+        rows = rows.child(render_capacity_meter_row(
+            label,
+            false,
+            detail,
+            pct,
+            tokens,
+            &render.mono_font_family,
+        ));
+    }
+    Some(
+        monitor_card(tokens)
+            .gap(px(8.0))
+            .child(card_section_label(
+                &render.i18n.t("profiler.panel.gpus"),
+                tokens,
+            ))
+            .child(rows),
+    )
+}
+
+fn render_capacity_meter_row(
+    label: String,
+    mono_label: bool,
+    detail: Option<String>,
+    percent: Option<f64>,
+    tokens: &ThemeTokens,
+    mono_font_family: &SharedString,
+) -> Div {
+    let ui = tokens.ui;
+    let level = percent_level(percent);
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .child(
+            div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .items_baseline()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .truncate()
+                        .text_size(px(tokens.metrics.ui_text_xs))
+                        .text_color(rgb(ui.text))
+                        .when(mono_label, |el| el.font_family(mono_font_family.clone()))
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_baseline()
+                        .gap(px(6.0))
+                        .font_family(mono_font_family.clone())
+                        .font_features(oxideterm_gpui_ui::tabular_nums_features())
+                        .when_some(detail, |row, detail| {
+                            row.child(
+                                div()
+                                    .text_size(px(tokens.metrics.ui_text_2xs))
+                                    .text_color(rgb(ui.text_muted))
+                                    .child(detail),
+                            )
+                        })
+                        .child(
+                            div()
+                                .min_w(px(30.0))
+                                .text_align(gpui::TextAlign::Right)
+                                .text_size(px(tokens.metrics.ui_text_xs))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(usage_value_color(level, &ui))
+                                .child(format_percent_compact(percent)),
+                        ),
+                ),
+        )
+        .child(render_usage_bar(percent, level, tokens, 4.5))
+}
+
+fn render_top_processes_card(
+    metrics: &ResourceMetrics,
+    render: &MonitorRenderContext,
+) -> Option<Div> {
+    if metrics.top_processes.is_empty() {
+        return None;
+    }
+    let tokens = &render.tokens;
+    let ui = tokens.ui;
+    let top: Vec<_> = metrics
+        .top_processes
+        .iter()
+        .take(MONITOR_MAX_TOP_PROCESSES)
+        .collect();
+    let max_mem = top
+        .iter()
+        .map(|proc| proc.memory_percent)
+        .fold(0.0_f64, f64::max)
+        .max(1.0);
+    let row_radius = if tokens.is_modern_shell() {
+        tokens.radii.modern_row().min(6.0)
+    } else {
+        tokens.radii.sm
+    };
+
+    let mut list = div().w_full().min_w_0().flex().flex_col().gap(px(3.0));
+    for proc in top {
+        let level = percent_level(Some(proc.memory_percent));
+        let bar_fraction = (proc.memory_percent / max_mem).clamp(0.06, 1.0) as f32;
+        let bar_tint = {
+            let base = match level {
+                MonitorValueLevel::Critical => ui.error,
+                MonitorValueLevel::Warning => ui.warning,
+                _ => ui.accent,
+            };
+            rgba((base << 8) | if ui.is_light() { 0x14 } else { 0x1c })
+        };
+        list = list.child(
+            div()
+                .relative()
+                .w_full()
+                .min_w_0()
+                .h(px(24.0))
+                .rounded(px(row_radius))
+                .overflow_hidden()
+                .child(
+                    // Subtle right-anchored proportion bar makes relative memory share scannable.
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left_0()
+                        .w(relative(bar_fraction))
+                        .bg(bar_tint),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .size_full()
+                        .px(px(6.0))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .text_size(px(tokens.metrics.ui_text_xs))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(rgb(ui.text))
+                                .child(proc.command.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .font_family(render.mono_font_family.clone())
+                                .font_features(oxideterm_gpui_ui::tabular_nums_features())
+                                .child(
+                                    div()
+                                        .text_size(px(tokens.metrics.ui_text_2xs))
+                                        .text_color(rgb(ui.text_muted))
+                                        .child(format!("#{}", proc.pid)),
+                                )
+                                .child(
+                                    div()
+                                        .min_w(px(38.0))
+                                        .text_align(gpui::TextAlign::Right)
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(usage_value_color(level, &ui))
+                                        .child(format!("{:.1}%", proc.memory_percent)),
+                                ),
+                        ),
+                ),
+        );
+    }
+
+    Some(
+        monitor_card(tokens)
+            .gap(px(6.0))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(card_section_label(
+                        &render.i18n.t("profiler.panel.top_processes"),
+                        tokens,
+                    ))
+                    .child(
+                        div()
+                            .text_size(px(tokens.metrics.ui_text_2xs))
+                            .text_color(rgb(ui.text_muted))
+                            .child(render.i18n.t("profiler.panel.memory")),
+                    ),
+            )
+            .child(list),
+    )
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -852,102 +1583,10 @@ pub(super) fn probe_description(
     text
 }
 
-fn compact_row(height: f32) -> Div {
-    div()
-        .w_full()
-        .min_w_0()
-        .h(px(height))
-        .px(px(COMPACT_MONITOR_ROW_SIDE_PADDING))
-        .flex()
-        .items_center()
-        .gap_2()
-}
-
-fn compact_section_label(label: &str, render: &CompactMonitorRenderContext) -> Div {
-    div()
-        .min_w_0()
-        .truncate()
-        .text_size(px(render.tokens.metrics.ui_text_2xs))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(rgb(render.tokens.ui.text_secondary))
-        .child(render.i18n.t(label))
-}
-
-fn render_bandwidth(
-    rx: Option<&str>,
-    tx: Option<&str>,
-    rx_active: bool,
-    tx_active: bool,
-    render: &CompactMonitorRenderContext,
-) -> Div {
-    let theme = render.tokens.ui;
-    let mut values = div()
-        .min_w_0()
-        .flex()
-        .items_center()
-        .gap_2()
-        .font_family(render.mono_font_family.clone())
-        .text_color(rgb(theme.text_muted));
-    for (arrow, value, active) in [('↓', rx, rx_active), ('↑', tx, tx_active)] {
-        if let Some(value) = value {
-            values = values.child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(rgb(if active { theme.text } else { theme.text_muted }))
-                    .child(format!("{arrow} {value}")),
-            );
-        }
-    }
-    values.when(rx.is_none() && tx.is_none(), |values| values.child("—"))
-}
-
-fn render_bandwidth_row(label: Div, rates: Div, height: f32, layout: CompactMonitorLayout) -> Div {
-    match layout {
-        CompactMonitorLayout::Inline => compact_row(height)
-            .justify_between()
-            .child(label.flex_1())
-            .child(rates),
-        CompactMonitorLayout::Stacked => compact_row(COMPACT_MONITOR_STACKED_ROW_HEIGHT)
-            .flex_col()
-            .items_start()
-            .justify_center()
-            .gap_1()
-            .child(label.w_full())
-            .child(rates.w_full()),
-    }
-}
-
 fn monitor_source_label(i18n: &I18n, source: MetricsSource) -> String {
     format!(
         "{}: {}",
         i18n.t("profiler.panel.source"),
         i18n.t(metrics_source_label_key(source))
     )
-}
-
-fn monitor_section_label_key(kind: MonitorSectionKind) -> &'static str {
-    match kind {
-        MonitorSectionKind::CpuCores => "profiler.detail.cpu_cores",
-        MonitorSectionKind::Mounts => "profiler.panel.mounts",
-        MonitorSectionKind::Gpus => "profiler.panel.gpus",
-        MonitorSectionKind::Interfaces => "profiler.panel.interfaces",
-        MonitorSectionKind::TopProcesses => "profiler.panel.top_processes",
-    }
-}
-
-fn compact_monitor_layout_for_width(sidebar_width: f32) -> CompactMonitorLayout {
-    if sidebar_width <= COMPACT_MONITOR_STACKED_LAYOUT_MAX_WIDTH {
-        CompactMonitorLayout::Stacked
-    } else {
-        CompactMonitorLayout::Inline
-    }
-}
-
-fn compact_monitor_list_identity(connection_id: &str, layout: CompactMonitorLayout) -> String {
-    let mode = match layout {
-        CompactMonitorLayout::Inline => "inline",
-        CompactMonitorLayout::Stacked => "stacked",
-    };
-    format!("host-tools-monitor:{connection_id}:{mode}")
 }

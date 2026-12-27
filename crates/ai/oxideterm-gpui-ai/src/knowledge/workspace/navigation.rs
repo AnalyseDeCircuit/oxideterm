@@ -154,6 +154,7 @@ impl KnowledgeWorkspaceView {
         };
         let action_inset =
             (KNOWLEDGE_NAVIGATOR_ACTION_SIZE - KNOWLEDGE_NAVIGATOR_ACTION_ICON_SIZE) / 2.0;
+        let modern = self.tokens.is_modern_shell();
         div()
             .h(px(self.tokens.metrics.ui_button_lg_height))
             .flex_none()
@@ -163,13 +164,23 @@ impl KnowledgeWorkspaceView {
             .pl(px(self.tokens.spacing.two - action_inset))
             .pr(px(self.tokens.spacing.two))
             .border_b_1()
-            .border_color(rgb(self.tokens.ui.border))
+            .border_color(if modern {
+                oxideterm_gpui_ui::hairline_divider_color(&self.tokens, self.has_background)
+            } else {
+                rgb(self.tokens.ui.border)
+            })
             .bg(if self.has_background {
                 oxideterm_gpui_ui::color_for_background(
-                    self.tokens.ui.bg_panel,
+                    if modern {
+                        self.tokens.ui.bg
+                    } else {
+                        self.tokens.ui.bg_panel
+                    },
                     true,
                     oxideterm_gpui_ui::theme_glass_card_background_alpha(&self.tokens),
                 )
+            } else if modern {
+                rgb(self.tokens.ui.bg)
             } else {
                 rgb(self.tokens.ui.bg_secondary)
             })

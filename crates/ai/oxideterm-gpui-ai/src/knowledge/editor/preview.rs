@@ -183,8 +183,11 @@ impl KnowledgeDocumentEditor {
         } else {
             tokens.ui.text_muted
         });
+        let modern = tokens.is_modern_shell();
         let hover_bg = if open {
             rgba((tokens.ui.accent << 8) | 0x24)
+        } else if modern {
+            oxideterm_gpui_ui::control_soft_hover_color(&tokens)
         } else {
             rgba((tokens.ui.bg_hover << 8) | 0x99)
         };
@@ -193,7 +196,11 @@ impl KnowledgeDocumentEditor {
             .id(id)
             .h(px(KNOWLEDGE_FORMAT_BUTTON_SIZE))
             .px(px(5.0))
-            .rounded(px(tokens.radii.sm))
+            .rounded(px(if modern {
+                tokens.radii.modern_row()
+            } else {
+                tokens.radii.sm
+            }))
             .flex_none()
             .flex()
             .items_center()

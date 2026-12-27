@@ -169,12 +169,26 @@ pub fn ai_agent_footer(tokens: &ThemeTokens) -> Div {
 }
 
 pub fn ai_agent_autonomy_group(tokens: &ThemeTokens) -> Div {
+    let modern = tokens.is_modern_shell();
     div()
         .flex()
         .items_center()
         .gap(px(tokens.spacing.one))
-        .rounded(px(tokens.radii.lg))
-        .bg(rgb(tokens.ui.bg_hover))
+        .rounded(px(if modern {
+            tokens.radii.lg
+        } else {
+            tokens.radii.lg
+        }))
+        .when(modern, |group| {
+            group
+                .border_1()
+                .border_color(crate::surface::control_border_color(tokens))
+        })
+        .bg(if modern {
+            crate::surface::control_soft_fill_color(tokens)
+        } else {
+            rgb(tokens.ui.bg_hover)
+        })
         .p(px(tokens.spacing.one / 2.0))
 }
 
@@ -186,11 +200,16 @@ pub fn ai_agent_autonomy_option(
     disabled: bool,
     icon: impl IntoElement,
 ) -> Div {
+    let modern = tokens.is_modern_shell();
     div()
         .flex()
         .items_center()
         .gap(px(tokens.spacing.one + tokens.spacing.one / 2.0))
-        .rounded(px(tokens.radii.md))
+        .rounded(px(if modern {
+            oxideterm_theme::UiRadii::modern_concentric(tokens.radii.lg, tokens.spacing.one / 2.0)
+        } else {
+            tokens.radii.md
+        }))
         .px(px(tokens.spacing.two + tokens.spacing.one / 2.0))
         .py(px(tokens.spacing.one))
         .text_size(px(ai_text_xs(tokens)))
@@ -201,7 +220,15 @@ pub fn ai_agent_autonomy_option(
             rgb(tokens.ui.text_muted)
         })
         .when(active, |option| {
-            option.bg(rgb(tokens.ui.bg_active)).shadow_sm()
+            if modern {
+                option
+                    .bg(rgb(tokens.ui.bg_elevated))
+                    .border_1()
+                    .border_color(crate::surface::control_border_color(tokens))
+                    .shadow(crate::surface::modern_pill_shadow(tokens))
+            } else {
+                option.bg(rgb(tokens.ui.bg_active)).shadow_sm()
+            }
         })
         .opacity(if disabled { 0.5 } else { 1.0 })
         .cursor_pointer()
@@ -251,13 +278,26 @@ pub fn ai_agent_task_textarea(
     editor: impl IntoElement,
     disabled: bool,
 ) -> Div {
+    let modern = tokens.is_modern_shell();
     div()
         .w_full()
         .max_h(px(AI_AGENT_TASK_TEXTAREA_MAX_HEIGHT))
-        .rounded(px(tokens.radii.lg))
+        .rounded(px(if modern {
+            tokens.radii.modern_menu()
+        } else {
+            tokens.radii.lg
+        }))
         .border_1()
-        .border_color(rgb(tokens.ui.border))
-        .bg(rgb(tokens.ui.bg_hover))
+        .border_color(if modern {
+            crate::surface::control_border_color(tokens)
+        } else {
+            rgb(tokens.ui.border)
+        })
+        .bg(if modern {
+            crate::surface::control_field_fill_color(tokens)
+        } else {
+            rgb(tokens.ui.bg_hover)
+        })
         .px(px(tokens.spacing.three))
         .py(px(tokens.spacing.two))
         .text_size(px(tokens.metrics.ui_text_sm))
@@ -291,11 +331,16 @@ pub fn ai_agent_start_button(
     disabled: bool,
     icon: impl IntoElement,
 ) -> Div {
+    let modern = tokens.is_modern_shell();
     div()
         .flex()
         .items_center()
         .gap(px(tokens.spacing.one + tokens.spacing.one / 2.0))
-        .rounded(px(tokens.radii.md))
+        .rounded(px(if modern {
+            tokens.radii.modern_capsule(26.0)
+        } else {
+            tokens.radii.md
+        }))
         .bg(rgb(tokens.ui.accent))
         .px(px(tokens.spacing.three))
         .py(px(tokens.spacing.one + tokens.spacing.one / 2.0))
@@ -309,11 +354,20 @@ pub fn ai_agent_start_button(
 }
 
 pub fn ai_agent_collapsible_panel(tokens: &ThemeTokens) -> Div {
+    let modern = tokens.is_modern_shell();
     div()
         .overflow_hidden()
-        .rounded(px(tokens.radii.lg))
+        .rounded(px(if modern {
+            tokens.radii.modern_menu()
+        } else {
+            tokens.radii.lg
+        }))
         .border_1()
-        .border_color(rgb(tokens.ui.border))
+        .border_color(if modern {
+            crate::surface::hairline_divider_color(tokens, false)
+        } else {
+            rgb(tokens.ui.border)
+        })
 }
 
 pub fn ai_agent_panel_header(
@@ -323,6 +377,17 @@ pub fn ai_agent_panel_header(
     chevron: impl IntoElement,
     icon: impl IntoElement,
 ) -> Div {
+    let modern = tokens.is_modern_shell();
+    let outer_radius = if modern {
+        tokens.radii.modern_menu()
+    } else {
+        tokens.radii.lg
+    };
+    let hover_bg = if modern {
+        crate::surface::control_soft_hover_color(tokens)
+    } else {
+        rgb(tokens.ui.bg_active)
+    };
     div()
         .w_full()
         .flex()
@@ -330,15 +395,19 @@ pub fn ai_agent_panel_header(
         .gap(px(tokens.spacing.two))
         // Browser disclosure panels clip the painted header into the parent
         // radius. Keep the native header from leaving square corner pixels.
-        .rounded_t(px(rounded_shell_child_radius(tokens.radii.lg)))
-        .bg(rgb(tokens.ui.bg_hover))
+        .rounded_t(px(rounded_shell_child_radius(outer_radius)))
+        .bg(if modern {
+            crate::surface::control_soft_fill_color(tokens)
+        } else {
+            rgb(tokens.ui.bg_hover)
+        })
         .px(px(tokens.spacing.three))
         .py(px(tokens.spacing.two))
         .text_size(px(tokens.metrics.ui_text_sm))
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(tokens.ui.text))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(tokens.ui.bg_active)))
+        .hover(move |style| style.bg(hover_bg))
         .child(chevron)
         .child(icon)
         .child(title.into())
@@ -403,11 +472,24 @@ pub fn ai_agent_card(
     title: impl Into<String>,
     content: impl IntoElement,
 ) -> Div {
+    let modern = tokens.is_modern_shell();
     div()
-        .rounded(px(tokens.radii.lg))
+        .rounded(px(if modern {
+            tokens.radii.modern_menu()
+        } else {
+            tokens.radii.lg
+        }))
         .border_1()
-        .border_color(rgb(tokens.ui.border))
-        .bg(bg_alpha(tokens, tokens.ui.bg_hover, 0x99))
+        .border_color(if modern {
+            crate::surface::hairline_divider_color(tokens, false)
+        } else {
+            rgb(tokens.ui.border)
+        })
+        .bg(if modern {
+            rgb(tokens.ui.bg_secondary)
+        } else {
+            bg_alpha(tokens, tokens.ui.bg_hover, 0x99)
+        })
         .p(px(tokens.spacing.three))
         .flex()
         .flex_col()
@@ -432,7 +514,11 @@ pub fn ai_agent_metric_cell(
     value: impl IntoElement,
 ) -> Div {
     div()
-        .rounded(px(tokens.radii.md))
+        .rounded(px(if tokens.is_modern_shell() {
+            tokens.radii.modern_row()
+        } else {
+            tokens.radii.md
+        }))
         .bg(rgb(tokens.ui.bg))
         .px(px(tokens.spacing.two + tokens.spacing.one / 2.0))
         .py(px(tokens.spacing.two))
@@ -453,7 +539,11 @@ pub fn ai_agent_review_badge(
 ) -> Div {
     let tone = review_tone(assessment);
     div()
-        .rounded_full()
+        .rounded(px(if tokens.is_modern_shell() {
+            tokens.radii.modern_capsule(20.0)
+        } else {
+            999.0
+        }))
         .border_1()
         .border_color(tone_border(tokens, tone, AI_CHIP_BORDER_ALPHA))
         .bg(tone_bg(tokens, tone, AI_CHIP_BG_ALPHA))
@@ -516,9 +606,18 @@ pub fn ai_agent_step_header(
 }
 
 pub fn ai_agent_code_badge(tokens: &ThemeTokens, label: impl Into<String>) -> Div {
+    let modern = tokens.is_modern_shell();
     div()
-        .rounded(px(tokens.radii.md))
-        .bg(rgb(tokens.ui.bg_hover))
+        .rounded(px(if modern {
+            tokens.radii.modern_row()
+        } else {
+            tokens.radii.md
+        }))
+        .bg(if modern {
+            crate::surface::control_soft_fill_color(tokens)
+        } else {
+            rgb(tokens.ui.bg_hover)
+        })
         .px(px(tokens.spacing.one + tokens.spacing.one / 2.0))
         .py(px(tokens.spacing.one / 2.0))
         .text_size(px(ai_text_xs(tokens)))
@@ -557,7 +656,11 @@ pub fn ai_agent_empty_log(
 
 pub fn ai_agent_approval_bar(tokens: &ThemeTokens, title: impl IntoElement) -> Div {
     div()
-        .rounded(px(tokens.radii.lg))
+        .rounded(px(if tokens.is_modern_shell() {
+            tokens.radii.modern_menu()
+        } else {
+            tokens.radii.lg
+        }))
         .border_1()
         .border_color(tone_border(tokens, AiTone::Amber, AI_CHIP_BORDER_ALPHA))
         .bg(tone_bg(tokens, AiTone::Amber, 0x0d))
@@ -569,9 +672,18 @@ pub fn ai_agent_approval_bar(tokens: &ThemeTokens, title: impl IntoElement) -> D
 }
 
 pub fn ai_agent_approval_item(tokens: &ThemeTokens, header: impl IntoElement) -> Div {
+    let modern = tokens.is_modern_shell();
     div()
-        .rounded(px(tokens.radii.md))
-        .bg(rgb(tokens.ui.bg_hover))
+        .rounded(px(if modern {
+            tokens.radii.modern_row()
+        } else {
+            tokens.radii.md
+        }))
+        .bg(if modern {
+            crate::surface::control_soft_fill_color(tokens)
+        } else {
+            rgb(tokens.ui.bg_hover)
+        })
         .px(px(tokens.spacing.three))
         .py(px(tokens.spacing.two))
         .flex()
@@ -594,7 +706,11 @@ pub fn ai_agent_approval_args(
             20.0
         }))
         .overflow_y_scroll()
-        .rounded(px(tokens.radii.md))
+        .rounded(px(if tokens.is_modern_shell() {
+            tokens.radii.modern_row()
+        } else {
+            tokens.radii.md
+        }))
         .bg(rgb(tokens.ui.bg))
         .p(px(tokens.spacing.one + tokens.spacing.one / 2.0))
         .text_size(px(ai_text_2xs(tokens)))
@@ -607,7 +723,11 @@ pub fn ai_agent_control_bar(tokens: &ThemeTokens) -> Div {
     div()
         .pt(px(tokens.spacing.two))
         .border_t_1()
-        .border_color(rgb(tokens.ui.border))
+        .border_color(if tokens.is_modern_shell() {
+            crate::surface::hairline_divider_color(tokens, false)
+        } else {
+            rgb(tokens.ui.border)
+        })
         .flex()
         .items_center()
         .gap(px(tokens.spacing.three))
@@ -659,19 +779,29 @@ pub fn ai_agent_icon_button(
     icon: impl IntoElement,
     tone: Option<AiTone>,
 ) -> Div {
+    let modern = tokens.is_modern_shell();
+    let hover_bg = if modern {
+        crate::surface::control_soft_hover_color(tokens)
+    } else {
+        rgb(tokens.ui.bg_hover)
+    };
     div()
         .size(px(28.0))
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(tokens.radii.md))
+        .rounded(px(if modern {
+            tokens.radii.modern_row()
+        } else {
+            tokens.radii.md
+        }))
         .text_color(if let Some(tone) = tone {
             rgb(tone_color(tokens, tone))
         } else {
             rgb(tokens.ui.text_muted)
         })
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(tokens.ui.bg_hover)))
+        .hover(move |style| style.bg(hover_bg))
         .child(icon)
 }
 
@@ -683,7 +813,11 @@ pub fn ai_agent_summary_block(
 ) -> Div {
     let tone = summary_tone(kind);
     div()
-        .rounded(px(tokens.radii.lg))
+        .rounded(px(if tokens.is_modern_shell() {
+            tokens.radii.modern_menu()
+        } else {
+            tokens.radii.lg
+        }))
         .border_1()
         .border_color(tone_border(tokens, tone, AI_CHIP_BORDER_ALPHA))
         .bg(tone_bg(tokens, tone, 0x0d))
@@ -697,7 +831,11 @@ pub fn ai_agent_summary_block(
 pub fn ai_agent_history_section(tokens: &ThemeTokens) -> Div {
     div()
         .border_t_1()
-        .border_color(rgb(tokens.ui.border))
+        .border_color(if tokens.is_modern_shell() {
+            crate::surface::hairline_divider_color(tokens, false)
+        } else {
+            rgb(tokens.ui.border)
+        })
         .pt(px(tokens.spacing.three))
 }
 
@@ -710,18 +848,32 @@ pub fn ai_agent_history_row(
     actions: Option<impl IntoElement>,
     actions_visible: bool,
 ) -> Div {
+    let modern = tokens.is_modern_shell();
+    let hover_bg = if modern {
+        crate::surface::control_soft_hover_color(tokens)
+    } else {
+        rgb(tokens.ui.bg_active)
+    };
     div()
         .flex()
         .items_center()
         .gap(px(tokens.spacing.two))
-        .rounded(px(tokens.radii.md))
-        .bg(rgb(tokens.ui.bg_hover))
+        .rounded(px(if modern {
+            tokens.radii.modern_row()
+        } else {
+            tokens.radii.md
+        }))
+        .bg(if modern {
+            crate::surface::control_soft_fill_color(tokens)
+        } else {
+            rgb(tokens.ui.bg_hover)
+        })
         .px(px(tokens.spacing.two + tokens.spacing.one / 2.0))
         .py(px(tokens.spacing.one + tokens.spacing.one / 2.0))
         .text_size(px(ai_text_xs(tokens)))
         .text_color(rgb(tokens.ui.text_muted))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(tokens.ui.bg_active)))
+        .hover(move |style| style.bg(hover_bg))
         .child(
             div()
                 .text_color(rgb(tone_color(tokens, summary_tone(status))))
@@ -754,11 +906,24 @@ pub fn ai_agent_history_row(
 }
 
 pub fn ai_agent_role_editor_card(tokens: &ThemeTokens) -> Div {
+    let modern = tokens.is_modern_shell();
     div()
-        .rounded(px(tokens.radii.lg))
+        .rounded(px(if modern {
+            tokens.radii.modern_menu()
+        } else {
+            tokens.radii.lg
+        }))
         .border_1()
-        .border_color(rgb(tokens.ui.border))
-        .bg(rgb(tokens.ui.bg_hover))
+        .border_color(if modern {
+            crate::surface::hairline_divider_color(tokens, false)
+        } else {
+            rgb(tokens.ui.border)
+        })
+        .bg(if modern {
+            rgb(tokens.ui.bg_secondary)
+        } else {
+            rgb(tokens.ui.bg_hover)
+        })
         .p(px(tokens.spacing.three))
         .flex()
         .flex_col()
@@ -774,13 +939,26 @@ pub fn ai_agent_form_label(tokens: &ThemeTokens, label: impl Into<String>) -> Di
 }
 
 pub fn ai_agent_form_input(tokens: &ThemeTokens, input: impl IntoElement) -> Div {
+    let modern = tokens.is_modern_shell();
     div()
         .h(px(28.0))
         .w_full()
-        .rounded(px(tokens.radii.md))
+        .rounded(px(if modern {
+            tokens.radii.modern_row()
+        } else {
+            tokens.radii.md
+        }))
         .border_1()
-        .border_color(rgb(tokens.ui.border))
-        .bg(rgb(tokens.ui.bg))
+        .border_color(if modern {
+            crate::surface::control_border_color(tokens)
+        } else {
+            rgb(tokens.ui.border)
+        })
+        .bg(if modern {
+            crate::surface::control_field_fill_color(tokens)
+        } else {
+            rgb(tokens.ui.bg)
+        })
         .px(px(tokens.spacing.two))
         .text_size(px(ai_text_xs(tokens)))
         .text_color(rgb(tokens.ui.text))
@@ -788,16 +966,33 @@ pub fn ai_agent_form_input(tokens: &ThemeTokens, input: impl IntoElement) -> Div
 }
 
 pub fn ai_agent_template_chip(tokens: &ThemeTokens, label: impl Into<String>) -> Div {
+    let modern = tokens.is_modern_shell();
+    let hover_bg = crate::surface::control_soft_hover_color(tokens);
     div()
-        .rounded(px(tokens.radii.md))
+        .rounded(px(if modern {
+            tokens.radii.modern_capsule(20.0)
+        } else {
+            tokens.radii.md
+        }))
         .border_1()
-        .border_color(rgb(tokens.ui.border))
-        .bg(rgb(tokens.ui.bg))
-        .px(px(tokens.spacing.one))
+        .border_color(if modern {
+            crate::surface::control_border_color(tokens)
+        } else {
+            rgb(tokens.ui.border)
+        })
+        .bg(if modern {
+            crate::surface::control_soft_fill_color(tokens)
+        } else {
+            rgb(tokens.ui.bg)
+        })
+        .px(px(if modern { 7.0 } else { tokens.spacing.one }))
         .py(px(tokens.spacing.one / 2.0))
         .text_size(px(ai_text_2xs(tokens)))
         .text_color(rgb(tokens.ui.text_muted))
         .cursor_pointer()
-        .hover(|style| style.text_color(rgb(tokens.ui.accent)))
+        .hover(move |style| {
+            let style = style.text_color(rgb(tokens.ui.accent));
+            if modern { style.bg(hover_bg) } else { style }
+        })
         .child(label.into())
 }

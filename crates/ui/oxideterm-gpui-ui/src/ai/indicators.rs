@@ -12,6 +12,12 @@ pub fn ai_status_indicator(
     icon: impl IntoElement,
     active: bool,
 ) -> Div {
+    let modern = tokens.is_modern_shell();
+    let hover_bg = if modern {
+        crate::surface::control_soft_hover_color(tokens)
+    } else {
+        bg_alpha(tokens, tokens.ui.accent, AI_CHIP_BG_ALPHA)
+    };
     // Tool availability is fixed semantic data. Let the model selector absorb
     // row compression instead of clipping the tool count behind a width cap.
     div()
@@ -19,9 +25,16 @@ pub fn ai_status_indicator(
         .flex_none()
         .items_center()
         .gap(px(tokens.spacing.one))
-        .rounded(px(tokens.radii.md))
-        .px(px(tokens.spacing.one))
+        .rounded(px(if modern {
+            tokens.radii.modern_capsule(20.0)
+        } else {
+            tokens.radii.md
+        }))
+        .px(px(if modern { 6.0 } else { tokens.spacing.one }))
         .py(px(tokens.spacing.one / 2.0))
+        .when(modern && active, |chip| {
+            chip.bg(crate::surface::control_soft_fill_color(tokens))
+        })
         .text_size(px(ai_text_2xs(tokens)))
         .font_weight(FontWeight::MEDIUM)
         .text_color(if active {
@@ -31,11 +44,7 @@ pub fn ai_status_indicator(
         })
         .opacity(if active { 1.0 } else { 0.7 })
         .cursor_pointer()
-        .hover(|style| {
-            style
-                .bg(bg_alpha(tokens, tokens.ui.accent, AI_CHIP_BG_ALPHA))
-                .text_color(rgb(tokens.ui.text))
-        })
+        .hover(move |style| style.bg(hover_bg).text_color(rgb(tokens.ui.text)))
         .child(div().flex_none().child(icon))
         .child(div().whitespace_nowrap().child(label.into()))
 }
@@ -46,7 +55,13 @@ pub fn ai_safety_indicator(
     label: impl Into<String>,
     icon: impl IntoElement,
 ) -> Div {
+    let modern = tokens.is_modern_shell();
     let bypass = mode == AiSafetyMode::Bypass;
+    let hover_bg = if modern {
+        crate::surface::control_soft_hover_color(tokens)
+    } else {
+        bg_alpha(tokens, tokens.ui.accent, AI_CHIP_BG_ALPHA)
+    };
     div()
         .flex()
         .flex_none()
@@ -55,8 +70,12 @@ pub fn ai_safety_indicator(
         .overflow_hidden()
         .items_center()
         .gap(px(tokens.spacing.one))
-        .rounded(px(tokens.radii.md))
-        .px(px(tokens.spacing.one))
+        .rounded(px(if modern {
+            tokens.radii.modern_capsule(20.0)
+        } else {
+            tokens.radii.md
+        }))
+        .px(px(if modern { 6.0 } else { tokens.spacing.one }))
         .py(px(tokens.spacing.one / 2.0))
         .text_size(px(ai_text_2xs(tokens)))
         .font_weight(FontWeight::MEDIUM)
@@ -72,11 +91,7 @@ pub fn ai_safety_indicator(
                 .bg(tone_bg(tokens, AiTone::Amber, AI_CHIP_BG_ALPHA))
         })
         .when(!bypass, |indicator| {
-            indicator.hover(|style| {
-                style
-                    .bg(bg_alpha(tokens, tokens.ui.accent, AI_CHIP_BG_ALPHA))
-                    .text_color(rgb(tokens.ui.text))
-            })
+            indicator.hover(move |style| style.bg(hover_bg).text_color(rgb(tokens.ui.text)))
         })
         .child(div().flex_none().child(icon))
         .child(div().min_w_0().truncate().child(label.into()))
@@ -199,13 +214,23 @@ mod tests {
 }
 
 pub fn ai_context_popover(tokens: &ThemeTokens) -> Div {
+    let modern = tokens.is_modern_shell();
     let popover =
         crate::surface::material_surface(tokens, div(), crate::surface::MaterialRole::Popover)
             .w(px(AI_CONTEXT_POPOVER_WIDTH))
             .overflow_hidden()
-            .rounded(px(tokens.radii.md))
+            .rounded(px(if modern {
+                tokens.radii.modern_menu()
+            } else {
+                tokens.radii.md
+            }))
+            .when(modern, |el| el.clip_rounded())
             .border_1()
-            .border_color(bg_alpha(tokens, tokens.ui.border, AI_HEADER_BORDER_ALPHA))
+            .border_color(if modern {
+                crate::surface::modern_popover_border_color(tokens)
+            } else {
+                bg_alpha(tokens, tokens.ui.border, AI_HEADER_BORDER_ALPHA)
+            })
             // Keep wheel input local to the popover, matching browser popover
             // scroll chaining rules even when the compact panel has no scrollbar.
             .on_scroll(|_, _, cx| cx.stop_propagation());
@@ -282,19 +307,28 @@ pub fn ai_model_selector_trigger(
     chevron: impl IntoElement,
     ready: bool,
 ) -> Div {
+    let modern = tokens.is_modern_shell();
     div()
         .flex()
         .min_w_0()
         .items_center()
         .gap(px(tokens.spacing.two))
-        .rounded(px(tokens.radii.md))
+        .rounded(px(if modern {
+            tokens.radii.modern_row()
+        } else {
+            tokens.radii.md
+        }))
         .border_1()
-        .border_color(bg_alpha(
-            tokens,
-            tokens.ui.border,
-            AI_CHAT_INPUT_BORDER_ALPHA,
-        ))
-        .bg(bg_alpha(tokens, tokens.ui.bg_card, 0x99))
+        .border_color(if modern {
+            crate::surface::control_border_color(tokens)
+        } else {
+            bg_alpha(tokens, tokens.ui.border, AI_CHAT_INPUT_BORDER_ALPHA)
+        })
+        .bg(if modern {
+            crate::surface::control_soft_fill_color(tokens)
+        } else {
+            bg_alpha(tokens, tokens.ui.bg_card, 0x99)
+        })
         .px(px(tokens.spacing.two))
         .py(px(tokens.spacing.one))
         .cursor_pointer()
@@ -330,6 +364,7 @@ pub fn ai_model_selector_trigger(
 }
 
 pub fn ai_model_selector_panel(tokens: &ThemeTokens, up: bool) -> Div {
+    let modern = tokens.is_modern_shell();
     let panel =
         crate::surface::material_surface(tokens, div(), crate::surface::MaterialRole::Popover)
             .absolute()
@@ -338,13 +373,18 @@ pub fn ai_model_selector_panel(tokens: &ThemeTokens, up: bool) -> Div {
             .when(up, |panel| panel.bottom_full().mb(px(tokens.spacing.one)))
             .when(!up, |panel| panel.top_full().mt(px(tokens.spacing.one)))
             .overflow_hidden()
-            .rounded(px(tokens.radii.md))
+            .rounded(px(if modern {
+                tokens.radii.modern_menu()
+            } else {
+                tokens.radii.md
+            }))
+            .when(modern, |el| el.clip_rounded())
             .border_1()
-            .border_color(bg_alpha(
-                tokens,
-                tokens.ui.border,
-                AI_CHAT_INPUT_BORDER_ALPHA,
-            ));
+            .border_color(if modern {
+                crate::surface::modern_popover_border_color(tokens)
+            } else {
+                bg_alpha(tokens, tokens.ui.border, AI_CHAT_INPUT_BORDER_ALPHA)
+            });
     crate::surface::theme_overlay_surface_shadow(panel, tokens)
 }
 

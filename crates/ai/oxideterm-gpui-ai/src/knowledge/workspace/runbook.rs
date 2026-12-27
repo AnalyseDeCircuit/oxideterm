@@ -197,11 +197,29 @@ impl KnowledgeWorkspaceView {
                             .flex()
                             .items_center()
                             .gap(px(5.0))
-                            .rounded(px(self.tokens.radii.sm))
+                            .rounded(px(if self.tokens.is_modern_shell() {
+                                self.tokens.radii.modern_capsule(24.0)
+                            } else {
+                                self.tokens.radii.sm
+                            }))
                             .border_1()
-                            .border_color(rgb(self.tokens.ui.border))
-                            .bg(rgb(self.tokens.ui.bg))
-                            .hover(|style| style.bg(rgb(self.tokens.ui.bg_hover)))
+                            .border_color(if self.tokens.is_modern_shell() {
+                                oxideterm_gpui_ui::control_border_color(&self.tokens)
+                            } else {
+                                rgb(self.tokens.ui.border)
+                            })
+                            .bg(if self.tokens.is_modern_shell() {
+                                oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
+                            } else {
+                                rgb(self.tokens.ui.bg)
+                            })
+                            .hover(|style| {
+                                style.bg(if self.tokens.is_modern_shell() {
+                                    oxideterm_gpui_ui::control_soft_hover_color(&self.tokens)
+                                } else {
+                                    rgb(self.tokens.ui.bg_hover)
+                                })
+                            })
                             .cursor_pointer()
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -424,6 +442,12 @@ impl KnowledgeWorkspaceView {
             );
 
         let target_picker = self.runbook.target_picker_open.then(|| {
+            let modern = self.tokens.is_modern_shell();
+            let hover_bg = if modern {
+                oxideterm_gpui_ui::control_soft_hover_color(&self.tokens)
+            } else {
+                rgb(self.tokens.ui.bg_hover)
+            };
             let targets = (self.bindings.run_targets)(cx);
             let mut list = div()
                 .w_full()
@@ -436,7 +460,11 @@ impl KnowledgeWorkspaceView {
                 .flex_wrap()
                 .gap(px(6.0))
                 .border_b_1()
-                .border_color(rgb(self.tokens.ui.border))
+                .border_color(if modern {
+                    oxideterm_gpui_ui::hairline_divider_color(&self.tokens, false)
+                } else {
+                    rgb(self.tokens.ui.border)
+                })
                 .bg(rgb(self.tokens.ui.bg));
 
             for (index, option) in targets.into_iter().enumerate() {
@@ -456,19 +484,44 @@ impl KnowledgeWorkspaceView {
                         .flex()
                         .items_center()
                         .gap(px(5.0))
-                        .rounded(px(self.tokens.radii.sm))
+                        .rounded(px(if modern {
+                            self.tokens.radii.modern_capsule(24.0)
+                        } else {
+                            self.tokens.radii.sm
+                        }))
                         .border_1()
-                        .border_color(rgb(if is_selected {
-                            self.tokens.ui.accent
+                        .border_color(if is_selected {
+                            if modern {
+                                rgba((self.tokens.ui.accent << 8) | 0x45)
+                            } else {
+                                rgb(self.tokens.ui.accent)
+                            }
+                        } else if modern {
+                            oxideterm_gpui_ui::control_border_color(&self.tokens)
                         } else {
-                            self.tokens.ui.border
-                        }))
-                        .bg(rgb(if is_selected {
-                            self.tokens.ui.bg_active
+                            rgb(self.tokens.ui.border)
+                        })
+                        .bg(if modern {
+                            if is_selected {
+                                rgba(
+                                    (self.tokens.ui.accent << 8)
+                                        | if self.tokens.ui.is_light() {
+                                            0x1a
+                                        } else {
+                                            0x26
+                                        },
+                                )
+                            } else {
+                                oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
+                            }
                         } else {
-                            self.tokens.ui.bg_secondary
-                        }))
-                        .hover(|style| style.bg(rgb(self.tokens.ui.bg_hover)))
+                            rgb(if is_selected {
+                                self.tokens.ui.bg_active
+                            } else {
+                                self.tokens.ui.bg_secondary
+                            })
+                        })
+                        .hover(move |style| style.bg(hover_bg))
                         .cursor_pointer()
                         .on_mouse_down(
                             MouseButton::Left,

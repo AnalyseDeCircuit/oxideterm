@@ -27,7 +27,6 @@ impl CatalogView {
         let has_background = self.environment.has_background;
         let (
             view_mode,
-            status,
             row_action_menu,
             view_mode_menu_open,
             sort_menu_open,
@@ -38,7 +37,6 @@ impl CatalogView {
             let session_manager = self.session_manager.read(cx);
             (
                 session_manager.view_mode,
-                session_manager.status.clone(),
                 (!session_manager.show_group_manager)
                     .then(|| session_manager.row_action_menu.clone())
                     .flatten(),
@@ -76,21 +74,6 @@ impl CatalogView {
                 surface.child(self.render_session_manager_batch_bar(has_background, cx))
             })
             .child(div().flex_1().min_h(px(0.0)).min_w(px(0.0)).child(content))
-            .when_some(status, |surface, status| {
-                surface.child(
-                    div()
-                        .h(px(32.0))
-                        .flex()
-                        .items_center()
-                        .px_4()
-                        .border_t_1()
-                        .border_color(theme_border(theme.border, has_background))
-                        .bg(theme_bg(theme.bg, has_background))
-                        .text_size(px(self.tokens.metrics.ui_text_sm))
-                        .text_color(rgb(theme.accent))
-                        .child(status),
-                )
-            })
             .when_some(row_action_menu, |surface, menu| {
                 let menu =
                     self.render_session_manager_row_action_menu(menu, window, has_background, cx);
@@ -833,18 +816,10 @@ impl CatalogView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = self.tokens.ui;
         let has_background = self.environment.has_background;
         let items = std::mem::take(&mut self.environment.items);
         let body = self.render_session_manager_sidebar_tree(items, cx);
-        let (
-            row_action_menu,
-            sort_menu_open,
-            show_batch_move,
-            has_selection,
-            multi_select_active,
-            status,
-        ) = {
+        let (row_action_menu, sort_menu_open, show_batch_move, has_selection, multi_select_active) = {
             let manager = self.session_manager.read(cx);
             (
                 manager.row_action_menu.clone(),
@@ -852,7 +827,6 @@ impl CatalogView {
                 manager.show_batch_move,
                 !manager.selected_items.is_empty(),
                 manager.is_multi_select_active(),
-                manager.status.clone(),
             )
         };
         div()
@@ -864,26 +838,6 @@ impl CatalogView {
             .child(div().flex_1().min_h(px(0.0)).child(body))
             .when(multi_select_active, |surface| {
                 surface.child(self.render_session_manager_sidebar_batch_bar(cx))
-            })
-            .when(!multi_select_active, |surface| {
-                surface.when_some(status, |surface, status| {
-                    surface.child(
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .h(px(32.0))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .px(px(self.tokens.spacing.three))
-                            .border_t_1()
-                            .border_color(self.workspace_chrome_divider())
-                            .bg(self.environment.sidebar_background)
-                            .text_size(px(self.tokens.metrics.ui_text_xs))
-                            .text_color(rgb(theme.accent))
-                            .child(status),
-                    )
-                })
             })
             .child(
                 div()

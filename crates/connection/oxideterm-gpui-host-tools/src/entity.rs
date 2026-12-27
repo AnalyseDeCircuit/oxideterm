@@ -223,8 +223,7 @@ pub struct HostToolsEntity {
     pub(crate) topology_drag: Option<TopologyDragState>,
     pub topology_menu: Option<TopologyNodeMenuState>,
     pub(crate) runtime_canvas: crate::topology::RuntimeCanvasState,
-    compact_monitor_list_state: ListState,
-    compact_monitor_list_cache: RefCell<VirtualListSignatureCache>,
+    monitor_scroll_handle: gpui::ScrollHandle,
     pub(crate) process_view: RefCell<Option<crate::health::process::ProcessView>>,
     paused_monitor: Option<Box<PausedMonitor>>,
     monitor_expanded_cpu_connections: RefCell<HashSet<String>>,
@@ -572,15 +571,7 @@ impl HostToolsEntity {
             topology_drag: None,
             topology_menu: None,
             runtime_canvas: crate::topology::RuntimeCanvasState::default(),
-            compact_monitor_list_state: tauri_virtual_list_state(
-                0,
-                ListAlignment::Top,
-                TauriVirtualListSpec::new(
-                    px(COMPACT_MONITOR_LIST_ESTIMATED_ROW_HEIGHT),
-                    COMPACT_MONITOR_LIST_OVERSCAN,
-                ),
-            ),
-            compact_monitor_list_cache: RefCell::new(VirtualListSignatureCache::default()),
+            monitor_scroll_handle: gpui::ScrollHandle::new(),
             process_view: RefCell::new(None),
             paused_monitor: None,
             monitor_expanded_cpu_connections: RefCell::new(HashSet::new()),
@@ -983,21 +974,8 @@ impl HostToolsEntity {
         }
     }
 
-    pub(crate) fn compact_monitor_list_state(&self) -> ListState {
-        self.compact_monitor_list_state.clone()
-    }
-
-    pub(crate) fn sync_compact_monitor_list_signatures(&self, identity: &str, signatures: &[u64]) {
-        sync_tauri_variable_list_state_by_signatures(
-            &self.compact_monitor_list_state,
-            &mut self.compact_monitor_list_cache.borrow_mut(),
-            identity,
-            signatures,
-            TauriVirtualListSpec::new(
-                px(COMPACT_MONITOR_LIST_ESTIMATED_ROW_HEIGHT),
-                COMPACT_MONITOR_LIST_OVERSCAN,
-            ),
-        );
+    pub(crate) fn monitor_scroll_handle(&self) -> gpui::ScrollHandle {
+        self.monitor_scroll_handle.clone()
     }
 
     pub fn request_profiler_refresh(&mut self, connection_id: String, cx: &mut Context<Self>) {

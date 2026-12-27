@@ -79,8 +79,14 @@ impl AiAssistantSidebarView {
             } else {
                 rgba((self.tokens.ui.border << 8) | 0xcc)
             };
+            let modern = self.tokens.is_modern_shell();
             let accent_border = rgb(self.tokens.ui.accent);
-            let inner_radius = (self.tokens.radii.md - 1.0).max(0.0);
+            let tile_radius = if modern {
+                self.tokens.radii.modern_row()
+            } else {
+                self.tokens.radii.md
+            };
+            let inner_radius = (tile_radius - 1.0).max(0.0);
             let tile = self
                 .agent_control(
                     format!("ai-image-{}-{draft}", image.id),
@@ -88,10 +94,18 @@ impl AiAssistantSidebarView {
                     div()
                         .size(px(tile_size))
                         .overflow_hidden()
-                        .rounded(px(self.tokens.radii.md))
+                        .rounded(px(tile_radius))
                         .border_1()
-                        .border_color(border_color)
-                        .bg(rgb(self.tokens.ui.bg_panel))
+                        .border_color(if modern {
+                            oxideterm_gpui_ui::control_border_color(&self.tokens)
+                        } else {
+                            border_color
+                        })
+                        .bg(if modern {
+                            rgb(self.tokens.ui.bg_secondary)
+                        } else {
+                            rgb(self.tokens.ui.bg_panel)
+                        })
                         .cursor_pointer()
                         .hover(move |style| style.border_color(accent_border))
                         .child(
@@ -258,19 +272,32 @@ impl AiAssistantSidebarView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(
+                    .child({
+                        let modern = self.tokens.is_modern_shell();
+                        let preview_radius = if modern {
+                            oxideterm_theme::UiRadii::modern_concentric(
+                                self.tokens.radii.modern_modal(),
+                                12.0,
+                            )
+                        } else {
+                            self.tokens.radii.md
+                        };
                         div()
-                            .rounded(px(self.tokens.radii.md))
-                            .bg(rgb(self.tokens.ui.bg_panel))
+                            .rounded(px(preview_radius))
+                            .bg(if modern {
+                                rgb(self.tokens.ui.bg_secondary)
+                            } else {
+                                rgb(self.tokens.ui.bg_panel)
+                            })
                             .overflow_hidden()
                             .child(
                                 gpui::img(preview.image)
                                     .w(px(display_w))
                                     .h(px(display_h))
-                                    .rounded(px(self.tokens.radii.md))
+                                    .rounded(px(preview_radius))
                                     .object_fit(gpui::ObjectFit::Contain),
-                            ),
-                    ),
+                            )
+                    }),
             );
 
         gpui::deferred(oxideterm_gpui_ui::modal::staged_dialog_overlay(

@@ -92,6 +92,7 @@ impl AiBackgroundTaskView {
             let run_label = self
                 .i18n
                 .t_count("ai.background_tasks.run_count", task.run_count as u64);
+            let modern = self.tokens.is_modern_shell();
             rows = rows.child(
                 div()
                     .w_full()
@@ -101,8 +102,16 @@ impl AiBackgroundTaskView {
                     .items_center()
                     .gap(px(6.0))
                     .px(px(6.0))
-                    .rounded(px(self.tokens.radii.sm))
-                    .bg(rgba((self.tokens.ui.border << 8) | 0x0d))
+                    .rounded(px(if modern {
+                        self.tokens.radii.modern_row()
+                    } else {
+                        self.tokens.radii.sm
+                    }))
+                    .bg(if modern {
+                        oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
+                    } else {
+                        rgba((self.tokens.ui.border << 8) | 0x0d)
+                    })
                     .child(Self::render_lucide_icon(
                         LucideIcon::Clock,
                         12.0,
