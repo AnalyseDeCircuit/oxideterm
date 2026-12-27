@@ -470,12 +470,8 @@ impl VideoDecoder {
                 for y in 0..height {
                     let row = if self.stride < 0 { height - 1 - y } else { y };
                     let src = std::slice::from_raw_parts(data.add(row * stride), width * 4);
-                    for (src, dst) in src
-                        .chunks_exact(4)
-                        .zip(bgra[y * width * 4..(y + 1) * width * 4].chunks_exact_mut(4))
-                    {
-                        dst.copy_from_slice(&[src[0], src[1], src[2], 255]);
-                    }
+                    let dst = &mut bgra[y * width * 4..(y + 1) * width * 4];
+                    oxideterm_pixels::Transform::ForceOpaque.copy(src, dst);
                 }
                 let image = image::RgbaImage::from_raw(self.raw_width, self.raw_height, bgra)
                     .ok_or(MediaError::Unsupported)?;

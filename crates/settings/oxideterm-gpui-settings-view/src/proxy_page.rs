@@ -568,7 +568,7 @@ impl ProxyPresentation<'_> {
 
         self.settings_card(
             "settings_view.network.routing",
-            "settings_view.network.routing_hint",
+            "",
             rows,
         )
     }

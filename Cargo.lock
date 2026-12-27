@@ -7421,6 +7421,7 @@ dependencies = [
  "objc2-core-video",
  "objc2-foundation 0.3.2",
  "oxideterm-image-decoder",
+ "oxideterm-pixels",
  "tempfile",
  "thiserror 2.0.20",
  "windows 0.62.2",
@@ -8279,6 +8280,7 @@ dependencies = [
  "oxideterm-gpui-ui",
  "oxideterm-i18n",
  "oxideterm-ide-fs",
+ "oxideterm-pixels",
  "oxideterm-plugin-host-api",
  "oxideterm-plugin-protocol",
  "oxideterm-plugin-registry",
@@ -8351,6 +8353,7 @@ dependencies = [
  "oxideterm-gpui-ui",
  "oxideterm-i18n",
  "oxideterm-pcm-audio",
+ "oxideterm-pixels",
  "oxideterm-public-mcp",
  "oxideterm-remote-desktop",
  "oxideterm-theme",
@@ -8466,6 +8469,7 @@ name = "oxideterm-gpui-shell"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "gpui_platform_apple",
  "oxideterm-editor-core",
  "oxideterm-gpui-ui",
  "oxideterm-i18n",
@@ -8746,6 +8750,7 @@ dependencies = [
  "fast_image_resize",
  "image",
  "jpeg-decoder",
+ "oxideterm-pixels",
  "png",
 ]
 
@@ -8840,6 +8845,10 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "tracing",
 ]
+
+[[package]]
+name = "oxideterm-pixels"
+version = "0.1.0"
 
 [[package]]
 name = "oxideterm-plugin-host-api"
@@ -9053,6 +9062,7 @@ dependencies = [
  "oxideterm-forwarding",
  "oxideterm-ide-core",
  "oxideterm-ide-fs",
+ "oxideterm-pixels",
  "oxideterm-plugin-registry",
  "oxideterm-public-mcp",
  "oxideterm-quick-commands",
@@ -9100,6 +9110,7 @@ dependencies = [
  "oxideterm-atomic-file",
  "oxideterm-audit",
  "oxideterm-environment",
+ "oxideterm-pixels",
  "oxideterm-remote-surface",
  "serde",
  "serde_json",
@@ -9116,6 +9127,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "memmap2",
+ "oxideterm-pixels",
  "rustix",
  "uuid",
  "windows-sys 0.61.2",
@@ -9594,7 +9606,7 @@ dependencies = [
 name = "oxideterm-trzsz"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "flate2",
  "md5 0.7.0",
  "memchr",

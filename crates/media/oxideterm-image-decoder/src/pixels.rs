@@ -3,9 +3,7 @@ use image::RgbaImage;
 
 /// Convert owned RGBA pixels to the byte order used by the native image atlas.
 pub fn to_bgra(pixels: &mut [u8]) {
-    for pixel in pixels.chunks_exact_mut(4) {
-        pixel.swap(0, 2);
-    }
+    oxideterm_pixels::Transform::SwapRedBlue.apply(pixels);
 }
 pub fn rotate(pixels: RgbaImage, quarter_turns: u8) -> RgbaImage {
     match quarter_turns % 4 {

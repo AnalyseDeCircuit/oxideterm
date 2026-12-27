@@ -1,4 +1,6 @@
 use crate::{ShellContent, host::FrameSource};
+#[cfg(test)]
+mod tests;
 use gpui::{
     AnyElement, App, Context, CursorStyle, FocusHandle, Focusable, MouseButton, Window, div,
     prelude::*, px,
@@ -187,6 +189,7 @@ impl Render for WorkspaceShell {
             .flatten();
         let nav_on_left = !env.swap_sidebars && (left_rail.is_some() || left.drawer.is_some());
         let nav_on_right = env.swap_sidebars && (right_rail.is_some() || right.drawer.is_some());
+        let round_left = nav_on_left && !slots.flush_active_leading_tab;
         let sheet_bg = gpui::rgb(env.tokens.ui.bg);
         let (sheet_border, internal_seam) = modern_sheet_border_and_seam(&env.tokens, solid_chrome);
         let main_content = div()
@@ -223,7 +226,7 @@ impl Render for WorkspaceShell {
                 // the inner corner where the workbench meets docked navigation,
                 // unless the active first tab sits flush above it and absorbs
                 // that corner into one continuous vertical left edge.
-                .when(nav_on_left && !slots.flush_active_leading_tab, |sheet| {
+                .when(round_left, |sheet| {
                     sheet
                         .rounded_tl(px(sheet_radius))
                         .clip_rounded()
@@ -286,9 +289,33 @@ impl Render for WorkspaceShell {
                 .min_w(px(env.tokens.metrics.min_main_width))
                 .min_h_0()
                 .h_full()
+                .relative()
                 .flex()
                 .flex_col()
                 .when(solid_chrome, |gutter| gutter.bg(env.chrome_background))
+                .when(
+                    !solid_chrome && (round_left || nav_on_right) && sheet_radius > 0.,
+                    |gutter| {
+                        // Extend the rail tint only outside the clipped sheet. A negative
+                        // spread makes a rounded hole; offset it to pin the hole's outer
+                        // corner to the sheet, keeping the other three edges out of view.
+                        let radius = px(sheet_radius);
+                        let dx = if round_left { radius } else { -radius };
+                        gutter.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .when(round_left, |corner| corner.left_0())
+                                .when(nav_on_right, |corner| corner.right_0())
+                                .size(radius * 2.)
+                                .shadow(vec![
+                                    gpui::BoxShadow::new(dx, radius, env.chrome_background.into())
+                                        .spread_radius(-radius)
+                                        .inset(),
+                                ]),
+                        )
+                    },
+                )
                 .child(sheet)
         } else {
             div()

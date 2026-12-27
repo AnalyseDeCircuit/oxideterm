@@ -177,7 +177,7 @@ impl SettingsControls<'_> {
                     weight_with_preview,
                     self.bool_row(
                         "settings_view.terminal.font_ligatures",
-                        "settings_view.terminal.font_ligatures_hint",
+                        "",
                         settings.terminal.font_ligatures,
                         set_font_ligatures,
                         cx,
@@ -185,14 +185,14 @@ impl SettingsControls<'_> {
                     self.font_size_row(settings, cx),
                     self.decimal_row(
                         "settings_view.terminal.character_spacing",
-                        "settings_view.terminal.character_spacing_hint",
+                        "",
                         SettingsInput::TerminalCharacterSpacing,
                         compact_decimal(settings.terminal.character_spacing),
                         cx,
                     ),
                     self.decimal_row(
                         "settings_view.terminal.line_height",
-                        "settings_view.terminal.line_height_hint",
+                        "",
                         SettingsInput::TerminalLineHeight,
                         compact_decimal(settings.terminal.line_height),
                         cx,
@@ -200,24 +200,24 @@ impl SettingsControls<'_> {
                 ]);
                 self.settings_card(
                     "settings_view.terminal.font",
-                    "settings_view.terminal.font_hint",
+                    "",
                     rows,
                 )
             }
             TerminalSettingsSection::DisplayBehavior => self.settings_card(
                 "settings_view.terminal.display_behavior",
-                "settings_view.terminal.display_behavior_hint",
+                "",
                 self.separated_settings_rows(vec![
                     self.decimal_row(
                         "settings_view.terminal.padding_horizontal",
-                        "settings_view.terminal.padding_horizontal_hint",
+                        "",
                         SettingsInput::TerminalPaddingHorizontal,
                         settings.terminal.padding_horizontal.to_string(),
                         cx,
                     ),
                     self.decimal_row(
                         "settings_view.terminal.padding_vertical",
-                        "settings_view.terminal.padding_vertical_hint",
+                        "",
                         SettingsInput::TerminalPaddingVertical,
                         settings.terminal.padding_vertical.to_string(),
                         cx,
@@ -230,7 +230,7 @@ impl SettingsControls<'_> {
                     } else {
                         self.bool_row(
                             "settings_view.terminal.smooth_scroll",
-                            "settings_view.terminal.smooth_scroll_hint",
+                            "",
                             settings.terminal.smooth_scroll,
                             set_terminal_smooth_scroll,
                             cx,
@@ -255,7 +255,7 @@ impl SettingsControls<'_> {
                     } else {
                         self.select_setting_row(
                             "settings_view.terminal.bell_style",
-                            "settings_view.terminal.bell_style_hint",
+                            "",
                             SettingsSelect::TerminalBellStyle,
                             terminal_bell_style_label(settings.terminal.bell_style, &self.i18n),
                             self.tokens.metrics.settings_select_width,
@@ -292,7 +292,7 @@ impl SettingsControls<'_> {
                 let mut rows = vec![
                     self.select_setting_row(
                         "settings_view.terminal.cursor_style",
-                        "settings_view.terminal.cursor_style_hint",
+                        "",
                         SettingsSelect::TerminalCursorStyle,
                         cursor_style_label(settings.terminal.cursor_style, &self.i18n),
                         self.tokens.metrics.settings_select_width,
@@ -300,7 +300,7 @@ impl SettingsControls<'_> {
                     ),
                     self.bool_row(
                         "settings_view.terminal.cursor_blink",
-                        "settings_view.terminal.cursor_blink_hint",
+                        "",
                         settings.terminal.cursor_blink,
                         set_terminal_cursor_blink,
                         cx,
@@ -352,7 +352,7 @@ impl SettingsControls<'_> {
                         ),
                         self.decimal_row(
                             "settings_view.terminal.cursor_trail_opacity",
-                            "settings_view.terminal.cursor_trail_opacity_hint",
+                            "",
                             SettingsInput::TerminalCursorTrailOpacity,
                             compact_decimal(trail.opacity),
                             cx,
@@ -392,7 +392,7 @@ impl SettingsControls<'_> {
                 self.separated_settings_rows(vec![
                     self.bool_row(
                         "settings_view.terminal.command_marks",
-                        "settings_view.terminal.command_marks_hint",
+                        "",
                         settings.terminal.command_marks.enabled,
                         set_command_marks_enabled,
                         cx,
@@ -426,7 +426,7 @@ impl SettingsControls<'_> {
                     ),
                     self.bool_row(
                         "settings_view.terminal.highlight_tab_on_new_output",
-                        "settings_view.terminal.highlight_tab_on_new_output_hint",
+                        "",
                         settings.terminal.highlight_tab_on_new_output,
                         set_highlight_tab_on_new_output,
                         cx,
@@ -452,14 +452,14 @@ impl SettingsControls<'_> {
                 let mut rows = self.separated_settings_rows(vec![
                     self.bool_row(
                         "settings_view.terminal.in_band_transfer.enabled",
-                        "settings_view.terminal.in_band_transfer.enabled_hint",
+                        "",
                         settings.terminal.in_band_transfer.enabled,
                         set_in_band_transfer_enabled,
                         cx,
                     ),
                     self.bool_row(
                         "settings_view.terminal.in_band_transfer.allow_directory",
-                        "settings_view.terminal.in_band_transfer.allow_directory_hint",
+                        "",
                         settings.terminal.in_band_transfer.allow_directory,
                         set_in_band_transfer_allow_directory,
                         cx,
@@ -555,7 +555,7 @@ impl SettingsControls<'_> {
                         ),
                         self.select_setting_row(
                             "settings_view.terminal.kermit.conflict",
-                            "settings_view.terminal.kermit.conflict_hint",
+                            "",
                             SettingsSelect::KermitConflict,
                             kermit_conflict_label(kermit.conflict, &self.i18n),
                             self.tokens.metrics.settings_select_width,
@@ -563,7 +563,7 @@ impl SettingsControls<'_> {
                         ),
                         self.bool_row(
                             "settings_view.terminal.kermit.recursive",
-                            "settings_view.terminal.kermit.recursive_hint",
+                            "",
                             kermit.recursive,
                             set_kermit_recursive,
                             cx,
@@ -862,7 +862,7 @@ impl SettingsControls<'_> {
                 }
                 rows.push(self.bool_row(
                     "settings_view.terminal.copy_on_select",
-                    "settings_view.terminal.copy_on_select_hint",
+                    "",
                     settings.terminal.copy_on_select,
                     set_copy_on_select,
                     cx,
@@ -1089,7 +1089,7 @@ impl SettingsControls<'_> {
 
         self.setting_row(
             "settings_view.terminal.font_size",
-            "settings_view.terminal.font_size_hint",
+            "",
             control,
             cx,
         )

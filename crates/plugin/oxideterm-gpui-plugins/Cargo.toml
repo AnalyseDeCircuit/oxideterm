@@ -12,6 +12,7 @@ default = []
 plugin-wasm-runtime = ["oxideterm-plugin-host-api/wasm-runtime"]
 
 [dependencies]
+oxideterm-pixels.workspace = true
 async-trait.workspace = true
 base64.workspace = true
 chrono.workspace = true

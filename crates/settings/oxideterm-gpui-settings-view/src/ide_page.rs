@@ -31,7 +31,7 @@ impl SettingsControls<'_> {
         match section {
             SettingsSectionId::IdeEditing => self.settings_card(
                 "settings_view.ide.editing",
-                "settings_view.ide.editing_hint",
+                "",
                 self.separated_settings_rows(vec![
                     self.bool_row(
                         "settings_view.ide.auto_save",
@@ -42,7 +42,7 @@ impl SettingsControls<'_> {
                     ),
                     self.bool_row(
                         "settings_view.ide.word_wrap",
-                        "settings_view.ide.word_wrap_hint",
+                        "",
                         settings.ide.word_wrap,
                         set_ide_word_wrap,
                         cx,
@@ -77,7 +77,7 @@ impl SettingsControls<'_> {
             .child(
                 self.select_setting_row(
                     "settings_view.ide.font_family",
-                    "settings_view.ide.font_family_hint",
+                    "",
                     SettingsSelect::IdeFontFamily,
                     settings
                         .ide
@@ -111,7 +111,7 @@ impl SettingsControls<'_> {
             .gap(px(12.0))
             .child(self.select_setting_row(
                 "settings_view.ide.cjk_font_family",
-                "settings_view.ide.cjk_font_family_hint",
+                "",
                 SettingsSelect::IdeCjkFontFamily,
                 if custom_cjk {
                     self.i18n.t("settings_view.terminal.cjk_font_custom")
@@ -195,7 +195,7 @@ impl SettingsControls<'_> {
         ]);
         self.settings_card(
             "settings_view.ide.editor_typography",
-            "settings_view.ide.editor_typography_hint",
+            "",
             rows,
         )
     }

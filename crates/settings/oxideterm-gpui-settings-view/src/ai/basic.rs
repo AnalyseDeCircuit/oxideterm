@@ -66,7 +66,7 @@ pub(crate) fn basic_section(
                 vec![
                     controls.setting_row(
                         "settings_view.ai.enable",
-                        "settings_view.ai.enable_hint",
+                        "",
                         switch(controls.tokens, "ai-enabled", String::new(), enabled)
                             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                                 let request = if !enabled && !confirmed {

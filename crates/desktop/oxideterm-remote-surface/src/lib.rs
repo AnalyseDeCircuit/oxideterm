@@ -98,16 +98,16 @@ impl HostMapping {
     /// compromised peer, no borrowed slice aliases the shared pixels.
     pub fn read_opaque_bgra(&self, offset: usize, output: &mut [u8], rgba: bool) -> io::Result<()> {
         let ptr = self.0.pixels(offset, output.len())?;
-        let (pixels, tail) = output.as_chunks_mut::<4>();
-        if !tail.is_empty() {
+        if !output.len().is_multiple_of(4) {
             return Err(invalid());
         }
-        for (i, pixel) in pixels.iter_mut().enumerate() {
-            // SAFETY: each four-byte load is within the checked range. The
-            // value is copied before inspecting any component.
-            let [a, g, b, _] = unsafe { ptr.add(i * 4).cast::<[u8; 4]>().read() };
-            *pixel = if rgba { [b, g, a, 255] } else { [a, g, b, 255] };
-        }
+        let transform = if rgba {
+            oxideterm_pixels::Transform::RgbaToOpaqueBgra
+        } else {
+            oxideterm_pixels::Transform::ForceOpaque
+        };
+        // SAFETY: pixels() checked the entire mapped range; output is private.
+        unsafe { transform.copy_from_ptr(ptr, output) };
         Ok(())
     }
 

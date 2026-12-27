@@ -18,3 +18,9 @@ oxideterm-gpui-ui.workspace = true
 oxideterm-theme.workspace = true
 oxideterm-settings.workspace = true
 oxideterm-i18n.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_apple = { workspace = true, features = ["test-support"] }

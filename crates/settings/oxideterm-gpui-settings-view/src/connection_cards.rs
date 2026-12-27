@@ -17,7 +17,7 @@ impl SettingsControls<'_> {
         match section {
             ConnectionsDefaults => self.settings_card(
                 "settings_view.connections.title",
-                "settings_view.connections.description",
+                "",
                 self.separated_settings_rows(vec![
                     self.connection_labeled_input(
                         "settings_view.connections.default_username",
@@ -51,7 +51,7 @@ impl SettingsControls<'_> {
                 "",
                 vec![self.bool_row(
                     "settings_view.connections.show_connection_type_badges",
-                    "settings_view.connections.show_connection_type_badges_hint",
+                    "",
                     self.settings.sidebar_ui.show_connection_type_badges,
                     |settings, enabled| settings.sidebar_ui.show_connection_type_badges = enabled,
                     cx,
@@ -59,7 +59,7 @@ impl SettingsControls<'_> {
             ),
             ConnectionsIdleTimeout => self.settings_card(
                 "settings_view.connections.idle_timeout.title",
-                "settings_view.connections.idle_timeout.description",
+                "",
                 vec![self.connection_idle_timeout_control(self.settings, cx)],
             ),
             ConnectionsRetention => {
@@ -78,7 +78,7 @@ impl SettingsControls<'_> {
                     "",
                     vec![self.setting_row(
                         "settings_view.connections.retention.label",
-                        "settings_view.connections.retention.hint",
+                        "",
                         control,
                         cx,
                     )],
@@ -88,7 +88,6 @@ impl SettingsControls<'_> {
                 let host_tools = &self.settings.host_tools;
                 let width = self.tokens.metrics.settings_select_width;
                 let row = |label: &'static str,
-                           hint: &'static str,
                            interval: Option<(SettingsSelect, u64)>,
                            enabled: bool,
                            setter: fn(&mut PersistedSettings, bool)| {
@@ -107,12 +106,11 @@ impl SettingsControls<'_> {
                             ))
                         })
                         .child(self.toggle_control(label, enabled, setter, self.dispatch.clone()));
-                    self.setting_row(label, hint, control.into_any_element(), cx)
+                    self.setting_row(label, "", control.into_any_element(), cx)
                 };
                 let rows = vec![
                     row(
                         "settings_view.connections.host_tools.monitor_interval",
-                        "settings_view.connections.host_tools.monitor_interval_hint",
                         Some((
                             SettingsSelect::MonitorSamplingInterval,
                             host_tools.monitor_sampling_interval_secs,
@@ -122,7 +120,6 @@ impl SettingsControls<'_> {
                     ),
                     row(
                         "settings_view.connections.host_tools.gpu_interval",
-                        "settings_view.connections.host_tools.gpu_interval_hint",
                         Some((
                             SettingsSelect::GpuSamplingInterval,
                             host_tools.gpu_sampling_interval_secs,
@@ -132,7 +129,6 @@ impl SettingsControls<'_> {
                     ),
                     row(
                         "settings_view.connections.host_tools.processes_interval",
-                        "settings_view.connections.host_tools.processes_interval_hint",
                         Some((
                             SettingsSelect::ProcessesSamplingInterval,
                             host_tools.processes_sampling_interval_secs,
@@ -142,7 +138,6 @@ impl SettingsControls<'_> {
                     ),
                     row(
                         "settings_view.connections.host_tools.container_interval",
-                        "settings_view.connections.host_tools.container_interval_hint",
                         Some((
                             SettingsSelect::ContainerSamplingInterval,
                             host_tools.container_sampling_interval_secs,
@@ -152,7 +147,6 @@ impl SettingsControls<'_> {
                     ),
                     row(
                         "settings_view.connections.host_tools.services_interval",
-                        "settings_view.connections.host_tools.services_interval_hint",
                         Some((
                             SettingsSelect::ServicesSamplingInterval,
                             host_tools.services_sampling_interval_secs,
@@ -162,7 +156,6 @@ impl SettingsControls<'_> {
                     ),
                     row(
                         "settings_view.connections.host_tools.logs_interval",
-                        "settings_view.connections.host_tools.logs_interval_hint",
                         Some((
                             SettingsSelect::LogsSamplingInterval,
                             host_tools.logs_sampling_interval_secs,
@@ -172,7 +165,6 @@ impl SettingsControls<'_> {
                     ),
                     row(
                         "settings_view.connections.host_tools.ports_interval",
-                        "settings_view.connections.host_tools.ports_interval_hint",
                         Some((
                             SettingsSelect::PortsSamplingInterval,
                             host_tools.ports_sampling_interval_secs,
@@ -182,7 +174,6 @@ impl SettingsControls<'_> {
                     ),
                     row(
                         "settings_view.connections.host_tools.filesystems_interval",
-                        "settings_view.connections.host_tools.filesystems_interval_hint",
                         Some((
                             SettingsSelect::FilesystemsSamplingInterval,
                             host_tools.filesystems_sampling_interval_secs,
@@ -192,28 +183,24 @@ impl SettingsControls<'_> {
                     ),
                     row(
                         "sidebar.panels.tmux",
-                        "",
                         None,
                         host_tools.tmux_enabled,
                         |settings, enabled| settings.host_tools.tmux_enabled = enabled,
                     ),
                     row(
                         "sidebar.panels.schedules",
-                        "",
                         None,
                         host_tools.schedules_enabled,
                         |settings, enabled| settings.host_tools.schedules_enabled = enabled,
                     ),
                     row(
                         "sidebar.panels.packages",
-                        "",
                         None,
                         host_tools.packages_enabled,
                         |settings, enabled| settings.host_tools.packages_enabled = enabled,
                     ),
                     row(
                         "sidebar.panels.redis",
-                        "",
                         None,
                         host_tools.redis_enabled,
                         |settings, enabled| settings.host_tools.redis_enabled = enabled,

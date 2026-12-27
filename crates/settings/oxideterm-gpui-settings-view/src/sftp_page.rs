@@ -122,7 +122,7 @@ impl SettingsControls<'_> {
                     ),
                     self.bool_row(
                         "settings_view.sftp.follow_terminal_directory",
-                        "settings_view.sftp.follow_terminal_directory_hint",
+                        "",
                         settings.sftp.follow_terminal_directory,
                         |settings, enabled| settings.sftp.follow_terminal_directory = enabled,
                         cx,
@@ -136,7 +136,7 @@ impl SettingsControls<'_> {
                     ),
                     self.setting_row(
                         "settings_view.sftp.presentation",
-                        "settings_view.sftp.presentation_hint",
+                        "",
                         self.sftp_select_control(
                             SettingsSelect::SftpPresentation,
                             sftp_presentation_label(settings.sftp.presentation, self.i18n),
@@ -175,7 +175,7 @@ impl SettingsControls<'_> {
                 "",
                 vec![self.setting_row(
                     "settings_view.sftp.conflict",
-                    "settings_view.sftp.conflict_hint",
+                    "",
                     self.sftp_select_control(
                         SettingsSelect::SftpConflict,
                         conflict_label(settings.sftp.conflict_action, self.i18n),
@@ -222,7 +222,7 @@ impl SettingsControls<'_> {
         let performance_rows = vec![
             self.setting_row(
                 "settings_view.sftp.concurrent",
-                "settings_view.sftp.concurrent_hint",
+                "",
                 self.sftp_select_control(
                     SettingsSelect::SftpConcurrent,
                     sftp_transfer_count_label(self.i18n, settings.sftp.max_concurrent_transfers),
@@ -269,14 +269,14 @@ impl SettingsControls<'_> {
             ),
             self.bool_row(
                 "settings_view.sftp.external_edit_auto_upload",
-                "settings_view.sftp.external_edit_auto_upload_hint",
+                "",
                 settings.sftp.external_edit_auto_upload,
                 |settings, enabled| settings.sftp.external_edit_auto_upload = enabled,
                 cx,
             ),
             self.setting_row(
                 "settings_view.sftp.external_edit_conflict",
-                "settings_view.sftp.external_edit_conflict_hint",
+                "",
                 self.sftp_select_control(
                     SettingsSelect::SftpExternalEditConflict,
                     sftp_external_edit_conflict_label(

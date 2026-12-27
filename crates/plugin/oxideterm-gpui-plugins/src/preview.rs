@@ -610,9 +610,7 @@ async fn render_page(
         return Err(fail);
     }
     let mut pixels = image.into_raw();
-    for pixel in pixels.chunks_exact_mut(4) {
-        pixel.swap(0, 2);
-    }
+    oxideterm_pixels::Transform::SwapRedBlue.apply(&mut pixels);
     let image = image::RgbaImage::from_raw(w, h, pixels).ok_or(fail)?;
     let image = Arc::new(RenderImage::new(vec![image::Frame::new(image)]));
     let aspect = h as f32 / w as f32;

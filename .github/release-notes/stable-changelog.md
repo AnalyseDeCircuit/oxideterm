@@ -6,6 +6,61 @@ Stable releases are listed newest first. The release workflow combines each vers
 section with `stable-changelog.zh.md` as the bilingual changelog attached to the
 corresponding GitHub Release.
 
+## 2.7.0
+
+#### ✨ Key Highlights
+
+- **New Modern UI style**: Added a Modern visual style alongside Classic in Appearance settings, refreshing workspace chrome, concentric corners, floating terminal controls, and motion while keeping both styles switchable anytime.
+- **16 UI languages & natural plurals**: Added Indonesian, Turkish, Polish, Ukrainian, and Russian (PR [#1036](https://github.com/AnalyseDeCircuit/oxideterm/pull/1036)), powered by CLDR plural rules so counts read naturally across Western European and Slavic languages.
+- **End-to-end speed & lower memory use**: System-wide performance work spanning startup, idle GPU usage, long-running terminal memory, background-composited remote desktop rendering, and large directory browsing.
+- **Session log viewer & split-pane ergonomics**: Added a built-in read-only terminal session log browser ([#489](https://github.com/AnalyseDeCircuit/oxideterm/issues/489)), live split-ratio HUD, universal pane zoom, optional inactive-pane dimming, and tab environment colors.
+- **Stronger reconnects & redesigned Host Monitor**: Honored OpenSSH identity and agent policies ([#1035](https://github.com/AnalyseDeCircuit/oxideterm/issues/1035)), unified sleep/wake and route-change recovery, and rebuilt the Host Monitor for both Classic and Modern modes.
+
+#### 🎨 Modern UI Style & Workspace
+
+- **Switch between Classic and Modern anytime**: Pick Classic or Modern in **Settings → Appearance**. Users upgrading from an earlier release receive a one-time Modern prompt, which can also be reopened from the Command Palette at any time.
+- **Consistent corners & responsive feel**: In Modern mode, dialogs, confirmations, context menus, toasts, the Command Palette, and forms scale smoothly with your global corner radius (`0–16px`), paired with cohesive overlay entrance motion, button press feedback, and spring transitions on segmented controls.
+- **Cleaner workbench focus**: In Modern mode, the first tab aligns flush with the sidebar, the right tool rail tucks neatly into the workbench edge, the bottom terminal tools and command bar merge into a floating rounded bar, and RDP/VNC/SPICE controls dock at the top so the remote canvas fills the frame. Terminal and remote desktop content automatically clears large rounded window corners.
+- **Split-pane & tab productivity**: Dragging a split divider now shows a live ratio HUD; any pane type can be zoomed to full view; inactive panes can optionally dim to highlight focus; and tabs support environment color indicators to tell production and staging hosts apart at a glance.
+- **Redesigned Host Monitor**: Rebuilt the Host Tools Monitor for both Classic and Modern modes with host architecture and RTT pills at the top, side-by-side CPU (with sparkline and expandable per-core grid) and memory/cache cards, dual-series network telemetry, storage/GPU cards, and proportional process bars.
+- **Streamlined File Manager, Marketplace & Session Manager**: Split refresh and bookmark actions in the local File Manager toolbar and cleaned up inline filter/path inputs; redesigned the Plugin Marketplace into a responsive two-column card grid with clearer installed-plugin details; and removed the persistent bottom status bar in Session Manager to give lists more room.
+
+#### 🖥️ Terminal, Remote Desktop & Tools
+
+- **Built-in terminal session log viewer**: Browse and search recorded terminal session logs read-only inside OxideTerm without opening huge files in an external editor. ([#489](https://github.com/AnalyseDeCircuit/oxideterm/issues/489))
+- **Custom display names for CLI SSH sessions**: Pass `--name <title>` to `oxideterm ssh` to give temporary connections a recognizable title in the sidebar and CLI output, falling back to `username@host` when omitted or invalid. (PR [#1033](https://github.com/AnalyseDeCircuit/oxideterm/pull/1033))
+- **Smoother remote desktop off the UI thread**: Moved RDP, VNC, and SPICE frame composition to a background thread, negotiating shared-memory frame transport across macOS, Windows, and Linux and batching scroll/fill updates on Metal, D3D11, and WGPU so heavy sessions stay smooth without stalling the UI; frame delivery pauses automatically when a tab is hidden.
+- **Staged Plugin Marketplace upgrades**: Marketplace updates now download and verify packages in the background before atomically swapping active helper processes, with cancellation, interruption recovery, and hardened plugin activation, permissions, and execution caching.
+
+#### 🌍 Localization & Internationalization
+
+- **Expanded from 11 to 16 languages**: Added Bahasa Indonesia (`id`), Turkish (`tr`), Polish (`pl`), Ukrainian (`uk`), and Russian (`ru`, PR [#1036](https://github.com/AnalyseDeCircuit/oxideterm/pull/1036)), along with matching READMEs and synced 16-language cross-links.
+- **CLDR pluralization & catalog cleanup**: Added CLDR cardinal plural rules across 151 count families for accurate singular/plural forms in Western European and Slavic locales, backfilled ~205 missing translations across 8 existing languages, and fixed copy issues in Traditional Chinese, Korean, and Japanese.
+
+#### ⚡ Performance, Startup & Memory
+
+- **Faster startup & quieter idle frames**: Moved workspace setup and interactive local shell launches off the UI thread; idle windows render on demand instead of continuously burning GPU, and tab switching, live settings sliders, and Command Palette search feel snappier.
+- **Lower memory across long terminal sessions**: Fresh terminals allocate blank history lazily, long scrollback stays bounded, and idle SSH sessions release temporary decoder and recording buffers; high-throughput Serial, Telnet, Mosh, and tmux sessions stay responsive under load.
+- **Lighter large directories, AI & host panels**: Indexed large SFTP and local directories for smoother browsing and sorting; updated AI chat rows incrementally with on-demand tool details and windowed long Markdown code blocks; and added caching or paged virtualization to Session Manager, port forwarding, topology canvas, system services, and Docker/Kubernetes views.
+
+#### 🔐 Connections, Reliability & Fixes
+
+- **SSH stack upgrade & OpenSSH identity policy**: Upgraded to `russh 0.67.1` and `ssh-key 0.7.0`, and enforced host-specific identity restrictions and SSH agent preferences across config imports, jump chains, and connection pools so unrelated keys are not tried. ([#1035](https://github.com/AnalyseDeCircuit/oxideterm/issues/1035))
+- **Predictable sleep/wake & reconnect recovery**: After sleep or network/VPN route changes, OxideTerm waits for the network and underlying tunnel before recovering sessions; SFTP resumes only interrupted transfers, Mosh resumes automatically, and stalled Telnet, Serial, container, or BLE operations time out cleanly.
+- **Cleaner teardown & atomic vault writes**: Closing a terminal no longer drops SFTP or port forwards sharing the same SSH node, profile deletion and graceful exit clean up in order, and portable vault writes commit atomically to prevent corruption on interruption.
+- **Blocked recursive directory copies**: Local File Manager paste and drag-and-drop now reject copying a folder into itself with a localized error instead of recursing indefinitely. (PR [#1034](https://github.com/AnalyseDeCircuit/oxideterm/pull/1034))
+- **macOS & Windows platform fixes**: Fixed the macOS AccessKit Touch Bar crash when closing vault windows ([#1032](https://github.com/AnalyseDeCircuit/oxideterm/issues/1032)), fixed delayed password repainting on macOS lock screens and SSH challenges, and restored Windows tray icon recovery.
+- **Terminal, UI & transfer fixes**: Fixed vertical alignment of text and caret in the terminal search box, restored mouse-wheel scrolling in dropdown menus, fixed stale scroll artifacts during incremental terminal updates, and hardened X11 handshake timeouts and FTP/SCP/Kermit/trzsz transfer edge cases.
+
+#### 👥 Contributors
+
+Thank you to the external contributors to this release:
+
+- @qud0: Russian (`ru`) UI localization and Russian README (PR [#1036](https://github.com/AnalyseDeCircuit/oxideterm/pull/1036)).
+- @Chabuduo66: custom `--name` display name support for temporary `oxideterm ssh` CLI connections (PR [#1033](https://github.com/AnalyseDeCircuit/oxideterm/pull/1033)).
+- @borisxxz: preventing recursive local directory copies into the source directory (PR [#1034](https://github.com/AnalyseDeCircuit/oxideterm/pull/1034)).
+- @jim139129: fixing documentation links in GitHub's Contributing tab (PR [#1038](https://github.com/AnalyseDeCircuit/oxideterm/pull/1038)).
+
 ## 2.6.0
 
 #### ✨ Key Highlights

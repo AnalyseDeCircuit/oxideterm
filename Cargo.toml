@@ -78,6 +78,7 @@ members = [
   "crates/media/oxideterm-gpui-background",
   "crates/media/oxideterm-image-decoder",
   "crates/media/oxideterm-pcm-audio",
+  "crates/media/oxideterm-pixels",
 
   "crates/plugin/oxideterm-gpui-plugins",
   "crates/plugin/oxideterm-plugin-host-api",
@@ -237,6 +238,7 @@ oxideterm-mosh = { path = "crates/connection/oxideterm-mosh" }
 oxideterm-network-proxy = { path = "crates/connection/oxideterm-network-proxy" }
 oxideterm-notification-center = { path = "crates/foundation/oxideterm-notification-center" }
 oxideterm-pcm-audio = { path = "crates/media/oxideterm-pcm-audio", default-features = false }
+oxideterm-pixels = { path = "crates/media/oxideterm-pixels" }
 oxideterm-plugin-host-api = { path = "crates/plugin/oxideterm-plugin-host-api" }
 oxideterm-plugin-manifest = { path = "crates/plugin/oxideterm-plugin-manifest" }
 oxideterm-plugin-protocol = { path = "crates/plugin/oxideterm-plugin-protocol" }
@@ -597,6 +599,7 @@ tiny-skia = { opt-level = 3 }
 oxideterm-remote-desktop = { opt-level = 3 }
 oxideterm-gpui-remote-desktop = { opt-level = 3 }
 oxideterm-image-decoder = { opt-level = 3 }
+oxideterm-pixels = { opt-level = 3 }
 oxideterm-background-media = { opt-level = 3 }
 oxideterm-pcm-audio = { opt-level = 3 }
 fast_image_resize = { opt-level = 3 }
@@ -682,6 +685,9 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.oxideterm-image-decoder]
+opt-level = 2
+
+[profile.dev.package.oxideterm-pixels]
 opt-level = 2
 
 # Remote desktop decodes, normalizes, and uploads multi-megabyte framebuffers continuously in dev builds.

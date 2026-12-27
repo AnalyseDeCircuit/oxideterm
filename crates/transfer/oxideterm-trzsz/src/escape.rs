@@ -18,54 +18,101 @@ pub fn escape_chars_to_codes(escape_chars: &[Vec<String>]) -> Vec<EscapeCode> {
 }
 
 pub fn escape_data(data: &[u8], escape_codes: &[EscapeCode]) -> Vec<u8> {
-    if escape_codes.is_empty() {
-        return data.to_vec();
-    }
+    escaped(data, escape_codes).unwrap_or_else(|| data.to_vec())
+}
 
-    let mut buffer = Vec::with_capacity(data.len() * 2);
-    for value in data {
-        if let Some(escape_code) = escape_codes
-            .iter()
-            .find(|escape_code| *value == escape_code[0])
-        {
-            buffer.push(escape_code[1]);
-            buffer.push(escape_code[2]);
-        } else {
-            buffer.push(*value);
+// The sender already owns the chunk. Keep it when no byte needs quoting.
+pub(crate) fn escaped(data: &[u8], codes: &[EscapeCode]) -> Option<Vec<u8>> {
+    if codes.is_empty() {
+        return None;
+    }
+    let mut table = [None; 256];
+    for &[from, a, b] in codes.iter().rev() {
+        table[from as usize] = Some([a, b]);
+    }
+    let mut start = 0;
+    let mut out = Vec::new();
+    let mut quote = |i: usize| {
+        if start == 0 {
+            out.reserve(data.len() * 2);
+        }
+        out.extend_from_slice(&data[start..i]);
+        out.extend_from_slice(&table[data[i] as usize].unwrap());
+        start = i + 1;
+    };
+    match codes {
+        [a] => memchr::memchr_iter(a[0], data).for_each(quote),
+        [a, b] => memchr::memchr2_iter(a[0], b[0], data).for_each(quote),
+        [a, b, c] => memchr::memchr3_iter(a[0], b[0], c[0], data).for_each(quote),
+        _ => {
+            for (i, &byte) in data.iter().enumerate() {
+                if table[byte as usize].is_some() {
+                    quote(i);
+                }
+            }
         }
     }
-    buffer
+    if start == 0 {
+        return None;
+    }
+    out.extend_from_slice(&data[start..]);
+    Some(out)
 }
 
 pub fn unescape_data(data: &[u8], escape_codes: &[EscapeCode]) -> Vec<u8> {
     unescape_owned(data.to_vec(), escape_codes)
 }
 
-pub(crate) fn unescape_owned(mut data: Vec<u8>, escape_codes: &[EscapeCode]) -> Vec<u8> {
-    if escape_codes.is_empty() {
+pub(crate) fn unescape_owned(mut data: Vec<u8>, codes: &[EscapeCode]) -> Vec<u8> {
+    let Some(first) = codes.first() else {
         return data;
+    };
+    let prefix = first[1];
+    let mut suffixes = [None; 256];
+    let mut prefixes = [false; 256];
+    let mut single_prefix = true;
+    for &[from, a, b] in codes.iter().rev() {
+        single_prefix &= a == prefix;
+        prefixes[a as usize] = true;
+        suffixes[b as usize] = Some(from);
     }
-    // Each escape collapses two input bytes to one; the write cursor never overtakes the read cursor.
-    let mut dest = 0;
-    let mut source_index = 0;
-    while source_index < data.len() {
-        let escape_code = if source_index < data.len() - 1 {
-            escape_codes.iter().find(|escape_code| {
-                data[source_index] == escape_code[1] && data[source_index + 1] == escape_code[2]
-            })
-        } else {
-            None
-        };
 
-        if let Some(escape_code) = escape_code {
-            data[dest] = escape_code[0];
-            source_index += 2;
+    // A failed match consumes only the prefix: its suffix may start the next pair.
+    let (mut search, mut start, mut dest) = (0, 0, 0);
+    while search < data.len() {
+        let tail = &data[search..];
+        let offset = if single_prefix {
+            memchr::memchr(prefix, tail)
         } else {
-            data[dest] = data[source_index];
-            source_index += 1;
+            tail.iter().position(|&b| prefixes[b as usize])
+        };
+        let Some(offset) = offset else { break };
+        let i = search + offset;
+        let Some(&suffix) = data.get(i + 1) else {
+            break;
+        };
+        let decoded = if single_prefix {
+            suffixes[suffix as usize]
+        } else {
+            codes
+                .iter()
+                .find(|c| c[1] == data[i] && c[2] == suffix)
+                .map(|c| c[0])
+        };
+        if let Some(byte) = decoded {
+            data.copy_within(start..i, dest);
+            dest += i - start;
+            data[dest] = byte;
+            dest += 1;
+            start = i + 2;
+            search = start;
+        } else {
+            search = i + 1;
         }
-        dest += 1;
     }
-    data.truncate(dest);
+    if start != 0 {
+        data.copy_within(start.., dest);
+        data.truncate(dest + data.len() - start);
+    }
     data
 }

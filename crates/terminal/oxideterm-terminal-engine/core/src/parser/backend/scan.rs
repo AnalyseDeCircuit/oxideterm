@@ -7,6 +7,19 @@ const ASCII: u8 = 0;
 const OSC: u8 = 1;
 const UTF8: u8 = 2;
 
+// Each space in the template accepts printable ASCII; CR and LF are literals.
+// Reducing byte differences lets the compiler vectorize without a per-lane branch.
+#[inline]
+pub(super) fn matches_lines(bytes: &[u8], pattern: &[u8]) -> bool {
+    debug_assert_eq!(bytes.len(), pattern.len());
+    let mut diff = 0u8;
+    for (&b, &p) in bytes.iter().zip(pattern) {
+        let normalized = if matches!(b, b' '..=b'~') { b' ' } else { b };
+        diff |= normalized ^ p;
+    }
+    diff == 0
+}
+
 #[inline]
 fn prefix<const KIND: u8>(bytes: &[u8]) -> usize {
     #[cfg(all(target_arch = "aarch64", target_feature = "neon", target_endian = "little"))]

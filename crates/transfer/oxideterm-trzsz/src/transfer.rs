@@ -5,16 +5,23 @@ use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::time::{Duration, Instant};
 
-use base64::{Engine, engine::general_purpose::STANDARD};
+use base64::Engine;
+#[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+use base64::engine::general_purpose::STANDARD;
 use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
 use serde_json::{Value, json};
 
 use crate::buffer::{DEFAULT_TIMEOUT, MAX_LINE, TrzszBuffer};
-use crate::escape::{EscapeCode, escape_chars_to_codes, escape_data, unescape_owned};
+use crate::escape::{EscapeCode, escape_chars_to_codes, escaped, unescape_owned};
 use crate::types::TRZSZ_PROTOCOL_VERSION;
 use crate::{MAX_TRANSFER_CHUNK_SIZE, TextProgressBar, TrzszError};
 
 pub const DEFAULT_MAX_DATA_CHUNK_SIZE: usize = 10 * 1024 * 1024;
+
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+static STANDARD: std::sync::LazyLock<base64::engine::simd::Simd> = std::sync::LazyLock::new(|| {
+    base64::engine::simd::Simd::standard(base64::engine::general_purpose::PAD)
+});
 
 pub trait TrzszFileReader: Send {
     fn close_file(&mut self);
@@ -478,11 +485,7 @@ impl TrzszTransfer {
             return self.send_binary("DATA", &data);
         }
 
-        let escaped = if escape_codes.is_empty() {
-            data
-        } else {
-            escape_data(&data, escape_codes)
-        };
+        let escaped = escaped(&data, escape_codes).unwrap_or(data);
         self.send_line("DATA", escaped.len().to_string());
         (self.writer)(escaped);
         Ok(())
@@ -959,6 +962,30 @@ mod tests {
             transfer.recv_data(false, &[], 3),
             Err(TrzszError::ChunkTooLarge { max: 3, .. })
         ));
+    }
+
+    #[test]
+    fn binary_transfer_preserves_plain_spans_and_unknown_escape_pairs() {
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let sent = output.clone();
+        let mut transfer =
+            TrzszTransfer::new(move |bytes| sent.lock().unwrap().push(bytes), false, 1024);
+        for codes in [
+            &[[b'a', b'!', b'x'], [b'b', b'!', b'y']][..],
+            &[
+                [b'a', b'!', b'x'],
+                [b'b', b'!', b'y'],
+                [b'c', b'?', b'z'],
+                [b'a', b'?', b'w'],
+            ],
+        ] {
+            let plain = b"0123456789012345678901234567890ab--a";
+            let wire = b"0123456789012345678901234567890!x!y--!x";
+            transfer.send_data(plain.to_vec(), true, codes).unwrap();
+            assert_eq!(output.lock().unwrap().pop().unwrap(), wire);
+            transfer.add_received_data(b"#DATA:10\n!!x!y!q!x!");
+            assert_eq!(transfer.recv_data(true, codes, 10).unwrap(), b"!ab!qa!");
+        }
     }
 
     #[test]

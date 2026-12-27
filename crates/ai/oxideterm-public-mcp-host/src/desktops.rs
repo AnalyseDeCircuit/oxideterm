@@ -456,9 +456,7 @@ fn encode_public_mcp_desktop_png(
     frame: PublicMcpDesktopFrame,
 ) -> Result<Zeroizing<Vec<u8>>, String> {
     let mut rgba = frame.bgra_bytes;
-    for pixel in rgba.chunks_exact_mut(4) {
-        pixel.swap(0, 2);
-    }
+    oxideterm_pixels::Transform::SwapRedBlue.apply(&mut rgba);
     let mut png = Zeroizing::new(Vec::new());
     PngEncoder::new(&mut *png)
         .write_image(

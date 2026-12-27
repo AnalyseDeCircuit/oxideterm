@@ -44,7 +44,7 @@ impl SettingsControls<'_> {
                     ),
                     self.bool_row(
                         "settings_view.terminal.command_bar_show_command_sender",
-                        "settings_view.terminal.command_bar_show_command_sender_hint",
+                        "",
                         settings.terminal.command_bar.show_command_sender,
                         set_command_bar_show_command_sender,
                         cx,
@@ -54,14 +54,14 @@ impl SettingsControls<'_> {
                     rows.extend([
                         self.bool_row(
                             "settings_view.terminal.command_bar_git_status",
-                            "settings_view.terminal.command_bar_git_status_hint",
+                            "",
                             settings.terminal.command_bar.git_status,
                             set_command_bar_git_status,
                             cx,
                         ),
                         self.bool_row(
                             "settings_view.terminal.command_bar_project_tasks",
-                            "settings_view.terminal.command_bar_project_tasks_hint",
+                            "",
                             settings.terminal.command_bar.project_tasks,
                             set_command_bar_project_tasks,
                             cx,
@@ -110,7 +110,7 @@ impl SettingsControls<'_> {
                     vec![
                         self.bool_row(
                             "settings_view.terminal.autosuggest_enabled",
-                            "settings_view.terminal.autosuggest_enabled_hint",
+                            "",
                             settings.terminal.autosuggest.enabled,
                             set_terminal_autosuggest_enabled,
                             cx,
@@ -170,7 +170,7 @@ impl SettingsControls<'_> {
                 let focus_handoff = extras.focus_handoff;
                 self.settings_card(
                     "settings_view.terminal.command_bar_focus_handoff",
-                    "settings_view.terminal.command_bar_focus_handoff_hint",
+                    "",
                     focus_handoff.into_iter().collect(),
                 )
             }
@@ -178,21 +178,21 @@ impl SettingsControls<'_> {
                 let mut rows = vec![
                     self.bool_row(
                         "settings_view.terminal.quick_commands",
-                        "settings_view.terminal.quick_commands_hint",
+                        "",
                         settings.terminal.command_bar.quick_commands_enabled,
                         set_quick_commands_enabled,
                         cx,
                     ),
                     self.bool_row(
                         "settings_view.terminal.quick_bar",
-                        "settings_view.terminal.quick_bar_hint",
+                        "",
                         settings.terminal.command_bar.quick_bar_enabled,
                         set_quick_bar_enabled,
                         cx,
                     ),
                     self.bool_row(
                         "settings_view.terminal.quick_commands_confirm",
-                        "settings_view.terminal.quick_commands_confirm_hint",
+                        "",
                         settings
                             .terminal
                             .command_bar
@@ -202,7 +202,7 @@ impl SettingsControls<'_> {
                     ),
                     self.bool_row(
                         "settings_view.terminal.quick_commands_toast",
-                        "settings_view.terminal.quick_commands_toast_hint",
+                        "",
                         settings.terminal.command_bar.quick_commands_show_toast,
                         set_quick_commands_toast,
                         cx,
@@ -238,7 +238,7 @@ impl SettingsControls<'_> {
                 }
                 self.settings_card(
                     "settings_view.terminal.awareness_title",
-                    "settings_view.terminal.awareness_description",
+                    "",
                     self.separated_settings_rows(rows),
                 )
             }
@@ -261,7 +261,7 @@ impl SettingsControls<'_> {
                 "",
                 vec![self.select_setting_row(
                     "settings_view.general.language",
-                    "settings_view.general.language_hint",
+                    "",
                     SettingsSelect::Language,
                     language_label(settings.general.language),
                     self.tokens.metrics.settings_select_width,
@@ -306,7 +306,7 @@ impl SettingsControls<'_> {
             }
             SettingsSectionId::GeneralExternalConnectionUris => self.settings_card(
                 "settings_view.general.connection_uri_integration",
-                "settings_view.general.connection_uri_integration_hint",
+                "",
                 vec![self.bool_row(
                     "settings_view.general.external_connection_uris",
                     "settings_view.general.external_connection_uris_hint",
@@ -329,14 +329,14 @@ impl SettingsControls<'_> {
                 }
                 rows.push(self.bool_row(
                     "settings_view.general.wrap_tab_switching",
-                    "settings_view.general.wrap_tab_switching_hint",
+                    "",
                     settings.general.wrap_tab_switching,
                     |settings, enabled| settings.general.wrap_tab_switching = enabled,
                     cx,
                 ));
                 self.settings_card(
                     "settings_view.general.window_behavior",
-                    "settings_view.general.window_behavior_hint",
+                    "",
                     self.separated_settings_rows(rows),
                 )
             }

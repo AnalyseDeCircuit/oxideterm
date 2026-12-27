@@ -1831,6 +1831,7 @@ impl WorkspaceApp {
                 }
                 cx.notify()
             }
+            ShellTabRequest::LeadingEdgeChanged => cx.notify(),
             ShellTabRequest::DragChanged => {
                 if self.drag_strip(cx).read(cx).state.drag.is_none() {
                     self.split_drop_target = None

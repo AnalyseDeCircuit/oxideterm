@@ -290,7 +290,7 @@ impl ConnectionPage<'_> {
 
         self.settings_card(
             "settings_view.ssh_keys.title",
-            "settings_view.ssh_keys.description",
+            "",
             vec![content.into_any_element()],
         )
     }

@@ -153,30 +153,28 @@ impl AppearancePage<'_> {
         ));
         rows.push(self.bool_row(
             "settings_view.appearance.in_app_frosted_glass",
-            "settings_view.appearance.in_app_frosted_glass_hint",
+            "",
             settings.appearance.in_app_frosted_glass,
             |settings, enabled| settings.appearance.in_app_frosted_glass = enabled,
             cx,
         ));
         if settings.appearance.in_app_frosted_glass {
-            for (slider, label, hint, value) in [
+            for (slider, label, value) in [
                 (
                     SettingsSlider::AppearanceFrostedGlassOpacity,
                     "settings_view.appearance.in_app_frosted_glass_opacity",
-                    "settings_view.appearance.in_app_frosted_glass_opacity_hint",
                     settings.appearance.in_app_frosted_glass_opacity,
                 ),
                 (
                     SettingsSlider::AppearanceFrostedGlassBlurStrength,
                     "settings_view.appearance.in_app_frosted_glass_blur_strength",
-                    "settings_view.appearance.in_app_frosted_glass_blur_strength_hint",
                     settings.appearance.in_app_frosted_glass_blur_strength,
                 ),
             ] {
                 let value = value.clamp(0.0, 1.0);
                 rows.push(self.appearance_row(
                     label,
-                    hint,
+                    "",
                     self.appearance_slider_labeled_control(
                         slider,
                         settings_slider_anchor_id(slider),

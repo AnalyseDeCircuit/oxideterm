@@ -609,40 +609,11 @@ fn normalize_frame_event_to_opaque_bgra(event: &mut RemoteDesktopHelperEvent) {
 }
 
 fn normalize_pixels_to_opaque_bgra(bytes: &mut [u8], format: RemoteDesktopFrameFormat) {
-    const OPAQUE_ALPHA_U128_LE: u128 = 0xff00_0000_ff00_0000_ff00_0000_ff00_0000;
-    const G_MASK_U128_LE: u128 = 0x0000_ff00_0000_ff00_0000_ff00_0000_ff00;
-    const B_MASK_U128_LE: u128 = 0x00ff_0000_00ff_0000_00ff_0000_00ff_0000;
-    const R_MASK_U128_LE: u128 = 0x0000_00ff_0000_00ff_0000_00ff_0000_00ff;
-
     match format {
-        RemoteDesktopFrameFormat::Rgba8 => {
-            let (chunks, remainder) = bytes.as_chunks_mut::<16>();
-            for chunk in chunks {
-                let word = u128::from_le_bytes(*chunk);
-                let swapped = OPAQUE_ALPHA_U128_LE
-                    | (word & G_MASK_U128_LE)
-                    | ((word & B_MASK_U128_LE) >> 16)
-                    | ((word & R_MASK_U128_LE) << 16);
-                *chunk = swapped.to_le_bytes();
-            }
-            for pixel in remainder.chunks_exact_mut(4) {
-                pixel.swap(0, 2);
-                pixel[3] = 0xff;
-            }
-        }
-        RemoteDesktopFrameFormat::Bgra8 => {
-            let (chunks, remainder) = bytes.as_chunks_mut::<16>();
-            for chunk in chunks {
-                let word = u128::from_le_bytes(*chunk);
-                if (word & OPAQUE_ALPHA_U128_LE) != OPAQUE_ALPHA_U128_LE {
-                    *chunk = (word | OPAQUE_ALPHA_U128_LE).to_le_bytes();
-                }
-            }
-            for pixel in remainder.chunks_exact_mut(4) {
-                pixel[3] = 0xff;
-            }
-        }
+        RemoteDesktopFrameFormat::Rgba8 => oxideterm_pixels::Transform::RgbaToOpaqueBgra,
+        RemoteDesktopFrameFormat::Bgra8 => oxideterm_pixels::Transform::ForceOpaque,
     }
+    .apply(bytes);
 }
 
 fn is_terminal_helper_event(event: &RemoteDesktopHelperEvent) -> bool {

@@ -1043,6 +1043,17 @@ mod tests {
         assert!(pcm_has_audible_signal(&pcm_bytes(&[-4])));
         assert!(pcm_has_audible_signal(&pcm_bytes(&[i16::MIN])));
         assert!(pcm_has_audible_signal(&pcm_bytes(&[i16::MAX])));
+        let mut packet = [3; 35];
+        packet[16] = -3;
+        assert!(!pcm_has_audible_signal(&pcm_bytes(&packet)));
+        for (index, sample) in [(15, -4), (16, i16::MIN), (31, 4), (34, -4)] {
+            packet[index] = sample;
+            assert!(
+                pcm_has_audible_signal(&pcm_bytes(&packet)),
+                "sample {index}"
+            );
+            packet[index] = 0;
+        }
     }
 
     #[test]

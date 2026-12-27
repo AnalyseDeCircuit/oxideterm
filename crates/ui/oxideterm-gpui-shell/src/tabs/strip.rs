@@ -11,6 +11,9 @@ use oxideterm_theme::ThemeTokens;
 use oxideterm_workspace::TabId;
 use std::rc::Rc;
 
+#[cfg(test)]
+mod tests;
+
 pub enum ShellTabRequest {
     Select(TabId),
     CloseTab { tab: TabId, select_first: bool },
@@ -20,6 +23,7 @@ pub enum ShellTabRequest {
     Detach(TabDragState),
     ShowTitle(TabId, String, Point<Pixels>),
     HideTitle(TabId),
+    LeadingEdgeChanged,
     DragChanged,
     CancelDrag(TabId),
 }
@@ -165,7 +169,7 @@ impl MeasuredTabStrip {
                     }
                     let Some(strip) = owner.upgrade() else { return };
                     if strip.read(cx).scrollbar_grab.is_some() {
-                        strip.update(cx, |strip, cx| strip.drag_scrollbar(event, cx));
+                        strip.update(cx, |strip, cx| strip.drag_scrollbar(event, window, cx));
                         cx.stop_propagation();
                         return;
                     }
@@ -258,21 +262,44 @@ impl MeasuredTabStrip {
             self.state.offset(max),
         )
     }
-    fn scroll_thumb(&self, x: f32, g: TabbarScrollbarGeometry) {
+    fn scroll_to(&self, next: f32, max: f32, window: &Window, cx: &mut Context<Self>) {
+        let settled = self.leading_edge_settled();
+        self.state.set_offset(next, max);
+        if settled != self.leading_edge_settled() {
+            // The host measures the strip when joining the leading tab to the sheet.
+            // Release this listener's entity lease before handing control back.
+            let dispatch = self.dispatch.clone();
+            window.defer(cx, move |window, cx| {
+                dispatch(ShellTabRequest::LeadingEdgeChanged, window, cx);
+            });
+        }
+        cx.notify();
+    }
+
+    fn scroll_thumb(
+        &self,
+        x: f32,
+        g: TabbarScrollbarGeometry,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(grab) = self.scrollbar_grab {
             let left = x - g.viewport_left - grab;
-            self.state
-                .set_offset(tabbar_scroll_x_for_thumb_left(left, g), g.max_scroll);
+            self.scroll_to(
+                tabbar_scroll_x_for_thumb_left(left, g),
+                g.max_scroll,
+                window,
+                cx,
+            );
         }
     }
-    pub fn drag_scrollbar(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+    fn drag_scrollbar(&mut self, event: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
         if self.scrollbar_grab.is_none() {
             return;
         }
         if let Some(g) = self.scrollbar_geometry().filter(|_| event.dragging()) {
-            self.scroll_thumb(f32::from(event.position.x), g);
+            self.scroll_thumb(f32::from(event.position.x), g, window, cx);
             cx.stop_propagation();
-            cx.notify()
         } else {
             self.finish_scrollbar(cx)
         }
@@ -323,7 +350,7 @@ impl MeasuredTabStrip {
             }))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, _window, cx| {
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     let Some(g) = this.scrollbar_geometry() else {
                         return;
                     };
@@ -334,8 +361,7 @@ impl MeasuredTabStrip {
                     } else {
                         g.thumb_width / 2.
                     });
-                    this.scroll_thumb(x, g);
-                    cx.notify();
+                    this.scroll_thumb(x, g, window, cx);
                     cx.stop_propagation();
                 }),
             )
@@ -521,13 +547,7 @@ impl Render for MeasuredTabStrip {
                     tabbar_scroll_x_after_wheel(current, delta, max)
                 };
                 if (current - next).abs() >= 0.01 {
-                    let was_settled = current <= 1.0;
-                    let now_settled = next <= 1.0;
-                    this.state.set_offset(next, max);
-                    if was_settled != now_settled {
-                        (this.dispatch)(ShellTabRequest::DragChanged, window, cx);
-                    }
-                    cx.notify()
+                    this.scroll_to(next, max, window, cx);
                 }
                 if delta != 0. || max <= 1. {
                     cx.stop_propagation()

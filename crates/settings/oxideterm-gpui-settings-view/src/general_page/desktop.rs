@@ -222,7 +222,7 @@ impl GeneralPage<'_> {
                 let data_dir = data_dir_info.path.display().to_string();
                 self.settings_card(
                     "settings_view.general.data_directory",
-                    "settings_view.general.data_directory_hint",
+                    "",
                     vec![
                         div()
                             .w_full()
@@ -536,7 +536,7 @@ impl GeneralPage<'_> {
 
         self.settings_card(
             "settings_view.general.startup",
-            "settings_view.general.startup_hint",
+            "",
             vec![settings_row(
                 &self.tokens,
                 div()
@@ -567,21 +567,17 @@ impl GeneralPage<'_> {
                 self.action(GeneralRequest::SetLaunchAtLogin(!enabled)),
             ),
         );
-        let mut label = div().min_w(px(0.0)).flex().flex_col().gap(px(4.0)).child(
-            div()
-                .text_size(px(self.tokens.metrics.ui_text_xs))
-                .text_color(rgb(self.tokens.ui.text_muted))
-                .child(self.i18n.t("settings_view.general.launch_at_login_hint")),
-        );
+        let mut status_lines = Vec::new();
         if loading {
-            label = label.child(
+            status_lines.push(
                 div()
                     .text_size(px(self.tokens.metrics.ui_text_xs))
                     .text_color(rgb(self.tokens.ui.text_muted))
                     .child(
                         self.i18n
                             .t("settings_view.general.launch_at_login_updating"),
-                    ),
+                    )
+                    .into_any_element(),
             );
         }
         if let Some(error) = error {
@@ -592,7 +588,7 @@ impl GeneralPage<'_> {
                 LaunchAtLoginError::OperationFailed(error)
                 | LaunchAtLoginError::TaskFailed(error) => error.to_string(),
             };
-            label = label.child(
+            status_lines.push(
                 div()
                     .text_size(px(self.tokens.metrics.ui_text_xs))
                     .text_color(rgb(self.tokens.ui.error))
@@ -600,19 +596,29 @@ impl GeneralPage<'_> {
                         self.i18n
                             .t("settings_view.general.launch_at_login_failed")
                             .replace("{{error}}", error.as_ref()),
-                    ),
+                    )
+                    .into_any_element(),
             );
         }
+        let status = (!status_lines.is_empty()).then(|| {
+            div()
+                .min_w(px(0.0))
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .children(status_lines)
+                .into_any_element()
+        });
 
         self.settings_card(
             "settings_view.general.startup",
-            "settings_view.general.startup_hint",
+            "",
             vec![settings_row(
                 &self.tokens,
                 div()
                     .child(self.i18n.t("settings_view.general.launch_at_login"))
                     .into_any_element(),
-                Some(label.into_any_element()),
+                status,
                 control.into_any_element(),
             )],
         )

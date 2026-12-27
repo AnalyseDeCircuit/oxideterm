@@ -197,9 +197,7 @@ impl Processor {
         };
         let mut pixels = image.into_rgba8().into_raw();
         if !bgra {
-            for pixel in pixels.chunks_exact_mut(4) {
-                pixel.swap(0, 2);
-            }
+            oxideterm_pixels::Transform::SwapRedBlue.apply(&mut pixels);
         }
         Ok((pixels, result_lease, dimensions))
     }

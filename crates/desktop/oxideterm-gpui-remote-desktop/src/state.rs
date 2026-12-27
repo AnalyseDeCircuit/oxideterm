@@ -1403,9 +1403,7 @@ fn render_image_for_cursor_shape(shape: &RemoteDesktopCursorShape) -> Option<Arc
     if shape.format == RemoteDesktopFrameFormat::Rgba8 {
         // Cursor images carry real transparency, so preserve the alpha channel
         // unlike opaque framebuffer padding.
-        for pixel in bytes.chunks_exact_mut(4) {
-            pixel.swap(0, 2);
-        }
+        oxideterm_pixels::Transform::SwapRedBlue.apply(&mut bytes);
     }
     let buffer = RgbaImage::from_raw(shape.size.width, shape.size.height, bytes)?;
     Some(Arc::new(RenderImage::new(vec![ImageFrame::new(buffer)])))
@@ -1614,47 +1612,15 @@ fn record_frame_trace(stats: &mut RemoteDesktopFrameApplyStats, trace_id: Option
     stats.last_trace_id = Some(trace_id);
 }
 
-#[inline]
-fn swap_rgba_to_bgra_u128_le(word: u128) -> u128 {
-    // In little-endian lanes [R, G, B, A], keep G+A and swap R (bits 0..8) with B (bits 16..24).
-    const GA_MASK: u128 = 0xff00_ff00_ff00_ff00_ff00_ff00_ff00_ff00;
-    const B_MASK: u128 = 0x00ff_0000_00ff_0000_00ff_0000_00ff_0000;
-    const R_MASK: u128 = 0x0000_00ff_0000_00ff_0000_00ff_0000_00ff;
-    (word & GA_MASK) | ((word & B_MASK) >> 16) | ((word & R_MASK) << 16)
+fn framebuffer_transform(format: RemoteDesktopFrameFormat) -> oxideterm_pixels::Transform {
+    match format {
+        RemoteDesktopFrameFormat::Rgba8 => oxideterm_pixels::Transform::SwapRedBlue,
+        RemoteDesktopFrameFormat::Bgra8 => oxideterm_pixels::Transform::ForceOpaque,
+    }
 }
 
-const BGRA_OPAQUE_ALPHA_U128_LE: u128 = 0xff00_0000_ff00_0000_ff00_0000_ff00_0000;
-
 fn convert_framebuffer_bytes_to_gpui_bgra(bytes: &mut [u8], format: RemoteDesktopFrameFormat) {
-    match format {
-        RemoteDesktopFrameFormat::Rgba8 => {
-            // GPUI's texture upload expects BGRA bytes, while the helper
-            // protocol keeps RGBA explicit for engines that already produce it.
-            let (chunks, remainder) = bytes.as_chunks_mut::<16>();
-            for chunk in chunks {
-                let swapped = swap_rgba_to_bgra_u128_le(u128::from_le_bytes(*chunk));
-                *chunk = swapped.to_le_bytes();
-            }
-            for pixel in remainder.chunks_exact_mut(4) {
-                pixel.swap(0, 2);
-            }
-        }
-        RemoteDesktopFrameFormat::Bgra8 => {
-            // Some desktop buffers use the fourth byte as unused padding rather
-            // than alpha. Remote desktop framebuffers are opaque, so force
-            // alpha = 0xff while avoiding writes when pixels are already opaque.
-            let (chunks, remainder) = bytes.as_chunks_mut::<16>();
-            for chunk in chunks {
-                let word = u128::from_le_bytes(*chunk);
-                if (word & BGRA_OPAQUE_ALPHA_U128_LE) != BGRA_OPAQUE_ALPHA_U128_LE {
-                    *chunk = (word | BGRA_OPAQUE_ALPHA_U128_LE).to_le_bytes();
-                }
-            }
-            for pixel in remainder.chunks_exact_mut(4) {
-                pixel[3] = 0xff;
-            }
-        }
-    }
+    framebuffer_transform(format).apply(bytes);
 }
 
 fn copy_update_to_bgra_backing(
@@ -1751,34 +1717,7 @@ fn copy_bgra_rect_from_backing(
 }
 
 fn copy_update_row_to_bgra(dst_row: &mut [u8], src_row: &[u8], format: RemoteDesktopFrameFormat) {
-    match format {
-        RemoteDesktopFrameFormat::Rgba8 => {
-            let (dst_chunks, dst_rem) = dst_row.as_chunks_mut::<16>();
-            let (src_chunks, src_rem) = src_row.as_chunks::<16>();
-            for (dst, src) in dst_chunks.iter_mut().zip(src_chunks.iter()) {
-                *dst = swap_rgba_to_bgra_u128_le(u128::from_le_bytes(*src)).to_le_bytes();
-            }
-            for (dst, src) in dst_rem.chunks_exact_mut(4).zip(src_rem.chunks_exact(4)) {
-                dst[0] = src[2];
-                dst[1] = src[1];
-                dst[2] = src[0];
-                dst[3] = src[3];
-            }
-        }
-        RemoteDesktopFrameFormat::Bgra8 => {
-            let (dst_chunks, dst_rem) = dst_row.as_chunks_mut::<16>();
-            let (src_chunks, src_rem) = src_row.as_chunks::<16>();
-            for (dst, src) in dst_chunks.iter_mut().zip(src_chunks.iter()) {
-                *dst = (u128::from_le_bytes(*src) | BGRA_OPAQUE_ALPHA_U128_LE).to_le_bytes();
-            }
-            for (dst, src) in dst_rem.chunks_exact_mut(4).zip(src_rem.chunks_exact(4)) {
-                dst[0] = src[0];
-                dst[1] = src[1];
-                dst[2] = src[2];
-                dst[3] = 0xff;
-            }
-        }
-    }
+    framebuffer_transform(format).copy(src_row, dst_row);
 }
 
 fn frame_rect_pixels(rect: RemoteDesktopRect) -> u64 {

@@ -162,18 +162,18 @@ fn render_compaction_settings(controls: &SettingsControls<'_>, cx: &App) -> AnyE
     }
     controls.settings_card(
         "settings_view.ai.compaction_title",
-        "settings_view.ai.compaction_hint",
+        "",
         controls.separated_settings_rows(vec![
             controls.bool_row(
                 "settings_view.ai.compaction_auto",
-                "settings_view.ai.compaction_auto_hint",
+                "",
                 compaction.auto_compact,
                 |settings, enabled| settings.ai.compaction.auto_compact = enabled,
                 cx,
             ),
             controls.setting_row(
                 "settings_view.ai.compaction_threshold",
-                "settings_view.ai.compaction_threshold_hint",
+                "",
                 threshold_tabs.into_any_element(),
                 cx,
             ),

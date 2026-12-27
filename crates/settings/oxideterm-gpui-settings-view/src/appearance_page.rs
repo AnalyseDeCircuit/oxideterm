@@ -473,12 +473,12 @@ impl CoreAppearancePage<'_> {
         let rows = vec![
             self.appearance_row(
                 "settings_view.appearance.ui_style",
-                "settings_view.appearance.ui_style_hint",
+                "",
                 self.appearance_ui_style_control(settings.appearance.ui_style, cx),
             ),
             self.appearance_row(
                 "settings_view.appearance.density",
-                "settings_view.appearance.density_hint",
+                "",
                 self.appearance_select_control(
                     SettingsSelect::AppearanceDensity,
                     density_label(settings.appearance.ui_density, &self.i18n),
@@ -488,12 +488,12 @@ impl CoreAppearancePage<'_> {
             ),
             self.appearance_row(
                 "settings_view.appearance.corner_style",
-                "settings_view.appearance.corner_style_hint",
+                "",
                 self.appearance_corner_style_control(settings.appearance.corner_style, cx),
             ),
             self.appearance_row(
                 "settings_view.appearance.border_radius",
-                "settings_view.appearance.border_radius_hint",
+                "",
                 self.appearance_radius_control(settings, cx),
             ),
             self.appearance_row(
@@ -509,7 +509,7 @@ impl CoreAppearancePage<'_> {
             ),
             self.appearance_row(
                 "settings_view.appearance.ui_font_size",
-                "settings_view.appearance.ui_font_size_hint",
+                "",
                 self.appearance_slider_value_control(
                     SettingsSlider::AppearanceUiFontSize,
                     SelectAnchorId::SettingsAppearanceUiFontSizeSlider,
@@ -532,7 +532,7 @@ impl CoreAppearancePage<'_> {
             ),
             self.appearance_row(
                 "settings_view.appearance.dim_inactive_panes",
-                "settings_view.appearance.dim_inactive_panes_hint",
+                "",
                 switch(self.tokens, "dim-inactive-panes", "", dim_inactive_panes)
                     .on_mouse_down(
                         MouseButton::Left,
@@ -677,7 +677,7 @@ impl CoreAppearancePage<'_> {
     pub(crate) fn animation_row(&self, settings: &PersistedSettings, cx: &App) -> AnyElement {
         self.appearance_row(
             "settings_view.appearance.animation",
-            "settings_view.appearance.animation_hint",
+            "",
             self.appearance_select_control(
                 SettingsSelect::AppearanceAnimation,
                 animation_label(settings.appearance.animation_speed, &self.i18n),
@@ -867,15 +867,6 @@ impl CoreAppearancePage<'_> {
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(rgb(self.tokens.ui.text))
                             .child(self.i18n.t("settings_view.appearance.app_icon_variant")),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(self.tokens.metrics.ui_text_xs))
-                            .text_color(rgb(self.tokens.ui.text_muted))
-                            .child(
-                                self.i18n
-                                    .t("settings_view.appearance.app_icon_variant_hint"),
-                            ),
                     ),
             )
             .child(groups)

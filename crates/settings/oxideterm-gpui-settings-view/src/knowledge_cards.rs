@@ -92,7 +92,7 @@ impl SettingsControls<'_> {
         }
         self.settings_card(
             "settings_view.knowledge.collections",
-            "settings_view.knowledge.create_description",
+            "",
             rows,
         )
     }

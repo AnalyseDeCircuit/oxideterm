@@ -12,7 +12,19 @@ const AUDIBLE_PCM_THRESHOLD: u16 = 4;
 
 /// Returns whether little-endian 16-bit PCM bytes contain non-silent audio.
 pub(crate) fn pcm_has_audible_signal(bytes: &[u8]) -> bool {
-    bytes.chunks_exact(PCM_BYTES_PER_SAMPLE).any(|chunk| {
+    // Reduce complete blocks without a per-sample branch. Keep the first block
+    // small so ordinary non-silent packets can still exit immediately.
+    let (blocks, tail) = bytes.as_chunks::<32>();
+    for block in blocks {
+        let mut peak = 0;
+        for &sample in block.as_chunks::<PCM_BYTES_PER_SAMPLE>().0 {
+            peak = peak.max(i16::from_le_bytes(sample).unsigned_abs());
+        }
+        if peak >= AUDIBLE_PCM_THRESHOLD {
+            return true;
+        }
+    }
+    tail.chunks_exact(PCM_BYTES_PER_SAMPLE).any(|chunk| {
         i16::from_le_bytes([chunk[0], chunk[1]]).unsigned_abs() >= AUDIBLE_PCM_THRESHOLD
     })
 }
@@ -191,27 +203,32 @@ impl PcmResampler {
     {
         let frac = self.phase;
         let used_in = in_channels.clamp(1, MAX_RESAMPLER_CHANNELS);
-        let mut interp = [0_i16; MAX_RESAMPLER_CHANNELS];
-        for ch in 0..used_in {
+        let interpolate = |ch: usize| {
             let a = f64::from(self.prev[ch]);
             let b = f64::from(self.next[ch]);
-            interp[ch] = (a + (b - a) * frac)
-                .round()
-                .clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16;
-        }
+            // The phase is in [0, 1), so interpolation stays between two i16 samples.
+            (a + (b - a) * frac).round() as i16
+        };
 
         if self.output_channels == 1 && used_in >= 2 {
-            let avg = ((i32::from(interp[0]) + i32::from(interp[1])) / 2) as i16;
+            let avg = ((i32::from(interpolate(0)) + i32::from(interpolate(1))) / 2) as i16;
             out_frame[0] = T::from_sample(avg);
         } else if used_in == 1 {
+            let pcm = interpolate(0);
             for sample in out_frame {
-                *sample = T::from_sample(interp[0]);
-            }
-        } else {
-            for (ch, sample) in out_frame.iter_mut().enumerate() {
-                let pcm = if ch < used_in { interp[ch] } else { 0 };
                 *sample = T::from_sample(pcm);
             }
+        } else if used_in == 2
+            && let [left, right] = out_frame
+        {
+            *left = T::from_sample(interpolate(0));
+            *right = T::from_sample(interpolate(1));
+        } else {
+            let count = used_in.min(out_frame.len());
+            for (ch, sample) in out_frame[..count].iter_mut().enumerate() {
+                *sample = T::from_sample(interpolate(ch));
+            }
+            out_frame[count..].fill(T::from_sample(0));
         }
     }
 
@@ -281,5 +298,11 @@ mod tests {
         queue.push_pcm(&pcm_bytes(&[600, 800, 800, 1000]));
         queue.fill_resampled(&mut output, &mut resampler);
         assert_eq!(output, [700, 800, 900, 900]);
+
+        let mut stereo = PcmResampler::new(24_000, 48_000, 2);
+        queue.clear();
+        queue.push_pcm(&pcm_bytes(&[i16::MIN, 1, i16::MAX, 2]));
+        queue.fill_resampled(&mut output, &mut stereo);
+        assert_eq!(output, [i16::MIN, 1, -1, 2]);
     }
 }

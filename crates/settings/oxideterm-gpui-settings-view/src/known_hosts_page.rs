@@ -395,7 +395,7 @@ impl SettingsControls<'_> {
         }
         self.settings_card(
             "settings_view.known_hosts.title",
-            "settings_view.known_hosts.description",
+            "",
             vec![body.into_any_element()],
         )
     }

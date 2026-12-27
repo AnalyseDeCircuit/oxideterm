@@ -27,6 +27,8 @@ struct AsciiRun {
 }
 
 impl AsciiRun {
+    const SHORT_STRIDE: usize = 16;
+
     #[inline]
     fn scan(bytes: &[u8]) -> Self {
         Self::after_prefix(bytes, printable_ascii_prefix(bytes))
@@ -43,9 +45,60 @@ impl AsciiRun {
             if run.ends.is_full() {
                 break;
             }
+            if run.ends.len() == 1 && run.end <= Self::SHORT_STRIDE && bytes.len() >= MIN_BATCH_LINES_BYTES {
+                run.extend_short_lines(bytes, run.end);
+            }
             run.scanned += printable_ascii_prefix(&bytes[run.end..]);
         }
         run
+    }
+
+    // A packet may start mid-line. Probe the next complete record for the stride,
+    // then validate sixteen records at once. A miss consumes nothing in that group.
+    #[inline]
+    fn extend_short_lines(&mut self, bytes: &[u8], first_stride: usize) {
+        const LANES: usize = AsciiRun::SHORT_STRIDE;
+        static PATTERNS: [[u8; LANES * LANES]; LANES + 1] = {
+            let mut patterns = [[b' '; LANES * LANES]; LANES + 1];
+            let mut stride = 2;
+            while stride <= LANES {
+                let mut end = stride;
+                while end <= stride * LANES {
+                    patterns[stride][end - 2] = b'\r';
+                    patterns[stride][end - 1] = b'\n';
+                    end += stride;
+                }
+                stride += 1;
+            }
+            patterns
+        };
+        let stride = if bytes[self.end..].get(first_stride - 2..first_stride) == Some(b"\r\n") {
+            first_stride
+        } else {
+            let width = printable_ascii_prefix(&bytes[self.end..self.end + LANES]);
+            if width > LANES - 2 {
+                return;
+            }
+            width + 2
+        };
+        let size = stride * LANES;
+        let expected = &PATTERNS[stride][..size];
+        let offsets: [usize; LANES] = std::array::from_fn(|i| (i + 1) * stride);
+        for batch in bytes[self.end..].chunks_exact(size) {
+            if self.ends.len() + LANES >= LINE_BATCH_LIMIT {
+                break;
+            }
+            // Only printable bytes become spaces. NUL, DEL, ESC, high bytes and
+            // misplaced CR/LF must all reach the ordinary parser unchanged.
+            if !super::scan::matches_lines(batch, expected) {
+                break;
+            }
+            let ends = offsets.map(|n| self.end + n);
+            self.ends.try_extend_from_slice(&ends).unwrap();
+            self.max_len = self.max_len.max(stride - 2);
+            self.end += size;
+            self.scanned = self.end;
+        }
     }
 }
 
@@ -376,4 +429,29 @@ impl ByteParser {
         }
         index + Self::ground_dispatch::<P, true>(performer, &text[index..])
     }
+}
+
+#[test]
+fn short_line_batches_stop_before_nonprinting_bytes_and_partial_delimiters() {
+    let mut packet = b"x\r\n".to_vec();
+    packet.extend(b"12345678\r\n".repeat(LINE_BATCH_LIMIT));
+    let run = AsciiRun::scan(&packet);
+    let expected: Vec<_> = (0..LINE_BATCH_LIMIT).map(|i| 3 + i * 10).collect();
+    assert_eq!(run.ends.as_slice(), expected);
+    assert_eq!(run.scanned, expected[LINE_BATCH_LIMIT - 1]);
+    assert_eq!(run.max_len, 8);
+
+    // Break the second group after a full one. No unverified byte may be
+    // included in the prefix later passed to from_utf8_unchecked.
+    for byte in [0, 9, 10, 13, 27, 127, 128, 255] {
+        let mut mixed = packet.clone();
+        let index = 3 + 25 * 10 + 4;
+        mixed[index] = byte;
+        let run = AsciiRun::scan(&mixed);
+        assert_eq!(run.scanned, index, "byte {byte}");
+        assert_eq!(run.ends.as_slice(), &expected[..26]);
+    }
+    let split = AsciiRun::scan(&packet[..3 + 32 * 10 + 9]);
+    assert_eq!(split.scanned, 3 + 32 * 10 + 8);
+    assert_eq!(split.ends.as_slice(), &expected[..33]);
 }

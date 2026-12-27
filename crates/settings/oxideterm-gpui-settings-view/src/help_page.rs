@@ -231,7 +231,7 @@ impl HelpPresentation<'_> {
             ),
             self.bool_row(
                 "settings_view.terminal.show_performance_overlay",
-                "settings_view.terminal.show_performance_overlay_hint",
+                "",
                 self.settings.terminal.show_fps_overlay,
                 set_show_terminal_performance_overlay,
                 cx,
@@ -240,7 +240,7 @@ impl HelpPresentation<'_> {
         if open_logs {
             rows.push(self.help_action_row(
                 "settings_view.help.open_logs",
-                "settings_view.help.open_logs_hint",
+                "",
                 self.i18n.t("settings_view.help.open"),
                 "lucide/folder-open.svg",
                 HelpRequest::Logs,
@@ -676,7 +676,7 @@ impl HelpPresentation<'_> {
 
         self.setting_row(
             "settings_view.help.update_channel",
-            "settings_view.help.update_channel_hint",
+            "",
             self.settings_select_control(
                 SettingsSelect::UpdateChannel,
                 channel_label,
@@ -691,7 +691,7 @@ impl HelpPresentation<'_> {
     fn help_update_source_row(&self, source_label: String, cx: &App) -> AnyElement {
         self.setting_row(
             "settings_view.help.update_source",
-            "settings_view.help.update_source_hint",
+            "",
             self.settings_select_control(
                 SettingsSelect::UpdateSource,
                 source_label,
