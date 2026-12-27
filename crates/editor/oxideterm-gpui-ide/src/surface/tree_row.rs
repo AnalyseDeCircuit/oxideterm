@@ -21,11 +21,7 @@ fn render_tree_row_virtual(
     let modern = tokens.is_modern_shell();
     let row_bg = if selected {
         if modern {
-            if tokens.ui.is_light() {
-                rgb(tokens.ui.bg_card)
-            } else {
-                rgb(tokens.ui.bg_elevated)
-            }
+            rgba((tokens.ui.accent << 8) | if tokens.ui.is_light() { 0x1a } else { 0x26 })
         } else {
             rgba((tokens.ui.accent << 8) | IDE_TREE_SELECTED_ALPHA)
         }
@@ -36,23 +32,14 @@ fn render_tree_row_virtual(
     let right_rows = rows.clone();
     let context_menu_entity = entity.clone();
 
-    div()
-        .h(px(IDE_ROW_HEIGHT))
-        .w_full()
-        .when(modern, |row| row.px(px(6.0)))
-        .when(!modern, |row| row.px_1())
+    let inner = div()
+        .when(modern, |row| row.flex_1().h_full().px(px(6.0)))
+        .when(!modern, |row| row.h(px(IDE_ROW_HEIGHT)).w_full().px_1())
         .flex()
         .items_center()
         .gap_1()
         .cursor_pointer()
-        .when(modern, |row| {
-            row.rounded(px(tokens.radii.modern_row()))
-                .when(selected, |row| {
-                    row.border_1()
-                        .border_color(oxideterm_gpui_ui::control_border_color(tokens))
-                        .shadow(oxideterm_gpui_ui::surface::modern_pill_shadow(tokens))
-                })
-        })
+        .when(modern, |row| row.rounded(px(tokens.radii.modern_row())))
         .bg(row_bg)
         .text_size(px(tokens.metrics.ui_text_xs))
         .when(!selected, |row| {
@@ -130,8 +117,19 @@ fn render_tree_row_virtual(
                     tokens.ui.text_muted
                 }))
                 .child(entry.name.clone()),
-        )
-        .into_any_element()
+        );
+    if modern {
+        div()
+            .h(px(IDE_ROW_HEIGHT))
+            .w_full()
+            .px(px(6.0))
+            .py(px(1.0))
+            .flex()
+            .child(inner)
+            .into_any_element()
+    } else {
+        inner.into_any_element()
+    }
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]

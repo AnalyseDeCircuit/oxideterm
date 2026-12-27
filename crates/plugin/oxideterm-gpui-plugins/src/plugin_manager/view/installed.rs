@@ -319,7 +319,11 @@ impl ManagerPanel {
                                         .child(if modern {
                                             div()
                                                 .flex_none()
-                                                .rounded_full()
+                                                .rounded(px(self
+                                                    .frame
+                                                    .tokens
+                                                    .radii
+                                                    .modern_capsule(18.0)))
                                                 .bg(pill_colors.background)
                                                 .px(px(7.0))
                                                 .py(px(1.0))

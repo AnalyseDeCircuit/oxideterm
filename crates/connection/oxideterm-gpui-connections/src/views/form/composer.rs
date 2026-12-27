@@ -764,7 +764,7 @@ impl ConnectionFormView {
     ) -> AnyElement {
         let theme = self.tokens.ui;
         let shell_radius = if self.tokens.is_modern_shell() {
-            self.tokens.radii.lg
+            self.tokens.radii.modern_modal()
         } else {
             self.tokens.radii.lg
         };

@@ -104,14 +104,7 @@ impl IdeSurface {
             } else {
                 rgb(self.tokens.ui.bg_elevated)
             };
-            let modern_active_border = rgba(
-                (self.tokens.ui.border_strong << 8)
-                    | if self.tokens.ui.is_light() {
-                        0x88
-                    } else {
-                        0x78
-                    },
-            );
+            let modern_active_border = oxideterm_gpui_ui::control_border_color(&self.tokens);
             scroll_viewport = scroll_viewport.child(
                 oxideterm_gpui_ui::tab_a11y(
                     div().id(gpui::SharedString::from(format!("ide-tab-{}", tab_id.0))),
@@ -179,7 +172,11 @@ impl IdeSurface {
                     this.shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
                         &self.tokens,
                     ))
-                    .rounded(px(self.tokens.radii.sm))
+                    .rounded(px(if modern {
+                        self.tokens.radii.modern_row()
+                    } else {
+                        self.tokens.radii.sm
+                    }))
                 })
                 .cursor_pointer()
                 .on_mouse_down(
@@ -247,7 +244,10 @@ impl IdeSurface {
                     this.child(
                         div()
                             .size(px(6.0))
-                            .rounded(px(self.tokens.radii.active_indicator))
+                            .when(modern, |dot| dot.rounded_full())
+                            .when(!modern, |dot| {
+                                dot.rounded(px(self.tokens.radii.active_indicator))
+                            })
                             .bg(rgb(self.tokens.ui.accent)),
                     )
                 })
@@ -309,7 +309,14 @@ impl IdeSurface {
             .flex_none()
             .h(px(IDE_WORKSPACE_HEADER_HEIGHT))
             .overflow_hidden()
-            .bg(self.ide_bg(self.tokens.ui.shell_bg(), 0xff))
+            .bg(self.ide_bg(
+                if modern {
+                    self.tokens.ui.bg
+                } else {
+                    self.tokens.ui.shell_bg()
+                },
+                0xff,
+            ))
             .flex()
             .items_center()
             // Paint the bottom chrome seam beneath the tab viewport so the

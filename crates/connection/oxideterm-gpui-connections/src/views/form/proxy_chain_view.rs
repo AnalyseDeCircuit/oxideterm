@@ -1853,7 +1853,7 @@ impl ConnectionFormView {
         let light = theme.is_light();
         let modern = self.tokens.is_modern_shell();
         let top_radius = oxideterm_gpui_ui::modal::rounded_shell_child_radius(if modern {
-            self.tokens.radii.lg
+            self.tokens.radii.modern_modal()
         } else {
             self.tokens.radii.lg
         });

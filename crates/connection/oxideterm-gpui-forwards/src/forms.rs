@@ -208,7 +208,7 @@ impl ForwardsView {
                     ))
                     .overflow_hidden()
                     .rounded(px(if modern {
-                        self.tokens.radii.lg
+                        self.tokens.radii.modern_modal()
                     } else {
                         self.tokens.radii.lg
                     }))

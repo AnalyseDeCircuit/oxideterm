@@ -349,8 +349,19 @@ impl IdeSurface {
                 .min_w_0()
                 .px_2()
                 .py_0()
-                .rounded(px(tokens.radii.sm))
-                .hover(|el| el.bg(rgb(tokens.ui.bg_hover)))
+                .rounded(px(if tokens.is_modern_shell() {
+                    tokens.radii.modern_row()
+                } else {
+                    tokens.radii.sm
+                }))
+                .hover({
+                    let hover_bg = if tokens.is_modern_shell() {
+                        oxideterm_gpui_ui::control_soft_hover_color(tokens)
+                    } else {
+                        rgb(tokens.ui.bg_hover)
+                    };
+                    move |el| el.bg(hover_bg)
+                })
                 .child(div().min_w_0().truncate().child(name))
                 .when_some(parent, |el, parent| {
                     el.child(
@@ -411,10 +422,22 @@ impl IdeSurface {
                 .items_center()
                 .gap_2()
                 .px_2()
-                .rounded(px(tokens.radii.sm))
-                .bg(rgb(tokens.ui.bg_sunken))
+                .rounded(px(if tokens.is_modern_shell() {
+                    tokens.radii.modern_row()
+                } else {
+                    tokens.radii.sm
+                }))
+                .bg(if tokens.is_modern_shell() {
+                    oxideterm_gpui_ui::control_soft_fill_color(tokens)
+                } else {
+                    rgb(tokens.ui.bg_sunken)
+                })
                 .border_1()
-                .border_color(rgb(tokens.ui.accent))
+                .border_color(if tokens.is_modern_shell() {
+                    oxideterm_gpui_ui::control_border_color(tokens)
+                } else {
+                    rgb(tokens.ui.accent)
+                })
                 .child(self.icon(
                     "lucide/search.svg",
                     IDE_FILE_ICON_SIZE,

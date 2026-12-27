@@ -75,7 +75,7 @@ impl FileManagerView {
                 }),
             )
             // Match the original hierarchy: favorites are an attached rail,
-            // while the toolbar and file list belong to the main content.
+            // while the unified toolbar and file list belong to the main content.
             .child(self.render_file_manager_bookmarks(has_background, window, cx))
             .child(
                 div()
@@ -84,7 +84,6 @@ impl FileManagerView {
                     .min_h(px(0.0))
                     .flex()
                     .flex_col()
-                    .child(self.render_file_manager_toolbar(has_background, window, cx))
                     .child(self.render_file_manager_list_panel(
                         filtered,
                         filtered_rows,
@@ -152,202 +151,6 @@ impl FileManagerView {
             .into_any_element()
     }
 
-    fn render_file_manager_toolbar(
-        &self,
-        has_background: bool,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let theme = self.tokens.ui;
-        let (current_path, bookmarks_visible, has_selection, has_clipboard) = {
-            let file_manager = self.file_manager.read(cx);
-            (
-                file_manager.path.clone(),
-                file_manager.bookmarks_visible,
-                !file_manager.selected.is_empty(),
-                file_manager.clipboard.is_some() && !file_manager.busy(),
-            )
-        };
-        let bookmarked = self.is_file_manager_path_bookmarked(&current_path, cx);
-        let modern = self.tokens.is_modern_shell();
-        // Refresh and Add Bookmark also appear in the path bar and favorites rail.
-        div()
-            .id("file-manager-toolbar")
-            .h(px(FILE_MANAGER_TOOLBAR_HEIGHT))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(8.0))
-            .p(px(8.0))
-            .border_b_1()
-            .border_color(if modern {
-                oxideterm_gpui_ui::hairline_divider_color(&self.tokens, has_background)
-            } else {
-                file_manager_border(theme.border, has_background)
-            })
-            .bg(if modern && !has_background {
-                rgb(theme.bg)
-            } else {
-                file_manager_panel_bg(theme.bg_panel, has_background, FILE_MANAGER_PANEL_80_ALPHA)
-            })
-            .when(!bookmarks_visible, |toolbar| {
-                // Once the favorites rail is fully hidden, its restore action belongs
-                // to the persistent file-manager toolbar instead of an empty rail.
-                toolbar.child(self.render_file_manager_icon_button(
-                    LucideIcon::PanelLeft,
-                    self.i18n.t("fileManager.expandSidebar"),
-                    cx.listener(|this, _event, _window, cx| {
-                        this.file_manager.update(cx, |file_manager, cx| {
-                            file_manager.bookmarks_visible = true;
-                            cx.notify();
-                        });
-                        cx.stop_propagation();
-                    }),
-                    cx.entity(),
-                ))
-            })
-            .child(
-                div()
-                    .text_size(px(FILE_MANAGER_TEXT_SM))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rgb(theme.text))
-                    .child(self.render_selectable_display_text(
-                        "file-manager-title",
-                        (),
-                        self.i18n.t("fileManager.title"),
-                        theme.text,
-                        cx,
-                    )),
-            )
-            .child(div().flex_1())
-            .child(self.render_file_manager_icon_button(
-                LucideIcon::FolderPlus,
-                self.i18n.t("fileManager.newFolder"),
-                cx.listener(|this, _event, _window, cx| {
-                    this.blur_file_manager_inline_inputs(cx);
-                    this.open_file_manager_new_folder_dialog(cx);
-                    cx.stop_propagation();
-                    cx.notify();
-                }),
-                cx.entity(),
-            ))
-            .child(self.render_file_manager_icon_button(
-                LucideIcon::FilePlus,
-                self.i18n.t("fileManager.newFile"),
-                cx.listener(|this, _event, _window, cx| {
-                    this.blur_file_manager_inline_inputs(cx);
-                    this.open_file_manager_new_file_dialog(cx);
-                    cx.stop_propagation();
-                    cx.notify();
-                }),
-                cx.entity(),
-            ))
-            .child(
-                div()
-                    .w(px(1.0))
-                    .h(px(20.0))
-                    .bg(file_manager_border(theme.border, has_background)),
-            )
-            .child(self.render_file_manager_icon_button_with_state(
-                LucideIcon::Copy,
-                self.i18n.t("fileManager.copy"),
-                rgb(theme.text),
-                !has_selection,
-                cx.listener(|this, _event, _window, cx| {
-                    this.copy_file_manager_selection(false, cx);
-                    cx.stop_propagation();
-                }),
-                cx.entity(),
-            ))
-            .child(self.render_file_manager_icon_button_with_state(
-                LucideIcon::Scissors,
-                self.i18n.t("fileManager.cut"),
-                rgb(theme.text),
-                !has_selection,
-                cx.listener(|this, _event, _window, cx| {
-                    this.copy_file_manager_selection(true, cx);
-                    cx.stop_propagation();
-                }),
-                cx.entity(),
-            ))
-            .child(self.render_file_manager_icon_button_with_state(
-                LucideIcon::ClipboardPaste,
-                self.i18n.t("fileManager.paste"),
-                rgb(theme.text),
-                !has_clipboard,
-                cx.listener(|this, _event, _window, cx| {
-                    this.paste_file_manager_clipboard(cx);
-                    cx.stop_propagation();
-                }),
-                cx.entity(),
-            ))
-            .child(
-                div()
-                    .w(px(1.0))
-                    .h(px(20.0))
-                    .bg(file_manager_border(theme.border, has_background)),
-            )
-            .child(self.render_file_manager_icon_button_with_state(
-                LucideIcon::Star,
-                self.i18n.t(if bookmarked {
-                    "fileManager.removeBookmark"
-                } else {
-                    "fileManager.addBookmark"
-                }),
-                rgb(if bookmarked { theme.accent } else { theme.text }),
-                false,
-                cx.listener(|this, _event, _window, cx| {
-                    this.blur_file_manager_inline_inputs(cx);
-                    this.toggle_file_manager_current_bookmark(cx);
-                    cx.stop_propagation();
-                }),
-                cx.entity(),
-            ))
-            .child(
-                div()
-                    .w(px(1.0))
-                    .h(px(20.0))
-                    .bg(file_manager_border(theme.border, has_background)),
-            )
-            .when(!cfg!(target_family = "wasm"), |bar| {
-                bar.child(self.render_file_manager_icon_button(
-                    LucideIcon::HardDrive,
-                    self.i18n.t("fileManager.showDrives"),
-                    cx.listener(|this, _event, _window, cx| {
-                        // Drive switching must remain a primary action for removable
-                        // media and Windows volumes, not a context-menu-only command.
-                        this.blur_file_manager_inline_inputs(cx);
-                        this.open_file_manager_drives_dialog(cx);
-                        cx.stop_propagation();
-                        cx.notify();
-                    }),
-                    cx.entity(),
-                ))
-            })
-            .when(self.file_manager.read(cx).fs.can_pick_folder(), |bar| {
-                bar.child(self.render_file_manager_icon_button(
-                    LucideIcon::FolderOpen,
-                    self.i18n.t("fileManager.browse"),
-                    cx.listener(|this, _event, window, cx| {
-                        this.browse_file_manager_folder(window, cx);
-                        cx.stop_propagation();
-                    }),
-                    cx.entity(),
-                ))
-            })
-            .child(self.render_file_manager_icon_button(
-                LucideIcon::RefreshCw,
-                self.i18n.t("fileManager.refresh"),
-                cx.listener(|this, _event, _window, cx| {
-                    this.refresh_file_manager_with_drives(cx);
-                    cx.stop_propagation();
-                    cx.notify();
-                }),
-                cx.entity(),
-            ))
-            .into_any_element()
-    }
-
     fn render_file_manager_list_panel(
         &self,
         files: Arc<OrderedFiles>,
@@ -380,16 +183,15 @@ impl FileManagerView {
             .h_full()
             .flex()
             .flex_col()
-            // The page toolbar already establishes the file-manager surface.
-            // Keep the list body unframed so its internal dividers define hierarchy.
+            // The unified toolbar establishes the file-manager surface; keep
+            // the list body unframed so its internal dividers define hierarchy.
             .bg(if has_background {
                 rgba(0x00000000)
             } else {
                 rgb(theme.bg)
             })
-            .child(self.render_file_manager_header(has_background, window, cx))
+            .child(self.render_file_manager_unified_toolbar(has_background, window, cx))
             .child(self.render_file_manager_columns(has_background, cx))
-            .child(self.render_file_manager_filter(has_background, cx))
             .child(self.render_file_manager_file_list(files, rows, has_background, cx))
             .child(self.render_file_manager_footer(
                 total_count,
@@ -462,53 +264,68 @@ impl FileManagerView {
             .into_any_element()
     }
 
-    fn render_file_manager_header(
+    fn render_file_manager_unified_toolbar(
         &self,
         has_background: bool,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
         let modern = self.tokens.is_modern_shell();
-        div()
-            .h(px(FILE_MANAGER_HEADER_HEIGHT))
+        let (
+            current_path,
+            bookmarks_visible,
+            has_selection,
+            has_clipboard,
+            compact_layout,
+            device_name,
+        ) = {
+            let file_manager = self.file_manager.read(cx);
+            let surface_width = self.file_manager_layout_width(window, cx);
+            let rail = if file_manager.bookmarks_visible {
+                self.file_manager_bookmarks_width(window, cx)
+            } else {
+                0.0
+            };
+            let content_width = (surface_width - rail).max(0.0);
+            (
+                file_manager.path.clone(),
+                file_manager.bookmarks_visible,
+                !file_manager.selected.is_empty(),
+                file_manager.clipboard.is_some() && !file_manager.busy(),
+                content_width > 0.0 && content_width < 760.0,
+                file_manager.fs.device_name().map(ToOwned::to_owned),
+            )
+        };
+        let bookmarked = self.is_file_manager_path_bookmarked(&current_path, cx);
+        let divider = if modern {
+            oxideterm_gpui_ui::hairline_divider_color(&self.tokens, has_background)
+        } else {
+            file_manager_border(theme.border, has_background)
+        };
+        let sep = || div().w(px(1.0)).h(px(14.0)).mx(px(2.0)).bg(divider);
+
+        let nav_and_path = div()
+            .flex_1()
+            .min_w(px(0.0))
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(FILE_MANAGER_HEADER_GAP))
-            .p(px(8.0))
-            .border_b_1()
-            .border_color(if modern {
-                oxideterm_gpui_ui::hairline_divider_color(&self.tokens, has_background)
-            } else {
-                file_manager_border(theme.border, has_background)
+            .gap(px(4.0))
+            .when(!bookmarks_visible, |row| {
+                row.child(self.render_file_manager_icon_button(
+                    LucideIcon::PanelLeft,
+                    self.i18n.t("fileManager.expandSidebar"),
+                    cx.listener(|this, _event, _window, cx| {
+                        this.file_manager.update(cx, |file_manager, cx| {
+                            file_manager.bookmarks_visible = true;
+                            cx.notify();
+                        });
+                        cx.stop_propagation();
+                    }),
+                    cx.entity(),
+                ))
             })
-            .bg(if modern && !has_background {
-                rgb(theme.bg)
-            } else {
-                file_manager_panel_bg(theme.bg_panel, has_background, 0xff)
-            })
-            .child(
-                div()
-                    .min_w(px(FILE_MANAGER_HEADER_TITLE_MIN_WIDTH))
-                    .text_size(px(FILE_MANAGER_TEXT_XS))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(rgb(theme.text_muted))
-                    .child(self.render_selectable_display_text(
-                        "file-manager-local-title",
-                        (),
-                        if let Some(name) = self.file_manager.read(cx).fs.device_name() {
-                            name.to_owned()
-                        } else if cfg!(target_family = "wasm") {
-                            self.i18n.t("sftp.file_list.demo").to_uppercase()
-                        } else {
-                            self.i18n.t("fileManager.local").to_uppercase()
-                        },
-                        theme.text_muted,
-                        cx,
-                    )),
-            )
-            .child(self.render_file_manager_path_bar(has_background, cx))
             .child(self.render_file_manager_icon_button(
                 LucideIcon::ArrowUp,
                 self.i18n.t("fileManager.goUp"),
@@ -531,6 +348,122 @@ impl FileManagerView {
                 }),
                 cx.entity(),
             ))
+            .when_some(device_name, |row, name| {
+                row.child(
+                    div()
+                        .flex_none()
+                        .px(px(4.0))
+                        .text_size(px(FILE_MANAGER_TEXT_XS))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(theme.text_muted))
+                        .child(name),
+                )
+            })
+            .child(self.render_file_manager_path_bar(has_background, cx));
+
+        let actions = div()
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(2.0))
+            .child(self.render_file_manager_icon_button(
+                LucideIcon::FolderPlus,
+                self.i18n.t("fileManager.newFolder"),
+                cx.listener(|this, _event, _window, cx| {
+                    this.blur_file_manager_inline_inputs(cx);
+                    this.open_file_manager_new_folder_dialog(cx);
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+                cx.entity(),
+            ))
+            .child(self.render_file_manager_icon_button(
+                LucideIcon::FilePlus,
+                self.i18n.t("fileManager.newFile"),
+                cx.listener(|this, _event, _window, cx| {
+                    this.blur_file_manager_inline_inputs(cx);
+                    this.open_file_manager_new_file_dialog(cx);
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+                cx.entity(),
+            ))
+            .child(sep())
+            .child(self.render_file_manager_icon_button_with_state(
+                LucideIcon::Copy,
+                self.i18n.t("fileManager.copy"),
+                rgb(theme.text),
+                !has_selection,
+                cx.listener(|this, _event, _window, cx| {
+                    this.copy_file_manager_selection(false, cx);
+                    cx.stop_propagation();
+                }),
+                cx.entity(),
+            ))
+            .child(self.render_file_manager_icon_button_with_state(
+                LucideIcon::Scissors,
+                self.i18n.t("fileManager.cut"),
+                rgb(theme.text),
+                !has_selection,
+                cx.listener(|this, _event, _window, cx| {
+                    this.copy_file_manager_selection(true, cx);
+                    cx.stop_propagation();
+                }),
+                cx.entity(),
+            ))
+            .child(self.render_file_manager_icon_button_with_state(
+                LucideIcon::ClipboardPaste,
+                self.i18n.t("fileManager.paste"),
+                rgb(theme.text),
+                !has_clipboard,
+                cx.listener(|this, _event, _window, cx| {
+                    this.paste_file_manager_clipboard(cx);
+                    cx.stop_propagation();
+                }),
+                cx.entity(),
+            ))
+            .child(sep())
+            .child(self.render_file_manager_icon_button_with_state(
+                LucideIcon::Star,
+                self.i18n.t(if bookmarked {
+                    "fileManager.removeBookmark"
+                } else {
+                    "fileManager.addBookmark"
+                }),
+                rgb(if bookmarked { theme.accent } else { theme.text }),
+                false,
+                cx.listener(|this, _event, _window, cx| {
+                    this.blur_file_manager_inline_inputs(cx);
+                    this.toggle_file_manager_current_bookmark(cx);
+                    cx.stop_propagation();
+                }),
+                cx.entity(),
+            ))
+            .when(!cfg!(target_family = "wasm"), |bar| {
+                bar.child(self.render_file_manager_icon_button(
+                    LucideIcon::HardDrive,
+                    self.i18n.t("fileManager.showDrives"),
+                    cx.listener(|this, _event, _window, cx| {
+                        this.blur_file_manager_inline_inputs(cx);
+                        this.open_file_manager_drives_dialog(cx);
+                        cx.stop_propagation();
+                        cx.notify();
+                    }),
+                    cx.entity(),
+                ))
+            })
+            .when(self.file_manager.read(cx).fs.can_pick_folder(), |bar| {
+                bar.child(self.render_file_manager_icon_button(
+                    LucideIcon::FolderOpen,
+                    self.i18n.t("fileManager.browse"),
+                    cx.listener(|this, _event, window, cx| {
+                        this.browse_file_manager_folder(window, cx);
+                        cx.stop_propagation();
+                    }),
+                    cx.entity(),
+                ))
+            })
             .child(self.render_file_manager_icon_button(
                 LucideIcon::RefreshCw,
                 self.i18n.t("fileManager.refresh"),
@@ -541,13 +474,188 @@ impl FileManagerView {
                     cx.notify();
                 }),
                 cx.entity(),
-            ))
+            ));
+
+        let search = self.render_file_manager_search_box(compact_layout, has_background, cx);
+
+        let container = div()
+            .id("file-manager-toolbar")
+            .w_full()
+            .flex_none()
+            .px(px(if modern { 12.0 } else { 8.0 }))
+            .border_b_1()
+            .border_color(divider)
+            .bg(if modern && !has_background {
+                rgb(theme.bg)
+            } else {
+                file_manager_panel_bg(theme.bg_panel, has_background, FILE_MANAGER_PANEL_80_ALPHA)
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _event, window, cx| {
                     this.pointer(FileManagerPointer::Focus, window, cx);
                 }),
+            );
+
+        if compact_layout {
+            container
+                .py(px(if modern { 8.0 } else { 6.0 }))
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(nav_and_path)
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .child(actions)
+                        .child(search),
+                )
+                .into_any_element()
+        } else {
+            container
+                .h(px(if modern {
+                    44.0
+                } else {
+                    FILE_MANAGER_HEADER_HEIGHT
+                }))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .child(nav_and_path)
+                .child(actions)
+                .child(search)
+                .into_any_element()
+        }
+    }
+
+    fn render_file_manager_search_box(
+        &self,
+        flexible: bool,
+        has_background: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
+        let input = FileManagerInput::Filter;
+        let (focused, filter) = {
+            let file_manager = self.file_manager.read(cx);
+            (
+                file_manager.focused_input == Some(input),
+                file_manager.filter.clone(),
             )
+        };
+        let has_query = !filter.is_empty();
+        let hover_bg = if modern {
+            oxideterm_gpui_ui::control_soft_hover_color(&self.tokens)
+        } else {
+            rgb(theme.bg_hover)
+        };
+        div()
+            .when(flexible, |box_el| box_el.flex_1().min_w(px(120.0)))
+            .when(!flexible, |box_el| box_el.flex_none().w(px(180.0)))
+            .h(px(if modern { 28.0 } else { 24.0 }))
+            .px(px(8.0))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .rounded(px(if modern {
+                self.tokens.radii.modern_row()
+            } else {
+                self.tokens.radii.sm
+            }))
+            .border_1()
+            .border_color(if focused {
+                rgb(theme.accent)
+            } else if modern {
+                oxideterm_gpui_ui::control_border_color(&self.tokens)
+            } else {
+                file_manager_border(theme.border, has_background)
+            })
+            .bg(if modern {
+                oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
+            } else {
+                file_manager_bg(theme.bg_sunken, has_background)
+            })
+            .child(Self::render_lucide_icon(
+                LucideIcon::Search,
+                13.0,
+                rgb(if focused {
+                    theme.accent
+                } else {
+                    theme.text_muted
+                }),
+            ))
+            .child(
+                self.text_input_with_workspace_ime(
+                    input,
+                    self.workspace_text_input(
+                        input,
+                        TextInputView {
+                            value: &filter,
+                            placeholder: self.i18n.t("fileManager.filterPlaceholder"),
+                            focused,
+                            caret_visible: self.caret_visible,
+                            secret: false,
+                            selected_all: false,
+                            selected_range: self.ime_selected_range_for_target(input, cx),
+                            marked_text: self.marked_text_for_target(input, cx),
+                        },
+                        cx,
+                    )
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .px_0()
+                    .border_0()
+                    .rounded_none()
+                    .bg(rgba(0x00000000))
+                    .text_size(px(FILE_MANAGER_TEXT_XS))
+                    .line_height(px(18.0)),
+                    |this, cx| {
+                        this.file_manager.update(cx, |file_manager, cx| {
+                            file_manager.focused_input = Some(FileManagerInput::Filter);
+                            cx.notify();
+                        });
+                        this.dismiss_file_manager_context_menu(cx);
+                    },
+                    cx,
+                ),
+            )
+            .when(has_query, |box_el| {
+                box_el.child(
+                    div()
+                        .size(px(18.0))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(self.tokens.radii.xs))
+                        .cursor_pointer()
+                        .hover(move |btn| btn.bg(hover_bg))
+                        .child(Self::render_lucide_icon(
+                            LucideIcon::X,
+                            11.0,
+                            rgb(theme.text_muted),
+                        ))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _event, _window, cx| {
+                                this.file_manager.update(cx, |file_manager, cx| {
+                                    file_manager.filter.clear();
+                                    cx.notify();
+                                });
+                                cx.stop_propagation();
+                            }),
+                        ),
+                )
+            })
             .into_any_element()
     }
 
@@ -570,24 +678,39 @@ impl FileManagerView {
                 },
             )
         };
+        let modern = self.tokens.is_modern_shell();
         div()
             .flex_1()
             .min_w(px(0.0))
-            .h(px(24.0))
+            .h(px(if modern { 28.0 } else { 24.0 }))
             .flex()
             .flex_row()
             .items_center()
             .gap(px(4.0))
-            .px(px(FILE_MANAGER_PATH_BAR_HORIZONTAL_PADDING))
+            .px(px(if modern {
+                8.0
+            } else {
+                FILE_MANAGER_PATH_BAR_HORIZONTAL_PADDING
+            }))
             .py(px(2.0))
-            .rounded(px(self.tokens.radii.sm))
+            .rounded(px(if modern {
+                self.tokens.radii.modern_row()
+            } else {
+                self.tokens.radii.sm
+            }))
             .border_1()
             .border_color(if focused {
                 rgb(theme.accent)
+            } else if modern {
+                oxideterm_gpui_ui::control_border_color(&self.tokens)
             } else {
                 file_manager_border(theme.border, has_background)
             })
-            .bg(file_manager_bg(theme.bg_sunken, has_background))
+            .bg(if modern {
+                oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
+            } else {
+                file_manager_bg(theme.bg_sunken, has_background)
+            })
             .overflow_hidden()
             .cursor_pointer()
             .when(editing, |bar| {
@@ -878,7 +1001,7 @@ impl FileManagerView {
             .cursor_pointer()
             .child(
                 div()
-                    .when(flexible, |label| label.flex_1().min_w(px(0.0)))
+                    .when(flexible, |label| label.flex_initial().min_w(px(0.0)))
                     .when(!flexible, |label| label.flex_none())
                     .truncate()
                     .whitespace_nowrap()
@@ -912,61 +1035,6 @@ impl FileManagerView {
                     cx.stop_propagation();
                     cx.notify();
                 }),
-            )
-            .into_any_element()
-    }
-
-    fn render_file_manager_filter(
-        &self,
-        has_background: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let theme = self.tokens.ui;
-        let input = FileManagerInput::Filter;
-        let (focused, filter) = {
-            let file_manager = self.file_manager.read(cx);
-            (
-                file_manager.focused_input == Some(input),
-                file_manager.filter.clone(),
-            )
-        };
-        let target = input;
-        self.sidebar_search_row(file_manager_panel_bg(theme.bg_panel, has_background, 0xff))
-            .child(
-                self.text_input_with_workspace_ime(
-                    target,
-                    self.workspace_text_input(
-                        target,
-                        TextInputView {
-                            value: &filter,
-                            placeholder: self.i18n.t("fileManager.filterPlaceholder"),
-                            focused,
-                            caret_visible: self.caret_visible,
-                            secret: false,
-                            selected_all: false,
-                            selected_range: self.ime_selected_range_for_target(target, cx),
-                            marked_text: self.marked_text_for_target(target, cx),
-                        },
-                        cx,
-                    )
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .px_0()
-                    .border_0()
-                    .rounded_none()
-                    .bg(rgba(0x00000000))
-                    .text_size(px(self.tokens.metrics.sidebar_title_font_size))
-                    .line_height(px(20.0)),
-                    |this, cx| {
-                        this.file_manager.update(cx, |file_manager, cx| {
-                            file_manager.focused_input = Some(FileManagerInput::Filter);
-                            cx.notify();
-                        });
-                        this.dismiss_file_manager_context_menu(cx);
-                    },
-                    cx,
-                ),
             )
             .into_any_element()
     }

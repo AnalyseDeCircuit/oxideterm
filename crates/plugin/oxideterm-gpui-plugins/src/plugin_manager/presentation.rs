@@ -328,11 +328,22 @@ impl ManagerStyle<'_> {
             capabilities: permission_capabilities,
             requires_review: permission_requires_review,
         } = native_plugin_permission_details(plugin);
-        let main_entry = manifest.main.clone().unwrap_or_else(|| "-".to_string());
+        let main_entry = manifest
+            .main
+            .as_deref()
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty() && *entry != "-")
+            .map(ToOwned::to_owned);
         let required_version = manifest
             .engines
             .as_ref()
             .and_then(|engines| engines.oxideterm.clone());
+        let chip_radius = if modern {
+            self.tokens.radii.xs.min(6.0)
+        } else {
+            self.tokens.radii.sm
+        };
+        let section_label_color = if modern { theme.text_muted } else { theme.text };
 
         oxideterm_gpui_settings_view::plugin_manager::plugin_inset_details_tray(
             &self.tokens,
@@ -341,7 +352,7 @@ impl ManagerStyle<'_> {
         .mt(px(4.0))
         .flex()
         .flex_col()
-        .gap(px(8.0))
+        .gap(px(if modern { 10.0 } else { 8.0 }))
         .text_size(px(self.tokens.metrics.ui_text_xs))
         .line_height(px(18.0))
         .text_color(rgb(theme.text_muted))
@@ -354,18 +365,28 @@ impl ManagerStyle<'_> {
                     self.plugin_page()
                         .detail(self.i18n.t("plugin.create_plugin_id"), manifest.id.clone()),
                 )
-                .child(
-                    self.plugin_page()
-                        .detail(self.i18n.t("plugin.detail_entry"), main_entry),
-                )
-                .when_some(manifest.author.clone(), |details, author| {
+                .when_some(main_entry, |details, entry| {
                     details.child(
                         self.plugin_page()
-                            .detail(self.i18n.t("plugin.detail_author"), author),
+                            .detail(self.i18n.t("plugin.detail_entry"), entry),
                     )
                 })
+                .when_some(
+                    manifest
+                        .author
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|author| !author.is_empty())
+                        .map(ToOwned::to_owned),
+                    |details, author| {
+                        details.child(
+                            self.plugin_page()
+                                .detail(self.i18n.t("plugin.detail_author"), author),
+                        )
+                    },
+                )
                 .child(
-                    self.plugin_page().license(
+                    self.plugin_page().license_detail_row(
                         manifest.license.as_deref(),
                         native_plugin_package_document_url(
                             &plugin.install_dir,
@@ -400,7 +421,7 @@ impl ManagerStyle<'_> {
         .when(!contribution_labels.is_empty(), |panel| {
             panel.child(
                 div()
-                    .pt(px(8.0))
+                    .pt(px(if modern { 10.0 } else { 8.0 }))
                     .border_t_1()
                     .border_color(section_divider)
                     .flex()
@@ -409,24 +430,28 @@ impl ManagerStyle<'_> {
                     .child(
                         div()
                             .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(rgb(theme.text))
+                            .text_color(rgb(section_label_color))
                             .child(self.i18n.t("plugin.detail_contributes")),
                     )
-                    .child(div().child(contribution_labels.join(" · "))),
+                    .child(
+                        div()
+                            .when(modern, |el| el.text_color(rgb(theme.text)))
+                            .child(contribution_labels.join(" · ")),
+                    ),
             )
         })
         .child(
             div()
-                .pt(px(8.0))
+                .pt(px(if modern { 10.0 } else { 8.0 }))
                 .border_t_1()
                 .border_color(section_divider)
                 .flex()
                 .flex_col()
-                .gap(px(6.0))
+                .gap(px(8.0))
                 .child(
                     div()
                         .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(rgb(theme.text))
+                        .text_color(rgb(section_label_color))
                         .child(self.i18n.t("plugin.detail_permissions")),
                 )
                 .when(permission_capabilities.is_empty(), |permissions| {
@@ -447,27 +472,52 @@ impl ManagerStyle<'_> {
                                 } else {
                                     (capability, false)
                                 };
+                                let chip_bg = if is_trusted_process {
+                                    plugin_manager_theme_alpha(
+                                        theme.warning,
+                                        if modern { 0x16 } else { 0x1a },
+                                    )
+                                } else if modern {
+                                    oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
+                                } else {
+                                    rgb(theme.bg_card)
+                                };
+                                let chip_border = if is_trusted_process {
+                                    plugin_manager_theme_alpha(
+                                        theme.warning,
+                                        if modern { 0x45 } else { 0x4d },
+                                    )
+                                } else if modern {
+                                    oxideterm_gpui_ui::control_border_color(&self.tokens)
+                                } else {
+                                    section_divider
+                                };
                                 div()
-                                    .rounded(px(self.tokens.radii.sm))
+                                    .rounded(px(chip_radius))
                                     .border_1()
-                                    .border_color(if is_trusted_process {
-                                        plugin_manager_theme_alpha(theme.warning, 0x4d)
-                                    } else {
-                                        section_divider
-                                    })
-                                    .bg(if is_trusted_process {
-                                        plugin_manager_theme_alpha(theme.warning, 0x1a)
-                                    } else {
-                                        rgb(theme.bg_card)
-                                    })
-                                    .px(px(7.0))
-                                    .py(px(2.0))
+                                    .border_color(chip_border)
+                                    .bg(chip_bg)
+                                    .px(px(if modern { 8.0 } else { 7.0 }))
+                                    .py(px(if modern { 3.0 } else { 2.0 }))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(5.0))
                                     .text_size(px(11.0))
+                                    .line_height(px(15.0))
                                     .text_color(rgb(if is_trusted_process {
                                         theme.warning
+                                    } else if modern {
+                                        theme.text_secondary
                                     } else {
                                         theme.text
                                     }))
+                                    .when(modern && is_trusted_process, |chip| {
+                                        chip.child(Self::render_lucide_icon(
+                                            LucideIcon::ShieldAlert,
+                                            12.0,
+                                            rgb(theme.warning),
+                                        ))
+                                    })
                                     .child(label)
                             })),
                     )

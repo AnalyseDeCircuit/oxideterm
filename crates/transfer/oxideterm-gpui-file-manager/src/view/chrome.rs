@@ -82,21 +82,6 @@ impl FileManagerView {
         )
     }
 
-    pub(super) fn sidebar_search_row(&self, background: Rgba) -> Div {
-        div()
-            .w_full()
-            .min_w_0()
-            .flex_none()
-            .h(px(36.0))
-            .px_3()
-            .flex()
-            .items_center()
-            .gap(px(self.tokens.spacing.one))
-            .border_b_1()
-            .border_color(self.chrome_divider)
-            .bg(background)
-    }
-
     pub(super) fn localized_markdown_options(&self) -> MarkdownOptions {
         self.markdown.clone()
     }

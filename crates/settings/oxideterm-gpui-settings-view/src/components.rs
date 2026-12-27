@@ -411,7 +411,7 @@ pub fn settings_card_surface_chrome(
         chrome.background
     };
     let card = card
-        .rounded(px(chrome.radius.max(10.0)))
+        .rounded(px(chrome.radius))
         .border_color(chrome.border)
         .bg(background);
     if has_background {

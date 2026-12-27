@@ -666,7 +666,7 @@ fn render_unified_workbench_preview(frame: &OnboardingFrame) -> AnyElement {
     let mono_font = frame.mono_font_family.clone();
     let font_size = (frame.settings.terminal.font_size as f32).clamp(11.0, 18.0);
     let line_height = (font_size * 1.55).round();
-    let preview_radius = (frame.settings.appearance.border_radius as f32).clamp(4.0, 16.0);
+    let preview_radius = (frame.settings.appearance.border_radius as f32).clamp(0.0, 16.0);
 
     let mini_titlebar = div()
         .h(px(32.0))

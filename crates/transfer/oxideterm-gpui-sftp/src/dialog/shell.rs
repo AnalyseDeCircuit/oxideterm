@@ -197,6 +197,22 @@ impl SftpDialogView {
             SftpDialog::Preview { .. } | SftpDialog::Editor { .. } | SftpDialog::Diff { .. }
         );
 
+        let modern = self.tokens.is_modern_shell();
+        let shell_radius = if modern {
+            self.tokens.radii.modern_modal()
+        } else {
+            self.tokens.radii.md
+        };
+        let shell_border = if modern {
+            oxideterm_gpui_ui::surface::modern_popover_border_color(&self.tokens)
+        } else {
+            rgb(theme.border)
+        };
+        let header_divider = if modern {
+            oxideterm_gpui_ui::surface::hairline_divider_color(&self.tokens, false)
+        } else {
+            rgb(theme.border)
+        };
         let outside_dialog = dialog.clone();
         dismissible_dialog_backdrop()
             .on_mouse_down(
@@ -221,39 +237,42 @@ impl SftpDialogView {
                 "sftp-dialog-presence",
                 div()
                     .w(px(width))
-                    .max_w(relative(0.9))
-                    .max_h(relative(0.9))
-                    .when_some(height_ratio, |dialog, ratio| dialog.h(relative(ratio)))
-                    .flex()
-                    .flex_col()
-                    .overflow_hidden()
-                    .rounded(px(self.tokens.radii.md))
-                    .border_1()
-                    .border_color(rgb(theme.border))
-                    .when(!edge_owned_dialog, |dialog| {
-                        // Compact dialogs rely on DialogContent's background behind
-                        // padded body content. Full-height preview/editor/diff shells
-                        // let header, body, and footer own every edge so GPUI's
-                        // rectangular overflow mask cannot expose a second corner color.
-                        material_surface(&self.tokens, dialog, MaterialRole::Dialog)
-                    })
-                    .on_scroll(|_, _, cx| cx.stop_propagation())
-                    .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
-                        cx.stop_propagation();
-                    })
-                    .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(&self.tokens))
-                    .child(
-                        div()
-                            .px(px(16.0))
-                            .py(px(header_py))
-                            .border_b_1()
-                            .border_color(rgb(theme.border))
-                            // Browser DialogContent clips this painted header
-                            // into the rounded shell. GPUI needs the edge child
-                            // to own the top corners to avoid rectangular leaks.
-                            .rounded_t(px(rounded_shell_child_radius(self.tokens.radii.md)))
-                            // Mirrors DialogHeader bg-theme-bg-panel, not the tab background alpha path.
-                            .bg(rgb(theme.bg_panel))
+                        .max_w(relative(0.9))
+                        .max_h(relative(0.9))
+                        .when_some(height_ratio, |dialog, ratio| dialog.h(relative(ratio)))
+                        .flex()
+                        .flex_col()
+                        .overflow_hidden()
+                        .rounded(px(shell_radius))
+                        .when(modern, |dialog| dialog.clip_rounded())
+                        .border_1()
+                        .border_color(shell_border)
+                        .when(!edge_owned_dialog, |dialog| {
+                            // Compact dialogs rely on DialogContent's background behind
+                            // padded body content. Full-height preview/editor/diff shells
+                            // let header, body, and footer own every edge so GPUI's
+                            // rectangular overflow mask cannot expose a second corner color.
+                            material_surface(&self.tokens, dialog, MaterialRole::Dialog)
+                        })
+                        .on_scroll(|_, _, cx| cx.stop_propagation())
+                        .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+                            cx.stop_propagation();
+                        })
+                        .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
+                            &self.tokens,
+                        ))
+                        .child(
+                            div()
+                                .px(px(16.0))
+                                .py(px(header_py))
+                                .border_b_1()
+                                .border_color(header_divider)
+                                // Browser DialogContent clips this painted header
+                                // into the rounded shell. GPUI needs the edge child
+                                // to own the top corners to avoid rectangular leaks.
+                                .rounded_t(px(rounded_shell_child_radius(shell_radius)))
+                                // Mirrors DialogHeader bg-theme-bg-panel, not the tab background alpha path.
+                                .bg(rgb(theme.bg_panel))
                             .child(
                                 div()
                                     .flex()
@@ -438,14 +457,25 @@ impl SftpDialogView {
             }
             _ => (16.0, 12.0),
         };
+        let modern = self.tokens.is_modern_shell();
+        let shell_radius = if modern {
+            self.tokens.radii.modern_modal()
+        } else {
+            self.tokens.radii.md
+        };
+        let footer_divider = if modern {
+            oxideterm_gpui_ui::surface::hairline_divider_color(&self.tokens, false)
+        } else {
+            rgb(theme.border)
+        };
         let footer = div()
             .px(px(footer_px))
             .py(px(footer_py))
             .border_t_1()
-            .border_color(rgb(theme.border))
+            .border_color(footer_divider)
             // Keep the footer background inside the dialog shell radius just
             // like Tauri's overflow-hidden DialogContent clipping.
-            .rounded_b(px(rounded_shell_child_radius(self.tokens.radii.md)))
+            .rounded_b(px(rounded_shell_child_radius(shell_radius)))
             // Mirrors DialogFooter bg-theme-bg-panel, not the tab background alpha path.
             .bg(rgb(theme.bg_panel))
             .flex()

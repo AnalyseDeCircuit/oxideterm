@@ -41,8 +41,11 @@ fn radio_group_item_inner(
         // Keep unchecked rings crisp against both card surfaces and elevated dialogs.
         rgba((tokens.ui.text_muted << 8) | 0x73)
     };
+    // Keep the Modern checked dot even-sized (8px inside a borderless 16px
+    // disc -> 4px inset on every side) so the inset stays an exact integer at
+    // 100%/125%/150%/175%/200% Windows DPI scales without 1px off-center drift.
     let dot_size = if modern {
-        (tokens.metrics.ui_radio_dot_size - 1.0).max(6.0)
+        (tokens.metrics.ui_radio_dot_size - 2.0).max(6.0)
     } else {
         tokens.metrics.ui_radio_dot_size
     };
@@ -57,11 +60,12 @@ fn radio_group_item_inner(
         .items_center()
         .justify_center()
         .rounded_full()
-        .border_1()
-        .border_color(if checked {
-            rgb(tokens.ui.accent)
-        } else {
-            unchecked_border
+        .when(!(modern && checked), |item| {
+            item.border_1().border_color(if checked {
+                rgb(tokens.ui.accent)
+            } else {
+                unchecked_border
+            })
         })
         .when(modern && !checked, |item| {
             item.bg(crate::surface::control_field_fill_color(tokens))

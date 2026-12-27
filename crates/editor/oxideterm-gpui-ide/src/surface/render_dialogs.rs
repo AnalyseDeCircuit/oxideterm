@@ -513,8 +513,16 @@ impl IdeSurface {
                         .flex_1()
                         .min_w_0()
                         .h(px(28.0))
-                        .rounded(px(tokens.radii.sm))
-                        .bg(rgb(tokens.ui.bg_sunken))
+                        .rounded(px(if modern {
+                            tokens.radii.modern_row()
+                        } else {
+                            tokens.radii.sm
+                        }))
+                        .bg(if modern {
+                            oxideterm_gpui_ui::control_soft_fill_color(tokens)
+                        } else {
+                            rgb(tokens.ui.bg_sunken)
+                        })
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _event, window, cx| {
@@ -525,22 +533,32 @@ impl IdeSurface {
                         cx.entity(),
                         self.focus_handle.clone(),
                     ))
-                    .child(
+                    .child({
+                        let close_hover = if modern {
+                            oxideterm_gpui_ui::control_soft_hover_color(tokens)
+                        } else {
+                            rgb(tokens.ui.bg_hover)
+                        };
                         div()
                             .size(px(24.0))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded(px(tokens.radii.sm))
-                            .hover(|style| style.bg(rgb(tokens.ui.bg_hover)))
+                            .cursor_pointer()
+                            .rounded(px(if modern {
+                                tokens.radii.modern_row()
+                            } else {
+                                tokens.radii.sm
+                            }))
+                            .hover(move |style| style.bg(close_hover))
                             .child(self.icon("lucide/x.svg", 14.0, tokens.ui.text_muted))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _event, window, cx| {
                                     this.close_project_search(window, cx);
                                 }),
-                            ),
-                    ),
+                            )
+                    }),
             )
             .child(
                 div()
@@ -1036,7 +1054,13 @@ impl IdeSurface {
                         div()
                             .flex()
                             .gap_2()
-                            .child(
+                            .child({
+                                let modern = tokens.is_modern_shell();
+                                let hover_bg = if modern {
+                                    oxideterm_gpui_ui::control_soft_hover_color(tokens)
+                                } else {
+                                    rgba((tokens.ui.bg_hover << 8) | IDE_HOVER_ALPHA)
+                                };
                                 div()
                                     .h(px(tokens.metrics.ui_button_sm_height))
                                     .w(px(tokens.metrics.ui_button_sm_height))
@@ -1045,16 +1069,21 @@ impl IdeSurface {
                                     .justify_center()
                                     .rounded(px(tokens.radii.md))
                                     .border_1()
-                                    .border_color(rgb(tokens.ui.border))
+                                    .border_color(if modern {
+                                        oxideterm_gpui_ui::control_border_color(tokens)
+                                    } else {
+                                        rgb(tokens.ui.border)
+                                    })
+                                    .when(modern, |btn| {
+                                        btn.bg(oxideterm_gpui_ui::control_soft_fill_color(tokens))
+                                    })
                                     .opacity(if home_disabled { 0.5 } else { 1.0 })
                                     .cursor_pointer()
-                                    .hover(|style| {
+                                    .hover(move |style| {
                                         if home_disabled {
                                             style
                                         } else {
-                                            style.bg(rgba(
-                                                (tokens.ui.bg_hover << 8) | IDE_HOVER_ALPHA,
-                                            ))
+                                            style.bg(hover_bg)
                                         }
                                     })
                                     .child(self.icon(
@@ -1070,8 +1099,8 @@ impl IdeSurface {
                                             }
                                             cx.stop_propagation();
                                         }),
-                                    ),
-                            )
+                                    )
+                            })
                             .child(
                                 button_with(
                                     tokens,

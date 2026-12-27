@@ -83,7 +83,13 @@ impl WorkspaceApp {
             .border_color(rgb(self.tokens.ui.border))
             // GPUI's overflow mask is rectangular, so the painted edge child
             // must own the dialog shell's inner top corners explicitly.
-            .rounded_t(px(rounded_shell_child_radius(self.tokens.radii.md)))
+            .rounded_t(px(rounded_shell_child_radius(
+                if self.tokens.is_modern_shell() {
+                    self.tokens.radii.modern_modal()
+                } else {
+                    self.tokens.radii.md
+                },
+            )))
             .bg(rgb(self.tokens.ui.bg_panel));
 
         if !compact {

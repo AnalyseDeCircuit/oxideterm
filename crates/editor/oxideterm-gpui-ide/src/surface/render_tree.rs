@@ -445,10 +445,23 @@ impl IdeSurface {
         let width = self
             .tree_width
             .clamp(IDE_TREE_MIN_WIDTH, IDE_TREE_MAX_WIDTH);
-        let seam = oxideterm_gpui_ui::chrome_seam_color(
-            &self.tokens,
-            self.runtime_settings.background_active,
-        );
+        let modern = self.tokens.is_modern_shell();
+        let seam = if modern {
+            oxideterm_gpui_ui::hairline_divider_color(
+                &self.tokens,
+                self.runtime_settings.background_active,
+            )
+        } else {
+            oxideterm_gpui_ui::chrome_seam_color(
+                &self.tokens,
+                self.runtime_settings.background_active,
+            )
+        };
+        let tree_bg = if modern {
+            self.ide_bg(self.tokens.ui.bg, IDE_BG_HALF_ALPHA)
+        } else {
+            self.ide_bg(self.tokens.ui.shell_bg(), IDE_BG_HALF_ALPHA)
+        };
         let mut tree = div()
             .debug_selector(|| "ide-tree-panel".into())
             .relative()
@@ -459,7 +472,7 @@ impl IdeSurface {
             .flex_col()
             .border_r_1()
             .border_color(seam)
-            .bg(self.ide_bg(self.tokens.ui.shell_bg(), IDE_BG_HALF_ALPHA));
+            .bg(tree_bg);
 
         let (Some(root), Some(title)) = (
             self.workspace.project_root(),
@@ -556,141 +569,126 @@ impl IdeSurface {
                                     }),
                                 )
                             })
-                            .child(
-                                div()
-                                    .id("ide-tree-search")
-                                    .size(px(IDE_TREE_TOOLBAR_BUTTON_SIZE))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(self.tokens.radii.sm))
-                                    .opacity(if search_disabled { 0.5 } else { 1.0 })
-                                    .hover(|style| {
-                                        if search_disabled {
-                                            style
-                                        } else {
-                                            style.bg(rgba(
-                                                (self.tokens.ui.bg_hover << 8) | IDE_HOVER_ALPHA,
-                                            ))
-                                        }
-                                    })
-                                    .child(self.icon(
+                            .child({
+                                use oxideterm_gpui_ui::button::{IconButtonOptions, icon_button};
+                                icon_button(
+                                    &self.tokens,
+                                    self.icon(
                                         "lucide/search.svg",
                                         IDE_TREE_TOOLBAR_ICON_SIZE,
                                         self.tokens.ui.text_muted,
-                                    ))
-                                    .tooltip({
-                                        let tokens = self.tokens;
-                                        let label = self.labels.search.clone();
-                                        move |_window, cx| {
-                                            oxideterm_gpui_ui::tooltip::tooltip_view(
-                                                tokens,
-                                                label.clone(),
-                                                None,
-                                                cx,
-                                            )
-                                        }
-                                    })
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |this, _event, window, cx| {
-                                            if !search_disabled {
-                                                this.open_project_search(window, cx);
-                                            }
-                                            cx.stop_propagation();
-                                        }),
                                     ),
-                            )
-                            .child(
-                                div()
-                                    .id("ide-tree-open-folder")
-                                    .size(px(IDE_TREE_TOOLBAR_BUTTON_SIZE))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(self.tokens.radii.sm))
-                                    .opacity(if folder_disabled { 0.5 } else { 1.0 })
-                                    .hover(|style| {
-                                        if folder_disabled {
-                                            style
-                                        } else {
-                                            style.bg(rgba(
-                                                (self.tokens.ui.bg_hover << 8) | IDE_HOVER_ALPHA,
-                                            ))
+                                    IconButtonOptions {
+                                        disabled: search_disabled,
+                                        ..IconButtonOptions::opaque_toolbar(
+                                            IDE_TREE_TOOLBAR_BUTTON_SIZE,
+                                            ButtonRadius::Sm,
+                                        )
+                                    },
+                                )
+                                .id("ide-tree-search")
+                                .tooltip({
+                                    let tokens = self.tokens;
+                                    let label = self.labels.search.clone();
+                                    move |_window, cx| {
+                                        oxideterm_gpui_ui::tooltip::tooltip_view(
+                                            tokens,
+                                            label.clone(),
+                                            None,
+                                            cx,
+                                        )
+                                    }
+                                })
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _event, window, cx| {
+                                        if !search_disabled {
+                                            this.open_project_search(window, cx);
                                         }
-                                    })
-                                    .child(self.icon(
+                                        cx.stop_propagation();
+                                    }),
+                                )
+                            })
+                            .child({
+                                use oxideterm_gpui_ui::button::{IconButtonOptions, icon_button};
+                                icon_button(
+                                    &self.tokens,
+                                    self.icon(
                                         "lucide/folder-input.svg",
                                         IDE_TREE_TOOLBAR_ICON_SIZE,
                                         self.tokens.ui.text_muted,
-                                    ))
-                                    .tooltip({
-                                        let tokens = self.tokens;
-                                        let label = self.labels.open_folder.clone();
-                                        move |_window, cx| {
-                                            oxideterm_gpui_ui::tooltip::tooltip_view(
-                                                tokens,
-                                                label.clone(),
-                                                None,
-                                                cx,
-                                            )
-                                        }
-                                    })
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |this, _event, _window, cx| {
-                                            if !folder_disabled {
-                                                this.request_open_folder_picker(cx);
-                                            }
-                                            cx.stop_propagation();
-                                        }),
                                     ),
-                            )
-                            .child(
-                                div()
-                                    .id("ide-tree-refresh")
-                                    .size(px(IDE_TREE_TOOLBAR_BUTTON_SIZE))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(self.tokens.radii.sm))
-                                    .opacity(if refresh_disabled { 0.5 } else { 1.0 })
-                                    .hover(|style| {
-                                        if refresh_disabled {
-                                            style
-                                        } else {
-                                            style.bg(rgba(
-                                                (self.tokens.ui.bg_hover << 8) | IDE_HOVER_ALPHA,
-                                            ))
+                                    IconButtonOptions {
+                                        disabled: folder_disabled,
+                                        ..IconButtonOptions::opaque_toolbar(
+                                            IDE_TREE_TOOLBAR_BUTTON_SIZE,
+                                            ButtonRadius::Sm,
+                                        )
+                                    },
+                                )
+                                .id("ide-tree-open-folder")
+                                .tooltip({
+                                    let tokens = self.tokens;
+                                    let label = self.labels.open_folder.clone();
+                                    move |_window, cx| {
+                                        oxideterm_gpui_ui::tooltip::tooltip_view(
+                                            tokens,
+                                            label.clone(),
+                                            None,
+                                            cx,
+                                        )
+                                    }
+                                })
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _event, _window, cx| {
+                                        if !folder_disabled {
+                                            this.request_open_folder_picker(cx);
                                         }
-                                    })
-                                    .child(self.icon(
+                                        cx.stop_propagation();
+                                    }),
+                                )
+                            })
+                            .child({
+                                use oxideterm_gpui_ui::button::{IconButtonOptions, icon_button};
+                                icon_button(
+                                    &self.tokens,
+                                    self.icon(
                                         "lucide/refresh-cw.svg",
                                         IDE_TREE_TOOLBAR_ICON_SIZE,
                                         self.tokens.ui.text_muted,
-                                    ))
-                                    .tooltip({
-                                        let tokens = self.tokens;
-                                        let label = self.labels.refresh.clone();
-                                        move |_window, cx| {
-                                            oxideterm_gpui_ui::tooltip::tooltip_view(
-                                                tokens,
-                                                label.clone(),
-                                                None,
-                                                cx,
-                                            )
-                                        }
-                                    })
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |this, _event, _window, cx| {
-                                            if !refresh_disabled {
-                                                this.refresh_project_tree_root(cx);
-                                            }
-                                            cx.stop_propagation();
-                                        }),
                                     ),
-                            )
+                                    IconButtonOptions {
+                                        disabled: refresh_disabled,
+                                        ..IconButtonOptions::opaque_toolbar(
+                                            IDE_TREE_TOOLBAR_BUTTON_SIZE,
+                                            ButtonRadius::Sm,
+                                        )
+                                    },
+                                )
+                                .id("ide-tree-refresh")
+                                .tooltip({
+                                    let tokens = self.tokens;
+                                    let label = self.labels.refresh.clone();
+                                    move |_window, cx| {
+                                        oxideterm_gpui_ui::tooltip::tooltip_view(
+                                            tokens,
+                                            label.clone(),
+                                            None,
+                                            cx,
+                                        )
+                                    }
+                                })
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _event, _window, cx| {
+                                        if !refresh_disabled {
+                                            this.refresh_project_tree_root(cx);
+                                        }
+                                        cx.stop_propagation();
+                                    }),
+                                )
+                            })
                     }),
             )
             .child(

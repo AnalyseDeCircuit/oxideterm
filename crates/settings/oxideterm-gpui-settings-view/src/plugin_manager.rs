@@ -198,7 +198,7 @@ pub fn plugin_inset_details_tray(tokens: &ThemeTokens, has_background: bool) -> 
     let theme = tokens.ui;
     let modern = tokens.is_modern_shell();
     let radius = if modern {
-        tokens.radii.md
+        oxideterm_theme::UiRadii::modern_concentric(tokens.radii.lg, 4.0)
     } else {
         tokens.radii.sm
     };
@@ -221,7 +221,8 @@ pub fn plugin_inset_details_tray(tokens: &ThemeTokens, has_background: bool) -> 
         } else {
             plugin_manager_panel_fill(theme.bg_sunken, has_background)
         })
-        .p(px(if modern { 12.0 } else { 10.0 }))
+        .when(modern, |tray| tray.px(px(14.0)).py(px(12.0)))
+        .when(!modern, |tray| tray.p(px(10.0)))
 }
 
 fn plugin_grid_ghost_spacer() -> Div {
@@ -1189,51 +1190,52 @@ impl PluginPage<'_> {
                 .text_size(px(self.tokens.metrics.ui_text_xs))
                 .line_height(px(self.tokens.metrics.ui_text_xs + 6.0))
                 .text_color(rgb(theme.text_muted))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(self.tokens.spacing.three))
-                        .when_some(entry.author.clone(), |metadata, author| {
-                            metadata.child(
-                                self.i18n
-                                    .t("plugin.by_author")
-                                    .replace("{{author}}", &author),
-                            )
-                        })
-                        .child(self.license(entry.license.as_deref(), license_url, None))
-                        .when_some(homepage, |metadata, homepage| {
-                            metadata.child(
-                                oxideterm_gpui_ui::button::button_with(
-                                    &self.tokens,
-                                    self.i18n.t("plugin.marketplace_homepage"),
-                                    oxideterm_gpui_ui::button::ButtonOptions {
-                                        variant: oxideterm_gpui_ui::button::ButtonVariant::Link,
-                                        size: oxideterm_gpui_ui::button::ButtonSize::Sm,
-                                        ..Default::default()
-                                    },
-                                )
-                                .h_auto()
-                                .px_0()
-                                .gap(px(self.tokens.spacing.one))
-                                .text_size(px(self.tokens.metrics.ui_text_xs))
-                                .child(Self::render_lucide_icon(
-                                    LucideIcon::ExternalLink,
-                                    self.tokens.metrics.ui_text_xs,
-                                    rgb(theme.accent),
-                                ))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    move |_event, _window, cx| {
-                                        cx.open_url(&homepage);
-                                        cx.stop_propagation();
-                                    },
-                                ),
-                            )
-                        }),
-                )
                 .child(self.detail(self.i18n.t("plugin.create_plugin_id"), entry.id.clone()))
+                .when_some(
+                    entry
+                        .author
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty()),
+                    |details, author| {
+                        details.child(
+                            self.detail(self.i18n.t("plugin.detail_author"), author.to_string()),
+                        )
+                    },
+                )
+                .child(self.license_detail_row(entry.license.as_deref(), license_url, None))
+                .when_some(homepage, |details, homepage| {
+                    details.child(
+                        self.detail_row(
+                            self.i18n.t("plugin.marketplace_homepage"),
+                            oxideterm_gpui_ui::button::button_with(
+                                &self.tokens,
+                                homepage.clone(),
+                                oxideterm_gpui_ui::button::ButtonOptions {
+                                    variant: oxideterm_gpui_ui::button::ButtonVariant::Link,
+                                    size: oxideterm_gpui_ui::button::ButtonSize::Sm,
+                                    ..Default::default()
+                                },
+                            )
+                            .h_auto()
+                            .px_0()
+                            .gap(px(self.tokens.spacing.one))
+                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                            .child(Self::render_lucide_icon(
+                                LucideIcon::ExternalLink,
+                                self.tokens.metrics.ui_text_xs,
+                                rgb(theme.accent),
+                            ))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                move |_event, _window, cx| {
+                                    cx.open_url(&homepage);
+                                    cx.stop_propagation();
+                                },
+                            ),
+                        ),
+                    )
+                })
                 .when_some(capabilities, |details, label| details.child(label))
                 .when(
                     entry
@@ -1399,23 +1401,95 @@ impl PluginPage<'_> {
             .into_any_element()
     }
 
-    pub fn detail(&self, label: impl Into<String>, value: String) -> AnyElement {
+    pub fn license_detail_row(
+        &self,
+        license: Option<&str>,
+        license_url: Option<String>,
+        notices_url: Option<String>,
+    ) -> AnyElement {
+        let template = self.i18n.t("plugin.license_label");
+        let label = template
+            .split("{{license}}")
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_end_matches([':', '：'])
+            .trim()
+            .to_string();
+        let license_value = license
+            .map(str::trim)
+            .filter(|license| !license.is_empty())
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| self.i18n.t("plugin.license_not_declared"));
+        let links: Vec<AnyElement> = [
+            (license_url, "plugin.view_license"),
+            (notices_url, "plugin.third_party_licenses"),
+        ]
+        .into_iter()
+        .filter_map(|(url, key)| {
+            url.map(|url| {
+                oxideterm_gpui_ui::button::button_with(
+                    &self.tokens,
+                    self.i18n.t(key),
+                    oxideterm_gpui_ui::button::ButtonOptions {
+                        variant: oxideterm_gpui_ui::button::ButtonVariant::Link,
+                        size: oxideterm_gpui_ui::button::ButtonSize::Sm,
+                        ..Default::default()
+                    },
+                )
+                .h_auto()
+                .px_0()
+                .text_size(px(self.tokens.metrics.ui_text_xs))
+                .on_mouse_down(MouseButton::Left, move |_event, _window, cx| {
+                    cx.open_url(&url);
+                    cx.stop_propagation();
+                })
+                .into_any_element()
+            })
+        })
+        .collect();
+        let value = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(self.tokens.spacing.two))
+            .child(license_value)
+            .children(links);
+        self.detail_row(label, value)
+    }
+
+    pub fn detail_row(&self, label: impl Into<String>, value: impl IntoElement) -> AnyElement {
         let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
         let label = label.into();
         div()
             .flex()
-            .items_start()
-            .gap(px(16.0))
+            .items_baseline()
+            .gap(px(if modern { 12.0 } else { 16.0 }))
             .child(
                 div()
-                    .w(px(72.0))
+                    .w(px(if modern { 76.0 } else { 72.0 }))
                     .flex_shrink_0()
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rgb(theme.text))
+                    .font_weight(if modern {
+                        gpui::FontWeight::NORMAL
+                    } else {
+                        gpui::FontWeight::MEDIUM
+                    })
+                    .text_color(rgb(if modern { theme.text_muted } else { theme.text }))
                     .child(label),
             )
-            .child(div().min_w(px(0.0)).flex_1().child(value))
+            .child(
+                div()
+                    .min_w(px(0.0))
+                    .flex_1()
+                    .when(modern, |el| el.text_color(rgb(theme.text)))
+                    .child(value),
+            )
             .into_any_element()
+    }
+
+    pub fn detail(&self, label: impl Into<String>, value: String) -> AnyElement {
+        self.detail_row(label, value)
     }
 }
 fn plugin_manager_root_bg(color: u32, has_background: bool) -> Rgba {

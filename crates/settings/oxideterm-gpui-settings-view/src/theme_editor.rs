@@ -281,7 +281,7 @@ impl<S: ThemeEditorOwner> ThemeEditorBody<'_, S> {
 
         let modern = self.tokens.is_modern_shell();
         let shell_radius = if modern {
-            self.tokens.radii.lg
+            self.tokens.radii.modern_modal()
         } else {
             self.tokens.radii.md
         };
