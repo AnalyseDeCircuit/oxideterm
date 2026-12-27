@@ -198,11 +198,7 @@ impl SettingsControls<'_> {
                         cx,
                     ),
                 ]);
-                self.settings_card(
-                    "settings_view.terminal.font",
-                    "",
-                    rows,
-                )
+                self.settings_card("settings_view.terminal.font", "", rows)
             }
             TerminalSettingsSection::DisplayBehavior => self.settings_card(
                 "settings_view.terminal.display_behavior",
@@ -1087,12 +1083,7 @@ impl SettingsControls<'_> {
             )
             .into_any_element();
 
-        self.setting_row(
-            "settings_view.terminal.font_size",
-            "",
-            control,
-            cx,
-        )
+        self.setting_row("settings_view.terminal.font_size", "", control, cx)
     }
 
     fn in_band_transfer_number_row(

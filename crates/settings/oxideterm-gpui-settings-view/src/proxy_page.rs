@@ -566,11 +566,7 @@ impl ProxyPresentation<'_> {
                 .into_any_element(),
         );
 
-        self.settings_card(
-            "settings_view.network.routing",
-            "",
-            rows,
-        )
+        self.settings_card("settings_view.network.routing", "", rows)
     }
 
     fn settings_network_custom_update_proxy(&self, cx: &App) -> AnyElement {

@@ -90,11 +90,7 @@ impl SettingsControls<'_> {
                 cx,
             ));
         }
-        self.settings_card(
-            "settings_view.knowledge.collections",
-            "",
-            rows,
-        )
+        self.settings_card("settings_view.knowledge.collections", "", rows)
     }
     pub(crate) fn collection_row(
         &self,

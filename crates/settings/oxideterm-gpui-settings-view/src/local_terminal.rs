@@ -419,11 +419,7 @@ impl LocalTerminalPage<'_> {
                 .into_any_element(),
         );
 
-        self.settings_card(
-            "settings_view.reconnect.title",
-            "",
-            content,
-        )
+        self.settings_card("settings_view.reconnect.title", "", content)
     }
 
     pub fn reconnect_enabled_row(&self, checked: bool, cx: &App) -> AnyElement {

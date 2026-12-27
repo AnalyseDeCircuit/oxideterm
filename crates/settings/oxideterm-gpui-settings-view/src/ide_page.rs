@@ -193,11 +193,7 @@ impl SettingsControls<'_> {
                 cx,
             ),
         ]);
-        self.settings_card(
-            "settings_view.ide.editor_typography",
-            "",
-            rows,
-        )
+        self.settings_card("settings_view.ide.editor_typography", "", rows)
     }
 
     fn ide_agent_card(&self, remote_agent_installed: bool) -> AnyElement {
