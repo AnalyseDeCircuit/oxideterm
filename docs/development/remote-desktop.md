@@ -33,46 +33,40 @@ On replacement or removal, stop and reap the matching helper before touching its
 2. **Check the next base frame.** The [frame queue](../../crates/desktop/oxideterm-remote-desktop/src/frame_queue.rs) tracks epochs and full/delta frames. After a reset or broken delta chain, keep the last complete picture until a new base arrives. A hidden viewer must not accumulate an unbounded delta chain; a visible viewer or active Public MCP observer can consume the current frame. If a guest reports a new resolution but the picture freezes, inspect the helper's protocol reactivation and next base frame before debugging GPUI. In the RDP helper, new-size graphics can arrive before the final xrdp Font Map message.
 3. **Check paint and targeting.** [State](../../crates/desktop/oxideterm-gpui-remote-desktop/src/state.rs) applies deltas to the CPU buffer and [painting](../../crates/desktop/oxideterm-gpui-remote-desktop/src/view.rs) uploads changed regions to a reusable dynamic texture. Framebuffer size changes recreate the matching texture; renderer reset requires a full upload. Routine frame updates invalidate the panel, not the workspace. Map absolute input through the same painted bounds, including stretch. Relative pointer capture follows the reported mode and releases on Escape, blur or teardown along with held buttons.
 
-## Accelerated graphics: protocol foundation
+## Shared desktop frames (P1)
 
-**Current runtime: L0.** All three helpers still use binary stdio. The
-[graphics module](../../crates/desktop/oxideterm-remote-desktop/src/graphics.rs)
-defines the first shared-memory contract, not an enabled transport. Its version
-is independent of the marketplace protocol. Transport support is local to a
-worker, separate from the remote server's `NegotiatedCapabilities`.
+[The frame transport](../../crates/desktop/oxideterm-remote-desktop/src/graphics/stream.rs)
+is local to the worker, not a capability of the remote server. Decoding still
+runs in the helper. `protocolVersion: 1` and `binaryFrames: true` remain required.
+Only a provider advertising `sharedFrames: true` gets a private return channel
+in `StartConnect.frameChannel`. With either old peer there is no handshake:
+the existing binary stdio format (L0) is sufficient.
 
-### How to add L1 without changing v1
-
-1. Keep `StartConnect` and the existing event stream usable without a handshake.
-   Only explicitly compatible peers may open a private, worker-scoped resource
-   channel. Never send an unknown message to an old peer, wait for an old
-   peer to reply, or accept an arbitrary path or process-local handle as a mapping.
-   Limit control messages **before** deserialization. Do not put native handles,
-   credentials or pixel contents in metadata or traces.
-2. The host proposes a unique `poolId` for one graphics epoch, one format and
-   1–4 slots. Both sides check `PoolOffer::negotiate` against their own formats
-   and **total** byte budget before allocation. Use checked dimensions, never
-   clamp a peer's metadata. The helper compares the OS mapping length with
-   `mapping_bytes()` before accepting. Only a matching `PoolAccepted` activates
-   the receiver. Missing support, insufficient budget or no acknowledgment
-   leaves both sides on L0.
-3. Each slot fits one full surface. Pack up to 256 BGRA8 or RGBA8 rectangles
-   contiguously in command order, with no row padding. The receiver derives
-   offsets and validates the entire batch before reading. A single full-size
-   rectangle is a base. The first shared frame must be a base; keep the last
-   good image visible until it arrives. Serialize the cutover with the last
-   L0 frame; never interleave two independent delta streams.
-4. The helper calls `begin`, writes the indicated range, synchronizes and
-   publishes. If all slots are busy, retain damage or regenerate a base;
-   never stall input or audio. Apply frames in sequence. A gap or discarded
-   delta requires one base request. Return discarded tickets immediately.
-   Call `complete` for reads only after the last CPU user or GPU fence finishes,
-   then send the exact ticket back to `release`. Completion may be out of order.
-   A ticket is flow control, not a memory fence or proof of immutable bytes.
-5. On resize, reconnect, device loss or a protocol violation, retire the pool.
-   Keep mappings alive for outstanding reads and count them against the budget.
-   Reject old notifications. Recover with a fresh base on a new pool or L0.
-   The native transport owns synchronization, mapping lifetime and teardown.
+1. On the first complete frame the helper proposes the **actual** format,
+   dimensions, graphics epoch and a fresh pool ID. The host validates the offer
+   and grants an anonymous mapping, never opening a path supplied by a plugin.
+   An allocation refusal, unsupported layout or mapping timeout falls back to
+   L0. The request writer never waits for slot releases.
+2. [Native resources](../../crates/desktop/oxideterm-remote-surface/src/lib.rs):
+   Linux uses sealed memfd, macOS uses immediately unlinked POSIX shm. A
+   private Unix socket carries descriptors via SCM_RIGHTS. Windows duplicates
+   an unnamed page-file section into the helper, sending the child-local
+   handle over a private pipe. The host caps pixel reservations at 256 MiB per
+   pool and 512 MiB across workers. Two slots are preferred, one for large
+   surfaces. A separate 64-byte header holds atomic slot counters.
+3. Keep one ordered output writer. After opt-in, a record separator (0x1e)
+   introduces bounded JSON control records (64 KiB including newline).
+   Accepted pools can carry packed BGRA8/RGBA8 rectangles, up to 256 per
+   publication. No pointers, row offsets or host handles come from the helper.
+   Producer reservations can be dropped before the writer assigns a sequence.
+   If slots are busy, an ordinary inline frame at the same stream position
+   preserves delta order. Reset and resize retire the old pool before reuse.
+4. The helper publishes the sequence with release ordering. The reader acquires
+   it, validates the full batch, copies into recycled private storage while
+   normalizing opaque BGRA, and releases the slot **before** queueing.
+   This keeps GPU uploads, hidden sessions and MCP snapshots independent of
+   helper memory. A broken delta chain requests one fresh base. Invalid control
+   framing is a transport error, not a reason to reinterpret bytes as pixels.
 
 ### Next implementation gates
 
@@ -83,21 +77,24 @@ worker, separate from the remote server's `NegotiatedCapabilities`.
 | L2: decoded planes | Negotiate codec, format, plane offsets, strides and color metadata per stream. Measure GPU readback before preferring this route to software decode. |
 | L3: shared native surfaces | Validate adapter identity, actual import and synchronization: IOSurface/Metal, DXGI/D3D11 or DMA-BUF/WGPU with matching modifiers. Probe at runtime; an architecture or decoder name alone is insufficient. Exercise GPU reset, sleep and fallback. |
 
-### Reproduce the L0 baseline
+### Compare L0 and L1
 
 ```sh
 cargo test --locked -p oxideterm-remote-desktop --lib -- graphics::
 cargo bench --locked -p oxideterm-remote-desktop --bench frame_ipc
+cargo bench --locked -p oxideterm-remote-desktop --bench frame_ipc -- --verify-helper vnc /path/to/oxideterm-vnc-helper
 ```
 
 The [benchmark](../../crates/desktop/oxideterm-remote-desktop/benches/frame_ipc.rs)
 launches itself as a child through the production worker. It measures one
 `RequestFrame` round trip at a time through stdio, BGRA normalization, delivery
-and CPU surface application. CSV reports encoded response bytes (header
-included) and p50/p95 microseconds after five warmups and 40 samples. The
-protocol names identify synthetic post-decode fixtures, not live servers.
-Compare **the same fixture** across transports. This excludes connection
-startup, network, decoding, GPUI pacing, GPU upload and display latency.
+and CPU surface application. CSV reports the equivalent L0 response size (including header), actual
+out-of-band pixel bytes per sample and p50/p95 microseconds after five warmups
+and 40 samples. It also checks resize, busy-slot spill, staged regions and
+multi-display gaps outside timed samples. The fixtures exclude networking,
+decoding, GPUI pacing and GPU presentation. Use `--verify-helper` with
+`rdp`, `vnc` or `spice` and a matching executable to exercise its preview
+path with sharing both disabled and enabled, checking every pixel after resize.
 
 Initial L0 reference (Apple M5, macOS 26.6.2, Rust 1.100.1, optimized bench):
 

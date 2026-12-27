@@ -205,6 +205,9 @@ pub enum RemoteDesktopHelperRequest {
         /// platform audio routing arbitration (macOS `AVAudioRoutingArbiter`).
         #[serde(default)]
         host_audio_routing: bool,
+        /// Only the worker launching a compatible helper can transfer this endpoint.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame_channel: Option<crate::graphics::FrameChannel>,
     },
     Connect {
         protocol: RemoteDesktopProtocol,
@@ -342,6 +345,7 @@ impl fmt::Debug for RemoteDesktopHelperRequest {
                 session_options,
                 monitor_layout,
                 host_audio_routing,
+                frame_channel: _,
             } => formatter
                 .debug_struct("StartConnect")
                 .field("protocol", protocol)
@@ -1002,6 +1006,7 @@ mod tests {
             session_options: RemoteDesktopSessionOptions::default(),
             monitor_layout: RemoteDesktopMonitorLayout::default(),
             host_audio_routing: false,
+            frame_channel: None,
         };
         assert!(!format!("{request:?}").contains("proxy-secret"));
         let encoded = zeroize::Zeroizing::new(serde_json::to_string(&request).unwrap());
@@ -1103,6 +1108,7 @@ mod tests {
             decoded,
             RemoteDesktopHelperRequest::StartConnect {
                 host_audio_routing: false,
+                frame_channel: None,
                 ..
             }
         ));

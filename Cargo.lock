@@ -9099,6 +9099,7 @@ dependencies = [
  "oxideterm-atomic-file",
  "oxideterm-audit",
  "oxideterm-environment",
+ "oxideterm-remote-surface",
  "serde",
  "serde_json",
  "tempfile",
@@ -9106,6 +9107,17 @@ dependencies = [
  "tracing",
  "uuid",
  "zeroize",
+]
+
+[[package]]
+name = "oxideterm-remote-surface"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "memmap2",
+ "rustix",
+ "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

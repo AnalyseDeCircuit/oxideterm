@@ -5,7 +5,7 @@ use std::{
     collections::VecDeque,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -298,6 +298,7 @@ pub struct RemoteDesktopFrameDeliverySlot {
     visible: Arc<AtomicBool>,
     last_presented_at: Arc<Mutex<Option<Instant>>>,
     frame_buffer_pool: Arc<Mutex<Vec<Arc<Vec<u8>>>>>,
+    shared_bytes: Arc<AtomicU64>,
 }
 
 impl Default for RemoteDesktopFrameDeliverySlot {
@@ -308,11 +309,22 @@ impl Default for RemoteDesktopFrameDeliverySlot {
             visible: Arc::new(AtomicBool::new(true)),
             last_presented_at: Arc::new(Mutex::new(None)),
             frame_buffer_pool: Arc::default(),
+            shared_bytes: Arc::default(),
         }
     }
 }
 
 impl RemoteDesktopFrameDeliverySlot {
+    /// Pixel bytes transferred out of band, excluding descriptors and L0 spill.
+    pub fn shared_frame_bytes(&self) -> u64 {
+        self.shared_bytes.load(Ordering::Relaxed)
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    pub(crate) fn record_shared_frame(&self, len: usize) {
+        self.shared_bytes.fetch_add(len as u64, Ordering::Relaxed);
+    }
+
     pub fn new() -> Self {
         Self::default()
     }

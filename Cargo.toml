@@ -39,6 +39,7 @@ members = [
 
   "crates/desktop/oxideterm-gpui-remote-desktop",
   "crates/desktop/oxideterm-remote-desktop",
+  "crates/desktop/oxideterm-remote-surface",
 
   "crates/editor/oxideterm-editor-core",
   "crates/editor/oxideterm-editor-syntax",
@@ -247,6 +248,7 @@ oxideterm-public-mcp = { path = "crates/ai/oxideterm-public-mcp" }
 oxideterm-public-mcp-host = { path = "crates/ai/oxideterm-public-mcp-host" }
 oxideterm-quick-commands = { path = "crates/terminal/oxideterm-quick-commands" }
 oxideterm-remote-desktop = { path = "crates/desktop/oxideterm-remote-desktop" }
+oxideterm-remote-surface = { path = "crates/desktop/oxideterm-remote-surface" }
 oxideterm-render-policy = { path = "crates/ui/oxideterm-render-policy" }
 oxideterm-secret-store = { path = "crates/security/oxideterm-secret-store" }
 oxideterm-security-key = { path = "crates/security/oxideterm-security-key" }

@@ -46,6 +46,9 @@ pub struct RemoteDesktopProviderCapabilities {
     pub cursor: bool,
     #[serde(default)]
     pub binary_frames: bool,
+    /// An optional local transport, independent of the remote server codecs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shared_frames: bool,
     #[serde(default)]
     pub rdp_launch_options: bool,
     #[serde(default)]
@@ -259,6 +262,7 @@ fn builtin_provider_capabilities(
         resize: true,
         cursor: true,
         binary_frames: true,
+        shared_frames: false,
         rdp_launch_options: protocol == RemoteDesktopProtocol::Rdp,
         rdp_printer: protocol == RemoteDesktopProtocol::Rdp,
         rdp_shared_folder: protocol == RemoteDesktopProtocol::Rdp,

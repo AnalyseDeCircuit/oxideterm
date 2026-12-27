@@ -35,6 +35,34 @@ impl FramePublisher {
             return Ok(None);
         };
         let payload = self.layout.payload_range(slot, regions)?;
+        Ok(Some(self.lease(slot, regions.to_vec(), payload)?))
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    pub(super) fn commit_slot(
+        &mut self,
+        slot: u8,
+        regions: Vec<RemoteDesktopRect>,
+    ) -> Result<FrameReady, GraphicsError> {
+        let payload = self.layout.payload_range(slot, &regions)?;
+        // The native slot counter was acquired at zero before reserving this
+        // write. Only now, in output order, consume the previous release.
+        if let Some(sequence) = self.outstanding[usize::from(slot)] {
+            self.release(FrameTicket {
+                pool_id: self.layout.offer.pool_id,
+                slot,
+                sequence,
+            })?;
+        }
+        Ok(self.lease(slot, regions, payload)?.publish())
+    }
+
+    fn lease(
+        &mut self,
+        slot: u8,
+        regions: Vec<RemoteDesktopRect>,
+        payload: Range<usize>,
+    ) -> Result<WriteLease<'_>, GraphicsError> {
         let sequence = self
             .last_sequence
             .checked_add(1)
@@ -45,14 +73,11 @@ impl FramePublisher {
             slot,
             sequence,
         };
-        Ok(Some(WriteLease {
+        Ok(WriteLease {
             owner: self,
-            frame: FrameReady {
-                ticket,
-                regions: regions.to_vec(),
-            },
+            frame: FrameReady { ticket, regions },
             payload,
-        }))
+        })
     }
 
     /// Late or duplicated acknowledgments cannot unlock a reused slot.

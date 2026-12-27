@@ -1,9 +1,8 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Optional host/helper graphics channel. No messages here are valid on the
-//! v1 stdio stream. The address space, resource handles and fences belong to
-//! the native transport, not to these serializable descriptors.
+//! Optional host/helper graphics channel. Only an explicitly extended stream
+//! can carry descriptors; ordinary v1 peers retain the binary pixel protocol.
 
 use std::num::NonZeroU64;
 use std::ops::Range;
@@ -17,14 +16,27 @@ use crate::{
 
 mod publisher;
 mod receiver;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+mod stream;
 pub use publisher::{FramePublisher, WriteLease};
 pub use receiver::{FrameDecision, FrameReceiver, ReadLease};
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub(crate) use stream::HostFrames;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub use stream::{FrameStager, SharedFrameWriter, StagedFrame};
 
 #[cfg(test)]
 mod tests;
 
 pub const SHARED_FRAME_VERSION: u16 = 1;
 const MAX_SLOTS: u8 = 4;
+
+/// Private, one-shot bootstrap carried only by StartConnect, never persisted.
+#[derive(Deserialize, PartialEq, Serialize)]
+pub struct FrameChannel {
+    pub(crate) version: u16,
+    pub(crate) endpoint: u64,
+}
 
 /// One immutable offer per mapping. A new pool ID is required even when
 /// replacing a mapping within the same graphics epoch (e.g. device loss).

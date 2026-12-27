@@ -1,0 +1,22 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-remote-surface"
+edition.workspace = true
+license.workspace = true
+version = "0.1.0"
+
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+libc.workspace = true
+memmap2.workspace = true
+rustix = { version = "1", features = ["fs", "net", "shm"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+uuid.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation", "Win32_Security", "Win32_System_Memory",
+    "Win32_System_Pipes", "Win32_System_Threading"
+] }
