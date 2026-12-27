@@ -18,6 +18,7 @@ pub(super) type Storage = Arc<Mutex<Slots>>;
 pub(super) struct Slots {
     pub layout: PoolLayout,
     pub mapping: ChildMapping,
+    pub surfaces: Vec<oxideterm_remote_surface::surface::Surface>,
     pending: [Weak<()>; MAX_SLOTS as usize],
 }
 
@@ -46,6 +47,8 @@ pub struct StagedFrame {
     pub(super) trace_id: Option<u64>,
     bytes: usize,
     base: bool,
+    pub(super) native: bool,
+    pub(super) request_surfaces: bool,
     _reservation: Arc<()>,
 }
 
@@ -67,6 +70,7 @@ impl FrameStager {
         let storage = Arc::new(Mutex::new(Slots {
             layout,
             mapping,
+            surfaces: Vec::new(),
             pending: Default::default(),
         }));
         *self.storage.lock().unwrap_or_else(|e| e.into_inner()) = Arc::downgrade(&storage);
@@ -75,6 +79,49 @@ impl FrameStager {
 
     pub(super) fn clear(&self) {
         *self.storage.lock().unwrap_or_else(|e| e.into_inner()) = Weak::new();
+    }
+
+    /// Only independent, complete BGRA desktops may replace the CPU backing.
+    /// A decoder's subrectangle and a multi-monitor composite stay on L1.
+    pub fn try_stage_desktop(
+        &self,
+        size: Size,
+        format: Format,
+        epoch: u64,
+        trace_id: Option<u64>,
+        pixels: &[u8],
+    ) -> Option<StagedFrame> {
+        let regions = [Rect::new(0, 0, size.width, size.height)];
+        if format != Format::Bgra8 || pixels.len() < 1024 * 1024 {
+            return self.try_stage(size, format, epoch, trace_id, &regions, pixels);
+        }
+        if pixels.len() != Frame::expected_len(size)? {
+            return None;
+        }
+        self.pack(
+            size,
+            format,
+            epoch,
+            trace_id,
+            &regions,
+            |slots, slot, range, _| {
+                if !slots.mapping.surfaces_disabled()
+                    && let Some(surface) = slots.surfaces.get_mut(usize::from(slot))
+                    && slots
+                        .mapping
+                        .write_surface(surface, range.start, pixels)
+                        .is_ok()
+                {
+                    return Some(true);
+                }
+                slots.mapping.write(range.start, pixels).ok()?;
+                Some(false)
+            },
+        )
+        .map(|mut frame| {
+            frame.request_surfaces = !frame.native;
+            frame
+        })
     }
 
     /// On contention or backpressure the caller keeps its normal owned event.
@@ -97,7 +144,8 @@ impl FrameStager {
             epoch,
             trace_id,
             regions,
-            |mapping, range, base| {
+            |slots, _, range, base| {
+                let mapping = &mut slots.mapping;
                 if base {
                     mapping.write(range.start, pixels).ok()?;
                 } else {
@@ -115,7 +163,7 @@ impl FrameStager {
                         }
                     }
                 }
-                Some(())
+                Some(false)
             },
         )
     }
@@ -135,7 +183,8 @@ impl FrameStager {
             epoch,
             None,
             &[full],
-            |mapping, range, _| {
+            |slots, _, range, _| {
+                let mapping = &mut slots.mapping;
                 mapping.clear(range.start, range.len()).ok()?;
                 for (rect, pixels) in displays {
                     if !rect.fits_in(size) || pixels.len() != rect.expected_len(Format::Bgra8)? {
@@ -147,7 +196,7 @@ impl FrameStager {
                         mapping.write(range.start + start, row).ok()?;
                     }
                 }
-                Some(())
+                Some(false)
             },
         )
     }
@@ -159,7 +208,7 @@ impl FrameStager {
         epoch: u64,
         trace_id: Option<u64>,
         regions: &[Rect],
-        write: impl FnOnce(&mut ChildMapping, std::ops::Range<usize>, bool) -> Option<()>,
+        write: impl FnOnce(&mut Slots, u8, std::ops::Range<usize>, bool) -> Option<bool>,
     ) -> Option<StagedFrame> {
         let storage = self.storage.try_lock().ok()?.upgrade()?;
         let mut slots = storage.try_lock().ok()?;
@@ -170,7 +219,7 @@ impl FrameStager {
         let slot = slots.available()?;
         let range = slots.layout.payload_range(slot, regions).ok()?;
         let base = regions == [Rect::new(0, 0, size.width, size.height)];
-        write(&mut slots.mapping, range.clone(), base)?;
+        let native = write(&mut slots, slot, range.clone(), base)?;
         let reservation = Arc::new(());
         slots.pending[usize::from(slot)] = Arc::downgrade(&reservation);
         drop(slots);
@@ -181,6 +230,8 @@ impl FrameStager {
             trace_id,
             bytes: range.len(),
             base,
+            native,
+            request_surfaces: false,
             _reservation: reservation,
         })
     }
@@ -207,6 +258,13 @@ impl StagedFrame {
         let mut updates = Vec::with_capacity(self.regions.len());
         for &rect in &self.regions {
             let mut bytes = vec![0; rect.expected_len(offer.format).ok_or_else(invalid)?];
+            #[cfg(unix)]
+            if self.native {
+                slots.surfaces[usize::from(self.slot)].read(&mut bytes)?;
+            } else {
+                slots.mapping.recover(offset, &mut bytes)?;
+            }
+            #[cfg(windows)]
             slots.mapping.recover(offset, &mut bytes)?;
             offset += bytes.len();
             let mut update = Update::new(offer.size, rect, offer.format, bytes)

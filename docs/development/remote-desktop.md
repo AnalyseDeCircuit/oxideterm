@@ -104,6 +104,33 @@ Public MCP requests a snapshot between completed batches. A hidden observer
 can capture frames without a window refresh. Shutdown and reconnection cancel
 the old task and pending captures; a replacement starts with a fresh backing.
 
+## Native desktop surfaces (P3)
+
+Protocol v1 still starts with a conventional base. Only a helper advertising
+`binaryFrames`, `sharedFrames` and `nativeSurfaces` receives
+`frameChannel.nativeSurfaces`. After another independent BGRA desktop of at
+least 1 MiB, the ordered writer can request two host-owned resources for the
+current pool. The writer acknowledges both imports before using them. Small
+updates, mixed draw batches and SPICE multi-display composition stay on P1/P2.
+This transports decoded pixels; it does not change codec negotiation.
+
+- macOS transfers IOSurface send rights to a temporary Mach inbox. GPUI
+  retains the ticket with the Metal scene and every submitted command buffer.
+- Windows duplicates DXGI NT handles into the child. The renderer opens the
+  texture on its own device and holds the keyed mutex through scene replay.
+  The normalized upload source in the L1 slot also serves snapshot requests.
+- Linux passes linear DMA-BUFs over the private socket. Vulkan samples the
+  image only if format, pitch, extent and import capabilities match. Otherwise
+  the existing GPU buffer-to-texture copy is shared with background video.
+
+The P1 slot sequence now covers the lifetime of a native read. A full pool
+spills inline. A renderer rejection disables native writes for that pool and
+wakes the compositor, even without new input. The first dependent CPU update
+materializes the base once before applying ordered operations. MCP reads pixels
+only for requested captures. A reset retires the old pool without reclaiming
+in-flight resources. Run `cargo test -p oxideterm-gpui-remote-desktop --test native_desktop`
+for the two-process fixture; on macOS it also renders the shared image with Metal.
+
 ### Next implementation gates
 
 | Boundary | Required evidence before enabling |

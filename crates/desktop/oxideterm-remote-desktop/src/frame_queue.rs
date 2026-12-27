@@ -589,6 +589,10 @@ fn recovery_frame(event: RemoteDesktopHelperEvent) -> Option<crate::RemoteDeskto
 
 fn frame_event_bytes(event: &RemoteDesktopHelperEvent) -> usize {
     match event {
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        RemoteDesktopHelperEvent::Frame { frame } if frame.native.is_some() => {
+            crate::RemoteDesktopFrame::expected_len(frame.size).unwrap_or(usize::MAX)
+        }
         RemoteDesktopHelperEvent::Frame { frame } => frame.bytes.len(),
         RemoteDesktopHelperEvent::FrameUpdate { update } => update.bytes.len(),
         RemoteDesktopHelperEvent::FrameUpdateBatch { batch } => batch

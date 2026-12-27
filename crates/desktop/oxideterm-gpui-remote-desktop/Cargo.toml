@@ -28,6 +28,20 @@ serde_json.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+oxideterm-remote-surface = { workspace = true, features = ["vulkan-import"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Graphics_Direct3D11"] }
+
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 tempfile = "3.23"
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_apple = { workspace = true, features = ["test-support"] }
+
+[[test]]
+name = "native_desktop"
+# The same executable serves as a real stdio helper. libtest banners would corrupt its stream.
+harness = false

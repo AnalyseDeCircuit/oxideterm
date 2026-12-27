@@ -136,6 +136,13 @@ impl DesktopCompositor {
                     } else {
                         work.compose_latest(&slot, &unread)
                     };
+                    packet.route_surface_failure(&frames);
+                    if packet.stats.native_recovery_required {
+                        crate::worker::send_remote_desktop_worker_delivery(
+                            &delivery, &wake,
+                            RemoteDesktopWorkerDelivery::FrameRecoveryRequired { tab_id, generation },
+                        );
+                    }
                     work = packet.successor();
                     packet
                 };

@@ -8,6 +8,8 @@ use std::{
 };
 
 mod composition;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+mod native;
 pub(crate) use composition::FrameComposition;
 
 use gpui::{DevicePixels, DynamicTexture, RenderImage, size};
@@ -127,6 +129,8 @@ impl PartialEq for RemoteDesktopViewState {
 
 #[derive(Clone)]
 struct CachedRemoteDesktopFrameImage {
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    native: Option<Arc<native::NativeDisplay>>,
     size: RemoteDesktopSize,
     generation: u64,
     bytes: Arc<Mutex<Arc<Vec<u8>>>>,
@@ -149,6 +153,7 @@ pub struct CorruptedRemoteDesktopFrame {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct RemoteDesktopFrameApplyStats {
+    pub native_recovery_required: bool,
     pub events: usize,
     pub full_frames: usize,
     pub frame_updates: usize,
@@ -169,6 +174,8 @@ pub struct RemoteDesktopFrameApplyStats {
 
 #[derive(Clone)]
 pub(crate) struct RemoteDesktopFrameSurface {
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    pub(crate) native: Option<Arc<native::NativeDisplay>>,
     pub(crate) size: RemoteDesktopSize,
     pub(crate) generation: u64,
     pub(crate) texture: Arc<DynamicTexture>,
@@ -398,7 +405,7 @@ impl fmt::Debug for CachedRemoteDesktopFrameImage {
 
 impl CachedRemoteDesktopFrameImage {
     fn from_frame(frame: RemoteDesktopFrame, generation: u64, normalized: bool) -> Option<Self> {
-        if !frame.is_complete() {
+        if !frame.is_presentable() {
             return None;
         }
 
@@ -406,6 +413,8 @@ impl CachedRemoteDesktopFrameImage {
             size: frame_size,
             format,
             mut bytes,
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+            native,
             ..
         } = frame;
         if !normalized || format != RemoteDesktopFrameFormat::Bgra8 {
@@ -416,23 +425,12 @@ impl CachedRemoteDesktopFrameImage {
             DevicePixels(i32::try_from(frame_size.width).ok()?),
             DevicePixels(i32::try_from(frame_size.height).ok()?),
         )));
-        let full_rect = RemoteDesktopRect::new(0, 0, frame_size.width, frame_size.height);
-        let pending_texture_updates = Arc::new(Mutex::new(vec![RemoteDesktopTextureUpdate {
-            draw: None,
-            sequence_ids: vec![0],
-            rect: full_rect,
-        }]));
-        let prepared_texture_uploads =
-            Arc::new(Mutex::new(Arc::new(vec![RemoteDesktopTextureUpload {
-                draw: None,
-                sequence_ids: vec![0],
-                rect: full_rect,
-                bytes: Arc::clone(&shared_bytes),
-                renderer_resource_generation: None,
-            }])));
+        let has_pixels = !shared_bytes.is_empty();
         let renderer_upload_state =
             Arc::new(Mutex::new(RemoteDesktopRendererUploadState::default()));
-        Some(Self {
+        let image = Self {
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+            native: native.map(|ticket| Arc::new(native::NativeDisplay::new(ticket))),
             size: frame_size,
             generation,
             bytes: Arc::new(Mutex::new(shared_bytes)),
@@ -441,10 +439,14 @@ impl CachedRemoteDesktopFrameImage {
             texture,
             next_texture_update_sequence: 1,
             checkpoint_requested: Arc::default(),
-            pending_texture_updates,
-            prepared_texture_uploads,
+            pending_texture_updates: Default::default(),
+            prepared_texture_uploads: Default::default(),
             renderer_upload_state,
-        })
+        };
+        if has_pixels {
+            image.pin_checkpoint();
+        }
+        Some(image)
     }
 
     /// Replaces the complete framebuffer in place while keeping the existing
@@ -712,6 +714,8 @@ impl CachedRemoteDesktopFrameImage {
 
     fn surface(&self) -> RemoteDesktopFrameSurface {
         RemoteDesktopFrameSurface {
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+            native: self.native.clone(),
             size: self.size,
             generation: self.generation,
             texture: Arc::clone(&self.texture),
@@ -1004,6 +1008,21 @@ impl RemoteDesktopViewState {
                 }
             }
         }
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        if self
+            .frame_image
+            .as_ref()
+            .and_then(|i| i.native.as_ref())
+            .is_some_and(|n| n.disabled())
+            && self.awaiting_graphics_epoch.is_none()
+            && !stats.native_recovery_required
+        {
+            // A renderer can reject the final frame without any subsequent
+            // IPC. Republish the same generation as a CPU base on its wake.
+            if self.materialize_native(&mut stats) {
+                stats.events += 1;
+            }
+        }
         if delivery.dirty || stats.full_frames > 0 {
             self.record_pending_texture_stats(&mut stats);
         }
@@ -1016,6 +1035,28 @@ impl RemoteDesktopViewState {
         stats
     }
 
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    fn materialize_native(&mut self, stats: &mut RemoteDesktopFrameApplyStats) -> bool {
+        let Some(image) = self.frame_image.as_ref() else {
+            return false;
+        };
+        let Some(native) = &image.native else {
+            return false;
+        };
+        let Some(bytes) = native.pixels() else {
+            stats.native_recovery_required = true;
+            self.awaiting_graphics_epoch = self.active_graphics_epoch;
+            return false;
+        };
+        let frame = RemoteDesktopFrame::new(image.size, RemoteDesktopFrameFormat::Bgra8, bytes);
+        let generation = self.advance_texture_generation();
+        // Do not edit the previous scene's immutable native checkpoint. The
+        // new CPU base absorbs the entire ordered suffix before its first paint.
+        self.frame_image = CachedRemoteDesktopFrameImage::from_frame(frame, generation, true);
+        stats.full_frames += 1;
+        self.frame_image.is_some()
+    }
+
     fn apply_frame_update_with_stats(
         &mut self,
         mut update: RemoteDesktopFrameUpdate,
@@ -1024,6 +1065,18 @@ impl RemoteDesktopViewState {
     ) {
         stats.frame_updates += 1;
         record_frame_trace(stats, update.trace_id);
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        if (update.draw.is_some() || !is_full_frame_rect(update.size, update.rect))
+            && self.is_current_graphics_epoch(update.graphics_epoch)
+            && self
+                .frame_image
+                .as_ref()
+                .is_some_and(|image| image.native.is_some())
+            && !self.materialize_native(stats)
+        {
+            stats.dirty_updates_rejected += 1;
+            return;
+        }
         if (update.draw.is_some() || !is_full_frame_rect(update.size, update.rect))
             && self.is_current_graphics_epoch(update.graphics_epoch)
             && let Some(frame_image) = self.frame_image.as_mut()
@@ -1089,7 +1142,7 @@ impl RemoteDesktopViewState {
         self.error_category = None;
         self.pending_resize = None;
 
-        if !frame.is_complete() {
+        if !frame.is_presentable() {
             self.retire_frame_image();
             let _ = self.advance_texture_generation();
             self.corrupted_frame = Some(CorruptedRemoteDesktopFrame {
@@ -1101,7 +1154,16 @@ impl RemoteDesktopViewState {
         }
 
         let generation = self.advance_texture_generation();
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        let can_reuse = frame.native.is_none()
+            && self
+                .frame_image
+                .as_ref()
+                .is_some_and(|image| image.native.is_none());
+        #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+        let can_reuse = true;
         if let Some(existing) = self.frame_image.as_mut()
+            && can_reuse
             && existing.size == frame.size
         {
             return match existing.replace_frame(frame, generation, slot.is_some()) {
@@ -1239,7 +1301,22 @@ impl RemoteDesktopViewState {
             checkpoint.unwrap_or((graphics_epoch, self.frame_generation));
         // Decide under the same checkpoint as the snapshot. A metadata-only poll
         // must not retain the backing and force a copy on the next dirty rectangle.
-        let pixels = if needs_pixels(generation, frame.size) {
+        let capture = needs_pixels(generation, frame.size);
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        if let Some(native) = frame.native.as_ref() {
+            drop(checkpoint);
+            return Some(RemoteDesktopFrameSnapshot {
+                size: frame.size,
+                graphics_epoch,
+                generation,
+                bgra_bytes: if capture {
+                    native.pixels()?
+                } else {
+                    Vec::new()
+                },
+            });
+        }
+        let pixels = if capture {
             Some(frame.bytes.lock().ok()?.clone())
         } else {
             None

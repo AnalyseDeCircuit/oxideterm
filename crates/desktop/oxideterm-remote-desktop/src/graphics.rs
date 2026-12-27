@@ -25,7 +25,7 @@ pub use receiver::{FrameDecision, FrameReceiver, ReadLease};
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub(crate) use stream::HostFrames;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-pub use stream::{FrameStager, SharedFrameWriter, StagedFrame};
+pub use stream::{FrameStager, NativeFrame, SharedFrameWriter, StagedFrame};
 
 #[cfg(test)]
 mod tests;
@@ -40,6 +40,12 @@ pub struct FrameChannel {
     pub(crate) endpoint: u64,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) commands: bool,
+    #[serde(
+        default,
+        rename = "nativeSurfaces",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub(crate) native_surfaces: bool,
 }
 
 /// One immutable offer per mapping. A new pool ID is required even when

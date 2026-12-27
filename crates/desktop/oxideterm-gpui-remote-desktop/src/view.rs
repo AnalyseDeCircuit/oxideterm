@@ -377,6 +377,11 @@ fn paint_remote_desktop_surface(
     surface: &RemoteDesktopFrameSurface,
 ) {
     debug_assert!(surface.generation > 0);
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    if let Some(native) = &surface.native {
+        native.paint(window, image_bounds, surface.texture.size());
+        return;
+    }
     let diagnostics_enabled = remote_desktop_view_diagnostics_enabled();
     let upload_started_at = diagnostics_enabled.then(Instant::now);
     let mut upload_count = 0usize;

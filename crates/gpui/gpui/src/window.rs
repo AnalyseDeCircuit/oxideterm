@@ -7063,6 +7063,19 @@ impl Window {
         rotation: u32,
         sample_size: Size<DevicePixels>,
     ) {
+        self.paint_leased_video_surface(bounds, image_buffer, rotation, sample_size, None);
+    }
+
+    /// Retain an external producer ticket through scene replay and GPU completion.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pub fn paint_leased_video_surface(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        image_buffer: CFRetained<CVPixelBuffer>,
+        rotation: u32,
+        sample_size: Size<DevicePixels>,
+        surface_lease: Option<std::sync::Arc<dyn crate::SurfaceLease>>,
+    ) {
         use crate::PaintSurface;
 
         self.invalidator.debug_assert_paint();
@@ -7074,6 +7087,7 @@ impl Window {
             bounds,
             content_mask,
             image_buffer,
+            surface_lease,
             opacity: self.element_opacity(),
             rotation,
             sample_size,

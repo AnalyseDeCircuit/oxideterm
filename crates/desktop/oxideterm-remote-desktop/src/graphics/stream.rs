@@ -16,6 +16,7 @@ mod host;
 mod staging;
 mod writer;
 pub(crate) use host::HostFrames;
+pub use host::NativeFrame;
 pub use staging::{FrameStager, StagedFrame};
 pub use writer::SharedFrameWriter;
 
@@ -30,6 +31,20 @@ enum Message {
     Commands(Commands),
     Open(PoolOffer),
     Accepted(PoolAccepted),
+    // A separate opt-in keeps every legacy v1 message byte-compatible.
+    OpenSurface {
+        pool: std::num::NonZeroU64,
+        slot: u8,
+        endpoint: [u8; 16],
+    },
+    SurfacesAccepted {
+        pool: std::num::NonZeroU64,
+        active: bool,
+    },
+    SurfaceReady {
+        ticket: super::FrameTicket,
+        trace: Option<u64>,
+    },
     Ready {
         frame: FrameReady,
         traces: Vec<Option<u64>>,

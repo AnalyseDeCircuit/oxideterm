@@ -844,17 +844,34 @@ impl MetalRenderer {
         let instance_buffer_pool = self.instance_buffer_pool.clone();
         let submissions = self.sprite_atlas.take_gpu_submissions();
         let atlas_frame = self.sprite_atlas.begin_frame();
-        let frame_resources = Cell::new(Some((writer.finish(), surface_textures, atlas_frame)));
+        // Retaining a Metal texture keeps the allocation alive but does not
+        // prevent its producer from reusing the same pixels in another process.
+        let leases: Vec<_> = scene
+            .surfaces
+            .iter()
+            .filter_map(|s| s.surface_lease.clone())
+            .collect();
+        let frame_resources = Cell::new(Some((
+            writer.finish(),
+            surface_textures,
+            atlas_frame,
+            leases,
+        )));
         let block = RcBlock::new(
             move |buffer: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
-                if let Some((instance_buffer, _surface_textures, atlas_frame)) =
+                if let Some((instance_buffer, _surface_textures, atlas_frame, leases)) =
                     frame_resources.take()
                 {
                     drop(atlas_frame);
                     instance_buffer_pool.lock().release(instance_buffer);
-                    if !submissions.is_empty() {
+                    if !submissions.is_empty() || !leases.is_empty() {
                         // SAFETY: Metal keeps the command buffer alive throughout its callback.
                         let status = unsafe { buffer.as_ref() }.status();
+                        if status != MTLCommandBufferStatus::Completed {
+                            for lease in &leases {
+                                lease.failed();
+                            }
+                        }
                         for submission in &submissions {
                             if status == MTLCommandBufferStatus::Completed {
                                 submission.complete();
@@ -1163,6 +1180,11 @@ impl MetalRenderer {
                         &command_encoder,
                         surface_textures,
                     ) {
+                        for surface in &scene.surfaces[range] {
+                            if let Some(lease) = &surface.surface_lease {
+                                lease.failed();
+                            }
+                        }
                         command_encoder.endEncoding();
                         return Err(error);
                     }
@@ -2907,6 +2929,7 @@ mod tests {
                 bounds,
                 content_mask: ContentMask { bounds },
                 image_buffer: buffer.clone(),
+                surface_lease: None,
                 opacity: 0.5,
                 rotation,
                 sample_size: size(DevicePixels(8), DevicePixels(4)),
@@ -2941,6 +2964,7 @@ mod tests {
             bounds,
             content_mask: ContentMask { bounds },
             image_buffer: buffer,
+            surface_lease: None,
             opacity: 1.0,
             rotation: 0,
             sample_size: size(DevicePixels(16), DevicePixels(8)),
@@ -3328,6 +3352,7 @@ mod upstream_tests {
             bounds,
             content_mask: ContentMask { bounds },
             image_buffer: image_buffer.clone(),
+            surface_lease: None,
             opacity: 1.0,
             rotation: 0,
             sample_size: size(DevicePixels(16), DevicePixels(16)),

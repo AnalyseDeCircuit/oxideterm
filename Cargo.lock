@@ -6904,8 +6904,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "180788110936d59bab6bd83b6060ffdfffb3b922ba1396b312ae795e1de9d81d"
 dependencies = [
  "bitflags 2.13.2",
+ "libc",
  "objc2 0.6.4",
  "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
 ]
 
 [[package]]
@@ -7949,13 +7951,13 @@ dependencies = [
 name = "oxideterm-gpui-background"
 version = "0.1.0"
 dependencies = [
- "ash",
  "chrono",
  "futures",
  "gpui",
  "image",
  "log",
  "oxideterm-background-media",
+ "oxideterm-remote-surface",
  "tempfile",
  "wgpu",
  "windows 0.62.2",
@@ -8347,6 +8349,7 @@ dependencies = [
  "async-channel",
  "chrono",
  "gpui",
+ "gpui_platform_apple",
  "image",
  "oxideterm-audit",
  "oxideterm-editor-core",
@@ -8356,6 +8359,7 @@ dependencies = [
  "oxideterm-pixels",
  "oxideterm-public-mcp",
  "oxideterm-remote-desktop",
+ "oxideterm-remote-surface",
  "oxideterm-theme",
  "oxideterm-workspace",
  "oxideterm-wsl-graphics",
@@ -8364,6 +8368,7 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+ "windows 0.62.2",
  "zeroize",
 ]
 
@@ -9125,11 +9130,18 @@ dependencies = [
 name = "oxideterm-remote-surface"
 version = "0.1.0"
 dependencies = [
+ "ash",
  "libc",
+ "mach2 0.6.0",
  "memmap2",
+ "objc2-core-foundation",
+ "objc2-core-video",
+ "objc2-io-surface",
  "oxideterm-pixels",
  "rustix",
  "uuid",
+ "wgpu",
+ "windows 0.62.2",
  "windows-sys 0.61.2",
 ]
 

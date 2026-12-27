@@ -915,6 +915,10 @@ pub const REMOTE_DESKTOP_MAX_FRAME_UPDATE_BATCH_REGIONS: usize = 256;
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteDesktopFrame {
+    /// Local-only ticket. Never serialize a native resource into a v1 event.
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    #[serde(skip)]
+    pub native: Option<crate::graphics::NativeFrame>,
     pub size: RemoteDesktopSize,
     pub format: RemoteDesktopFrameFormat,
     #[serde(default)]
@@ -928,6 +932,8 @@ pub struct RemoteDesktopFrame {
 impl RemoteDesktopFrame {
     pub fn new(size: RemoteDesktopSize, format: RemoteDesktopFrameFormat, bytes: Vec<u8>) -> Self {
         Self {
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+            native: None,
             size,
             format,
             graphics_epoch: 0,
@@ -955,6 +961,17 @@ impl RemoteDesktopFrame {
 
     pub fn is_complete(&self) -> bool {
         Self::expected_len(self.size).is_some_and(|expected| expected == self.bytes.len())
+    }
+
+    /// Native tickets are valid local bases, never inline codec payloads.
+    pub fn is_presentable(&self) -> bool {
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        if let Some(native) = &self.native {
+            return self.bytes.is_empty()
+                && self.format == RemoteDesktopFrameFormat::Bgra8
+                && native.size() == self.size;
+        }
+        self.is_complete()
     }
 
     pub fn apply_update(&mut self, update: &RemoteDesktopFrameUpdate) -> bool {
@@ -1030,6 +1047,8 @@ impl RemoteDesktopFrameUpdate {
             return None;
         }
         Some(RemoteDesktopFrame {
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+            native: None,
             size: self.size,
             format: self.format,
             graphics_epoch: self.graphics_epoch,

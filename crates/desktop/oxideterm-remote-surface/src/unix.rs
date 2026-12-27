@@ -46,7 +46,7 @@ impl Mapping {
 }
 
 #[cfg(target_os = "linux")]
-fn allocate(len: usize) -> io::Result<OwnedFd> {
+pub(crate) fn allocate(len: usize) -> io::Result<OwnedFd> {
     use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
     let fd = memfd_create(
         "oxideterm-frame",
@@ -99,6 +99,11 @@ impl HostChannel {
     pub(super) fn send_mapping(&self, len: usize) -> io::Result<Mapping> {
         let fd = allocate(len)?;
         let mapping = Mapping::map(&fd, len)?;
+        self.send_fd(&fd, len)?;
+        Ok(mapping)
+    }
+
+    pub(crate) fn send_fd(&self, fd: &OwnedFd, len: usize) -> io::Result<()> {
         let fds = [fd.as_fd()];
         let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
         let mut control = SendAncillaryBuffer::new(&mut space);
@@ -115,7 +120,7 @@ impl HostChannel {
         {
             return Err(invalid());
         }
-        Ok(mapping)
+        Ok(())
     }
 
     pub fn decline(&self) -> io::Result<()> {
@@ -139,6 +144,10 @@ impl ChildChannel {
     }
 
     pub(super) fn receive_mapping(&self, len: usize) -> io::Result<Mapping> {
+        Mapping::map(&self.receive_fd(len)?, len)
+    }
+
+    pub(crate) fn receive_fd(&self, len: usize) -> io::Result<OwnedFd> {
         let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
         let mut control = RecvAncillaryBuffer::new(&mut space);
         let mut bytes = [0; 8];
@@ -160,6 +169,6 @@ impl ChildChannel {
         };
         let fd = fds.next().ok_or_else(invalid)?;
         fcntl_setfd(&fd, FdFlags::CLOEXEC)?;
-        Mapping::map(&fd, len)
+        Ok(fd)
     }
 }

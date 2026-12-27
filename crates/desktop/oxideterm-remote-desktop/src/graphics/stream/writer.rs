@@ -17,6 +17,7 @@ struct Pool {
     offer: PoolOffer,
     publisher: FramePublisher,
     storage: Storage,
+    attempted: bool,
 }
 
 /// Single owner on the helper's ordered output thread. The normal v1 codec is
@@ -28,6 +29,7 @@ pub struct SharedFrameWriter {
     last_pool: u64,
     stager: FrameStager,
     command_sequence: u64,
+    native_surfaces: bool,
 }
 
 impl SharedFrameWriter {
@@ -44,6 +46,7 @@ impl SharedFrameWriter {
             // SAFETY: taking the startup field consumes the transferred endpoint.
             writer.channel = unsafe { ChildChannel::take(offer.endpoint) }.ok();
             writer.stager.commands = offer.commands && writer.channel.is_some();
+            writer.native_surfaces = offer.native_surfaces && writer.channel.is_some();
         }
         writer
     }
@@ -101,12 +104,65 @@ impl SharedFrameWriter {
             offer,
             storage,
             publisher,
+            attempted: false,
         });
         Ok(())
     }
 
     pub fn stager(&self) -> FrameStager {
         self.stager.clone()
+    }
+
+    fn open_surfaces(&mut self, output: &mut impl Write) -> Result<(), Error> {
+        let (Some(pool), Some(channel)) = (&mut self.pool, &mut self.channel) else {
+            return Ok(());
+        };
+        let offer = pool.offer;
+        if !self.native_surfaces
+            || pool.attempted
+            || offer.slots != 2
+            || offer.format != Format::Bgra8
+        {
+            return Ok(());
+        }
+        pool.attempted = true;
+        let Ok(inbox) = oxideterm_remote_surface::surface::Inbox::open() else {
+            return Ok(());
+        };
+        let mut surfaces = Vec::new();
+        for slot in 0..offer.slots {
+            Message::OpenSurface {
+                pool: offer.pool_id,
+                slot,
+                endpoint: inbox.endpoint(),
+            }
+            .write(output)?;
+            match channel.receive_surface(offer.size.width, offer.size.height, &inbox) {
+                Ok(surface) => surfaces.push(surface),
+                Err(error) => {
+                    // A late resource grant must never be read as the next L1 mapping.
+                    if !cfg!(target_os = "macos")
+                        && matches!(
+                            error.kind(),
+                            std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                        )
+                    {
+                        self.channel = None;
+                    }
+                    break;
+                }
+            }
+        }
+        let active = surfaces.len() == usize::from(offer.slots);
+        Message::SurfacesAccepted {
+            pool: offer.pool_id,
+            active,
+        }
+        .write(output)?;
+        if active {
+            pool.storage.lock().map_err(|_| super::invalid())?.surfaces = surfaces;
+        }
+        Ok(())
     }
 
     pub fn write_staged(
@@ -117,7 +173,6 @@ impl SharedFrameWriter {
         if let Some(pool) = &mut self.pool
             && std::sync::Arc::ptr_eq(&pool.storage, &frame.storage)
         {
-            let traces = vec![frame.trace_id; frame.regions.len()];
             let ready = pool
                 .publisher
                 .commit_slot(frame.slot, frame.regions)
@@ -128,11 +183,25 @@ impl SharedFrameWriter {
                 .map_err(|_| super::invalid())?
                 .mapping
                 .publish(frame.slot, ready.ticket.sequence)?;
-            return Message::Ready {
+            if frame.native {
+                return Message::SurfaceReady {
+                    ticket: ready.ticket,
+                    trace: frame.trace_id,
+                }
+                .write(output);
+            }
+            let traces = vec![frame.trace_id; ready.regions.len()];
+            Message::Ready {
                 frame: ready,
                 traces,
             }
-            .write(output);
+            .write(output)?;
+            // Probe only after publishing a repeated full frame. Never hold the
+            // staging lock during resource creation or delay the first image.
+            if frame.request_surfaces {
+                self.open_surfaces(output)?;
+            }
+            return Ok(());
         }
         self.write(output, &frame.recover()?)
     }
@@ -168,7 +237,7 @@ impl SharedFrameWriter {
         if event.has_draw_commands() {
             return Err(super::invalid().into());
         }
-        if self.channel.is_none() {
+        if self.channel.is_none() && self.pool.is_none() {
             return write_event_line(output, event);
         }
         let (size, format, epoch, base) = match event {

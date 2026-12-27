@@ -124,9 +124,13 @@ impl HostChannel {
         // SAFETY: the preceding call created this process-local handle.
         let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
         let mapping = Mapping::map(&handle, len)?;
-        let remote = duplicate(&self.process, raw)?;
-        self.output.write_all(&remote.to_le_bytes())?;
+        self.send_handle(&handle)?;
         Ok(mapping)
+    }
+
+    pub(crate) fn send_handle(&mut self, handle: &OwnedHandle) -> io::Result<()> {
+        let remote = duplicate(&self.process, handle.as_raw_handle())?;
+        self.output.write_all(&remote.to_le_bytes())
     }
 
     pub fn decline(&mut self) -> io::Result<()> {
@@ -147,6 +151,10 @@ impl ChildChannel {
     }
 
     pub(super) fn receive_mapping(&mut self, len: usize) -> io::Result<Mapping> {
+        Mapping::map(&self.receive_handle()?, len)
+    }
+
+    pub(crate) fn receive_handle(&mut self) -> io::Result<OwnedHandle> {
         let start = Instant::now();
         let mut bytes = [0; 8];
         loop {
@@ -181,6 +189,6 @@ impl ChildChannel {
         // SAFETY: only the host has the write end; it duplicates one section
         // handle into this process for every nonzero response.
         let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
-        Mapping::map(&handle, len)
+        Ok(handle)
     }
 }

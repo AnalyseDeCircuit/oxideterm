@@ -2362,6 +2362,22 @@ impl From<PolychromeSprite> for Primitive {
     }
 }
 
+/// A native view whose shared-resource lock must survive retained scene replay.
+#[cfg(target_os = "windows")]
+pub struct LeasedTexture<T> {
+    /// The exact renderer-specific shader resource.
+    pub view: T,
+    /// Dropped only after the scene stops sampling the resource.
+    pub lease: Box<dyn std::any::Any + Send + Sync>,
+}
+
+/// Owns a reusable producer slot while a scene or command buffer reads it.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub trait SurfaceLease: std::fmt::Debug + Send + Sync {
+    /// Request an alternate presentation after an import or submission failure.
+    fn failed(&self);
+}
+
 #[derive(Clone, Debug)]
 #[allow(missing_docs)]
 pub struct PaintSurface {
@@ -2370,6 +2386,9 @@ pub struct PaintSurface {
     pub content_mask: ContentMask<ScaledPixels>,
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub image_buffer: objc2_core_foundation::CFRetained<objc2_core_video::CVPixelBuffer>,
+    /// May own a producer slot independently of the CoreVideo allocation.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pub surface_lease: Option<std::sync::Arc<dyn SurfaceLease>>,
     pub opacity: f32,
     pub rotation: u32,
     pub sample_size: Size<crate::DevicePixels>,

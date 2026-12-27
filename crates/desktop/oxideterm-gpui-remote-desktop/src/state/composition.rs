@@ -91,6 +91,18 @@ impl RemoteDesktopViewState {
 }
 
 impl FrameComposition {
+    pub(crate) fn route_surface_failure(&self, input: &Arc<tokio::sync::Notify>) {
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        if let Some(native) = self
+            .state
+            .frame_image
+            .as_ref()
+            .and_then(|i| i.native.as_ref())
+        {
+            native.route(input);
+        }
+    }
+
     pub(crate) fn successor(&self) -> Self {
         self.state.begin_composition()
     }
@@ -297,7 +309,11 @@ impl FrameComposition {
 }
 
 impl CachedRemoteDesktopFrameImage {
-    fn pin_checkpoint(&self) {
+    pub(super) fn pin_checkpoint(&self) {
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        if self.native.is_some() {
+            return;
+        }
         let rect = RemoteDesktopRect::new(0, 0, self.size.width, self.size.height);
         let sequence_ids = vec![self.next_texture_update_sequence - 1];
         let bytes = self.bytes.lock().unwrap_or_else(|e| e.into_inner()).clone();

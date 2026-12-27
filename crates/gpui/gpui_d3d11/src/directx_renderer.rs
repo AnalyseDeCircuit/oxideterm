@@ -1221,6 +1221,12 @@ impl D3D11Renderer {
             let view = surface
                 .texture
                 .downcast_ref::<ID3D11ShaderResourceView>()
+                .or_else(|| {
+                    surface
+                        .texture
+                        .downcast_ref::<gpui::LeasedTexture<ID3D11ShaderResourceView>>()
+                        .map(|shared| &shared.view)
+                })
                 .context("invalid native DirectX surface")?;
             self.pipelines.surfaces.draw_range_with_texture(
                 &devices.device_context,
