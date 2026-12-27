@@ -11,6 +11,7 @@ mod certificate_store;
 mod codec;
 mod fake;
 mod frame_queue;
+pub mod graphics;
 mod helper_process;
 mod helper_protocol;
 mod keyboard;
