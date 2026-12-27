@@ -1010,7 +1010,7 @@ mod tests {
         for (follow, dark, ui, terminal, image) in [
             (false, false, 0x0d1117, 0x272822, "fixed.png"),
             (false, true, 0x0d1117, 0x272822, "fixed.png"),
-            (true, false, 0xffffff, 0xfdf6e3, "day.png"),
+            (true, false, 0xf8f9fb, 0xfdf6e3, "day.png"),
             (true, true, 0x282a36, 0x1a1b26, "night.png"),
         ] {
             settings.appearance.follow_system_appearance = follow;
