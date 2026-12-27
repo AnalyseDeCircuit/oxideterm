@@ -60,6 +60,12 @@ impl LocalPtyProcessTree {
     }
 
     #[cfg(unix)]
+    pub(crate) fn mark_reaped(&self) {
+        // A close during the final output drain must not signal a reused PID.
+        self.root.lock().take();
+    }
+
+    #[cfg(unix)]
     pub(crate) fn retire(&self, finish: impl FnOnce() + Send + 'static) {
         let Some(pid) = self.root.lock().take() else {
             return finish();

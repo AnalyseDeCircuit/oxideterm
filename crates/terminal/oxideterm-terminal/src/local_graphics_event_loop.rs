@@ -864,7 +864,7 @@ where
         &mut self,
         state: &mut LocalGraphicsState,
         buf: &mut Vec<u8>,
-        #[cfg(target_os = "macos")] exiting: bool,
+        #[cfg(unix)] exiting: bool,
     ) -> io::Result<LocalPtyReadReport> {
         if !state.flush_recording() {
             return Ok(LocalPtyReadReport {
@@ -938,7 +938,9 @@ where
                 }
                 Ok(bytes) => bytes,
                 Err(err) => match err.kind() {
-                    #[cfg(target_os = "macos")]
+                    // Descendants may keep the slave open after the shell exits.
+                    // A direct nonblocking read has drained all available output.
+                    #[cfg(unix)]
                     ErrorKind::WouldBlock if exiting => {
                         self.read_eof = true;
                         break;
@@ -1261,6 +1263,7 @@ where
                     }));
                 }
                 let mut child_exited = false;
+                let mut pending_exit = None;
                 let mut trailing_flushed = false;
                 let mut buf = Zeroizing::new(vec![0u8; LOCAL_PTY_READ_BUFFER_BYTES]);
                 let poll_opts = PollMode::Level;
@@ -1332,7 +1335,7 @@ where
                         match self.pty_read(
                             &mut state,
                             &mut buf,
-                            #[cfg(target_os = "macos")]
+                            #[cfg(unix)]
                             child_exited,
                         ) {
                             Ok(report) => self.send_read_report(report),
@@ -1347,11 +1350,19 @@ where
                             PTY_CHILD_EVENT_TOKEN => {
                                 if let Some(tty::ChildEvent::Exited(status)) =
                                     self.pty.next_child_event()
+                                    && !child_exited
                                 {
                                     self.graphics_options
                                         .kitty_file_transmission
                                         .close_session();
-                                    if let Some(status) = status {
+                                    #[cfg(unix)]
+                                    self.process_tree.mark_reaped();
+                                    // SIGCHLD can precede the PTY's final readable event.
+                                    // Keep the session running until the grid is complete.
+                                    // ConPTY has a separate pipe reader and close protocol.
+                                    if cfg!(unix) && self.drain_on_exit {
+                                        pending_exit = status;
+                                    } else if let Some(status) = status {
                                         self.event_proxy.send_event(Event::ChildExit(status));
                                     }
                                     child_exited = true;
@@ -1372,7 +1383,7 @@ where
                                     match self.pty_read(
                                         &mut state,
                                         &mut buf,
-                                        #[cfg(target_os = "macos")]
+                                        #[cfg(unix)]
                                         child_exited,
                                     ) {
                                         Ok(report) => self.send_read_report(report),
@@ -1425,7 +1436,7 @@ where
                             match self.pty_read(
                                 &mut state,
                                 &mut buf,
-                                #[cfg(target_os = "macos")]
+                                #[cfg(unix)]
                                 child_exited,
                             ) {
                                 Ok(report) => self.send_read_report(report),
@@ -1449,6 +1460,9 @@ where
                                 trailing_flushed = true;
                             }
                             if state.flush_recording() {
+                                if let Some(status) = pending_exit.take() {
+                                    self.event_proxy.send_event(Event::ChildExit(status));
+                                }
                                 self.terminal.lock().exit();
                                 if let Some(sink) = &state.recording_sink {
                                     sink.close();
@@ -1482,6 +1496,10 @@ where
                     }
                 }
 
+                // A transport failure during the drain must not lose a reaped exit status.
+                if let Some(status) = pending_exit {
+                    self.event_proxy.send_event(Event::ChildExit(status));
+                }
                 let _ = self.pty.deregister(&self.poll);
             })
             .expect("failed to spawn local graphics event loop")
