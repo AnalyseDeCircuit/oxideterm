@@ -1224,7 +1224,7 @@
     "features_telnet_description": "新的原生工作階段類型可支援舊式系統與序列埠裝置。",
     "features_remote_title": "內建 RDP 與 VNC",
     "features_remote_description": "遠端桌面工作階段現在可與終端及檔案工作流程並列使用。",
-    "features_host_tools_title": "Host Tools",
+    "features_host_tools_title": "主機工具",
     "features_host_tools_description": "監控資源，並管理程序、服務、記錄、連接埠、套件、容器、排程與 tmux。",
     "features_sftp_title": "重新打造 SFTP 路徑",
     "features_sftp_description": "透過節點層級擁有權、平行佇列、封存傳輸、短讀取復原、更準確的進度計算，以及可續接的處理階段，改善檔案操作。",

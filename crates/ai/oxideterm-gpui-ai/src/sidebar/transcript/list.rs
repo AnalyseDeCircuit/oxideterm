@@ -657,8 +657,7 @@ impl AiAssistantSidebarView {
                             "ai-trim-notice",
                             count,
                             self.i18n
-                                .t("ai.context.messages_trimmed")
-                                .replace("{{count}}", &count.to_string()),
+                                .t_count("ai.context.messages_trimmed", count as u64),
                             warning_color,
                             cx,
                         ),

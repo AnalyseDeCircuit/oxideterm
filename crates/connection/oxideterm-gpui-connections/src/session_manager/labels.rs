@@ -236,8 +236,7 @@ pub fn group_label(i18n: &I18n, group: Option<&str>) -> String {
 }
 
 pub fn selected_count_label(i18n: &I18n, count: usize) -> String {
-    i18n.t("sessionManager.table.selected_count")
-        .replace("{{count}}", &count.to_string())
+    i18n.t_count("sessionManager.table.selected_count", count as u64)
 }
 
 pub fn confirm_delete_connection_label(i18n: &I18n, name: &str) -> String {
@@ -246,17 +245,17 @@ pub fn confirm_delete_connection_label(i18n: &I18n, name: &str) -> String {
 }
 
 pub fn confirm_batch_delete_label(i18n: &I18n, count: usize) -> String {
-    i18n.t("sessionManager.actions.confirm_batch_delete")
-        .replace("{{count}}", &count.to_string())
+    i18n.t_count("sessionManager.actions.confirm_batch_delete", count as u64)
 }
 
 pub fn connections_deleted_label(i18n: &I18n, count: usize) -> String {
-    i18n.t("sessionManager.toast.connections_deleted")
-        .replace("{{count}}", &count.to_string())
+    i18n.t_count("sessionManager.toast.connections_deleted", count as u64)
 }
 
 pub fn connections_moved_label(i18n: &I18n, count: usize, group: String) -> String {
-    i18n.t("sessionManager.toast.connections_moved")
-        .replace("{{count}}", &count.to_string())
-        .replace("{{group}}", &group)
+    i18n.t_count_with(
+        "sessionManager.toast.connections_moved",
+        count as u64,
+        &[("group", group.as_str())],
+    )
 }

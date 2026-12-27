@@ -115,8 +115,10 @@
     "delete": {
       "confirmTitle": "Confirmer la suppression",
       "folderWarning": "Cela supprimera définitivement tout le contenu du dossier.",
-      "willCloseTabs": "{{count}} onglet(s) ouvert(s) seront fermés.",
-      "hasUnsaved": "Impossible de supprimer : {{count}} fichier(s) ont des modifications non enregistrées. Enregistrez ou annulez d'abord les modifications.",
+      "willCloseTabs_one": "{{count}} onglet ouvert sera fermé.",
+      "willCloseTabs": "{{count}} onglets ouverts seront fermés.",
+      "hasUnsaved_one": "Impossible de supprimer : {{count}} fichier a des modifications non enregistrées. Enregistrez ou annulez d’abord les modifications.",
+      "hasUnsaved": "Impossible de supprimer : {{count}} fichiers ont des modifications non enregistrées. Enregistrez ou annulez d’abord les modifications.",
       "confirm": "Supprimer",
       "deleting": "Suppression..."
     },
@@ -157,6 +159,7 @@
     "split_editor": "Diviser l'éditeur",
     "close_split": "Fermer la division",
     "status_git_branch": "git: {{branch}}",
-    "status_unsaved_count": "{{count}} non enregistré(s)"
+    "status_unsaved_count_one": "{{count}} non enregistré",
+    "status_unsaved_count": "{{count}} non enregistrés"
   }
 }

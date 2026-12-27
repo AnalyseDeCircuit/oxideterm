@@ -483,10 +483,10 @@ impl HighlightPage<'_> {
 
     pub fn highlight_rules_card(&self, settings: &PersistedSettings, cx: &App) -> AnyElement {
         let rules = settings.terminal.effective_highlight_rules();
-        let limit_text = self
-            .i18n
-            .t("settings_view.terminal.highlight_rules.limit")
-            .replace("{{count}}", &MAX_HIGHLIGHT_RULES.to_string());
+        let limit_text = self.i18n.t_count(
+            "settings_view.terminal.highlight_rules.limit",
+            MAX_HIGHLIGHT_RULES as u64,
+        );
         let add_disabled = rules.len() >= MAX_HIGHLIGHT_RULES;
         let active_highlight_rule_set = settings
             .terminal

@@ -258,10 +258,12 @@ impl AuditView {
                     .child(if self.audit.loading {
                         self.i18n.t("event_log.audit.loading")
                     } else {
-                        self.i18n
-                            .t("event_log.audit.page_summary")
-                            .replace("{{page}}", &self.audit.cursors.len().to_string())
-                            .replace("{{count}}", &self.audit.records.len().to_string())
+                        let page = self.audit.cursors.len().to_string();
+                        self.i18n.t_count_with(
+                            "event_log.audit.page_summary",
+                            self.audit.records.len() as u64,
+                            &[("page", page.as_str())],
+                        )
                     })
                     .child(div().flex_1())
                     .child(self.audit_icon_button(

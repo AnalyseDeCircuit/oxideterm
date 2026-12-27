@@ -174,8 +174,7 @@ impl SftpDialogView {
                                 .cursor_pointer()
                                 .child(
                                     self.i18n
-                                        .t("sftp.conflict.apply_all")
-                                        .replace("{{count}}", &conflict_count.to_string()),
+                                        .t_count("sftp.conflict.apply_all", conflict_count as u64),
                                 )
                                 .on_mouse_down(
                                     MouseButton::Left,

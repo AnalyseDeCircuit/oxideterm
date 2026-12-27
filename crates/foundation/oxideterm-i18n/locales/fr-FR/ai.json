@@ -16,6 +16,7 @@
     },
     "images": {
       "tool_invalid": "L’outil a renvoyé une image illisible, non prise en charge ou trop volumineuse.",
+      "count_one": "{{count}} image",
       "count": "{{count}} images",
       "request_limit": "Les images dépassent la taille maximale de la requête. Retirez-en ou démarrez une nouvelle conversation.",
       "add": "Ajouter des images",
@@ -82,6 +83,7 @@
     },
     "background_tasks": {
       "title": "Tâches en arrière-plan",
+      "run_count_one": "{{count}} exécution",
       "run_count": "{{count}} exécutions",
       "queued": "En attente",
       "running": "En cours",
@@ -91,6 +93,7 @@
       "cancelled": "Annulée",
       "completed": "Tâche en arrière-plan terminée",
       "failed": "Échec de la tâche en arrière-plan",
+      "notification_body_one": "Terminée après {{count}} exécution.",
       "notification_body": "Terminée après {{count}} exécutions."
     },
     "chat": {
@@ -124,6 +127,7 @@
       "delete_conversation": "Supprimer la conversation",
       "rename_conversation": "Renommer la conversation",
       "save_conversation_title": "Enregistrer le titre",
+      "turns_count_one": "{{count}} tour",
       "turns_count": "{{count}} tours",
       "today": "Aujourd’hui",
       "yesterday": "Hier",
@@ -132,10 +136,10 @@
       "branch_next": "Version suivante"
     },
     "profile": {
-      "default": "Default",
-      "select": "Select execution profile",
-      "active": "Execution profile: {{profile}}",
-      "default_badge": "Default"
+      "default": "Par défaut",
+      "select": "Sélectionner un profil d’exécution",
+      "active": "Profil d’exécution : {{profile}}",
+      "default_badge": "Par défaut"
     },
     "quick_prompts": {
       "explain_command": "Expliquer une commande",
@@ -208,13 +212,17 @@
       "acp_approaching_limit": "Le contexte approche de la limite. Démarrez un nouveau chat.",
       "summarize": "Résumer",
       "summarize_confirm": "Compresser l'historique de conversation en un résumé ?",
+      "summary_prefix_one": "Résumé de {{count}} message",
       "summary_prefix": "Résumé de {{count}} messages",
-      "messages_trimmed": "{{count}} anciens messages n'ont pas été envoyés à l'IA (fenêtre de contexte dépassée)",
+      "messages_trimmed_one": "{{count}} ancien message n’a pas été envoyé à l’IA (fenêtre de contexte dépassée)",
+      "messages_trimmed": "{{count}} anciens messages n’ont pas été envoyés à l’IA (fenêtre de contexte dépassée)",
       "model_switched_warning": "Le contexte du modèle a été réduit. La conversation actuelle utilise {{percentage}}% de la nouvelle limite.",
       "compact_button": "Compacter",
       "view_original": "Voir l'original",
+      "compacted_messages_one": "{{count}} message compacté",
       "compacted_messages": "{{count}} messages compactés",
       "compaction_running": "Compression de l'historique de la conversation...",
+      "compaction_done_one": "{{count}} message a été compacté en un résumé.",
       "compaction_done": "{{count}} messages ont été compactés en un résumé.",
       "system_instructions": "Instructions système",
       "tool_definitions": "Définitions d'outils",
@@ -232,7 +240,8 @@
       "compaction_nothing_to_compact": "Historique insuffisant pour effectuer une compaction.",
       "view_compaction_summary": "Voir le résumé",
       "in_turn_compacted": "Contexte compacté",
-      "pruned_tool_outputs": "{{count}} anciennes sorties d'outils élaguées"
+      "pruned_tool_outputs_one": "{{count}} ancienne sortie d’outil élaguée",
+      "pruned_tool_outputs": "{{count}} anciennes sorties d’outils élaguées"
     },
     "model_selector": {
       "ok": "OK",
@@ -345,7 +354,7 @@
         "stop_port_forward": "Arrêter transfert",
         "sftp_list_dir": "SFTP Lister",
         "sftp_read_file": "SFTP Lire",
-        "sftp_write_file": "SFTP Write",
+        "sftp_write_file": "SFTP Écrire",
         "sftp_stat": "SFTP Info",
         "sftp_get_cwd": "SFTP Chemin",
         "ide_get_open_files": "Fichiers ouverts",
@@ -495,8 +504,8 @@
         "terminal": "Terminal"
       },
       "bypass_badge": "Bypass",
-      "policy": "Policy",
-      "command_record": "Command record",
+      "policy": "Politique",
+      "command_record": "Enregistrement de commande",
       "policy_reason_tool_disabled": "Outil désactivé par la politique",
       "policy_reason_read_only": "Action en lecture seule autorisée automatiquement",
       "policy_reason_read_only_mode": "Le mode lecture seule a bloqué une action non consultative",
@@ -538,9 +547,10 @@
     "tool_status": {
       "enabled": "Outils activés",
       "rounds_short": "{{count}}",
+      "tools_short_one": "{{count}} outil",
       "tools_short": "{{count}} outils",
       "disabled": "Outils désactivés",
-      "disabled_short": "Off",
+      "disabled_short": "Inactif",
       "disabled_count": "{{count}} désactivés",
       "open_settings": "Ouvrir les paramètres des outils IA"
     },

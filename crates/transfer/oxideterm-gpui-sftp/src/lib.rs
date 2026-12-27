@@ -86,9 +86,7 @@ mod editor_state;
 mod file_mutation;
 mod hex;
 mod local_host;
-pub use file_mutation::{
-    SftpDialogSubmission, SftpFileOperation, SftpRemoteMutation, sftp_i18n_count,
-};
+pub use file_mutation::{SftpDialogSubmission, SftpFileOperation, SftpRemoteMutation};
 use local_host::BrowseAudit;
 pub use local_host::SftpLocalHost;
 mod menu_state;

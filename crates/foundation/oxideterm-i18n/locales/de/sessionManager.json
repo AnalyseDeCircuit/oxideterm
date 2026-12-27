@@ -49,6 +49,7 @@
       "no_connections_hint": "Erstellen Sie eine neue Verbindung",
       "no_search_results": "Keine Verbindungen entsprechen Ihrer Suche",
       "select_all": "Alle auswählen",
+      "selected_count_one": "{{count}} ausgewählt",
       "selected_count": "{{count}} ausgewählt",
       "never_used": "Nie"
     },
@@ -70,6 +71,7 @@
       "manage_tags": "Tags verwalten",
       "move_to_group": "In Gruppe verschieben",
       "confirm_delete": "Verbindung \"{{name}}\" löschen?",
+      "confirm_batch_delete_one": "{{count}} ausgewählte Verbindung löschen?",
       "confirm_batch_delete": "{{count}} ausgewählte Verbindungen löschen?"
     },
     "batch": {
@@ -87,12 +89,14 @@
     },
     "toast": {
       "connection_deleted": "Verbindung gelöscht",
+      "connections_deleted_one": "{{count}} Verbindung gelöscht",
       "connections_deleted": "{{count}} Verbindungen gelöscht",
       "delete_failed": "Löschen konnte nicht gespeichert werden. Bitte erneut versuchen.",
       "cleanup_failed": "Einige zugehörige Einträge konnten nicht entfernt werden.",
       "delete_skipped": "{{count}} übersprungen",
       "connection_duplicated": "Verbindung dupliziert",
       "connection_not_found": "Gespeicherte Verbindung wurde nicht gefunden",
+      "connect_group_skipped_one": "{{count}} Profil benötigt Zugangsdaten oder eine Korrektur, bevor es verbunden wird",
       "connect_group_skipped": "{{count}} Profile benötigen Zugangsdaten oder eine Korrektur, bevor sie verbunden werden",
       "connect_group_skipped_more": "+ {{count}} weitere",
       "group_created": "Gruppe erstellt",
@@ -101,6 +105,7 @@
       "rename_group_failed": "Gruppe konnte nicht umbenannt werden",
       "group_deleted": "Gruppe gelöscht",
       "delete_group_failed": "Gruppe konnte nicht gelöscht werden",
+      "connections_moved_one": "{{count}} Verbindung nach \"{{group}}\" verschoben",
       "connections_moved": "{{count}} Verbindungen nach \"{{group}}\" verschoben",
       "tags_updated": "Tags aktualisiert",
       "test_in_progress": "Verbindung wird getestet...",
@@ -160,13 +165,13 @@
       "brand_icon_hint": "Distributionslogos behalten ihre ursprünglichen Farben und Proportionen."
     },
     "serial_profiles": {
-      "title": "Serial Profiles",
-      "count": "{{count}} profile(s)",
-      "open": "Open",
-      "delete": "Delete",
-      "open_failed": "Failed to open serial profile",
-      "delete_failed": "Failed to delete serial profile",
-      "confirm_delete": "Delete serial profile \"{{name}}\"?"
+      "title": "Serielle Profile",
+      "count": "{{count}} Profil(e)",
+      "open": "Öffnen",
+      "delete": "Löschen",
+      "open_failed": "Serielles Profil konnte nicht geöffnet werden",
+      "delete_failed": "Serielles Profil konnte nicht gelöscht werden",
+      "confirm_delete": "Serielles Profil „{{name}}“ löschen?"
     },
     "telnet_profiles": {
       "title": "Telnet-Profile",
@@ -191,7 +196,7 @@
       "empty": "Keine Privileg-Anmeldedaten gespeichert.",
       "edit": "Bearbeiten",
       "delete": "Löschen",
-      "label": "Label",
+      "label": "Bezeichnung",
       "label_placeholder": "sudo-Passwort",
       "prompt_type_label": "Prompt-Typ",
       "response_mode_label": "Antwortmodus",
@@ -270,10 +275,14 @@
       "preview_empty_title": "Noch keine Hosts geparst",
       "preview_empty_hint": "Geben Sie links eine Verbindung pro Zeile ein, um die erkannten Ziele hier zu prüfen.",
       "summary_added": "{{count}} hinzufügen",
+      "summary_skipped_one": "{{count}} übersprungen",
       "summary_skipped": "{{count}} übersprungen",
+      "summary_invalid_one": "{{count}} ungültig",
       "summary_invalid": "{{count}} ungültig",
       "summary": "{{added}} zu schreiben · {{skipped}} übersprungen · {{invalid}} fehlerhaft",
+      "more_issues_one": "+{{count}} weiteres Problem",
       "more_issues": "+{{count}} weitere Probleme",
+      "preview_overflow_one": "Zeigt die erste {{count}} Zeile",
       "preview_overflow": "Zeigt die ersten {{count}} Zeilen",
       "issue_line": "Zeile {{line}}:",
       "duplicate_label": "Existierende Namen",
@@ -287,6 +296,7 @@
       "add_button": "{{count}} hinzufügen",
       "proxy_yes": "SSH",
       "toast": {
+        "added_one": "{{count}} Verbindung geschrieben",
         "added": "{{count}} Verbindungen geschrieben"
       },
       "column": {

@@ -117,6 +117,7 @@
       "privacy_mode_disable": "Désactiver le mode confidentialité (afficher les adresses)"
     },
     "active_sessions": "Sessions actives",
+    "session_removed_count_one": "Supprimée : {{count}}",
     "session_removed_count": "Supprimées : {{count}}",
     "session_removed_count_skipped": "Supprimées : {{removed}} · Ignorées : {{skipped}}",
     "no_sessions": "Aucune session",
@@ -282,6 +283,7 @@
         "pods": "pods",
         "registries": "registres"
       },
+      "pod_containers_one": "{{count}} conteneur",
       "pod_containers": "{{count}} conteneurs",
       "empty": {
         "discovery_failed": "Échec de la détection des moteurs de conteneurs.",
@@ -450,6 +452,7 @@
       "password_placeholder": "Mot de passe (facultatif)",
       "search_placeholder": "Rechercher des clés",
       "keys_empty": "Aucune clé trouvée.",
+      "key_count_one": "{{count}} clé",
       "key_count": "{{count}} clés",
       "endpoint_hint": "Points de terminaison",
       "browse_unsupported": "Cet hôte ne permet pas de parcourir les clés Redis.",
@@ -461,6 +464,7 @@
         "cancel": "Annuler",
         "ttl_placeholder": "Secondes",
         "ttl_never_action": "Jamais",
+        "truncated_one": "Affichage de la première ligne ({{count}}).",
         "truncated": "Affichage des {{count}} premières lignes.",
         "edit_conflict": "La valeur a changé sur le serveur. Rechargez avant d’enregistrer.",
         "edit_unsupported": "Cette valeur contient des octets ou des sauts de ligne impossibles à modifier sans risque.",
@@ -534,6 +538,7 @@
         "description": "Supprimer {{key}} ? Cette action est irréversible.",
         "confirm": "Supprimer",
         "cancel": "Annuler",
+        "prefix_description_one": "Supprimer {{count}} clé sous {{prefix}} ?",
         "prefix_description": "Supprimer les {{count}} clés sous {{prefix}} ?",
         "more": "+{{count}} de plus"
       },
@@ -671,6 +676,7 @@
       },
       "follow_title": "Journaux de l’hôte : {{preset}}",
       "toast": {
+        "snapshot_loaded_one": "{{count}} entrée de journal chargée.",
         "snapshot_loaded": "{{count}} entrées de journal chargées.",
         "follow_opened": "Suivi des journaux {{preset}}."
       }
@@ -777,7 +783,7 @@
         "session": "Session",
         "attached": "Attachée",
         "windows": "Fenêtres",
-        "panes": "Panes",
+        "panes": "Volets",
         "activity": "Activité",
         "created": "Créée"
       },
@@ -810,6 +816,7 @@
         "action_desc": "Exécuter l’action tmux sur {{target}} dans la session {{name}} ?"
       },
       "toast": {
+        "snapshot_loaded_one": "{{count}} session tmux chargée.",
         "snapshot_loaded": "{{count}} sessions tmux chargées.",
         "attach_opened": "Attachement à {{name}}.",
         "new_session_opened": "Ouverture de {{name}}.",
@@ -830,7 +837,7 @@
     },
     "host_schedules": {
       "search_placeholder": "Search tâche planifiées...",
-      "count_suffix": "tasks",
+      "count_suffix": "tâches",
       "loading": "Scanning tâche planifiées...",
       "empty": "No tâche planifiées match",
       "unavailable": "Tâches planifiées tools are not available on this host.",
@@ -857,20 +864,20 @@
         "at": "at",
         "launchd": "launchd",
         "windows": "Windows",
-        "unknown": "Unknown"
+        "unknown": "Inconnu"
       },
       "enabled": {
-        "enabled": "Enabled",
-        "disabled": "Disabled",
-        "static": "Static",
-        "masked": "Masked",
-        "unknown": "Unknown"
+        "enabled": "Activé",
+        "disabled": "Désactivé",
+        "static": "Statique",
+        "masked": "Masqué",
+        "unknown": "Inconnu"
       },
       "active": {
-        "active": "Active",
-        "inactive": "Inactive",
-        "failed": "Failed",
-        "unknown": "Unknown"
+        "active": "Actif",
+        "inactive": "Inactif",
+        "failed": "Échoué",
+        "unknown": "Inconnu"
       },
       "columns": {
         "task": "Tâche",
@@ -898,10 +905,10 @@
       "diagnostic_title": "Tâches planifiées diagnostics",
       "follow_title": "Tâches planifiées logs: {{name}}",
       "logs": {
-        "title": "Logs: {{name}}",
-        "loading": "Loading logs...",
-        "empty": "No recent logs.",
-        "close": "Close logs"
+        "title": "Journaux : {{name}}",
+        "loading": "Chargement des journaux...",
+        "empty": "Aucun journal récent.",
+        "close": "Fermer les journaux"
       },
       "confirm": {
         "title": "Confirm tâche planifiée action",
@@ -911,13 +918,14 @@
         "run_now_desc": "Run tâche planifiée {{name}} now? Unit: {{unit}}."
       },
       "toast": {
-        "snapshot_loaded": "Loaded {{count}} scheduled tasks.",
-        "diagnostic_opened": "Opened schedule diagnostics.",
-        "follow_opened": "Opened schedule log follow for {{name}}.",
-        "logs_failed": "Failed to load schedule logs.",
+        "snapshot_loaded_one": "{{count}} tâche planifiée chargée.",
+        "snapshot_loaded": "{{count}} tâches planifiées chargées.",
+        "diagnostic_opened": "Diagnostics des tâches planifiées ouverts.",
+        "follow_opened": "Suivi des journaux ouvert pour {{name}}.",
+        "logs_failed": "Échec du chargement des journaux des tâches planifiées.",
         "enable_succeeded": "{{name}} activée.",
         "disable_succeeded": "{{name}} désactivée.",
-        "run_now_started": "Started {{name}}."
+        "run_now_started": "Exécution de {{name}} lancée."
       }
     },
     "host_ports": {
@@ -970,6 +978,7 @@
       },
       "diagnostic_title": "Diagnostic des ports",
       "toast": {
+        "snapshot_loaded_one": "{{count}} port chargé.",
         "snapshot_loaded": "{{count}} ports chargés.",
         "diagnostic_opened": "Diagnostic des ports ouvert.",
         "copied_endpoint": "{{endpoint}} copié.",
@@ -1034,6 +1043,7 @@
       },
       "diagnostic_title": "Diagnostic des disques",
       "toast": {
+        "snapshot_loaded_one": "{{count}} entrée de système de fichiers chargée.",
         "snapshot_loaded": "{{count}} entrées de système de fichiers chargées.",
         "diagnostic_opened": "Diagnostic des disques ouvert.",
         "copied_path": "{{path}} copié."
@@ -1050,7 +1060,9 @@
         "file_count_hotspot": "Point chaud du nombre de fichiers"
       },
       "values": {
+        "inode_count_one": "{{count}} inode",
         "inode_count": "{{count}} inodes",
+        "file_count_one": "{{count}} fichier",
         "file_count": "{{count}} fichiers"
       }
     },
@@ -1118,6 +1130,7 @@
       },
       "inspect_title": "Détails du paquet",
       "toast": {
+        "snapshot_loaded_one": "{{count}} paquet chargé.",
         "snapshot_loaded": "{{count}} paquets chargés.",
         "inspect_unsupported": "Les détails de paquet ne sont pas encore pris en charge pour {{manager}}.",
         "inspect_opened": "Détails ouverts pour {{name}}.",
@@ -1204,6 +1217,7 @@
       "description": "Choisissez une connexion enregistrée à rattacher sous {{host}}.",
       "empty": "Aucune connexion enregistrée disponible.",
       "cancel": "Annuler",
+      "proxy_chain_badge_one": "{{count}} saut",
       "proxy_chain_badge": "{{count}} sauts",
       "parent_not_ready": "Connectez d'abord le nœud parent avant d'ajouter un saut suivant enregistré.",
       "not_found": "Connexion enregistrée introuvable.",

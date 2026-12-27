@@ -119,6 +119,68 @@ fn key_table() -> &'static StringTable {
     KEY_TABLE.get_or_init(|| StringTable::decode_compressed(KEYS_BLOB))
 }
 
+/// CLDR cardinal plural category for integer counts.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum PluralCategory {
+    Zero,
+    One,
+    Two,
+    Few,
+    Many,
+    Other,
+}
+
+impl PluralCategory {
+    pub const ALL: [Self; 6] = [
+        Self::Zero,
+        Self::One,
+        Self::Two,
+        Self::Few,
+        Self::Many,
+        Self::Other,
+    ];
+
+    pub const fn suffix(self) -> &'static str {
+        match self {
+            Self::Zero => "zero",
+            Self::One => "one",
+            Self::Two => "two",
+            Self::Few => "few",
+            Self::Many => "many",
+            Self::Other => "other",
+        }
+    }
+}
+
+/// CLDR integer cardinal rule for Polish (`pl`):
+/// `1 => One`; `2..=4` excluding `12..=14` => `Few`; all other integers => `Many`.
+pub const fn cldr_polish_cardinal(count: u64) -> PluralCategory {
+    let mod10 = count % 10;
+    let mod100 = count % 100;
+    if count == 1 {
+        PluralCategory::One
+    } else if mod10 >= 2 && mod10 <= 4 && !(mod100 >= 12 && mod100 <= 14) {
+        PluralCategory::Few
+    } else {
+        PluralCategory::Many
+    }
+}
+
+/// CLDR integer cardinal rule for East Slavic languages (`ru`, `uk`, `be`):
+/// `mod10 == 1 && mod100 != 11 => One`; `2..=4` excluding `12..=14` => `Few`;
+/// all other integers => `Many`.
+pub const fn cldr_east_slavic_cardinal(count: u64) -> PluralCategory {
+    let mod10 = count % 10;
+    let mod100 = count % 100;
+    if mod10 == 1 && mod100 != 11 {
+        PluralCategory::One
+    } else if mod10 >= 2 && mod10 <= 4 && !(mod100 >= 12 && mod100 <= 14) {
+        PluralCategory::Few
+    } else {
+        PluralCategory::Many
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Locale {
     De,
@@ -177,6 +239,42 @@ impl Locale {
         LOCALE_TABLES[self.slot()]
             .get_or_init(|| StringTable::decode_compressed(self.compressed_blob()))
     }
+
+    /// Returns the CLDR cardinal plural category for an integer `count`.
+    pub const fn plural_category(self, count: u64) -> PluralCategory {
+        match self {
+            Self::ZhCn | Self::ZhTw | Self::Ja | Self::Ko | Self::Vi | Self::Id | Self::Tr => {
+                PluralCategory::Other
+            }
+            Self::En | Self::De | Self::EsEs | Self::It => {
+                if count == 1 {
+                    PluralCategory::One
+                } else {
+                    PluralCategory::Other
+                }
+            }
+            Self::FrFr | Self::PtBr => {
+                if count <= 1 {
+                    PluralCategory::One
+                } else {
+                    PluralCategory::Other
+                }
+            }
+        }
+    }
+
+    /// CLDR integer cardinal categories that must be present in a plural family
+    /// for this locale (`Other` may be satisfied by either `{base}_other` or `{base}`).
+    pub const fn required_plural_categories(self) -> &'static [PluralCategory] {
+        match self {
+            Self::ZhCn | Self::ZhTw | Self::Ja | Self::Ko | Self::Vi | Self::Id | Self::Tr => {
+                &[PluralCategory::Other]
+            }
+            Self::En | Self::De | Self::EsEs | Self::It | Self::FrFr | Self::PtBr => {
+                &[PluralCategory::One, PluralCategory::Other]
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -209,6 +307,52 @@ impl I18n {
         Locale::En.table().get(index).unwrap_or(key).to_owned()
     }
 
+    /// Resolves the CLDR plural form for `base_key` and `count` without
+    /// substituting placeholders. Lookup order inside a locale is:
+    /// `{base_key}_{category}` -> `{base_key}_other` -> `{base_key}`.
+    /// When the active locale has none of those forms, falls back to English
+    /// using English's own CLDR plural category.
+    pub fn t_plural(&self, base_key: &str, count: u64) -> String {
+        if self.locale != Locale::En
+            && let Some(message) = lookup_plural_in_locale(self.locale, base_key, count)
+        {
+            return message.to_owned();
+        }
+        if let Some(message) = lookup_plural_in_locale(Locale::En, base_key, count) {
+            return message.to_owned();
+        }
+        base_key.to_owned()
+    }
+
+    /// Resolves the CLDR plural form for `base_key` and substitutes `{{count}}`
+    /// (or `{count}`) with `count`.
+    pub fn t_count(&self, base_key: &str, count: u64) -> String {
+        let count_text = count.to_string();
+        let message = self.t_plural(base_key, count);
+        if message.contains("{{count}}") {
+            message.replace("{{count}}", &count_text)
+        } else if message.contains("{count}") {
+            message.replace("{count}", &count_text)
+        } else {
+            message
+        }
+    }
+
+    /// Resolves the CLDR plural form for `base_key`, substitutes `{{count}}`
+    /// (or `{count}`), and substitutes additional `{{name}}` or `{name}` args.
+    pub fn t_count_with(&self, base_key: &str, count: u64, args: &[(&str, &str)]) -> String {
+        let mut message = self.t_count(base_key, count);
+        for (name, value) in args {
+            let double = format!("{{{{{name}}}}}");
+            if message.contains(&double) {
+                message = message.replace(&double, value);
+            } else {
+                message = message.replace(&format!("{{{name}}}"), value);
+            }
+        }
+        message
+    }
+
     /// Translates a message and substitutes `{name}` placeholders with the
     /// given argument values. Substitution is textual and runs in argument
     /// order, so argument values must not contain the placeholder of a later
@@ -233,6 +377,40 @@ impl I18n {
         .replace("{{edit}}", &self.t("sessionManager.edit_properties.title"))
         .replace("{{actions}}", &self.t("ssh.login_actions.title"))
     }
+}
+
+fn lookup_plural_in_locale(locale: Locale, base_key: &str, count: u64) -> Option<&'static str> {
+    let shared_keys = key_table();
+    let table = locale.table();
+    let category = locale.plural_category(count);
+    let mut candidate = String::with_capacity(base_key.len() + 6);
+
+    candidate.push_str(base_key);
+    candidate.push('_');
+    candidate.push_str(category.suffix());
+    if let Some(index) = shared_keys.index_of(&candidate)
+        && let Some(message) = table.get(index)
+    {
+        return Some(message);
+    }
+
+    if category != PluralCategory::Other {
+        candidate.truncate(base_key.len() + 1);
+        candidate.push_str(PluralCategory::Other.suffix());
+        if let Some(index) = shared_keys.index_of(&candidate)
+            && let Some(message) = table.get(index)
+        {
+            return Some(message);
+        }
+    }
+
+    if let Some(index) = shared_keys.index_of(base_key)
+        && let Some(message) = table.get(index)
+    {
+        return Some(message);
+    }
+
+    None
 }
 
 impl Default for I18n {
@@ -283,7 +461,7 @@ mod tests {
 
     #[test]
     fn locale_catalogs_have_the_same_complete_key_set() {
-        use std::collections::BTreeSet;
+        use std::collections::{BTreeMap, BTreeSet};
 
         let locales = [
             Locale::De,
@@ -307,18 +485,200 @@ mod tests {
                 .filter_map(|index| table.get(index).map(|_| shared_keys.get(index).unwrap()))
                 .collect::<BTreeSet<_>>()
         };
-        let english_keys = keys(Locale::En);
 
-        for locale in locales {
-            let localized_keys = keys(locale);
-            let missing: Vec<_> = english_keys.difference(&localized_keys).collect();
-            let unexpected: Vec<_> = localized_keys.difference(&english_keys).collect();
+        fn split_plural(key: &str) -> Option<(&str, PluralCategory)> {
+            for cat in PluralCategory::ALL {
+                let suffix = cat.suffix();
+                if let Some(base) = key
+                    .strip_suffix(suffix)
+                    .and_then(|prefix| prefix.strip_suffix('_'))
+                {
+                    return Some((base, cat));
+                }
+            }
+            None
+        }
 
+        let all_locale_keys: Vec<(Locale, BTreeSet<&str>)> =
+            locales.into_iter().map(|l| (l, keys(l))).collect();
+        let union: BTreeSet<&str> = all_locale_keys
+            .iter()
+            .flat_map(|(_, set)| set.iter().copied())
+            .collect();
+
+        // A base key forms a plural family when >= 2 distinct forms exist across
+        // the catalog union with at least one CLDR plural suffix. Single keys
+        // that merely end with `_one` / `_other` (e.g. `error_select_one`) stay plain.
+        let mut family_members: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        for &key in &union {
+            if let Some((base, _)) = split_plural(key) {
+                family_members.entry(base).or_default().insert(key);
+                if union.contains(base) {
+                    family_members.entry(base).or_default().insert(base);
+                }
+            }
+        }
+        let plural_families: BTreeSet<&str> = family_members
+            .iter()
+            .filter(|(_, members)| members.len() >= 2)
+            .map(|(&base, _)| base)
+            .collect();
+        let plural_member_keys: BTreeSet<&str> = family_members
+            .iter()
+            .filter(|(base, _)| plural_families.contains(*base))
+            .flat_map(|(_, members)| members.iter().copied())
+            .collect();
+        let plain_keys: BTreeSet<&str> = union
+            .iter()
+            .copied()
+            .filter(|key| !plural_member_keys.contains(key))
+            .collect();
+
+        for (locale, localized_keys) in &all_locale_keys {
+            let missing_plain: Vec<_> = plain_keys
+                .iter()
+                .filter(|key| !localized_keys.contains(*key))
+                .copied()
+                .collect();
+            let mut missing_plural = Vec::new();
+            for &base in &plural_families {
+                for &cat in locale.required_plural_categories() {
+                    let suffixed = format!("{base}_{}", cat.suffix());
+                    let satisfied = localized_keys.contains(suffixed.as_str())
+                        || (cat == PluralCategory::Other && localized_keys.contains(base));
+                    if !satisfied {
+                        missing_plural.push(suffixed);
+                    }
+                }
+            }
             assert!(
-                missing.is_empty() && unexpected.is_empty(),
-                "{locale:?} catalog differs from English; missing: {missing:?}, unexpected: {unexpected:?}"
+                missing_plain.is_empty() && missing_plural.is_empty(),
+                "{locale:?} catalog missing plain keys: {missing_plain:?}, missing plural forms: {missing_plural:?}"
             );
         }
+    }
+
+    #[test]
+    fn cldr_cardinal_rules_cover_west_european_east_asian_polish_and_east_slavic_boundaries() {
+        use PluralCategory::*;
+
+        // English: only 1 is One.
+        assert_eq!(Locale::En.plural_category(0), Other);
+        assert_eq!(Locale::En.plural_category(1), One);
+        assert_eq!(Locale::En.plural_category(2), Other);
+
+        // French / Brazilian Portuguese: 0 and 1 are One.
+        for locale in [Locale::FrFr, Locale::PtBr] {
+            assert_eq!(locale.plural_category(0), One);
+            assert_eq!(locale.plural_category(1), One);
+            assert_eq!(locale.plural_category(2), Other);
+        }
+
+        // East Asian / Turkic / Indonesian / Vietnamese: always Other.
+        for locale in [
+            Locale::ZhCn,
+            Locale::ZhTw,
+            Locale::Ja,
+            Locale::Ko,
+            Locale::Vi,
+            Locale::Id,
+            Locale::Tr,
+        ] {
+            assert_eq!(locale.plural_category(0), Other);
+            assert_eq!(locale.plural_category(1), Other);
+            assert_eq!(locale.plural_category(5), Other);
+        }
+
+        // Polish CLDR integer cardinal boundaries (note 21 -> Many, 22..24 -> Few, 12..14 -> Many).
+        let polish_cases = [
+            (0, Many),
+            (1, One),
+            (2, Few),
+            (3, Few),
+            (4, Few),
+            (5, Many),
+            (11, Many),
+            (12, Many),
+            (13, Many),
+            (14, Many),
+            (21, Many),
+            (22, Few),
+            (24, Few),
+            (25, Many),
+            (101, Many),
+            (112, Many),
+            (122, Few),
+        ];
+        for (n, expected) in polish_cases {
+            assert_eq!(cldr_polish_cardinal(n), expected, "polish n={n}");
+        }
+
+        // East Slavic (ru/uk) CLDR integer cardinal boundaries (note 21 -> One, 11 -> Many).
+        let east_slavic_cases = [
+            (0, Many),
+            (1, One),
+            (2, Few),
+            (4, Few),
+            (5, Many),
+            (11, Many),
+            (12, Many),
+            (14, Many),
+            (21, One),
+            (22, Few),
+            (25, Many),
+            (101, One),
+            (111, Many),
+            (112, Many),
+            (122, Few),
+        ];
+        for (n, expected) in east_slavic_cases {
+            assert_eq!(cldr_east_slavic_cardinal(n), expected, "east_slavic n={n}");
+        }
+    }
+
+    #[test]
+    fn t_plural_and_t_count_resolve_locale_forms_and_plain_fallback() {
+        let en = I18n::new(Locale::En);
+        assert_eq!(
+            en.t_count("settings_view.sftp.transfer_count", 0),
+            "0 transfers"
+        );
+        assert_eq!(
+            en.t_count("settings_view.sftp.transfer_count", 1),
+            "1 transfer"
+        );
+        assert_eq!(
+            en.t_count("settings_view.sftp.transfer_count", 4),
+            "4 transfers"
+        );
+        assert_eq!(en.t_plural("sidebar.multiplexer.tabs_suffix", 1), "tab");
+        assert_eq!(en.t_plural("sidebar.multiplexer.tabs_suffix", 3), "tabs");
+
+        // French treats 0 as One per CLDR cardinal rules.
+        let fr = I18n::new(Locale::FrFr);
+        assert_eq!(
+            fr.t_count("settings_view.sftp.transfer_count", 0),
+            "0 transfert"
+        );
+        assert_eq!(
+            fr.t_count("settings_view.sftp.transfer_count", 1),
+            "1 transfert"
+        );
+        assert_eq!(
+            fr.t_count("settings_view.sftp.transfer_count", 2),
+            "2 transferts"
+        );
+
+        // Single-key fallback stays compatible without requiring suffix splits.
+        let zh = I18n::new(Locale::ZhCn);
+        assert_eq!(
+            zh.t_count("terminal.session_log.manager_count", 3),
+            "3 个文件"
+        );
+        assert_eq!(
+            zh.t_count_with("event_log.audit.page_summary", 2, &[("page", "1")],),
+            "第 1 页 · 2 条记录"
+        );
     }
 
     #[test]

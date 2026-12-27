@@ -132,10 +132,10 @@
       "branch_next": "Phiên bản sau"
     },
     "profile": {
-      "default": "Default",
-      "select": "Select execution profile",
-      "active": "Execution profile: {{profile}}",
-      "default_badge": "Default"
+      "default": "Mặc định",
+      "select": "Chọn hồ sơ thực thi",
+      "active": "Hồ sơ thực thi: {{profile}}",
+      "default_badge": "Mặc định"
     },
     "quick_prompts": {
       "explain_command": "Giải thích lệnh",
@@ -345,7 +345,7 @@
         "stop_port_forward": "Dừng chuyển tiếp",
         "sftp_list_dir": "SFTP Danh sách",
         "sftp_read_file": "SFTP Đọc",
-        "sftp_write_file": "SFTP Write",
+        "sftp_write_file": "Ghi tệp SFTP",
         "sftp_stat": "SFTP Thông tin",
         "sftp_get_cwd": "SFTP Đường dẫn",
         "ide_get_open_files": "Tệp đang mở",
@@ -495,8 +495,8 @@
         "terminal": "Terminal"
       },
       "bypass_badge": "Bypass",
-      "policy": "Policy",
-      "command_record": "Command record",
+      "policy": "Chính sách",
+      "command_record": "Bản ghi lệnh",
       "policy_reason_tool_disabled": "Công cụ bị tắt bởi chính sách",
       "policy_reason_read_only": "Tác vụ chỉ đọc được tự động cho phép",
       "policy_reason_read_only_mode": "Chế độ chỉ đọc đã chặn tác vụ không phải đọc",

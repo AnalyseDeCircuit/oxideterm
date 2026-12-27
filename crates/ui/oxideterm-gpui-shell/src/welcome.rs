@@ -271,8 +271,7 @@ impl<H: WelcomeHost> WelcomePage<'_, H> {
         let theme = self.tokens.ui;
         let count_label = self
             .i18n
-            .t("layout.empty.saved_count")
-            .replace("{{count}}", &self.saved_count.to_string());
+            .t_count("layout.empty.saved_count", self.saved_count as u64);
         let mut surface = div().flex().flex_col().gap(px(10.0)).child(
             div()
                 .w_full()

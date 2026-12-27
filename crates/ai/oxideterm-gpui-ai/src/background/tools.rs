@@ -263,9 +263,10 @@ impl super::AiBackgroundTaskEntity {
                 Some(AiBackgroundNotice {
                     failed,
                     title: format!("{} · {}", i18n.t(key), snapshot.title),
-                    body: i18n
-                        .t("ai.background_tasks.notification_body")
-                        .replace("{{count}}", &snapshot.run_count.to_string()),
+                    body: i18n.t_count(
+                        "ai.background_tasks.notification_body",
+                        snapshot.run_count as u64,
+                    ),
                     key: format!("ai-background-task:{}", snapshot.id.as_str()),
                 })
             })

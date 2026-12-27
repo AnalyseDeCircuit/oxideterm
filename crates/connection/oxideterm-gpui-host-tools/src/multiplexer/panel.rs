@@ -861,10 +861,10 @@ impl HostToolsEntity {
                         .flex_none()
                         .text_size(px(tokens.metrics.ui_text_2xs))
                         .text_color(rgb(theme.text_muted))
-                        .child(mux_count_label(
+                        .child(format!(
+                            "{} {}",
                             node.tab_count,
-                            &i18n.t("sidebar.multiplexer.tabs_suffix_one"),
-                            &i18n.t("sidebar.multiplexer.tabs_suffix"),
+                            i18n.t_plural("sidebar.multiplexer.tabs_suffix", node.tab_count as u64),
                         )),
                 )
             })
@@ -874,10 +874,13 @@ impl HostToolsEntity {
                         .flex_none()
                         .text_size(px(tokens.metrics.ui_text_2xs))
                         .text_color(rgb(theme.text_muted))
-                        .child(mux_count_label(
+                        .child(format!(
+                            "{} {}",
                             node.pane_count,
-                            &i18n.t("sidebar.multiplexer.panes_suffix_one"),
-                            &i18n.t("sidebar.multiplexer.panes_suffix"),
+                            i18n.t_plural(
+                                "sidebar.multiplexer.panes_suffix",
+                                node.pane_count as u64
+                            ),
                         )),
                 )
             })

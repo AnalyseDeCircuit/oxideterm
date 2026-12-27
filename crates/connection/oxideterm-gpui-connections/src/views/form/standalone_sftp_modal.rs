@@ -516,8 +516,7 @@ impl ConnectionFormView {
             self.i18n.t("ssh.form.proxy_command")
         } else if total_hops > 0 {
             self.i18n
-                .t("ssh.form.proxy_chain_count")
-                .replace("{{count}}", &total_hops.to_string())
+                .t_count("ssh.form.proxy_chain_count", total_hops as u64)
                 .trim_end_matches(['.', '。'])
                 .to_string()
         } else if remote_to_remote

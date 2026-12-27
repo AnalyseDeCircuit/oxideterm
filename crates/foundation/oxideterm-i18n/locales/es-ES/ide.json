@@ -115,8 +115,10 @@
     "delete": {
       "confirmTitle": "Confirmar eliminación",
       "folderWarning": "Esto eliminará permanentemente todo el contenido de la carpeta.",
-      "willCloseTabs": "Se cerrarán {{count}} pestaña(s) abierta(s).",
-      "hasUnsaved": "No se puede eliminar: {{count}} archivo(s) tienen cambios sin guardar. Guarde o descarte los cambios primero.",
+      "willCloseTabs_one": "Se cerrará {{count}} pestaña abierta.",
+      "willCloseTabs": "Se cerrarán {{count}} pestañas abiertas.",
+      "hasUnsaved_one": "No se puede eliminar: {{count}} archivo tiene cambios sin guardar. Guarde o descarte los cambios primero.",
+      "hasUnsaved": "No se puede eliminar: {{count}} archivos tienen cambios sin guardar. Guarde o descarte los cambios primero.",
       "confirm": "Eliminar",
       "deleting": "Eliminando..."
     },
@@ -157,6 +159,7 @@
     "split_editor": "Dividir editor",
     "close_split": "Cerrar división",
     "status_git_branch": "git: {{branch}}",
+    "status_unsaved_count_one": "{{count}} sin guardar",
     "status_unsaved_count": "{{count}} sin guardar"
   }
 }

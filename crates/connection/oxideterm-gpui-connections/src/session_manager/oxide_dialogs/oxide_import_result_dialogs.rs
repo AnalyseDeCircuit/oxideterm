@@ -102,15 +102,14 @@ impl OxideDialogs {
             ));
         }
         if result.imported_serial_profiles > 0 {
-            card = card.child(
-                self.render_oxide_import_result_line(
-                    self.i18n
-                        .t("modals.import.imported_serial_profiles")
-                        .replace("{{count}}", &result.imported_serial_profiles.to_string()),
-                    tone,
-                    cx,
+            card = card.child(self.render_oxide_import_result_line(
+                self.i18n.t_count(
+                    "modals.import.imported_serial_profiles",
+                    result.imported_serial_profiles as u64,
                 ),
-            );
+                tone,
+                cx,
+            ));
         }
         if skipped_serial_profiles {
             card = card.child(self.render_oxide_import_result_line(
@@ -120,15 +119,14 @@ impl OxideDialogs {
             ));
         }
         if result.imported_telnet_profiles > 0 {
-            card = card.child(
-                self.render_oxide_import_result_line(
-                    self.i18n
-                        .t("modals.import.imported_telnet_profiles")
-                        .replace("{{count}}", &result.imported_telnet_profiles.to_string()),
-                    tone,
-                    cx,
+            card = card.child(self.render_oxide_import_result_line(
+                self.i18n.t_count(
+                    "modals.import.imported_telnet_profiles",
+                    result.imported_telnet_profiles as u64,
                 ),
-            );
+                tone,
+                cx,
+            ));
         }
         if skipped_telnet_profiles {
             card = card.child(self.render_oxide_import_result_line(
@@ -138,15 +136,14 @@ impl OxideDialogs {
             ));
         }
         if result.imported_mosh_profiles > 0 {
-            card = card.child(
-                self.render_oxide_import_result_line(
-                    self.i18n
-                        .t("modals.import.imported_mosh_profiles")
-                        .replace("{{count}}", &result.imported_mosh_profiles.to_string()),
-                    tone,
-                    cx,
+            card = card.child(self.render_oxide_import_result_line(
+                self.i18n.t_count(
+                    "modals.import.imported_mosh_profiles",
+                    result.imported_mosh_profiles as u64,
                 ),
-            );
+                tone,
+                cx,
+            ));
         }
         if skipped_mosh_profiles {
             card = card.child(self.render_oxide_import_result_line(
@@ -156,15 +153,14 @@ impl OxideDialogs {
             ));
         }
         if result.imported_et_profiles > 0 {
-            card = card.child(
-                self.render_oxide_import_result_line(
-                    self.i18n
-                        .t("modals.import.imported_et_profiles")
-                        .replace("{{count}}", &result.imported_et_profiles.to_string()),
-                    tone,
-                    cx,
+            card = card.child(self.render_oxide_import_result_line(
+                self.i18n.t_count(
+                    "modals.import.imported_et_profiles",
+                    result.imported_et_profiles as u64,
                 ),
-            );
+                tone,
+                cx,
+            ));
         }
         if skipped_et_profiles {
             card = card.child(self.render_oxide_import_result_line(

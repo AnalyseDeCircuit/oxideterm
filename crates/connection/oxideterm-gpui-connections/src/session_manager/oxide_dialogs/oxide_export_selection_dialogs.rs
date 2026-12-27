@@ -246,10 +246,6 @@ pub(super) fn oxide_export_selection_count_label(
         .replace("{{total}}", &total.to_string())
 }
 
-pub(super) fn oxide_export_count_label(template: String, count: usize) -> String {
-    template.replace("{{count}}", &count.to_string())
-}
-
 impl OxideDialogs {
     pub(super) fn render_oxide_connection_selection(
         &self,
@@ -456,9 +452,9 @@ impl OxideDialogs {
                             SelectableTextRole::PlainDocument,
                             "oxide-export-selection",
                             "new-connections",
-                            oxide_export_count_label(
-                                self.i18n.t("export.new_since_last_export"),
-                                new_connection_count,
+                            self.i18n.t_count(
+                                "export.new_since_last_export",
+                                new_connection_count as u64,
                             ),
                             OXIDE_GREEN_500,
                             cx,
@@ -651,138 +647,129 @@ impl OxideDialogs {
                 }),
                 cx,
             ))
-            .child(
-                self.render_oxide_option_row(
-                    "export-serial",
-                    self.i18n.t("export.include_serial_profiles"),
-                    self.i18n
-                        .t("export.include_serial_profiles_description")
-                        .replace("{{count}}", &self.environment.serial_count.to_string()),
-                    include_serial_profiles,
-                    cx.listener(|this, _event, _window, cx| {
-                        this.session_manager.update(cx, |manager, cx| {
-                            if let Some(dialog) = manager.oxide_export_dialog.as_mut() {
-                                dialog.include_serial_profiles = !dialog.include_serial_profiles;
-                            }
-                            cx.notify();
-                        });
-                        this.refresh_oxide_export_preflight(cx);
-                        cx.stop_propagation();
-                    }),
-                    cx,
+            .child(self.render_oxide_option_row(
+                "export-serial",
+                self.i18n.t("export.include_serial_profiles"),
+                self.i18n.t_count(
+                    "export.include_serial_profiles_description",
+                    self.environment.serial_count as u64,
                 ),
-            )
-            .child(
-                self.render_oxide_option_row(
-                    "export-telnet",
-                    self.i18n.t("export.include_telnet_profiles"),
-                    self.i18n
-                        .t("export.include_telnet_profiles_description")
-                        .replace("{{count}}", &self.environment.telnet_count.to_string()),
-                    include_telnet_profiles,
-                    cx.listener(|this, _event, _window, cx| {
-                        this.session_manager.update(cx, |manager, cx| {
-                            if let Some(dialog) = manager.oxide_export_dialog.as_mut() {
-                                dialog.include_telnet_profiles = !dialog.include_telnet_profiles;
-                            }
-                            cx.notify();
-                        });
-                        this.refresh_oxide_export_preflight(cx);
-                        cx.stop_propagation();
-                    }),
-                    cx,
+                include_serial_profiles,
+                cx.listener(|this, _event, _window, cx| {
+                    this.session_manager.update(cx, |manager, cx| {
+                        if let Some(dialog) = manager.oxide_export_dialog.as_mut() {
+                            dialog.include_serial_profiles = !dialog.include_serial_profiles;
+                        }
+                        cx.notify();
+                    });
+                    this.refresh_oxide_export_preflight(cx);
+                    cx.stop_propagation();
+                }),
+                cx,
+            ))
+            .child(self.render_oxide_option_row(
+                "export-telnet",
+                self.i18n.t("export.include_telnet_profiles"),
+                self.i18n.t_count(
+                    "export.include_telnet_profiles_description",
+                    self.environment.telnet_count as u64,
                 ),
-            )
-            .child(
-                self.render_oxide_option_row(
-                    "export-mosh",
-                    self.i18n.t("export.include_mosh_profiles"),
-                    self.i18n
-                        .t("export.include_mosh_profiles_description")
-                        .replace("{{count}}", &self.environment.mosh_count.to_string()),
-                    include_mosh_profiles,
-                    cx.listener(|this, _event, _window, cx| {
-                        this.session_manager.update(cx, |manager, cx| {
-                            if let Some(dialog) = manager.oxide_export_dialog.as_mut() {
-                                dialog.include_mosh_profiles = !dialog.include_mosh_profiles;
-                            }
-                            cx.notify();
-                        });
-                        this.refresh_oxide_export_preflight(cx);
-                        cx.stop_propagation();
-                    }),
-                    cx,
+                include_telnet_profiles,
+                cx.listener(|this, _event, _window, cx| {
+                    this.session_manager.update(cx, |manager, cx| {
+                        if let Some(dialog) = manager.oxide_export_dialog.as_mut() {
+                            dialog.include_telnet_profiles = !dialog.include_telnet_profiles;
+                        }
+                        cx.notify();
+                    });
+                    this.refresh_oxide_export_preflight(cx);
+                    cx.stop_propagation();
+                }),
+                cx,
+            ))
+            .child(self.render_oxide_option_row(
+                "export-mosh",
+                self.i18n.t("export.include_mosh_profiles"),
+                self.i18n.t_count(
+                    "export.include_mosh_profiles_description",
+                    self.environment.mosh_count as u64,
                 ),
-            )
+                include_mosh_profiles,
+                cx.listener(|this, _event, _window, cx| {
+                    this.session_manager.update(cx, |manager, cx| {
+                        if let Some(dialog) = manager.oxide_export_dialog.as_mut() {
+                            dialog.include_mosh_profiles = !dialog.include_mosh_profiles;
+                        }
+                        cx.notify();
+                    });
+                    this.refresh_oxide_export_preflight(cx);
+                    cx.stop_propagation();
+                }),
+                cx,
+            ))
             .when(self.environment.et_count > 0, |section| {
-                section.child(
-                    self.render_oxide_option_row(
-                        "export-et",
-                        self.i18n.t("export.include_et_profiles"),
-                        self.i18n
-                            .t("export.include_et_profiles_description")
-                            .replace("{{count}}", &self.environment.et_count.to_string()),
-                        include_et_profiles,
-                        cx.listener(|this, _event, _window, cx| {
-                            this.session_manager.update(cx, |manager, cx| {
-                                if let Some(dialog) = manager.oxide_export_dialog.as_mut() {
-                                    dialog.include_et_profiles = !dialog.include_et_profiles;
-                                }
-                                cx.notify();
-                            });
-                            this.refresh_oxide_export_preflight(cx);
-                            cx.stop_propagation();
-                        }),
-                        cx,
+                section.child(self.render_oxide_option_row(
+                    "export-et",
+                    self.i18n.t("export.include_et_profiles"),
+                    self.i18n.t_count(
+                        "export.include_et_profiles_description",
+                        self.environment.et_count as u64,
                     ),
-                )
+                    include_et_profiles,
+                    cx.listener(|this, _event, _window, cx| {
+                        this.session_manager.update(cx, |manager, cx| {
+                            if let Some(dialog) = manager.oxide_export_dialog.as_mut() {
+                                dialog.include_et_profiles = !dialog.include_et_profiles;
+                            }
+                            cx.notify();
+                        });
+                        this.refresh_oxide_export_preflight(cx);
+                        cx.stop_propagation();
+                    }),
+                    cx,
+                ))
             })
-            .child(
-                self.render_oxide_option_row(
-                    "export-desktops",
-                    self.i18n.t("export.include_remote_desktop_profiles"),
-                    self.i18n
-                        .t("export.include_remote_desktop_profiles_description")
-                        .replace(
-                            "{{count}}",
-                            &self.environment.remote_desktop_count.to_string(),
-                        ),
-                    include_remote_desktop_profiles,
-                    cx.listener(|this, _event, _window, cx| {
-                        this.session_manager.update(cx, |manager, cx| {
-                            if let Some(dialog) = manager.oxide_export_dialog.as_mut() {
-                                dialog.include_remote_desktop_profiles =
-                                    !dialog.include_remote_desktop_profiles;
-                            }
-                            cx.notify();
-                        });
-                        this.refresh_oxide_export_preflight(cx);
-                        cx.stop_propagation();
-                    }),
-                    cx,
+            .child(self.render_oxide_option_row(
+                "export-desktops",
+                self.i18n.t("export.include_remote_desktop_profiles"),
+                self.i18n.t_count(
+                    "export.include_remote_desktop_profiles_description",
+                    self.environment.remote_desktop_count as u64,
                 ),
-            )
-            .child(
-                self.render_oxide_option_row(
-                    "export-ble",
-                    self.i18n.t("export.include_ble_profiles"),
-                    self.i18n
-                        .t("export.include_ble_profiles_description")
-                        .replace("{{count}}", &self.environment.ble_count.to_string()),
-                    include_ble_profiles,
-                    cx.listener(|this, _event, _window, cx| {
-                        this.session_manager.update(cx, |manager, cx| {
-                            if let Some(dialog) = manager.oxide_export_dialog.as_mut() {
-                                dialog.include_ble_profiles = !dialog.include_ble_profiles;
-                            }
-                            cx.notify();
-                        });
-                        this.refresh_oxide_export_preflight(cx);
-                        cx.stop_propagation();
-                    }),
-                    cx,
+                include_remote_desktop_profiles,
+                cx.listener(|this, _event, _window, cx| {
+                    this.session_manager.update(cx, |manager, cx| {
+                        if let Some(dialog) = manager.oxide_export_dialog.as_mut() {
+                            dialog.include_remote_desktop_profiles =
+                                !dialog.include_remote_desktop_profiles;
+                        }
+                        cx.notify();
+                    });
+                    this.refresh_oxide_export_preflight(cx);
+                    cx.stop_propagation();
+                }),
+                cx,
+            ))
+            .child(self.render_oxide_option_row(
+                "export-ble",
+                self.i18n.t("export.include_ble_profiles"),
+                self.i18n.t_count(
+                    "export.include_ble_profiles_description",
+                    self.environment.ble_count as u64,
                 ),
-            )
+                include_ble_profiles,
+                cx.listener(|this, _event, _window, cx| {
+                    this.session_manager.update(cx, |manager, cx| {
+                        if let Some(dialog) = manager.oxide_export_dialog.as_mut() {
+                            dialog.include_ble_profiles = !dialog.include_ble_profiles;
+                        }
+                        cx.notify();
+                    });
+                    this.refresh_oxide_export_preflight(cx);
+                    cx.stop_propagation();
+                }),
+                cx,
+            ))
             .child(self.render_oxide_option_row(
                 "export-plugin-settings",
                 "包含插件偏好设置".to_string(),

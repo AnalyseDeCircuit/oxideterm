@@ -21,16 +21,16 @@ impl ConnectionPage<'_> {
 
         if let Some(preview) = importer.preview.take() {
             if importer.source == ConnectionImportSource::XTerminal && !preview.errors.is_empty() {
-                rows.push(self.connection_status_row(self.i18n.t_with(
+                rows.push(self.connection_status_row(self.i18n.t_count(
                     "settings_view.connections.importers.xterminal_skipped",
-                    &[("count", &preview.errors.len().to_string())],
+                    preview.errors.len() as u64,
                 )));
             }
             if importer.source == ConnectionImportSource::MobaXterm {
                 if preview.saved_passwords_matched > 0 {
-                    rows.push(self.connection_status_row(self.i18n.t_with(
+                    rows.push(self.connection_status_row(self.i18n.t_count(
                         "settings_view.connections.importers.mobaxterm_passwords_matched",
-                        &[("count", &preview.saved_passwords_matched.to_string())],
+                        preview.saved_passwords_matched as u64,
                     )));
                 }
                 for notice in &preview.notices {
@@ -40,9 +40,9 @@ impl ConnectionPage<'_> {
                 }
             }
             if is_ai && importer.staged_password_count > 0 {
-                rows.push(self.connection_status_row(self.i18n.t_with(
+                rows.push(self.connection_status_row(self.i18n.t_count(
                     "settings_view.connections.importers.ai_staged_passwords",
-                    &[("count", &importer.staged_password_count.to_string())],
+                    importer.staged_password_count as u64,
                 )));
             }
             if is_ai && !preview.errors.is_empty() {
@@ -649,9 +649,9 @@ impl ConnectionPage<'_> {
                 .text_size(px(self.tokens.metrics.ui_text_xs))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(rgb(self.tokens.ui.text))
-                .child(self.i18n.t_with(
+                .child(self.i18n.t_count(
                     "settings_view.connections.importers.ai_skipped_entries",
-                    &[("count", &errors.len().to_string())],
+                    errors.len() as u64,
                 )),
         );
         for err in errors.iter().take(5) {

@@ -375,10 +375,10 @@ impl CloudSyncPageRenderer {
         let rows = items.iter().map(|item| {
             self.render_cloud_sync_status_row(
                 item.label_key,
-                Some(self.i18n_replace(
-                    "plugin.cloud_sync.preview.item_count",
-                    &[("count", item.count.to_string())],
-                )),
+                Some(
+                    self.i18n
+                        .t_count("plugin.cloud_sync.preview.item_count", item.count as u64),
+                ),
                 item.status,
                 cx,
             )
@@ -726,10 +726,8 @@ impl CloudSyncPageRenderer {
             _ => 0,
         };
         (count > 0).then(|| {
-            self.i18n_replace(
-                "plugin.cloud_sync.preview.item_count",
-                &[("count", count.to_string())],
-            )
+            self.i18n
+                .t_count("plugin.cloud_sync.preview.item_count", count as u64)
         })
     }
 }
@@ -768,7 +766,14 @@ impl CloudSyncPageRenderer {
                 key,
                 count_name,
                 count,
-            } => self.i18n_replace(key, &[(count_name, count.to_string())]),
+            } => {
+                if count_name == "count" {
+                    self.i18n.t_count(key, count as u64)
+                } else {
+                    self.i18n
+                        .t_count_with(key, count as u64, &[(count_name, &count.to_string())])
+                }
+            }
             CloudSyncPreviewSelectionLabel::AppSettings => {
                 self.i18n.t("plugin.cloud_sync.preview.toggle_app_settings")
             }

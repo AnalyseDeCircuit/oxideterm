@@ -447,7 +447,7 @@
       },
       "fields": {
         "backend": "Backend",
-        "namespace": "Namespace",
+        "namespace": "Không gian tên",
         "local_dirty": "Thay đổi cục bộ",
         "last_sync": "Đồng bộ lần cuối",
         "remote_revision": "Phiên bản từ xa",
@@ -456,11 +456,11 @@
         "local_counts": "Kết nối / Chuyển tiếp",
         "rollback_backup_at": "Bản sao lưu khôi phục",
         "last_error": "Lỗi gần nhất",
-        "connections": "Connections Snapshot",
-        "forwards": "Forwards Snapshot",
-        "upload_units": "Upload Units",
-        "last_upload": "Last Upload",
-        "last_check": "Last Check",
+        "connections": "Ảnh chụp kết nối",
+        "forwards": "Ảnh chụp chuyển tiếp cổng",
+        "upload_units": "Đơn vị tải lên",
+        "last_upload": "Lần tải lên cuối",
+        "last_check": "Lần kiểm tra cuối",
         "remote_format": "Định dạng từ xa",
         "remote_etag": "ETag từ xa",
         "local_device": "Thiết bị cục bộ",
@@ -540,7 +540,7 @@
         "backend_type": "Loại backend",
         "auth_mode": "Xác thực",
         "endpoint": "Endpoint",
-        "namespace": "Namespace",
+        "namespace": "Không gian tên",
         "path_prefix": "Đường dẫn thư mục",
         "object_prefix": "Tiền tố đối tượng",
         "s3_bucket": "Bucket",
@@ -598,7 +598,7 @@
       "common": {
         "yes": "Có",
         "no": "Không",
-        "error": "Error"
+        "error": "Lỗi"
       },
       "coverage": {
         "title": "Phạm vi đồng bộ hiện tại",
@@ -774,7 +774,7 @@
         "importing": "Đang nhập ảnh chụp từ xa",
         "done": "Hoàn tất",
         "cancelled": "Đã hủy",
-        "downloading": "Downloading objects"
+        "downloading": "Đang tải xuống đối tượng"
       },
       "preview": {
         "standalone_sftp_profiles": "Kết nối truyền tệp ({{count}})",
@@ -1000,7 +1000,7 @@
         "device_name": "Tên thiết bị",
         "service_uuid": "UUID dịch vụ",
         "mtu": "MTU",
-        "write_without_response": "Write Without Response",
+        "write_without_response": "Ghi không cần phản hồi",
         "connect_on_open": "Kết nối khi mở",
         "line_ending": "Kết thúc dòng",
         "display_mode": "Chế độ hiển thị",

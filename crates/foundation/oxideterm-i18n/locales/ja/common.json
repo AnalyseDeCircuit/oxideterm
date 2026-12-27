@@ -447,7 +447,7 @@
       },
       "fields": {
         "backend": "バックエンド",
-        "namespace": "Namespace",
+        "namespace": "名前空間",
         "local_dirty": "ローカル未同期の変更",
         "last_sync": "最終同期",
         "remote_revision": "リモートリビジョン",
@@ -456,11 +456,11 @@
         "local_counts": "接続数 / フォワード数",
         "rollback_backup_at": "ロールバックバックアップ",
         "last_error": "最新のエラー",
-        "connections": "Connections Snapshot",
-        "forwards": "Forwards Snapshot",
-        "upload_units": "Upload Units",
-        "last_upload": "Last Upload",
-        "last_check": "Last Check",
+        "connections": "接続スナップショット",
+        "forwards": "ポート転送スナップショット",
+        "upload_units": "アップロード単位",
+        "last_upload": "最終アップロード",
+        "last_check": "最終確認",
         "remote_format": "リモート形式",
         "remote_etag": "リモート ETag",
         "local_device": "ローカルデバイス",
@@ -492,7 +492,7 @@
       },
       "guide": {
         "webdav_title": "推奨の WebDAV 設定",
-        "webdav_description": "坚果云やほとんどの WebDAV サービスでは、Endpoint を DAV ルートのまま使い、同期フォルダ名を Namespace に入力してください。",
+        "webdav_description": "Jianguoyun やほとんどの WebDAV サービスでは、Endpoint を DAV ルートのまま使い、同期フォルダ名を Namespace に入力してください。",
         "http_json_title": "HTTP JSON 設定",
         "http_json_description": "Endpoint にサービスのルートアドレスを入力し、暗号化スナップショットを保存する Namespace を指定してください。",
         "step_choose_backend": "サーバーに対応するバックエンドタイプを選択します。",
@@ -504,8 +504,8 @@
         "example_title": "使用例",
         "webdav_example_endpoint": "https://dav.jianguoyun.com/dav/",
         "webdav_example_namespace": "oxideterm-sync",
-        "webdav_example_username": "坚果云のアカウントメールアドレス",
-        "webdav_example_password": "坚果云のサードパーティアプリパスワード",
+        "webdav_example_username": "Jianguoyun のアカウントメールアドレス",
+        "webdav_example_password": "Jianguoyun のサードパーティアプリパスワード",
         "http_json_example_endpoint": "https://example.com/oxideterm-sync",
         "http_json_example_namespace": "personal",
         "webdav_duplicate_warning": "同じフォルダパスを Endpoint と Namespace の両方に入力しないでください。Endpoint がすでに同期フォルダで終わっている場合は、Namespace に同じパスを繰り返さず、別の値を使ってください。",
@@ -540,7 +540,7 @@
         "backend_type": "バックエンドタイプ",
         "auth_mode": "認証方式",
         "endpoint": "Endpoint",
-        "namespace": "Namespace",
+        "namespace": "名前空間",
         "path_prefix": "フォルダパス",
         "object_prefix": "オブジェクトプレフィックス",
         "s3_bucket": "Bucket",
@@ -598,7 +598,7 @@
       "common": {
         "yes": "はい",
         "no": "いいえ",
-        "error": "Error"
+        "error": "エラー"
       },
       "coverage": {
         "title": "現在の同期対象範囲",
@@ -774,7 +774,7 @@
         "importing": "リモートスナップショットをインポート中",
         "done": "完了",
         "cancelled": "キャンセル済み",
-        "downloading": "Downloading objects"
+        "downloading": "オブジェクトをダウンロード中"
       },
       "preview": {
         "standalone_sftp_profiles": "ファイル転送接続 ({{count}})",
@@ -1000,7 +1000,7 @@
         "device_name": "デバイス名",
         "service_uuid": "サービス UUID",
         "mtu": "MTU",
-        "write_without_response": "Write Without Response",
+        "write_without_response": "応答なし書き込み",
         "connect_on_open": "開いたら接続",
         "line_ending": "改行コード",
         "display_mode": "表示モード",
@@ -1224,7 +1224,7 @@
     "features_telnet_description": "新しいネイティブセッション方式により、レガシーシステムやシリアルデバイスに対応します。",
     "features_remote_title": "RDP と VNC を標準搭載",
     "features_remote_description": "リモートデスクトップセッションを、ターミナルやファイル操作と並べて利用できます。",
-    "features_host_tools_title": "Host Tools",
+    "features_host_tools_title": "ホストツール",
     "features_host_tools_description": "リソースを監視し、プロセス、サービス、ログ、ポート、パッケージ、コンテナー、スケジュール、tmux を操作できます。",
     "features_sftp_title": "SFTP 経路を再構築",
     "features_sftp_description": "ノード単位の所有権、並列キュー、アーカイブ転送、短い読み取りからの復旧、より正確な進捗集計、再開可能な処理段階により、ファイル操作を改善しました。",

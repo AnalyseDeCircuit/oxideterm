@@ -274,9 +274,10 @@ impl Workspace {
             .into_any_element()
         };
         let status = (preview.skipped != 0).then(|| {
-            self.i18n
-                .t("settings_view.connections.ssh_config.skipped_invalid")
-                .replace("{{count}}", &preview.skipped.to_string())
+            self.i18n.t_count(
+                "settings_view.connections.ssh_config.skipped_invalid",
+                preview.skipped as u64,
+            )
         });
         let list = view
             .list_frame()

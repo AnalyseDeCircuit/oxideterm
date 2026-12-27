@@ -102,10 +102,8 @@ impl CloudSyncPageRenderer {
                 SelectableTextRole::PlainDocument,
                 "cloud-sync-section-diff-row",
                 (label.clone(), "count"),
-                self.i18n_replace(
-                    "plugin.cloud_sync.preview.item_count",
-                    &[("count", count.to_string())],
-                ),
+                self.i18n
+                    .t_count("plugin.cloud_sync.preview.item_count", count as u64),
                 theme.text_muted,
                 cx,
             )

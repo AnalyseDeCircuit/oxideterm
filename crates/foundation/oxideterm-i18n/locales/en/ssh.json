@@ -49,6 +49,7 @@
     },
     "login_actions": {
       "title": "Login actions (Expect / Send)",
+      "summary_enabled_one": "{{count}} step",
       "summary_enabled": "{{count}} steps",
       "summary_off": "Off",
       "save_required": "Save the connection to use Login actions (use Save or Save & Connect).",
@@ -236,7 +237,8 @@
       "proxy_jump_add": "Add",
       "proxy_chain_empty": "No jump servers configured.",
       "proxy_chain_title": "Proxy Chain",
-      "proxy_chain_count": "{{count}} jump server(s) configured.",
+      "proxy_chain_count_one": "{{count}} jump server configured.",
+      "proxy_chain_count": "{{count}} jump servers configured.",
       "proxy_chain_add_jump": "Add Jump Server",
       "proxy_chain_jump_server": "Jump Server",
       "proxy_chain_host": "Host",
@@ -256,6 +258,7 @@
       "ssh_algorithms_disabled": "Disabled algorithms",
       "ssh_algorithms_edit_hint": "Higher entries take priority. Drag to reorder; Alt+↑/↓ moves the selected row. Space toggles it. Keep at least one algorithm enabled.",
       "ssh_algorithms_custom": "Custom",
+      "ssh_algorithms_custom_count_one": "{{count}} customized",
       "ssh_algorithms_custom_count": "{{count}} customized",
       "ssh_algorithms_category_kex": "Key Exchange (KEX)",
       "ssh_algorithms_category_host_key": "Host Key",
@@ -294,6 +297,7 @@
       "tool_drill_down_hint": "Allow opening interactive jump-host connections from this active node. Static jump-host routes configured on other connections remain unaffected.",
       "tool_host_tools": "Enable Host Tools",
       "tool_host_tools_hint": "Allow Host Tools monitoring, snapshots, and host operations (including AI, MCP, and plugin host queries) for this host. Disable for audited or restricted servers.",
+      "ssh_tools_disabled_count_one": "{{count}} tool disabled",
       "ssh_tools_disabled_count": "{{count}} tools disabled",
       "generate_key": "Generate",
       "generate_key_confirm": "Generate & Use"
@@ -389,8 +393,10 @@
     "reconnect": {
       "starting": "{{name}} is reconnecting...",
       "ssh_restored": "SSH connection restored",
-      "completed": "Connection restored, {{count}} service(s) recovered",
-      "partial": "Connected. {{count}} service(s) restored; some could not be recovered.",
+      "completed_one": "Connection restored, {{count}} service recovered",
+      "completed": "Connection restored, {{count}} services recovered",
+      "partial_one": "Connected. {{count}} service restored; some could not be recovered.",
+      "partial": "Connected. {{count}} services restored; some could not be recovered.",
       "failed": "Reconnection failed: {{error}}",
       "cancelled": "Reconnection cancelled",
       "recovered": "Connection recovered - session preserved"

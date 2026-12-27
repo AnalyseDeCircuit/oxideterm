@@ -284,15 +284,15 @@ impl Workspace {
         let (mut title, mut detail) = match target {
             CloseTarget::ResetPanes { pages, sessions } => (
                 "command_palette.cmd_reset_panes",
-                self.i18n
-                    .t("tabbar.web_close_tabs")
-                    .replace("{{count}}", &(pages.len() + sessions.len()).to_string()),
+                self.i18n.t_count(
+                    "tabbar.web_close_tabs",
+                    (pages.len() + sessions.len()) as u64,
+                ),
             ),
             CloseTarget::Terminals { sessions, .. } => (
                 "tabbar.close_terminals",
                 self.i18n
-                    .t("tabbar.close_terminals_desc")
-                    .replace("{{count}}", &sessions.len().to_string()),
+                    .t_count("tabbar.close_terminals_desc", sessions.len() as u64),
             ),
             CloseTarget::Pane(..) | CloseTarget::Tab(_) => (
                 "tabbar.confirm_close_terminal_title",
@@ -308,9 +308,7 @@ impl Workspace {
                 };
                 (
                     title,
-                    self.i18n
-                        .t("tabbar.web_close_tabs")
-                        .replace("{{count}}", &ids.len().to_string()),
+                    self.i18n.t_count("tabbar.web_close_tabs", ids.len() as u64),
                 )
             }
         };

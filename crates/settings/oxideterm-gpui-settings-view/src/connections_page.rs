@@ -725,8 +725,7 @@ impl ConnectionPage<'_> {
                     .t("settings_view.ssh_keys.passphrase_not_required")
             },
             self.i18n
-                .t("settings_view.ssh_keys.used_by")
-                .replace("{{count}}", &usage.to_string())
+                .t_count("settings_view.ssh_keys.used_by", usage as u64)
         );
         div()
             .w_full()
@@ -1190,9 +1189,10 @@ impl ConnectionPage<'_> {
                 .t("settings_view.ssh_keys.delete_unused_description")
                 .replace("{{name}}", &key.name)
         } else {
-            self.i18n
-                .t("settings_view.ssh_keys.delete_blocked_description")
-                .replace("{{count}}", &usage.count.to_string())
+            self.i18n.t_count(
+                "settings_view.ssh_keys.delete_blocked_description",
+                usage.count as u64,
+            )
         };
         if !usage.items.is_empty() {
             let used_by = usage

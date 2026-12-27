@@ -36,7 +36,7 @@
     },
     "type": {
       "local": "lokal",
-      "remote": "remote",
+      "remote": "entfernt",
       "dynamic": "dynamisch"
     },
     "status": {
@@ -72,10 +72,10 @@
       "save_changes": "Änderungen speichern",
       "saving": "Wird gespeichert...",
       "type_local": "Lokal (L)",
-      "type_remote": "Remote (R)",
+      "type_remote": "Entfernt (R)",
       "type_dynamic": "Dynamisch (SOCKS5)",
       "local_client": "Lokal (Client)",
-      "remote_server": "Remote (Server)",
+      "remote_server": "Entfernt (Server)",
       "bind_address": "Bind-Adresse",
       "target_address": "Zieladresse",
       "socks5_mode": "SOCKS5-Proxy-Modus",
@@ -103,6 +103,7 @@
       "bind_denied": "Das Betriebssystem hat das Lauschen auf {address} nicht erlaubt.",
       "bind_denied_low_port": "Keine Berechtigung zum Binden an {address}. Für Ports unter 1024 sind möglicherweise erhöhte Rechte erforderlich.",
       "session_suspended_title": "Sitzung getrennt",
+      "session_suspended_desc_one": "{{count}} Weiterleitung pausiert. Wird bei Wiederverbindung automatisch wiederhergestellt.",
       "session_suspended_desc": "{{count}} Weiterleitungen pausiert. Werden bei Wiederverbindung automatisch wiederhergestellt."
     },
     "detection": {

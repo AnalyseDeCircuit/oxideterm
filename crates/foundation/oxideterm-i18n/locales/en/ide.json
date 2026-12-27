@@ -115,8 +115,10 @@
     "delete": {
       "confirmTitle": "Confirm Delete",
       "folderWarning": "This will permanently delete all contents inside the folder.",
-      "willCloseTabs": "{{count}} open tab(s) will be closed.",
-      "hasUnsaved": "Cannot delete: {{count}} file(s) have unsaved changes. Save or discard changes first.",
+      "willCloseTabs_one": "{{count}} open tab will be closed.",
+      "willCloseTabs": "{{count}} open tabs will be closed.",
+      "hasUnsaved_one": "Cannot delete: {{count}} file has unsaved changes. Save or discard changes first.",
+      "hasUnsaved": "Cannot delete: {{count}} files have unsaved changes. Save or discard changes first.",
       "confirm": "Delete",
       "deleting": "Deleting..."
     },
@@ -157,6 +159,7 @@
     "split_editor": "Split editor",
     "close_split": "Close split editor",
     "status_git_branch": "git: {{branch}}",
+    "status_unsaved_count_one": "{{count}} unsaved",
     "status_unsaved_count": "{{count}} unsaved"
   }
 }

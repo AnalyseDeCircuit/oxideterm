@@ -1058,9 +1058,9 @@ impl OxideDialogs {
         if snapshot.skipped > 0 {
             row = row.child(status_pill(
                 &self.tokens,
-                self.i18n_with(
+                self.i18n.t_count(
                     "sessionManager.batchAdd.summary_skipped",
-                    &[("count", snapshot.skipped.to_string())],
+                    snapshot.skipped as u64,
                 ),
                 StatusPillOptions::new(StatusTone::Warning).compact(),
             ));
@@ -1068,9 +1068,9 @@ impl OxideDialogs {
         if snapshot.invalid > 0 {
             row = row.child(status_pill(
                 &self.tokens,
-                self.i18n_with(
+                self.i18n.t_count(
                     "sessionManager.batchAdd.summary_invalid",
-                    &[("count", snapshot.invalid.to_string())],
+                    snapshot.invalid as u64,
                 ),
                 StatusPillOptions::new(StatusTone::Error).compact(),
             ));
@@ -1109,10 +1109,10 @@ impl OxideDialogs {
                 div()
                     .text_size(px(self.tokens.metrics.ui_text_xs))
                     .text_color(rgb(self.tokens.ui.text_muted))
-                    .child(self.i18n_with(
-                        "sessionManager.batchAdd.more_issues",
-                        &[("count", hidden.to_string())],
-                    )),
+                    .child(
+                        self.i18n
+                            .t_count("sessionManager.batchAdd.more_issues", hidden as u64),
+                    ),
             );
         }
         Some(list.into_any_element())
@@ -1292,9 +1292,9 @@ impl OxideDialogs {
                     .py(px(8.0))
                     .text_size(px(self.tokens.metrics.ui_text_xs))
                     .text_color(rgb(theme.text_muted))
-                    .child(self.i18n_with(
+                    .child(self.i18n.t_count(
                         "sessionManager.batchAdd.preview_overflow",
-                        &[("count", BATCH_ADD_PREVIEW_MAX_ROWS.to_string())],
+                        BATCH_ADD_PREVIEW_MAX_ROWS as u64,
                     )),
             );
         }

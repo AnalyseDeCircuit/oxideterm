@@ -179,8 +179,7 @@ impl ConnectionFormView {
                     .text_color(rgb(theme.text_secondary))
                     .child(
                         self.i18n
-                            .t("ssh.login_actions.summary_enabled")
-                            .replace("{{count}}", &step_count.to_string()),
+                            .t_count("ssh.login_actions.summary_enabled", step_count as u64),
                     ),
             );
         if can_add {

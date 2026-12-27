@@ -116,8 +116,8 @@ impl TerminalSemanticSchemeSource {
     }
 }
 
-#[derive(Default)]
 pub struct TerminalUiLabels {
+    pub i18n: oxideterm_i18n::I18n,
     pub transport_input_full: String,
     pub performance_overlay_labels: TerminalPerformanceOverlayLabels,
     pub paste_labels: TerminalPasteLabels,
@@ -128,6 +128,24 @@ pub struct TerminalUiLabels {
     pub tmux_labels: TerminalTmuxLabels,
     pub session_log_labels: TerminalSessionLogLabels,
     pub drop_fallback_labels: TerminalDropFallbackLabels,
+}
+
+impl Default for TerminalUiLabels {
+    fn default() -> Self {
+        Self {
+            i18n: oxideterm_i18n::I18n::new(oxideterm_i18n::Locale::En),
+            transport_input_full: String::default(),
+            performance_overlay_labels: TerminalPerformanceOverlayLabels::default(),
+            paste_labels: TerminalPasteLabels::default(),
+            kitty_file_transmission_labels: TerminalKittyFileTransmissionLabels::default(),
+            modem_labels: TerminalModemLabels::default(),
+            trzsz_labels: TerminalTrzszLabels::default(),
+            serial_control_labels: TerminalSerialControlLabels::default(),
+            tmux_labels: TerminalTmuxLabels::default(),
+            session_log_labels: TerminalSessionLogLabels::default(),
+            drop_fallback_labels: TerminalDropFallbackLabels::default(),
+        }
+    }
 }
 
 impl std::ops::Deref for TerminalUiPreferences {
@@ -583,7 +601,6 @@ pub struct TerminalNotice {
 pub struct TerminalAutosuggestLabels {
     pub selection_shortcut: Option<String>,
     pub history_source: String,
-    pub matches: String,
     pub navigation_hint: String,
     pub dismiss_hint: String,
 }
@@ -593,7 +610,6 @@ impl Default for TerminalAutosuggestLabels {
         Self {
             selection_shortcut: None,
             history_source: "history".to_string(),
-            matches: "{{count}} matches".into(),
             navigation_hint: "{{select}} select · {{run}} run · Click fill".into(),
             dismiss_hint: "{{dismiss}} close · {{remove}} remove".into(),
         }
@@ -626,7 +642,6 @@ pub struct TerminalCommandSelectionLabels {
     pub select_command: String,
     pub collapse_output: String,
     pub expand_output: String,
-    pub folded_output: String,
     pub folded_exit_code: String,
     pub previous_command: String,
     pub next_command: String,
@@ -667,7 +682,6 @@ impl Default for TerminalCommandSelectionLabels {
             select_command: "Select command".to_string(),
             collapse_output: "Collapse output".to_string(),
             expand_output: "Expand output".to_string(),
-            folded_output: "{{count}} output lines collapsed".to_string(),
             folded_exit_code: "Exit code {{code}}".to_string(),
             previous_command: "Previous command".to_string(),
             next_command: "Next command".to_string(),

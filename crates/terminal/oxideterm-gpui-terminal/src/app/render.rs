@@ -1518,9 +1518,9 @@ impl TerminalPane {
                     .text_color(rgb(tokens.ui.text_muted))
                     .child(labels.history_source.clone())
                     .child(
-                        labels
-                            .matches
-                            .replace("{{count}}", &candidates.len().to_string()),
+                        self.preferences
+                            .i18n
+                            .t_count("terminal.autosuggest.matches", candidates.len() as u64),
                     ),
             )
             .child(

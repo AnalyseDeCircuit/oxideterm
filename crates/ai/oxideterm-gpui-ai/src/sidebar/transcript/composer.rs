@@ -309,9 +309,7 @@ impl AiAssistantSidebarView {
                             } else {
                                 format!(
                                     "{model} · {}",
-                                    self.i18n
-                                        .t("ai.images.count")
-                                        .replace("{{count}}", &image_count.to_string())
+                                    self.i18n.t_count("ai.images.count", image_count as u64)
                                 )
                             }),
                     )
@@ -513,8 +511,7 @@ impl AiAssistantSidebarView {
         let (enabled, active_tool_count) = self.frame().composer.tools;
         let label = if enabled {
             self.i18n
-                .t("ai.tool_status.tools_short")
-                .replace("{{count}}", &active_tool_count.to_string())
+                .t_count("ai.tool_status.tools_short", active_tool_count as u64)
         } else {
             self.i18n.t("ai.tool_status.disabled_short")
         };

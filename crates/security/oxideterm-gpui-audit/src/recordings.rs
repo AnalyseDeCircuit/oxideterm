@@ -773,12 +773,14 @@ impl AuditView {
                         .gap_2()
                         .border_t_1()
                         .border_color(rgb(theme.border))
-                        .child(
-                            self.i18n
-                                .t("event_log.audit.page_summary")
-                                .replace("{{page}}", &state.cursors.len().to_string())
-                                .replace("{{count}}", &state.items.len().to_string()),
-                        )
+                        .child({
+                            let page = state.cursors.len().to_string();
+                            self.i18n.t_count_with(
+                                "event_log.audit.page_summary",
+                                state.items.len() as u64,
+                                &[("page", page.as_str())],
+                            )
+                        })
                         .child(div().flex_1())
                         .child(self.audit_icon_button(
                             LucideIcon::ChevronLeft,

@@ -241,8 +241,7 @@ impl AiAssistantSidebarView {
                 .unwrap_or(0);
             let label = self
                 .i18n
-                .t("ai.context.compacted_messages")
-                .replace("{{count}}", &original_count.to_string());
+                .t_count("ai.context.compacted_messages", original_count as u64);
             let token_delta = message.summary_ref.as_ref().and_then(|summary_ref| {
                 let before = summary_ref
                     .get("beforeTokens")
@@ -671,10 +670,10 @@ impl AiAssistantSidebarView {
                 );
             }
             if checkpoint.pruned_tool_outputs > 0 {
-                let text = self
-                    .i18n
-                    .t("ai.context.pruned_tool_outputs")
-                    .replace("{{count}}", &checkpoint.pruned_tool_outputs.to_string());
+                let text = self.i18n.t_count(
+                    "ai.context.pruned_tool_outputs",
+                    checkpoint.pruned_tool_outputs as u64,
+                );
                 pills = pills.child(
                     div()
                         .flex()

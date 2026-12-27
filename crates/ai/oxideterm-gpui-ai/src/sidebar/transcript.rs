@@ -447,9 +447,7 @@ impl AiAssistantSidebarView {
     }
 
     fn ai_conversation_turns_label(&self, count: usize) -> String {
-        self.i18n
-            .t("ai.chat.turns_count")
-            .replace("{{count}}", &count.to_string())
+        self.i18n.t_count("ai.chat.turns_count", count as u64)
     }
 
     fn frame(&self) -> &AiTranscriptFrame {

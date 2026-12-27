@@ -419,14 +419,12 @@ impl FileManagerView {
                 .replace("{{total}}", &total_count.to_string())
         } else {
             self.i18n
-                .t("sftp.file_list.item_count")
-                .replace("{{count}}", &total_count.to_string())
+                .t_count("sftp.file_list.item_count", total_count as u64)
         };
         let selected_text = (selected_count > 0).then(|| {
             let label = self
                 .i18n
-                .t("sftp.file_list.selected_count")
-                .replace("{{count}}", &selected_count.to_string());
+                .t_count("sftp.file_list.selected_count", selected_count as u64);
             match selected_size_bytes {
                 Some(bytes) => format!("{label} · {}", format_file_size(bytes)),
                 None => label,

@@ -795,18 +795,6 @@ fn format_mux_clock(ms: u64) -> String {
         .unwrap_or_default()
 }
 
-/// The provider's level names (`tab`, `pane`) stay untranslated, and so does
-/// the choice between one and many: the caller passes the locale's singular
-/// and plural forms and the count picks between them, which keeps an English
-/// plural marker out of every other language.
-fn mux_count_label(count: usize, one: &str, many: &str) -> String {
-    if count == 1 {
-        format!("{count} {one}")
-    } else {
-        format!("{count} {many}")
-    }
-}
-
 /// A verb is laid out from its payload-free kind, so the probe payload has to
 /// survive the model's grammar check without meaning anything to the provider.
 fn mux_probe_verb(kind: MuxVerbKind) -> MuxVerb {

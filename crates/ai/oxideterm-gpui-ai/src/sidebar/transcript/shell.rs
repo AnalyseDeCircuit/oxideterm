@@ -74,9 +74,9 @@ impl AiAssistantSidebarView {
         let label = if running {
             self.i18n.t("ai.context.compaction_running")
         } else {
-            let base = self.i18n.t("ai.context.compaction_done").replace(
-                "{{count}}",
-                &compacted_count.unwrap_or_default().to_string(),
+            let base = self.i18n.t_count(
+                "ai.context.compaction_done",
+                compacted_count.unwrap_or_default() as u64,
             );
             match (before_tokens, after_tokens) {
                 (Some(before), Some(after)) if before > after => {

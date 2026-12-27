@@ -493,10 +493,10 @@ impl DesktopChrome<'_> {
                 .into_any_element()
         });
         let selected_count = browser.selected_paths.len();
-        let selected_label = self
-            .i18n
-            .t("remote_desktop.file_browser_selected")
-            .replace("{{count}}", &selected_count.to_string());
+        let selected_label = self.i18n.t_count(
+            "remote_desktop.file_browser_selected",
+            selected_count as u64,
+        );
 
         dialog_overlay(
             &self.tokens,

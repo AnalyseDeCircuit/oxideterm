@@ -271,8 +271,10 @@ impl SettingsWorkspaceEntity {
                 }
                 Ok(false) => (
                     false,
-                    i18n.t("settings_view.connections.ssh_config.batch_import_skipped")
-                        .replace("{{count}}", "1"),
+                    i18n.t_count(
+                        "settings_view.connections.ssh_config.batch_import_skipped",
+                        1,
+                    ),
                 ),
                 Err(error) => (
                     false,
@@ -317,16 +319,16 @@ impl SettingsWorkspaceEntity {
 
         let mut parts = Vec::new();
         if imported > 0 {
-            parts.push(
-                i18n.t("settings_view.connections.ssh_config.batch_import_success")
-                    .replace("{{count}}", &imported.to_string()),
-            );
+            parts.push(i18n.t_count(
+                "settings_view.connections.ssh_config.batch_import_success",
+                imported as u64,
+            ));
         }
         if skipped > 0 {
-            parts.push(
-                i18n.t("settings_view.connections.ssh_config.batch_import_skipped")
-                    .replace("{{count}}", &skipped.to_string()),
-            );
+            parts.push(i18n.t_count(
+                "settings_view.connections.ssh_config.batch_import_skipped",
+                skipped as u64,
+            ));
         }
         if !errors.is_empty() {
             parts.push(errors.join(", "));
@@ -505,9 +507,9 @@ impl SettingsWorkspaceEntity {
                 let skipped = result.preview.errors.len();
                 let omitted_passwords = result.omitted_passwords;
                 let mut status = if ready == 0 && skipped > 0 {
-                    i18n.t_with(
+                    i18n.t_count(
                         "settings_view.connections.importers.ai_clipboard_all_skipped",
-                        &[("count", &skipped.to_string())],
+                        skipped as u64,
                     )
                 } else if skipped > 0 {
                     i18n.t_with(
@@ -521,9 +523,9 @@ impl SettingsWorkspaceEntity {
                     i18n.t("settings_view.connections.importers.ai_resolved_clipboard")
                 };
                 if omitted_passwords > 0 {
-                    status.push_str(&i18n.t_with(
+                    status.push_str(&i18n.t_count(
                         "settings_view.connections.importers.ai_omitted_passwords_suffix",
-                        &[("count", &omitted_passwords.to_string())],
+                        omitted_passwords as u64,
                     ));
                 }
                 self.apply_ai_smart_import_local_result(result, Some(status), cx);
@@ -860,10 +862,10 @@ fn format_import_apply_summary(
         );
     }
     if !result.errors.is_empty() {
-        parts.push(
-            i18n.t("settings_view.connections.importers.error_count")
-                .replace("{{count}}", &result.errors.len().to_string()),
-        );
+        parts.push(i18n.t_count(
+            "settings_view.connections.importers.error_count",
+            result.errors.len() as u64,
+        ));
     }
     if parts.is_empty() {
         i18n.t("settings_view.connections.importers.no_changes")

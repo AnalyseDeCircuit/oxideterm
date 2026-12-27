@@ -147,11 +147,7 @@ impl HostToolsNotice {
                 NoticeTone::Warning,
             ),
             HostToolsNotice::TmuxSnapshotLoaded { count } => (
-                i18n_replace(
-                    i18n,
-                    "sidebar.host_tmux.toast.snapshot_loaded",
-                    &[("count", count.to_string())],
-                ),
+                i18n.t_count("sidebar.host_tmux.toast.snapshot_loaded", count as u64),
                 NoticeTone::Success,
             ),
             HostToolsNotice::TmuxInputRequired => (
@@ -187,22 +183,14 @@ impl HostToolsNotice {
                 NoticeTone::Success,
             ),
             HostToolsNotice::LogSnapshotLoaded { count } => (
-                i18n_replace(
-                    i18n,
-                    "sidebar.host_logs.toast.snapshot_loaded",
-                    &[("count", count.to_string())],
-                ),
+                i18n.t_count("sidebar.host_logs.toast.snapshot_loaded", count as u64),
                 NoticeTone::Success,
             ),
             HostToolsNotice::LogUnavailable => {
                 (i18n.t("sidebar.host_logs.unavailable"), NoticeTone::Warning)
             }
             HostToolsNotice::PortSnapshotLoaded { count } => (
-                i18n_replace(
-                    i18n,
-                    "sidebar.host_ports.toast.snapshot_loaded",
-                    &[("count", count.to_string())],
-                ),
+                i18n.t_count("sidebar.host_ports.toast.snapshot_loaded", count as u64),
                 NoticeTone::Success,
             ),
             HostToolsNotice::PortKillCommandCopied { command } => (
@@ -222,10 +210,9 @@ impl HostToolsNotice {
                 NoticeTone::Success,
             ),
             HostToolsNotice::FilesystemSnapshotLoaded { count } => (
-                i18n_replace(
-                    i18n,
+                i18n.t_count(
                     "sidebar.host_filesystems.toast.snapshot_loaded",
-                    &[("count", count.to_string())],
+                    count as u64,
                 ),
                 NoticeTone::Success,
             ),
@@ -238,11 +225,7 @@ impl HostToolsNotice {
                 NoticeTone::Success,
             ),
             HostToolsNotice::PackageSnapshotLoaded { count } => (
-                i18n_replace(
-                    i18n,
-                    "sidebar.host_packages.toast.snapshot_loaded",
-                    &[("count", count.to_string())],
-                ),
+                i18n.t_count("sidebar.host_packages.toast.snapshot_loaded", count as u64),
                 NoticeTone::Success,
             ),
             HostToolsNotice::PackageInspectUnsupported { manager } => {
@@ -293,11 +276,7 @@ impl HostToolsNotice {
                 NoticeTone::Error,
             ),
             HostToolsNotice::ScheduleSnapshotLoaded { count } => (
-                i18n_replace(
-                    i18n,
-                    "sidebar.host_schedules.toast.snapshot_loaded",
-                    &[("count", count.to_string())],
-                ),
+                i18n.t_count("sidebar.host_schedules.toast.snapshot_loaded", count as u64),
                 NoticeTone::Success,
             ),
             HostToolsNotice::ScheduleLogsFailed => (

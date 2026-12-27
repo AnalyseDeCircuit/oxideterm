@@ -30,12 +30,12 @@
     "start_app": "앱 실행",
     "app_starting": "애플리케이션 시작 중...",
     "app_experimental_note": "앱 모드는 모든 애플리케이션에서 작동하지 않을 수 있습니다. 일부 프로그램은 추가 의존성이나 환경 구성이 필요합니다.",
-    "gpu_canvas_disabled": "WebGPU: disabled",
-    "gpu_canvas_webgpu": "WebGPU: using WebGPU",
-    "gpu_canvas_fallback": "WebGPU: using Canvas2D fallback",
-    "gpu_canvas_diagnostics": "WebGPU Canvas diagnostics",
-    "gpu_canvas_status": "Status",
-    "gpu_canvas_backend": "Backend",
-    "gpu_canvas_renderers": "Renderers"
+    "gpu_canvas_disabled": "WebGPU: 비활성화됨",
+    "gpu_canvas_webgpu": "WebGPU: WebGPU 사용 중",
+    "gpu_canvas_fallback": "WebGPU: Canvas2D 폴백 사용 중",
+    "gpu_canvas_diagnostics": "WebGPU Canvas 진단",
+    "gpu_canvas_status": "상태",
+    "gpu_canvas_backend": "백엔드",
+    "gpu_canvas_renderers": "렌더러"
   }
 }

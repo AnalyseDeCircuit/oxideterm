@@ -47,8 +47,7 @@ impl SftpDialogView {
             SftpDialog::Delete { files, .. } => (
                 self.i18n.t("sftp.dialogs.delete"),
                 self.i18n
-                    .t("sftp.dialogs.delete_confirm")
-                    .replace("{{count}}", &files.len().to_string()),
+                    .t_count("sftp.dialogs.delete_confirm", files.len() as u64),
                 self.render_sftp_delete_dialog_body(files, has_background, cx),
                 Some(self.i18n.t("sftp.dialogs.delete")),
             ),
@@ -64,8 +63,7 @@ impl SftpDialogView {
                     display_path
                 } else {
                     self.i18n
-                        .t("sftp.permissions.selected_items")
-                        .replace("{{count}}", &targets.len().to_string())
+                        .t_count("sftp.permissions.selected_items", targets.len() as u64)
                 };
                 let has_unknown_target = targets.iter().any(|target| target.current_mode.is_none());
                 (
@@ -371,12 +369,10 @@ impl SftpDialogView {
                                                             self.render_selectable_text_scoped(
                                                                 "sftp-conflict-remaining",
                                                                 remaining,
-                                                                self.i18n
-                                                                    .t("sftp.conflict.remaining")
-                                                                    .replace(
-                                                                        "{{count}}",
-                                                                        &remaining.to_string(),
-                                                                    ),
+                                                                self.i18n.t_count(
+                                                                    "sftp.conflict.remaining",
+                                                                    remaining as u64,
+                                                                ),
                                                                 theme.warning,
                                                                 cx,
                                                             ),
@@ -676,23 +672,18 @@ impl SftpDialogView {
                         .text_color(rgb(theme.text_muted))
                         .child(
                             self.i18n
-                                .t("sftp.diff.unchanged")
-                                .replace("{{count}}", &stats.unchanged.to_string()),
+                                .t_count("sftp.diff.unchanged", stats.unchanged as u64),
                         )
                         .child(", ")
                         .child(
-                            div().text_color(rgb(theme.success)).child(
-                                self.i18n
-                                    .t("sftp.diff.added")
-                                    .replace("{{count}}", &stats.added.to_string()),
-                            ),
+                            div()
+                                .text_color(rgb(theme.success))
+                                .child(self.i18n.t_count("sftp.diff.added", stats.added as u64)),
                         )
                         .child(", ")
                         .child(
                             div().text_color(rgb(theme.error)).child(
-                                self.i18n
-                                    .t("sftp.diff.removed")
-                                    .replace("{{count}}", &stats.removed.to_string()),
+                                self.i18n.t_count("sftp.diff.removed", stats.removed as u64),
                             ),
                         ),
                 )

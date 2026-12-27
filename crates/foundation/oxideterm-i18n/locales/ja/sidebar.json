@@ -857,20 +857,20 @@
         "at": "at",
         "launchd": "launchd",
         "windows": "Windows",
-        "unknown": "Unknown"
+        "unknown": "不明"
       },
       "enabled": {
-        "enabled": "Enabled",
-        "disabled": "Disabled",
-        "static": "Static",
-        "masked": "Masked",
-        "unknown": "Unknown"
+        "enabled": "有効",
+        "disabled": "無効",
+        "static": "静的",
+        "masked": "マスク済み",
+        "unknown": "不明"
       },
       "active": {
-        "active": "Active",
-        "inactive": "Inactive",
-        "failed": "Failed",
-        "unknown": "Unknown"
+        "active": "アクティブ",
+        "inactive": "非アクティブ",
+        "failed": "失敗",
+        "unknown": "不明"
       },
       "columns": {
         "task": "タスク",
@@ -898,10 +898,10 @@
       "diagnostic_title": "スケジュール diagnostics",
       "follow_title": "スケジュール logs: {{name}}",
       "logs": {
-        "title": "Logs: {{name}}",
-        "loading": "Loading logs...",
-        "empty": "No recent logs.",
-        "close": "Close logs"
+        "title": "ログ: {{name}}",
+        "loading": "ログを読み込み中...",
+        "empty": "最近のログはありません。",
+        "close": "ログを閉じる"
       },
       "confirm": {
         "title": "Confirm スケジュールタスク action",
@@ -911,13 +911,13 @@
         "run_now_desc": "Run スケジュールタスク {{name}} now? Unit: {{unit}}."
       },
       "toast": {
-        "snapshot_loaded": "Loaded {{count}} scheduled tasks.",
-        "diagnostic_opened": "Opened schedule diagnostics.",
-        "follow_opened": "Opened schedule log follow for {{name}}.",
-        "logs_failed": "Failed to load schedule logs.",
+        "snapshot_loaded": "{{count}} 件のスケジュールタスクを読み込みました。",
+        "diagnostic_opened": "スケジュール診断を開きました。",
+        "follow_opened": "{{name}} のスケジュールログ追跡を開きました。",
+        "logs_failed": "スケジュールログの読み込みに失敗しました。",
         "enable_succeeded": "{{name}} を有効化しました。",
         "disable_succeeded": "{{name}} を無効化しました。",
-        "run_now_started": "Started {{name}}."
+        "run_now_started": "{{name}} を開始しました。"
       }
     },
     "host_ports": {

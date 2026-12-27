@@ -1233,8 +1233,7 @@ impl AiAssistantSidebarView {
                     let jump_list_state = self.state.read(cx).chat_ui().message_list_state.clone();
                     let status_text = self
                         .i18n
-                        .t("ai.context.compacted_messages")
-                        .replace("{{count}}", &compacted_count.to_string());
+                        .t_count("ai.context.compacted_messages", compacted_count as u64);
                     popover
                         .child(
                             div()

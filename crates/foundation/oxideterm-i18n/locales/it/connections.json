@@ -28,7 +28,7 @@
       "forwards": "{{count}} Inoltri",
       "created": "Creata: {{time}}",
       "idle_hint": "Inattiva - {{keepAlive}}",
-      "keep_alive_enabled": "Keep Alive",
+      "keep_alive_enabled": "Keep-alive attivo",
       "disconnect_in": "Disconnessione in {{min}}m"
     },
     "keep_alive": {
@@ -59,8 +59,8 @@
       "overview_healthy": "Nessuna connessione interrotta o in riconnessione",
       "overview_error": "Errore",
       "overview_refresh_interval": "Aggiornamento ogni {{seconds}} secondi",
-      "topology_nodes_edges": "Nodes: {{nodes}} • Edges: {{edges}}",
-      "topology_roots_children": "{{roots}} roots / {{children}} children",
+      "topology_nodes_edges": "Nodi: {{nodes}} • Archi: {{edges}}",
+      "topology_roots_children": "{{roots}} radici / {{children}} figli",
       "ide": "IDE"
     },
     "status": {
@@ -100,7 +100,9 @@
     },
     "reconnect": {
       "cancelled": "Riconnessione annullata",
-      "completed": "Connessione ripristinata, {{count}} servizio/i recuperato/i",
+      "completed_one": "Connessione ripristinata, {{count}} servizio recuperato",
+      "completed": "Connessione ripristinata, {{count}} servizi recuperati",
+      "partial_one": "Connessione ripristinata. {{count}} servizio recuperato, alcuni non riusciti.",
       "partial": "Connessione ripristinata. {{count}} servizi recuperati, alcuni non riusciti.",
       "failed": "Riconnessione fallita: {{error}}",
       "recovered": "Connessione ripristinata — sessione preservata",

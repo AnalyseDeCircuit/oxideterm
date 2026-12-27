@@ -160,13 +160,13 @@
       "brand_icon_hint": "ディストリビューションのロゴは元の色と縦横比を保持します。"
     },
     "serial_profiles": {
-      "title": "Serial Profiles",
-      "count": "{{count}} profile(s)",
-      "open": "Open",
-      "delete": "Delete",
-      "open_failed": "Failed to open serial profile",
-      "delete_failed": "Failed to delete serial profile",
-      "confirm_delete": "Delete serial profile \"{{name}}\"?"
+      "title": "シリアルプロファイル",
+      "count": "{{count}} 件のプロファイル",
+      "open": "開く",
+      "delete": "削除",
+      "open_failed": "シリアルプロファイルを開けませんでした",
+      "delete_failed": "シリアルプロファイルの削除に失敗しました",
+      "confirm_delete": "シリアルプロファイル「{{name}}」を削除しますか？"
     },
     "telnet_profiles": {
       "title": "Telnet プロファイル",

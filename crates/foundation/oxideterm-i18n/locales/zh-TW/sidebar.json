@@ -258,7 +258,7 @@
         "wslc": "wslc"
       },
       "transports": {
-        "socket": "Socket",
+        "socket": "通訊端",
         "tcp": "TCP",
         "cli": "CLI"
       },

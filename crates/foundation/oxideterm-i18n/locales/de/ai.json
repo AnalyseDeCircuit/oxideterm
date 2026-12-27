@@ -16,6 +16,7 @@
     },
     "images": {
       "tool_invalid": "Das Werkzeug hat ein unlesbares, nicht unterstütztes oder zu großes Bild zurückgegeben.",
+      "count_one": "{{count}} Bild",
       "count": "{{count}} Bilder",
       "request_limit": "Die Bilder überschreiten das Größenlimit der Anfrage. Entferne Bilder oder starte eine neue Unterhaltung.",
       "add": "Bilder hinzufügen",
@@ -82,6 +83,7 @@
     },
     "background_tasks": {
       "title": "Hintergrundaufgaben",
+      "run_count_one": "{{count}} Durchlauf",
       "run_count": "{{count}} Durchläufe",
       "queued": "Eingereiht",
       "running": "Wird ausgeführt",
@@ -91,6 +93,7 @@
       "cancelled": "Abgebrochen",
       "completed": "Hintergrundaufgabe abgeschlossen",
       "failed": "Hintergrundaufgabe fehlgeschlagen",
+      "notification_body_one": "Nach {{count}} Durchlauf beendet.",
       "notification_body": "Nach {{count}} Durchläufen beendet."
     },
     "chat": {
@@ -124,6 +127,7 @@
       "delete_conversation": "Unterhaltung löschen",
       "rename_conversation": "Unterhaltung umbenennen",
       "save_conversation_title": "Titel speichern",
+      "turns_count_one": "{{count}} Gesprächsrunde",
       "turns_count": "{{count}} Gesprächsrunden",
       "today": "Heute",
       "yesterday": "Gestern",
@@ -132,10 +136,10 @@
       "branch_next": "Nächste Version"
     },
     "profile": {
-      "default": "Default",
-      "select": "Select execution profile",
-      "active": "Execution profile: {{profile}}",
-      "default_badge": "Default"
+      "default": "Standard",
+      "select": "Ausführungsprofil auswählen",
+      "active": "Ausführungsprofil: {{profile}}",
+      "default_badge": "Standard"
     },
     "quick_prompts": {
       "explain_command": "Befehl erklären",
@@ -208,13 +212,17 @@
       "acp_approaching_limit": "Kontextlimit fast erreicht. Starten Sie einen neuen Chat.",
       "summarize": "Zusammenfassen",
       "summarize_confirm": "Gesprächsverlauf in eine Zusammenfassung komprimieren?",
+      "summary_prefix_one": "Zusammenfassung von {{count}} Nachricht",
       "summary_prefix": "Zusammenfassung von {{count}} Nachrichten",
+      "messages_trimmed_one": "{{count}} alte Nachricht wurde nicht an die KI gesendet (Kontextfenster überschritten)",
       "messages_trimmed": "{{count}} alte Nachrichten wurden nicht an die KI gesendet (Kontextfenster überschritten)",
       "model_switched_warning": "Der Modellkontext wurde verkleinert. Die aktuelle Konversation nutzt {{percentage}}% des neuen Limits.",
       "compact_button": "Komprimieren",
       "view_original": "Original anzeigen",
+      "compacted_messages_one": "{{count}} Nachricht komprimiert",
       "compacted_messages": "{{count}} Nachrichten komprimiert",
       "compaction_running": "Gesprächsverlauf wird komprimiert...",
+      "compaction_done_one": "{{count}} Nachricht wurde zu einer Zusammenfassung komprimiert.",
       "compaction_done": "{{count}} Nachrichten wurden zu einer Zusammenfassung komprimiert.",
       "system_instructions": "Systemanweisungen",
       "tool_definitions": "Werkzeugdefinitionen",
@@ -232,6 +240,7 @@
       "compaction_nothing_to_compact": "Noch nicht genügend Verlauf zum Komprimieren.",
       "view_compaction_summary": "Zusammenfassung",
       "in_turn_compacted": "Kontext komprimiert",
+      "pruned_tool_outputs_one": "{{count}} ältere Tool-Ausgabe gekürzt",
       "pruned_tool_outputs": "{{count}} ältere Tool-Ausgaben gekürzt"
     },
     "model_selector": {
@@ -345,7 +354,7 @@
         "stop_port_forward": "Weiterleitung stoppen",
         "sftp_list_dir": "SFTP Auflisten",
         "sftp_read_file": "SFTP Lesen",
-        "sftp_write_file": "SFTP Write",
+        "sftp_write_file": "SFTP Schreiben",
         "sftp_stat": "SFTP Info",
         "sftp_get_cwd": "SFTP Pfad",
         "ide_get_open_files": "Geöffnete Dateien",
@@ -495,8 +504,8 @@
         "terminal": "Terminal"
       },
       "bypass_badge": "Bypass",
-      "policy": "Policy",
-      "command_record": "Command record",
+      "policy": "Richtlinie",
+      "command_record": "Befehlsprotokoll",
       "policy_reason_tool_disabled": "Tool durch Richtlinie deaktiviert",
       "policy_reason_read_only": "Nur-Lese-Aktion automatisch erlaubt",
       "policy_reason_read_only_mode": "Nur-Lese-Modus hat eine schreibende Aktion blockiert",
@@ -538,6 +547,7 @@
     "tool_status": {
       "enabled": "Tools an",
       "rounds_short": "{{count}}",
+      "tools_short_one": "{{count}} Tool",
       "tools_short": "{{count}} Tools",
       "disabled": "Tools aus",
       "disabled_short": "Aus",

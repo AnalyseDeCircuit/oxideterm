@@ -81,6 +81,7 @@
       "identity_note": "The local account identifies the OS session; it does not identify the person who initiated this event.",
       "category": "Category",
       "severity": "Severity",
+      "page_summary_one": "Page {{page}} · {{count}} record",
       "page_summary": "Page {{page}} · {{count}} records",
       "outcome": "Outcome",
       "evidence": "Evidence",

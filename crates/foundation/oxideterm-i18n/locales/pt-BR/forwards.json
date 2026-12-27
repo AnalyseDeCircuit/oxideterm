@@ -103,6 +103,7 @@
       "bind_denied": "O sistema operacional negou a permissão para escutar em {address}.",
       "bind_denied_low_port": "Permissão negada ao vincular o endereço {address}. Portas abaixo de 1024 podem exigir privilégios elevados.",
       "session_suspended_title": "Sessão desconectada",
+      "session_suspended_desc_one": "{{count}} encaminhamento suspenso. Será recuperado automaticamente ao reconectar.",
       "session_suspended_desc": "{{count}} encaminhamentos suspensos. Serão recuperados automaticamente ao reconectar."
     },
     "detection": {

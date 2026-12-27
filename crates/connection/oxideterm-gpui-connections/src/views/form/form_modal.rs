@@ -1566,8 +1566,10 @@ impl ConnectionFormView {
                                         self.i18n.t("ssh.form.proxy_command")
                                     } else if form.proxy_hops_len > 0 {
                                         self.i18n
-                                            .t("ssh.form.proxy_chain_count")
-                                            .replace("{{count}}", &form.proxy_hops_len.to_string())
+                                            .t_count(
+                                                "ssh.form.proxy_chain_count",
+                                                form.proxy_hops_len as u64,
+                                            )
                                             .trim_end_matches(['.', '。'])
                                             .to_string()
                                     } else {
@@ -1597,28 +1599,20 @@ impl ConnectionFormView {
                                         security_parts.push("SFTP".to_string());
                                     }
                                     if form.ssh_tools.disabled_count() > 0 {
-                                        security_parts.push(
-                                            self.i18n
-                                                .t("ssh.form.ssh_tools_disabled_count")
-                                                .replace(
-                                                    "{{count}}",
-                                                    &form.ssh_tools.disabled_count().to_string(),
-                                                ),
-                                        );
+                                        security_parts.push(self.i18n.t_count(
+                                            "ssh.form.ssh_tools_disabled_count",
+                                            form.ssh_tools.disabled_count() as u64,
+                                        ));
                                     }
                                     if form.legacy_ssh_compatibility {
                                         security_parts
                                             .push(self.i18n.t("ssh.form.ssh_algorithms_legacy"));
                                     }
                                     if form.ssh_algorithms_custom_count > 0 {
-                                        security_parts.push(
-                                            self.i18n
-                                                .t("ssh.form.ssh_algorithms_custom_count")
-                                                .replace(
-                                                    "{{count}}",
-                                                    &form.ssh_algorithms_custom_count.to_string(),
-                                                ),
-                                        );
+                                        security_parts.push(self.i18n.t_count(
+                                            "ssh.form.ssh_algorithms_custom_count",
+                                            form.ssh_algorithms_custom_count as u64,
+                                        ));
                                     }
                                     let security_highlighted = !security_parts.is_empty()
                                         || form.single_channel_mode
@@ -1644,12 +1638,10 @@ impl ConnectionFormView {
                                                 | NewConnectionFormMode::EditProperties
                                         );
                                     let login_actions_summary = if form.login_actions_enabled {
-                                        self.i18n
-                                            .t("ssh.login_actions.summary_enabled")
-                                            .replace(
-                                                "{{count}}",
-                                                &form.login_actions_step_count.to_string(),
-                                            )
+                                        self.i18n.t_count(
+                                            "ssh.login_actions.summary_enabled",
+                                            form.login_actions_step_count as u64,
+                                        )
                                     } else {
                                         self.i18n.t("ssh.login_actions.summary_off")
                                     };
@@ -1733,8 +1725,10 @@ impl ConnectionFormView {
                                         self.i18n.t("et.form.jumphost_enabled")
                                     } else if form.proxy_hops_len > 0 {
                                         self.i18n
-                                            .t("ssh.form.proxy_chain_count")
-                                            .replace("{{count}}", &form.proxy_hops_len.to_string())
+                                            .t_count(
+                                                "ssh.form.proxy_chain_count",
+                                                form.proxy_hops_len as u64,
+                                            )
                                             .trim_end_matches(['.', '。'])
                                             .to_string()
                                     } else {
@@ -1761,12 +1755,10 @@ impl ConnectionFormView {
                                         self.i18n.t("ssh.form.ssh_algorithms_default")
                                     };
                                     let algorithms_summary = if form.ssh_algorithms_custom_count > 0 {
-                                        self.i18n
-                                            .t("ssh.form.ssh_algorithms_custom_count")
-                                            .replace(
-                                                "{{count}}",
-                                                &form.ssh_algorithms_custom_count.to_string(),
-                                            )
+                                        self.i18n.t_count(
+                                            "ssh.form.ssh_algorithms_custom_count",
+                                            form.ssh_algorithms_custom_count as u64,
+                                        )
                                     } else {
                                         self.i18n.t("ssh.form.ssh_algorithms_follow_preset")
                                     };
@@ -2364,10 +2356,10 @@ impl ConnectionFormView {
             connection.username, connection.host, connection.port
         );
         let proxy_hop_count = connection.proxy_chain.len();
-        let proxy_badge = self
-            .i18n
-            .t("sessions.saved_next_hop.proxy_chain_badge")
-            .replace("{{count}}", &proxy_hop_count.to_string());
+        let proxy_badge = self.i18n.t_count(
+            "sessions.saved_next_hop.proxy_chain_badge",
+            proxy_hop_count as u64,
+        );
 
         div()
             .w_full()

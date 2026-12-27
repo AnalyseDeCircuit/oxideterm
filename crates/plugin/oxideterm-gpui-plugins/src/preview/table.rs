@@ -168,24 +168,20 @@ impl PluginFilePreview {
                         row.into_any_element()
                     })),
             );
-        body.child(
-            self.i18n
-                .t("file_preview.rows")
-                .replace("{{count}}", &table.row_count.to_string()),
-        )
-        .child(
-            div()
-                .w_full()
-                .min_w_0()
-                .flex()
-                .gap_3()
-                .child(tables)
-                .child(div().flex_1().min_w_0().child(grid)),
-        )
-        .child(
-            div()
-                .text_color(rgb(tokens.ui.text_muted))
-                .child(self.i18n.t("file_preview.database_hint")),
-        )
+        body.child(self.i18n.t_count("file_preview.rows", table.row_count))
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .gap_3()
+                    .child(tables)
+                    .child(div().flex_1().min_w_0().child(grid)),
+            )
+            .child(
+                div()
+                    .text_color(rgb(tokens.ui.text_muted))
+                    .child(self.i18n.t("file_preview.database_hint")),
+            )
     }
 }

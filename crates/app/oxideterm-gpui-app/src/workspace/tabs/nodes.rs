@@ -1507,19 +1507,15 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
         let partial = self.workspace_runtime.read(cx).recovery_count(node_id).1;
         let notice = match &result {
             Ok(count) if partial => Some((
-                self.i18n_with(
-                    "connections.reconnect.partial",
-                    &[("count", count.to_string())],
-                ),
+                self.i18n
+                    .t_count("connections.reconnect.partial", *count as u64),
                 TerminalNoticeVariant::Warning,
                 ReconnectPhase::Done,
                 None,
             )),
             Ok(restored_count) => Some((
-                self.i18n_with(
-                    "connections.reconnect.completed",
-                    &[("count", restored_count.to_string())],
-                ),
+                self.i18n
+                    .t_count("connections.reconnect.completed", *restored_count as u64),
                 TerminalNoticeVariant::Success,
                 ReconnectPhase::Done,
                 None,

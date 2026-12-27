@@ -45,6 +45,7 @@ impl TerminalUiLabels {
                 return labels;
             }
             let labels = Arc::new(Self {
+                i18n: i18n.clone(),
                 transport_input_full: i18n.t("terminal.transport_input_full"),
                 performance_overlay_labels: TerminalPerformanceOverlayLabels {
                     tier_boost: i18n.t("terminal.performance_overlay.tier_boost"),
@@ -406,7 +407,6 @@ impl TerminalUiPreferences {
             autosuggest_labels: TerminalAutosuggestLabels {
                 selection_shortcut: Some(selection_shortcut),
                 history_source: i18n.t("terminal.command_bar.source_history"),
-                matches: i18n.t("terminal.autosuggest.matches"),
                 navigation_hint: i18n.t("terminal.autosuggest.navigation_hint"),
                 dismiss_hint: i18n.t("terminal.autosuggest.dismiss_hint"),
             },
@@ -436,7 +436,6 @@ impl TerminalUiPreferences {
                 select_command: i18n.t("terminal.command_selection.select_command"),
                 collapse_output: i18n.t("terminal.command_selection.collapse_output"),
                 expand_output: i18n.t("terminal.command_selection.expand_output"),
-                folded_output: i18n.t("terminal.command_selection.folded_output"),
                 folded_exit_code: i18n.t("terminal.command_selection.folded_exit_code"),
                 previous_command: i18n.t("terminal.command_selection.previous_command"),
                 next_command: i18n.t("terminal.command_selection.next_command"),

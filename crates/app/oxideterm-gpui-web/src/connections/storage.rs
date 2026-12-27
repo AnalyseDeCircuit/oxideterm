@@ -256,9 +256,10 @@ impl Workspace {
                         h.catalog_storage.saved = Some(next);
                         if imports > 0 {
                             h.notifications_notice(
-                                h.i18n
-                                    .t("settings_view.connections.ssh_config.batch_import_success")
-                                    .replace("{{count}}", &imports.to_string()),
+                                h.i18n.t_count(
+                                    "settings_view.connections.ssh_config.batch_import_success",
+                                    imports as u64,
+                                ),
                                 cx,
                             );
                         }

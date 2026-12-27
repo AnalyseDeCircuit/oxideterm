@@ -59,8 +59,8 @@
       "overview_healthy": "Nenhuma conexão interrompida ou reconectando",
       "overview_error": "Erro",
       "overview_refresh_interval": "Atualiza a cada {{seconds}} segundos",
-      "topology_nodes_edges": "Nodes: {{nodes}} • Edges: {{edges}}",
-      "topology_roots_children": "{{roots}} roots / {{children}} children",
+      "topology_nodes_edges": "Nós: {{nodes}} • Arestas: {{edges}}",
+      "topology_roots_children": "{{roots}} raízes / {{children}} filhos",
       "ide": "IDE"
     },
     "status": {
@@ -100,8 +100,10 @@
     },
     "reconnect": {
       "cancelled": "Reconexão cancelada",
-      "completed": "Conexão restaurada, {{count}} serviço(s) recuperado(s)",
-      "partial": "Conexão restaurada. {{count}} serviço(s) recuperado(s); alguns falharam.",
+      "completed_one": "Conexão restaurada, {{count}} serviço recuperado",
+      "completed": "Conexão restaurada, {{count}} serviços recuperados",
+      "partial_one": "Conexão restaurada. {{count}} serviço recuperado; alguns falharam.",
+      "partial": "Conexão restaurada. {{count}} serviços recuperados; alguns falharam.",
       "failed": "Falha na reconexão: {{error}}",
       "recovered": "Conexão recuperada — sessão preservada",
       "ssh_restored": "Conexão SSH restaurada",

@@ -49,6 +49,7 @@
       "no_connections_hint": "Create a new connection to get started",
       "no_search_results": "No connections match your search",
       "select_all": "Select all",
+      "selected_count_one": "{{count}} selected",
       "selected_count": "{{count}} selected",
       "never_used": "Never"
     },
@@ -70,6 +71,7 @@
       "manage_tags": "Manage Tags",
       "move_to_group": "Move to Group",
       "confirm_delete": "Delete connection \"{{name}}\"?",
+      "confirm_batch_delete_one": "Delete {{count}} selected connection?",
       "confirm_batch_delete": "Delete {{count}} selected connections?"
     },
     "batch": {
@@ -87,12 +89,14 @@
     },
     "toast": {
       "connection_deleted": "Connection deleted",
+      "connections_deleted_one": "{{count}} connection deleted",
       "connections_deleted": "{{count}} connections deleted",
       "delete_failed": "Could not save the deletion. Try again.",
       "cleanup_failed": "Some related records could not be removed.",
       "delete_skipped": "Skipped {{count}}",
       "connection_duplicated": "Connection duplicated",
       "connection_not_found": "Saved connection was not found",
+      "connect_group_skipped_one": "{{count}} profile needs credentials or attention before connecting",
       "connect_group_skipped": "{{count}} profiles need credentials or attention before connecting",
       "connect_group_skipped_more": "+ {{count}} more",
       "group_created": "Group created",
@@ -101,6 +105,7 @@
       "rename_group_failed": "Failed to rename group",
       "group_deleted": "Group deleted",
       "delete_group_failed": "Failed to delete group",
+      "connections_moved_one": "{{count}} connection moved to \"{{group}}\"",
       "connections_moved": "{{count}} connections moved to \"{{group}}\"",
       "tags_updated": "Tags updated",
       "test_in_progress": "Testing connection...",
@@ -270,10 +275,14 @@
       "preview_empty_title": "No hosts parsed yet",
       "preview_empty_hint": "Enter one connection per line on the left to preview parsed targets and status here.",
       "summary_added": "{{count}} to add",
+      "summary_skipped_one": "{{count}} skipped",
       "summary_skipped": "{{count}} skipped",
+      "summary_invalid_one": "{{count}} invalid",
       "summary_invalid": "{{count}} invalid",
       "summary": "{{added}} to write · {{skipped}} skipped · {{invalid}} invalid",
+      "more_issues_one": "+{{count}} more issue",
       "more_issues": "+{{count}} more issues",
+      "preview_overflow_one": "Showing the first {{count}} row",
       "preview_overflow": "Showing the first {{count}} rows",
       "issue_line": "Line {{line}}:",
       "duplicate_label": "Existing names",
@@ -287,6 +296,7 @@
       "add_button": "Add {{count}}",
       "proxy_yes": "SSH",
       "toast": {
+        "added_one": "Wrote {{count}} connection",
         "added": "Wrote {{count}} connections"
       },
       "column": {

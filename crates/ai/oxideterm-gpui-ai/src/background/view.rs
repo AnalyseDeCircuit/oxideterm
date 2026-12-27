@@ -91,8 +91,7 @@ impl AiBackgroundTaskView {
             let state_label = self.ai_background_task_state_label(task.state);
             let run_label = self
                 .i18n
-                .t("ai.background_tasks.run_count")
-                .replace("{{count}}", &task.run_count.to_string());
+                .t_count("ai.background_tasks.run_count", task.run_count as u64);
             rows = rows.child(
                 div()
                     .w_full()

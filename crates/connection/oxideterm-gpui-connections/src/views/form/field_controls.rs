@@ -9721,9 +9721,10 @@ impl ConnectionFormView {
             );
 
         let algorithms_summary = if ssh_algorithms_custom_count > 0 {
-            self.i18n
-                .t("ssh.form.ssh_algorithms_custom_count")
-                .replace("{{count}}", &ssh_algorithms_custom_count.to_string())
+            self.i18n.t_count(
+                "ssh.form.ssh_algorithms_custom_count",
+                ssh_algorithms_custom_count as u64,
+            )
         } else {
             self.i18n.t("ssh.form.ssh_algorithms_follow_preset")
         };

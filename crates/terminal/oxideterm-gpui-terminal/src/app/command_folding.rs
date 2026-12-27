@@ -841,9 +841,10 @@ impl TerminalPane {
                     .copied()
                     .unwrap_or(0);
                 let labels = &self.preferences.command_selection_labels;
-                let mut label = labels
-                    .folded_output
-                    .replace("{{count}}", &fold.lines.len().to_string());
+                let mut label = self.preferences.i18n.t_count(
+                    "terminal.command_selection.folded_output",
+                    fold.lines.len() as u64,
+                );
                 let failure = self
                     .command_marks
                     .iter()

@@ -102,26 +102,17 @@ pub fn native_plugin_contribution_labels(
     if let Some(tabs) = &contributes.tabs
         && !tabs.is_empty()
     {
-        labels.push(
-            i18n.t("plugin.contrib_tabs")
-                .replace("{{count}}", &tabs.len().to_string()),
-        );
+        labels.push(i18n.t_count("plugin.contrib_tabs", tabs.len() as u64));
     }
     if let Some(sidebar_panels) = &contributes.sidebar_panels
         && !sidebar_panels.is_empty()
     {
-        labels.push(
-            i18n.t("plugin.contrib_sidebar_panels")
-                .replace("{{count}}", &sidebar_panels.len().to_string()),
-        );
+        labels.push(i18n.t_count("plugin.contrib_sidebar_panels", sidebar_panels.len() as u64));
     }
     if let Some(settings) = &contributes.settings
         && !settings.is_empty()
     {
-        labels.push(
-            i18n.t("plugin.contrib_settings")
-                .replace("{{count}}", &settings.len().to_string()),
-        );
+        labels.push(i18n.t_count("plugin.contrib_settings", settings.len() as u64));
     }
     if let Some(terminal_hooks) = &contributes.terminal_hooks {
         if terminal_hooks.input_interceptor == Some(true) {
@@ -133,19 +124,16 @@ pub fn native_plugin_contribution_labels(
         if let Some(shortcuts) = &terminal_hooks.shortcuts
             && !shortcuts.is_empty()
         {
-            labels.push(
-                i18n.t("plugin.contrib_shortcuts")
-                    .replace("{{count}}", &shortcuts.len().to_string()),
-            );
+            labels.push(i18n.t_count("plugin.contrib_shortcuts", shortcuts.len() as u64));
         }
     }
     if let Some(connection_hooks) = &contributes.connection_hooks
         && !connection_hooks.is_empty()
     {
-        labels.push(
-            i18n.t("plugin.contrib_connection_hooks")
-                .replace("{{count}}", &connection_hooks.len().to_string()),
-        );
+        labels.push(i18n.t_count(
+            "plugin.contrib_connection_hooks",
+            connection_hooks.len() as u64,
+        ));
     }
     labels
 }

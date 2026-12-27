@@ -929,12 +929,10 @@ impl HostToolsDialogs {
                                         .pb_3()
                                         .text_size(px(self.tokens.metrics.ui_text_2xs))
                                         .text_color(rgb(theme.text_muted))
-                                        .child(
-                                            i18n.t("sidebar.host_redis.value.truncated").replace(
-                                                "{{count}}",
-                                                &dialog.rows.len().to_string(),
-                                            ),
-                                        ),
+                                        .child(i18n.t_count(
+                                            "sidebar.host_redis.value.truncated",
+                                            dialog.rows.len() as u64,
+                                        )),
                                 )
                             })
                             .child(

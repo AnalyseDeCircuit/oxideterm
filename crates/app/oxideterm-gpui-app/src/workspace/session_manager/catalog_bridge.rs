@@ -360,10 +360,9 @@ impl WorkspaceApp {
         if skipped.is_empty() {
             return;
         }
-        let count = skipped.len().to_string();
-        let title = self.i18n.t_with(
+        let title = self.i18n.t_count(
             "sessionManager.toast.connect_group_skipped",
-            &[("count", count.as_str())],
+            skipped.len() as u64,
         );
         // Bound the name list: a wide group would overflow the toast.
         let shown = skipped.len().min(5);

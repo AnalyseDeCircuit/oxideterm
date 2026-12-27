@@ -179,24 +179,23 @@ impl AiSkillsPage<'_> {
                             ),
                     )
                     .when(!diagnostics.is_empty(), |row| {
-                        row.child(
-                            self.workspace_toolbar_action_button(
-                                self.i18n
-                                    .t("settings_view.ai.skills_issues")
-                                    .replace("{{count}}", &diagnostics.len().to_string()),
-                                Some(Self::icon(
-                                    LucideIcon::AlertTriangle,
-                                    14.0,
-                                    rgb(self.tokens.ui.warning),
-                                )),
-                                ToolbarButtonOptions::default(),
-                                self.action(|state, cx| {
-                                    state.skill_diagnostics_expanded =
-                                        !state.skill_diagnostics_expanded;
-                                    cx.notify();
-                                }),
+                        row.child(self.workspace_toolbar_action_button(
+                            self.i18n.t_count(
+                                "settings_view.ai.skills_issues",
+                                diagnostics.len() as u64,
                             ),
-                        )
+                            Some(Self::icon(
+                                LucideIcon::AlertTriangle,
+                                14.0,
+                                rgb(self.tokens.ui.warning),
+                            )),
+                            ToolbarButtonOptions::default(),
+                            self.action(|state, cx| {
+                                state.skill_diagnostics_expanded =
+                                    !state.skill_diagnostics_expanded;
+                                cx.notify();
+                            }),
+                        ))
                     }),
             );
         if diagnostics_expanded && !diagnostics.is_empty() {

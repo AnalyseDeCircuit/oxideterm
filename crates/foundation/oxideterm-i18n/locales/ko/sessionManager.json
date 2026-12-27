@@ -160,13 +160,13 @@
       "brand_icon_hint": "배포판 로고는 원래 색상과 비율을 유지합니다."
     },
     "serial_profiles": {
-      "title": "Serial Profiles",
-      "count": "{{count}} profile(s)",
-      "open": "Open",
-      "delete": "Delete",
-      "open_failed": "Failed to open serial profile",
-      "delete_failed": "Failed to delete serial profile",
-      "confirm_delete": "Delete serial profile \"{{name}}\"?"
+      "title": "시리얼 프로필",
+      "count": "프로필 {{count}}개",
+      "open": "열기",
+      "delete": "삭제",
+      "open_failed": "시리얼 프로필을 열지 못했습니다",
+      "delete_failed": "시리얼 프로필을 삭제하지 못했습니다",
+      "confirm_delete": "시리얼 프로필 \"{{name}}\"을(를) 삭제하시겠습니까?"
     },
     "telnet_profiles": {
       "title": "Telnet 프로필",

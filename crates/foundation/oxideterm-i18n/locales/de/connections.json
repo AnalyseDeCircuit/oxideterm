@@ -28,7 +28,7 @@
       "forwards": "{{count}} Weiterleitungen",
       "created": "Erstellt: {{time}}",
       "idle_hint": "Inaktiv - {{keepAlive}}",
-      "keep_alive_enabled": "Keep Alive",
+      "keep_alive_enabled": "Keep-Alive",
       "disconnect_in": "Trennung in {{min}} Min."
     },
     "keep_alive": {
@@ -59,8 +59,8 @@
       "overview_healthy": "Keine unterbrochenen oder wiederherzustellenden Verbindungen",
       "overview_error": "Fehler",
       "overview_refresh_interval": "Aktualisierung alle {{seconds}} Sekunden",
-      "topology_nodes_edges": "Nodes: {{nodes}} • Edges: {{edges}}",
-      "topology_roots_children": "{{roots}} roots / {{children}} children",
+      "topology_nodes_edges": "Knoten: {{nodes}} • Kanten: {{edges}}",
+      "topology_roots_children": "{{roots}} Wurzeln / {{children}} Unterknoten",
       "ide": "IDE"
     },
     "status": {
@@ -100,7 +100,9 @@
     },
     "reconnect": {
       "cancelled": "Neuverbindung abgebrochen",
-      "completed": "Verbindung wiederhergestellt, {{count}} Dienst(e) wiederhergestellt",
+      "completed_one": "Verbindung wiederhergestellt, {{count}} Dienst wiederhergestellt",
+      "completed": "Verbindung wiederhergestellt, {{count}} Dienste wiederhergestellt",
+      "partial_one": "Verbindung wiederhergestellt. {{count}} Dienst wiederhergestellt, einige fehlgeschlagen.",
       "partial": "Verbindung wiederhergestellt. {{count}} Dienste wiederhergestellt, einige fehlgeschlagen.",
       "failed": "Neuverbindung fehlgeschlagen: {{error}}",
       "recovered": "Verbindung wiederhergestellt — Sitzung erhalten",
