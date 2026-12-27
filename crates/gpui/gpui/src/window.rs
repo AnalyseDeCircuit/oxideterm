@@ -7183,8 +7183,9 @@ impl Window {
         self.image_atlas_cache.max_inactive_bytes = max_bytes;
     }
 
-    #[cfg(test)]
-    pub(crate) fn has_atlas_key(&self, key: &AtlasKey) -> bool {
+    /// Checks whether this window's renderer still owns an atlas entry.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn has_atlas_key(&self, key: &AtlasKey) -> bool {
         self.sprite_atlas.contains(key)
     }
 

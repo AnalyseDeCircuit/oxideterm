@@ -1282,6 +1282,15 @@ impl RemoteDesktopViewState {
         std::mem::take(&mut self.recycled_frame_buffers)
     }
 
+    pub(crate) fn frame_renderer_window(&self) -> Option<gpui::AnyWindowHandle> {
+        self.frame_image
+            .as_ref()?
+            .renderer_upload_state
+            .lock()
+            .ok()?
+            .window
+    }
+
     pub fn take_all_images(&mut self) -> Vec<Arc<RenderImage>> {
         self.retire_frame_image();
         self.retire_cursor_image();

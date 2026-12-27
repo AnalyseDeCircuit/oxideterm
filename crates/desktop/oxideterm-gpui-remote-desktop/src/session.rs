@@ -903,6 +903,45 @@ mod tests {
         }
     }
 
+    fn upload_test_frame(
+        session: &Entity<RemoteDesktopSessionEntity>,
+        window: gpui::WindowHandle<RemoteDesktopTestRoot>,
+        cx: &mut TestAppContext,
+    ) -> gpui::AtlasKey {
+        window
+            .update(cx, |_, window, cx| {
+                let surface = session.update(cx, |session, cx| {
+                    session.state.apply_event(RemoteDesktopHelperEvent::Frame {
+                        frame: oxideterm_remote_desktop::RemoteDesktopFrame::new(
+                            RemoteDesktopSize {
+                                width: 1,
+                                height: 1,
+                            },
+                            oxideterm_remote_desktop::RemoteDesktopFrameFormat::Bgra8,
+                            vec![1, 2, 3, 255],
+                        ),
+                    });
+                    let surface = session.state.frame_surface().unwrap();
+                    surface.bind_renderer(window.window_handle(), cx);
+                    surface
+                });
+                let key = gpui::DynamicTextureParams {
+                    texture_id: surface.texture.id,
+                }
+                .into();
+                let bounds = gpui::Bounds {
+                    origin: Point::default(),
+                    size: surface.texture.size(),
+                };
+                window
+                    .update_dynamic_texture(&surface.texture, bounds, &[1, 2, 3, 255])
+                    .unwrap();
+                assert!(window.has_atlas_key(&key));
+                key
+            })
+            .unwrap()
+    }
+
     #[gpui::test]
     fn session_release_stops_waiter_and_closes_only_its_helper(cx: &mut TestAppContext) {
         let window = cx.add_window(|_window, _cx| RemoteDesktopTestRoot);
@@ -935,10 +974,16 @@ mod tests {
             session
         });
 
+        let key = upload_test_frame(&session, window, cx);
+        let destination = cx.add_window(|_window, _cx| RemoteDesktopTestRoot);
+        session.update(cx, |session, _| session.bind_window(destination.into()));
         drop(session);
         cx.update(|_cx| {});
         cx.run_until_parked();
 
+        window
+            .update(cx, |_, window, _| assert!(!window.has_atlas_key(&key)))
+            .unwrap();
         assert!(observed_wake.is_stopped());
         assert!(matches!(
             request_rx.recv().unwrap(),
@@ -1192,19 +1237,9 @@ mod tests {
             session
         });
 
+        let key = upload_test_frame(&session, first_window, cx);
         let surface = session.update(cx, |session, cx| {
-            session.state.apply_event(RemoteDesktopHelperEvent::Frame {
-                frame: oxideterm_remote_desktop::RemoteDesktopFrame::new(
-                    RemoteDesktopSize {
-                        width: 1,
-                        height: 1,
-                    },
-                    oxideterm_remote_desktop::RemoteDesktopFrameFormat::Bgra8,
-                    vec![1, 2, 3, 255],
-                ),
-            });
             let surface = session.state.frame_surface().unwrap();
-            surface.bind_renderer(first_window.into(), cx);
             let first = surface.pending_texture_uploads(0);
             surface.acknowledge_texture_uploads(&first);
             assert!(surface.pending_texture_uploads(0).is_empty());
@@ -1219,6 +1254,18 @@ mod tests {
         assert!(surface.pending_texture_uploads(0).is_empty());
         assert!(observed_wake.take());
         assert!(!observed_wake.is_stopped());
+        first_window
+            .update(cx, |_, window, _| assert!(!window.has_atlas_key(&key)))
+            .unwrap();
+        let key = upload_test_frame(&session, second_window, cx);
+        second_window
+            .update(cx, |_, _, cx| {
+                session.update(cx, |session, cx| session.shutdown(None, cx));
+            })
+            .unwrap();
+        second_window
+            .update(cx, |_, window, _| assert!(!window.has_atlas_key(&key)))
+            .unwrap();
     }
 
     #[test]

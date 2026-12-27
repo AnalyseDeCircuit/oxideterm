@@ -121,7 +121,7 @@ impl RemoteDesktopSessionEntity {
         }
     }
     pub fn install_release_handler(&self, cx: &mut Context<Self>) {
-        cx.on_release(|session, _cx| {
+        cx.on_release(|session, cx| {
             // Entity destruction owns helper shutdown, but never shared SSH
             // nodes, SFTP sessions, or forwarding runtimes.
             if let Some(worker_wake) = session.worker_wake.take() {
@@ -129,6 +129,7 @@ impl RemoteDesktopSessionEntity {
             }
             session.cancel_automatic_reconnect();
             session.shutdown_worker();
+            session.release_render_resources(None, cx);
             drop(session.ssh_tunnel.take());
             drop(session.password.take());
             session.credential_prompt_task.take();
@@ -296,7 +297,7 @@ impl RemoteDesktopSessionEntity {
         self.automatic_reconnect_task = Some(reconnect_task);
     }
 
-    pub fn shutdown(&mut self, mut window: Option<&mut Window>, cx: &mut Context<Self>) {
+    pub fn shutdown(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
         let had_worker = self.worker.is_some();
         if self.connect_audit.is_some() {
             self.finish_connection_audit(oxideterm_audit::AuditOutcome::Cancelled);
@@ -319,14 +320,29 @@ impl RemoteDesktopSessionEntity {
         drop(self.ssh_tunnel.take());
         drop(self.password.take());
         self.credential_prompt_task.take();
+        self.release_render_resources(window, cx);
+    }
+
+    fn release_render_resources(&mut self, mut window: Option<&mut Window>, cx: &mut App) {
+        // A tab may move before its first paint in the new window. Capture
+        // the actual atlas owner before retiring the frame.
+        let owner = self
+            .state
+            .frame_renderer_window()
+            .unwrap_or(self.window_handle);
         let images = self.state.take_all_images();
         let textures = self.state.take_all_textures();
         for image in images {
             cx.drop_image(image, window.as_deref_mut());
         }
-        // A destroyed window has already released its texture atlas.
-        if let Some(window) = window {
+        if let Some(window) = window.filter(|window| window.window_handle() == owner) {
             Self::drop_textures(textures, window);
+        } else if !textures.is_empty() {
+            // Plugin shutdown can run inside an update of the still-live owner.
+            // Defer until it is accessible again. Destroyed windows have no atlas.
+            cx.defer(move |cx| {
+                let _ = owner.update(cx, |_, window, _| Self::drop_textures(textures, window));
+            });
         }
     }
 
