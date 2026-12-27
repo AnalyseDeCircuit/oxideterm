@@ -13,7 +13,7 @@ remain in this file.
 #### ✨ 本版必看亮点
 
 - **全新 Modern 界面风格**：新增与 Classic 并列的 Modern 外观风格，覆盖工作区外壳、同心圆角弹层、浮动终端底部命令栏、顶部停靠的远程桌面控制条与一次性升级引导。
-- **16 种界面语言与 CLDR 复数**：新增波兰语、乌克兰语与俄语（PR [#1036](https://github.com/AnalyseDeCircuit/oxideterm/pull/1036)），并在 151 组计数文案中启用 CLDR 基数复数规则。
+- **16 种界面语言与 CLDR 复数**：新增印尼语、土耳其语、波兰语、乌克兰语与俄语（PR [#1036](https://github.com/AnalyseDeCircuit/oxideterm/pull/1036)），并在 151 组计数文案中启用 CLDR 基数复数规则。
 - **远程桌面后台合成与共享帧传输**：将 RDP/VNC/SPICE 帧合成移出绘制路径，并在三平台协商共享内存帧传输与有序 GPU 复制/填充批处理。
 - **终端效率与主机监控焕新**：新增只读终端会话日志浏览器、分屏比例 HUD、通用窗格缩放、标签环境色以及重设计的主机监控面板。
 - **全链路性能、内存与恢复加固**：回迁 GPUI 有界文本缓存与按需帧渲染，降低终端回滚常驻内存，并统一加固休眠唤醒、网络切换与会话生命周期回收。
@@ -37,7 +37,7 @@ remain in this file.
 #### 🌍 多语言与国际化
 
 - 新增俄语（`ru`）界面本地化与俄语 README（PR [#1036](https://github.com/AnalyseDeCircuit/oxideterm/pull/1036)），同步接入语言选择器与三态复数规则。
-- 新增波兰语（`pl`）与乌克兰语（`uk`）完整界面本地化及对应 README，同步全仓 16 种语言互链。
+- 新增印尼语（`id`）、土耳其语（`tr`）、波兰语（`pl`）与乌克兰语（`uk`）完整界面本地化及对应 README，应用支持语言由 11 种扩展至 16 种，并同步全仓 16 种语言互链。
 - 引入零依赖 CLDR 基数复数引擎（`one` / `few` / `many` / `other`），迁移 151 组复数文案家族，补全 8 种现有语言约 205 条漏翻，并修正繁体中文、韩语与日语中的少量文案问题。
 
 #### ⚡ 性能与内存优化
@@ -73,7 +73,7 @@ The first 2.7.0 beta builds on stable `v2.6.0`, introducing the new Modern UI sh
 #### ✨ Key Highlights
 
 - **Modern UI shell style**: Added a Modern visual style alongside Classic across workspace chrome, concentric overlays, a floating terminal command dock, top-docked remote desktop controls, and a one-time upgrade prompt.
-- **16 UI languages & CLDR plurals**: Added Polish, Ukrainian, and Russian (PR [#1036](https://github.com/AnalyseDeCircuit/oxideterm/pull/1036)), powered by CLDR cardinal plural rules across 151 plural families.
+- **16 UI languages & CLDR plurals**: Added Indonesian, Turkish, Polish, Ukrainian, and Russian (PR [#1036](https://github.com/AnalyseDeCircuit/oxideterm/pull/1036)), powered by CLDR cardinal plural rules across 151 plural families.
 - **Background-composited remote desktop**: Moved RDP/VNC/SPICE frame composition off the UI paint path with negotiated shared-memory frame transport and ordered GPU copy/fill batches across Metal, D3D11, and WGPU.
 - **Terminal productivity & host monitor**: Added a read-only terminal session log browser, split-ratio HUD, universal pane zoom, tab environment colors, and a redesigned host monitor panel.
 - **Performance, memory & reconnect hardening**: Backported bounded GPUI text caches and demand-driven frames, cut terminal scrollback memory footprint, and coordinated sleep/wake, route-change, and session-lifecycle recovery.
@@ -97,7 +97,7 @@ The first 2.7.0 beta builds on stable `v2.6.0`, introducing the new Modern UI sh
 #### 🌍 Localization & Internationalization
 
 - Added Russian (`ru`) UI localization and Russian README (PR [#1036](https://github.com/AnalyseDeCircuit/oxideterm/pull/1036)), wired into the language selector with three-form CLDR plurals.
-- Added complete Polish (`pl`) and Ukrainian (`uk`) UI localizations and READMEs, syncing cross-language README links across all 16 languages.
+- Added complete Bahasa Indonesia (`id`), Turkish (`tr`), Polish (`pl`), and Ukrainian (`uk`) UI localizations and READMEs, expanding supported languages from 11 to 16 and syncing cross-language README links across all 16 languages.
 - Introduced zero-dependency CLDR cardinal pluralization (`one` / `few` / `many` / `other`) across 151 plural families, backfilled ~205 missing translations across 8 existing locales, and cleaned up Traditional Chinese, Korean, and Japanese copy issues.
 
 #### ⚡ Performance & Memory
