@@ -1472,6 +1472,8 @@
         "description": "設定各工具的預設啟用狀態與擷取間隔。可在側欄為個別主機調整。",
         "monitor_interval": "系統監控",
         "monitor_interval_hint": "CPU、記憶體、網路與磁碟指標的取樣間隔。",
+        "quick_monitor": "快速監控",
+        "quick_monitor_hint": "在終端機底列顯示目前 SSH 主機的資源用量，沿用系統監控的取樣間隔。右鍵點選心電圖可個別調整。",
         "gpu_interval": "GPU / NPU 監控",
         "gpu_interval_hint": "即時 GPU 與 NPU 指標的取樣間隔。",
         "processes_interval": "處理程序清單",

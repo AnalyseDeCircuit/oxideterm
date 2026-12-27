@@ -74,7 +74,7 @@ impl Outcome {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Read {
     failures: u32,
     retry_at: Option<Instant>,
@@ -82,9 +82,30 @@ struct Read {
     pending: bool,
     started: Option<(Instant, Duration)>,
     owner: Weak<Notify>,
+    monitor_demand: Weak<MonitorDemand>,
+}
+
+/// A visible terminal may request faster basic readings from the sidebar worker.
+/// Its last reader returning the lease restores the page's original interval.
+#[derive(Debug)]
+pub struct MonitorDemand {
+    wake: Weak<Notify>,
+    interval: Duration,
+}
+
+impl Drop for MonitorDemand {
+    fn drop(&mut self) {
+        if let Some(wake) = self.wake.upgrade() {
+            wake.notify_one();
+        }
+    }
 }
 
 impl Read {
+    fn owned_by(&self, wake: &Arc<Notify>) -> bool {
+        self.owner.ptr_eq(&Arc::downgrade(wake))
+    }
+
     fn status(&self) -> SamplingStatus {
         SamplingStatus {
             failures: self.failures,
@@ -123,10 +144,20 @@ impl Read {
 
 type Reads = Arc<Mutex<HashMap<SamplingTarget, Read>>>;
 
-#[derive(Clone, Default)]
-pub(crate) struct SamplingSessions(Arc<Mutex<HashMap<String, Reads>>>);
+#[derive(Clone, Debug, Default)]
+pub struct SamplingSessions(Arc<Mutex<HashMap<String, Reads>>>);
 
 impl SamplingSessions {
+    pub fn profiler_registry(&self) -> ProfilerRegistry {
+        ProfilerRegistry::with_sessions(self.clone())
+    }
+
+    pub fn forget(&self, id: &str) {
+        if let Some(reads) = lock(&self.0).remove(id) {
+            lock(&reads).clear();
+        }
+    }
+
     pub(crate) fn attach(
         &self,
         id: &str,
@@ -138,6 +169,7 @@ impl SamplingSessions {
             let mut state = lock(&reads);
             let read = state.entry(target).or_default();
             read.owner = Arc::downgrade(wake);
+            read.monitor_demand = Weak::new();
             read.started = None;
             // A stopped GPU task exits. Its replacement consumes the one requested probe.
             read.pending &= target == SamplingTarget::Gpu && read.stopped;
@@ -153,10 +185,7 @@ impl SamplingSessions {
         let reads = lock(&self.0).get(id).cloned();
         if let Some(reads) = reads {
             let mut state = lock(&reads);
-            if let Some((&primary, read)) = state
-                .iter_mut()
-                .find(|(_, read)| read.owner.ptr_eq(&Arc::downgrade(wake)))
-            {
+            if let Some((&primary, read)) = state.iter_mut().find(|(_, read)| read.owned_by(wake)) {
                 read.owner = Weak::new();
                 read.started = None;
                 for (target, item) in state.iter_mut() {
@@ -199,16 +228,78 @@ impl ProfilerRegistry {
     }
 
     pub fn forget_sampling_session(&self, id: &str) {
-        let reads = lock(&self.sampling.0).remove(id);
-        if let Some(reads) = reads {
-            lock(&reads).clear();
+        self.sampling.forget(id);
+    }
+
+    pub fn share_monitor_interval(
+        &self,
+        id: &str,
+        seconds: u64,
+        demand: &mut Option<Arc<MonitorDemand>>,
+    ) {
+        let Some(reads) = lock(&self.sampling.0).get(id).cloned() else {
+            return;
+        };
+        let mut reads = lock(&reads);
+        let Some(read) = reads.get_mut(&SamplingTarget::Monitor) else {
+            return;
+        };
+        let interval = crate::profiler::clamp_monitor_interval(seconds);
+        if demand
+            .as_ref()
+            .is_some_and(|current| current.interval == interval && current.wake.ptr_eq(&read.owner))
+        {
+            return;
         }
+        let Some(wake) = read.owner.upgrade() else {
+            return;
+        };
+        let request = Arc::new(MonitorDemand {
+            wake: read.owner.clone(),
+            interval,
+        });
+        read.monitor_demand = Arc::downgrade(&request);
+        *demand = Some(request);
+        wake.notify_one();
+    }
+
+    pub fn owns_monitor(&self, id: &str) -> bool {
+        let Some(wake) = self.monitor_wake(id) else {
+            return false;
+        };
+        let reads = lock(&self.sampling.0).get(id).cloned();
+        reads.is_some_and(|reads| {
+            lock(&reads)
+                .get(&SamplingTarget::Monitor)
+                .is_some_and(|read| read.owned_by(&wake))
+        })
+    }
+
+    pub fn interrupt_monitor(&self, id: &str) {
+        self.interrupt(id, true);
     }
 
     pub fn interrupt_sampling(&self, id: &str) {
+        self.interrupt(id, false);
+    }
+
+    fn interrupt(&self, id: &str, monitor_only: bool) {
+        let monitor = self.monitor_wake(id);
         let reads = lock(&self.sampling.0).get(id).cloned();
         if let Some(reads) = reads {
-            for (target, read) in lock(&reads).iter_mut() {
+            let mut reads = lock(&reads);
+            // The page may still be retiring its old transport after the terminal
+            // has attached a replacement to this connection's retry session.
+            let owns_monitor = monitor.is_some_and(|wake| {
+                reads
+                    .get(&SamplingTarget::Monitor)
+                    .is_some_and(|read| read.owned_by(&wake))
+            });
+            for (target, read) in reads.iter_mut() {
+                let monitor = target.primary() == SamplingTarget::Monitor;
+                if (monitor && !owns_monitor) || (!monitor && monitor_only) {
+                    continue;
+                }
                 if let Some((started, interval)) = read.started {
                     let anchor = if *target == SamplingTarget::Containers {
                         Instant::now()
@@ -225,8 +316,9 @@ impl ProfilerRegistry {
     }
 
     pub fn request_refresh(&self, id: &str) -> bool {
-        self.request_sample(id, &[SamplingTarget::Monitor], false)
-            || self.request_sample(id, &[SamplingTarget::Processes], false)
+        // A terminal can monitor a connection while the sidebar shows processes.
+        self.refresh_target(id)
+            .is_some_and(|target| self.request_sample(id, &[target], false))
     }
 
     pub fn request_container_refresh(&self, id: &str) -> bool {
@@ -328,8 +420,15 @@ pub(crate) struct SamplingWorker {
 }
 
 impl SamplingWorker {
+    pub(crate) fn system_interval(&self, normal: Duration) -> Duration {
+        lock(&self.reads)
+            .get(&self.target)
+            .and_then(|read| read.monitor_demand.upgrade())
+            .map_or(normal, |demand| normal.min(demand.interval))
+    }
+
     fn owns(&self, read: &Read) -> bool {
-        read.owner.ptr_eq(&Arc::downgrade(&self.wake))
+        read.owned_by(&self.wake)
     }
 
     pub(crate) fn wait(&self, normal: Duration) -> Duration {

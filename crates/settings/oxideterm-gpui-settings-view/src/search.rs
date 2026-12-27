@@ -724,6 +724,8 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
                 "settings_view.connections.host_tools.description",
                 "settings_view.connections.host_tools.monitor_interval",
                 "settings_view.connections.host_tools.monitor_interval_hint",
+                "settings_view.connections.host_tools.quick_monitor",
+                "settings_view.connections.host_tools.quick_monitor_hint",
                 "settings_view.connections.host_tools.gpu_interval",
                 "settings_view.connections.host_tools.gpu_interval_hint",
                 "settings_view.connections.host_tools.processes_interval",

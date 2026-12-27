@@ -1472,6 +1472,8 @@
         "description": "既定で有効にするツールと更新間隔を指定します。サイドバーでホストごとに変更できます。",
         "monitor_interval": "システム監視",
         "monitor_interval_hint": "CPU・メモリ・ネットワーク・ディスク使用率のサンプリング間隔。",
+        "quick_monitor": "クイックモニター",
+        "quick_monitor_hint": "ターミナル下部に現在の SSH ホストのリソース使用状況を表示します。波形アイコンを右クリックすると、システムモニターと共通の取得間隔を変更できます。",
         "gpu_interval": "GPU / NPU 監視",
         "gpu_interval_hint": "リアルタイム GPU / NPU メトリクスのサンプリング間隔。",
         "processes_interval": "プロセス一覧",

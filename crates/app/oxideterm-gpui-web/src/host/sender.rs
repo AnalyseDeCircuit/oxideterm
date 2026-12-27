@@ -460,6 +460,7 @@ impl Render for WebSender {
         });
         let buttons = toolbar::Buttons::new(&prefs.sidebar_ui.hidden_toolbar_items.terminal);
         let toolbar = Toolbar {
+            quick_monitor: None,
             buttons,
             tokens: &tokens,
             i18n: &i18n,

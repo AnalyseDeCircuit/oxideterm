@@ -171,7 +171,8 @@ impl WorkspaceApp {
         self.open_connection_runtime_tab(ConnectionRuntimeSection::Topology, window, cx);
     }
 
-    fn host_tools_connection_labels(&self) -> HashMap<String, String> {
+    fn host_tools_connection_labels(&self, cx: &App) -> HashMap<String, String> {
+        let host = self.host_tools.read(cx);
         self.ssh_nodes
             .iter()
             .filter_map(|(node_id, node)| {
@@ -180,7 +181,8 @@ impl WorkspaceApp {
                     return None;
                 }
                 let connection_id = self.node_router.connection_id_for_node(node_id)?;
-                Some((connection_id, title.to_string()))
+                (host.node_for_connection(&connection_id).as_ref() == Some(node_id))
+                    .then(|| (connection_id, title.to_owned()))
             })
             .collect()
     }
@@ -200,7 +202,7 @@ impl WorkspaceApp {
         let runtime = self.forwarding_runtime.handle().clone();
         let connection_labels = visibility
             .sidebar_is_visible()
-            .then(|| self.host_tools_connection_labels());
+            .then(|| self.host_tools_connection_labels(cx));
         self.host_tools.update(cx, |host_tools, cx| {
             if let Some(labels) = connection_labels {
                 host_tools.set_connection_labels(labels, cx);
@@ -232,7 +234,7 @@ impl WorkspaceApp {
         let messages = HostToolsMessages::from_i18n(&self.i18n);
         let connection_labels = visibility
             .sidebar_is_visible()
-            .then(|| self.host_tools_connection_labels());
+            .then(|| self.host_tools_connection_labels(cx));
         self.host_tools.update(cx, |host_tools, cx| {
             host_tools.set_messages(messages);
             if let Some(labels) = connection_labels {

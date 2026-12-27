@@ -5,6 +5,8 @@ mod ai;
 mod capture;
 mod docker_actions;
 mod preferences;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) mod quick_monitor;
 mod refresh;
 
 use gpui::Task;
@@ -59,6 +61,24 @@ struct PendingHostCapture {
 }
 
 impl PendingHostCapture {
+    fn new(
+        target: Option<HostCaptureTarget>,
+        #[cfg(not(target_family = "wasm"))] audit: Option<HostAudit>,
+    ) -> Option<Self> {
+        let Some(target) = target else {
+            #[cfg(not(target_family = "wasm"))]
+            if let Some(audit) = audit {
+                audit.unavailable();
+            }
+            return None;
+        };
+        Some(Self {
+            target,
+            #[cfg(not(target_family = "wasm"))]
+            audit,
+        })
+    }
+
     async fn capture_observed(
         self,
         command: &str,
@@ -498,12 +518,17 @@ impl HostToolsEntity {
             oxideterm_workspace::delivery::ActiveDeliverySender::channel_with_wake(
                 reliable_delivery_wake.clone(),
             );
+        #[cfg(not(target_family = "wasm"))]
+        let profiler_registry = match &backend {
+            HostBackend::Desktop(desktop) => desktop.registry.new_profiler_registry(),
+            HostBackend::Bridge(_) => ProfilerRegistry::new(),
+        };
         let entity = Self {
             backend,
             updates: HostSamplerUpdates(sampler_delivery_tx),
             bridge_gpu: None,
             #[cfg(not(target_family = "wasm"))]
-            profiler_registry: ProfilerRegistry::new(),
+            profiler_registry,
             sampler_delivery_wake,
             sampler_delivery_rx,
             reliable_delivery_wake,
@@ -730,7 +755,6 @@ impl HostToolsEntity {
                     .filter(|row| row.is_displayed_in_pool())
                 {
                     if !live.contains(old.id.as_str()) {
-                        self.profiler_registry.forget_sampling_session(&old.id);
                         retired.insert(old.id.as_str());
                     }
                 }
@@ -906,11 +930,19 @@ impl HostToolsEntity {
         }
     }
 
-    fn capture_target(
+    fn action_capture_target(
         &self,
+        node: Option<&NodeId>,
         id: &str,
         #[cfg(not(target_family = "wasm"))] audit: Option<HostAudit>,
     ) -> Option<PendingHostCapture> {
+        // A node-authorized action owns its route independently of the visible page.
+        #[cfg(not(target_family = "wasm"))]
+        if let (Some(node), HostBackend::Desktop(host)) = (node, &self.backend) {
+            return PendingHostCapture::new(host.node_action_target(node, id), audit);
+        }
+        #[cfg(target_family = "wasm")]
+        let _ = node;
         self.capture_target_for(
             id,
             None,
@@ -936,7 +968,7 @@ impl HostToolsEntity {
         };
         #[cfg(target_family = "wasm")]
         let _ = tool;
-        let Some(target) = target.filter(|_| {
+        let target = target.filter(|_| {
             #[cfg(not(target_family = "wasm"))]
             if let HostBackend::Desktop(host) = &self.backend
                 && let Some((owner, expected)) = &host.page_transport
@@ -952,18 +984,12 @@ impl HostToolsEntity {
                         == Some(expected);
             }
             true
-        }) else {
-            #[cfg(not(target_family = "wasm"))]
-            if let Some(audit) = audit {
-                audit.unavailable();
-            }
-            return None;
-        };
-        Some(PendingHostCapture {
+        });
+        PendingHostCapture::new(
             target,
             #[cfg(not(target_family = "wasm"))]
             audit,
-        })
+        )
     }
 
     pub(crate) fn remote_env_detection_running(&self, connection_id: &str) -> bool {
@@ -1362,7 +1388,8 @@ impl HostToolsEntity {
         max_output_size: usize,
         runtime: HostToolsRuntime,
     ) -> bool {
-        let Some(target) = self.capture_target(
+        let Some(target) = self.action_capture_target(
+            None,
             &request.connection_id,
             #[cfg(not(target_family = "wasm"))]
             Some(self.host_tool_audit(
@@ -1406,10 +1433,6 @@ impl HostToolsEntity {
         self.request_active_tool_snapshot(HostSnapshotFeedback::Silent, cx);
         cx.emit(HostToolsEvent::ToolSelected);
         true
-    }
-
-    pub(crate) fn selection_initialized(&self) -> bool {
-        self.selection_initialized
     }
 
     pub fn selected_connection_id_owned(&self) -> Option<String> {
@@ -1604,7 +1627,47 @@ impl HostToolsEntity {
         focus_origin: Option<BrowserFocusOrigin>,
         cx: &mut Context<Self>,
     ) {
-        if self.selected_connection_id.as_deref() != Some(connection_id.as_str()) {
+        self.select_host(connection_id, None, cx);
+        self.close_selector(false, cx);
+        self.selector_focus_origin = focus_origin;
+    }
+
+    /// A pool entry can be selected before its node is bound. Its first
+    /// binding starts a fresh page, even for tools with manual refresh.
+    pub(crate) fn prepare_page_selection(&mut self, cx: &mut Context<Self>) -> bool {
+        #[cfg(not(target_family = "wasm"))]
+        if let HostBackend::Desktop(host) = &self.backend
+            && host.page_owner.is_none()
+            && let Some(id) = self.selected_connection_id()
+            && let Some(node) = self.node_for_connection(id)
+            && host.router_for_node(&node, id).is_some()
+        {
+            self.select_host(id.to_owned(), Some(&node), cx);
+            return true;
+        }
+        #[cfg(target_family = "wasm")]
+        let _ = cx;
+        !self.selection_initialized
+    }
+
+    fn select_host(
+        &mut self,
+        connection_id: String,
+        node: Option<&NodeId>,
+        cx: &mut Context<Self>,
+    ) {
+        let changed = self.selected_connection_id() != Some(connection_id.as_str());
+        #[cfg(not(target_family = "wasm"))]
+        let node = node
+            .cloned()
+            .or_else(|| self.node_for_connection(&connection_id));
+        #[cfg(not(target_family = "wasm"))]
+        let changed = changed
+            || matches!(&self.backend, HostBackend::Desktop(desktop)
+            if desktop.page_node(&connection_id) != node.as_ref());
+        #[cfg(target_family = "wasm")]
+        let _ = node;
+        if changed {
             #[cfg(not(target_family = "wasm"))]
             {
                 self.expanded_probe_connection = None;
@@ -1615,19 +1678,26 @@ impl HostToolsEntity {
                 self.stop_page_sampling();
                 self.cancel_page_prompts(cx);
                 self.discard_host_snapshots(cx);
-                self.retire_docker_action(&id);
+                if id != connection_id {
+                    self.retire_docker_action(&id);
+                }
             }
             self.host_tmux.mux.clear_host();
             self.resume_read = None;
             self.resumed_read = false;
+            #[cfg(not(target_family = "wasm"))]
+            self.release_page_owner();
+        }
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(node) = node
+            && let HostBackend::Desktop(desktop) = &mut self.backend
+        {
+            desktop.page_owner = Some((connection_id.clone(), node));
         }
         self.selection_initialized = true;
         self.selected_connection_id = Some(connection_id);
         self.resolve_preferences(cx);
         self.sync_snapshot_polling(cx);
-        self.selector_open = false;
-        self.selector_highlighted_id = None;
-        self.selector_focus_origin = focus_origin;
         cx.notify();
     }
 
@@ -1811,6 +1881,8 @@ impl HostToolsEntity {
         self.discard_host_snapshots(cx);
         self.resume_read = None;
         let selected = self.selected_connection_id.take();
+        #[cfg(not(target_family = "wasm"))]
+        self.release_page_owner();
         self.resolve_preferences(cx);
         self.sync_snapshot_polling(cx);
         if let Some(id) = selected.as_deref() {

@@ -162,7 +162,7 @@ impl WorkspaceApp {
                     cx.notify();
                     return;
                 }
-                let Some(node_id) = self.node_router.node_id_for_connection(&connection_id) else {
+                let Some(node_id) = self.host_tools_terminal_node(&connection_id, cx) else {
                     self.push_host_tools_window_notice(
                         missing_notice,
                         TerminalNoticeVariant::Error,
@@ -171,15 +171,6 @@ impl WorkspaceApp {
                     cx.notify();
                     return;
                 };
-                if !self.ssh_nodes.contains_key(&node_id) {
-                    self.push_host_tools_window_notice(
-                        missing_notice,
-                        TerminalNoticeVariant::Error,
-                        cx,
-                    );
-                    cx.notify();
-                    return;
-                }
                 // NodeRouter retains the physical connection; this creates only a tab consumer.
                 match self.queue_ssh_terminal_tab_for_existing_node(
                     node_id,
@@ -291,7 +282,7 @@ impl WorkspaceApp {
         }
     }
 
-    fn push_host_tools_window_notice(
+    pub(in crate::workspace) fn push_host_tools_window_notice(
         &self,
         title: String,
         variant: TerminalNoticeVariant,

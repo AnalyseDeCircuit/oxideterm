@@ -13,24 +13,17 @@ impl HostToolsEntity {
         {
             return false;
         }
-        let mut settings = self.global_monitoring().clone();
         if self.selected_connection_id() == Some(id) {
-            settings = self.monitoring.clone();
-        } else if self.is_local_target(id) {
-            self.preferences.local.apply_to(&mut settings);
-        } else {
-            #[cfg(not(target_family = "wasm"))]
-            if let HostBackend::Desktop(host) = &self.backend
-                && let Some((_, overrides)) = host.preferences(id)
-            {
-                overrides.apply_to(&mut settings);
-            }
+            return resource_enabled(&self.monitoring, resource);
         }
+        let mut settings = self.global_monitoring().clone();
+        self.connection_preferences(id).1.apply_to(&mut settings);
         resource_enabled(&settings, resource)
     }
 
     pub fn execute_ai_action(
         &mut self,
+        #[cfg(not(target_family = "wasm"))] node: &NodeId,
         connection_id: String,
         resource: &str,
         action: &str,
@@ -38,7 +31,24 @@ impl HostToolsEntity {
         value: Option<&str>,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        if !self.ai_tool_allowed(&connection_id, resource) {
+        // Pooled profiles share a transport, but the sidebar cannot grant or
+        // revoke the resource permissions of the node authorized for this action.
+        #[cfg(not(target_family = "wasm"))]
+        let action_node = if let HostBackend::Desktop(host) = &self.backend
+            && let Some(handle) = host.registry.get(&connection_id)
+        {
+            host.router_for_node(node, &connection_id)
+                .filter(|_| !handle.requires_dedicated_consumers())
+                .and_then(|router| router.runtime_store().host_tool_settings(node))
+                .filter(|settings| resource_enabled(settings, resource))
+                .ok_or("The requested Host Tool is disabled")?;
+            Some(node)
+        } else {
+            None
+        };
+        #[cfg(target_family = "wasm")]
+        let action_node = None;
+        if action_node.is_none() && !self.ai_tool_allowed(&connection_id, resource) {
             return Err("The requested Host Tool is disabled".into());
         }
         let runtime = self
@@ -61,6 +71,7 @@ impl HostToolsEntity {
                         pid: entity_id.to_string(),
                         action,
                     },
+                    action_node,
                     runtime,
                     cx,
                 )
@@ -79,6 +90,7 @@ impl HostToolsEntity {
                         container_name: entity_id.trim().to_string(),
                         action,
                     },
+                    action_node,
                     runtime,
                     cx,
                 )
@@ -99,6 +111,7 @@ impl HostToolsEntity {
                         description: entity_id.to_string(),
                         action,
                     },
+                    action_node,
                     runtime,
                     cx,
                 )
@@ -131,6 +144,7 @@ impl HostToolsEntity {
                                 target_label: entity_id.to_string(),
                                 action: destructive_action,
                             },
+                            action_node,
                             runtime,
                             cx,
                         )
@@ -155,7 +169,7 @@ impl HostToolsEntity {
                             _ => build_tmux_send_pane_command(&os_type, entity_id, value),
                         }
                         .map_err(|_| "The requested tmux action is invalid.".to_string())?;
-                        self.start_tmux_action_command(command, request, runtime, cx)
+                        self.start_tmux_action_command(command, request, action_node, runtime, cx)
                     }
                     _ => return Err("The requested tmux action is unsupported.".to_string()),
                 }
@@ -166,8 +180,24 @@ impl HostToolsEntity {
                     .snapshot
                     .as_ref()
                     .filter(|_| {
-                        self.host_schedules.snapshot_connection_id.as_deref()
-                            == Some(connection_id.as_str())
+                        if self.host_schedules.snapshot_connection_id.as_ref()
+                            != Some(&connection_id)
+                        {
+                            return false;
+                        }
+                        // Units and sources are valid only on the route that supplied them.
+                        #[cfg(not(target_family = "wasm"))]
+                        if let HostBackend::Desktop(host) = &self.backend
+                            && connection_id != LOCAL_HOST_CONNECTION_ID
+                        {
+                            return host
+                                .node_action_handle(node, &connection_id)
+                                .and_then(|handle| handle.transport_identity())
+                                .is_some_and(|transport| {
+                                    host.owns_page_snapshot(node, &connection_id, &transport)
+                                });
+                        }
+                        true
                     })
                     .and_then(|snapshot| snapshot.entries.iter().find(|task| task.id == entity_id))
                     .cloned()
@@ -208,11 +238,15 @@ impl HostToolsEntity {
             _ => return Err("The requested Host Tools resource is unsupported.".to_string()),
         };
         let docker_rejected = resource == "docker" && !notices.is_empty();
+        let schedule_lost = notices.contains(&HostToolsNotice::ScheduleConnectionMissing);
         for notice in notices {
             cx.emit(HostToolsEvent::ShowNotice(notice));
         }
         if docker_rejected {
             return Err("The Docker action was not started.".to_string());
+        }
+        if schedule_lost {
+            return Err("Refresh scheduled tasks before controlling this task.".into());
         }
         Ok(())
     }

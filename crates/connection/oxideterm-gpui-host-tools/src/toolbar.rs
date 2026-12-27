@@ -685,7 +685,7 @@ impl HostToolsToolbar {
             .into_any_element()
     }
 }
-fn interval_label(i18n: &I18n, secs: u64) -> String {
+pub(crate) fn interval_label(i18n: &I18n, secs: u64) -> String {
     if secs == 0 {
         i18n.t("sidebar.host_tools_polling.manual")
     } else {

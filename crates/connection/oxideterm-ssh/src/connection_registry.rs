@@ -15,7 +15,8 @@ use std::{
 use dashmap::{DashMap, mapref::multiple::RefMulti};
 use oxideterm_connection_monitor::{
     ConnectionPoolEntryState, ConnectionPoolEntrySummary, ConnectionPoolMonitorStats,
-    PoolConnectionMonitorSnapshot, PoolConnectionSummarySnapshot,
+    PoolConnectionMonitorSnapshot, PoolConnectionSummarySnapshot, ProfilerRegistry,
+    SamplingSessions,
 };
 use oxideterm_sftp::{SftpError, SftpSession};
 use oxideterm_topology::{
@@ -1193,6 +1194,9 @@ struct ConnectionRegistryState {
     by_id: LazyLock<DashMap<String, Arc<ConnectionEntry>>>,
     idle_task_runtime: RwLock<Option<TokioHandle>>,
     node_event_emitter: RwLock<Option<NodeEventEmitter>>,
+    // Retry records live until the pool removes their connection, even when no
+    // sidebar has ever requested a pool snapshot.
+    sampling_sessions: SamplingSessions,
 }
 
 impl ConnectionRegistryState {
@@ -1239,8 +1243,13 @@ impl SshConnectionRegistry {
                 by_id: LazyLock::default(),
                 idle_task_runtime: RwLock::new(None),
                 node_event_emitter: RwLock::new(None),
+                sampling_sessions: SamplingSessions::default(),
             }),
         }
+    }
+
+    pub fn new_profiler_registry(&self) -> ProfilerRegistry {
+        self.inner.sampling_sessions.profiler_registry()
     }
 
     #[cfg(windows)]
@@ -1803,6 +1812,7 @@ impl SshConnectionRegistry {
         if removed.is_none() {
             return false;
         }
+        self.inner.sampling_sessions.forget(&entry.connection_id);
         if !entry.retire_when_unused {
             self.inner
                 .by_key

@@ -54,6 +54,7 @@ impl HostToolsEntity {
     pub(crate) fn start_docker_action(
         &mut self,
         request: HostDockerActionRequest,
+        node: Option<&NodeId>,
         runtime: HostToolsRuntime,
         cx: &mut Context<Self>,
     ) -> Vec<HostToolsNotice> {
@@ -81,6 +82,7 @@ impl HostToolsEntity {
             request.clone(),
             HOST_DOCKER_ACTION_TIMEOUT,
             HOST_DOCKER_ACTION_MAX_OUTPUT_SIZE,
+            node,
             runtime,
         ) else {
             return vec![HostToolsNotice::DockerConnectionMissing];

@@ -704,6 +704,7 @@ impl WorkspaceApp {
                 return;
             }
             if this.audit.read(cx).owns_keyboard(window)
+                || this.host_tools.read(cx).quick_monitor_owns_keyboard(window)
                 || this
                     .host_tools_panel
                     .read(cx)

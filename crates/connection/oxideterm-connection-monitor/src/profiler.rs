@@ -184,6 +184,15 @@ impl ResourceSamplingConfig {
         self.system || self.gpu || self.docker
     }
 
+    #[cfg(not(target_family = "wasm"))]
+    fn primary_target(self) -> Option<SamplingTarget> {
+        if self.has_system_probe() {
+            Some(SamplingTarget::Monitor)
+        } else {
+            self.processes.then_some(SamplingTarget::Processes)
+        }
+    }
+
     pub fn is_empty(self) -> bool {
         !self.has_system_probe() && !self.processes && !self.containers
     }
@@ -396,6 +405,32 @@ impl ProfilerRegistry {
         Self::default()
     }
 
+    /// Alternate views own their workers and history independently. A handoff
+    /// for the same connection and target must keep its retry deadline and stop state.
+    pub fn with_shared_sampling_sessions(&self) -> Self {
+        Self::with_sessions(self.sampling.clone())
+    }
+
+    pub(crate) fn with_sessions(sampling: SamplingSessions) -> Self {
+        Self {
+            sampling,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn monitor_wake(&self, id: &str) -> Option<Arc<Notify>> {
+        let profilers = lock(&self.profilers);
+        let entry = profilers.get(id)?;
+        entry
+            .refresh
+            .clone()
+            .filter(|_| entry.config.has_system_probe())
+    }
+
+    pub(crate) fn refresh_target(&self, id: &str) -> Option<SamplingTarget> {
+        lock(&self.profilers).get(id)?.config.primary_target()
+    }
+
     pub fn set_background_throttled(&self, throttled: bool) {
         let previous = self.background_throttled.swap(throttled, Ordering::AcqRel);
         if previous && !throttled {
@@ -539,14 +574,9 @@ impl ProfilerRegistry {
             .fetch_add(1, Ordering::AcqRel)
             + 1;
         {
-            worker = (config.has_system_probe() || config.processes).then(|| {
-                let target = if config.has_system_probe() {
-                    SamplingTarget::Monitor
-                } else {
-                    SamplingTarget::Processes
-                };
-                self.sampling.attach(&connection_id, target, &refresh)
-            });
+            worker = config
+                .primary_target()
+                .map(|target| self.sampling.attach(&connection_id, target, &refresh));
             container_worker = container_refresh.as_ref().map(|wake| {
                 self.sampling
                     .attach(&connection_id, SamplingTarget::Containers, wake)
@@ -709,6 +739,17 @@ impl ProfilerRegistry {
             entry.snapshot.failure = None;
         }
         let previous = entry.snapshot.metrics.take();
+        if tick.system
+            && let Some(previous) = &previous
+        {
+            // Basic terminal ticks leave the last page-only readings intact.
+            if entry.config.gpu && !tick.gpu {
+                update.metrics.gpus.clone_from(&previous.system.gpus);
+            }
+            if entry.config.docker && !tick.docker {
+                update.metrics.docker.clone_from(&previous.system.docker);
+            }
+        }
         let timestamp_ms = update.metrics.timestamp_ms;
         let processes = if !tick.processes
             && tick.has_system_probe()
@@ -1209,11 +1250,12 @@ async fn sample_loop(
         return;
     };
 
-    let system_interval = clamp_monitor_interval(config.sample_interval_secs);
+    let page_interval = clamp_monitor_interval(config.sample_interval_secs);
     let processes_interval = clamp_monitor_interval(config.processes_interval_secs);
     let mut cached_system_info: Option<CachedSystemInfo> = None;
     let mut previous_sample: Option<PreviousResourceSample> = None;
     let mut last_system_started: Option<Instant> = None;
+    let mut last_page_started: Option<Instant> = None;
     let mut last_processes_started: Option<Instant> = None;
     let mut shell: Option<Box<dyn ResourceSampleShell>> = None;
     let effective = |interval: Duration| {
@@ -1235,11 +1277,13 @@ async fn sample_loop(
                 })
             }
         };
-        let system = remaining(
-            config.has_system_probe(),
-            last_system_started,
-            system_interval,
-        );
+        let system_interval = worker.system_interval(page_interval);
+        let page = remaining(config.has_system_probe(), last_page_started, page_interval);
+        let system = if config.system && system_interval < page_interval {
+            page.min(remaining(true, last_system_started, system_interval))
+        } else {
+            page
+        };
         let processes = remaining(config.processes, last_processes_started, processes_interval);
         let wait = worker.wait(system.min(processes));
         if !wait.is_zero() {
@@ -1263,18 +1307,24 @@ async fn sample_loop(
         // A frozen retry deadline may precede a newly selected, longer interval.
         let force = manual || !system.min(processes).is_zero();
         let run_system = config.has_system_probe() && (force || system.is_zero());
+        // A frozen terminal retry can outlive the faster demand. Only an explicit
+        // refresh may advance the deadline for page-only GPU and Docker probes.
+        let page_due = run_system && (manual || page.is_zero());
         let run_processes = config.processes && (force || processes.is_zero());
         let started = Instant::now();
         if run_system {
             last_system_started = Some(started);
+        }
+        if page_due {
+            last_page_started = Some(started);
         }
         if run_processes {
             last_processes_started = Some(started);
         }
         let tick = ResourceSamplingConfig {
             system: run_system && config.system,
-            gpu: run_system && config.gpu && worker.eligible(SamplingTarget::MonitorGpu),
-            docker: run_system && config.docker && worker.eligible(SamplingTarget::MonitorDocker),
+            gpu: page_due && config.gpu && worker.eligible(SamplingTarget::MonitorGpu),
+            docker: page_due && config.docker && worker.eligible(SamplingTarget::MonitorDocker),
             processes: run_processes,
             ..config
         };
@@ -1332,7 +1382,11 @@ async fn sample_loop(
                         }
                         _ => Outcome::Temporary,
                     };
-                    worker.child_result(SamplingTarget::MonitorDocker, outcome, interval);
+                    worker.child_result(
+                        SamplingTarget::MonitorDocker,
+                        outcome,
+                        effective(page_interval),
+                    );
                 }
                 if tick.gpu && command.contains("===GPUS===") {
                     let outcome = if !metrics.gpus.is_empty() {
@@ -1344,7 +1398,11 @@ async fn sample_loop(
                             None => Outcome::Temporary,
                         }
                     };
-                    worker.child_result(SamplingTarget::MonitorGpu, outcome, interval);
+                    worker.child_result(
+                        SamplingTarget::MonitorGpu,
+                        outcome,
+                        effective(page_interval),
+                    );
                 }
                 // A valid core sample may still lack metadata. Retry it on the
                 // next regular system tick until there is a value to reuse.
@@ -1431,6 +1489,9 @@ async fn sample_loop(
         if outcome == Outcome::Success {
             if run_system && started.elapsed() >= effective(system_interval) {
                 last_system_started = Some(Instant::now());
+            }
+            if page_due && started.elapsed() >= effective(page_interval) {
+                last_page_started = last_system_started;
             }
             if run_processes && started.elapsed() >= effective(processes_interval) {
                 last_processes_started = Some(Instant::now());
@@ -2298,22 +2359,28 @@ fi
             requests,
             opens: Default::default(),
         });
-        let mount =
-            || registry.start_test_profiler("backoff", sampler.clone(), Some(updates.clone()));
-        assert!(mount());
+        let mount = |owner: &ProfilerRegistry| {
+            owner.start_test_profiler("backoff", sampler.clone(), Some(updates.clone()))
+        };
+        let mut owner = registry.clone();
+        assert!(mount(&owner));
         let start = tokio::time::Instant::now();
         for second in [0, 10, 30] {
             let (_, reply) = samples.recv().await.unwrap();
             assert_eq!(start.elapsed(), Duration::from_secs(second));
             reply.send(Ok("===END===\n".into())).unwrap();
             updated.recv().await.unwrap();
-            assert!(!registry.request_refresh("backoff"));
+            assert!(!owner.request_refresh("backoff"));
             if second == 0 {
-                registry.stop("backoff");
-                assert!(mount());
+                owner.stop("backoff");
+                owner = registry.with_shared_sampling_sessions();
+                assert!(mount(&owner));
             }
         }
-        assert_eq!(registry.state("backoff"), Some(ProfilerState::Degraded));
+        assert_eq!(owner.state("backoff"), Some(ProfilerState::Degraded));
+        owner.stop("backoff");
+        assert!(mount(&registry));
+        assert!(!registry.request_refresh("backoff"));
         assert!(
             tokio::time::timeout(Duration::from_secs(600), samples.recv())
                 .await
@@ -2622,6 +2689,66 @@ fi
                 Handle::current(),
             )
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn quick_monitor_accelerates_only_system_reads_and_preserves_page_deadlines_on_retry() {
+        let page = ProfilerRegistry::new();
+        let (requests, mut samples) = mpsc::unbounded_channel();
+        let (tx, mut updates) = mpsc::channel(1);
+        let sampler = Arc::new(ControlledSampler {
+            requests,
+            opens: Default::default(),
+        });
+        let config = ResourceSamplingConfig {
+            sample_interval_secs: 60,
+            processes: false,
+            containers: false,
+            ..Default::default()
+        };
+        page.start_with_sampler_on_config(
+            "host",
+            sampler.clone(),
+            "Linux",
+            config,
+            Some(tx),
+            Handle::current(),
+        );
+        let mut demand = None;
+        let start = Instant::now();
+        for second in [0, 2, 4, 6, 60] {
+            let (command, reply) = tokio::time::timeout(Duration::from_secs(61), samples.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(start.elapsed(), Duration::from_secs(second));
+            let full = second == 0 || second == 60;
+            assert_eq!(command.contains("===GPUS==="), full);
+            assert_eq!(command.contains("===DOCKER==="), full);
+            if second == 4 {
+                reply.send(Ok("===END===\n".into())).unwrap();
+                updates.recv().await.unwrap();
+                demand = None;
+                continue;
+            }
+            let extra = if full {
+                "===GPUS===\n0\tA100\t76\t20480\t40960\n===DOCKER===\n===DOCKER_END===\n"
+            } else {
+                ""
+            };
+            reply
+                .send(Ok(format!("===CPU_DIRECT===\n{second}\n{extra}===END===")))
+                .unwrap();
+            updates.recv().await.unwrap();
+            let sample = page.latest("host").unwrap();
+            assert_eq!(sample.cpu_percent, Some(second as f64));
+            assert_eq!(sample.gpus[0].name, "A100");
+            if second == 0 {
+                page.share_monitor_interval("host", 2, &mut demand);
+            }
+        }
+        assert_eq!(sampler.opens.load(Ordering::SeqCst), 1);
+        page.stop("host");
     }
 
     #[tokio::test]

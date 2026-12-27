@@ -100,13 +100,7 @@ impl HostToolsEntity {
             .and_then(|bytes| serde_json::from_slice(bytes).ok());
         let snapshot = cached.unwrap_or_else(|| {
             // Only consult panel data owned by this exact route and policy.
-            if host
-                .page_transport
-                .as_ref()
-                .is_some_and(|(owner, t)| owner == &id && t == &transport)
-                && router.node_id_for_connection(&id).as_ref() == Some(node)
-                && settings == self.monitoring
-            {
+            if host.owns_page_snapshot(node, &id, &transport) && settings == self.monitoring {
                 self.ai_snapshot(&id, resource)
             } else {
                 Value::Null

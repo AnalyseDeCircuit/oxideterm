@@ -4,7 +4,7 @@ use oxideterm_gpui_terminal_tools::broadcast::{BroadcastAction, BroadcastHost, B
 
 use super::*;
 use oxideterm_gpui_command_sender::toolbar::{
-    COMMAND_BAR_BG_ALPHA, COMMAND_BAR_BORDER_ALPHA, ToolbarAction,
+    BarButton, Buttons, COMMAND_BAR_BG_ALPHA, COMMAND_BAR_BORDER_ALPHA, ToolbarAction,
 };
 use oxideterm_gpui_terminal_tools::{
     bar::{BarContent, BarEvent, BarHost, CaptureAction, TerminalBar, capture_menu},
@@ -221,6 +221,18 @@ impl WorkspaceApp {
             (project_tasks_enabled && self.terminal_tools.read(cx).project_panel_open())
                 .then(|| self.tool_panel(PanelKind::Project, cx).into_any_element()),
         ];
+        let buttons = Buttons::new(
+            &self
+                .settings_store
+                .settings()
+                .sidebar_ui
+                .hidden_toolbar_items
+                .terminal,
+        );
+        let quick_monitor = buttons
+            .shows(BarButton::QuickMonitor)
+            .then(|| self.terminal_quick_monitor(cx))
+            .flatten();
         TerminalBar {
             tokens: self.tokens,
             i18n: self.i18n.clone(),
@@ -232,14 +244,8 @@ impl WorkspaceApp {
             divider: self.workspace_chrome_divider(),
             host: Box::new(ToolWindow(cx.weak_entity())),
             content: BarContent {
-                buttons: oxideterm_gpui_command_sender::toolbar::Buttons::new(
-                    &self
-                        .settings_store
-                        .settings()
-                        .sidebar_ui
-                        .hidden_toolbar_items
-                        .terminal,
-                ),
+                buttons,
+                quick_monitor,
                 overlays,
                 directory: cwd_supported.then(|| {
                     (
