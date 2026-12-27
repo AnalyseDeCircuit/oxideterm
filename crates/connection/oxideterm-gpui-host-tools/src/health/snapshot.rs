@@ -406,13 +406,14 @@ impl SnapshotDetails {
                     .child(message)
                     .into_any_element()
             } else {
-                host_tools_center_state(
+                host_tools_center_message(
                     "lucide/alert-triangle.svg",
                     tokens.ui.error,
                     message,
                     text,
                     cx,
                 )
+                .into_any_element()
             })
             .child(actions)
             .when(expanded && self.failed(), |body| {
