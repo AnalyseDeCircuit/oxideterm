@@ -27,5 +27,4 @@ tempfile = "3.23"
 tracing.workspace = true
 zip.workspace = true
 
-[dev-dependencies]
 tokio.workspace = true

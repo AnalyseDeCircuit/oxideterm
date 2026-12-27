@@ -1092,6 +1092,29 @@ impl PluginWorkspaceEntity {
             &self.manager_delivery_rx,
             delivery::USER_ACTION_DELIVERY_BUDGET,
         );
+        // Byte counters only repaint the manager, never the entire workspace.
+        if !drain.items.is_empty()
+            && drain.items.iter().all(|item| {
+                matches!(
+                    item,
+                    plugin_manager::NativePluginManagerDelivery::DownloadProgress { .. }
+                )
+            })
+        {
+            for item in drain.items {
+                if let plugin_manager::NativePluginManagerDelivery::DownloadProgress {
+                    ticket,
+                    received,
+                    total,
+                } = item
+                    && let Some(task) = self.manager_state.preparation_mut(ticket)
+                {
+                    task.progress = Some((received, total));
+                }
+            }
+            cx.emit(InstallProgress);
+            return drain.outcome.backlog_remaining;
+        }
         if !drain.items.is_empty() {
             if drain.items.iter().any(|delivery| {
                 matches!(

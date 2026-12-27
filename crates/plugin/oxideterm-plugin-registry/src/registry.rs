@@ -25,6 +25,7 @@ pub struct NativePluginRegistry {
     contributions: NativePluginContributionStore,
     config: NativePluginGlobalConfig,
     config_path: PathBuf,
+    catalog: Option<std::sync::Arc<NativePluginRegistryIndex>>,
     // The next snapshot can withdraw a correction without changing package files.
     package_engines: HashMap<String, Option<oxideterm_plugin_manifest::NativePluginEngines>>,
     catalog_tags: HashMap<String, Vec<String>>,
@@ -88,7 +89,70 @@ impl NativePluginRegistry {
         registry
     }
 
+    pub fn install_catalog(&self) -> Option<std::sync::Arc<NativePluginRegistryIndex>> {
+        self.catalog.clone()
+    }
+
+    /// Merge into the current configuration, not the one observed before downloading.
+    pub fn accept_install(&mut self, receipt: PluginInstallReceipt) {
+        let PluginInstallReceipt {
+            result,
+            effective,
+            runtime,
+            warnings,
+        } = receipt;
+        let mut manifest = result.manifest;
+        let id = manifest.id.clone();
+        let dir = native_plugins_dir_from_config_path(&self.config_path).join(&id);
+        self.package_engines.remove(&id);
+        if manifest.engines != effective {
+            self.package_engines
+                .insert(id.clone(), manifest.engines.take());
+            manifest.engines = effective;
+        }
+        let config = self.config.plugins.get(&id).cloned().unwrap_or_default();
+        let state = native_plugin_state_for_manifest(&manifest, &runtime, &config);
+        self.diagnostics.retain(|d| d.plugin_dir != dir);
+        let suffix = self.diagnostics.len() - self.manager_diagnostics;
+        self.diagnostics.splice(
+            suffix..suffix,
+            warnings
+                .into_iter()
+                .map(|message| native_plugin_diagnostic(&dir, Some(id.clone()), message)),
+        );
+        self.plugins
+            .retain(|p| p.manifest.id != id && p.install_dir != dir);
+        self.plugins.push(NativePluginInfo {
+            manifest,
+            install_dir: dir,
+            runtime_plan: runtime,
+            config,
+            state,
+        });
+        self.plugins.sort_by(|a, b| {
+            a.manifest
+                .name
+                .cmp(&b.manifest.name)
+                .then_with(|| a.manifest.id.cmp(&b.manifest.id))
+        });
+        self.security_key_index = self
+            .plugins
+            .iter()
+            .position(|p| p.manifest.id == "com.oxideterm.auth.fido2");
+        let mut contributions = NativePluginContributionStore::from_plugins(&self.plugins);
+        for p in &self.plugins {
+            if matches!(
+                p.state,
+                NativePluginState::Loading | NativePluginState::Active
+            ) {
+                contributions.copy_runtime_plugin_from(&self.contributions, &p.manifest.id);
+            }
+        }
+        self.contributions = contributions;
+    }
+
     fn apply_catalog(&mut self, catalog: &NativePluginRegistryIndex) -> Vec<String> {
+        self.catalog = Some(std::sync::Arc::new(catalog::summaries(catalog)));
         self.catalog_languages = catalog
             .plugins
             .iter()
@@ -115,6 +179,13 @@ impl NativePluginRegistry {
         let mut changed = Vec::new();
         for plugin in &mut self.plugins {
             let id = &plugin.manifest.id;
+            // An unavailable history is not a withdrawal of a verified correction.
+            if by_id
+                .get(id.as_str())
+                .is_some_and(|entry| entry.history_pending())
+            {
+                continue;
+            }
             let correction = by_id
                 .get(id.as_str())
                 .and_then(|entry| compatibility::catalog_engines(entry, &plugin.manifest.version));
@@ -647,8 +718,8 @@ impl NativePluginRegistry {
         let archive_format = native_plugin_archive_format(package_bytes)?;
         let staging_dir = tempfile::tempdir()
             .map_err(|error| format!("Failed to create plugin inspection staging dir: {error}"))?;
-        extract_native_plugin_archive(package_bytes, staging_dir.path())?;
-        let (_, manifest) = validate_native_plugin_staged_package(staging_dir.path())?;
+        extract_native_plugin_archive(package_bytes, staging_dir.path()).map_err(|e| e.message)?;
+        let (_, manifest, _, _) = validate_native_plugin_staged_package(staging_dir.path())?;
         Ok(NativePluginPackagePreview {
             manifest,
             sha256: native_plugin_sha256_hex(package_bytes),
@@ -713,13 +784,43 @@ impl NativePluginRegistry {
         load_catalog_cache(settings_path, &ids)
     }
 
+    pub fn cache_marketplace_refresh(
+        settings: &Path,
+        index: &NativePluginRegistryIndex,
+        installed: &[String],
+    ) -> Result<(), String> {
+        let mut summary = catalog::summaries(index);
+        if index
+            .plugins
+            .iter()
+            .any(|e| e.history_pending() && installed.contains(&e.id))
+            && let Some(previous) = load_catalog_cache(settings, &[])?
+        {
+            for (saved, received) in summary.plugins.iter_mut().zip(&index.plugins) {
+                if received.history_pending()
+                    && installed.contains(&received.id)
+                    && let Some(old) = previous.plugins.iter().find(|p| p.id == received.id)
+                {
+                    *saved = old.clone();
+                }
+            }
+        }
+        Self::write_catalog_summary(settings, &summary)
+    }
+
     pub fn cache_official_catalog(
         settings_path: &Path,
         catalog: &NativePluginRegistryIndex,
     ) -> Result<(), String> {
         validate_native_plugin_registry(catalog)?;
-        let summary = catalog::summaries(catalog);
-        let bytes = serde_json::to_vec(&summary).map_err(|error| error.to_string())?;
+        Self::write_catalog_summary(settings_path, &catalog::summaries(catalog))
+    }
+
+    fn write_catalog_summary(
+        settings_path: &Path,
+        summary: &NativePluginRegistryIndex,
+    ) -> Result<(), String> {
+        let bytes = serde_json::to_vec(summary).map_err(|error| error.to_string())?;
         if bytes.len() as u64 > NATIVE_PLUGIN_REGISTRY_MAX_BYTES {
             return Err("Plugin catalog cache exceeds size limit".into());
         }
@@ -739,6 +840,80 @@ impl NativePluginRegistry {
             )
         })?;
         resolve_registry_package_for_target(entry, host_target)
+    }
+
+    /// Resolve both badges and the install target in a single pass. The listing
+    /// only needs one asset, never the package matrix for every platform.
+    pub fn marketplace_listing(
+        entry: &NativePluginRegistryEntry,
+    ) -> (NativePluginRegistryEntry, Option<(String, String)>) {
+        let mut listing = catalog::metadata(entry);
+        listing.version = entry.version.clone();
+        listing.engines = entry.engines.clone();
+        listing.min_oxideterm_version = entry.min_oxideterm_version.clone();
+        let (Some(target), Ok(host)) = (
+            native_plugin_host_target(),
+            semver::Version::parse(oxideterm_environment::app_version()),
+        ) else {
+            return (listing, None);
+        };
+        if entry.releases.is_empty() {
+            listing
+                .packages
+                .extend(resolve_registry_package_for_target(entry, target).ok());
+            let newer = (!listing.packages.is_empty()
+                && !registry_entry_supports_version(entry, &host))
+            .then(|| {
+                let requirement = entry
+                    .engines
+                    .as_ref()
+                    .and_then(|e| e.oxideterm.clone())
+                    .or_else(|| {
+                        entry
+                            .min_oxideterm_version
+                            .as_ref()
+                            .map(|s| format!(">={s}"))
+                    })
+                    .unwrap_or_default();
+                (entry.version.clone(), requirement)
+            });
+            return (listing, newer);
+        }
+        let (compatible, latest) = release_pair(entry, &host, target);
+        let newer = latest
+            .filter(|last| {
+                compatible.is_none_or(|c| native_plugin_version_is_newer(&last.version, &c.version))
+            })
+            .map(|last| {
+                (
+                    last.version.clone(),
+                    last.effective_engines()
+                        .oxideterm
+                        .clone()
+                        .unwrap_or_default(),
+                )
+            });
+        if let Some(selected) = compatible.or(latest) {
+            listing.version = selected.version.clone();
+            listing.engines = Some(selected.effective_engines().clone());
+            listing.min_oxideterm_version = None;
+            listing.packages.extend(
+                selected
+                    .packages
+                    .iter()
+                    .find(|p| p.target == target)
+                    .or_else(|| {
+                        selected
+                            .packages
+                            .iter()
+                            .find(|p| p.target == PORTABLE_PLUGIN_PACKAGE_TARGET)
+                    })
+                    .cloned(),
+            );
+        }
+        // A resolved history with no matching target is unavailable, not loading.
+        listing.history = None;
+        (listing, newer)
     }
 
     /// Returns the highest release usable by both this app and this platform.
@@ -806,8 +981,7 @@ impl NativePluginRegistry {
         checksum: Option<&str>,
         overwrite: bool,
     ) -> Result<NativePluginUrlInstallResult, String> {
-        let bytes = download_native_plugin_package(download_url).await?;
-        install_native_plugin_package_bytes(settings_path, &bytes, checksum, overwrite, None)
+        Self::install_url(settings_path, None, download_url, checksum, overwrite).await
     }
 
     /// Installs a marketplace package only after its catalog identity and
@@ -822,14 +996,71 @@ impl NativePluginRegistry {
         if checksum.trim().is_empty() {
             return Err("Marketplace plugin package is missing SHA-256".to_string());
         }
-        let bytes = download_native_plugin_package(download_url).await?;
-        install_native_plugin_package_bytes(
+        Self::install_url(
             settings_path,
-            &bytes,
+            Some(expected_id),
+            download_url,
             Some(checksum),
             overwrite,
-            Some(expected_id),
         )
+        .await
+    }
+
+    async fn install_url(
+        settings: &Path,
+        id: Option<&str>,
+        url: &str,
+        checksum: Option<&str>,
+        overwrite: bool,
+    ) -> Result<NativePluginUrlInstallResult, String> {
+        let package = Self::prepare_plugin_url(
+            settings.to_owned(),
+            id.map(str::to_owned),
+            None,
+            url,
+            checksum,
+            None,
+            |_, _| {},
+        )
+        .await
+        .map_err(|e| format!("Package preparation failed: {e:?}"))?;
+        tokio::task::spawn_blocking(move || package.commit(overwrite).map(|r| r.result))
+            .await
+            .map_err(|_| "Plugin installation interrupted".to_string())?
+    }
+
+    pub async fn prepare_plugin_url(
+        settings: PathBuf,
+        expected_id: Option<String>,
+        release: Option<(String, Option<u64>)>,
+        url: &str,
+        checksum: Option<&str>,
+        catalog: Option<std::sync::Arc<NativePluginRegistryIndex>>,
+        progress: impl FnMut(u64, Option<u64>),
+    ) -> Result<PreparedPluginInstall, PackageFailure> {
+        if expected_id.is_some() && checksum.is_none_or(|digest| digest.trim().is_empty()) {
+            return Err(PackageFailure::Integrity);
+        }
+        let (bytes, actual) =
+            download_native_plugin_package(url, release.as_ref().and_then(|r| r.1), progress)
+                .await?;
+        if let Some(expected) = checksum {
+            verify_native_plugin_checksum(&actual, expected)
+                .map_err(|_| PackageFailure::Integrity)?;
+        }
+        tokio::task::spawn_blocking(move || {
+            PreparedPluginInstall::stage(
+                &settings,
+                &bytes,
+                actual,
+                expected_id.as_deref(),
+                release.as_ref().map(|r| r.0.as_str()),
+                catalog.as_deref(),
+            )
+            .map_err(|(kind, _)| kind)
+        })
+        .await
+        .map_err(|_| PackageFailure::Internal)?
     }
 
     #[allow(dead_code)]
@@ -1279,37 +1510,65 @@ impl NativePluginRegistry {
     }
 }
 
-async fn download_native_plugin_package(download_url: &str) -> Result<Vec<u8>, String> {
-    validate_native_plugin_package_url(download_url)?;
-    let client = oxideterm_network_proxy::application_http_client_builder()
-        .map_err(|error| format!("Failed to apply application proxy: {error}"))?
+async fn download_native_plugin_package(
+    url: &str,
+    expected_size: Option<u64>,
+    mut progress: impl FnMut(u64, Option<u64>),
+) -> Result<(Vec<u8>, String), PackageFailure> {
+    use PackageFailure::*;
+    validate_native_plugin_package_url(url).map_err(|_| Internal)?;
+    let client = oxideterm_network_proxy::application_http_client().map_err(|_| Network)?;
+    let transport = |e: reqwest::Error| if e.is_timeout() { Timeout } else { Network };
+    let mut response = client
+        .get(url)
         .timeout(std::time::Duration::from_secs(120))
-        .build()
-        .map_err(|error| format!("Failed to create HTTP client: {error}"))?;
-    let response = client
-        .get(download_url)
         .send()
         .await
-        .map_err(|error| format!("Failed to download plugin: {error}"))?;
+        .map_err(transport)?
+        .error_for_status()
+        .map_err(transport)?;
     if !response.status().is_success() {
-        return Err(format!(
-            "Download returned HTTP {}",
-            response.status().as_u16()
-        ));
+        return Err(Network);
     }
-    if let Some(content_length) = response.content_length()
-        && content_length > PLUGIN_PACKAGE_MAX_BYTES
+    let size = expected_size.or_else(|| response.content_length());
+    if size.is_some_and(|len| len > PLUGIN_PACKAGE_MAX_BYTES)
+        || response
+            .content_length()
+            .is_some_and(|len| len > PLUGIN_PACKAGE_MAX_BYTES)
     {
-        return Err(format!(
-            "Plugin package too large: {} bytes (max {} bytes)",
-            content_length, PLUGIN_PACKAGE_MAX_BYTES
-        ));
+        return Err(TooLarge);
     }
-    response
-        .bytes()
-        .await
-        .map(|bytes| bytes.to_vec())
-        .map_err(|error| format!("Failed to read download body: {error}"))
+    let mut bytes = Vec::with_capacity(size.unwrap_or(0) as usize);
+    let mut digest = Sha256::new();
+    let mut last = std::time::Instant::now();
+    let mut reported = 0;
+    while let Some(chunk) = response.chunk().await.map_err(transport)? {
+        let received = bytes.len() as u64 + chunk.len() as u64;
+        if received > PLUGIN_PACKAGE_MAX_BYTES {
+            return Err(TooLarge);
+        }
+        if expected_size.is_some_and(|len| received > len) {
+            return Err(Integrity);
+        }
+        digest.update(&chunk);
+        bytes.extend_from_slice(&chunk);
+        if last.elapsed() >= std::time::Duration::from_millis(100) {
+            progress(received, size);
+            reported = received;
+            last = std::time::Instant::now();
+        }
+    }
+    let received = bytes.len() as u64;
+    if expected_size.is_some_and(|n| n != received) {
+        return Err(Integrity);
+    }
+    if received == 0 {
+        return Err(Invalid);
+    }
+    if reported != received {
+        progress(received, size);
+    }
+    Ok((bytes, format!("{:x}", digest.finalize())))
 }
 
 fn resolve_registry_package_for_target(
@@ -1394,29 +1653,54 @@ fn matching_release<'a>(
     target: &str,
     require_compatible: bool,
 ) -> Option<&'a NativePluginRegistryRelease> {
-    entry
-        .releases
-        .iter()
-        .filter(|release| {
-            release.packages.iter().any(|package| {
-                package.target == target || package.target == PORTABLE_PLUGIN_PACKAGE_TARGET
-            })
-        })
-        .filter(|release| {
-            !require_compatible
-                || release
-                    .effective_engines()
-                    .oxideterm
-                    .as_deref()
-                    .is_some_and(|requirement| host_version_matches(Some(requirement), host))
-        })
-        .filter_map(|release| {
-            semver::Version::parse(&release.version)
-                .ok()
-                .map(|version| (version, release))
-        })
-        .max_by(|(left, _), (right, _)| left.cmp_precedence(right))
-        .map(|(_, release)| release)
+    let (compatible, latest) = release_pair(entry, host, target);
+    if require_compatible {
+        compatible
+    } else {
+        latest
+    }
+}
+
+fn release_pair<'a>(
+    entry: &'a NativePluginRegistryEntry,
+    host: &semver::Version,
+    target: &str,
+) -> (
+    Option<&'a NativePluginRegistryRelease>,
+    Option<&'a NativePluginRegistryRelease>,
+) {
+    let mut latest = None;
+    let mut compatible = None;
+    for release in &entry.releases {
+        if !release
+            .packages
+            .iter()
+            .any(|p| p.target == target || p.target == PORTABLE_PLUGIN_PACKAGE_TARGET)
+        {
+            continue;
+        }
+        let Ok(version) = semver::Version::parse(&release.version) else {
+            continue;
+        };
+        let newer = |candidate: &Option<(semver::Version, &NativePluginRegistryRelease)>| {
+            candidate
+                .as_ref()
+                .is_none_or(|(other, _)| !version.cmp_precedence(other).is_lt())
+        };
+        if newer(&compatible)
+            && release
+                .effective_engines()
+                .oxideterm
+                .as_deref()
+                .is_some_and(|req| host_version_matches(Some(req), host))
+        {
+            compatible = Some((version.clone(), release));
+        }
+        if newer(&latest) {
+            latest = Some((version, release));
+        }
+    }
+    (compatible.map(|(_, r)| r), latest.map(|(_, r)| r))
 }
 
 pub(crate) fn validate_native_plugin_registry(

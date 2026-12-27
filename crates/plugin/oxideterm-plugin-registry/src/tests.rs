@@ -1248,6 +1248,17 @@ fn plugin_package_install_supports_flat_nested_conflict_and_updates() {
     assert!(!result.replaced_existing);
     assert_eq!(result.checksum, native_plugin_sha256_hex(&flat_package));
 
+    // Simulate interruption after moving the old version, before publishing its replacement.
+    let root = native_plugins_dir(&settings_path);
+    let live = root.join("com.example.demo");
+    let backup = root.join(".install-previous-com.example.demo");
+    fs::write(root.join(".install-pending"), b"com.example.demo").unwrap();
+    fs::rename(&live, &backup).unwrap();
+    let recovered = NativePluginRegistry::discover(&settings_path);
+    assert_eq!(recovered.plugins()[0].install_dir, live);
+    assert_eq!(fs::read_to_string(live.join("README.md")).unwrap(), "demo");
+    assert!(!backup.exists());
+
     let conflict = NativePluginRegistry::install_plugin_package_from_bytes(
         &settings_path,
         &flat_package,
@@ -1578,6 +1589,15 @@ fn plugin_package_rejects_zip_slip_and_checksum_mismatch_without_replacing_exist
     )
     .unwrap_err();
     assert!(checksum_error.contains("Checksum mismatch"));
+    let wrong_version = PreparedPluginInstall::stage(
+        &settings_path,
+        &replacement,
+        String::new(),
+        Some("com.example.demo"),
+        Some("2.1.0"),
+        None,
+    );
+    assert!(matches!(wrong_version, Err((PackageFailure::Integrity, _))));
     let registry = NativePluginRegistry::discover(&settings_path);
     assert_eq!(registry.plugins()[0].manifest.version, "1.0.0");
     let _ = fs::remove_dir_all(temp_dir);

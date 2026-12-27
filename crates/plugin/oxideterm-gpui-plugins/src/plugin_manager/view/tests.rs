@@ -113,6 +113,7 @@ fn plugin_manager_exposes_separate_accessible_actions_for_repeated_rows(cx: &mut
                 })).unwrap();
                 manager.marketplace_entries.push(entry);
                 manager.enqueue_install(NativePluginInstallRequest {
+                    preparation: None, release: None,
                     expected_id: Some(id.into()),
                     download_url: Zeroizing::new("https://example.invalid/plugin.zip".into()),
                     checksum: None,

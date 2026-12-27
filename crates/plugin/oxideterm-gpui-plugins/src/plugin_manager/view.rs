@@ -113,10 +113,17 @@ impl PluginViews {
             panel.update(cx, |panel, _| panel.frame = frame);
             return panel.clone().into_any_element();
         }
-        let panel = cx.new(|_| ManagerPanel {
-            frame,
-            plugin_entity: plugins.clone(),
-            host: Box::new(host),
+        let panel = cx.new(|cx: &mut Context<ManagerPanel>| {
+            cx.subscribe(
+                plugins,
+                |_, _, _: &crate::plugin_entity::InstallProgress, cx| cx.notify(),
+            )
+            .detach();
+            ManagerPanel {
+                frame,
+                plugin_entity: plugins.clone(),
+                host: Box::new(host),
+            }
         });
         self.manager = Some(panel.clone());
         panel.into_any_element()
@@ -218,15 +225,23 @@ impl ManagerPanel {
                         this.update_plugin_manager_state(cx, |manager| {
                             manager.cancel_queued_install(id.as_deref())
                         });
+                        this.host.dispatch(ManagerRequest::ProcessQueue, cx);
+                        cx.notify();
+                    }
+                    ManagerAction::RetryHistory(id) => {
+                        this.plugin_entity
+                            .update(cx, |entity, _| entity.retry_history(&id));
                         cx.notify();
                     }
                     ManagerAction::Install {
                         expected_id,
+                        release,
                         download_url,
                         checksum,
                         overwrite,
                     } => this.start_native_plugin_package_install(
                         Some(expected_id),
+                        Some(release),
                         download_url,
                         Some(checksum),
                         overwrite,

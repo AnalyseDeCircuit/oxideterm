@@ -19,7 +19,7 @@ impl ManagerPanel {
                     .pending_overwrite
                     .as_ref()
                     .map(|pending| pending.plugin_id.clone()),
-                manager.available_updates.clone(),
+                !manager.available_updates.is_empty(),
             )
         };
         self.manager_style()
@@ -98,6 +98,7 @@ impl ManagerPanel {
                                             });
                                         this.start_native_plugin_package_install(
                                             None,
+                                            None,
                                             download_url,
                                             checksum,
                                             false,
@@ -166,9 +167,7 @@ impl ManagerPanel {
                                         false,
                                         cx.listener(|this, _event, _window, cx| {
                                             this.update_plugin_manager_state(cx, |manager| {
-                                                manager.pending_overwrite = None;
-                                                manager.operation_status =
-                                                    NativePluginManagerOperationStatus::Idle;
+                                                manager.resolve_conflict(false);
                                             });
                                             this.host.dispatch(ManagerRequest::ProcessQueue, cx);
                                             cx.notify();
@@ -179,20 +178,11 @@ impl ManagerPanel {
                                         self.frame.i18n.t("plugin.url_conflict_confirm"),
                                         self.plugin_entity.read(cx).manager_operation_in_flight(),
                                         cx.listener(|this, _event, _window, cx| {
-                                            let pending = this
-                                                .update_plugin_manager_state(cx, |manager| {
-                                                    manager.pending_overwrite.take()
-                                                });
-                                            let Some(pending) = pending else {
-                                                return;
-                                            };
-                                            this.start_native_plugin_package_install(
-                                                pending.expected_id,
-                                                pending.download_url,
-                                                pending.checksum,
-                                                true,
-                                                cx,
-                                            );
+                                            this.update_plugin_manager_state(cx, |manager| {
+                                                manager.resolve_conflict(true)
+                                            });
+                                            this.host.dispatch(ManagerRequest::ProcessQueue, cx);
+                                            cx.notify();
                                         }),
                                     ),
                             ],
@@ -200,11 +190,12 @@ impl ManagerPanel {
                 )
             })
             .child(self.render_native_plugin_registry_fetch_row(cx))
-            .when(!available_updates.is_empty(), |panel| {
+            .when(available_updates, |panel| {
                 let view = self.manager_view(cx);
                 panel.child(
                     div().w_full().flex().flex_col().gap(px(8.0)).children(
-                        available_updates
+                        self.plugin_manager_state(cx)
+                            .available_updates
                             .iter()
                             .map(|entry| view.render_native_plugin_update_row(entry)),
                     ),
@@ -355,6 +346,7 @@ impl ManagerPanel {
     pub(super) fn start_native_plugin_package_install(
         &mut self,
         expected_id: Option<String>,
+        release: Option<(String, Option<u64>)>,
         download_url: Zeroizing<String>,
         checksum: Option<String>,
         overwrite: bool,
@@ -381,6 +373,8 @@ impl ManagerPanel {
         }
         self.update_plugin_manager_state(cx, |manager| {
             manager.enqueue_install(NativePluginInstallRequest {
+                release,
+                preparation: None,
                 expected_id,
                 download_url,
                 checksum,

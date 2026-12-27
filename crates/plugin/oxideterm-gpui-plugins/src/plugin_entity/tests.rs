@@ -285,14 +285,21 @@ fn install_queue_serializes_requests_and_continues_after_failure(cx: &mut TestAp
             .build()
             .unwrap(),
     );
+    let id = "com.oxideterm.language.elixir";
+    let dir = plugin_host::native_plugins_dir(&settings).join(id);
+    std::fs::create_dir_all(&dir).unwrap();
+    let old = serde_json::json!({"id":id, "name":"Old", "version":"0.0.1"}).to_string();
+    std::fs::write(dir.join("plugin.json"), &old).unwrap();
     let entity = cx.new(|cx| {
         PluginWorkspaceEntity::new(
             runtime.clone(),
-            plugin_host::NativePluginRegistry::default(),
+            plugin_host::NativePluginRegistry::discover(&settings),
             cx,
         )
     });
     let request = |id: &str| plugin_manager::NativePluginInstallRequest {
+        release: None,
+        preparation: None,
         expected_id: Some(id.into()),
         download_url: Zeroizing::new("invalid URL containing synthetic-secret".into()),
         checksum: Some(
@@ -311,26 +318,54 @@ fn install_queue_serializes_requests_and_continues_after_failure(cx: &mut TestAp
                 .manager_state
                 .enqueue_install(request("com.example.cancelled"))
         );
-        assert!(
-            entity
-                .manager_state
-                .enqueue_install(request("com.example.next"))
-        );
+        // The server accepts exactly one request. A confirmation that downloads
+        // again instead of consuming the verified staging tree cannot succeed.
+        use sha2::Digest;
+        let package =
+            include_bytes!("../../../../editor/oxideterm-editor-syntax/tests/fixtures/elixir.zip");
+        let server = runtime
+            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+            .unwrap();
+        let mut next = request(id);
+        next.download_url = Zeroizing::new(format!(
+            "http://{}/plugin.zip",
+            server.local_addr().unwrap()
+        ));
+        next.checksum = Some(format!("{:x}", sha2::Sha256::digest(package)));
+        runtime.spawn(async move {
+            use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+            let (mut socket, _) = server.accept().await.unwrap();
+            drop(server);
+            let mut lines = BufReader::new(&mut socket).lines();
+            while let Some(line) = lines.next_line().await.unwrap() {
+                if line.is_empty() {
+                    break;
+                }
+            }
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                package.len()
+            );
+            socket.write_all(head.as_bytes()).await.unwrap();
+            socket.write_all(package).await.unwrap();
+        });
+        assert!(entity.manager_state.enqueue_install(next));
         assert!(
             !entity
                 .manager_state
                 .enqueue_install(request("com.example.first"))
         );
-        let first = entity.take_next_package_install().unwrap();
-        assert_eq!(first.expected_id.as_deref(), Some("com.example.first"));
-        assert!(entity.start_package_install(
-            settings.clone(),
-            first.expected_id,
-            first.download_url,
-            first.checksum,
-            first.overwrite,
-            Vec::new()
-        ));
+        entity.prepare_install_queue(&settings);
+        assert_eq!(
+            entity
+                .manager_state
+                .install_queue
+                .iter()
+                .filter(|r| r.preparation.is_some())
+                .map(|r| r.expected_id.as_deref().unwrap())
+                .collect::<Vec<_>>(),
+            ["com.example.first", "com.example.cancelled"]
+        );
         assert!(entity.take_next_package_install().is_none());
         assert!(
             !entity
@@ -344,7 +379,7 @@ fn install_queue_serializes_requests_and_continues_after_failure(cx: &mut TestAp
             .cancel_queued_install(Some("com.example.cancelled"));
         entity.manager_delivery_tx.wake()
     });
-    // Wait for the actual installer result, without a network server or timing sleeps.
+    // The invalid URL fails without making a network request.
     runtime.block_on(async {
         tokio::time::timeout(Duration::from_secs(5), wake.wait())
             .await
@@ -354,28 +389,88 @@ fn install_queue_serializes_requests_and_continues_after_failure(cx: &mut TestAp
     entity.update(cx, |entity, cx| {
         entity.drain_manager_deliveries(cx);
     });
-    cx.run_until_parked();
+    // Keep this test as the sole foreground wake consumer for the whole queue.
     entity.update(cx, |entity, cx| {
             assert!(entity.take_next_package_install().is_none(), "Apply the result before starting another install");
             entity.apply_manager_deliveries(&settings, &I18n::new(Locale::En), cx);
             assert_eq!(entity.manager_state.failed_install_ids, HashSet::from(["com.example.first".into()]));
             assert!(matches!(&entity.manager_state.operation_status, plugin_manager::NativePluginManagerOperationStatus::Error(message) if message == "Install failed"));
-            let next = entity.take_next_package_install().unwrap();
-            assert_eq!(next.expected_id.as_deref(), Some("com.example.next"));
-            assert!(entity.take_next_package_install().is_none());
-            entity.manager_state.enqueue_install(request("com.example.after-conflict"));
-            entity.manager_state.pending_overwrite = Some(plugin_manager::NativePluginPendingOverwrite {
-                plugin_id: "com.example.conflict".into(), expected_id: None,
-                download_url: Zeroizing::new("https://example.invalid/?token=synthetic-secret".into()), checksum: None,
-            });
-            assert!(entity.take_next_package_install().is_none());
-            entity.manager_state.pending_overwrite = None;
-            assert_eq!(entity.take_next_package_install().unwrap().expected_id.as_deref(), Some("com.example.after-conflict"));
-            entity.manager_state.enqueue_install(request("com.example.shutdown"));
-            entity.begin_release_shutdown();
-            assert!(entity.manager_state.install_queue.is_empty());
-            assert!(entity.take_next_package_install().is_none());
+            assert_eq!(entity.manager_state.install_queue.front().unwrap().expected_id.as_deref(),Some(id));
+            entity.prepare_install_queue(&settings);
         });
+    let apply_next = |cx: &mut TestAppContext| {
+        runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(5), wake.wait())
+                .await
+                .unwrap();
+        });
+        entity.update(cx, |entity, cx| {
+            entity.drain_manager_deliveries(cx);
+            entity.apply_manager_deliveries(&settings, &I18n::new(Locale::En), cx);
+        });
+    };
+    loop {
+        apply_next(cx);
+        if entity.update(cx, |s, _| {
+            assert!(
+                s.manager_state
+                    .failed_install_ids
+                    .iter()
+                    .all(|name| name == "com.example.first")
+            );
+            assert!(s.take_next_package_install().is_none());
+            if s.manager_state.pending_overwrite.is_some() {
+                let progress = s
+                    .manager_state
+                    .install_queue
+                    .front()
+                    .unwrap()
+                    .preparation
+                    .as_ref()
+                    .unwrap()
+                    .progress;
+                assert!(matches!(progress,Some((done,Some(total))) if done==total && total>0));
+                true
+            } else {
+                false
+            }
+        }) {
+            break;
+        }
+    }
+    assert_eq!(
+        std::fs::read_to_string(dir.join("plugin.json")).unwrap(),
+        old
+    );
+    entity.update(cx, |s, _| {
+        s.manager_state.resolve_conflict(true);
+        let (package, overwrite) = s.take_next_package_install().unwrap();
+        assert_eq!(package.id(), id);
+        assert!(overwrite);
+        s.commit_prepared_install(package, overwrite, Vec::new());
+    });
+    apply_next(cx);
+    entity.update(cx, |entity, _| {
+        assert_eq!(
+            entity.registry().plugins()[0]
+                .manifest
+                .contributes
+                .as_ref()
+                .unwrap()
+                .language
+                .as_ref()
+                .unwrap()
+                .definition
+                .id,
+            "elixir"
+        );
+        entity
+            .manager_state
+            .enqueue_install(request("com.example.shutdown"));
+        entity.begin_release_shutdown();
+        assert!(entity.manager_state.install_queue.is_empty());
+        assert!(entity.take_next_package_install().is_none());
+    });
 }
 
 #[gpui::test]

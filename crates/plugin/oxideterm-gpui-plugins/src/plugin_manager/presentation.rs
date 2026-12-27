@@ -559,8 +559,10 @@ impl ManagerStyle<'_> {
 pub enum ManagerAction {
     Details(String),
     Cancel(Option<String>),
+    RetryHistory(String),
     Install {
         expected_id: String,
+        release: (String, Option<u64>),
         download_url: Zeroizing<String>,
         checksum: String,
         overwrite: bool,
@@ -598,53 +600,30 @@ impl ManagerView<'_> {
         has_background: bool,
     ) -> (bool, AnyElement) {
         let theme = self.tokens.ui;
-        let compatible = plugin_host::NativePluginRegistry::select_registry_release(entry);
-        let latest = plugin_host::NativePluginRegistry::latest_registry_release(entry);
-        let newer_requirement = latest
-            .as_ref()
-            .filter(|latest| {
-                !plugin_host::NativePluginRegistry::registry_entry_supports_current_version(latest)
-                    && compatible.as_ref().is_none_or(|selected| {
-                        plugin_host::NativePluginRegistry::registry_entry_is_update(
-                            latest,
-                            &selected.version,
-                        )
-                    })
-            })
-            .map(|latest| {
-                let requirement = latest
-                    .engines
-                    .as_ref()
-                    .and_then(|engines| engines.oxideterm.as_deref())
-                    .map(str::to_string)
-                    .or_else(|| {
-                        latest
-                            .min_oxideterm_version
-                            .as_ref()
-                            .map(|version| format!(">={version}"))
-                    })
-                    .unwrap_or_default();
-                self.i18n
-                    .t("plugin.marketplace_newer_requires")
-                    .replace("{{version}}", &latest.version)
-                    .replace("{{requirement}}", &requirement)
-            });
-        let entry = compatible.as_ref().or(latest.as_ref()).unwrap_or(entry);
+        let listing = self.entity.manager_state().listing(entry);
+        let entry = &listing.entry;
+        let newer_requirement = listing.newer.as_ref().map(|(version, requirement)| {
+            self.i18n
+                .t("plugin.marketplace_newer_requires")
+                .replace("{{version}}", version)
+                .replace("{{requirement}}", requirement)
+        });
         let installed_version = installed_version.map(str::to_owned);
-        let update_available = compatible.is_some()
-            && installed_version.as_deref().is_some_and(|version| {
-                plugin_host::NativePluginRegistry::registry_entry_is_update(entry, version)
-            });
-        let host_supported =
-            plugin_host::NativePluginRegistry::registry_entry_supports_current_host(entry);
+        let host_supported = !entry.packages.is_empty();
         let version_supported =
             plugin_host::NativePluginRegistry::registry_entry_supports_current_version(entry);
-        let package = plugin_host::NativePluginRegistry::resolve_registry_package(entry).ok();
-        let package_verified = package
-            .as_ref()
+        let update_available = host_supported
+            && version_supported
+            && installed_version.as_deref().is_some_and(|v| {
+                plugin_host::NativePluginRegistry::registry_entry_is_update(entry, v)
+            });
+        let package_verified = entry
+            .packages
+            .first()
             .is_some_and(|package| !package.checksum.trim().is_empty());
         let installed = installed_version.is_some();
-        let action_disabled = !host_supported
+        let action_disabled = self.entity.manager_state().catalog_preview
+            || !host_supported
             || !version_supported
             || !package_verified
             || (installed && !update_available)
@@ -654,11 +633,18 @@ impl ManagerView<'_> {
                 .pending_overwrite
                 .as_ref()
                 .is_some_and(|pending| pending.expected_id.as_deref() == Some(&entry.id));
-        let failed = self
-            .entity
-            .manager_state()
-            .failed_install_ids
-            .contains(&entry.id);
+        let retry_history = entry.history_pending()
+            && self
+                .entity
+                .manager_state()
+                .failed_histories
+                .contains(&entry.id);
+        let failed = retry_history
+            || self
+                .entity
+                .manager_state()
+                .failed_install_ids
+                .contains(&entry.id);
         let (action_label, action_icon) = if failed {
             (self.i18n.t("common.actions.retry"), LucideIcon::RefreshCw)
         } else if update_available {
@@ -717,7 +703,8 @@ impl ManagerView<'_> {
             .contains(&entry.id);
         let detail_id = entry.id.clone();
         let expected_id = entry.id.clone();
-        let package_for_install = package;
+        let version = entry.version.clone();
+        let package_for_install = listing.clone();
         let homepage = entry
             .homepage
             .as_deref()
@@ -751,14 +738,19 @@ impl ManagerView<'_> {
                     self.render_native_plugin_manager_button(
                         action_icon,
                         action_label,
-                        action_disabled,
+                        action_disabled && !retry_history,
                         {
                             let dispatch = self.dispatch.clone();
                             move |_, _, cx| {
-                                if let Some(package) = package_for_install.clone() {
+                                if retry_history {
+                                    dispatch(ManagerAction::RetryHistory(expected_id.clone()), cx);
+                                } else if let Some(package) =
+                                    package_for_install.entry.packages.first().cloned()
+                                {
                                     dispatch(
                                         ManagerAction::Install {
                                             expected_id: expected_id.clone(),
+                                            release: (version.clone(), package.size),
                                             download_url: Zeroizing::new(package.download_url),
                                             checksum: package.checksum,
                                             overwrite: installed,
@@ -814,6 +806,7 @@ impl ManagerView<'_> {
         let theme = self.tokens.ui;
         let package = plugin_host::NativePluginRegistry::resolve_registry_package(entry).ok();
         let expected_id = entry.id.clone();
+        let version = entry.version.clone();
         let package_available = package
             .as_ref()
             .is_some_and(|package| !package.checksum.trim().is_empty());
@@ -874,6 +867,7 @@ impl ManagerView<'_> {
                                             dispatch(
                                                 ManagerAction::Install {
                                                     expected_id: expected_id.clone(),
+                                                    release: (version.clone(), package.size),
                                                     download_url: Zeroizing::new(
                                                         package.download_url,
                                                     ),
@@ -902,6 +896,8 @@ impl ManagerView<'_> {
             .install_queue
             .iter()
             .position(|request| request.expected_id.as_deref() == id);
+        let preparation =
+            position.and_then(|index| manager.install_queue[index].preparation.as_ref());
         if !active && position.is_none() {
             return None;
         }
@@ -931,11 +927,26 @@ impl ManagerView<'_> {
         } else {
             Some(
                 content
-                    .child(
-                        self.i18n
+                    .child(match preparation {
+                        Some(job) if job.ready.is_some() => self.i18n.t("plugin.install_ready"),
+                        Some(job) => match job.progress {
+                            Some((done, Some(total))) if total > 0 => format!(
+                                "{} {}%",
+                                self.i18n.t("plugin.install_downloading"),
+                                (done * 100 / total).min(100)
+                            ),
+                            Some((done, _)) => format!(
+                                "{} {}",
+                                self.i18n.t("plugin.install_downloading"),
+                                format_local_archive_size(done)
+                            ),
+                            None => self.i18n.t("plugin.install_downloading"),
+                        },
+                        None => self
+                            .i18n
                             .t("plugin.install_queued")
                             .replace("{{position}}", &(position.unwrap() + 1).to_string()),
-                    )
+                    })
                     .child((self.button)(
                         LucideIcon::X,
                         PLUGIN_MANAGER_ACTION_ICON_SIZE,

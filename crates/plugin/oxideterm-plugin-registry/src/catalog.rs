@@ -306,42 +306,40 @@ impl NativePluginRegistry {
         settings: &Path,
         index: &mut NativePluginRegistryIndex,
         ids: &[String],
-    ) -> Result<(), String> {
+    ) {
         let requested = index
             .plugins
             .iter()
             .filter(|entry| ids.contains(&entry.id) && entry.history_pending())
             .cloned()
             .collect::<Vec<_>>();
-        for (_, result) in Self::fetch_registry_histories(settings, &requested).await {
-            let entry = result?;
-            if let Some(summary) = index
-                .plugins
-                .iter_mut()
-                .find(|summary| summary.id == entry.id)
+        Self::visit_histories(settings, requested, |_, result| {
+            if let Ok(entry) = result
+                && let Some(summary) = index
+                    .plugins
+                    .iter_mut()
+                    .find(|summary| summary.id == entry.id)
             {
                 *summary = entry;
             }
-        }
-        Ok(())
+        })
+        .await;
     }
 
-    pub async fn fetch_registry_histories(
+    pub async fn visit_histories(
         settings: &Path,
-        entries: &[NativePluginRegistryEntry],
-    ) -> Vec<(String, Result<NativePluginRegistryEntry, String>)> {
-        // Keep the buffered iterator independent of the borrowed slice's lifetime.
-        stream::iter(0..entries.len())
-            .map(move |index| async move {
-                let entry = &entries[index];
-                (
-                    entry.id.clone(),
-                    Self::fetch_registry_history(settings, entry).await,
-                )
+        entries: Vec<NativePluginRegistryEntry>,
+        mut receive: impl FnMut(NativePluginRegistryEntry, Result<NativePluginRegistryEntry, String>),
+    ) {
+        let mut pending = stream::iter(entries)
+            .map(|entry| async move {
+                let result = Self::fetch_registry_history(settings, &entry).await;
+                (entry, result)
             })
-            .buffer_unordered(4)
-            .collect()
-            .await
+            .buffer_unordered(4);
+        while let Some((entry, result)) = pending.next().await {
+            receive(entry, result);
+        }
     }
 }
 
@@ -478,6 +476,24 @@ mod tests {
         apply_catalog_compatibility(&mut manifest, &installed);
         assert_eq!(
             manifest.engines.unwrap().oxideterm.as_deref(),
+            Some(">=2.0.0, <3.0.0")
+        );
+        // A failed refresh of this installed item's history must not sever
+        // the durable reference to its last verified compatibility correction.
+        let mut partial = cached.clone();
+        partial.plugins[0].history.as_mut().unwrap().checksum =
+            format!("sha256:{}", "f".repeat(64));
+        NativePluginRegistry::cache_marketplace_refresh(&settings, &partial, &[summary.id.clone()])
+            .unwrap();
+        let restored = load_catalog_cache(&settings, &["com.example.demo"])
+            .unwrap()
+            .unwrap();
+        assert_eq!(restored.plugins[0].history, summary.history);
+        assert_eq!(
+            catalog_engines(&restored.plugins[0], "1.0.0")
+                .unwrap()
+                .oxideterm
+                .as_deref(),
             Some(">=2.0.0, <3.0.0")
         );
         // An unrelated cache miss must not discard the root or another plugin's data.

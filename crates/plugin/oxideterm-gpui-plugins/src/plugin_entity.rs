@@ -403,18 +403,6 @@ impl PluginWorkspaceEntity {
             || !self.remote_desktop_removals.is_empty()
     }
 
-    pub fn take_next_package_install(
-        &mut self,
-    ) -> Option<plugin_manager::NativePluginInstallRequest> {
-        if self.release_shutdown_started
-            || self.manager_operation_in_flight()
-            || self.manager_state.pending_overwrite.is_some()
-        {
-            return None;
-        }
-        self.manager_state.install_queue.pop_front()
-    }
-
     pub fn plugin_change_in_flight(&self, id: &str) -> bool {
         self.manager_state.install_pending(Some(id))
             || self
@@ -744,6 +732,7 @@ impl PluginWorkspaceEntity {
     }
 
     fn reconcile_registry(&mut self, cx: &mut Context<Self>) {
+        self.manager_state.invalidate_marketplace();
         let enabled_runtime_plugin_ids = self
             .registry
             .plugins()
@@ -801,6 +790,7 @@ impl PluginWorkspaceEntity {
             }
         }
         if result.is_ok() {
+            self.manager_state.invalidate_marketplace();
             self.invalidate_toolbar(cx);
             self.sync_language_plugins(cx);
             self.sync_remote_agent_plugins();
@@ -1124,3 +1114,6 @@ impl PluginWorkspaceEntity {
     }
 }
 impl gpui::EventEmitter<PluginWorkspaceEvent> for PluginWorkspaceEntity {}
+
+pub(crate) struct InstallProgress;
+impl gpui::EventEmitter<InstallProgress> for PluginWorkspaceEntity {}

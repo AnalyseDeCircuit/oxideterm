@@ -9,6 +9,14 @@ pub(crate) fn discover_native_plugins_in_dir(
     plugins_dir: &Path,
     config: &NativePluginGlobalConfig,
 ) -> (Vec<NativePluginInfo>, Vec<NativePluginDiagnostic>) {
+    let mut diagnostics = Vec::new();
+    if let Err(error) = recover_interrupted_install(plugins_dir) {
+        diagnostics.push(native_plugin_diagnostic(
+            plugins_dir,
+            None,
+            format!("Cannot recover plugin installation: {error}"),
+        ));
+    }
     let entries = match fs::read_dir(plugins_dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -27,7 +35,6 @@ pub(crate) fn discover_native_plugins_in_dir(
     };
 
     let mut plugins = Vec::new();
-    let mut diagnostics = Vec::new();
     for entry in entries.flatten() {
         let plugin_dir = entry.path();
         if entry.file_name().to_string_lossy().starts_with('.') || !plugin_dir.is_dir() {

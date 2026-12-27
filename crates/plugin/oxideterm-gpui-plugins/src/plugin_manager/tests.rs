@@ -307,10 +307,12 @@ fn marketplace_filters_combine_search_tag_and_installed_version() {
 }
 
 #[test]
-fn pending_overwrite_debug_redacts_package_url() {
-    let pending = NativePluginPendingOverwrite {
-        plugin_id: "com.example.demo".to_string(),
-        expected_id: None,
+fn install_request_debug_redacts_package_url() {
+    let pending = NativePluginInstallRequest {
+        expected_id: Some("com.example.demo".to_string()),
+        preparation: None,
+        release: None,
+        overwrite: false,
         download_url: Zeroizing::new(
             "https://token@example.invalid/demo.zip?auth=secret".to_string(),
         ),

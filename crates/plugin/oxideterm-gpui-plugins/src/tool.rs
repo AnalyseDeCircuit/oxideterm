@@ -42,20 +42,21 @@ pub trait PluginToolHost: Sized + 'static {
                 if self.tool_plugins().read(cx).manager_operation_in_flight() {
                     return Err("Another plugin operation is already running.".to_string());
                 }
-                let retired_desktops = if overwrite {
-                    self.retire_consumers(None, cx)
-                } else {
-                    vec![]
-                };
                 let accepted = self.tool_plugins().update(cx, |plugins, _cx| {
-                    plugins.start_package_install(
-                        settings_path,
-                        None,
-                        package_url,
-                        checksum,
-                        overwrite,
-                        retired_desktops,
-                    )
+                    let queued = plugins.manager_state_mut().enqueue_install(
+                        crate::plugin_manager::NativePluginInstallRequest {
+                            expected_id: None,
+                            release: None,
+                            preparation: None,
+                            download_url: package_url,
+                            checksum,
+                            overwrite,
+                        },
+                    );
+                    if queued {
+                        plugins.prepare_install_queue(&settings_path);
+                    }
+                    queued
                 });
                 if !accepted {
                     return Err("Another plugin operation is already running.".to_string());

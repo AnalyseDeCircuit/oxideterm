@@ -21,6 +21,38 @@ pub struct NativePluginPackagePreview {
     pub archive_format: NativePluginArchiveFormat,
 }
 
+/// Only this object owns the staging directory. Dropping an uncommitted package
+/// discards it without touching the live plugin or its configuration.
+pub struct PreparedPluginInstall {
+    staging: tempfile::TempDir,
+    settings: PathBuf,
+    source: PathBuf,
+    manifest: NativePluginManifest,
+    checksum: String,
+    effective: Option<oxideterm_plugin_manifest::NativePluginEngines>,
+    runtime: NativePluginRuntimePlan,
+    warnings: Vec<String>,
+}
+
+pub struct PluginInstallReceipt {
+    pub result: NativePluginUrlInstallResult,
+    pub(crate) effective: Option<oxideterm_plugin_manifest::NativePluginEngines>,
+    pub(crate) runtime: NativePluginRuntimePlan,
+    pub(crate) warnings: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PackageFailure {
+    Network,
+    Timeout,
+    TooLarge,
+    Integrity,
+    Invalid,
+    Incompatible,
+    Storage,
+    Internal,
+}
+
 pub(crate) fn install_native_plugin_package_bytes(
     settings_path: &Path,
     package_bytes: &[u8],
@@ -29,37 +61,161 @@ pub(crate) fn install_native_plugin_package_bytes(
     expected_id: Option<&str>,
 ) -> Result<NativePluginUrlInstallResult, String> {
     validate_native_plugin_package_size(package_bytes.len() as u64)?;
-    let actual_checksum = native_plugin_sha256_hex(package_bytes);
-    if let Some(expected_checksum) = checksum {
-        verify_native_plugin_checksum(package_bytes, expected_checksum)?;
+    let actual = native_plugin_sha256_hex(package_bytes);
+    if let Some(expected) = checksum {
+        verify_native_plugin_checksum(&actual, expected)?;
     }
+    PreparedPluginInstall::stage(
+        settings_path,
+        package_bytes,
+        actual,
+        expected_id,
+        None,
+        None,
+    )
+    .map_err(|(_, reason)| reason)?
+    .commit(overwrite)
+    .map(|receipt| receipt.result)
+}
 
-    let plugins_dir = native_plugins_dir(settings_path);
-    fs::create_dir_all(&plugins_dir)
-        .map_err(|error| format!("Failed to create plugins directory: {error}"))?;
-    let staging_dir = tempfile::Builder::new()
-        .prefix(".url-install-")
-        .tempdir_in(&plugins_dir)
-        .map_err(|error| format!("Failed to create staging dir: {error}"))?;
+fn install_lock(root: &Path) -> io::Result<fs::File> {
+    fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(root.join(".install.lock"))
+}
 
-    let install_result = (|| {
-        extract_native_plugin_archive(package_bytes, staging_dir.path())?;
-        let (source_dir, manifest) = validate_native_plugin_staged_package(staging_dir.path())?;
-        let mut effective_manifest = manifest.clone();
-        if let Some(catalog) = load_catalog_cache(settings_path, &[&manifest.id])? {
-            apply_catalog_compatibility(&mut effective_manifest, &catalog);
-        }
-        validate_native_plugin_host(&effective_manifest)?;
-        if let Some(expected_id) = expected_id
-            && manifest.id != expected_id
+// A backup name alone is not proof that an installation was interrupted.
+// Only the writer holding the swap lock may create or consume this journal.
+fn recover_swap(root: &Path) -> io::Result<()> {
+    let journal = root.join(".install-pending");
+    let id = match fs::read_to_string(&journal) {
+        Ok(id) => id,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if validate_native_plugin_id(&id).is_err() {
+        return Err(io::Error::other("Invalid plugin installation journal"));
+    }
+    let backup = root.join(format!(".install-previous-{id}"));
+    let dest = root.join(&id);
+    if !dest.try_exists()? && backup.try_exists()? {
+        if !backup.symlink_metadata()?.is_dir()
+            || !read_native_plugin_manifest_from_dir(&backup).is_ok_and(|m| m.id == id)
         {
-            return Err(format!(
-                "Plugin ID mismatch: expected \"{expected_id}\", got \"{}\"",
-                manifest.id
+            return Err(io::Error::other(
+                "Plugin backup does not match the interrupted installation",
             ));
         }
+        fs::rename(backup, dest)?;
+    }
+    fs::remove_file(journal)
+}
+
+pub(crate) fn recover_interrupted_install(root: &Path) -> io::Result<()> {
+    if root.join(".install-pending").try_exists()? {
+        let lock = install_lock(root)?;
+        if lock.try_lock().is_ok() {
+            recover_swap(root)?;
+        }
+    }
+    Ok(())
+}
+
+impl PreparedPluginInstall {
+    pub fn id(&self) -> &str {
+        &self.manifest.id
+    }
+    pub fn version(&self) -> &str {
+        &self.manifest.version
+    }
+    pub fn replaces_existing(&self) -> bool {
+        native_plugins_dir(&self.settings).join(self.id()).exists()
+    }
+
+    pub(crate) fn stage(
+        settings_path: &Path,
+        bytes: &[u8],
+        checksum: String,
+        expected_id: Option<&str>,
+        expected_version: Option<&str>,
+        catalog: Option<&NativePluginRegistryIndex>,
+    ) -> Result<Self, (PackageFailure, String)> {
+        use PackageFailure::*;
+        let root = native_plugins_dir(settings_path);
+        fs::create_dir_all(&root).map_err(|e| (Storage, e.to_string()))?;
+        let staging = tempfile::Builder::new()
+            .prefix(".url-install-")
+            .tempdir_in(root)
+            .map_err(|e| (Storage, e.to_string()))?;
+        extract_native_plugin_archive(bytes, staging.path()).map_err(|e| (e.kind, e.message))?;
+        let (source, manifest, runtime, warnings) =
+            validate_native_plugin_staged_package(staging.path()).map_err(|e| (Invalid, e))?;
+        if let Some(id) = expected_id
+            && manifest.id != id
+        {
+            return Err((
+                Integrity,
+                format!(
+                    "Plugin ID mismatch: expected \"{id}\", got \"{}\"",
+                    manifest.id
+                ),
+            ));
+        }
+        if expected_version.is_some_and(|version| version != manifest.version) {
+            return Err((Integrity, "Plugin version mismatch".into()));
+        }
+        let mut effective = manifest.clone();
+        if let Some(index) = catalog {
+            if let Some(entry) = index.plugins.iter().find(|e| e.id == manifest.id) {
+                let cached = if entry.history_pending() {
+                    catalog::load_cached_history(settings_path, entry).map_err(|e| (Storage, e))?
+                } else {
+                    None
+                };
+                if let Some(engines) =
+                    catalog_engines(cached.as_ref().unwrap_or(entry), &manifest.version)
+                {
+                    effective.engines = Some(engines.clone());
+                }
+            }
+        } else if let Some(index) =
+            load_catalog_cache(settings_path, &[&manifest.id]).map_err(|e| (Storage, e))?
+        {
+            apply_catalog_compatibility(&mut effective, &index);
+        }
+        validate_native_plugin_host(&effective).map_err(|e| (Incompatible, e))?;
+        Ok(Self {
+            staging,
+            source,
+            settings: settings_path.to_owned(),
+            manifest,
+            checksum,
+            runtime,
+            warnings,
+            effective: effective.engines,
+        })
+    }
+
+    pub fn commit(self, overwrite: bool) -> Result<PluginInstallReceipt, String> {
+        let Self {
+            staging: _staging,
+            settings,
+            source: source_dir,
+            manifest,
+            checksum,
+            effective,
+            runtime,
+            warnings,
+        } = self;
+        let settings_path = settings.as_path();
+        let plugins_dir = native_plugins_dir(settings_path);
+        let lock = install_lock(&plugins_dir).map_err(|e| e.to_string())?;
+        lock.lock().map_err(|e| e.to_string())?;
+        recover_swap(&plugins_dir).map_err(|e| e.to_string())?;
         let dest_dir = plugins_dir.join(&manifest.id);
-        let backup_dir = plugins_dir.join(format!(".{}-backup", manifest.id));
+        let backup_dir = plugins_dir.join(format!(".install-previous-{}", manifest.id));
         let replaced_existing = dest_dir.exists();
         if replaced_existing && !overwrite {
             return Err(format!("{PLUGIN_ID_CONFLICT_ERROR_PREFIX}{}", manifest.id));
@@ -68,7 +224,10 @@ pub(crate) fn install_native_plugin_package_bytes(
             fs::remove_dir_all(&backup_dir)
                 .map_err(|error| format!("Failed to remove stale backup: {error}"))?;
         }
-        if dest_dir.exists() {
+        let journal = plugins_dir.join(".install-pending");
+        if replaced_existing {
+            oxideterm_atomic_file::durable_write(&journal, manifest.id.as_bytes())
+                .map_err(|e| e.to_string())?;
             fs::rename(&dest_dir, &backup_dir)
                 .map_err(|error| format!("Failed to backup old plugin: {error}"))?;
         }
@@ -120,40 +279,42 @@ pub(crate) fn install_native_plugin_package_bytes(
                 }
             }
         };
-        if backup_dir.exists() {
-            fs::remove_dir_all(&backup_dir)
-                .map_err(|error| format!("Failed to remove plugin backup: {error}"))?;
+        // The swap and gallery import are committed. Cleanup cannot undo them.
+        if replaced_existing && let Err(error) = fs::remove_file(journal) {
+            tracing::warn!(plugin_id = %manifest.id, kind = ?error.kind(), "plugin journal cleanup deferred");
         }
-
-        Ok(NativePluginUrlInstallResult {
-            manifest,
-            checksum: actual_checksum,
-            replaced_existing,
-            imported_backgrounds,
+        if replaced_existing && let Err(error) = fs::remove_dir_all(&backup_dir) {
+            tracing::warn!(plugin_id = %manifest.id, kind = ?error.kind(), "plugin backup cleanup deferred");
+        }
+        Ok(PluginInstallReceipt {
+            result: NativePluginUrlInstallResult {
+                manifest,
+                checksum,
+                replaced_existing,
+                imported_backgrounds,
+            },
+            effective,
+            runtime,
+            warnings,
         })
-    })();
-
-    match &install_result {
-        Ok(installed) => tracing::info!(
-            plugin_id = %installed.manifest.id,
-            version = %installed.manifest.version,
-            replaced_existing = installed.replaced_existing,
-            "installed native plugin package"
-        ),
-        Err(error) => tracing::warn!(
-            expected_id = expected_id.unwrap_or(""),
-            error = %error,
-            "failed to install native plugin package"
-        ),
     }
-    install_result
 }
 
 pub(crate) fn validate_native_plugin_staged_package(
     staging_dir: &Path,
-) -> Result<(PathBuf, NativePluginManifest), String> {
+) -> Result<
+    (
+        PathBuf,
+        NativePluginManifest,
+        NativePluginRuntimePlan,
+        Vec<String>,
+    ),
+    String,
+> {
     let source_dir = native_plugin_package_root(staging_dir)?;
-    let manifest = read_native_plugin_manifest_from_dir(&source_dir)?;
+    let text = fs::read_to_string(source_dir.join(PLUGIN_MANIFEST_FILENAME))
+        .map_err(|e| format!("Failed to read plugin.json: {e}"))?;
+    let (manifest, warnings) = discovery_providers::parse_manifest(&text, &source_dir)?;
     validate_native_plugin_id(&manifest.id)
         .map_err(|error| format!("Invalid plugin ID in manifest: {error}"))?;
     validate_native_plugin_manifest(&manifest)?;
@@ -273,7 +434,7 @@ pub(crate) fn validate_native_plugin_staged_package(
             load_verified_language_icon_bytes(&source_dir, icon_light, checksum)?;
         }
     }
-    Ok((source_dir, manifest))
+    Ok((source_dir, manifest, runtime_plan, warnings))
 }
 
 pub(crate) fn validate_native_plugin_package_size(size: u64) -> Result<(), String> {
@@ -297,10 +458,31 @@ pub(crate) fn native_plugin_archive_format(
     }
 }
 
+pub(crate) struct ArchiveFailure {
+    kind: PackageFailure,
+    pub(crate) message: String,
+}
+impl From<String> for ArchiveFailure {
+    fn from(message: String) -> Self {
+        Self {
+            kind: PackageFailure::Invalid,
+            message,
+        }
+    }
+}
+impl From<io::Error> for ArchiveFailure {
+    fn from(error: io::Error) -> Self {
+        Self {
+            kind: PackageFailure::Storage,
+            message: error.to_string(),
+        }
+    }
+}
+
 pub(crate) fn extract_native_plugin_archive(
     package_bytes: &[u8],
     dest: &Path,
-) -> Result<(), String> {
+) -> Result<(), ArchiveFailure> {
     validate_native_plugin_package_size(package_bytes.len() as u64)?;
     match native_plugin_archive_format(package_bytes)? {
         NativePluginArchiveFormat::Zip => extract_native_plugin_zip(package_bytes, dest),
@@ -308,7 +490,7 @@ pub(crate) fn extract_native_plugin_archive(
     }
 }
 
-fn extract_native_plugin_zip(package_bytes: &[u8], dest: &Path) -> Result<(), String> {
+fn extract_native_plugin_zip(package_bytes: &[u8], dest: &Path) -> Result<(), ArchiveFailure> {
     let cursor = Cursor::new(package_bytes);
     let mut archive =
         ZipArchive::new(cursor).map_err(|error| format!("Invalid ZIP archive: {error}"))?;
@@ -317,7 +499,8 @@ fn extract_native_plugin_zip(package_bytes: &[u8], dest: &Path) -> Result<(), St
             "Plugin archive contains too many entries: {} (max {})",
             archive.len(),
             PLUGIN_PACKAGE_MAX_ENTRIES
-        ));
+        )
+        .into());
     }
 
     let mut extracted_bytes = 0;
@@ -335,7 +518,8 @@ fn extract_native_plugin_zip(package_bytes: &[u8], dest: &Path) -> Result<(), St
                 return Err(format!(
                     "Plugin archive contains unsupported ZIP entry: {}",
                     file.name()
-                ));
+                )
+                .into());
             }
         }
         extract_archive_entry(
@@ -350,7 +534,7 @@ fn extract_native_plugin_zip(package_bytes: &[u8], dest: &Path) -> Result<(), St
     Ok(())
 }
 
-fn extract_native_plugin_tar_gz(package_bytes: &[u8], dest: &Path) -> Result<(), String> {
+fn extract_native_plugin_tar_gz(package_bytes: &[u8], dest: &Path) -> Result<(), ArchiveFailure> {
     // Bound the entire gzip stream, including tar headers, padding, and extension records.
     let decoder = MultiGzDecoder::new(package_bytes).take(PLUGIN_PACKAGE_MAX_EXTRACTED_BYTES + 1);
     let mut archive = tar::Archive::new(decoder);
@@ -362,7 +546,8 @@ fn extract_native_plugin_tar_gz(package_bytes: &[u8], dest: &Path) -> Result<(),
         if index >= PLUGIN_PACKAGE_MAX_ENTRIES {
             return Err(format!(
                 "Plugin archive contains too many entries (max {PLUGIN_PACKAGE_MAX_ENTRIES})"
-            ));
+            )
+            .into());
         }
         let mut entry = entry.map_err(|error| format!("Invalid tar entry: {error}"))?;
         let directory = match entry.header().entry_type() {
@@ -371,7 +556,8 @@ fn extract_native_plugin_tar_gz(package_bytes: &[u8], dest: &Path) -> Result<(),
             kind => {
                 return Err(format!(
                     "Plugin archive contains unsupported tar entry type: {kind:?}"
-                ));
+                )
+                .into());
             }
         };
         validate_archive_path(&entry.path_bytes())?;
@@ -400,7 +586,8 @@ fn extract_native_plugin_tar_gz(package_bytes: &[u8], dest: &Path) -> Result<(),
     if decoder.limit() == 0 {
         return Err(format!(
             "Plugin archive expands past {PLUGIN_PACKAGE_MAX_EXTRACTED_BYTES} bytes"
-        ));
+        )
+        .into());
     }
     Ok(())
 }
@@ -430,26 +617,33 @@ fn extract_archive_entry(
     size: u64,
     extracted_bytes: &mut u64,
     reader: &mut impl Read,
-) -> Result<(), String> {
+) -> Result<(), ArchiveFailure> {
     if directory {
-        return fs::create_dir_all(out_path)
-            .map_err(|error| format!("Failed to create dir {out_path:?}: {error}"));
+        fs::create_dir_all(out_path)?;
+        return Ok(());
     }
     if size > PLUGIN_PACKAGE_MAX_EXTRACTED_BYTES - *extracted_bytes {
         return Err(format!(
             "Plugin archive expands past {PLUGIN_PACKAGE_MAX_EXTRACTED_BYTES} bytes"
-        ));
+        )
+        .into());
     }
     if let Some(parent) = out_path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|error| format!("Failed to create parent dir {parent:?}: {error}"))?;
+        fs::create_dir_all(parent)?;
     }
-    let mut out_file = fs::File::create(out_path)
-        .map_err(|error| format!("Failed to create file {out_path:?}: {error}"))?;
-    let written = io::copy(&mut reader.take(size + 1), &mut out_file)
-        .map_err(|error| format!("Failed to write file {out_path:?}: {error}"))?;
+    let mut out_file = fs::File::create(out_path)?;
+    let written = io::copy(&mut reader.take(size + 1), &mut out_file).map_err(|error| {
+        if matches!(
+            error.kind(),
+            io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof
+        ) {
+            ArchiveFailure::from(error.to_string())
+        } else {
+            ArchiveFailure::from(error)
+        }
+    })?;
     if written != size {
-        return Err(format!("Plugin archive entry size mismatch: {out_path:?}"));
+        return Err(format!("Plugin archive entry size mismatch: {out_path:?}").into());
     }
     *extracted_bytes += written;
 
@@ -458,14 +652,9 @@ fn extract_archive_entry(
         use std::os::unix::fs::PermissionsExt as _;
 
         // Keep umask-controlled permissions and never copy privileged mode bits.
-        let mut permissions = out_file
-            .metadata()
-            .map_err(|error| error.to_string())?
-            .permissions();
+        let mut permissions = out_file.metadata()?.permissions();
         permissions.set_mode(permissions.mode() | (mode & 0o111));
-        out_file.set_permissions(permissions).map_err(|error| {
-            format!("Failed to mark plugin entry executable {out_path:?}: {error}")
-        })?;
+        out_file.set_permissions(permissions)?;
     }
     #[cfg(not(unix))]
     let _ = mode;
@@ -510,11 +699,7 @@ pub(crate) fn read_native_plugin_manifest_from_dir(
 }
 
 #[allow(dead_code)]
-pub(crate) fn verify_native_plugin_checksum(
-    package_bytes: &[u8],
-    expected: &str,
-) -> Result<(), String> {
-    let actual = native_plugin_sha256_hex(package_bytes);
+pub(crate) fn verify_native_plugin_checksum(actual: &str, expected: &str) -> Result<(), String> {
     let expected_hex = expected
         .strip_prefix("sha256:")
         .unwrap_or(expected)

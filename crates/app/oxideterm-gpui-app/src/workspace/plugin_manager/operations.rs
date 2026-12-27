@@ -126,18 +126,14 @@ impl WorkspaceApp {
         &mut self,
         cx: &mut Context<Self>,
     ) {
-        let Some(request) = self
-            .plugin_entity
-            .update(cx, |plugins, _| plugins.take_next_package_install())
-        else {
+        let settings = self.settings_store.path();
+        let Some((package, overwrite)) = self.plugin_entity.update(cx, |plugins, _| {
+            plugins.prepare_install_queue(settings);
+            plugins.take_next_package_install()
+        }) else {
             return;
         };
-        let NativePluginInstallRequest {
-            expected_id,
-            download_url,
-            checksum,
-            overwrite,
-        } = request;
+        let expected_id = Some(package.id().to_owned());
 
         if overwrite {
             self.stop_acp_plugin(expected_id.as_deref(), cx);
@@ -166,7 +162,6 @@ impl WorkspaceApp {
         {
             retired_desktops.push(self.et_plugin_sessions.stop());
         }
-        let settings_path = self.settings_store.path().to_path_buf();
         let message = self.i18n.t("plugin.installing");
         if overwrite {
             if let Some(worker) = self.plugin_entity.update(cx, |plugins, _| {
@@ -181,17 +176,9 @@ impl WorkspaceApp {
                 manager.pending_overwrite = None;
             }
         });
-        let started = self.plugin_entity.update(cx, |plugins, _cx| {
-            plugins.start_package_install(
-                settings_path,
-                expected_id,
-                download_url,
-                checksum,
-                overwrite,
-                retired_desktops,
-            )
+        self.plugin_entity.update(cx, |plugins, _cx| {
+            plugins.commit_prepared_install(package, overwrite, retired_desktops)
         });
-        debug_assert!(started, "manager operation gate changed before start");
     }
 
     pub(super) fn uninstall_native_plugin(

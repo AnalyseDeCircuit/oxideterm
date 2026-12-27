@@ -208,72 +208,38 @@ impl ManagerPanel {
     ) -> AnyElement {
         let theme = self.frame.tokens.ui;
         let manager = self.plugin_manager_state(cx);
-        let query = manager.marketplace_search_draft.trim().to_lowercase();
-        let tag = manager.marketplace_tag.as_deref();
-        let unfiltered = query.is_empty() && tag.is_none();
+        let unfiltered =
+            manager.marketplace_search_draft.trim().is_empty() && manager.marketplace_tag.is_none();
         let updates_only = manager.marketplace_updates_only;
         let load_state = manager.marketplace_load_state;
-        let installed = self
-            .plugin_entity
-            .read(cx)
-            .registry()
-            .plugins()
-            .iter()
-            .map(|plugin| {
-                (
-                    plugin.manifest.id.as_str(),
-                    plugin.manifest.version.as_str(),
-                )
-            })
-            .collect::<std::collections::HashMap<_, _>>();
-        let mut visible_entries = manager
-            .marketplace_entries
-            .iter()
-            .filter(|entry| {
-                native_plugin_marketplace_entry_visible(
-                    entry,
-                    &query,
-                    tag,
-                    updates_only,
-                    if updates_only {
-                        installed.get(entry.id.as_str()).copied()
-                    } else {
-                        None
-                    },
-                )
-            })
-            .collect::<Vec<_>>();
         let sort = self.frame.sort;
-        sort_plugin_marketplace_entries(&mut visible_entries, sort);
-        let entry_count = visible_entries.len();
-        // Finish borrowing the catalog before the history loader evicts off-page releases.
+        let index = manager.marketplace_index(self.plugin_entity.read(cx).registry(), sort);
+        let entry_count = index.rows.len();
         let mut pagination = manager.pagination[1];
-        let page = &visible_entries[pagination.range(entry_count)];
-        let requested = page.iter().map(|entry| entry.id.clone()).collect();
+        let page = &index.rows[pagination.range(entry_count)];
+        let entries = || {
+            page.iter()
+                .map(|(i, version)| (&manager.marketplace_entries[*i], version.as_deref()))
+        };
+        let requested = (!entries()
+            .map(|(e, _)| &e.id)
+            .eq(manager.history_page_ids.iter()))
+        .then(|| entries().map(|(e, _)| e.id.clone()).collect());
         let rows = {
             let view = self.manager_view(cx);
-            page.iter()
-                .map(|entry| {
-                    view.render_native_plugin_marketplace_row(
-                        entry,
-                        installed.get(entry.id.as_str()).copied(),
-                        has_background,
-                    )
+            entries()
+                .map(|(entry, version)| {
+                    view.render_native_plugin_marketplace_row(entry, version, has_background)
                 })
                 .collect::<Vec<_>>()
         };
-        let tags = native_plugin_filter_tags(
-            manager
-                .marketplace_entries
-                .iter()
-                .flat_map(|entry| entry.tags.as_deref().unwrap_or_default())
-                .map(String::as_str),
-        );
+        let tags = index.tags.clone();
         self.plugin_entity.update(cx, |entity, _| {
             entity.manager_state_mut().pagination[1] = pagination;
-            entity.start_catalog_history_load(requested);
+            if let Some(ids) = requested {
+                entity.start_catalog_history_load(ids);
+            }
         });
-
         let card = self.plugin_page().marketplace(
             self.render_native_plugin_manager_icon_input(
                 LucideIcon::Search,
