@@ -1602,8 +1602,11 @@ impl SshTransportClient {
     ) -> Result<Arc<PooledSshConnection>, SshTransportError> {
         self.check_discovery_handshake()?;
         let (operation, audit) = begin_connection_audit(self.audit.as_ref());
-        let attempt =
-            self.connect_authenticated_connection_with_audit(audit.as_ref(), disconnect_signal);
+        // Keep the large direct/jump authentication future out of the authorization
+        // select and its callers' stack frames. Dropping it still cancels the handshake.
+        let attempt = Box::pin(
+            self.connect_authenticated_connection_with_audit(audit.as_ref(), disconnect_signal),
+        );
         let result = self
             .await_authorized_handshake(attempt)
             .await

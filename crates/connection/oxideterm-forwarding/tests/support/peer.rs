@@ -35,12 +35,11 @@ pub(super) async fn start_forwarding_ssh_server() -> TestSshServer {
         .public_key()
         .fingerprint(HashAlg::Sha256)
         .to_string();
-    let config = Arc::new(russh::server::Config {
-        auth_rejection_time: std::time::Duration::ZERO,
-        auth_rejection_time_initial: Some(std::time::Duration::ZERO),
-        keys: vec![host_key],
-        ..Default::default()
-    });
+    let mut config = russh::server::Config::default();
+    config.auth_rejection_time = std::time::Duration::ZERO;
+    config.auth_rejection_time_initial = Some(std::time::Duration::ZERO);
+    config.keys = vec![host_key];
+    let config = Arc::new(config);
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let forwards = Arc::new(Mutex::new(HashMap::new()));

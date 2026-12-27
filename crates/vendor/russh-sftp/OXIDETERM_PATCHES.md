@@ -143,7 +143,8 @@ credential and are only formatted by explicitly enabled local diagnostics.
 
 The manifest retains local benchmark dependencies and workspace lints.
 Its russh development dependency uses the workspace's pinned fork, not upstream's
-0.63.2 development dependency; this rebase does not upgrade SSH transport.
+0.63.2 development dependency. The server example initializes the non-exhaustive
+`russh` 0.67.1 configuration from defaults, retaining the rejection delays and host key.
 The WASM dependency versions remain at the existing compatible requirements.
 
 ## Files carrying retained patches

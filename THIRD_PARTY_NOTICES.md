@@ -2,12 +2,12 @@
 
 This file lists third-party Rust crates and detected licenses, including transitive dependencies.
 It is generated from `cargo deny list -f json -l crate`.
-Generated: 2026-12-22T18:18:21.245315Z
+Generated: 2026-12-27T07:09:06.839425Z
 
 ## Summary
 
-- MIT: 1046
-- Apache-2.0: 831
+- MIT: 1047
+- Apache-2.0: 832
 - Apache-2.0 WITH LLVM-exception: 58
 - Zlib: 45
 - BSD-3-Clause: 22
@@ -809,8 +809,8 @@ This section is a review prompt for binary distribution; it does not replace leg
 | roxmltree | 0.21.1 | MIT, Apache-2.0 | https://crates.io/crates/roxmltree |
 | rsa | 0.10.0 | MIT, Apache-2.0 | https://crates.io/crates/rsa |
 | rusqlite | 0.37.0 | MIT | https://crates.io/crates/rusqlite |
-| russh | 0.66.1 | Apache-2.0 | https://github.com/AnalyseDeCircuit/russh?rev=d35ab25f6e4123347cfc47fd8fd1a19dde4a0f61 |
-| russh-cryptovec | 0.66.0 | Apache-2.0 | https://crates.io/crates/russh-cryptovec |
+| russh | 0.67.1 | Apache-2.0 | https://github.com/AnalyseDeCircuit/russh?rev=68669581a10da08221fb4790c7b55ae2a0ae52b4 |
+| russh-cryptovec | 0.66.2 | Apache-2.0 | https://crates.io/crates/russh-cryptovec |
 | russh-util | 0.66.0 | Apache-2.0 | https://crates.io/crates/russh-util |
 | rust-embed | 8.11.0 | MIT | https://crates.io/crates/rust-embed |
 | rust-embed-impl | 8.11.0 | MIT | https://crates.io/crates/rust-embed-impl |
@@ -910,9 +910,10 @@ This section is a review prompt for binary distribution; it does not replace leg
 | spki | 0.8.1 | Apache-2.0, MIT | https://crates.io/crates/spki |
 | sponge-cursor | 0.1.0 | MIT, Apache-2.0 | https://crates.io/crates/sponge-cursor |
 | sse-stream | 0.2.5 | MIT, Apache-2.0 | https://crates.io/crates/sse-stream |
-| ssh-cipher | 0.4.0-rc.0 | Apache-2.0, MIT | https://crates.io/crates/ssh-cipher |
-| ssh-encoding | 0.4.0-rc.2 | Apache-2.0, MIT | https://crates.io/crates/ssh-encoding |
-| ssh-key | 0.7.0-rc.13 | Apache-2.0, MIT | https://github.com/AnalyseDeCircuit/SSH?rev=b75c7a5de65e6a974af7cf06980266fce9d494b9 |
+| ssh-cipher | 0.4.0 | Apache-2.0, MIT | https://crates.io/crates/ssh-cipher |
+| ssh-derive | 0.4.2 | Apache-2.0, MIT | https://crates.io/crates/ssh-derive |
+| ssh-encoding | 0.4.3 | Apache-2.0, MIT | https://crates.io/crates/ssh-encoding |
+| ssh-key | 0.7.0 | Apache-2.0, MIT | https://github.com/AnalyseDeCircuit/SSH?rev=269739ab40786ec2333a337ecc59b5ad4c215128 |
 | stable_deref_trait | 1.2.1 | MIT, Apache-2.0 | https://crates.io/crates/stable_deref_trait |
 | static_assertions | 1.1.0 | MIT, Apache-2.0 | https://crates.io/crates/static_assertions |
 | streaming-iterator | 0.1.9 | MIT, Apache-2.0 | https://crates.io/crates/streaming-iterator |

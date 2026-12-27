@@ -3380,11 +3380,10 @@ mod tests {
         let menu = waiting_for_input.clone();
         let server = tokio::spawn(async move {
             let (stream, _) = listener.accept().await.unwrap();
+            let mut config = server::Config::default();
+            config.keys = vec![key];
             let session = server::run_stream(
-                Arc::new(server::Config {
-                    keys: vec![key],
-                    ..Default::default()
-                }),
+                Arc::new(config),
                 stream,
                 ShellOnlyPeer {
                     channels: HashMap::new(),

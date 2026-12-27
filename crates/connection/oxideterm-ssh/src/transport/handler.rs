@@ -28,15 +28,13 @@ fn ssh_client_config_with_keepalive(
     };
     let keepalive_interval = (!single_channel_device)
         .then(|| Duration::from_secs(u64::from(keep_alive_interval_secs.max(1))));
-    let mut config = client::Config {
-        inactivity_timeout: None,
-        keepalive_interval,
-        keepalive_max: keep_alive_count_max.max(1) as usize,
-        window_size,
-        maximum_packet_size,
-        gex: crate::algorithms::preferred_gex(legacy_ssh_compatibility, ssh_algorithms),
-        ..client::Config::default()
-    };
+    let mut config = client::Config::default();
+    config.inactivity_timeout = None;
+    config.keepalive_interval = keepalive_interval;
+    config.keepalive_max = keep_alive_count_max.max(1) as usize;
+    config.window_size = window_size;
+    config.maximum_packet_size = maximum_packet_size;
+    config.gex = crate::algorithms::preferred_gex(legacy_ssh_compatibility, ssh_algorithms);
     // The persisted policy is compiled once per physical connection. Invalid
     // names fail before the handshake instead of silently widening the offer.
     config.preferred = crate::preferred_algorithms(legacy_ssh_compatibility, ssh_algorithms)

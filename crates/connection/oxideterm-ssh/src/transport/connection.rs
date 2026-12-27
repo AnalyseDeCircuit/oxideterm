@@ -1051,11 +1051,10 @@ mod remote_forward_port_tests {
 
         let server_task = tokio::spawn(async move {
             let (stream, _) = server_listener.accept().await.unwrap();
+            let mut config = russh::server::Config::default();
+            config.keys = vec![key];
             let session = russh::server::run_stream(
-                Arc::new(russh::server::Config {
-                    keys: vec![key],
-                    ..Default::default()
-                }),
+                Arc::new(config),
                 stream,
                 Peer,
             )

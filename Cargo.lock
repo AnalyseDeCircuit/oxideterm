@@ -11370,8 +11370,8 @@ dependencies = [
 
 [[package]]
 name = "russh"
-version = "0.66.1"
-source = "git+https://github.com/AnalyseDeCircuit/russh?rev=d35ab25f6e4123347cfc47fd8fd1a19dde4a0f61#d35ab25f6e4123347cfc47fd8fd1a19dde4a0f61"
+version = "0.67.1"
+source = "git+https://github.com/AnalyseDeCircuit/russh?rev=68669581a10da08221fb4790c7b55ae2a0ae52b4#68669581a10da08221fb4790c7b55ae2a0ae52b4"
 dependencies = [
  "aes 0.9.1",
  "aws-lc-rs",
@@ -11401,6 +11401,7 @@ dependencies = [
  "hmac 0.13.0",
  "inout 0.2.2",
  "keccak",
+ "libc",
  "log",
  "md5 0.8.0",
  "ml-kem",
@@ -11444,9 +11445,9 @@ dependencies = [
 
 [[package]]
 name = "russh-cryptovec"
-version = "0.66.0"
+version = "0.66.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2268368917138c15d6f4105abe15662d9cf4faf02cafa72c0690ddea7e9f0351"
+checksum = "d5f36f9894959e0e6a49b09c20acbb77edcf651d34640925c934bd21ff1b13d6"
 dependencies = [
  "log",
  "nix 0.31.4",
@@ -12544,9 +12545,9 @@ dependencies = [
 
 [[package]]
 name = "ssh-cipher"
-version = "0.4.0-rc.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "10ea83b52338eaa0a55ee94b6bbb09d37c578f2d81879b4e9a80f759e11d415e"
+checksum = "42f7ada35b05fb4161cf275217828f28a54a3969e6b9abcac53a7d2c3c2a3e19"
 dependencies = [
  "aead 0.6.1",
  "aes 0.9.1",
@@ -12561,10 +12562,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "ssh-encoding"
-version = "0.4.0-rc.2"
+name = "ssh-derive"
+version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eba1ca56f98e11d505435cff13941addebb68aa2a324e74cb17101897bc4db6e"
+checksum = "1f3ee6c86c2c0ca12fb0d6e0ab534b17fb477ea4a9c80444b5c029f801b925fe"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.3",
+]
+
+[[package]]
+name = "ssh-encoding"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fb8f66132fd504638c9d9ac637c076e8bf1f2a7f08b5a4391e420cf032f607b0"
 dependencies = [
  "base64ct",
  "bytes",
@@ -12572,17 +12584,19 @@ dependencies = [
  "ctutils",
  "digest 0.11.3",
  "pem-rfc7468",
+ "ssh-derive",
  "zeroize",
 ]
 
 [[package]]
 name = "ssh-key"
-version = "0.7.0-rc.13"
-source = "git+https://github.com/AnalyseDeCircuit/SSH?rev=b75c7a5de65e6a974af7cf06980266fce9d494b9#b75c7a5de65e6a974af7cf06980266fce9d494b9"
+version = "0.7.0"
+source = "git+https://github.com/AnalyseDeCircuit/SSH?rev=269739ab40786ec2333a337ecc59b5ad4c215128#269739ab40786ec2333a337ecc59b5ad4c215128"
 dependencies = [
  "argon2 0.6.0",
  "bcrypt-pbkdf",
  "ctutils",
+ "curve25519-dalek",
  "dsa",
  "ed25519-dalek",
  "hex",

@@ -451,16 +451,11 @@ async fn fixture_in(
     };
     let task = tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
-        let connection = server::run_stream(
-            Arc::new(server::Config {
-                keys: vec![key],
-                ..Default::default()
-            }),
-            stream,
-            peer,
-        )
-        .await
-        .unwrap();
+        let mut config = server::Config::default();
+        config.keys = vec![key];
+        let connection = server::run_stream(Arc::new(config), stream, peer)
+            .await
+            .unwrap();
         let _ = connection.await;
     });
     let mut config = SshConfig::password("127.0.0.1", port, "fixture", "synthetic-password");

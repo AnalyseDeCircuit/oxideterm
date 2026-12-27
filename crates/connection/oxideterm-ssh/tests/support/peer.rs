@@ -347,11 +347,10 @@ pub(super) async fn start_peer_with_sftp_events(
     let calls: FileCalls = Default::default();
     let files = calls.clone();
     let server = tokio::spawn(async move {
-        let config = Arc::new(server::Config {
-            keys: vec![key],
-            auth_rejection_time: Duration::ZERO,
-            ..Default::default()
-        });
+        let mut config = server::Config::default();
+        config.keys = vec![key];
+        config.auth_rejection_time = Duration::ZERO;
+        let config = Arc::new(config);
         let mut connections = tokio::task::JoinSet::new();
         let mut generation = 0;
         loop {

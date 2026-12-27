@@ -535,12 +535,11 @@ fn preflight_client_config(
     algorithms: &SshAlgorithmPreferences,
 ) -> Result<client::Config, crate::SshAlgorithmPreferenceError> {
     // Host-key capture happens after algorithm negotiation, so preflight must use the login policy.
-    Ok(client::Config {
-        inactivity_timeout: Some(Duration::from_secs(timeout_secs)),
-        preferred: crate::preferred_algorithms(legacy_compatibility, algorithms)?,
-        gex: crate::algorithms::preferred_gex(legacy_compatibility, algorithms),
-        ..client::Config::default()
-    })
+    let mut config = client::Config::default();
+    config.inactivity_timeout = Some(Duration::from_secs(timeout_secs));
+    config.preferred = crate::preferred_algorithms(legacy_compatibility, algorithms)?;
+    config.gex = crate::algorithms::preferred_gex(legacy_compatibility, algorithms);
+    Ok(config)
 }
 
 pub async fn check_host_key(host: &str, port: u16, timeout_secs: u64) -> HostKeyStatus {
@@ -835,10 +834,9 @@ mod tests {
             let accepted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
             let connections = accepted.clone();
             let server = tokio::spawn(async move {
-                let config = Arc::new(russh::server::Config {
-                    keys: vec![new_key],
-                    ..Default::default()
-                });
+                let mut config = russh::server::Config::default();
+                config.keys = vec![new_key];
+                let config = Arc::new(config);
                 let mut sessions = tokio::task::JoinSet::new();
                 loop {
                     let (stream, _) = listener.accept().await.unwrap();

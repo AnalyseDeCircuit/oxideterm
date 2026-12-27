@@ -26,15 +26,11 @@ async fn host_key_preflight_uses_the_connection_mac_policy() {
             .public_key()
             .fingerprint(russh::keys::HashAlg::Sha256)
             .to_string();
-        let server_config = Arc::new(server::Config {
-            keys: vec![key],
-            preferred: russh::Preferred {
-                cipher: Cow::Borrowed(&[russh::cipher::AES_128_CTR]),
-                mac: Cow::Borrowed(&[mac::HMAC_SHA1]),
-                ..Default::default()
-            },
-            ..Default::default()
-        });
+        let mut server_config = server::Config::default();
+        server_config.keys = vec![key];
+        server_config.preferred.cipher = Cow::Borrowed(&[russh::cipher::AES_128_CTR]);
+        server_config.preferred.mac = Cow::Borrowed(&[mac::HMAC_SHA1]);
+        let server_config = Arc::new(server_config);
         let server_task = tokio::spawn(async move {
             let mut sessions = tokio::task::JoinSet::new();
             loop {
@@ -174,17 +170,13 @@ async fn explicit_legacy_rsa_policy_reaches_a_node_owned_password_shell() {
     for kex in [russh::kex::DH_GEX_SHA1, russh::kex::DH_G1_SHA1] {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        let server_config = Arc::new(server::Config {
-            keys: vec![key.clone()],
-            preferred: russh::Preferred {
-                key: Cow::Owned(vec![russh::keys::Algorithm::Rsa { hash: None }]),
-                kex: Cow::Owned(vec![kex]),
-                cipher: Cow::Borrowed(&[russh::cipher::AES_256_CTR]),
-                mac: Cow::Borrowed(&[mac::HMAC_SHA256]),
-                ..Default::default()
-            },
-            ..Default::default()
-        });
+        let mut server_config = server::Config::default();
+        server_config.keys = vec![key.clone()];
+        server_config.preferred.key = Cow::Owned(vec![russh::keys::Algorithm::Rsa { hash: None }]);
+        server_config.preferred.kex = Cow::Owned(vec![kex]);
+        server_config.preferred.cipher = Cow::Borrowed(&[russh::cipher::AES_256_CTR]);
+        server_config.preferred.mac = Cow::Borrowed(&[mac::HMAC_SHA256]);
+        let server_config = Arc::new(server_config);
         let server = tokio::spawn(async move {
             // Preflight and the authenticated node use separate transports.
             for _ in 0..2 {

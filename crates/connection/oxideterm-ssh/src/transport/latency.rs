@@ -320,16 +320,11 @@ mod tests {
             .to_string();
         let server = tokio::spawn(async move {
             let (stream, _) = listener.accept().await.unwrap();
-            let session = russh::server::run_stream(
-                Arc::new(russh::server::Config {
-                    keys: vec![key],
-                    ..Default::default()
-                }),
-                stream,
-                Peer,
-            )
-            .await
-            .unwrap();
+            let mut config = russh::server::Config::default();
+            config.keys = vec![key];
+            let session = russh::server::run_stream(Arc::new(config), stream, Peer)
+                .await
+                .unwrap();
             let _ = session.await;
         });
         let registry = SshConnectionRegistry::default();
