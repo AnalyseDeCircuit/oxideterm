@@ -18,7 +18,7 @@
 [**FAQ**](#faq) ·
 [**Report an issue**](https://github.com/AnalyseDeCircuit/oxideterm/issues)
 
-[English](README.md) | [简体中文](docs/readme/README.zh-Hans.md) | [繁體中文](docs/readme/README.zh-Hant.md) | [日本語](docs/readme/README.ja.md) | [한국어](docs/readme/README.ko.md) | [Français](docs/readme/README.fr.md) | [Deutsch](docs/readme/README.de.md) | [Español](docs/readme/README.es.md) | [Italiano](docs/readme/README.it.md) | [Português](docs/readme/README.pt-BR.md) | [Tiếng Việt](docs/readme/README.vi.md) | [Bahasa Indonesia](docs/readme/README.id.md) | [Türkçe](docs/readme/README.tr.md) | [Polski](docs/readme/README.pl.md) | [Русский](docs/readme/README.ru.md) | [Українська](docs/readme/README.uk.md)
+[English](README.md) | [简体中文](docs/readme/README.zh-Hans.md) | [繁體中文](docs/readme/README.zh-Hant.md) | [日本語](docs/readme/README.ja.md) | [한국어](docs/readme/README.ko.md) | [Français](docs/readme/README.fr.md) | [Deutsch](docs/readme/README.de.md) | [Español](docs/readme/README.es.md) | [Italiano](docs/readme/README.it.md) | [Português](docs/readme/README.pt-BR.md) | [Tiếng Việt](docs/readme/README.vi.md) | [Bahasa Indonesia](docs/readme/README.id.md) | [Türkçe](docs/readme/README.tr.md) | [Polski](docs/readme/README.pl.md) | [Русский](docs/readme/README.ru.md) | [Українська](docs/readme/README.uk.md) | [العربية](docs/readme/README.ar.md)
 
 <img src="docs/screenshots/dashboard.png" alt="Live connection topology dashboard showing local pool stats and active SSH, Mosh and RDP nodes" width="920">
 
