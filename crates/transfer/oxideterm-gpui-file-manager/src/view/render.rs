@@ -170,7 +170,9 @@ impl FileManagerView {
         };
         let bookmarked = self.is_file_manager_path_bookmarked(&current_path, cx);
         let modern = self.tokens.is_modern_shell();
+        // Refresh and Add Bookmark also appear in the path bar and favorites rail.
         div()
+            .id("file-manager-toolbar")
             .h(px(FILE_MANAGER_TOOLBAR_HEIGHT))
             .flex()
             .flex_row()
@@ -1431,6 +1433,40 @@ mod tests {
     use super::*;
     use gpui::TestAppContext;
     use std::fs;
+
+    #[gpui::test]
+    fn toolbar_and_navigation_expose_distinct_refresh_and_bookmark_buttons(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, cx) = cx.add_window_view(|_, cx| {
+            let views = test_views(&dir.path().join("settings.json"), |_, _| {}, cx);
+            views.body.update(cx, |view, cx| {
+                view.set_file_manager_path(dir.path().to_string_lossy().into_owned(), cx)
+            });
+            TestFileManagerRoot(views.body)
+        });
+        cx.simulate_accessibility_activation();
+        cx.run_until_parked();
+        let json = cx.update(|window, _| window.debug_a11y_tree_json().unwrap());
+        let tree: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let nodes = tree["nodes"].as_object().unwrap();
+        let labels = root.read_with(cx, |root, cx| {
+            let i18n = &root.0.read(cx).i18n;
+            [
+                i18n.t("fileManager.refresh"),
+                i18n.t("fileManager.addBookmark"),
+            ]
+        });
+        for label in labels {
+            let ids = nodes
+                .values()
+                .filter(|node| node["aria"]["role"] == "Button" && node["aria"]["label"] == label)
+                .map(|node| node["accesskit_id"].as_str().unwrap())
+                .collect::<std::collections::HashSet<_>>();
+            assert_eq!(ids.len(), 2, "expected separate buttons for {label}");
+        }
+    }
 
     #[gpui::test]
     fn dragging_favorites_reorders_without_navigating_and_click_still_opens(
