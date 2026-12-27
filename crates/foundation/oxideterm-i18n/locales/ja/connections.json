@@ -59,8 +59,8 @@
       "overview_healthy": "再接続中または切断された接続はありません",
       "overview_error": "エラー",
       "overview_refresh_interval": "{{seconds}}秒ごとに更新",
-      "topology_nodes_edges": "Nodes: {{nodes}} • Edges: {{edges}}",
-      "topology_roots_children": "{{roots}} roots / {{children}} children",
+      "topology_nodes_edges": "ノード: {{nodes}} • エッジ: {{edges}}",
+      "topology_roots_children": "ルート {{roots}} / 子ノード {{children}}",
       "ide": "IDE"
     },
     "status": {

@@ -154,7 +154,7 @@ impl SessionManagerState {
         self.start_export_file_picker(
             save,
             settings_path,
-            i18n.t("export.success"),
+            i18n.t_count("export.success", exported_count as u64),
             exported_count,
             cx,
         );
@@ -737,8 +737,7 @@ impl OxideTransfer<'_> {
 
         let mut parts = vec![
             self.i18n
-                .t("modals.import.success")
-                .replace("{{count}}", &result_view.imported.to_string()),
+                .t_count("modals.import.success", result_view.imported as u64),
         ];
         if result_view.imported_forwards > 0 {
             parts.push(
@@ -751,68 +750,46 @@ impl OxideTransfer<'_> {
             parts.push(self.i18n.t("modals.import.imported_app_settings"));
         }
         if result_view.imported_quick_commands > 0 {
-            parts.push(
-                self.i18n
-                    .t("modals.import.imported_quick_commands")
-                    .replace(
-                        "{{count}}",
-                        &result_view.imported_quick_commands.to_string(),
-                    ),
-            );
+            parts.push(self.i18n.t_count(
+                "modals.import.imported_quick_commands",
+                result_view.imported_quick_commands as u64,
+            ));
         }
         if result_view.imported_serial_profiles > 0 {
-            parts.push(
-                self.i18n
-                    .t("modals.import.imported_serial_profiles")
-                    .replace(
-                        "{{count}}",
-                        &result_view.imported_serial_profiles.to_string(),
-                    ),
-            );
+            parts.push(self.i18n.t_count(
+                "modals.import.imported_serial_profiles",
+                result_view.imported_serial_profiles as u64,
+            ));
         }
         if result_view.imported_telnet_profiles > 0 {
-            parts.push(
-                self.i18n
-                    .t("modals.import.imported_telnet_profiles")
-                    .replace(
-                        "{{count}}",
-                        &result_view.imported_telnet_profiles.to_string(),
-                    ),
-            );
+            parts.push(self.i18n.t_count(
+                "modals.import.imported_telnet_profiles",
+                result_view.imported_telnet_profiles as u64,
+            ));
         }
         if result_view.imported_mosh_profiles > 0 {
-            parts.push(
-                self.i18n
-                    .t("modals.import.imported_mosh_profiles")
-                    .replace("{{count}}", &result_view.imported_mosh_profiles.to_string()),
-            );
+            parts.push(self.i18n.t_count(
+                "modals.import.imported_mosh_profiles",
+                result_view.imported_mosh_profiles as u64,
+            ));
         }
         if result_view.imported_et_profiles > 0 {
-            parts.push(
-                self.i18n
-                    .t("modals.import.imported_et_profiles")
-                    .replace("{{count}}", &result_view.imported_et_profiles.to_string()),
-            );
+            parts.push(self.i18n.t_count(
+                "modals.import.imported_et_profiles",
+                result_view.imported_et_profiles as u64,
+            ));
         }
         if result_view.imported_plugin_settings > 0 {
-            parts.push(
-                self.i18n
-                    .t("modals.import.imported_plugin_settings")
-                    .replace(
-                        "{{count}}",
-                        &result_view.imported_plugin_settings.to_string(),
-                    ),
-            );
+            parts.push(self.i18n.t_count(
+                "modals.import.imported_plugin_settings",
+                result_view.imported_plugin_settings as u64,
+            ));
         }
         if result_view.imported_portable_secrets > 0 {
-            parts.push(
-                self.i18n
-                    .t("modals.import.imported_portable_secrets")
-                    .replace(
-                        "{{count}}",
-                        &result_view.imported_portable_secrets.to_string(),
-                    ),
-            );
+            parts.push(self.i18n.t_count(
+                "modals.import.imported_portable_secrets",
+                result_view.imported_portable_secrets as u64,
+            ));
         }
         let auto_close_import_dialog = result_view.errors.is_empty();
         let result_error = (!result_view.errors.is_empty()).then(|| result_view.errors.join("; "));

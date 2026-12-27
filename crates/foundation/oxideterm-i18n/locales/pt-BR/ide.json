@@ -115,8 +115,10 @@
     "delete": {
       "confirmTitle": "Confirmar exclusão",
       "folderWarning": "Isso excluirá permanentemente todo o conteúdo da pasta.",
-      "willCloseTabs": "{{count}} aba(s) aberta(s) serão fechadas.",
-      "hasUnsaved": "Não é possível excluir: {{count}} arquivo(s) têm alterações não salvas. Salve ou descarte as alterações primeiro.",
+      "willCloseTabs_one": "{{count}} aba aberta será fechada.",
+      "willCloseTabs": "{{count}} abas abertas serão fechadas.",
+      "hasUnsaved_one": "Não é possível excluir: {{count}} arquivo tem alterações não salvas. Salve ou descarte as alterações primeiro.",
+      "hasUnsaved": "Não é possível excluir: {{count}} arquivos têm alterações não salvas. Salve ou descarte as alterações primeiro.",
       "confirm": "Excluir",
       "deleting": "Excluindo..."
     },
@@ -157,6 +159,7 @@
     "split_editor": "Dividir editor",
     "close_split": "Fechar divisão",
     "status_git_branch": "git: {{branch}}",
-    "status_unsaved_count": "{{count}} não salvo(s)"
+    "status_unsaved_count_one": "{{count}} não salvo",
+    "status_unsaved_count": "{{count}} não salvos"
   }
 }

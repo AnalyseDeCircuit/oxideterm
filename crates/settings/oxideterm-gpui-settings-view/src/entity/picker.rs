@@ -73,23 +73,21 @@ fn format_ssh_config_export_status(
     path: &Path,
     summary: &oxideterm_connections::SshConfigExportSummary,
 ) -> String {
-    let mut parts = vec![i18n.t_with(
+    let mut parts = vec![i18n.t_count_with(
         "settings_view.connections.ssh_config.export_success",
-        &[
-            ("count", &summary.exported_hosts.to_string()),
-            ("path", &path.display().to_string()),
-        ],
+        summary.exported_hosts as u64,
+        &[("path", &path.display().to_string())],
     )];
     if summary.managed_key_hosts > 0 {
-        parts.push(i18n.t_with(
+        parts.push(i18n.t_count(
             "settings_view.connections.ssh_config.export_managed_keys_note",
-            &[("count", &summary.managed_key_hosts.to_string())],
+            summary.managed_key_hosts as u64,
         ));
     }
     if summary.omitted_proxy_commands > 0 {
-        parts.push(i18n.t_with(
+        parts.push(i18n.t_count(
             "settings_view.connections.ssh_config.export_proxy_commands_note",
-            &[("count", &summary.omitted_proxy_commands.to_string())],
+            summary.omitted_proxy_commands as u64,
         ));
     }
     parts.join(" · ")

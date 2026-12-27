@@ -57,8 +57,8 @@
       "authorization": "Autorizzazione",
       "progress": "Avanzamento"
     },
-    "timeline": "Event timeline",
-    "timeline_hint": "Click to locate event",
+    "timeline": "Timeline eventi",
+    "timeline_hint": "Fai clic per individuare l’evento",
     "audit": {
       "days_unit": "giorni",
       "save_limits": "Salva",
@@ -81,6 +81,7 @@
       "identity_note": "L’account locale identifica la sessione del sistema operativo, non la persona che ha avviato questo evento.",
       "category": "Categoria",
       "severity": "Gravità",
+      "page_summary_one": "Pagina {{page}} · {{count}} record",
       "page_summary": "Pagina {{page}} · {{count}} record",
       "outcome": "Risultato",
       "evidence": "Evidenza",

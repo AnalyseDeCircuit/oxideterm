@@ -28,7 +28,7 @@
       "forwards": "{{count}} Chuyển tiếp",
       "created": "Tạo lúc: {{time}}",
       "idle_hint": "Rảnh - {{keepAlive}}",
-      "keep_alive_enabled": "Keep Alive",
+      "keep_alive_enabled": "Duy trì kết nối",
       "disconnect_in": "Ngắt kết nối sau {{min}} phút"
     },
     "keep_alive": {
@@ -59,8 +59,8 @@
       "overview_healthy": "Không có kết nối nào đang kết nối lại hoặc bị gián đoạn",
       "overview_error": "Lỗi",
       "overview_refresh_interval": "Cập nhật mỗi {{seconds}} giây",
-      "topology_nodes_edges": "Nodes: {{nodes}} • Edges: {{edges}}",
-      "topology_roots_children": "{{roots}} roots / {{children}} children",
+      "topology_nodes_edges": "Nút: {{nodes}} • Cạnh: {{edges}}",
+      "topology_roots_children": "{{roots}} nút gốc / {{children}} nút con",
       "ide": "IDE"
     },
     "status": {

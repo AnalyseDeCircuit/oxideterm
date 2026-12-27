@@ -49,7 +49,8 @@
       "no_connections_hint": "Crie uma nova conexão para começar",
       "no_search_results": "Nenhuma conexão corresponde à sua pesquisa",
       "select_all": "Selecionar tudo",
-      "selected_count": "{{count}} selecionado(s)",
+      "selected_count_one": "{{count}} selecionado",
+      "selected_count": "{{count}} selecionados",
       "never_used": "Nunca"
     },
     "time": {
@@ -70,6 +71,7 @@
       "manage_tags": "Gerenciar tags",
       "move_to_group": "Mover para grupo",
       "confirm_delete": "Excluir conexão \"{{name}}\"?",
+      "confirm_batch_delete_one": "Excluir {{count}} conexão selecionada?",
       "confirm_batch_delete": "Excluir {{count}} conexões selecionadas?"
     },
     "batch": {
@@ -87,12 +89,14 @@
     },
     "toast": {
       "connection_deleted": "Conexão excluída",
+      "connections_deleted_one": "{{count}} conexão excluída",
       "connections_deleted": "{{count}} conexões excluídas",
       "delete_failed": "Não foi possível salvar a exclusão. Tente novamente.",
       "cleanup_failed": "Não foi possível remover alguns registros relacionados.",
       "delete_skipped": "{{count}} ignorados",
       "connection_duplicated": "Conexão duplicada",
       "connection_not_found": "Conexão salva não encontrada",
+      "connect_group_skipped_one": "{{count}} perfil precisa de credenciais ou atenção antes de conectar",
       "connect_group_skipped": "{{count}} perfis precisam de credenciais ou atenção antes de conectar",
       "connect_group_skipped_more": "+ {{count}} mais",
       "group_created": "Grupo criado",
@@ -101,6 +105,7 @@
       "rename_group_failed": "Falha ao renomear grupo",
       "group_deleted": "Grupo excluído",
       "delete_group_failed": "Falha ao excluir grupo",
+      "connections_moved_one": "{{count}} conexão movida para \"{{group}}\"",
       "connections_moved": "{{count}} conexões movidas para \"{{group}}\"",
       "tags_updated": "Tags atualizadas",
       "test_in_progress": "Testando conexão...",
@@ -160,13 +165,13 @@
       "brand_icon_hint": "Os logotipos das distribuições mantêm suas cores e proporções originais."
     },
     "serial_profiles": {
-      "title": "Serial Profiles",
-      "count": "{{count}} profile(s)",
-      "open": "Open",
-      "delete": "Delete",
-      "open_failed": "Failed to open serial profile",
-      "delete_failed": "Failed to delete serial profile",
-      "confirm_delete": "Delete serial profile \"{{name}}\"?"
+      "title": "Perfis seriais",
+      "count": "{{count}} perfil(is)",
+      "open": "Abrir",
+      "delete": "Excluir",
+      "open_failed": "Falha ao abrir o perfil serial",
+      "delete_failed": "Falha ao excluir o perfil serial",
+      "confirm_delete": "Excluir o perfil serial \"{{name}}\"?"
     },
     "telnet_profiles": {
       "title": "Perfis Telnet",
@@ -270,10 +275,14 @@
       "preview_empty_title": "Nenhum host analisado",
       "preview_empty_hint": "Digite uma conexão por linha à esquerda para visualizar os destinos aqui.",
       "summary_added": "{{count}} para adicionar",
+      "summary_skipped_one": "{{count}} ignorada",
       "summary_skipped": "{{count}} ignoradas",
-      "summary_invalid": "{{count}} com erro",
+      "summary_invalid_one": "{{count}} inválida",
+      "summary_invalid": "{{count}} inválidas",
       "summary": "{{added}} para gravar · {{skipped}} ignoradas · {{invalid}} com erro",
+      "more_issues_one": "+{{count}} problema adicional",
       "more_issues": "+{{count}} problemas adicionais",
+      "preview_overflow_one": "Mostrando a primeira {{count}} linha",
       "preview_overflow": "Mostrando as primeiras {{count}} linhas",
       "issue_line": "Linha {{line}}:",
       "duplicate_label": "Nomes existentes",
@@ -287,6 +296,7 @@
       "add_button": "Adicionar {{count}}",
       "proxy_yes": "SSH",
       "toast": {
+        "added_one": "{{count}} conexão gravada",
         "added": "{{count}} conexões gravadas"
       },
       "column": {

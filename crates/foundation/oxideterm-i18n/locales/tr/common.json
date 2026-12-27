@@ -90,7 +90,9 @@
     "portuguese_brazil": "Português (Brasil)",
     "vietnamese": "Tiếng Việt",
     "indonesian": "Bahasa Indonesia",
-    "turkish": "Türkçe"
+    "turkish": "Türkçe",
+    "polish": "Polski",
+    "ukrainian": "Українська"
   },
   "markdown": {
     "mermaid_unsupported": "Desteklenmeyen Mermaid diyagramı",

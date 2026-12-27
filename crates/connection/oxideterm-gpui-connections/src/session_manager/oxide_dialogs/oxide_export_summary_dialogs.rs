@@ -192,10 +192,10 @@ impl OxideDialogs {
             cx,
         )];
         if preflight.portable_secret_count > 0 {
-            let label = self
-                .i18n
-                .t("export.summary_portable_secrets")
-                .replace("{{count}}", &preflight.portable_secret_count.to_string());
+            let label = self.i18n.t_count(
+                "export.summary_portable_secrets",
+                preflight.portable_secret_count as u64,
+            );
             card_children.push(
                 div()
                     .text_size(px(self.tokens.metrics.ui_text_xs))
@@ -213,40 +213,36 @@ impl OxideDialogs {
         }
         card_children.push(self.render_oxide_export_preflight_stats(
             vec![
-                    (
-                        LucideIcon::Key,
-                        self.i18n
-                            .t("export.summary_key_passphrases")
-                            .replace(
-                                "{{count}}",
-                                &preflight.key_passphrase_count.to_string(),
-                            ),
+                (
+                    LucideIcon::Key,
+                    self.i18n.t_count(
+                        "export.summary_key_passphrases",
+                        preflight.key_passphrase_count as u64,
                     ),
-                    (
-                        LucideIcon::Key,
-                        self.i18n.t("export.summary_managed_keys").replace(
-                            "{{count}}",
-                            &preflight.managed_key_count.to_string(),
-                        ),
+                ),
+                (
+                    LucideIcon::Key,
+                    self.i18n.t_count(
+                        "export.summary_managed_keys",
+                        preflight.managed_key_count as u64,
                     ),
-                    (
-                        LucideIcon::FileLock,
-                        self.i18n
-                            .t("export.summary_managed_key_passphrases")
-                            .replace(
-                                "{{count}}",
-                                &preflight.managed_key_passphrase_count.to_string(),
-                            ),
+                ),
+                (
+                    LucideIcon::FileLock,
+                    self.i18n.t_count(
+                        "export.summary_managed_key_passphrases",
+                        preflight.managed_key_passphrase_count as u64,
                     ),
-                ],
+                ),
+            ],
             cx,
         ));
         if !preflight.can_export {
             card_children.push(self.render_oxide_compact_warning(
                 OXIDE_RED_500,
-                self.i18n.t("export.warning_managed_keys_required").replace(
-                    "{{count}}",
-                    &preflight.blocked_managed_key_connection_count.to_string(),
+                self.i18n.t_count(
+                    "export.warning_managed_keys_required",
+                    preflight.blocked_managed_key_connection_count as u64,
                 ),
                 Vec::new(),
                 cx,
@@ -254,14 +250,14 @@ impl OxideDialogs {
         }
         if preflight.connections_with_passwords > 0 {
             let password_warning = if include_passwords {
-                self.i18n.t("export.warning_passwords_included").replace(
-                    "{{count}}",
-                    &preflight.connections_with_passwords.to_string(),
+                self.i18n.t_count(
+                    "export.warning_passwords_included",
+                    preflight.connections_with_passwords as u64,
                 )
             } else {
-                self.i18n.t("export.warning_passwords_excluded").replace(
-                    "{{count}}",
-                    &preflight.connections_with_passwords.to_string(),
+                self.i18n.t_count(
+                    "export.warning_passwords_excluded",
+                    preflight.connections_with_passwords as u64,
                 )
             };
             card_children.push(self.render_oxide_compact_warning(
@@ -272,16 +268,15 @@ impl OxideDialogs {
             ));
         }
         if embed_keys && !preflight.missing_key_lines.is_empty() {
-            card_children.push(
-                self.render_oxide_compact_warning(
-                    OXIDE_YELLOW_500,
-                    self.i18n
-                        .t("export.warning_missing_keys")
-                        .replace("{{count}}", &preflight.missing_key_lines.len().to_string()),
-                    preflight.missing_key_lines,
-                    cx,
+            card_children.push(self.render_oxide_compact_warning(
+                OXIDE_YELLOW_500,
+                self.i18n.t_count(
+                    "export.warning_missing_keys",
+                    preflight.missing_key_lines.len() as u64,
                 ),
-            );
+                preflight.missing_key_lines,
+                cx,
+            ));
         }
         if preflight.total_key_bytes > 0 {
             let label = self
@@ -317,46 +312,40 @@ impl OxideDialogs {
             let mut items = Vec::new();
             let connection_count = oxide_export_connection_count(dialog);
             if connection_count > 0 {
-                items.push(
-                    self.i18n
-                        .t("export.content_summary_connections")
-                        .replace("{{count}}", &connection_count.to_string()),
-                );
+                items.push(self.i18n.t_count(
+                    "export.content_summary_connections",
+                    connection_count as u64,
+                ));
             }
             if dialog.include_forwards && !dialog.selected_forward_ids.is_empty() {
-                items.push(
-                    self.i18n
-                        .t("export.content_summary_forwards")
-                        .replace("{{count}}", &dialog.selected_forward_ids.len().to_string()),
-                );
+                items.push(self.i18n.t_count(
+                    "export.content_summary_forwards",
+                    dialog.selected_forward_ids.len() as u64,
+                ));
             }
             if dialog.include_serial_profiles {
-                items.push(
-                    self.i18n
-                        .t("export.content_summary_serial_profiles")
-                        .replace("{{count}}", &self.environment.serial_count.to_string()),
-                );
+                items.push(self.i18n.t_count(
+                    "export.content_summary_serial_profiles",
+                    self.environment.serial_count as u64,
+                ));
             }
             if dialog.include_telnet_profiles {
-                items.push(
-                    self.i18n
-                        .t("export.content_summary_telnet_profiles")
-                        .replace("{{count}}", &self.environment.telnet_count.to_string()),
-                );
+                items.push(self.i18n.t_count(
+                    "export.content_summary_telnet_profiles",
+                    self.environment.telnet_count as u64,
+                ));
             }
             if dialog.include_mosh_profiles {
-                items.push(
-                    self.i18n
-                        .t("export.content_summary_mosh_profiles")
-                        .replace("{{count}}", &self.environment.mosh_count.to_string()),
-                );
+                items.push(self.i18n.t_count(
+                    "export.content_summary_mosh_profiles",
+                    self.environment.mosh_count as u64,
+                ));
             }
             if dialog.include_et_profiles {
-                items.push(
-                    self.i18n
-                        .t("export.content_summary_et_profiles")
-                        .replace("{{count}}", &self.environment.et_count.to_string()),
-                );
+                items.push(self.i18n.t_count(
+                    "export.content_summary_et_profiles",
+                    self.environment.et_count as u64,
+                ));
             }
             if dialog.include_remote_desktop_profiles {
                 items.push(
@@ -369,11 +358,10 @@ impl OxideDialogs {
                 );
             }
             if dialog.include_ble_profiles {
-                items.push(
-                    self.i18n
-                        .t("export.content_summary_ble_profiles")
-                        .replace("{{count}}", &self.environment.ble_count.to_string()),
-                );
+                items.push(self.i18n.t_count(
+                    "export.content_summary_ble_profiles",
+                    self.environment.ble_count as u64,
+                ));
             }
             if dialog.include_app_settings && !dialog.selected_app_settings_sections.is_empty() {
                 let labels = OXIDE_APP_SETTINGS_SECTIONS
@@ -404,8 +392,7 @@ impl OxideDialogs {
                     .unwrap_or(0);
                 items.push(
                     self.i18n
-                        .t("export.content_summary_portable_secrets")
-                        .replace("{{count}}", &count.to_string()),
+                        .t_count("export.content_summary_portable_secrets", count as u64),
                 );
             }
             if dialog.embed_keys {
@@ -426,8 +413,7 @@ impl OxideDialogs {
                 {
                     items.push(
                         self.i18n
-                            .t("export.content_summary_managed_keys")
-                            .replace("{{count}}", &count.to_string()),
+                            .t_count("export.content_summary_managed_keys", count as u64),
                     );
                 }
             }
@@ -450,9 +436,9 @@ impl OxideDialogs {
                 .as_ref()
                 .filter(|preflight| !preflight.can_export)
             {
-                items.push(self.i18n.t("export.warning_managed_keys_required").replace(
-                    "{{count}}",
-                    &preflight.blocked_managed_key_connections.len().to_string(),
+                items.push(self.i18n.t_count(
+                    "export.warning_managed_keys_required",
+                    preflight.blocked_managed_key_connections.len() as u64,
                 ));
             }
             items

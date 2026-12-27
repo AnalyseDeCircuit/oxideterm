@@ -59,8 +59,8 @@
       "overview_healthy": "No hay conexiones reconectando ni interrumpidas",
       "overview_error": "Error",
       "overview_refresh_interval": "Se actualiza cada {{seconds}} segundos",
-      "topology_nodes_edges": "Nodes: {{nodes}} • Edges: {{edges}}",
-      "topology_roots_children": "{{roots}} roots / {{children}} children",
+      "topology_nodes_edges": "Nodos: {{nodes}} • Aristas: {{edges}}",
+      "topology_roots_children": "{{roots}} raíces / {{children}} hijos",
       "ide": "IDE"
     },
     "status": {
@@ -100,7 +100,9 @@
     },
     "reconnect": {
       "cancelled": "Reconexión cancelada",
-      "completed": "Conexión restaurada, {{count}} servicio(s) recuperado(s)",
+      "completed_one": "Conexión restaurada, {{count}} servicio recuperado",
+      "completed": "Conexión restaurada, {{count}} servicios recuperados",
+      "partial_one": "Conexión restablecida. Se recuperó {{count}} servicio; algunos fallaron.",
       "partial": "Conexión restablecida. Se recuperaron {{count}} servicios; algunos fallaron.",
       "failed": "Error de reconexión: {{error}}",
       "recovered": "Conexión recuperada — sesión preservada",

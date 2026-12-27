@@ -339,11 +339,10 @@ impl LocalTerminalPage<'_> {
                     16.0,
                     rgb(theme.text_muted),
                 ))
-                .child(
-                    self.i18n
-                        .t("settings_view.privilege_credentials.credential_count")
-                        .replace("{{count}}", &credential_count.to_string()),
-                )
+                .child(self.i18n.t_count(
+                    "settings_view.privilege_credentials.credential_count",
+                    credential_count as u64,
+                ))
                 .into_any_element(),
             Some(
                 div()

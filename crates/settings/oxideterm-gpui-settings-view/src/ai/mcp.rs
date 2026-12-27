@@ -487,8 +487,7 @@ impl AiMcpSettingsView {
                             ))
                             .child(
                                 self.i18n
-                                    .t("settings_view.mcp.tools_count")
-                                    .replace("{{count}}", &tools.len().to_string()),
+                                    .t_count("settings_view.mcp.tools_count", tools.len() as u64),
                             ),
                     )
                     .child(chips),

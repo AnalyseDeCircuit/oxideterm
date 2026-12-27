@@ -523,8 +523,7 @@ pub fn footer(
                 .replace("{{removed}}", &removed.to_string())
                 .replace("{{skipped}}", &skipped.to_string())
         } else {
-            i18n.t("sidebar.session_removed_count")
-                .replace("{{count}}", &removed.to_string())
+            i18n.t_count("sidebar.session_removed_count", removed as u64)
         }
     } else {
         i18n.t("sidebar.session_footer_counts")

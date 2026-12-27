@@ -409,9 +409,10 @@ impl<T: AiContextOwner> AiContextPage<'_, T> {
             .into_any_element();
         settings_ai_disabled_tools_notice(
             self.tokens,
-            self.i18n
-                .t("settings_view.ai.tool_use_disabled_tools_title")
-                .replace("{{count}}", &count.to_string()),
+            self.i18n.t_count(
+                "settings_view.ai.tool_use_disabled_tools_title",
+                count as u64,
+            ),
             self.i18n.t("settings_view.ai.tool_use_disabled_tools_hint"),
             tools,
             self.workspace_toolbar_action_button(

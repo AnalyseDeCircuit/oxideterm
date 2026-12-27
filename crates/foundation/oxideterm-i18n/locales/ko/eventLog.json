@@ -57,8 +57,8 @@
       "authorization": "승인",
       "progress": "진행 상황"
     },
-    "timeline": "Event timeline",
-    "timeline_hint": "Click to locate event",
+    "timeline": "이벤트 타임라인",
+    "timeline_hint": "클릭하여 이벤트 위치로 이동",
     "audit": {
       "days_unit": "일",
       "save_limits": "저장",

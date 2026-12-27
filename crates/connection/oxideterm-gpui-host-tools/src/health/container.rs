@@ -3076,10 +3076,10 @@ actions });
                                     .flex_none()
                                     .text_size(px(tokens.metrics.ui_text_2xs))
                                     .text_color(rgb(theme.text_muted))
-                                    .child(
-                                        i18n.t("sidebar.host_container.pod_containers")
-                                            .replace("{{count}}", &pod.containers.to_string()),
-                                    ),
+                                    .child(i18n.t_count(
+                                        "sidebar.host_container.pod_containers",
+                                        pod.containers as u64,
+                                    )),
                             )
                             .child(
                                 div()

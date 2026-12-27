@@ -103,6 +103,7 @@
       "bind_denied": "Il sistema operativo ha negato l’ascolto su {address}.",
       "bind_denied_low_port": "Permesso negato per l’associazione a {address}. Le porte inferiori a 1024 potrebbero richiedere privilegi elevati.",
       "session_suspended_title": "Sessione disconnessa",
+      "session_suspended_desc_one": "{{count}} inoltro sospeso. Verrà ripristinato automaticamente alla riconnessione.",
       "session_suspended_desc": "{{count}} inoltri sospesi. Verranno ripristinati automaticamente alla riconnessione."
     },
     "detection": {

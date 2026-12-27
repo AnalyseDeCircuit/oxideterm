@@ -189,11 +189,8 @@ impl SessionManagerState {
                 let count = result.added.len();
                 self.batch_add = None;
                 self.focused_input = None;
-                self.status = Some(batch_i18n(
-                    i18n,
-                    "sessionManager.batchAdd.toast.added",
-                    &[("count", count.to_string())],
-                ));
+                self.status =
+                    Some(i18n.t_count("sessionManager.batchAdd.toast.added", count as u64));
                 cx.emit(SessionManagerWorkspaceEvent::ModalBoundaryChanged);
                 cx.notify();
                 count > 0

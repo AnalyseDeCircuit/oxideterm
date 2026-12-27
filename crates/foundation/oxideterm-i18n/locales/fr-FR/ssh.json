@@ -49,6 +49,7 @@
     },
     "login_actions": {
       "title": "Actions de connexion (Expect / Send)",
+      "summary_enabled_one": "{{count}} étape",
       "summary_enabled": "{{count}} étapes",
       "summary_off": "Désactivé",
       "save_required": "Enregistrez la connexion pour utiliser les actions de connexion (Enregistrer ou Enregistrer et connecter).",
@@ -189,7 +190,8 @@
       "proxy_jump_add": "Ajouter",
       "proxy_chain_empty": "Aucun serveur relais configuré.",
       "proxy_chain_title": "Chaîne de relais",
-      "proxy_chain_count": "{{count}} serveur(s) relais configuré(s).",
+      "proxy_chain_count_one": "{{count}} serveur relais configuré.",
+      "proxy_chain_count": "{{count}} serveurs relais configurés.",
       "proxy_chain_add_jump": "Ajouter un serveur relais",
       "proxy_chain_jump_server": "Serveur relais",
       "proxy_chain_host": "Hôte",
@@ -256,6 +258,7 @@
       "ssh_algorithms_disabled": "Algorithmes désactivés",
       "ssh_algorithms_edit_hint": "Les premiers éléments sont prioritaires. Glissez ou utilisez Alt+↑/↓ pour déplacer, Espace pour activer ou désactiver. Gardez au moins un algorithme actif.",
       "ssh_algorithms_custom": "Personnalisé",
+      "ssh_algorithms_custom_count_one": "{{count}} personnalisée",
       "ssh_algorithms_custom_count": "{{count}} personnalisées",
       "ssh_algorithms_category_kex": "Échange de clés (KEX)",
       "ssh_algorithms_category_host_key": "Clé d’hôte",
@@ -294,6 +297,7 @@
       "tool_drill_down_hint": "Autorise l'ouverture interactive d'un saut suivant depuis ce nœud actif. Les chaînes de rebond statiques d'autres connexions ne sont pas affectées.",
       "tool_host_tools": "Activer les outils hôte",
       "tool_host_tools_hint": "Autorise la surveillance, les instantanés et les opérations d’outils hôte (y compris les requêtes IA, MCP et plugins) pour cet hôte. Désactivez-le pour les serveurs audités ou restreints.",
+      "ssh_tools_disabled_count_one": "{{count}} outil désactivé",
       "ssh_tools_disabled_count": "{{count}} outils désactivés",
       "generate_key": "Générer",
       "generate_key_confirm": "Générer et utiliser"

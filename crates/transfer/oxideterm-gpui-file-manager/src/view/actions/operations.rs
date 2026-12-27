@@ -39,8 +39,7 @@ impl FileManagerView {
     ) {
         let message = self
             .i18n
-            .t("fileManager.deletedCount")
-            .replace("{{count}}", &names.len().to_string());
+            .t_count("fileManager.deletedCount", names.len() as u64);
         self.mutate_entry(FileMutation::Delete(names), message, cx);
     }
 
@@ -109,17 +108,12 @@ impl FileManagerView {
             file_manager.clear_context_menu_immediately();
             cx.notify();
         });
-        let key = if cut {
-            "fileManager.cutCount"
+        let message = if cut {
+            self.i18n.t_count("fileManager.cutCount", count as u64)
         } else {
-            "fileManager.copiedCount"
+            self.i18n.t_count("fileManager.copiedCount", count as u64)
         };
-        self.push_file_manager_toast(
-            self.i18n.t(key).replace("{{count}}", &count.to_string()),
-            None,
-            FileManagerNoticeKind::Default,
-            cx,
-        );
+        self.push_file_manager_toast(message, None, FileManagerNoticeKind::Default, cx);
     }
 
     pub(in crate::view) fn paste_file_manager_clipboard(&mut self, cx: &mut Context<Self>) {

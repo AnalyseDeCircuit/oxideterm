@@ -3,9 +3,9 @@ use super::*;
 impl AiProviderSettingsView {
     pub(super) fn ai_provider_settings_section(&self, cx: &mut Context<Self>) -> AnyElement {
         let expanded = self.expanded;
-        let summary = self.i18n_count(
+        let summary = self.i18n.t_count(
             "settings_view.ai.provider_settings_summary",
-            self.providers.len(),
+            self.providers.len() as u64,
         );
         let provider_list = if expanded {
             self.sync_ai_provider_card_list_state(cx);

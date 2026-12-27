@@ -2527,8 +2527,7 @@ impl ConnectionFormView {
                         .text_color(rgb(theme.text_muted))
                         .child(
                             self.i18n
-                                .t("ssh.form.proxy_chain_count")
-                                .replace("{{count}}", &hop_count.to_string()),
+                                .t_count("ssh.form.proxy_chain_count", hop_count as u64),
                         ),
                 )
                 .on_mouse_down(

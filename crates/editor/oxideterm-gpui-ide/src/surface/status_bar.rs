@@ -76,11 +76,7 @@ impl IdeSurface {
             .git_branch
             .as_ref()
             .map(|branch| self.labels.status_git_branch.replace("{{branch}}", branch));
-        let dirty_label = (dirty_count > 0).then(|| {
-            self.labels
-                .status_unsaved_count
-                .replace("{{count}}", &dirty_count.to_string())
-        });
+        let dirty_label = (dirty_count > 0).then(|| self.labels.status_unsaved_count(dirty_count));
         div()
             .flex_none()
             .h(px(oxideterm_gpui_ui::WORKSPACE_STATUS_BAR_HEIGHT))

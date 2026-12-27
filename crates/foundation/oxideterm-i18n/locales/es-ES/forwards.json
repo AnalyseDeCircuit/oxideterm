@@ -103,6 +103,7 @@
       "bind_denied": "El sistema operativo ha denegado el permiso para escuchar en {address}.",
       "bind_denied_low_port": "Permiso denegado al vincular la dirección {address}. Los puertos inferiores a 1024 pueden requerir privilegios elevados.",
       "session_suspended_title": "Sesión desconectada",
+      "session_suspended_desc_one": "{{count}} reenvío suspendido. Se recuperará automáticamente al reconectar.",
       "session_suspended_desc": "{{count}} reenvíos suspendidos. Se recuperarán automáticamente al reconectar."
     },
     "detection": {

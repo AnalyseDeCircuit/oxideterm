@@ -258,9 +258,9 @@ impl CloudSyncPageRenderer {
                         div()
                             .text_size(px(self.tokens.metrics.ui_text_xs))
                             .text_color(rgb(theme.warning))
-                            .child(self.i18n_replace(
+                            .child(self.i18n.t_count(
                                 "plugin.cloud_sync.causal.unresolved_remaining",
-                                &[("count", unresolved_count.to_string())],
+                                unresolved_count as u64,
                             )),
                     )
                 },

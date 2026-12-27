@@ -28,7 +28,7 @@
       "forwards": "{{count}} 포워딩",
       "created": "생성: {{time}}",
       "idle_hint": "유휴 - {{keepAlive}}",
-      "keep_alive_enabled": "Keep Alive",
+      "keep_alive_enabled": "연결 유지",
       "disconnect_in": "{{min}}분 후 연결 해제"
     },
     "keep_alive": {
@@ -59,8 +59,8 @@
       "overview_healthy": "재연결 중이거나 끊어진 연결이 없습니다",
       "overview_error": "오류",
       "overview_refresh_interval": "{{seconds}}초마다 업데이트",
-      "topology_nodes_edges": "Nodes: {{nodes}} • Edges: {{edges}}",
-      "topology_roots_children": "{{roots}} roots / {{children}} children",
+      "topology_nodes_edges": "노드: {{nodes}} • 엣지: {{edges}}",
+      "topology_roots_children": "루트 {{roots}}개 / 하위 {{children}}개",
       "ide": "IDE"
     },
     "status": {

@@ -545,11 +545,7 @@ impl PluginPage<'_> {
                                         16.0,
                                         rgb(theme.accent),
                                     ))
-                                    .child(
-                                        self.i18n
-                                            .t("plugin.footer")
-                                            .replace("{{count}}", &plugin_count.to_string()),
-                                    ),
+                                    .child(self.i18n.t_count("plugin.footer", plugin_count as u64)),
                             )
                             .child(div().child("·"))
                             .child(
@@ -564,8 +560,7 @@ impl PluginPage<'_> {
                                     ))
                                     .child(
                                         self.i18n
-                                            .t("plugin.active_count")
-                                            .replace("{{count}}", &active_count.to_string()),
+                                            .t_count("plugin.active_count", active_count as u64),
                                     ),
                             ),
                     )

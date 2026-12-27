@@ -435,12 +435,7 @@ pub fn sftp_directory_parallelism_options() -> &'static [i64] {
 }
 
 pub fn sftp_transfer_count_label(i18n: &I18n, count: i64) -> String {
-    let key = if count == 1 {
-        "settings_view.sftp.transfer_count_one"
-    } else {
-        "settings_view.sftp.transfer_count_other"
-    };
-    i18n.t(key).replace("{{count}}", &count.to_string())
+    i18n.t_count("settings_view.sftp.transfer_count", count.max(0) as u64)
 }
 
 pub fn set_reconnect_enabled(settings: &mut PersistedSettings, value: bool) {
@@ -704,7 +699,7 @@ pub fn settings_slider_anchor_id(slider: SettingsSlider) -> SelectAnchorId {
     }
 }
 
-pub fn language_options() -> [Language; 13] {
+pub fn language_options() -> [Language; 15] {
     [
         Language::De,
         Language::En,
@@ -713,8 +708,10 @@ pub fn language_options() -> [Language; 13] {
         Language::Id,
         Language::It,
         Language::Ko,
+        Language::Pl,
         Language::PtBr,
         Language::Tr,
+        Language::Uk,
         Language::Vi,
         Language::Ja,
         Language::ZhCn,

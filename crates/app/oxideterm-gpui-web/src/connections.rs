@@ -235,10 +235,8 @@ impl Workspace {
                 }
                 if skipped > 0 {
                     self.notifications_notice(
-                        self.i18n.t_with(
-                            "sessionManager.toast.connect_group_skipped",
-                            &[("count", skipped.to_string().as_str())],
-                        ),
+                        self.i18n
+                            .t_count("sessionManager.toast.connect_group_skipped", skipped as u64),
                         cx,
                     );
                 }

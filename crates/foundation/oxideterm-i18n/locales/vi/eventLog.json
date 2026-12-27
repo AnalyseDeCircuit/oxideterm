@@ -57,8 +57,8 @@
       "authorization": "Cấp quyền",
       "progress": "Tiến độ"
     },
-    "timeline": "Event timeline",
-    "timeline_hint": "Click to locate event",
+    "timeline": "Dòng thời gian sự kiện",
+    "timeline_hint": "Nhấp để định vị sự kiện",
     "audit": {
       "days_unit": "ngày",
       "save_limits": "Lưu",

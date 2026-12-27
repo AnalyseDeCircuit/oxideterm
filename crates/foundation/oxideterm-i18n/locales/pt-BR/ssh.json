@@ -49,6 +49,7 @@
     },
     "login_actions": {
       "title": "Ações de login (Expect / Send)",
+      "summary_enabled_one": "{{count}} etapa",
       "summary_enabled": "{{count}} etapas",
       "summary_off": "Desativado",
       "save_required": "Salve a conexão para usar as ações de login (Salvar ou Salvar e conectar).",
@@ -189,7 +190,8 @@
       "proxy_jump_add": "Adicionar",
       "proxy_chain_empty": "Nenhum servidor de salto configurado.",
       "proxy_chain_title": "Cadeia de proxy",
-      "proxy_chain_count": "{{count}} servidor(es) de salto configurado(s).",
+      "proxy_chain_count_one": "{{count}} servidor de salto configurado.",
+      "proxy_chain_count": "{{count}} servidores de salto configurados.",
       "proxy_chain_add_jump": "Adicionar servidor de salto",
       "proxy_chain_jump_server": "Servidor de salto",
       "proxy_chain_host": "Host",
@@ -256,6 +258,7 @@
       "ssh_algorithms_disabled": "Algoritmos desativados",
       "ssh_algorithms_edit_hint": "As primeiras entradas têm prioridade. Arraste ou use Alt+↑/↓ para mover; Espaço ativa ou desativa. Mantenha ao menos um algoritmo ativo.",
       "ssh_algorithms_custom": "Personalizado",
+      "ssh_algorithms_custom_count_one": "{{count}} personalizada",
       "ssh_algorithms_custom_count": "{{count}} personalizadas",
       "ssh_algorithms_category_kex": "Troca de chaves (KEX)",
       "ssh_algorithms_category_host_key": "Chave do host",
@@ -294,6 +297,7 @@
       "tool_drill_down_hint": "Permite abrir conexões interativas para o próximo salto a partir deste nó ativo. Rotas estáticas de jump host em outras conexões não são afetadas.",
       "tool_host_tools": "Ativar Ferramentas do Host",
       "tool_host_tools_hint": "Permite monitoramento, snapshots e operações das Ferramentas do Host (incluindo consultas de IA, MCP e plugins) para este host. Desative em servidores auditados ou restritos.",
+      "ssh_tools_disabled_count_one": "{{count}} ferramenta desativada",
       "ssh_tools_disabled_count": "{{count}} ferramentas desativadas",
       "generate_key": "Gerar",
       "generate_key_confirm": "Gerar e usar"

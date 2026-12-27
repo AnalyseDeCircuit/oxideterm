@@ -1,0 +1,1244 @@
+{
+  "sidebar": {
+    "background_tasks": {
+      "summary": "Zadania w tle: {{count}}",
+      "search": "Szukaj zadań w tle…",
+      "transferring": "Przesyłanie",
+      "reconnecting": "Ponowne łączenie"
+    },
+    "tab_scope": {
+      "show_all": "Pokaż wszystko",
+      "count_all": "· {{total}}",
+      "count_filtered": "· {{visible}}/{{total}}",
+      "all_tooltip": "Pokaż wszystkie karty w tym oknie ({{total}}).",
+      "filtered_tooltip": "Wyświetlanie tylko kart w zakresie „{{scope}}” ({{visible}}/{{total}}). Pozostałe karty pozostają otwarte.",
+      "all": "Wszystkie karty",
+      "global": "Strony globalne",
+      "local": "Terminale lokalne",
+      "connection": "Połączenie",
+      "empty": "Brak kart w tym zakresie",
+      "search": "Szukaj zakresów kart…",
+      "categories": "Kategorie",
+      "connections": "Połączenia",
+      "hint": "↑↓ Wybierz · Enter Zastosuj · Esc Anuluj"
+    },
+    "search": {
+      "title": "Szukaj sesji",
+      "placeholder": "Szukaj sesji…",
+      "empty": "Brak pasujących sesji"
+    },
+    "sort": {
+      "title": "Sortuj sesje",
+      "default": "Kolejność domyślna",
+      "name_ascending": "Nazwa: A–Z",
+      "name_descending": "Nazwa: Z–A",
+      "connected_first": "Połączone najpierw"
+    },
+    "actions": {
+      "swap_sides": "Zamień strony pasków bocznych",
+      "enter_zen": "Wejdź w tryb Zen",
+      "show_left": "Pokaż lewy pasek boczny",
+      "hide_left": "Ukryj lewy pasek boczny",
+      "show_right": "Pokaż prawy pasek boczny",
+      "hide_right": "Ukryj prawy pasek boczny",
+      "attention": "Wymaga uwagi",
+      "pin": "Przypnij pasek boczny",
+      "float": "Przełącz na nakładkę",
+      "save_failed": "Nie udało się zapisać układu przestrzeni roboczej",
+      "expand": "Rozwiń pasek boczny",
+      "collapse": "Zwiń pasek boczny",
+      "new_local_terminal": "Nowy terminal lokalny",
+      "open_pylance_guide": "Otwórz przewodnik Pylance"
+    },
+    "panels": {
+      "sessions": "Aktywne sesje",
+      "sessions_header": "Sesje",
+      "connections_header": "Połączenia",
+      "saved": "Zapisane połączenia",
+      "saved_title": "Zapisane połączenia",
+      "sftp": "SFTP",
+      "sftp_sessions": "Sesje SFTP",
+      "files": "Menedżer plików",
+      "forwards": "Przekierowanie portów",
+      "forwards_title": "Przekierowanie portów",
+      "runtime": "Panel główny",
+      "runtime_description": "Monitoruj wykorzystanie połączeń i topologię",
+      "runtime_overview": "Przegląd",
+      "connection_pool": "Pula połączeń",
+      "connection_matrix": "Macierz połączeń",
+      "ai": "OxideSens",
+      "ai_assistant": "OxideSens (wkrótce)",
+      "settings": "Ustawienia",
+      "no_saved_connections": "Brak zapisanych połączeń",
+      "no_active_sessions": "Brak aktywnych sesji",
+      "no_connected_sessions": "Brak połączonych sesji",
+      "import_tooltip": "Importuj z pliku .oxide",
+      "export_tooltip": "Eksportuj do pliku .oxide",
+      "host_tools": "Narzędzia hosta",
+      "more_tools": "Więcej narzędzi",
+      "knowledge": "Baza wiedzy",
+      "host_monitor": "Monitor",
+      "gpu": "GPU / NPU",
+      "processes": "Procesy",
+      "services": "Usługi",
+      "logs": "Logi",
+      "tmux": "Multipleksery terminala",
+      "tmux_management": "Multipleksery terminala",
+      "session_manager": "Menedżer połączeń",
+      "open_session_manager": "Otwórz Menedżer połączeń",
+      "plugins": "Wtyczki",
+      "activity": "Aktywność",
+      "event_log": "Audyt",
+      "notifications": "Powiadomienia i audyt",
+      "saved_connections": "Zapisane połączenia",
+      "forwarding": "Przekierowanie portów",
+      "ports": "Porty",
+      "schedules": "Zadania zaplanowane",
+      "filesystems": "Dyski",
+      "packages": "Pakiety",
+      "redis": "Redis",
+      "container": "Kontener"
+    },
+    "tooltips": {
+      "switch_to_light": "Przełącz na jasny motyw",
+      "switch_to_dark": "Przełącz na ciemny motyw",
+      "settings": "Ustawienia",
+      "ai_hint": "OxideSens",
+      "ai_disabled": "OxideSens (wyłączony — kliknij, aby sprawdzić konfigurację)",
+      "switch_tree": "Przełącz na widok drzewa",
+      "switch_host": "Przełącz na widok hostów",
+      "new_connection": "Nowe połączenie",
+      "open_in_tab": "Otwórz w karcie",
+      "sort": "Sortuj",
+      "lock_app": "Zablokuj OxideTerm",
+      "setup_app_lock": "Skonfiguruj blokadę aplikacji",
+      "collapse": "Zwiń",
+      "privacy_mode_enable": "Włącz tryb prywatności (ukryj adresy hostów)",
+      "privacy_mode_disable": "Wyłącz tryb prywatności (pokaż adresy hostów)"
+    },
+    "active_sessions": "Aktywne sesje",
+    "session_removed_count_one": "Usunięto {{count}} element",
+    "session_removed_count_few": "Usunięto {{count}} elementy",
+    "session_removed_count_many": "Usunięto {{count}} elementów",
+    "session_removed_count_skipped": "Usunięto: {{removed}} · Pominięto: {{skipped}}",
+    "no_sessions": "Brak sesji",
+    "add_new_connection": "Kliknij +, aby dodać nowe połączenie",
+    "host_connection": {
+      "local_machine": "Ten komputer"
+    },
+    "host_monitor": {
+      "sampling": {
+        "interval": "{{seconds}}s",
+        "interval_tooltip": "Odświeżaj monitor systemu co {{seconds}} s. Kliknij, aby zmienić."
+      }
+    },
+    "host_gpu": {
+      "count_suffix": "akceleratory",
+      "sampling": {
+        "loading": "Pobieranie danych urządzeń GPU / NPU...",
+        "interval": "{{seconds}}s",
+        "interval_tooltip": "Interwał odświeżania GPU / NPU: {{seconds}} s. Kliknij, aby zmienić."
+      },
+      "unavailable": "Na tym hoście nie znaleziono obsługiwanego narzędzia do monitorowania GPU / NPU.",
+      "unsupported": "Monitorowanie GPU / NPU nie jest obsługiwane w tym systemie operacyjnym.",
+      "no_devices": "Nie znaleziono obsługiwanych urządzeń GPU / NPU.",
+      "error": "Nie udało się załadować danych GPU / NPU",
+      "actions": {
+        "refresh": "Odśwież dane GPU / NPU"
+      },
+      "summary": {
+        "utilization": "Średnie użycie",
+        "memory": "Pamięć urządzenia",
+        "shared_memory": "Używana pamięć współdzielona",
+        "temperature": "Maksymalna temperatura",
+        "power": "Łączny pobór mocy"
+      },
+      "columns": {
+        "device": "Urządzenie",
+        "utilization": "Użycie",
+        "memory": "Pamięć"
+      },
+      "details": {
+        "uuid": "UUID",
+        "driver": "Sterownik",
+        "performance_state": "Wydajność",
+        "health": "Stan",
+        "temperature": "Temperatura",
+        "power": "Moc",
+        "fan": "Wentylator"
+      },
+      "processes": {
+        "unavailable": "Metryki procesów są niedostępne dla tego urządzenia.",
+        "title": "Procesy obliczeniowe",
+        "empty": "Żadne procesy obliczeniowe nie używają tego urządzenia."
+      }
+    },
+    "host_processes": {
+      "search_placeholder": "Szukaj procesów...",
+      "count_suffix": "procesy",
+      "sampling": "Pobieranie listy procesów...",
+      "empty": "Brak pasujących procesów",
+      "unknown": "Nieznany",
+      "elapsed": "Czas działania",
+      "filters": {
+        "all": "Wszystkie",
+        "running": "Uruchomione",
+        "high_cpu": "Wysokie CPU",
+        "high_memory": "Wysoka pamięć"
+      },
+      "sort": {
+        "cpu": "CPU",
+        "memory": "Pamięć",
+        "pid": "PID",
+        "command": "Polecenie",
+        "user": "Użytkownik"
+      },
+      "states": {
+        "running": "Działa",
+        "sleeping": "Uśpiony",
+        "waiting": "Oczekuje",
+        "stopped": "Zatrzymany",
+        "zombie": "Zombie",
+        "idle": "Bezczynny",
+        "unknown": "Nieznany"
+      },
+      "actions": {
+        "column": "Akcje",
+        "term": "Zakończ",
+        "kill": "Zabij",
+        "stop": "Wstrzymaj",
+        "cont": "Wznów",
+        "renice": "Priorytet",
+        "apply": "Ustaw",
+        "renice_placeholder": "nice"
+      },
+      "confirm": {
+        "title": "Potwierdź akcję procesu",
+        "cancel": "Anuluj",
+        "term_desc": "Wysłać sygnał TERM do PID {{pid}} ({{command}})?",
+        "kill_desc": "Wymusić zakończenie PID {{pid}} ({{command}}) sygnałem KILL? Tej operacji nie można cofnąć.",
+        "stop_desc": "Wstrzymać PID {{pid}} ({{command}}) sygnałem STOP?",
+        "cont_desc": "Wznowić PID {{pid}} ({{command}}) sygnałem CONT?",
+        "renice_desc": "Zmienić priorytet dla PID {{pid}} ({{command}})?"
+      },
+      "toast": {
+        "invalid_nice": "Wprowadź priorytet z zakresu od -20 do 19.",
+        "action_succeeded": "Zakończono akcję procesu dla PID {{pid}}."
+      },
+      "sampling_interval": "{{seconds}}s",
+      "sampling_interval_tooltip": "Odświeżaj procesy co {{seconds}} s. Kliknij, aby zmienić."
+    },
+    "host_docker": {
+      "toast": {
+        "action_succeeded": "Zakończono akcję Docker dla {{name}}."
+      }
+    },
+    "host_container": {
+      "stats_failed": "Nie udało się odczytać wykorzystania zasobów kontenera",
+      "sudo": {
+        "denied": "Odmowa dostępu do Docker",
+        "daemon": "Nie udało się połączyć z Docker",
+        "missing": "Nie znaleziono narzędzi Docker",
+        "failed": "Nie udało się monitorować Docker",
+        "retry": "Ponów z sudo",
+        "prompt": "Użyj sudo, aby odczytać listę kontenerów Docker i zużycie zasobów na tym hoście. Hasło nie jest zapisywane.",
+        "password": "Zdalne hasło sudo",
+        "active": "Docker · sudo · Tylko do odczytu",
+        "auth_failed": "Autoryzacja sudo nie powiodła się lub została anulowana",
+        "expired": "Autoryzacja sudo wygasła. Wstrzymano odświeżanie.",
+        "reauthorize": "Autoryzuj ponownie",
+        "stop": "Zatrzymaj monitorowanie sudo"
+      },
+      "sampling": {
+        "interval": "{{seconds}}s",
+        "interval_tooltip": "Odświeżaj kontenery co {{seconds}} s. Kliknij, aby zmienić."
+      },
+      "engines": {
+        "docker": "Docker",
+        "nerdctl": "nerdctl",
+        "podman": "Podman",
+        "wslc": "wslc"
+      },
+      "transports": {
+        "socket": "Gniazdo",
+        "tcp": "TCP",
+        "cli": "CLI"
+      },
+      "tabs": {
+        "containers": "Kontenery",
+        "images": "Obrazy",
+        "volumes": "Wolumeny",
+        "networks": "Sieci",
+        "pods": "Pody",
+        "registries": "Rejestry"
+      },
+      "search_placeholder": "Szukaj",
+      "loading": "Ładowanie…",
+      "unavailable": "Żaden silnik kontenerów nie jest osiągalny.",
+      "error": "Nie udało się załadować danych kontenerów",
+      "counts": {
+        "containers": "kontenery",
+        "images": "obrazy",
+        "volumes": "wolumeny",
+        "networks": "sieci",
+        "pods": "pody",
+        "registries": "Rejestry"
+      },
+      "pod_containers_one": "{{count}} kontener",
+      "pod_containers_few": "{{count}} kontenery",
+      "pod_containers_many": "{{count}} kontenerów",
+      "empty": {
+        "discovery_failed": "Wykrywanie silnika kontenerów nie powiodło się",
+        "containers": "Brak kontenerów",
+        "images": "Brak obrazów",
+        "volumes": "Brak wolumenów",
+        "networks": "Brak sieci",
+        "pods": "Brak podów",
+        "no_engine": "Nie wykryto silnika kontenerów",
+        "registries": "Brak uwierzytelnionych rejestrów"
+      },
+      "states": {
+        "running": "Działa",
+        "exited": "Zakończony",
+        "created": "Utworzony",
+        "paused": "Wstrzymany",
+        "restarting": "Restartowanie",
+        "removing": "Usuwanie",
+        "stopped": "Zatrzymany",
+        "dead": "Martwy",
+        "degraded": "Obniżona sprawność",
+        "unknown": "Nieznany"
+      },
+      "actions": {
+        "kill": "Wymuś zatrzymanie",
+        "prune_containers": "Usuń zatrzymane kontenery",
+        "disk_usage": "Użycie dysku",
+        "start": "Uruchom",
+        "stop": "Zatrzymaj",
+        "restart": "Uruchom ponownie",
+        "pause": "Wstrzymaj",
+        "unpause": "Wznów",
+        "remove": "Usuń",
+        "prune": "Wyczyść",
+        "inspect": "Inspekcja",
+        "logs": "Logi",
+        "follow_logs": "Śledź logi",
+        "exec": "Shell",
+        "refresh": "Odśwież",
+        "history": "Historia",
+        "run": "Uruchom",
+        "pull": "Pobierz",
+        "push": "Wyślij",
+        "build": "Zbuduj",
+        "login": "Zaloguj",
+        "create": "Utwórz",
+        "tag": "Taguj",
+        "save": "Zapisz",
+        "usage": "Używane przez",
+        "rename": "Zmień nazwę",
+        "attach": "Dołącz",
+        "prune_unused": "Wyczyść nieużywane",
+        "load": "Wczytaj",
+        "import": "Importuj",
+        "export": "Eksportuj",
+        "copy": "Kopiuj",
+        "copy_id": "Kopiuj ID",
+        "manifest": "Manifest"
+      },
+      "sort": {
+        "cpu": "CPU",
+        "memory": "Pamięć",
+        "size": "Rozmiar",
+        "time": "Czas"
+      },
+      "confirm": {
+        "title": "Potwierdź akcję",
+        "cancel": "Anuluj"
+      },
+      "confirms": {
+        "kill": "Wymusić zatrzymanie {{name}}? Niezapisane dane zostaną utracone.",
+        "prune_containers": "Usunąć wszystkie zatrzymane kontenery?",
+        "start": "Uruchomić {{name}}?",
+        "stop": "Zatrzymać {{name}}?",
+        "restart": "Uruchomić ponownie {{name}}?",
+        "pause": "Wstrzymać {{name}}?",
+        "unpause": "Wznowić {{name}}?",
+        "remove": "Usunąć {{name}}? Tej operacji nie można cofnąć.",
+        "remove_image": "Usunąć obraz {{name}}? Tej operacji nie można cofnąć.",
+        "prune_images": "Usunąć wszystkie osierocone obrazy?",
+        "prune_all_images": "Usunąć wszystkie nieużywane obrazy?",
+        "remove_volume": "Usunąć wolumen {{name}}? Przechowywane dane zostaną usunięte.",
+        "prune_volumes": "Usunąć wszystkie nieużywane wolumeny?",
+        "remove_network": "Usunąć sieć {{name}}?",
+        "prune_networks": "Usunąć wszystkie nieużywane sieci?",
+        "pod_start": "Uruchomić pod {{name}}?",
+        "pod_stop": "Zatrzymać pod {{name}}?",
+        "pod_restart": "Uruchomić ponownie pod {{name}}?",
+        "pod_remove": "Usunąć pod {{name}}? Tej operacji nie można cofnąć.",
+        "pod_pause": "Wstrzymać pod {{name}}?",
+        "pod_unpause": "Wznowić pod {{name}}?"
+      },
+      "captures": {
+        "failed": "Nie udało się załadować szczegółów kontenera",
+        "loading": "Ładowanie…",
+        "close": "Zamknij",
+        "empty": "Brak zawartości do wyświetlenia.",
+        "truncated": "Ukryte dodatkowe wiersze: {{count}}"
+      },
+      "toast": {
+        "action_succeeded": "Zakończono pomyślnie: {{name}}.",
+        "capture_failed": "Nie udało się pobrać informacji o kontenerze",
+        "terminal_opened": "Otwarto terminal.",
+        "copied": "Skopiowano: {{name}}"
+      },
+      "columns": {
+        "pid": "PID",
+        "name": "Nazwa",
+        "cpu": "CPU",
+        "memory": "Pamięć"
+      },
+      "inputs": {
+        "run_name_placeholder": "Nazwa kontenera (opcjonalnie)",
+        "run_ports_placeholder": "Porty (jeden w wierszu): 8080:80",
+        "run_volumes_placeholder": "Wolumeny (jeden w wierszu): /host:/ctr:ro",
+        "run_command_placeholder": "Polecenie: /bin/sh",
+        "run_detached": "-d w tle",
+        "run_interactive": "-it interaktywny",
+        "run_auto_remove": "--rm usuń po zakończeniu",
+        "run_title": "Uruchom kontener",
+        "run_placeholder": "obraz [polecenie]",
+        "pull_title": "Pobierz obraz",
+        "registry_placeholder": "Rejestr (domyślnie: docker.io)",
+        "pull_placeholder": "nginx:alpine",
+        "push_title": "Wyślij obraz",
+        "push_placeholder": "my-app:latest",
+        "build_title": "Zbuduj obraz",
+        "build_placeholder": "-t name:tag .",
+        "tag_title": "Taguj obraz",
+        "tag_placeholder": "registry/image:tag",
+        "save_title": "Zapisz obraz",
+        "save_placeholder": "/path/image.tar",
+        "load_title": "Wczytaj obraz",
+        "load_placeholder": "/path/image.tar",
+        "import_title": "Importuj obraz",
+        "import_placeholder": "/path/rootfs.tar name:tag",
+        "export_title": "Eksportuj kontener",
+        "export_placeholder": "/path/rootfs.tar",
+        "copy_title": "Kopiuj pliki",
+        "copy_placeholder": "/src /dest",
+        "volume_title": "Utwórz wolumen",
+        "volume_placeholder": "nazwa",
+        "network_title": "Utwórz sieć",
+        "network_placeholder": "nazwa [sterownik]",
+        "pod_title": "Utwórz pod",
+        "pod_placeholder": "nazwa",
+        "rename_title": "Zmień nazwę kontenera",
+        "rename_placeholder": "nowa nazwa",
+        "login_title": "Zaloguj się do rejestru",
+        "login_placeholder": "rejestr"
+      },
+      "sources": {
+        "docker": "Docker",
+        "podman": "Podman"
+      }
+    },
+    "host_redis": {
+      "keys_failed": "Nie udało się załadować kluczy Redis",
+      "read_failed": "Nie udało się odczytać wartości Redis",
+      "permission_denied": "To konto nie ma uprawnień do wykonania tej operacji.",
+      "select_endpoint": "Wybierz usługę Redis",
+      "loading": "Wykrywanie Redis...",
+      "unavailable": "Narzędzia Redis są niedostępne na tym hoście.",
+      "no_endpoint": "Nie uruchomiono żadnego serwera ani kontenera Redis.",
+      "auth_required": "Wprowadź hasło Redis, aby przeglądać klucze.",
+      "password_placeholder": "Hasło (opcjonalnie)",
+      "search_placeholder": "Szukaj kluczy",
+      "keys_empty": "Nie znaleziono kluczy.",
+      "key_count_one": "{{count}} klucz",
+      "key_count_few": "{{count}} klucze",
+      "key_count_many": "{{count}} kluczy",
+      "endpoint_hint": "Punkty końcowe",
+      "browse_unsupported": "Ten host nie obsługuje przeglądania kluczy Redis.",
+      "tree_current": "{current}",
+      "filter_all_databases": "Pokaż wszystkie bazy danych",
+      "filter_only_with_keys": "Pokaż tylko bazy z kluczami",
+      "value": {
+        "confirm": "OK",
+        "cancel": "Anuluj",
+        "ttl_placeholder": "Sekundy",
+        "ttl_never_action": "Nigdy",
+        "truncated_one": "Wyświetlono pierwszy {{count}} wiersz.",
+        "truncated_few": "Wyświetlono pierwsze {{count}} wiersze.",
+        "truncated_many": "Wyświetlono pierwszych {{count}} wierszy.",
+        "edit_conflict": "Wartość zmieniła się na serwerze. Wczytaj ją ponownie przed zapisaniem.",
+        "edit_unsupported": "Ta wartość zawiera bajty lub znaki nowej linii, których nie można bezpiecznie edytować.",
+        "type": "Typ",
+        "size": "Rozmiar",
+        "ttl": "TTL",
+        "ttl_never": "Nigdy nie wygasa",
+        "ttl_missing": "Klucz już nie istnieje",
+        "ttl_seconds": "{{seconds}}s",
+        "loading": "Ładowanie wartości...",
+        "empty": "Pusta wartość",
+        "unsupported": "Wartości typu {{type}} nie są wyświetlane.",
+        "view_text": "Tekst",
+        "view_json": "JSON",
+        "edit_capped": "Kolekcja jest zbyt duża, aby ją bezpiecznie edytować"
+      },
+      "rename": {
+        "placeholder": "Nowa nazwa klucza",
+        "invalid": "Wprowadź inną nazwę klucza."
+      },
+      "set_value": {
+        "format_json": "Formatuj",
+        "key": "{{db}} · {{key}}",
+        "json_hint": "Widok JSON: wartość musi być prawidłowym dokumentem JSON.",
+        "text_hint": "Widok tekstowy: akceptowana jest dowolna wartość.",
+        "confirm": "Ustaw",
+        "invalid_json": "Nieprawidłowy JSON w wierszu {{line}}, kolumna {{column}}"
+      },
+      "create_key": {
+        "ttl": "TTL",
+        "ttl_expires": "Wygasa",
+        "member_placeholder": "Element",
+        "score_placeholder": "Wynik",
+        "invalid_score": "Wprowadź liczbowy wynik.",
+        "title": "Nowy klucz",
+        "name_placeholder": "new:key:name",
+        "type": "Typ",
+        "types": {
+          "string": "string",
+          "hash": "hash",
+          "list": "list",
+          "set": "set",
+          "sorted_set": "sorted set",
+          "json": "json"
+        },
+        "ttl_never": "Nigdy nie wygasa",
+        "ttl_placeholder": "TTL (sekundy)",
+        "value_placeholder": "Wartość",
+        "value_hint": "Wartość zostanie zapisana bez zmian.",
+        "json_hint": "Wartość musi być prawidłowym dokumentem JSON.",
+        "field_placeholder": "Pole",
+        "element_placeholder": "Wartość / element",
+        "add_entry": "Dodaj",
+        "remove_entry": "Usuń",
+        "entries_empty": "Brak wpisów.",
+        "hash_hint": "Każdy wpis jest dodawany poleceniem HSET field value.",
+        "list_hint": "Każdy wpis jest dopisywany poleceniem RPUSH.",
+        "set_hint": "Każdy wpis jest dodawany poleceniem SADD.",
+        "zset_hint": "Każdy element jest dodawany poleceniem ZADD member score.",
+        "confirm": "Utwórz",
+        "cancel": "Anuluj",
+        "invalid_name": "Wprowadź prawidłową nazwę klucza.",
+        "invalid_ttl": "Wprowadź TTL jako liczbę całkowitą sekund większą niż 0.",
+        "invalid_field": "Wprowadź nazwę pola bez znaków tabulacji.",
+        "empty_entries": "Dodaj co najmniej jeden wpis.",
+        "exists": "Ten klucz już istnieje."
+      },
+      "delete": {
+        "loaded_only": "Usunięte zostaną tylko załadowane tutaj klucze ({{loaded}}); łączna liczba kluczy w bazie danych: {{total}}.",
+        "title": "Usuń klucz",
+        "description": "Usunąć {{key}}? Tej operacji nie można cofnąć.",
+        "confirm": "Usuń",
+        "cancel": "Anuluj",
+        "prefix_description_one": "Usunąć {{count}} klucz w {{prefix}}?",
+        "prefix_description_few": "Usunąć wszystkie {{count}} klucze w {{prefix}}?",
+        "prefix_description_many": "Usunąć wszystkie {{count}} kluczy w {{prefix}}?",
+        "more": "+{{count}} więcej"
+      },
+      "error": "Wykrywanie Redis nie powiodło się",
+      "actions": {
+        "refresh": "Wykryj Redis",
+        "new_key": "Utwórz klucz",
+        "copy_key": "Kopiuj klucz",
+        "copy_value": "Kopiuj wartość",
+        "rename": "Zmień nazwę klucza",
+        "set_value": "Ustaw wartość",
+        "delete": "Usuń klucz",
+        "close": "Zamknij",
+        "delete_prefix": "Usuń poddrzewo"
+      },
+      "toast": {
+        "ttl_updated": "Zaktualizowano TTL: {{key}}",
+        "key_copied": "Skopiowano klucz: {{key}}",
+        "value_copied": "Skopiowano wartość: {{key}}",
+        "value_copy_failed": "Nie udało się skopiować wartości klucza {{key}}.",
+        "value_set": "Zastąpiono wartość: {{key}}",
+        "key_deleted": "Usunięto klucz: {{key}}",
+        "key_renamed": "Zmieniono nazwę klucza na {{key}}",
+        "key_created": "Utworzono klucz: {{key}}",
+        "prefix_delete_incomplete": "Lista kluczy jest niepełna, dlatego nie usunięto poddrzewa."
+      }
+    },
+    "host_services": {
+      "search_placeholder": "Szukaj usług...",
+      "count_suffix": "usługi",
+      "sampling": "Pobieranie listy usług...",
+      "empty": "Brak pasujących usług",
+      "unavailable": "Menedżer usług nie jest dostępny na tym hoście.",
+      "error": "Nie udało się załadować listy usług",
+      "capability": {
+        "full": "Pełne wsparcie",
+        "partial": "Częściowe wsparcie",
+        "unknown": "Wsparcie nieznane"
+      },
+      "columns": {
+        "service": "Usługa",
+        "state": "Stan",
+        "enabled": "Włączona",
+        "pid": "PID",
+        "description": "Opis",
+        "load": "Ładowanie",
+        "sub_state": "Podstan"
+      },
+      "states": {
+        "running": "Działa",
+        "stopped": "Zatrzymana",
+        "failed": "Błąd",
+        "activating": "Uruchamianie",
+        "deactivating": "Zatrzymywanie",
+        "reloading": "Przeładowywanie",
+        "unknown": "Nieznany"
+      },
+      "enabled": {
+        "enabled": "Włączona",
+        "disabled": "Wyłączona",
+        "masked": "Zamaskowana",
+        "static": "Statyczna",
+        "unknown": "Nieznany"
+      },
+      "actions": {
+        "refresh": "Odśwież usługi",
+        "logs": "Wyświetl logi",
+        "follow_logs": "Śledź logi",
+        "start": "Uruchom",
+        "stop": "Zatrzymaj",
+        "restart": "Uruchom ponownie",
+        "reload": "Przeładuj",
+        "enable": "Włącz",
+        "disable": "Wyłącz"
+      },
+      "follow_title": "Logi usługi: {{name}}",
+      "logs": {
+        "title": "Logi: {{name}}",
+        "loading": "Ładowanie logów...",
+        "empty": "Brak ostatnich logów.",
+        "close": "Zamknij logi"
+      },
+      "confirm": {
+        "title": "Potwierdź akcję usługi",
+        "cancel": "Anuluj",
+        "start_desc": "Uruchomić usługę {{id}} ({{name}})?",
+        "stop_desc": "Zatrzymać usługę {{id}} ({{name}})? Bieżące zadania mogą zostać przerwane.",
+        "restart_desc": "Uruchomić ponownie usługę {{id}} ({{name}})? Bieżące zadania zostaną przerwane.",
+        "reload_desc": "Przeładować usługę {{id}} ({{name}})?",
+        "enable_desc": "Włączyć uruchamianie usługi {{id}} ({{name}}) przy starcie systemu?",
+        "disable_desc": "Wyłączyć uruchamianie usługi {{id}} ({{name}}) przy starcie systemu?"
+      },
+      "toast": {
+        "logs_failed": "Nie udało się załadować logów usługi.",
+        "follow_opened": "Śledzenie logów dla {{name}}.",
+        "action_succeeded": "Zakończono akcję usługi dla {{name}}."
+      }
+    },
+    "host_logs": {
+      "search_placeholder": "Szukaj w logach...",
+      "count_suffix": "logi",
+      "loading": "Ładowanie logów...",
+      "empty": "Brak pasujących logów",
+      "unavailable": "Logi hosta są niedostępne na tym hoście.",
+      "error": "Nie udało się załadować logów hosta",
+      "capability": {
+        "full": "Pełna obsługa",
+        "partial": "Częściowa obsługa",
+        "unknown": "Nieznany stan obsługi"
+      },
+      "presets": {
+        "all": "Wszystkie",
+        "errors": "Błędy",
+        "auth": "SSH/Uwierzytelnianie",
+        "kernel": "Jądro",
+        "system": "System"
+      },
+      "columns": {
+        "time": "Czas",
+        "level": "Poziom",
+        "source": "Źródło",
+        "unit": "Jednostka",
+        "message": "Komunikat"
+      },
+      "levels": {
+        "error": "Błąd",
+        "warning": "Ostrzeżenie",
+        "info": "Informacja",
+        "debug": "Debugowanie",
+        "unknown": "Nieznany"
+      },
+      "actions": {
+        "refresh": "Odśwież logi",
+        "follow": "Śledź logi"
+      },
+      "follow_title": "Logi hosta: {{preset}}",
+      "toast": {
+        "snapshot_loaded_one": "Załadowano {{count}} wpis logu.",
+        "snapshot_loaded_few": "Załadowano {{count}} wpisy logu.",
+        "snapshot_loaded_many": "Załadowano {{count}} wpisów logu.",
+        "follow_opened": "Śledzenie logów: {{preset}}."
+      }
+    },
+    "multiplexer": {
+      "refresh": "Odśwież sesje",
+      "open": "Otwórz terminal",
+      "focus": "Aktywuj",
+      "new_workspace": "Nowy obszar roboczy",
+      "new_tab": "Nowa karta",
+      "split": "Podziel panel",
+      "loading": "Ładowanie…",
+      "empty": "Brak pasujących sesji",
+      "unavailable": "Ten multiplekser nie jest zainstalowany na wybranym hoście.",
+      "failed": "Nie udało się pobrać informacji o sesji",
+      "server_not_running": "Serwer multipleksera nie działa. Użyj przycisku podłączania, aby go uruchomić.",
+      "sampling": "Pobieranie sesji multipleksera…",
+      "error": "Nie udało się załadować sesji",
+      "sessions_title": "Sesje",
+      "search_empty": "Brak wyników",
+      "search_child_empty": "Brak pasujących obiektów w tej sesji",
+      "workspace_empty": "Brak obszarów roboczych w tej sesji",
+      "last_refreshed": "Zaktualizowano",
+      "attach_title": "Multiplekser",
+      "focused": "aktywny",
+      "restore_error": "błąd przywracania",
+      "orphan_agent": "niepowiązany agent",
+      "row_space": "obszar roboczy",
+      "row_tab": "karta",
+      "row_pane": "panel",
+      "tabs_suffix_one": "karta",
+      "tabs_suffix_few": "karty",
+      "tabs_suffix_many": "kart",
+      "panes_suffix_one": "panel",
+      "panes_suffix_few": "panele",
+      "panes_suffix_many": "paneli",
+      "status": {
+        "working": "pracuje",
+        "blocked": "zablokowany",
+        "idle": "bezczynny",
+        "done": "zakończony",
+        "unknown": "nieznany"
+      },
+      "actions": {
+        "refresh": "Odśwież",
+        "agent_attach": "Podłącz do agenta",
+        "session_attach": "Podłącz do sesji",
+        "session_stop": "Zatrzymaj sesję",
+        "session_delete": "Usuń sesję",
+        "new_session": "Nowa sesja",
+        "new_workspace": "Nowy obszar roboczy",
+        "rename": "Zmień nazwę",
+        "close": "Zamknij",
+        "send": "Uruchom polecenie",
+        "read": "Odczytaj wyjście"
+      },
+      "confirm": {
+        "title": "Potwierdź operację multipleksera",
+        "cancel": "Anuluj",
+        "run": "Potwierdź",
+        "close_workspace": "Zamknąć obszar roboczy {{name}} ({{target}}) w sesji {{session}}? Wszystkie znajdujące się w nim karty i panele zostaną zatrzymane.",
+        "close_tab": "Zamknąć kartę {{name}} ({{target}}) w sesji {{session}}? Wszystkie znajdujące się w niej panele zostaną zatrzymane.",
+        "close_pane": "Zamknąć panel {{name}} ({{target}}) w sesji {{session}}? Trwające w nim zadania zostaną zatrzymane.",
+        "stop_session": "Zatrzymać sesję {{name}}? Wszystkie obszary robocze i agenci w tej sesji zostaną zatrzymani.",
+        "delete_session": "Usunąć zatrzymaną sesję {{name}}? Jej zapisany stan zostanie usunięty."
+      },
+      "inputs": {
+        "new_session": "Nowa sesja",
+        "new_session_hint": "Nazwa sesji",
+        "new_workspace": "Nowy obszar roboczy",
+        "new_workspace_hint": "nazwa [/zdalna/ścieżka]",
+        "rename_workspace": "Zmień nazwę obszaru roboczego",
+        "rename_tab": "Zmień nazwę karty",
+        "rename_pane": "Zmień nazwę panelu",
+        "rename_hint": "Nowa nazwa",
+        "run_pane": "Uruchom polecenie w panelu",
+        "run_pane_hint": "Polecenie do wpisania w panelu",
+        "error_required": "Najpierw wprowadź wartość.",
+        "error_rejected": "Multiplekser odrzucił tę wartość."
+      },
+      "read": {
+        "title": "Wyjście: {{pane}}",
+        "loading": "Ładowanie wyjścia…",
+        "empty": "Brak wyjścia.",
+        "close": "Zamknij"
+      },
+      "toast": {
+        "action_succeeded": "Zakończono operację multipleksera dla {{target}}.",
+        "read_failed": "Nie udało się odczytać wyjścia panelu.",
+        "attach_opened": "Otwarto multiplekser w oknie terminala."
+      }
+    },
+    "host_tmux": {
+      "search_placeholder": "Szukaj sesji…",
+      "count_suffix": "sesji",
+      "loading": "Ładowanie sesji tmux...",
+      "empty": "Brak pasujących sesji tmux",
+      "unavailable": "Narzędzie tmux jest niedostępne na tym hoście.",
+      "error": "Nie udało się załadować sesji tmux",
+      "capability": {
+        "full": "Pełna obsługa",
+        "partial": "Częściowa obsługa",
+        "unknown": "Nieznany stan obsługi"
+      },
+      "columns": {
+        "session": "Sesja",
+        "attached": "Podłączona",
+        "windows": "Okna",
+        "panes": "Panele",
+        "activity": "Aktywność",
+        "created": "Utworzono"
+      },
+      "attached": {
+        "yes": "Podłączona",
+        "no": "Odłączona"
+      },
+      "actions": {
+        "new_session": "Nowa sesja",
+        "refresh": "Odśwież tmux",
+        "attach": "Podłącz",
+        "kill_session": "Zakończ sesję",
+        "rename_session": "Zmień nazwę sesji",
+        "rename_window": "Zmień nazwę okna",
+        "kill_window": "Zakończ okno",
+        "kill_pane": "Zakończ panel",
+        "send_command": "Wyślij polecenie"
+      },
+      "active_window": "Aktywne #{{index}} {{name}}",
+      "no_active_window": "Brak aktywnego okna",
+      "attach_title": "tmux: {{name}}",
+      "new_session_title": "Nowa sesja tmux",
+      "new_session_name": "nowa sesja",
+      "confirm": {
+        "title": "Potwierdź operację tmux",
+        "cancel": "Anuluj",
+        "kill_session_desc": "Zakończyć sesję tmux {{id}} ({{name}})? Wszystkie okna i panele w tej sesji zostaną zamknięte.",
+        "kill_window_desc": "Zakończyć okno tmux {{target}} w sesji {{name}}? Wszystkie panele w tym oknie zostaną zamknięte.",
+        "kill_pane_desc": "Zakończyć panel tmux {{target}} w sesji {{name}}? Działające w nim polecenie zostanie przerwane.",
+        "action_desc": "Wykonać operację tmux dla {{target}} w sesji {{name}}?"
+      },
+      "toast": {
+        "snapshot_loaded_one": "Załadowano {{count}} sesję tmux.",
+        "snapshot_loaded_few": "Załadowano {{count}} sesje tmux.",
+        "snapshot_loaded_many": "Załadowano {{count}} sesji tmux.",
+        "attach_opened": "Podłączanie do {{name}}.",
+        "new_session_opened": "Otwieranie {{name}}.",
+        "action_succeeded": "Zakończono operację tmux dla {{target}}.",
+        "input_required": "Wprowadź wartość przed kontynuowaniem."
+      },
+      "input": {
+        "rename_session_title": "Zmień nazwę sesji",
+        "rename_window_title": "Zmień nazwę okna",
+        "send_command_title": "Wyślij polecenie do panelu",
+        "rename_session_desc": "Ustaw nową nazwę dla sesji {{target}}.",
+        "rename_window_desc": "Ustaw nową nazwę dla okna {{target}} w sesji {{name}}.",
+        "send_command_desc": "Wyślij jedno polecenie zakończone klawiszem Enter do panelu {{target}} w sesji {{name}}.",
+        "rename_session_placeholder": "Nazwa sesji",
+        "rename_window_placeholder": "Nazwa okna",
+        "send_command_placeholder": "Polecenie do wysłania"
+      }
+    },
+    "host_schedules": {
+      "search_placeholder": "Szukaj zadań zaplanowanych...",
+      "count_suffix": "zadań",
+      "loading": "Skanowanie zadań zaplanowanych...",
+      "empty": "Brak pasujących zadań zaplanowanych",
+      "unavailable": "Narzędzia zadań zaplanowanych są niedostępne na tym hoście.",
+      "error": "Nie udało się załadować zadań zaplanowanych",
+      "capability": {
+        "full": "Pełna obsługa",
+        "partial": "Częściowa obsługa",
+        "unknown": "Nieznany stan obsługi"
+      },
+      "filters": {
+        "all": "Wszystkie",
+        "enabled": "Włączone",
+        "disabled": "Wyłączone",
+        "systemd": "systemd",
+        "cron": "cron",
+        "launchd": "launchd",
+        "windows": "Windows",
+        "failed": "Nieudane"
+      },
+      "sources": {
+        "systemd": "systemd",
+        "cron": "cron",
+        "anacron": "anacron",
+        "at": "at",
+        "launchd": "launchd",
+        "windows": "Windows",
+        "unknown": "Nieznane"
+      },
+      "enabled": {
+        "enabled": "Włączone",
+        "disabled": "Wyłączone",
+        "static": "Statyczne",
+        "masked": "Zamaskowane",
+        "unknown": "Nieznane"
+      },
+      "active": {
+        "active": "Aktywne",
+        "inactive": "Nieaktywne",
+        "failed": "Nieudane",
+        "unknown": "Nieznane"
+      },
+      "columns": {
+        "task": "Zadanie",
+        "source": "Źródło",
+        "state": "Stan",
+        "enabled": "Włączone",
+        "next": "Następne",
+        "last": "Ostatnie",
+        "user": "Użytkownik",
+        "schedule": "Harmonogram",
+        "command": "Polecenie",
+        "result": "Wynik",
+        "description": "Opis",
+        "unit": "Jednostka"
+      },
+      "actions": {
+        "refresh": "Odśwież zadania zaplanowane",
+        "diagnostic": "Otwórz terminal diagnostyczny",
+        "logs": "Pokaż logi",
+        "follow_logs": "Śledź logi",
+        "enable": "Włącz",
+        "disable": "Wyłącz",
+        "run_now": "Uruchom teraz"
+      },
+      "diagnostic_title": "Diagnostyka zadań zaplanowanych",
+      "follow_title": "Logi zadania: {{name}}",
+      "logs": {
+        "title": "Logi: {{name}}",
+        "loading": "Ładowanie logów...",
+        "empty": "Brak ostatnich logów.",
+        "close": "Zamknij logi"
+      },
+      "confirm": {
+        "title": "Potwierdź operację na zadaniu zaplanowanym",
+        "cancel": "Anuluj",
+        "enable_desc": "Włączyć zadanie zaplanowane {{name}}? Jednostka: {{unit}}.",
+        "disable_desc": "Wyłączyć zadanie zaplanowane {{name}}? Jednostka: {{unit}}. Przyszłe uruchomienia mogą zostać wstrzymane.",
+        "run_now_desc": "Uruchomić teraz zadanie zaplanowane {{name}}? Jednostka: {{unit}}."
+      },
+      "toast": {
+        "snapshot_loaded_one": "Załadowano {{count}} zadanie zaplanowane.",
+        "snapshot_loaded_few": "Załadowano {{count}} zadania zaplanowane.",
+        "snapshot_loaded_many": "Załadowano {{count}} zadań zaplanowanych.",
+        "diagnostic_opened": "Otwarto diagnostykę zadań zaplanowanych.",
+        "follow_opened": "Otwarto śledzenie logów zadania {{name}}.",
+        "logs_failed": "Nie udało się załadować logów zadania.",
+        "enable_succeeded": "Włączono {{name}}.",
+        "disable_succeeded": "Wyłączono {{name}}.",
+        "run_now_started": "Uruchomiono {{name}}."
+      }
+    },
+    "host_ports": {
+      "search_placeholder": "Szukaj portów...",
+      "count_suffix": "portów",
+      "loading": "Skanowanie portów...",
+      "empty": "Brak pasujących portów",
+      "unavailable": "Informacje o portach są niedostępne na tym hoście.",
+      "error": "Nie udało się załadować listy portów",
+      "capability": {
+        "full": "Pełna obsługa",
+        "partial": "Częściowa obsługa",
+        "unknown": "Nieznany stan obsługi"
+      },
+      "filters": {
+        "all": "Wszystkie",
+        "listening": "Nasłuchujące",
+        "connected": "Połączone",
+        "tcp": "TCP",
+        "udp": "UDP",
+        "risky": "Wysokie ryzyko"
+      },
+      "columns": {
+        "local": "Adres lokalny",
+        "protocol": "Protokół",
+        "state": "Stan",
+        "pid": "PID",
+        "process": "Proces",
+        "remote": "Adres zdalny",
+        "user": "Użytkownik",
+        "command": "Polecenie",
+        "source": "Źródło",
+        "inode": "Inode"
+      },
+      "states": {
+        "listening": "Nasłuchuje",
+        "established": "Ustanowione",
+        "open": "Otwarty",
+        "time_wait": "TIME_WAIT",
+        "close_wait": "CLOSE_WAIT",
+        "unknown": "Nieznany"
+      },
+      "actions": {
+        "refresh": "Odśwież porty",
+        "diagnostic": "Otwórz terminal diagnostyczny",
+        "kill_process": "Zatrzymaj proces",
+        "copy_kill_command": "Kopiuj polecenie zatrzymania",
+        "copy_endpoint": "Kopiuj adres",
+        "jump_process": "Znajdź proces"
+      },
+      "diagnostic_title": "Diagnostyka portów",
+      "toast": {
+        "snapshot_loaded_one": "Załadowano {{count}} port.",
+        "snapshot_loaded_few": "Załadowano {{count}} porty.",
+        "snapshot_loaded_many": "Załadowano {{count}} portów.",
+        "diagnostic_opened": "Otwarto diagnostykę portów.",
+        "copied_endpoint": "Skopiowano {{endpoint}}.",
+        "kill_command_copied": "Skopiowano: {{command}}"
+      }
+    },
+    "host_filesystems": {
+      "search_placeholder": "Szukaj systemów plików...",
+      "count_suffix": "elementów",
+      "loading": "Skanowanie dysków...",
+      "empty": "Brak pasujących wpisów systemu plików",
+      "unavailable": "Narzędzia systemów plików są niedostępne na tym hoście.",
+      "error": "Nie udało się załadować listy systemów plików",
+      "capability": {
+        "full": "Pełna obsługa",
+        "partial": "Częściowa obsługa",
+        "unknown": "Nieznany stan obsługi"
+      },
+      "filters": {
+        "all": "Wszystkie",
+        "mounts": "Punkty montowania",
+        "read_only": "Tylko do odczytu",
+        "high_usage": "Wysokie zużycie",
+        "inode_pressure": "Obciążenie inode",
+        "large_items": "Duże elementy",
+        "blocks": "Urządzenia blokowe",
+        "attention": "Wymaga uwagi",
+        "inode_hotspots": "Inode / liczba plików"
+      },
+      "columns": {
+        "path": "Ścieżka",
+        "kind": "Typ",
+        "usage": "Zużycie",
+        "inode": "Inode",
+        "fs": "FS",
+        "size": "Rozmiar",
+        "read_only": "RO",
+        "device": "Urządzenie",
+        "used_available": "Użyte / dostępne",
+        "source": "Źródło",
+        "detail": "Szczegóły",
+        "options": "Opcje",
+        "attention": "Uwaga"
+      },
+      "kinds": {
+        "mount": "Punkt montowania",
+        "large_dir": "Duży katalog",
+        "large_file": "Duży plik",
+        "block": "Urządzenie blokowe",
+        "unknown": "Nieznany",
+        "inode_dir": "Skupisko inode",
+        "count_dir": "Skupisko plików"
+      },
+      "read_only": {
+        "yes": "Tak",
+        "no": "Nie"
+      },
+      "actions": {
+        "refresh": "Odśwież dyski",
+        "diagnostic": "Otwórz terminal diagnostyczny",
+        "copy_path": "Kopiuj ścieżkę"
+      },
+      "diagnostic_title": "Diagnostyka dysków",
+      "toast": {
+        "snapshot_loaded_one": "Załadowano {{count}} wpis systemu plików.",
+        "snapshot_loaded_few": "Załadowano {{count}} wpisy systemu plików.",
+        "snapshot_loaded_many": "Załadowano {{count}} wpisów systemu plików.",
+        "diagnostic_opened": "Otwarto diagnostykę dysków.",
+        "copied_path": "Skopiowano {{path}}."
+      },
+      "attention": {
+        "critical_usage": "Krytyczne zużycie",
+        "high_usage": "Wysokie zużycie",
+        "critical_inode": "Krytyczny poziom inode",
+        "inode_pressure": "Obciążenie inode",
+        "low_free_space": "Mało wolnego miejsca",
+        "read_only": "Tylko do odczytu",
+        "large_item": "Duży element",
+        "inode_hotspot": "Skupisko inode",
+        "file_count_hotspot": "Skupisko plików"
+      },
+      "values": {
+        "inode_count_one": "{{count}} inode",
+        "inode_count_few": "{{count}} inody",
+        "inode_count_many": "{{count}} inodów",
+        "file_count_one": "{{count}} plik",
+        "file_count_few": "{{count}} pliki",
+        "file_count_many": "{{count}} plików"
+      }
+    },
+    "host_packages": {
+      "search_placeholder": "Szukaj pakietów...",
+      "count_suffix": "pakietów",
+      "loading": "Skanowanie pakietów...",
+      "empty": "Brak pasujących pakietów",
+      "unavailable": "Narzędzia zarządzania pakietami są niedostępne na tym hoście.",
+      "error": "Nie udało się załadować listy pakietów",
+      "query_hint": {
+        "cache_missing": "Brak dostępnej pamięci podręcznej repozytorium. Poproś administratora o aktualizację pamięci podręcznej, a następnie odśwież listę.",
+        "permission_denied": "To konto nie ma uprawnień do odpytywania pakietów. Poproś administratora o sprawdzenie jego uprawnień.",
+        "unsupported_option": "Menedżer pakietów nie obsługuje tej opcji. Sprawdź jego wersję w terminalu.",
+        "failed": "Nie udało się sprawdzić aktualizacji pakietów. Uruchom poniższe polecenie w terminalu na tym samym koncie, aby zobaczyć błąd.",
+        "winget": "Nie udało się odczytać listy pakietów z winget. Uruchom poniższe polecenie w terminalu, aby sprawdzić wynik."
+      },
+      "capability": {
+        "full": "Pełna obsługa",
+        "partial": "Obsługa tylko do odczytu",
+        "unknown": "Nieznany stan obsługi"
+      },
+      "filters": {
+        "all": "Wszystkie",
+        "upgradable": "Do aktualizacji",
+        "installed": "Zainstalowane",
+        "services": "Usługi",
+        "apt": "apt",
+        "dnf": "dnf",
+        "yum": "yum",
+        "pacman": "pacman",
+        "brew": "Homebrew",
+        "winget": "winget"
+      },
+      "columns": {
+        "package": "Pakiet",
+        "status": "Status",
+        "installed": "Zainstalowana",
+        "candidate": "Kandydat",
+        "manager": "Menedżer",
+        "service": "Usługa",
+        "arch": "Arch.",
+        "repository": "Repozytorium",
+        "summary": "Podsumowanie",
+        "source": "Źródło",
+        "owner_paths": "Ścieżki właściciela"
+      },
+      "status": {
+        "upgradable": "Do aktualizacji",
+        "installed": "Zainstalowany",
+        "unknown": "Nieznany"
+      },
+      "actions": {
+        "refresh": "Odśwież pakiety",
+        "uninstall": "Odinstaluj pakiet",
+        "upgrade": "Aktualizuj pakiet",
+        "inspect": "Otwórz szczegóły pakietu",
+        "copy_id": "Kopiuj ID pakietu",
+        "copy_name": "Kopiuj nazwę pakietu"
+      },
+      "confirm": {
+        "uninstall_title": "Odinstaluj pakiet",
+        "uninstall_description": "Odinstalować {{name}}? Narzędzie winget usunie ten pakiet z tego hosta.",
+        "uninstall": "Odinstaluj"
+      },
+      "inspect_title": "Szczegóły pakietu",
+      "toast": {
+        "snapshot_loaded_one": "Załadowano {{count}} pakiet.",
+        "snapshot_loaded_few": "Załadowano {{count}} pakiety.",
+        "snapshot_loaded_many": "Załadowano {{count}} pakietów.",
+        "inspect_unsupported": "Szczegóły pakietu nie są jeszcze obsługiwane dla {{manager}}.",
+        "inspect_opened": "Otwarto szczegóły pakietu {{name}}.",
+        "copied_name": "Skopiowano {{name}}.",
+        "copied_id": "Skopiowano {{id}}.",
+        "uninstall_opened": "Odinstalowywanie {{name}} w terminalu.",
+        "uninstall_unsupported": "Odinstalowywanie przez {{manager}} nie jest obsługiwane.",
+        "upgrade_opened": "Aktualizowanie {{name}}.",
+        "upgrade_unsupported": "Aktualizowanie pakietów {{manager}} nie jest jeszcze obsługiwane."
+      }
+    },
+    "session_footer_counts": "Aktywne: {{active}} · Wybrane: {{selected}}",
+    "host_tools_polling": {
+      "connection_missing": "Połączenie nie jest już dostępne",
+      "busy": "Operacja jest już w toku",
+      "refreshing": "Trwa odświeżanie. Proszę czekać.",
+      "action_failed": "Operacja w narzędziu {{tool}} nie powiodła się",
+      "load_failed": "Nie udało się załadować danych dla {{tool}}",
+      "terminal_failed": "Nie udało się otworzyć terminala",
+      "input_not_sent": "Operację anulowano, ponieważ nie udało się bezpiecznie wysłać danych wejściowych.",
+      "action_outcome_unknown": "Wynik nieznany. Odśwież, aby sprawdzić rezultat.",
+      "enabled_field": "Stan włączenia",
+      "interval_field": "Interwał",
+      "inherit": "Użyj ustawienia globalnego",
+      "save_failed": "Nie udało się zapisać preferencji narzędzi hosta",
+      "choose_host": "Wybierz host",
+      "tool_disabled": "To narzędzie jest wyłączone",
+      "enable_tool": "Włącz to narzędzie",
+      "inherit_interval": "Użyj interwału globalnego",
+      "inherit_value": "Użyj ustawienia globalnego ({{value}})",
+      "fix_value": "Zachowaj bieżącą wartość ({{value}})",
+      "retry_partial": "Ponów zatrzymane sprawdzenia",
+      "fixed": "Stały",
+      "interval_source": "Interwał {{value}} · {{source}}",
+      "retry_delay": "Kolejne błędy: {{failures}}. Ponowna próba za {{seconds}} s.",
+      "retry": "Ponów",
+      "refresh_partial": "Odśwież dostępne elementy. Kliknij prawym przyciskiem, aby ponowić zatrzymane sprawdzenia.",
+      "refresh": "Odśwież",
+      "turn_off": "Wyłącz {{tool}} na hoście „{{host}}”",
+      "turn_on": "Włącz {{tool}} na hoście „{{host}}”",
+      "container_dependency": "Punkty końcowe Redis w kontenerach również będą niedostępne.",
+      "manual": "Ręczne",
+      "interval": "{{seconds}} s",
+      "manual_tooltip": "Tylko ręczne odświeżanie. Kliknij, aby włączyć automatyczne odpytywanie.",
+      "interval_tooltip": "Automatyczne odświeżanie co {{seconds}} s. Kliknij, aby zmienić."
+    }
+  },
+  "sessions": {
+    "tree": {
+      "terminal": "Terminal #{{number}}",
+      "no_sessions": "Brak sesji",
+      "click_to_add": "Kliknij +, aby dodać nowe połączenie",
+      "actions": {
+        "open_session": "Otwórz sesję",
+        "new_terminal": "Nowy terminal",
+        "sftp": "SFTP",
+        "sftp_console": "Konsola SFTP",
+        "port_forwarding": "Przekierowanie portów",
+        "disconnect": "Rozłącz",
+        "reconnect": "Połącz ponownie",
+        "edit_and_reconnect": "Edytuj i połącz ponownie",
+        "remove_session": "Usuń sesję",
+        "remove_selected": "Usuń zaznaczone",
+        "cancel_reconnect": "Anuluj ponowne łączenie",
+        "drill_in": "Przejdź głębiej (następny przeskok)",
+        "saved_next_hop": "Użyj zapisanego następnego przeskoku...",
+        "connect": "Połącz",
+        "save_as_connection": "Zapisz jako połączenie..."
+      }
+    },
+    "actions": {
+      "connect": "Połącz",
+      "new_terminal": "Nowy terminal",
+      "sftp_explorer": "Menedżer plików SFTP",
+      "port_forwarding": "Przekierowanie portów",
+      "disconnect": "Rozłącz",
+      "reconnect": "Połącz ponownie",
+      "drill_in": "Przejdź głębiej (następny przeskok)",
+      "saved_next_hop": "Użyj zapisanego następnego przeskoku...",
+      "save_as_connection": "Zapisz jako połączenie..."
+    },
+    "saved_next_hop": {
+      "title": "Użyj zapisanego połączenia jako następnego przeskoku",
+      "description": "Wybierz zapisane połączenie do podłączenia pod {{host}}.",
+      "empty": "Brak dostępnych zapisanych połączeń.",
+      "cancel": "Anuluj",
+      "proxy_chain_badge_one": "{{count}} przeskok",
+      "proxy_chain_badge_few": "{{count}} przeskoki",
+      "proxy_chain_badge_many": "{{count}} przeskoków",
+      "parent_not_ready": "Połącz najpierw węzeł nadrzędny przed dodaniem zapisanego następnego przeskoku.",
+      "not_found": "Nie znaleziono zapisanego połączenia.",
+      "missing_credentials": "To zapisane połączenie nie ma poświadczeń wymaganych do połączenia.",
+      "materialize_failed": "Nie udało się dodać zapisanego połączenia do drzewa sesji."
+    }
+  }
+}

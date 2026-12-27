@@ -30,12 +30,12 @@
     "start_app": "Khởi chạy ứng dụng",
     "app_starting": "Đang khởi chạy ứng dụng...",
     "app_experimental_note": "Chế độ ứng dụng có thể không hoạt động với tất cả ứng dụng. Một số chương trình cần thêm các phụ thuộc hoặc cấu hình môi trường.",
-    "gpu_canvas_disabled": "WebGPU: disabled",
-    "gpu_canvas_webgpu": "WebGPU: using WebGPU",
-    "gpu_canvas_fallback": "WebGPU: using Canvas2D fallback",
-    "gpu_canvas_diagnostics": "WebGPU Canvas diagnostics",
-    "gpu_canvas_status": "Status",
-    "gpu_canvas_backend": "Backend",
-    "gpu_canvas_renderers": "Renderers"
+    "gpu_canvas_disabled": "WebGPU: đã tắt",
+    "gpu_canvas_webgpu": "WebGPU: đang dùng WebGPU",
+    "gpu_canvas_fallback": "WebGPU: đang dùng dự phòng Canvas2D",
+    "gpu_canvas_diagnostics": "Chẩn đoán WebGPU Canvas",
+    "gpu_canvas_status": "Trạng thái",
+    "gpu_canvas_backend": "Trình xử lý nền",
+    "gpu_canvas_renderers": "Trình kết xuất"
   }
 }

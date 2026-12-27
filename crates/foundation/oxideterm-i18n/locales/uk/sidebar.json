@@ -1,0 +1,1244 @@
+{
+  "sidebar": {
+    "background_tasks": {
+      "summary": "Фонові завдання: {{count}}",
+      "search": "Пошук фонових завдань…",
+      "transferring": "Передавання",
+      "reconnecting": "Перепідключення"
+    },
+    "tab_scope": {
+      "show_all": "Показати всі",
+      "count_all": "· {{total}}",
+      "count_filtered": "· {{visible}}/{{total}}",
+      "all_tooltip": "Показати всі вкладки в цьому вікні ({{total}}).",
+      "filtered_tooltip": "Показано лише вкладки в «{{scope}}» ({{visible}}/{{total}}). Інші вкладки залишаються відкритими.",
+      "all": "Усі вкладки",
+      "global": "Глобальні сторінки",
+      "local": "Локальні термінали",
+      "connection": "З’єднання",
+      "empty": "У цій області немає вкладок",
+      "search": "Пошук областей вкладок…",
+      "categories": "Категорії",
+      "connections": "З’єднання",
+      "hint": "↑↓ Вибрати · Enter Застосувати · Esc Скасувати"
+    },
+    "search": {
+      "title": "Пошук сеансів",
+      "placeholder": "Пошук сеансів…",
+      "empty": "Відповідних сеансів не знайдено"
+    },
+    "sort": {
+      "title": "Сортування сеансів",
+      "default": "Типовий порядок",
+      "name_ascending": "Назва: А–Я",
+      "name_descending": "Назва: Я–А",
+      "connected_first": "Спочатку підключені"
+    },
+    "actions": {
+      "swap_sides": "Поміняти бічні панелі місцями",
+      "enter_zen": "Перейти в режим дзен",
+      "show_left": "Показати ліву бічну панель",
+      "hide_left": "Сховати ліву бічну панель",
+      "show_right": "Показати праву бічну панель",
+      "hide_right": "Сховати праву бічну панель",
+      "attention": "Потребує уваги",
+      "pin": "Закріпити бічну панель",
+      "float": "Перемкнути в режим накладання",
+      "save_failed": "Не вдалося зберегти макет робочого простору",
+      "expand": "Розгорнути бічну панель",
+      "collapse": "Згорнути бічну панель",
+      "new_local_terminal": "Новий локальний термінал",
+      "open_pylance_guide": "Відкрити посібник Pylance"
+    },
+    "panels": {
+      "sessions": "Активні сеанси",
+      "sessions_header": "Сеанси",
+      "connections_header": "З’єднання",
+      "saved": "Збережені з’єднання",
+      "saved_title": "Збережені з’єднання",
+      "sftp": "SFTP",
+      "sftp_sessions": "Сеанси SFTP",
+      "files": "Файловий менеджер",
+      "forwards": "Перенаправлення портів",
+      "forwards_title": "Перенаправлення портів",
+      "runtime": "Панель огляду",
+      "runtime_description": "Моніторинг використання з’єднань і топології",
+      "runtime_overview": "Огляд",
+      "connection_pool": "Пул з’єднань",
+      "connection_matrix": "Матриця з’єднань",
+      "ai": "OxideSens",
+      "ai_assistant": "OxideSens (незабаром)",
+      "settings": "Налаштування",
+      "no_saved_connections": "Немає збережених з’єднань",
+      "no_active_sessions": "Немає активних сеансів",
+      "no_connected_sessions": "Немає підключених сеансів",
+      "import_tooltip": "Імпортувати з файлу .oxide",
+      "export_tooltip": "Експортувати у файл .oxide",
+      "host_tools": "Інструменти хоста",
+      "more_tools": "Більше інструментів",
+      "knowledge": "База знань",
+      "host_monitor": "Моніторинг",
+      "gpu": "GPU / NPU",
+      "processes": "Процеси",
+      "services": "Служби",
+      "logs": "Журнали",
+      "tmux": "Мультиплексори термінала",
+      "tmux_management": "Мультиплексори термінала",
+      "session_manager": "Менеджер з’єднань",
+      "open_session_manager": "Відкрити менеджер з’єднань",
+      "plugins": "Плагіни",
+      "activity": "Активність",
+      "event_log": "Аудит",
+      "notifications": "Сповіщення й аудит",
+      "saved_connections": "Збережені з’єднання",
+      "forwarding": "Перенаправлення портів",
+      "ports": "Порти",
+      "schedules": "Розклад",
+      "filesystems": "Диски",
+      "packages": "Пакети",
+      "redis": "Redis",
+      "container": "Контейнер"
+    },
+    "tooltips": {
+      "switch_to_light": "Перемкнути на світлу тему",
+      "switch_to_dark": "Перемкнути на темну тему",
+      "settings": "Налаштування",
+      "ai_hint": "OxideSens",
+      "ai_disabled": "OxideSens (вимкнено — натисніть для довідки з налаштування)",
+      "switch_tree": "Перемкнути на деревоподібний вигляд",
+      "switch_host": "Перемкнути на вигляд хостів",
+      "new_connection": "Нове з’єднання",
+      "open_in_tab": "Відкрити у вкладці",
+      "sort": "Сортувати",
+      "lock_app": "Заблокувати OxideTerm",
+      "setup_app_lock": "Налаштувати блокування застосунку",
+      "collapse": "Згорнути",
+      "privacy_mode_enable": "Увімкнути режим приватності (приховати адреси хостів)",
+      "privacy_mode_disable": "Вимкнути режим приватності (показувати адреси хостів)"
+    },
+    "active_sessions": "Активні сеанси",
+    "session_removed_count_one": "Видалено {{count}} елемент",
+    "session_removed_count_few": "Видалено {{count}} елементи",
+    "session_removed_count_many": "Видалено {{count}} елементів",
+    "session_removed_count_skipped": "Видалено: {{removed}} · Пропущено: {{skipped}}",
+    "no_sessions": "Немає сеансів",
+    "add_new_connection": "Натисніть +, щоб додати нове з’єднання",
+    "host_connection": {
+      "local_machine": "Цей комп’ютер"
+    },
+    "host_monitor": {
+      "sampling": {
+        "interval": "{{seconds}} с",
+        "interval_tooltip": "Оновлювати системний монітор кожні {{seconds}} с. Натисніть, щоб змінити."
+      }
+    },
+    "host_gpu": {
+      "count_suffix": "прискорювачів",
+      "sampling": {
+        "loading": "Збирання даних GPU / NPU...",
+        "interval": "{{seconds}} с",
+        "interval_tooltip": "Інтервал оновлення GPU / NPU: {{seconds}} с. Натисніть, щоб змінити."
+      },
+      "unavailable": "На цьому хості не знайдено підтримуваного інструмента моніторингу GPU / NPU.",
+      "unsupported": "Моніторинг GPU / NPU не підтримується в цій операційній системі.",
+      "no_devices": "Не знайдено підтримуваних пристроїв GPU / NPU.",
+      "error": "Не вдалося завантажити дані GPU / NPU",
+      "actions": {
+        "refresh": "Оновити дані GPU / NPU"
+      },
+      "summary": {
+        "utilization": "Середнє завантаження",
+        "memory": "Пам’ять пристрою",
+        "shared_memory": "Використана спільна пам’ять",
+        "temperature": "Максимальна температура",
+        "power": "Загальна потужність"
+      },
+      "columns": {
+        "device": "Пристрій",
+        "utilization": "Завантаження",
+        "memory": "Пам’ять"
+      },
+      "details": {
+        "uuid": "UUID",
+        "driver": "Драйвер",
+        "performance_state": "Продуктивність",
+        "health": "Стан справності",
+        "temperature": "Температура",
+        "power": "Потужність",
+        "fan": "Вентилятор"
+      },
+      "processes": {
+        "unavailable": "Метрики процесів недоступні для цього пристрою.",
+        "title": "Обчислювальні процеси",
+        "empty": "Жоден обчислювальний процес не використовує цей пристрій."
+      }
+    },
+    "host_processes": {
+      "search_placeholder": "Пошук процесів...",
+      "count_suffix": "процесів",
+      "sampling": "Опитування процесів...",
+      "empty": "Відповідних процесів не знайдено",
+      "unknown": "Невідомо",
+      "elapsed": "Тривалість",
+      "filters": {
+        "all": "Усі",
+        "running": "Запущені",
+        "high_cpu": "Високе CPU",
+        "high_memory": "Висока пам’ять"
+      },
+      "sort": {
+        "cpu": "CPU",
+        "memory": "Пам’ять",
+        "pid": "PID",
+        "command": "Команда",
+        "user": "Користувач"
+      },
+      "states": {
+        "running": "Виконується",
+        "sleeping": "Очікує (сон)",
+        "waiting": "Очікування",
+        "stopped": "Зупинено",
+        "zombie": "Зомбі",
+        "idle": "Простоює",
+        "unknown": "Невідомо"
+      },
+      "actions": {
+        "column": "Дії",
+        "term": "Завершити",
+        "kill": "Примусово завершити",
+        "stop": "Призупинити",
+        "cont": "Відновити",
+        "renice": "Пріоритет",
+        "apply": "Задати",
+        "renice_placeholder": "nice"
+      },
+      "confirm": {
+        "title": "Підтвердження дії з процесом",
+        "cancel": "Скасувати",
+        "term_desc": "Надіслати сигнал TERM процесу PID {{pid}} ({{command}})?",
+        "kill_desc": "Примусово завершити PID {{pid}} ({{command}}) сигналом KILL. Цю дію неможливо скасувати.",
+        "stop_desc": "Призупинити PID {{pid}} ({{command}}) сигналом STOP?",
+        "cont_desc": "Відновити PID {{pid}} ({{command}}) сигналом CONT?",
+        "renice_desc": "Змінити пріоритет для PID {{pid}} ({{command}})?"
+      },
+      "toast": {
+        "invalid_nice": "Введіть значення пріоритету від -20 до 19.",
+        "action_succeeded": "Дію для процесу PID {{pid}} виконано."
+      },
+      "sampling_interval": "{{seconds}} с",
+      "sampling_interval_tooltip": "Оновлювати процеси кожні {{seconds}} с. Натисніть, щоб змінити."
+    },
+    "host_docker": {
+      "toast": {
+        "action_succeeded": "Дію Docker для {{name}} виконано."
+      }
+    },
+    "host_container": {
+      "stats_failed": "Не вдалося прочитати споживання ресурсів контейнера",
+      "sudo": {
+        "denied": "Немає дозволу на доступ до Docker",
+        "daemon": "Не вдалося підключитися до Docker",
+        "missing": "Інструменти Docker не знайдено",
+        "failed": "Не вдалося виконати моніторинг Docker",
+        "retry": "Повторити із sudo",
+        "prompt": "Використайте sudo для отримання списку контейнерів Docker і споживання ресурсів на цьому хості. Пароль не зберігається.",
+        "password": "Пароль sudo віддаленого хоста",
+        "active": "Docker · sudo · Лише читання",
+        "auth_failed": "Авторизацію sudo не пройдено або скасовано",
+        "expired": "Термін дії авторизації sudo минув. Оновлення призупинено.",
+        "reauthorize": "Авторизуватися знову",
+        "stop": "Зупинити моніторинг із sudo"
+      },
+      "sampling": {
+        "interval": "{{seconds}} с",
+        "interval_tooltip": "Оновлювати контейнери кожні {{seconds}} с. Натисніть, щоб змінити."
+      },
+      "engines": {
+        "docker": "Docker",
+        "nerdctl": "nerdctl",
+        "podman": "Podman",
+        "wslc": "wslc"
+      },
+      "transports": {
+        "socket": "Сокет",
+        "tcp": "TCP",
+        "cli": "CLI"
+      },
+      "tabs": {
+        "containers": "Контейнери",
+        "images": "Образи",
+        "volumes": "Томи",
+        "networks": "Мережі",
+        "pods": "Поди",
+        "registries": "Реєстри"
+      },
+      "search_placeholder": "Пошук",
+      "loading": "Завантаження…",
+      "unavailable": "Жоден рушій контейнерів недоступний.",
+      "error": "Не вдалося завантажити дані контейнерів",
+      "counts": {
+        "containers": "контейнерів",
+        "images": "образів",
+        "volumes": "томів",
+        "networks": "мереж",
+        "pods": "подів",
+        "registries": "реєстрів"
+      },
+      "pod_containers_one": "{{count}} контейнер",
+      "pod_containers_few": "{{count}} контейнери",
+      "pod_containers_many": "{{count}} контейнерів",
+      "empty": {
+        "discovery_failed": "Не вдалося виявити рушій контейнерів",
+        "containers": "Немає контейнерів",
+        "images": "Немає образів",
+        "volumes": "Немає томів",
+        "networks": "Немає мереж",
+        "pods": "Немає подів",
+        "no_engine": "Рушій контейнерів не виявлено",
+        "registries": "Немає автентифікованих реєстрів"
+      },
+      "states": {
+        "running": "Запущено",
+        "exited": "Завершено",
+        "created": "Створено",
+        "paused": "Призупинено",
+        "restarting": "Перезапуск",
+        "removing": "Видалення",
+        "stopped": "Зупинено",
+        "dead": "Неактивний",
+        "degraded": "Деградований",
+        "unknown": "Невідомо"
+      },
+      "actions": {
+        "kill": "Примусово завершити",
+        "prune_containers": "Видалити зупинені контейнери",
+        "disk_usage": "Використання диска",
+        "start": "Запустити",
+        "stop": "Зупинити",
+        "restart": "Перезапустити",
+        "pause": "Призупинити",
+        "unpause": "Відновити",
+        "remove": "Видалити",
+        "prune": "Очистити",
+        "inspect": "Інспектувати",
+        "logs": "Журнали",
+        "follow_logs": "Стежити за журналом",
+        "exec": "Shell",
+        "refresh": "Оновити",
+        "history": "Історія",
+        "run": "Запустити",
+        "pull": "Отримати",
+        "push": "Надіслати",
+        "build": "Зібрати",
+        "login": "Увійти",
+        "create": "Створити",
+        "tag": "Тег",
+        "save": "Зберегти",
+        "usage": "Використовується",
+        "rename": "Перейменувати",
+        "attach": "Приєднатися",
+        "prune_unused": "Очистити невикористані",
+        "load": "Завантажити",
+        "import": "Імпорт",
+        "export": "Експорт",
+        "copy": "Копіювати",
+        "copy_id": "Копіювати ID",
+        "manifest": "Маніфест"
+      },
+      "sort": {
+        "cpu": "CPU",
+        "memory": "Пам’ять",
+        "size": "Розмір",
+        "time": "Час"
+      },
+      "confirm": {
+        "title": "Підтвердження дії",
+        "cancel": "Скасувати"
+      },
+      "confirms": {
+        "kill": "Примусово завершити {{name}}? Незбережені дані буде втрачено.",
+        "prune_containers": "Видалити всі зупинені контейнери?",
+        "start": "Запустити {{name}}?",
+        "stop": "Зупинити {{name}}?",
+        "restart": "Перезапустити {{name}}?",
+        "pause": "Призупинити {{name}}?",
+        "unpause": "Відновити {{name}}?",
+        "remove": "Видалити {{name}}? Цю дію неможливо скасувати.",
+        "remove_image": "Видалити образ {{name}}? Цю дію неможливо скасувати.",
+        "prune_images": "Видалити всі неприв’язані образи?",
+        "prune_all_images": "Видалити всі невикористані образи?",
+        "remove_volume": "Видалити том {{name}}? Збережені дані буде знищено.",
+        "prune_volumes": "Видалити всі невикористані томи?",
+        "remove_network": "Видалити мережу {{name}}?",
+        "prune_networks": "Видалити всі невикористані мережі?",
+        "pod_start": "Запустити под {{name}}?",
+        "pod_stop": "Зупинити под {{name}}?",
+        "pod_restart": "Перезапустити под {{name}}?",
+        "pod_remove": "Видалити под {{name}}? Цю дію неможливо скасувати.",
+        "pod_pause": "Призупинити под {{name}}?",
+        "pod_unpause": "Відновити под {{name}}?"
+      },
+      "captures": {
+        "failed": "Не вдалося завантажити відомості про контейнер",
+        "loading": "Завантаження…",
+        "close": "Закрити",
+        "empty": "Немає даних для відображення.",
+        "truncated": "Приховано ще рядків: {{count}}."
+      },
+      "toast": {
+        "action_succeeded": "Дію «{{name}}» успішно виконано.",
+        "capture_failed": "Не вдалося отримати інформацію про контейнер",
+        "terminal_opened": "Термінал відкрито.",
+        "copied": "Скопійовано: {{name}}"
+      },
+      "columns": {
+        "pid": "PID",
+        "name": "Назва",
+        "cpu": "CPU",
+        "memory": "Пам’ять"
+      },
+      "inputs": {
+        "run_name_placeholder": "Назва контейнера (необов’язково)",
+        "run_ports_placeholder": "Порти (по одному на рядок): 8080:80",
+        "run_volumes_placeholder": "Томи (по одному на рядок): /host:/ctr:ro",
+        "run_command_placeholder": "Команда: /bin/sh",
+        "run_detached": "-d фоновий режим",
+        "run_interactive": "-it інтерактивний",
+        "run_auto_remove": "--rm видалити після виходу",
+        "run_title": "Запустити контейнер",
+        "run_placeholder": "образ [команда]",
+        "pull_title": "Отримати образ",
+        "registry_placeholder": "Реєстр (типово: docker.io)",
+        "pull_placeholder": "nginx:alpine",
+        "push_title": "Надіслати образ",
+        "push_placeholder": "my-app:latest",
+        "build_title": "Зібрати образ",
+        "build_placeholder": "-t name:tag .",
+        "tag_title": "Призначити тег образу",
+        "tag_placeholder": "registry/image:tag",
+        "save_title": "Зберегти образ",
+        "save_placeholder": "/path/image.tar",
+        "load_title": "Завантажити образ",
+        "load_placeholder": "/path/image.tar",
+        "import_title": "Імпортувати образ",
+        "import_placeholder": "/path/rootfs.tar name:tag",
+        "export_title": "Експортувати контейнер",
+        "export_placeholder": "/path/rootfs.tar",
+        "copy_title": "Копіювати файли",
+        "copy_placeholder": "/src /dest",
+        "volume_title": "Створити том",
+        "volume_placeholder": "назва",
+        "network_title": "Створити мережу",
+        "network_placeholder": "назва [драйвер]",
+        "pod_title": "Створити под",
+        "pod_placeholder": "назва",
+        "rename_title": "Перейменувати контейнер",
+        "rename_placeholder": "нова назва",
+        "login_title": "Увійти до реєстру",
+        "login_placeholder": "реєстр"
+      },
+      "sources": {
+        "docker": "Docker",
+        "podman": "Podman"
+      }
+    },
+    "host_redis": {
+      "keys_failed": "Не вдалося завантажити ключі Redis",
+      "read_failed": "Не вдалося прочитати значення Redis",
+      "permission_denied": "Цей обліковий запис не має дозволу на виконання цієї операції.",
+      "select_endpoint": "Виберіть службу Redis",
+      "loading": "Виявлення Redis...",
+      "unavailable": "Інструменти Redis недоступні на цьому хості.",
+      "no_endpoint": "Немає запущеного сервера або контейнера Redis.",
+      "auth_required": "Введіть пароль Redis для перегляду ключів.",
+      "password_placeholder": "Пароль (необов’язково)",
+      "search_placeholder": "Пошук ключів",
+      "keys_empty": "Ключів не знайдено.",
+      "key_count_one": "{{count}} ключ",
+      "key_count_few": "{{count}} ключі",
+      "key_count_many": "{{count}} ключів",
+      "endpoint_hint": "Кінцеві точки",
+      "browse_unsupported": "Цей хост не підтримує перегляд ключів Redis.",
+      "tree_current": "{current}",
+      "filter_all_databases": "Показати всі бази даних",
+      "filter_only_with_keys": "Показати лише бази даних із ключами",
+      "value": {
+        "confirm": "Гаразд",
+        "cancel": "Скасувати",
+        "ttl_placeholder": "Секунди",
+        "ttl_never_action": "Ніколи",
+        "truncated_one": "Показано перший {{count}} рядок.",
+        "truncated_few": "Показано перші {{count}} рядки.",
+        "truncated_many": "Показано перші {{count}} рядків.",
+        "edit_conflict": "Значення змінилося на сервері. Перезавантажте перед збереженням.",
+        "edit_unsupported": "Це значення містить байти або перенесення рядків, які неможливо безпечно редагувати.",
+        "type": "Тип",
+        "size": "Розмір",
+        "ttl": "TTL",
+        "ttl_never": "Без терміну дії",
+        "ttl_missing": "Ключ більше не існує",
+        "ttl_seconds": "{{seconds}} с",
+        "loading": "Завантаження значення...",
+        "empty": "Порожнє значення",
+        "unsupported": "Значення типу {{type}} не відображаються.",
+        "view_text": "Текст",
+        "view_json": "JSON",
+        "edit_capped": "Колекція занадто велика для безпечного редагування"
+      },
+      "rename": {
+        "placeholder": "Нова назва ключа",
+        "invalid": "Введіть іншу назву ключа."
+      },
+      "set_value": {
+        "format_json": "Форматувати",
+        "key": "{{db}} · {{key}}",
+        "json_hint": "Подання JSON: значення має бути коректним JSON.",
+        "text_hint": "Текстове подання: приймається будь-яке значення.",
+        "confirm": "Задати",
+        "invalid_json": "Некоректний JSON у рядку {{line}}, стовпці {{column}}"
+      },
+      "create_key": {
+        "ttl": "TTL",
+        "ttl_expires": "Термін дії",
+        "member_placeholder": "Елемент",
+        "score_placeholder": "Оцінка",
+        "invalid_score": "Введіть числову оцінку.",
+        "title": "Новий ключ",
+        "name_placeholder": "new:key:name",
+        "type": "Тип",
+        "types": {
+          "string": "string",
+          "hash": "hash",
+          "list": "list",
+          "set": "set",
+          "sorted_set": "sorted set",
+          "json": "json"
+        },
+        "ttl_never": "Без терміну дії",
+        "ttl_placeholder": "TTL у секундах",
+        "value_placeholder": "Значення",
+        "value_hint": "Значення записується без змін.",
+        "json_hint": "Значення має бути коректним JSON.",
+        "field_placeholder": "Поле",
+        "element_placeholder": "Значення / елемент",
+        "add_entry": "Додати",
+        "remove_entry": "Видалити",
+        "entries_empty": "Записів ще немає.",
+        "hash_hint": "Кожен запис додається командою HSET field value.",
+        "list_hint": "Кожен запис додається в кінець командою RPUSH.",
+        "set_hint": "Кожен запис додається командою SADD.",
+        "zset_hint": "Кожен елемент додається командою ZADD member score.",
+        "confirm": "Створити",
+        "cancel": "Скасувати",
+        "invalid_name": "Введіть коректну назву ключа.",
+        "invalid_ttl": "Введіть TTL у цілих секундах більше за 0.",
+        "invalid_field": "Введіть назву поля без символів табуляції.",
+        "empty_entries": "Додайте принаймні один запис.",
+        "exists": "Такий ключ уже існує."
+      },
+      "delete": {
+        "loaded_only": "Буде видалено лише завантажені тут ключі ({{loaded}}); усього в базі даних ключів: {{total}}.",
+        "title": "Видалення ключа",
+        "description": "Видалити {{key}}? Цю дію неможливо скасувати.",
+        "confirm": "Видалити",
+        "cancel": "Скасувати",
+        "prefix_description_one": "Видалити {{count}} ключ у {{prefix}}?",
+        "prefix_description_few": "Видалити всі {{count}} ключі в {{prefix}}?",
+        "prefix_description_many": "Видалити всі {{count}} ключів у {{prefix}}?",
+        "more": "+{{count}} ще"
+      },
+      "error": "Не вдалося виявити Redis",
+      "actions": {
+        "refresh": "Виявити Redis",
+        "new_key": "Створити ключ",
+        "copy_key": "Копіювати ключ",
+        "copy_value": "Копіювати значення",
+        "rename": "Перейменувати ключ",
+        "set_value": "Задати значення",
+        "delete": "Видалити ключ",
+        "close": "Закрити",
+        "delete_prefix": "Видалити піддерево"
+      },
+      "toast": {
+        "ttl_updated": "TTL оновлено: {{key}}",
+        "key_copied": "Ключ скопійовано: {{key}}",
+        "value_copied": "Значення скопійовано: {{key}}",
+        "value_copy_failed": "Не вдалося скопіювати значення ключа {{key}}.",
+        "value_set": "Значення замінено: {{key}}",
+        "key_deleted": "Ключ видалено: {{key}}",
+        "key_renamed": "Ключ перейменовано на {{key}}",
+        "key_created": "Ключ створено: {{key}}",
+        "prefix_delete_incomplete": "Список ключів неповний, тому піддерево не видалено."
+      }
+    },
+    "host_services": {
+      "search_placeholder": "Пошук служб...",
+      "count_suffix": "служб",
+      "sampling": "Опитування служб...",
+      "empty": "Відповідних служб не знайдено",
+      "unavailable": "Менеджер служб недоступний на цьому хості.",
+      "error": "Не вдалося завантажити список служб",
+      "capability": {
+        "full": "Повна підтримка",
+        "partial": "Часткова підтримка",
+        "unknown": "Підтримка невідома"
+      },
+      "columns": {
+        "service": "Служба",
+        "state": "Стан",
+        "enabled": "Автозапуск",
+        "pid": "PID",
+        "description": "Опис",
+        "load": "Завантаження",
+        "sub_state": "Підстан"
+      },
+      "states": {
+        "running": "Запущено",
+        "stopped": "Зупинено",
+        "failed": "Помилка",
+        "activating": "Запускається",
+        "deactivating": "Зупиняється",
+        "reloading": "Перезавантажується",
+        "unknown": "Невідомо"
+      },
+      "enabled": {
+        "enabled": "Увімкнено",
+        "disabled": "Вимкнено",
+        "masked": "Замасковано",
+        "static": "Статична",
+        "unknown": "Невідомо"
+      },
+      "actions": {
+        "refresh": "Оновити служби",
+        "logs": "Переглянути журнали",
+        "follow_logs": "Стежити за журналом",
+        "start": "Запустити",
+        "stop": "Зупинити",
+        "restart": "Перезапустити",
+        "reload": "Перезавантажити",
+        "enable": "Увімкнути",
+        "disable": "Вимкнути"
+      },
+      "follow_title": "Журнали служби: {{name}}",
+      "logs": {
+        "title": "Журнали: {{name}}",
+        "loading": "Завантаження журналів...",
+        "empty": "Немає останніх записів журналу.",
+        "close": "Закрити журнали"
+      },
+      "confirm": {
+        "title": "Підтвердження дії зі службою",
+        "cancel": "Скасувати",
+        "start_desc": "Запустити службу {{id}} ({{name}})?",
+        "stop_desc": "Зупинити службу {{id}} ({{name}})? Поточну роботу може бути перервано.",
+        "restart_desc": "Перезапустити службу {{id}} ({{name}})? Поточну роботу буде перервано.",
+        "reload_desc": "Перезавантажити службу {{id}} ({{name}})?",
+        "enable_desc": "Увімкнути автозапуск служби {{id}} ({{name}})?",
+        "disable_desc": "Вимкнути автозапуск служби {{id}} ({{name}})?"
+      },
+      "toast": {
+        "logs_failed": "Не вдалося завантажити журнали служби.",
+        "follow_opened": "Відстеження журналів для {{name}}.",
+        "action_succeeded": "Дію для служби {{name}} виконано."
+      }
+    },
+    "host_logs": {
+      "search_placeholder": "Пошук у журналах...",
+      "count_suffix": "записів",
+      "loading": "Завантаження журналів...",
+      "empty": "Немає відповідних записів журналу",
+      "unavailable": "Журнали хоста недоступні на цьому хості.",
+      "error": "Не вдалося завантажити журнали хоста",
+      "capability": {
+        "full": "Повна підтримка",
+        "partial": "Часткова підтримка",
+        "unknown": "Підтримка невідома"
+      },
+      "presets": {
+        "all": "Усі",
+        "errors": "Помилки",
+        "auth": "SSH/Автентифікація",
+        "kernel": "Ядро",
+        "system": "Система"
+      },
+      "columns": {
+        "time": "Час",
+        "level": "Рівень",
+        "source": "Джерело",
+        "unit": "Юніт",
+        "message": "Повідомлення"
+      },
+      "levels": {
+        "error": "Помилка",
+        "warning": "Попередж.",
+        "info": "Інфо",
+        "debug": "Налагодж.",
+        "unknown": "Невідомо"
+      },
+      "actions": {
+        "refresh": "Оновити журнали",
+        "follow": "Стежити за журналом"
+      },
+      "follow_title": "Журнали хоста: {{preset}}",
+      "toast": {
+        "snapshot_loaded_one": "Завантажено {{count}} запис журналу.",
+        "snapshot_loaded_few": "Завантажено {{count}} записи журналу.",
+        "snapshot_loaded_many": "Завантажено {{count}} записів журналу.",
+        "follow_opened": "Стеження за журналом: {{preset}}."
+      }
+    },
+    "multiplexer": {
+      "refresh": "Оновити сеанси",
+      "open": "Відкрити термінал",
+      "focus": "У фокус",
+      "new_workspace": "Новий робочий простір",
+      "new_tab": "Нова вкладка",
+      "split": "Розділити панель",
+      "loading": "Завантаження…",
+      "empty": "Немає відповідних сеансів",
+      "unavailable": "Цей мультиплексор не встановлено на вибраному хості.",
+      "failed": "Не вдалося отримати відомості про сеанс",
+      "server_not_running": "Сервер мультиплексора не запущено. Скористайтеся кнопкою приєднання, щоб запустити його.",
+      "sampling": "Опитування сеансів мультиплексора…",
+      "error": "Не вдалося завантажити сеанси",
+      "sessions_title": "Сеанси",
+      "search_empty": "Немає збігів",
+      "search_child_empty": "У цьому сеансі немає відповідних об’єктів",
+      "workspace_empty": "У цьому сеансі немає робочих просторів",
+      "last_refreshed": "Оновлено",
+      "attach_title": "Мультиплексор",
+      "focused": "у фокусі",
+      "restore_error": "помилка відновлення",
+      "orphan_agent": "неприв’язаний агент",
+      "row_space": "робочий простір",
+      "row_tab": "вкладка",
+      "row_pane": "панель",
+      "tabs_suffix_one": "вкладка",
+      "tabs_suffix_few": "вкладки",
+      "tabs_suffix_many": "вкладок",
+      "panes_suffix_one": "панель",
+      "panes_suffix_few": "панелі",
+      "panes_suffix_many": "панелей",
+      "status": {
+        "working": "працює",
+        "blocked": "заблоковано",
+        "idle": "очікує",
+        "done": "завершено",
+        "unknown": "невідомо"
+      },
+      "actions": {
+        "refresh": "Оновити",
+        "agent_attach": "Приєднатися до агента",
+        "session_attach": "Приєднатися до сеансу",
+        "session_stop": "Зупинити сеанс",
+        "session_delete": "Видалити сеанс",
+        "new_session": "Новий сеанс",
+        "new_workspace": "Новий робочий простір",
+        "rename": "Перейменувати",
+        "close": "Закрити",
+        "send": "Виконати команду",
+        "read": "Читати вивід"
+      },
+      "confirm": {
+        "title": "Підтвердження дії мультиплексора",
+        "cancel": "Скасувати",
+        "run": "Підтвердити",
+        "close_workspace": "Закрити робочий простір {{name}} ({{target}}) у сеансі {{session}}? Усі вкладки й панелі в ньому зупиняться.",
+        "close_tab": "Закрити вкладку {{name}} ({{target}}) у сеансі {{session}}? Усі панелі в ній зупиняться.",
+        "close_pane": "Закрити панель {{name}} ({{target}}) у сеансі {{session}}? Робота в ній зупиниться.",
+        "stop_session": "Зупинити сеанс {{name}}? Усі робочі простори й агенти в сеансі зупиняться.",
+        "delete_session": "Видалити зупинений сеанс {{name}}? Його збережений стан буде вилучено."
+      },
+      "inputs": {
+        "new_session": "Новий сеанс",
+        "new_session_hint": "Назва сеансу",
+        "new_workspace": "Новий робочий простір",
+        "new_workspace_hint": "назва [/віддалений/шлях]",
+        "rename_workspace": "Перейменувати робочий простір",
+        "rename_tab": "Перейменувати вкладку",
+        "rename_pane": "Перейменувати панель",
+        "rename_hint": "Нова назва",
+        "run_pane": "Виконати команду в панелі",
+        "run_pane_hint": "Команда для введення в панель",
+        "error_required": "Спочатку введіть значення.",
+        "error_rejected": "Мультиплексор відхилив це значення."
+      },
+      "read": {
+        "title": "Вивід: {{pane}}",
+        "loading": "Завантаження виводу…",
+        "empty": "Немає виводу.",
+        "close": "Закрити"
+      },
+      "toast": {
+        "action_succeeded": "Дію мультиплексора виконано для {{target}}.",
+        "read_failed": "Не вдалося прочитати вивід панелі.",
+        "attach_opened": "Мультиплексор відкрито у вікні термінала."
+      }
+    },
+    "host_tmux": {
+      "search_placeholder": "Пошук сеансів…",
+      "count_suffix": "сеансів",
+      "loading": "Завантаження сеансів tmux...",
+      "empty": "Немає відповідних сеансів tmux",
+      "unavailable": "tmux недоступний на цьому хості.",
+      "error": "Не вдалося завантажити сеанси tmux",
+      "capability": {
+        "full": "Повна підтримка",
+        "partial": "Часткова підтримка",
+        "unknown": "Підтримка невідома"
+      },
+      "columns": {
+        "session": "Сеанс",
+        "attached": "Приєднано",
+        "windows": "Вікна",
+        "panes": "Панелі",
+        "activity": "Активність",
+        "created": "Створено"
+      },
+      "attached": {
+        "yes": "Приєднано",
+        "no": "Від’єднано"
+      },
+      "actions": {
+        "new_session": "Новий сеанс",
+        "refresh": "Оновити tmux",
+        "attach": "Приєднатися",
+        "kill_session": "Завершити сеанс",
+        "rename_session": "Перейменувати сеанс",
+        "rename_window": "Перейменувати вікно",
+        "kill_window": "Завершити вікно",
+        "kill_pane": "Завершити панель",
+        "send_command": "Надіслати команду"
+      },
+      "active_window": "Активне #{{index}} {{name}}",
+      "no_active_window": "Немає активного вікна",
+      "attach_title": "tmux: {{name}}",
+      "new_session_title": "Новий сеанс tmux",
+      "new_session_name": "новий сеанс",
+      "confirm": {
+        "title": "Підтвердження дії tmux",
+        "cancel": "Скасувати",
+        "kill_session_desc": "Завершити сеанс tmux {{id}} ({{name}})? Усі вікна та панелі в цьому сеансі буде завершено.",
+        "kill_window_desc": "Завершити вікно tmux {{target}} у сеансі {{name}}? Усі панелі в цьому вікні буде завершено.",
+        "kill_pane_desc": "Завершити панель tmux {{target}} у сеансі {{name}}? Запущену в ній команду буде перервано.",
+        "action_desc": "Виконати дію tmux для {{target}} у сеансі {{name}}?"
+      },
+      "toast": {
+        "snapshot_loaded_one": "Завантажено {{count}} сеанс tmux.",
+        "snapshot_loaded_few": "Завантажено {{count}} сеанси tmux.",
+        "snapshot_loaded_many": "Завантажено {{count}} сеансів tmux.",
+        "attach_opened": "Приєднання до {{name}}.",
+        "new_session_opened": "Відкриття {{name}}.",
+        "action_succeeded": "Дію tmux виконано для {{target}}.",
+        "input_required": "Введіть значення, щоб продовжити."
+      },
+      "input": {
+        "rename_session_title": "Перейменувати сеанс",
+        "rename_window_title": "Перейменувати вікно",
+        "send_command_title": "Надіслати команду в панель",
+        "rename_session_desc": "Укажіть нову назву для сеансу {{target}}.",
+        "rename_window_desc": "Укажіть нову назву для вікна {{target}} у сеансі {{name}}.",
+        "send_command_desc": "Надіслати одну команду з натисканням Enter у панель {{target}} сеансу {{name}}.",
+        "rename_session_placeholder": "Назва сеансу",
+        "rename_window_placeholder": "Назва вікна",
+        "send_command_placeholder": "Команда для надсилання"
+      }
+    },
+    "host_schedules": {
+      "search_placeholder": "Пошук розкладів...",
+      "count_suffix": "завдань",
+      "loading": "Сканування розкладів...",
+      "empty": "Немає відповідних запланованих завдань",
+      "unavailable": "Інструменти запланованих завдань недоступні на цьому хості.",
+      "error": "Не вдалося завантажити заплановані завдання",
+      "capability": {
+        "full": "Повна підтримка",
+        "partial": "Часткова підтримка",
+        "unknown": "Підтримка невідома"
+      },
+      "filters": {
+        "all": "Усі",
+        "enabled": "Увімкнені",
+        "disabled": "Вимкнені",
+        "systemd": "systemd",
+        "cron": "cron",
+        "launchd": "launchd",
+        "windows": "Windows",
+        "failed": "Із помилкою"
+      },
+      "sources": {
+        "systemd": "systemd",
+        "cron": "cron",
+        "anacron": "anacron",
+        "at": "at",
+        "launchd": "launchd",
+        "windows": "Windows",
+        "unknown": "Невідомо"
+      },
+      "enabled": {
+        "enabled": "Увімкнено",
+        "disabled": "Вимкнено",
+        "static": "Статично",
+        "masked": "Замасковано",
+        "unknown": "Невідомо"
+      },
+      "active": {
+        "active": "Активно",
+        "inactive": "Неактивно",
+        "failed": "Помилка",
+        "unknown": "Невідомо"
+      },
+      "columns": {
+        "task": "Завдання",
+        "source": "Джерело",
+        "state": "Стан",
+        "enabled": "Увімкнено",
+        "next": "Наступний",
+        "last": "Останній",
+        "user": "Користувач",
+        "schedule": "Розклад",
+        "command": "Команда",
+        "result": "Результат",
+        "description": "Опис",
+        "unit": "Юніт"
+      },
+      "actions": {
+        "refresh": "Оновити розклади",
+        "diagnostic": "Відкрити діагностичний термінал",
+        "logs": "Переглянути журнали",
+        "follow_logs": "Стежити за журналом",
+        "enable": "Увімкнути",
+        "disable": "Вимкнути",
+        "run_now": "Запустити зараз"
+      },
+      "diagnostic_title": "Діагностика розкладів",
+      "follow_title": "Журнали розкладу: {{name}}",
+      "logs": {
+        "title": "Журнали: {{name}}",
+        "loading": "Завантаження журналів...",
+        "empty": "Немає останніх записів журналу.",
+        "close": "Закрити журнали"
+      },
+      "confirm": {
+        "title": "Підтвердження дії запланованого завдання",
+        "cancel": "Скасувати",
+        "enable_desc": "Увімкнути заплановане завдання {{name}}? Юніт: {{unit}}.",
+        "disable_desc": "Вимкнути заплановане завдання {{name}}? Юніт: {{unit}}. Подальші запуски можуть припинитися.",
+        "run_now_desc": "Запустити заплановане завдання {{name}} зараз? Юніт: {{unit}}."
+      },
+      "toast": {
+        "snapshot_loaded_one": "Завантажено {{count}} заплановане завдання.",
+        "snapshot_loaded_few": "Завантажено {{count}} заплановані завдання.",
+        "snapshot_loaded_many": "Завантажено {{count}} запланованих завдань.",
+        "diagnostic_opened": "Відкрито діагностику розкладів.",
+        "follow_opened": "Відкрито стеження за журналом розкладу для {{name}}.",
+        "logs_failed": "Не вдалося завантажити журнали розкладу.",
+        "enable_succeeded": "Увімкнено {{name}}.",
+        "disable_succeeded": "Вимкнено {{name}}.",
+        "run_now_started": "Запущено {{name}}."
+      }
+    },
+    "host_ports": {
+      "search_placeholder": "Пошук портів...",
+      "count_suffix": "портів",
+      "loading": "Сканування портів...",
+      "empty": "Немає відповідних портів",
+      "unavailable": "Відомості про порти недоступні на цьому хості.",
+      "error": "Не вдалося завантажити список портів",
+      "capability": {
+        "full": "Повна підтримка",
+        "partial": "Часткова підтримка",
+        "unknown": "Підтримка невідома"
+      },
+      "filters": {
+        "all": "Усі",
+        "listening": "Прослуховування",
+        "connected": "Підключені",
+        "tcp": "TCP",
+        "udp": "UDP",
+        "risky": "Високий ризик"
+      },
+      "columns": {
+        "local": "Локальна адреса",
+        "protocol": "Протокол",
+        "state": "Стан",
+        "pid": "PID",
+        "process": "Процес",
+        "remote": "Віддалена адреса",
+        "user": "Користувач",
+        "command": "Команда",
+        "source": "Джерело",
+        "inode": "Inode"
+      },
+      "states": {
+        "listening": "Прослуховується",
+        "established": "Встановлено",
+        "open": "Відкрито",
+        "time_wait": "TIME_WAIT",
+        "close_wait": "CLOSE_WAIT",
+        "unknown": "Невідомо"
+      },
+      "actions": {
+        "refresh": "Оновити порти",
+        "diagnostic": "Відкрити діагностичний термінал",
+        "kill_process": "Зупинити процес",
+        "copy_kill_command": "Копіювати команду зупинки",
+        "copy_endpoint": "Копіювати адресу",
+        "jump_process": "Знайти процес"
+      },
+      "diagnostic_title": "Діагностика портів",
+      "toast": {
+        "snapshot_loaded_one": "Завантажено {{count}} порт.",
+        "snapshot_loaded_few": "Завантажено {{count}} порти.",
+        "snapshot_loaded_many": "Завантажено {{count}} портів.",
+        "diagnostic_opened": "Відкрито діагностику портів.",
+        "copied_endpoint": "Скопійовано {{endpoint}}.",
+        "kill_command_copied": "Скопійовано: {{command}}"
+      }
+    },
+    "host_filesystems": {
+      "search_placeholder": "Пошук файлових систем...",
+      "count_suffix": "елементів",
+      "loading": "Сканування дисків...",
+      "empty": "Немає відповідних записів файлової системи",
+      "unavailable": "Інструменти файлової системи недоступні на цьому хості.",
+      "error": "Не вдалося завантажити список файлових систем",
+      "capability": {
+        "full": "Повна підтримка",
+        "partial": "Часткова підтримка",
+        "unknown": "Підтримка невідома"
+      },
+      "filters": {
+        "all": "Усі",
+        "mounts": "Точки монтування",
+        "read_only": "Лише читання",
+        "high_usage": "Високе заповнення",
+        "inode_pressure": "Навантаження inode",
+        "large_items": "Великі об’єкти",
+        "blocks": "Блокові пристрої",
+        "attention": "Потребує уваги",
+        "inode_hotspots": "Inode / кількість файлів"
+      },
+      "columns": {
+        "path": "Шлях",
+        "kind": "Тип",
+        "usage": "Заповнення",
+        "inode": "Inode",
+        "fs": "ФС",
+        "size": "Розмір",
+        "read_only": "Лише чит.",
+        "device": "Пристрій",
+        "used_available": "Використано / доступно",
+        "source": "Джерело",
+        "detail": "Деталі",
+        "options": "Параметри",
+        "attention": "Увага"
+      },
+      "kinds": {
+        "mount": "Точка монтування",
+        "large_dir": "Великий каталог",
+        "large_file": "Великий файл",
+        "block": "Блоковий пристрій",
+        "unknown": "Невідомо",
+        "inode_dir": "Скупчення inode",
+        "count_dir": "Скупчення файлів"
+      },
+      "read_only": {
+        "yes": "Так",
+        "no": "Ні"
+      },
+      "actions": {
+        "refresh": "Оновити диски",
+        "diagnostic": "Відкрити діагностичний термінал",
+        "copy_path": "Копіювати шлях"
+      },
+      "diagnostic_title": "Діагностика дисків",
+      "toast": {
+        "snapshot_loaded_one": "Завантажено {{count}} запис файлової системи.",
+        "snapshot_loaded_few": "Завантажено {{count}} записи файлової системи.",
+        "snapshot_loaded_many": "Завантажено {{count}} записів файлової системи.",
+        "diagnostic_opened": "Відкрито діагностику дисків.",
+        "copied_path": "Скопійовано {{path}}."
+      },
+      "attention": {
+        "critical_usage": "Критичне заповнення",
+        "high_usage": "Високе заповнення",
+        "critical_inode": "Критично мало inode",
+        "inode_pressure": "Навантаження inode",
+        "low_free_space": "Мало вільного місця",
+        "read_only": "Лише читання",
+        "large_item": "Великий об’єкт",
+        "inode_hotspot": "Скупчення inode",
+        "file_count_hotspot": "Скупчення файлів"
+      },
+      "values": {
+        "inode_count_one": "{{count}} inode",
+        "inode_count_few": "{{count}} inode",
+        "inode_count_many": "{{count}} inode",
+        "file_count_one": "{{count}} файл",
+        "file_count_few": "{{count}} файли",
+        "file_count_many": "{{count}} файлів"
+      }
+    },
+    "host_packages": {
+      "search_placeholder": "Пошук пакетів...",
+      "count_suffix": "пакетів",
+      "loading": "Сканування пакетів...",
+      "empty": "Немає відповідних пакетів",
+      "unavailable": "Інструменти керування пакетами недоступні на цьому хості.",
+      "error": "Не вдалося завантажити список пакетів",
+      "query_hint": {
+        "cache_missing": "Кеш репозиторіїв відсутній. Попросіть адміністратора оновити кеш, а потім оновіть список.",
+        "permission_denied": "Цьому обліковому запису бракує дозволів для запиту пакетів. Попросіть адміністратора перевірити права.",
+        "unsupported_option": "Менеджер пакетів не підтримує цей параметр. Перевірте його версію в терміналі.",
+        "failed": "Не вдалося перевірити оновлення пакетів. Виконайте наведену нижче команду в терміналі від того самого облікового запису, щоб переглянути помилку.",
+        "winget": "Не вдалося прочитати список пакетів із winget. Виконайте наведену нижче команду в терміналі, щоб перевірити вивід."
+      },
+      "capability": {
+        "full": "Повна підтримка",
+        "partial": "Лише читання",
+        "unknown": "Підтримка невідома"
+      },
+      "filters": {
+        "all": "Усі",
+        "upgradable": "Оновлювані",
+        "installed": "Встановлені",
+        "services": "Служби",
+        "apt": "apt",
+        "dnf": "dnf",
+        "yum": "yum",
+        "pacman": "pacman",
+        "brew": "Homebrew",
+        "winget": "winget"
+      },
+      "columns": {
+        "package": "Пакет",
+        "status": "Стан",
+        "installed": "Встановлено",
+        "candidate": "Кандидат",
+        "manager": "Менеджер",
+        "service": "Служба",
+        "arch": "Архіт.",
+        "repository": "Репозиторій",
+        "summary": "Опис",
+        "source": "Джерело",
+        "owner_paths": "Належні шляхи"
+      },
+      "status": {
+        "upgradable": "Доступне оновлення",
+        "installed": "Встановлено",
+        "unknown": "Невідомо"
+      },
+      "actions": {
+        "refresh": "Оновити пакети",
+        "uninstall": "Видалити пакет",
+        "upgrade": "Оновити пакет",
+        "inspect": "Відкрити деталі пакета",
+        "copy_id": "Копіювати ID пакета",
+        "copy_name": "Копіювати назву пакета"
+      },
+      "confirm": {
+        "uninstall_title": "Видалити пакет",
+        "uninstall_description": "Видалити {{name}}? winget вилучить його з цього хоста.",
+        "uninstall": "Видалити"
+      },
+      "inspect_title": "Деталі пакета",
+      "toast": {
+        "snapshot_loaded_one": "Завантажено {{count}} пакет.",
+        "snapshot_loaded_few": "Завантажено {{count}} пакети.",
+        "snapshot_loaded_many": "Завантажено {{count}} пакетів.",
+        "inspect_unsupported": "Перегляд деталей пакета для {{manager}} поки не підтримується.",
+        "inspect_opened": "Відкрито деталі для {{name}}.",
+        "copied_name": "Скопійовано {{name}}.",
+        "copied_id": "Скопійовано {{id}}.",
+        "uninstall_opened": "Видалення {{name}} у терміналі.",
+        "uninstall_unsupported": "Видалення через {{manager}} не підтримується.",
+        "upgrade_opened": "Оновлення {{name}}.",
+        "upgrade_unsupported": "Оновлення пакетів {{manager}} поки не підтримується."
+      }
+    },
+    "session_footer_counts": "Активні: {{active}} · Вибрані: {{selected}}",
+    "host_tools_polling": {
+      "connection_missing": "З’єднання більше недоступне",
+      "busy": "Операція вже виконується",
+      "refreshing": "Триває оновлення. Зачекайте.",
+      "action_failed": "Помилка операції в {{tool}}",
+      "load_failed": "Не вдалося завантажити дані для {{tool}}",
+      "terminal_failed": "Не вдалося відкрити термінал",
+      "input_not_sent": "Операцію скасовано, оскільки введення не вдалося надіслати безпечно.",
+      "action_outcome_unknown": "Результат невідомий. Оновіть, щоб перевірити стан.",
+      "enabled_field": "Стан увімкнення",
+      "interval_field": "Інтервал",
+      "inherit": "Глобальне значення за замовчуванням",
+      "save_failed": "Не вдалося зберегти налаштування інструментів хоста",
+      "choose_host": "Виберіть хост",
+      "tool_disabled": "Цей інструмент вимкнено",
+      "enable_tool": "Увімкнути цей інструмент",
+      "inherit_interval": "Використовувати глобальний інтервал",
+      "inherit_value": "Глобальне за замовчуванням ({{value}})",
+      "fix_value": "Залишити поточне значення ({{value}})",
+      "retry_partial": "Повторити зупинені перевірки",
+      "fixed": "Зафіксовано",
+      "interval_source": "Інтервал {{value}} · {{source}}",
+      "retry_delay": "Помилок підряд: {{failures}}. Повтор через {{seconds}} с.",
+      "retry": "Повторити",
+      "refresh_partial": "Оновити доступні елементи. Клацніть правою кнопкою, щоб повторити зупинені перевірки.",
+      "refresh": "Оновити",
+      "turn_off": "Вимкнути {{tool}} на «{{host}}»",
+      "turn_on": "Увімкнути {{tool}} на «{{host}}»",
+      "container_dependency": "Кінцеві точки Redis у контейнерах також стануть недоступними.",
+      "manual": "Вручну",
+      "interval": "{{seconds}} с",
+      "manual_tooltip": "Лише ручне оновлення. Натисніть, щоб увімкнути автоопитування.",
+      "interval_tooltip": "Автооновлення з інтервалом {{seconds}} с. Натисніть, щоб змінити."
+    }
+  },
+  "sessions": {
+    "tree": {
+      "terminal": "Термінал #{{number}}",
+      "no_sessions": "Немає сеансів",
+      "click_to_add": "Натисніть +, щоб додати нове з’єднання",
+      "actions": {
+        "open_session": "Відкрити сеанс",
+        "new_terminal": "Новий термінал",
+        "sftp": "SFTP",
+        "sftp_console": "Консоль SFTP",
+        "port_forwarding": "Перенаправлення портів",
+        "disconnect": "Відключити",
+        "reconnect": "Перепідключитися",
+        "edit_and_reconnect": "Редагувати й перепідключитися",
+        "remove_session": "Видалити сеанс",
+        "remove_selected": "Видалити вибрані",
+        "cancel_reconnect": "Скасувати перепідключення",
+        "drill_in": "Перейти далі (наступний перехід)",
+        "saved_next_hop": "Використати збережений наступний перехід…",
+        "connect": "Підключитися",
+        "save_as_connection": "Зберегти як з’єднання…"
+      }
+    },
+    "actions": {
+      "connect": "Підключитися",
+      "new_terminal": "Новий термінал",
+      "sftp_explorer": "Файловий менеджер SFTP",
+      "port_forwarding": "Перенаправлення портів",
+      "disconnect": "Відключити",
+      "reconnect": "Перепідключитися",
+      "drill_in": "Перейти далі (наступний перехід)",
+      "saved_next_hop": "Використати збережений наступний перехід…",
+      "save_as_connection": "Зберегти як з’єднання…"
+    },
+    "saved_next_hop": {
+      "title": "Використати збережене з’єднання як наступний перехід",
+      "description": "Виберіть збережене з’єднання для приєднання під {{host}}.",
+      "empty": "Немає доступних збережених з’єднань.",
+      "cancel": "Скасувати",
+      "proxy_chain_badge_one": "{{count}} перехід",
+      "proxy_chain_badge_few": "{{count}} переходи",
+      "proxy_chain_badge_many": "{{count}} переходів",
+      "parent_not_ready": "Підключіть батьківський вузол перед додаванням збереженого наступного переходу.",
+      "not_found": "Збережене з’єднання не знайдено.",
+      "missing_credentials": "У цьому збереженому з’єднанні відсутні облікові дані, необхідні для підключення.",
+      "materialize_failed": "Не вдалося додати збережене з’єднання до дерева сеансів."
+    }
+  }
+}

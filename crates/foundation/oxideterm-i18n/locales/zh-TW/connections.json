@@ -28,7 +28,7 @@
       "forwards": "{{count}} 個轉發",
       "created": "建立時間：{{time}}",
       "idle_hint": "閒置 - {{keepAlive}}",
-      "keep_alive_enabled": "Keep Alive",
+      "keep_alive_enabled": "保持連線",
       "disconnect_in": "{{min}} 分鐘後中斷連線"
     },
     "keep_alive": {
@@ -59,8 +59,8 @@
       "overview_healthy": "沒有重新連線中或中斷的連線",
       "overview_error": "錯誤",
       "overview_refresh_interval": "每 {{seconds}} 秒更新",
-      "topology_nodes_edges": "Nodes: {{nodes}} • Edges: {{edges}}",
-      "topology_roots_children": "{{roots}} roots / {{children}} children",
+      "topology_nodes_edges": "節點：{{nodes}} • 邊：{{edges}}",
+      "topology_roots_children": "{{roots}} 個根節點 / {{children}} 個子節點",
       "ide": "IDE"
     },
     "status": {

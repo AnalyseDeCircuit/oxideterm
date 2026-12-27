@@ -542,11 +542,10 @@ impl WorkspaceApp {
                     // validation and operation failures.
                     self.push_forward_status_notice(
                         self.i18n.t("forwards.toast.session_suspended_title"),
-                        Some(
-                            self.i18n
-                                .t("forwards.toast.session_suspended_desc")
-                                .replace("{{count}}", &forward_ids.len().to_string()),
-                        ),
+                        Some(self.i18n.t_count(
+                            "forwards.toast.session_suspended_desc",
+                            forward_ids.len() as u64,
+                        )),
                         TerminalNoticeVariant::Warning,
                         cx,
                     );

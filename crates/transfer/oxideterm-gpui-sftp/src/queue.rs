@@ -1121,15 +1121,10 @@ impl<R: Clone + Hash + Eq + 'static> SftpQueueView<R> {
                                             ui.size(SFTP_ICON_SM),
                                             rgb(theme.accent),
                                         ))
-                                        .child(
-                                            self.frame
-                                                .i18n
-                                                .t("sftp.queue.incomplete_count")
-                                                .replace(
-                                                    "{{count}}",
-                                                    &incomplete_count.to_string(),
-                                                ),
-                                        )
+                                        .child(self.frame.i18n.t_count(
+                                            "sftp.queue.incomplete_count",
+                                            incomplete_count as u64,
+                                        ))
                                         .cursor_pointer()
                                         .on_mouse_down(
                                             MouseButton::Left,
@@ -1364,8 +1359,7 @@ impl<R: Clone + Hash + Eq + 'static> SftpQueueView<R> {
                 &self
                     .frame
                     .i18n
-                    .t("sftp.queue.active_count")
-                    .replace("{{count}}", &active_count.to_string()),
+                    .t_count("sftp.queue.active_count", active_count as u64),
             );
         }
         title

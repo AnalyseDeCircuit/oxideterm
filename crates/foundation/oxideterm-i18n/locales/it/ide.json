@@ -115,7 +115,9 @@
     "delete": {
       "confirmTitle": "Conferma eliminazione",
       "folderWarning": "Questo eliminerà permanentemente tutti i contenuti nella cartella.",
-      "willCloseTabs": "{{count}} scheda/e aperta/e verranno chiuse.",
+      "willCloseTabs_one": "{{count}} scheda aperta verrà chiusa.",
+      "willCloseTabs": "{{count}} schede aperte verranno chiuse.",
+      "hasUnsaved_one": "Impossibile eliminare: {{count}} file ha modifiche non salvate. Salva o annulla prima le modifiche.",
       "hasUnsaved": "Impossibile eliminare: {{count}} file hanno modifiche non salvate. Salva o annulla prima le modifiche.",
       "confirm": "Elimina",
       "deleting": "Eliminazione..."
@@ -157,6 +159,7 @@
     "split_editor": "Dividi editor",
     "close_split": "Chiudi divisione",
     "status_git_branch": "git: {{branch}}",
+    "status_unsaved_count_one": "{{count}} non salvato",
     "status_unsaved_count": "{{count}} non salvati"
   }
 }

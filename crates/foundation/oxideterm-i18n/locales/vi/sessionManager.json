@@ -160,13 +160,13 @@
       "brand_icon_hint": "Biểu trưng bản phân phối giữ nguyên màu sắc và tỷ lệ gốc."
     },
     "serial_profiles": {
-      "title": "Serial Profiles",
-      "count": "{{count}} profile(s)",
-      "open": "Open",
-      "delete": "Delete",
-      "open_failed": "Failed to open serial profile",
-      "delete_failed": "Failed to delete serial profile",
-      "confirm_delete": "Delete serial profile \"{{name}}\"?"
+      "title": "Hồ sơ Serial",
+      "count": "{{count}} hồ sơ",
+      "open": "Mở",
+      "delete": "Xóa",
+      "open_failed": "Không thể mở hồ sơ Serial",
+      "delete_failed": "Không thể xóa hồ sơ Serial",
+      "confirm_delete": "Xóa hồ sơ Serial \"{{name}}\"?"
     },
     "telnet_profiles": {
       "title": "Hồ sơ Telnet",

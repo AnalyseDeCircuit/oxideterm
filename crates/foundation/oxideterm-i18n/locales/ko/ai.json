@@ -132,10 +132,10 @@
       "branch_next": "다음 버전"
     },
     "profile": {
-      "default": "Default",
-      "select": "Select execution profile",
-      "active": "Execution profile: {{profile}}",
-      "default_badge": "Default"
+      "default": "기본값",
+      "select": "실행 프로필 선택",
+      "active": "실행 프로필: {{profile}}",
+      "default_badge": "기본값"
     },
     "quick_prompts": {
       "explain_command": "명령어 설명",
@@ -345,7 +345,7 @@
         "stop_port_forward": "포워딩 중지",
         "sftp_list_dir": "SFTP 목록",
         "sftp_read_file": "SFTP 읽기",
-        "sftp_write_file": "SFTP Write",
+        "sftp_write_file": "SFTP 파일 쓰기",
         "sftp_stat": "SFTP 정보",
         "sftp_get_cwd": "SFTP 경로",
         "ide_get_open_files": "열린 파일",
@@ -495,8 +495,8 @@
         "terminal": "터미널"
       },
       "bypass_badge": "Bypass",
-      "policy": "Policy",
-      "command_record": "Command record",
+      "policy": "정책",
+      "command_record": "명령 기록",
       "policy_reason_tool_disabled": "정책으로 도구가 비활성화됨",
       "policy_reason_read_only": "읽기 전용 작업은 자동 허용",
       "policy_reason_read_only_mode": "읽기 전용 모드가 읽기 이외의 작업을 거부함",

@@ -156,9 +156,9 @@ impl WorkspaceApp {
             self.kill_detached_local_terminal_session(*session_id, cx);
         }
         self.push_command_palette_toast(
-            self.i18n_replace(
+            self.i18n.t_count(
                 "command_palette.cleanup_result",
-                &[("count", stale_sessions.len().to_string())],
+                stale_sessions.len() as u64,
             ),
             None,
             TerminalNoticeVariant::Success,

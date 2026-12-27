@@ -117,7 +117,8 @@
       "privacy_mode_disable": "Desactivar modo de privacidad (mostrar direcciones)"
     },
     "active_sessions": "Sesiones activas",
-    "session_removed_count": "Eliminadas: {{count}}",
+    "session_removed_count_one": "{{count}} eliminada",
+    "session_removed_count": "{{count}} eliminadas",
     "session_removed_count_skipped": "Eliminadas: {{removed}} · Omitidas: {{skipped}}",
     "no_sessions": "Sin sesiones",
     "add_new_connection": "Haz clic en + para añadir una nueva conexión",
@@ -282,6 +283,7 @@
         "pods": "pods",
         "registries": "registros"
       },
+      "pod_containers_one": "{{count}} contenedor",
       "pod_containers": "{{count}} contenedores",
       "empty": {
         "discovery_failed": "Falló la detección de motores de contenedores.",
@@ -450,6 +452,7 @@
       "password_placeholder": "Contraseña (opcional)",
       "search_placeholder": "Buscar claves",
       "keys_empty": "No se encontraron claves.",
+      "key_count_one": "{{count}} clave",
       "key_count": "{{count}} claves",
       "endpoint_hint": "Puntos de conexión",
       "browse_unsupported": "Este equipo no admite la exploración de claves de Redis.",
@@ -461,6 +464,7 @@
         "cancel": "Cancelar",
         "ttl_placeholder": "Segundos",
         "ttl_never_action": "Nunca",
+        "truncated_one": "Se muestra la primera línea ({{count}}).",
         "truncated": "Se muestran las primeras {{count}} líneas.",
         "edit_conflict": "El valor cambió en el servidor. Recarga antes de guardar.",
         "edit_unsupported": "Este valor contiene bytes o saltos de línea que no se pueden editar de forma segura.",
@@ -534,6 +538,7 @@
         "description": "¿Eliminar {{key}}? Esta acción no se puede deshacer.",
         "confirm": "Eliminar",
         "cancel": "Cancelar",
+        "prefix_description_one": "¿Eliminar {{count}} clave de {{prefix}}?",
         "prefix_description": "¿Eliminar las {{count}} claves de {{prefix}}?",
         "more": "+{{count}} más"
       },
@@ -671,6 +676,7 @@
       },
       "follow_title": "Registros del host: {{preset}}",
       "toast": {
+        "snapshot_loaded_one": "{{count}} entrada de registro cargada.",
         "snapshot_loaded": "{{count}} entradas de registro cargadas.",
         "follow_opened": "Siguiendo registros de {{preset}}."
       }
@@ -777,7 +783,7 @@
         "session": "Sesión",
         "attached": "Adjunta",
         "windows": "Ventanas",
-        "panes": "Panes",
+        "panes": "Paneles",
         "activity": "Actividad",
         "created": "Creada"
       },
@@ -810,6 +816,7 @@
         "action_desc": "¿Ejecutar la acción de tmux sobre {{target}} en la sesión {{name}}?"
       },
       "toast": {
+        "snapshot_loaded_one": "{{count}} sesión tmux cargada.",
         "snapshot_loaded": "{{count}} sesiones tmux cargadas.",
         "attach_opened": "Adjuntando a {{name}}.",
         "new_session_opened": "Abriendo {{name}}.",
@@ -830,7 +837,7 @@
     },
     "host_schedules": {
       "search_placeholder": "Search tarea programadas...",
-      "count_suffix": "tasks",
+      "count_suffix": "tareas",
       "loading": "Scanning tarea programadas...",
       "empty": "No tarea programadas match",
       "unavailable": "Tareas programadas tools are not available on this host.",
@@ -857,20 +864,20 @@
         "at": "at",
         "launchd": "launchd",
         "windows": "Windows",
-        "unknown": "Unknown"
+        "unknown": "Desconocido"
       },
       "enabled": {
-        "enabled": "Enabled",
-        "disabled": "Disabled",
-        "static": "Static",
-        "masked": "Masked",
-        "unknown": "Unknown"
+        "enabled": "Habilitada",
+        "disabled": "Deshabilitada",
+        "static": "Estática",
+        "masked": "Enmascarada",
+        "unknown": "Desconocido"
       },
       "active": {
-        "active": "Active",
-        "inactive": "Inactive",
-        "failed": "Failed",
-        "unknown": "Unknown"
+        "active": "Activa",
+        "inactive": "Inactiva",
+        "failed": "Fallida",
+        "unknown": "Desconocido"
       },
       "columns": {
         "task": "Tarea",
@@ -898,10 +905,10 @@
       "diagnostic_title": "Tareas programadas diagnostics",
       "follow_title": "Tareas programadas logs: {{name}}",
       "logs": {
-        "title": "Logs: {{name}}",
-        "loading": "Loading logs...",
-        "empty": "No recent logs.",
-        "close": "Close logs"
+        "title": "Registros: {{name}}",
+        "loading": "Cargando registros...",
+        "empty": "No hay registros recientes.",
+        "close": "Cerrar registros"
       },
       "confirm": {
         "title": "Confirm tarea programada action",
@@ -911,13 +918,14 @@
         "run_now_desc": "Run tarea programada {{name}} now? Unit: {{unit}}."
       },
       "toast": {
-        "snapshot_loaded": "Loaded {{count}} scheduled tasks.",
-        "diagnostic_opened": "Opened schedule diagnostics.",
-        "follow_opened": "Opened schedule log follow for {{name}}.",
-        "logs_failed": "Failed to load schedule logs.",
+        "snapshot_loaded_one": "Se cargó {{count}} tarea programada.",
+        "snapshot_loaded": "Se cargaron {{count}} tareas programadas.",
+        "diagnostic_opened": "Diagnóstico de tareas programadas abierto.",
+        "follow_opened": "Seguimiento de registros abierto para {{name}}.",
+        "logs_failed": "No se pudieron cargar los registros de la tarea programada.",
         "enable_succeeded": "{{name}} habilitada.",
         "disable_succeeded": "{{name}} deshabilitada.",
-        "run_now_started": "Started {{name}}."
+        "run_now_started": "Se inició {{name}}."
       }
     },
     "host_ports": {
@@ -970,6 +978,7 @@
       },
       "diagnostic_title": "Diagnóstico de puertos",
       "toast": {
+        "snapshot_loaded_one": "Se cargó {{count}} puerto.",
         "snapshot_loaded": "Se cargaron {{count}} puertos.",
         "diagnostic_opened": "Diagnóstico de puertos abierto.",
         "copied_endpoint": "{{endpoint}} copiado.",
@@ -1034,6 +1043,7 @@
       },
       "diagnostic_title": "Diagnóstico de discos",
       "toast": {
+        "snapshot_loaded_one": "Se cargó {{count}} entrada de sistema de archivos.",
         "snapshot_loaded": "Se cargaron {{count}} entradas de sistema de archivos.",
         "diagnostic_opened": "Diagnóstico de discos abierto.",
         "copied_path": "{{path}} copiado."
@@ -1050,7 +1060,9 @@
         "file_count_hotspot": "Punto caliente de recuento de archivos"
       },
       "values": {
+        "inode_count_one": "{{count}} inodo",
         "inode_count": "{{count}} inodos",
+        "file_count_one": "{{count}} archivo",
         "file_count": "{{count}} archivos"
       }
     },
@@ -1118,6 +1130,7 @@
       },
       "inspect_title": "Detalles del paquete",
       "toast": {
+        "snapshot_loaded_one": "{{count}} paquete cargado.",
         "snapshot_loaded": "{{count}} paquetes cargados.",
         "inspect_unsupported": "Los detalles de paquetes aún no son compatibles con {{manager}}.",
         "inspect_opened": "Detalles abiertos para {{name}}.",
@@ -1204,6 +1217,7 @@
       "description": "Elige una conexión guardada para adjuntarla bajo {{host}}.",
       "empty": "No hay conexiones guardadas disponibles.",
       "cancel": "Cancelar",
+      "proxy_chain_badge_one": "{{count}} salto",
       "proxy_chain_badge": "{{count}} saltos",
       "parent_not_ready": "Conecta el nodo padre antes de añadir un siguiente salto guardado.",
       "not_found": "No se encontró la conexión guardada.",

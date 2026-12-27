@@ -326,8 +326,7 @@ fn import_ssh_row(
             "lucide/check.svg",
             frame
                 .i18n
-                .t("onboarding.import_ssh_done")
-                .replace("{{count}}", &frame.imported_count.to_string()),
+                .t_count("onboarding.import_ssh_done", frame.imported_count as u64),
             true,
         ),
         OnboardingImportStatus::Loading => (
@@ -345,8 +344,7 @@ fn import_ssh_row(
                 "lucide/download.svg",
                 frame
                     .i18n
-                    .t("onboarding.import_ssh_desc")
-                    .replace("{{count}}", &count.to_string()),
+                    .t_count("onboarding.import_ssh_desc", count as u64),
                 false,
             ),
             None => (

@@ -487,11 +487,12 @@ impl Browser {
             return;
         }
         if completed + failed == 0 {
-            let summary = self
-                .i18n
-                .t("sftp.toast.transferred_skipped")
-                .replace("{{count}}", "0")
-                .replace("{{skipped}}", &skipped.to_string());
+            let skipped_text = skipped.to_string();
+            let summary = self.i18n.t_count_with(
+                "sftp.toast.transferred_skipped",
+                0,
+                &[("skipped", skipped_text.as_str())],
+            );
             self.notice(summary, None, TerminalNoticeVariant::Default, cx);
             return;
         }
@@ -504,14 +505,17 @@ impl Browser {
                 } else {
                     "sftp.toast.download_complete"
                 },
-                self.i18n
-                    .t(if skipped == 0 {
-                        "sftp.toast.transferred_count"
-                    } else {
-                        "sftp.toast.transferred_skipped"
-                    })
-                    .replace("{{count}}", &completed.to_string())
-                    .replace("{{skipped}}", &skipped.to_string()),
+                if skipped == 0 {
+                    self.i18n
+                        .t_count("sftp.toast.transferred_count", completed as u64)
+                } else {
+                    let skipped_text = skipped.to_string();
+                    self.i18n.t_count_with(
+                        "sftp.toast.transferred_skipped",
+                        completed as u64,
+                        &[("skipped", skipped_text.as_str())],
+                    )
+                },
             ),
             (direction, 0, _) => (
                 ToastVariant::Error,
@@ -520,9 +524,7 @@ impl Browser {
                 } else {
                     "sftp.toast.download_failed"
                 },
-                self.i18n
-                    .t("sftp.toast.failed_count")
-                    .replace("{{count}}", &failed.to_string()),
+                self.i18n.t_count("sftp.toast.failed_count", failed as u64),
             ),
             (direction, _, _) => (
                 ToastVariant::Warning,

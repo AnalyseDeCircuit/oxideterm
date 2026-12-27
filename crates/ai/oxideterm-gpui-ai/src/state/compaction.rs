@@ -455,9 +455,7 @@ impl AiWorkspaceEntity {
                 }
             } else {
                 let count = delivery.base_ids.len();
-                let prefix = i18n
-                    .t("ai.context.summary_prefix")
-                    .replace("{{count}}", &count.to_string());
+                let prefix = i18n.t_count("ai.context.summary_prefix", count as u64);
                 if let Some((source, round_id)) = self.apply_conversation_summary(
                     id,
                     &delivery.base_ids,

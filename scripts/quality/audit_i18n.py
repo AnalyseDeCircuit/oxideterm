@@ -16,10 +16,35 @@ from typing import Any
 DEFAULT_LOCALE_ROOT = Path("crates/foundation/oxideterm-i18n/locales")
 DEFAULT_SOURCE_ROOTS = (Path("crates"),)
 PLACEHOLDER_RE = re.compile(r"\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}")
+PLURAL_SUFFIXES = ("zero", "one", "two", "few", "many", "other")
+REQUIRED_PLURAL_CATEGORIES: dict[str, tuple[str, ...]] = {
+    "de": ("one", "other"),
+    "en": ("one", "other"),
+    "es-ES": ("one", "other"),
+    "fr-FR": ("one", "other"),
+    "it": ("one", "other"),
+    "pt-BR": ("one", "other"),
+    "id": ("other",),
+    "ja": ("other",),
+    "ko": ("other",),
+    "tr": ("other",),
+    "vi": ("other",),
+    "zh-CN": ("other",),
+    "zh-TW": ("other",),
+    # Slavic & future CLDR cardinal families ready out of the box.
+    "pl": ("one", "few", "many"),
+    "ru": ("one", "few", "many"),
+    "uk": ("one", "few", "many"),
+    "cs": ("one", "few", "other"),
+    "sk": ("one", "few", "other"),
+}
 RUST_KEY_PATTERNS = (
     # Native Rust code generally calls I18n::t or the WorkspaceApp helper.
     re.compile(r"(?:^|[^\w])(?:i18n_with|t)\(\s*\"([A-Za-z0-9_.:-]+)\""),
     re.compile(r"\.t\(\s*\"([A-Za-z0-9_.:-]+)\""),
+)
+RUST_PLURAL_KEY_PATTERNS = (
+    re.compile(r"\.(?:t_plural|t_count|t_count_with)\(\s*\"([A-Za-z0-9_.:-]+)\""),
 )
 DEFAULT_IGNORED_SOURCE_KEYS = frozenset(
     {
@@ -140,10 +165,31 @@ def load_catalogs(locale_root: Path) -> tuple[dict[str, LocaleCatalog], list[str
     return catalogs, parse_errors
 
 
+def split_plural_key(key: str) -> tuple[str, str] | None:
+    for suffix in PLURAL_SUFFIXES:
+        token = f"_{suffix}"
+        if key.endswith(token) and len(key) > len(token):
+            return key[: -len(token)], suffix
+    return None
+
+
+def required_categories_for(locale: str) -> tuple[str, ...]:
+    return REQUIRED_PLURAL_CATEGORIES.get(locale, ("one", "other"))
+
+
+def locale_satisfies_plural_category(
+    catalog: LocaleCatalog, base_key: str, category: str
+) -> bool:
+    if f"{base_key}_{category}" in catalog.values:
+        return True
+    return category == "other" and base_key in catalog.values
+
+
 def scan_source_keys(
     source_roots: tuple[Path, ...], ignored_source_keys: set[str]
-) -> dict[str, list[str]]:
+) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
     found: dict[str, set[str]] = defaultdict(set)
+    found_plural: dict[str, set[str]] = defaultdict(set)
     for root in source_roots:
         if not root.exists():
             continue
@@ -160,14 +206,23 @@ def scan_source_keys(
                     if "." not in key or key in ignored_source_keys:
                         continue
                     found[key].add(str(source_file))
-    return {key: sorted(paths) for key, paths in sorted(found.items())}
+            for pattern in RUST_PLURAL_KEY_PATTERNS:
+                for match in pattern.finditer(text):
+                    key = match.group(1)
+                    if "." not in key or key in ignored_source_keys:
+                        continue
+                    found_plural[key].add(str(source_file))
+    return (
+        {key: sorted(paths) for key, paths in sorted(found.items())},
+        {key: sorted(paths) for key, paths in sorted(found_plural.items())},
+    )
 
 
 def audit(
     locale_root: Path, source_roots: tuple[Path, ...], ignored_source_keys: set[str]
 ) -> AuditResult:
     catalogs, parse_errors = load_catalogs(locale_root)
-    source_keys = scan_source_keys(source_roots, ignored_source_keys)
+    source_keys, plural_source_keys = scan_source_keys(source_roots, ignored_source_keys)
 
     file_union = sorted({file_name for catalog in catalogs.values() for file_name in catalog.files})
     missing_files = {
@@ -177,24 +232,68 @@ def audit(
     missing_files = {locale: files for locale, files in missing_files.items() if files}
 
     key_union = sorted({key for catalog in catalogs.values() for key in catalog.values})
-    missing_by_locale = {
-        locale: [key for key in key_union if key not in catalog.values]
-        for locale, catalog in catalogs.items()
-    }
-    missing_by_locale = {locale: keys for locale, keys in missing_by_locale.items() if keys}
-
     any_locale_keys = set(key_union)
-    source_absent_everywhere = sorted(key for key in source_keys if key not in any_locale_keys)
-    source_missing_by_locale = {
-        locale: sorted(key for key in source_keys if key in any_locale_keys and key not in catalog.values)
-        for locale, catalog in catalogs.items()
+
+    # Identify CLDR plural families: base keys that have at least two distinct
+    # forms across the catalog union (with at least one CLDR plural suffix).
+    family_members: dict[str, set[str]] = defaultdict(set)
+    for key in key_union:
+        parts = split_plural_key(key)
+        if parts is None:
+            continue
+        base, _ = parts
+        family_members[base].add(key)
+        if base in any_locale_keys:
+            family_members[base].add(base)
+    plural_families = {
+        base: sorted(members) for base, members in family_members.items() if len(members) >= 2
     }
-    source_missing_by_locale = {
-        locale: keys for locale, keys in source_missing_by_locale.items() if keys
-    }
+    plural_member_keys = {key for members in plural_families.values() for key in members}
+    plain_keys = [key for key in key_union if key not in plural_member_keys]
+
+    missing_by_locale: dict[str, list[str]] = {}
+    for locale, catalog in catalogs.items():
+        missing = [key for key in plain_keys if key not in catalog.values]
+        for base in sorted(plural_families):
+            for category in required_categories_for(locale):
+                if not locale_satisfies_plural_category(catalog, base, category):
+                    missing.append(f"{base}_{category}")
+        if missing:
+            missing_by_locale[locale] = missing
+
+    all_source_keys = dict(source_keys)
+    for base, paths in plural_source_keys.items():
+        all_source_keys.setdefault(base, paths)
+
+    source_absent_everywhere = sorted(
+        {
+            *(key for key in source_keys if key not in any_locale_keys),
+            *(
+                base
+                for base in plural_source_keys
+                if base not in any_locale_keys and base not in plural_families
+            ),
+        }
+    )
+    source_missing_by_locale: dict[str, list[str]] = {}
+    for locale, catalog in catalogs.items():
+        missing = [
+            key
+            for key in source_keys
+            if key in any_locale_keys and key not in catalog.values
+        ]
+        for base in plural_source_keys:
+            if base in plural_families:
+                for category in required_categories_for(locale):
+                    if not locale_satisfies_plural_category(catalog, base, category):
+                        missing.append(f"{base}_{category}")
+            elif base in any_locale_keys and base not in catalog.values:
+                missing.append(base)
+        if missing:
+            source_missing_by_locale[locale] = sorted(set(missing))
 
     placeholder_mismatches: dict[str, dict[str, list[str]]] = {}
-    for key in key_union:
+    for key in plain_keys:
         expected_sets = {
             locale: catalog.placeholders.get(key, set())
             for locale, catalog in catalogs.items()
@@ -206,6 +305,18 @@ def audit(
         placeholder_mismatches[key] = {
             locale: sorted(placeholders) for locale, placeholders in expected_sets.items()
         }
+    for base, members in sorted(plural_families.items()):
+        variant_sets = {
+            f"{locale}:{member}": catalog.placeholders.get(member, set())
+            for locale, catalog in catalogs.items()
+            for member in members
+            if member in catalog.values
+        }
+        unique_sets = {tuple(sorted(placeholders)) for placeholders in variant_sets.values()}
+        if len(unique_sets) > 1:
+            placeholder_mismatches[base] = {
+                label: sorted(placeholders) for label, placeholders in variant_sets.items()
+            }
 
     english_copies: dict[str, list[str]] = {}
     english = catalogs.get("en")
@@ -228,7 +339,7 @@ def audit(
     return AuditResult(
         catalogs=catalogs,
         parse_errors=parse_errors,
-        source_keys=source_keys,
+        source_keys=all_source_keys,
         missing_files=missing_files,
         missing_by_locale=missing_by_locale,
         source_absent_everywhere=source_absent_everywhere,

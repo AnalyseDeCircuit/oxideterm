@@ -1,0 +1,93 @@
+{
+  "connections": {
+    "state": {
+      "connecting": "Łączenie...",
+      "active": "Aktywne",
+      "idle": "Bezczynne",
+      "disconnecting": "Rozłączanie...",
+      "disconnected": "Rozłączone",
+      "error": "Błąd: {{error}}"
+    },
+    "events": {
+      "connection_lost_reconnecting": "Utracono połączenie – ponowne łączenie...",
+      "connection_closed": "Połączenie zamknięte"
+    },
+    "time": {
+      "just_now": "Przed chwilą",
+      "mins_ago": "{{count}} min temu",
+      "hrs_ago": "{{count}} godz. temu"
+    },
+    "panel": {
+      "title": "Połączenia SSH w tle",
+      "description": "Zarządzaj aktywnymi połączeniami SSH i ustawieniami podtrzymywania połączenia",
+      "refresh": "Odśwież",
+      "no_connections": "Brak aktywnych połączeń SSH",
+      "no_connections_hint": "Nowe połączenia pojawią się tutaj",
+      "terminals": "Terminale: {{count}}",
+      "sftp": "SFTP: {{count}}",
+      "forwards": "Przekierowania: {{count}}",
+      "created": "Utworzono: {{time}}",
+      "idle_hint": "Bezczynne – {{keepAlive}}",
+      "keep_alive_enabled": "Podtrzymywanie połączenia",
+      "disconnect_in": "Rozłączenie za {{min}} min"
+    },
+    "keep_alive": {
+      "enable_tooltip": "Włącz podtrzymywanie połączenia (nigdy nie rozłączaj)",
+      "disable_tooltip": "Wyłącz podtrzymywanie połączenia (rozłączenie po {{min}} min bezczynności)",
+      "legend_enabled": "Podtrzymywanie połączenia: bez automatycznego rozłączania",
+      "legend_disabled": "Standardowo: automatyczne rozłączenie po {{min}} min bezczynności",
+      "global_never_tooltip": "Ustawienie globalne: bez limitu czasu"
+    },
+    "monitor": {
+      "title": "Pula połączeń",
+      "loading": "Ładowanie statystyk...",
+      "idle_timeout": "Bezczynność: {{min}} min",
+      "idle_timeout_immediate": "Bezczynność: natychmiastowe rozłączenie",
+      "idle_timeout_never": "Bezczynność: bez limitu",
+      "active": "Aktywne",
+      "idle": "Bezczynne",
+      "reconnecting": "Ponowne łączenie",
+      "link_down": "Łącze zerwane",
+      "terminals": "Terminale",
+      "sftp": "SFTP",
+      "forwards": "Przekierowania",
+      "summary": "Połączenia: {{total}} • Odwołania: {{refs}}",
+      "live": "Na żywo",
+      "overview_pool_usage": "Użycie puli",
+      "overview_consumers": "Odbiorcy",
+      "overview_attention": "Wymaga uwagi",
+      "overview_healthy": "Brak ponownie łączonych lub zerwanych połączeń",
+      "overview_error": "Błąd",
+      "overview_refresh_interval": "Aktualizacja co {{seconds}} s",
+      "topology_nodes_edges": "Węzły: {{nodes}} • Krawędzie: {{edges}}",
+      "topology_roots_children": "Główne: {{roots}} / podrzędne: {{children}}",
+      "ide": "IDE"
+    },
+    "status": {
+      "reconnecting_title": "Ponowne łączenie",
+      "reconnecting_wait": "Połączenie jest przywracane. Poczekaj chwilę i spróbuj ponownie.",
+      "reconnect_unstable": "Niestabilne połączenie",
+      "try_again_later": "Połączenie nie zostało jeszcze ustabilizowane. Spróbuj ponownie później.",
+      "connection_failed": "Błąd połączenia",
+      "no_connection_id": "Nie przypisano identyfikatora połączenia po ponownym połączeniu."
+    },
+    "failedFetchStats": "Nie udało się pobrać statystyk",
+    "ble": {
+      "resolve": {
+        "no_adapters": "brak dostępnych adapterów Bluetooth",
+        "adapter_open_failed": "Nie udało się otworzyć adaptera BLE: {error}",
+        "device_enumeration_failed": "Nie udało się wyliczyć urządzeń BLE: {error}",
+        "scan_failed": "Skanowanie BLE nie powiodło się: {error}",
+        "no_device_matched": "żadne urządzenie BLE w zasięgu nie pasuje do profilu ({identity})",
+        "ambiguous_device": "Wiele urządzeń BLE pasuje do {identity}; wybierz urządzenie z nowego skanowania.",
+        "device_busy": "To urządzenie BLE ({device}) jest już otwarte; zamknij jego terminal przed ponownym otwarciem.",
+        "cancelled": "Anulowano połączenie BLE",
+        "connect_failed": "Połączenie BLE nie powiodło się: {error}",
+        "service_discovery_failed": "wykrywanie usług nie powiodło się: {error}",
+        "service_mismatch": "urządzenie pasuje, ale nie rozgłasza docelowej usługi {uuid}",
+        "direct_connect_failed": "Bezpośrednie połączenie z {identity} nie powiodło się: {reason}. Ponów próbę lub wyszukaj urządzenie przez nowe połączenie.",
+        "invalid_service_uuid": "nieprawidłowy identyfikator UUID usługi: {uuid}"
+      }
+    }
+  }
+}

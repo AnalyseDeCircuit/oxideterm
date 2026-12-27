@@ -276,10 +276,10 @@ impl QuickCommandsView {
                         .apply_snapshot_json(&snapshot_json, QuickCommandImportStrategy::Rename)
                 });
                 if result.errors.is_empty() {
-                    let title = this
-                        .i18n
-                        .t("terminal.quick_commands.import_success")
-                        .replace("{{count}}", &result.imported.to_string());
+                    let title = this.i18n.t_count(
+                        "terminal.quick_commands.import_success",
+                        result.imported as u64,
+                    );
                     this.push_workspace_notice(
                         QuickCommandsNotice {
                             title,

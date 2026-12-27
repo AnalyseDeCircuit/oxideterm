@@ -1,0 +1,60 @@
+{
+  "terminal": {
+    "typeEt": "Eternal Terminal"
+  },
+  "modals": {
+    "new_connection": {
+      "transport_et": "Eternal Terminal"
+    }
+  },
+  "et": {
+    "form": {
+      "title": "Нове з’єднання Eternal Terminal",
+      "description": "Відкриває постійний TCP-термінал, який автоматично відновлює з’єднання після зміни IP та виходу зі сну. SSH використовується лише для запуску etterminal.",
+      "advanced": "Налаштування Eternal Terminal",
+      "capability_hint": "Підтримує автоматичне перепідключення, буфер прокручування, tmux -CC і перенаправлення портів ET (-t/-r). SFTP та IDE недоступні.",
+      "jump_route_hint": "Проміжні SSH-хости використовуються лише на етапі початкового запуску. Налаштуйте проміжний хост ET нижче, якщо цільовий TCP-порт ET недоступний напряму.",
+      "et_port": "Порт ET",
+      "et_port_placeholder": "2022",
+      "invalid_et_port": "Уведіть коректний TCP-порт ET (1–65535)",
+      "et_host": "Перевизначення хоста ET",
+      "et_host_placeholder": "Необов’язковий прямий TCP-хост або IP",
+      "server_executable": "Виконуваний файл etterminal",
+      "server_executable_required": "Потрібно вказати виконуваний файл etterminal",
+      "server_fifo": "Шлях до FIFO сервера",
+      "server_fifo_placeholder": "Необов’язковий шлях --serverfifo",
+      "ip_family": "Сімейство IP",
+      "ip_auto": "Авто",
+      "ipv4": "IPv4",
+      "ipv6": "IPv6",
+      "disconnect_timeout": "Тайм-аут розриву з’єднання (секунди)",
+      "disconnect_timeout_placeholder": "Необов’язково, напр. 60",
+      "invalid_disconnect_timeout": "Уведіть додатний тайм-аут розриву з’єднання в секундах",
+      "tunnels": "Локальні тунелі (-t)",
+      "tunnels_placeholder": "Через кому, напр. 8080:80, 127.0.0.1:5432:5432",
+      "reverse_tunnels": "Зворотні тунелі (-r)",
+      "reverse_tunnels_placeholder": "Через кому, напр. 9000:3000, /tmp/a.sock:/tmp/b.sock",
+      "tunnels_hint": "Перенаправлення TCP-портів або сокетів Unix через з’єднання ET.",
+      "invalid_tunnel": "Неприпустиме правило тунелю ET (використовуйте local:remote, host:port:host:port або /unix:/unix)",
+      "jumphost_enabled": "Використовувати проміжний хост ET",
+      "jumphost_host": "Проміжний хост",
+      "jumphost_host_placeholder": "bastion.example.com",
+      "jumphost_ssh_port": "SSH-порт проміжного хоста",
+      "jumphost_et_port": "ET-порт проміжного хоста",
+      "jumphost_username": "Ім’я користувача проміжного хоста",
+      "jumphost_server_executable": "Виконуваний файл etterminal проміжного хоста",
+      "jumphost_server_fifo": "Шлях до FIFO сервера проміжного хоста",
+      "jumphost_required": "Коли увімкнено проміжний хост ET, потрібно вказати його адресу та ім’я користувача",
+      "save_failed": "Не вдалося зберегти профіль Eternal Terminal",
+      "missing_credentials": "Відсутні облікові дані Eternal Terminal"
+    }
+  },
+  "sessionManager": {
+    "et_profiles": {
+      "delete": "Видалити",
+      "delete_failed": "Не вдалося видалити профіль Eternal Terminal",
+      "confirm_delete": "Видалити профіль Eternal Terminal «{{name}}»?",
+      "missing_credentials": "Для цього профілю Eternal Terminal немає збережених облікових даних"
+    }
+  }
+}

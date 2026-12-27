@@ -49,6 +49,7 @@
     },
     "login_actions": {
       "title": "Anmeldeschritte (Expect / Send)",
+      "summary_enabled_one": "{{count}} Schritt",
       "summary_enabled": "{{count}} Schritte",
       "summary_off": "Aus",
       "save_required": "Speichere die Verbindung, um Anmeldeschritte zu nutzen (Speichern oder Speichern & Verbinden).",
@@ -189,6 +190,7 @@
       "proxy_jump_add": "Hinzufügen",
       "proxy_chain_empty": "Keine Jump-Server konfiguriert.",
       "proxy_chain_title": "Proxy-Kette",
+      "proxy_chain_count_one": "{{count}} Jump-Server konfiguriert.",
       "proxy_chain_count": "{{count}} Jump-Server konfiguriert.",
       "proxy_chain_add_jump": "Jump-Server hinzufügen",
       "proxy_chain_jump_server": "Jump-Server",
@@ -256,6 +258,7 @@
       "ssh_algorithms_disabled": "Deaktivierte Algorithmen",
       "ssh_algorithms_edit_hint": "Obere Einträge haben Vorrang. Ziehen oder Alt+↑/↓ zum Verschieben, Leertaste zum Umschalten. Mindestens ein Algorithmus muss aktiv bleiben.",
       "ssh_algorithms_custom": "Benutzerdefiniert",
+      "ssh_algorithms_custom_count_one": "{{count}} angepasst",
       "ssh_algorithms_custom_count": "{{count}} angepasst",
       "ssh_algorithms_category_kex": "Schlüsselaustausch (KEX)",
       "ssh_algorithms_category_host_key": "Hostschlüssel",
@@ -294,6 +297,7 @@
       "tool_drill_down_hint": "Erlaubt interaktive Weiterverbindungen von diesem aktiven Knoten. Statische Jump-Host-Routen anderer Verbindungen bleiben unberührt.",
       "tool_host_tools": "Host-Tools aktivieren",
       "tool_host_tools_hint": "Erlaubt Host-Tools-Monitoring, Snapshots und Host-Aktionen (einschließlich KI-, MCP- und Plugin-Abfragen) für diesen Host. Für streng auditierte oder eingeschränkte Server deaktivieren.",
+      "ssh_tools_disabled_count_one": "{{count}} Tool deaktiviert",
       "ssh_tools_disabled_count": "{{count}} Tools deaktiviert",
       "generate_key": "Erzeugen",
       "generate_key_confirm": "Erzeugen & nutzen"

@@ -16,6 +16,7 @@
     },
     "images": {
       "tool_invalid": "A ferramenta retornou uma imagem ilegível, não compatível ou grande demais.",
+      "count_one": "{{count}} imagem",
       "count": "{{count}} imagens",
       "request_limit": "As imagens excedem o limite da solicitação. Remova algumas ou inicie uma nova conversa.",
       "add": "Adicionar imagens",
@@ -82,6 +83,7 @@
     },
     "background_tasks": {
       "title": "Tarefas em segundo plano",
+      "run_count_one": "{{count}} execução",
       "run_count": "{{count}} execuções",
       "queued": "Na fila",
       "running": "Em execução",
@@ -91,6 +93,7 @@
       "cancelled": "Cancelada",
       "completed": "Tarefa em segundo plano concluída",
       "failed": "Falha na tarefa em segundo plano",
+      "notification_body_one": "Finalizada após {{count}} execução.",
       "notification_body": "Finalizada após {{count}} execuções."
     },
     "chat": {
@@ -124,6 +127,7 @@
       "delete_conversation": "Excluir conversa",
       "rename_conversation": "Renomear conversa",
       "save_conversation_title": "Salvar título",
+      "turns_count_one": "{{count}} turno",
       "turns_count": "{{count}} turnos",
       "today": "Hoje",
       "yesterday": "Ontem",
@@ -132,10 +136,10 @@
       "branch_next": "Próxima versão"
     },
     "profile": {
-      "default": "Default",
-      "select": "Select execution profile",
-      "active": "Execution profile: {{profile}}",
-      "default_badge": "Default"
+      "default": "Padrão",
+      "select": "Selecionar perfil de execução",
+      "active": "Perfil de execução: {{profile}}",
+      "default_badge": "Padrão"
     },
     "quick_prompts": {
       "explain_command": "Explicar um comando",
@@ -208,13 +212,17 @@
       "acp_approaching_limit": "O contexto está se aproximando do limite. Inicie um novo chat.",
       "summarize": "Resumir",
       "summarize_confirm": "Comprimir o histórico da conversa em um resumo?",
+      "summary_prefix_one": "Resumo de {{count}} mensagem",
       "summary_prefix": "Resumo de {{count}} mensagens",
+      "messages_trimmed_one": "{{count}} mensagem antiga não foi enviada à IA (janela de contexto excedida)",
       "messages_trimmed": "{{count}} mensagens antigas não foram enviadas à IA (janela de contexto excedida)",
       "model_switched_warning": "O contexto do modelo foi reduzido. A conversa atual usa {{percentage}}% do novo limite.",
       "compact_button": "Compactar",
       "view_original": "Ver original",
+      "compacted_messages_one": "{{count}} mensagem compactada",
       "compacted_messages": "{{count}} mensagens compactadas",
       "compaction_running": "Compactando o histórico da conversa...",
+      "compaction_done_one": "{{count}} mensagem foi compactada em um resumo.",
       "compaction_done": "{{count}} mensagens foram compactadas em um resumo.",
       "system_instructions": "Instruções do sistema",
       "tool_definitions": "Definições de ferramentas",
@@ -232,6 +240,7 @@
       "compaction_nothing_to_compact": "Ainda não há histórico suficiente para compactar.",
       "view_compaction_summary": "Ver resumo",
       "in_turn_compacted": "Contexto compactado",
+      "pruned_tool_outputs_one": "{{count}} saída antiga de ferramenta reduzida",
       "pruned_tool_outputs": "{{count}} saídas antigas de ferramentas reduzidas"
     },
     "model_selector": {
@@ -345,7 +354,7 @@
         "stop_port_forward": "Parar encaminhamento",
         "sftp_list_dir": "SFTP Listar",
         "sftp_read_file": "SFTP Ler",
-        "sftp_write_file": "SFTP Write",
+        "sftp_write_file": "SFTP Escrever",
         "sftp_stat": "SFTP Info",
         "sftp_get_cwd": "SFTP Caminho",
         "ide_get_open_files": "Arquivos abertos",
@@ -495,8 +504,8 @@
         "terminal": "Terminal"
       },
       "bypass_badge": "Bypass",
-      "policy": "Policy",
-      "command_record": "Command record",
+      "policy": "Política",
+      "command_record": "Registro de comando",
       "policy_reason_tool_disabled": "Ferramenta desativada pela política",
       "policy_reason_read_only": "Ação somente leitura permitida automaticamente",
       "policy_reason_read_only_mode": "O modo somente leitura bloqueou uma ação que não era de leitura",
@@ -538,9 +547,10 @@
     "tool_status": {
       "enabled": "Ferramentas ativas",
       "rounds_short": "{{count}}",
+      "tools_short_one": "{{count}} ferramenta",
       "tools_short": "{{count}} ferramentas",
       "disabled": "Ferramentas desativadas",
-      "disabled_short": "Off",
+      "disabled_short": "Desat.",
       "disabled_count": "{{count}} desativadas",
       "open_settings": "Abrir configurações de ferramentas de IA"
     },

@@ -1101,8 +1101,7 @@ impl FileManagerView {
             .text_size(px(FILE_MANAGER_TEXT_SM))
             .child(
                 self.i18n
-                    .t("fileManager.confirmDeleteDesc")
-                    .replace("{{count}}", &count.to_string()),
+                    .t_count("fileManager.confirmDeleteDesc", count as u64),
             )
             .child(self.render_file_manager_dialog_buttons(true, cx))
             .into_any_element()

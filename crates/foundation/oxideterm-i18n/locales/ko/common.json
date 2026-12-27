@@ -90,7 +90,9 @@
     "portuguese_brazil": "Português (Brasil)",
     "vietnamese": "Tiếng Việt",
     "indonesian": "Bahasa Indonesia",
-    "turkish": "Türkçe"
+    "turkish": "Türkçe",
+    "polish": "Polski",
+    "ukrainian": "Українська"
   },
   "markdown": {
     "mermaid_unsupported": "지원되지 않는 Mermaid 다이어그램",
@@ -447,7 +449,7 @@
       },
       "fields": {
         "backend": "백엔드",
-        "namespace": "Namespace",
+        "namespace": "네임스페이스",
         "local_dirty": "로컬 미동기화 변경 사항",
         "last_sync": "마지막 동기화",
         "remote_revision": "원격 리비전",
@@ -456,11 +458,11 @@
         "local_counts": "연결 수 / 포워딩 수",
         "rollback_backup_at": "롤백 백업",
         "last_error": "최근 오류",
-        "connections": "Connections Snapshot",
-        "forwards": "Forwards Snapshot",
-        "upload_units": "Upload Units",
-        "last_upload": "Last Upload",
-        "last_check": "Last Check",
+        "connections": "연결 스냅샷",
+        "forwards": "포트 포워딩 스냅샷",
+        "upload_units": "업로드 단위",
+        "last_upload": "마지막 업로드",
+        "last_check": "마지막 확인",
         "remote_format": "원격 형식",
         "remote_etag": "원격 ETag",
         "local_device": "로컬 장치",
@@ -492,7 +494,7 @@
       },
       "guide": {
         "webdav_title": "권장 WebDAV 설정",
-        "webdav_description": "坚果云 및 대부분의 WebDAV 서비스에서는 Endpoint를 DAV 루트로 유지하고, 동기화 폴더 이름을 Namespace에 입력하세요.",
+        "webdav_description": "Jianguoyun 및 대부분의 WebDAV 서비스에서는 Endpoint를 DAV 루트로 유지하고, 동기화 폴더 이름을 Namespace에 입력하세요.",
         "http_json_title": "HTTP JSON 설정",
         "http_json_description": "Endpoint에 서비스 루트 주소를 입력하고, 암호화 스냅샷을 저장할 Namespace를 지정하세요.",
         "step_choose_backend": "서버에 맞는 백엔드 유형을 선택하세요.",
@@ -504,8 +506,8 @@
         "example_title": "사용 예",
         "webdav_example_endpoint": "https://dav.jianguoyun.com/dav/",
         "webdav_example_namespace": "oxideterm-sync",
-        "webdav_example_username": "坚果云 계정 이메일",
-        "webdav_example_password": "坚果云 타사 앱 비밀번호",
+        "webdav_example_username": "Jianguoyun 계정 이메일",
+        "webdav_example_password": "Jianguoyun 타사 앱 비밀번호",
         "http_json_example_endpoint": "https://example.com/oxideterm-sync",
         "http_json_example_namespace": "personal",
         "webdav_duplicate_warning": "같은 폴더 경로를 Endpoint와 Namespace에 동시에 입력하지 마세요. Endpoint가 이미 동기화 폴더로 끝나는 경우, Namespace에 같은 경로를 반복하지 말고 다른 값을 사용하세요.",
@@ -540,7 +542,7 @@
         "backend_type": "백엔드 유형",
         "auth_mode": "인증 방식",
         "endpoint": "Endpoint",
-        "namespace": "Namespace",
+        "namespace": "네임스페이스",
         "path_prefix": "폴더 경로",
         "object_prefix": "오브젝트 접두사",
         "s3_bucket": "Bucket",
@@ -598,7 +600,7 @@
       "common": {
         "yes": "예",
         "no": "아니요",
-        "error": "Error"
+        "error": "오류"
       },
       "coverage": {
         "title": "현재 동기화 포함 범위",
@@ -774,7 +776,7 @@
         "importing": "원격 스냅샷 가져오는 중",
         "done": "완료",
         "cancelled": "취소됨",
-        "downloading": "Downloading objects"
+        "downloading": "객체 다운로드 중"
       },
       "preview": {
         "standalone_sftp_profiles": "파일 전송 연결 ({{count}})",
@@ -1000,7 +1002,7 @@
         "device_name": "장치 이름",
         "service_uuid": "서비스 UUID",
         "mtu": "MTU",
-        "write_without_response": "Write Without Response",
+        "write_without_response": "응답 없는 쓰기",
         "connect_on_open": "열 때 연결",
         "line_ending": "줄 끝",
         "display_mode": "표시 모드",
@@ -1224,7 +1226,7 @@
     "features_telnet_description": "새로운 네이티브 세션 유형으로 레거시 시스템과 시리얼 장치를 지원합니다.",
     "features_remote_title": "내장 RDP 및 VNC",
     "features_remote_description": "이제 원격 데스크톱 세션을 터미널 및 파일 작업 흐름과 나란히 사용할 수 있습니다.",
-    "features_host_tools_title": "Host Tools",
+    "features_host_tools_title": "호스트 도구",
     "features_host_tools_description": "리소스를 모니터링하고 프로세스, 서비스, 로그, 포트, 패키지, 컨테이너, 일정, tmux를 관리할 수 있습니다.",
     "features_sftp_title": "재구축된 SFTP 경로",
     "features_sftp_description": "노드 단위 소유권, 병렬 대기열, 아카이브 전송, 짧은 읽기 복구, 개선된 진행률 계산, 재개 가능한 단계로 파일 작업을 향상했습니다.",

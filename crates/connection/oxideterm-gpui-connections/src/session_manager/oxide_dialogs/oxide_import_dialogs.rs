@@ -269,32 +269,28 @@ impl OxideDialogs {
                         rows.push((
                             self.i18n.t("modals.import.contains_serial_profiles"),
                             self.i18n
-                                .t("modals.import.serial_profiles_count")
-                                .replace("{{count}}", &count.to_string()),
+                                .t_count("modals.import.serial_profiles_count", count as u64),
                         ));
                     }
                     if let Some(count) = metadata.telnet_profiles_count.filter(|count| *count > 0) {
                         rows.push((
                             self.i18n.t("modals.import.contains_telnet_profiles"),
                             self.i18n
-                                .t("modals.import.telnet_profiles_count")
-                                .replace("{{count}}", &count.to_string()),
+                                .t_count("modals.import.telnet_profiles_count", count as u64),
                         ));
                     }
                     if let Some(count) = metadata.mosh_profiles_count.filter(|count| *count > 0) {
                         rows.push((
                             self.i18n.t("modals.import.contains_mosh_profiles"),
                             self.i18n
-                                .t("modals.import.mosh_profiles_count")
-                                .replace("{{count}}", &count.to_string()),
+                                .t_count("modals.import.mosh_profiles_count", count as u64),
                         ));
                     }
                     if let Some(count) = metadata.et_profiles_count.filter(|count| *count > 0) {
                         rows.push((
                             self.i18n.t("modals.import.contains_et_profiles"),
                             self.i18n
-                                .t("modals.import.et_profiles_count")
-                                .replace("{{count}}", &count.to_string()),
+                                .t_count("modals.import.et_profiles_count", count as u64),
                         ));
                     }
                     if let Some(count) = metadata.plugin_settings_count.filter(|count| *count > 0) {
@@ -307,8 +303,7 @@ impl OxideDialogs {
                         rows.push((
                             self.i18n.t("modals.import.contains_managed_keys"),
                             self.i18n
-                                .t("modals.import.managed_keys_count")
-                                .replace("{{count}}", &count.to_string()),
+                                .t_count("modals.import.managed_keys_count", count as u64),
                         ));
                     }
                     let signatures = metadata

@@ -52,7 +52,7 @@ pub enum SftpFileOperation {
 
 enum MutationDetail {
     Text(String),
-    RecursiveCount(String),
+    RecursiveDeleted(I18n),
 }
 
 struct MutationNotice {
@@ -65,8 +65,8 @@ impl MutationNotice {
     fn success_detail(self_detail: MutationDetail, count: Option<u64>) -> Option<String> {
         match self_detail {
             MutationDetail::Text(text) => Some(text),
-            MutationDetail::RecursiveCount(template) => {
-                count.map(|count| sftp_i18n_count(template, count.try_into().unwrap_or(usize::MAX)))
+            MutationDetail::RecursiveDeleted(i18n) => {
+                count.map(|count| i18n.t_count("sftp.toast.deleted_count", count))
             }
         }
     }
@@ -298,11 +298,12 @@ impl SftpWorkspaceEntity {
                         })
                         .collect(),
                 };
-                let template = i18n.t("sftp.toast.deleted_count");
                 let detail = if pane == SftpPane::Remote {
-                    MutationDetail::RecursiveCount(template)
+                    MutationDetail::RecursiveDeleted(i18n.clone())
                 } else {
-                    MutationDetail::Text(sftp_i18n_count(template, targets.len()))
+                    MutationDetail::Text(
+                        i18n.t_count("sftp.toast.deleted_count", targets.len() as u64),
+                    )
                 };
                 let notice = MutationNotice {
                     title: i18n.t("sftp.toast.deleted"),
@@ -333,10 +334,9 @@ impl SftpWorkspaceEntity {
                     };
                     MutationDetail::Text(text)
                 } else {
-                    MutationDetail::Text(sftp_i18n_count(
-                        i18n.t("sftp.toast.permissions_updated_count"),
-                        targets.len(),
-                    ))
+                    MutationDetail::Text(
+                        i18n.t_count("sftp.toast.permissions_updated_count", targets.len() as u64),
+                    )
                 };
                 let notice = MutationNotice {
                     title: i18n.t("sftp.toast.permissions_updated"),
@@ -565,8 +565,4 @@ fn delete_local_files(
     );
 
     result
-}
-
-pub fn sftp_i18n_count(template: String, count: usize) -> String {
-    template.replace("{{count}}", &count.to_string())
 }

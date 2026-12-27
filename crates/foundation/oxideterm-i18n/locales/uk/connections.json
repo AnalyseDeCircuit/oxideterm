@@ -1,0 +1,93 @@
+{
+  "connections": {
+    "state": {
+      "connecting": "Підключення...",
+      "active": "Активне",
+      "idle": "Очікування",
+      "disconnecting": "Відключення...",
+      "disconnected": "Відключено",
+      "error": "Помилка: {{error}}"
+    },
+    "events": {
+      "connection_lost_reconnecting": "З’єднання втрачено — повторне підключення...",
+      "connection_closed": "З’єднання закрито"
+    },
+    "time": {
+      "just_now": "Щойно",
+      "mins_ago": "{{count}} хв тому",
+      "hrs_ago": "{{count}} год тому"
+    },
+    "panel": {
+      "title": "Фонові SSH-з’єднання",
+      "description": "Керування активними SSH-з’єднаннями та параметрами підтримки з’єднання",
+      "refresh": "Оновити",
+      "no_connections": "Немає активних SSH-з’єднань",
+      "no_connections_hint": "Нові з’єднання з’являться тут",
+      "terminals": "Термінали: {{count}}",
+      "sftp": "SFTP: {{count}}",
+      "forwards": "Перенаправлення: {{count}}",
+      "created": "Створено: {{time}}",
+      "idle_hint": "Очікування — {{keepAlive}}",
+      "keep_alive_enabled": "Підтримка з’єднання",
+      "disconnect_in": "Відключення через {{min}} хв"
+    },
+    "keep_alive": {
+      "enable_tooltip": "Увімкнути підтримку з’єднання (ніколи не відключати)",
+      "disable_tooltip": "Вимкнути підтримку з’єднання (відключення після {{min}} хв простою)",
+      "legend_enabled": "Підтримка з’єднання: без автоматичного відключення",
+      "legend_disabled": "Стандартно: автоматичне відключення після {{min}} хв простою",
+      "global_never_tooltip": "Глобальне налаштування: без тайм-ауту"
+    },
+    "monitor": {
+      "title": "Пул з’єднань",
+      "loading": "Завантаження статистики...",
+      "idle_timeout": "Простій: {{min}} хв",
+      "idle_timeout_immediate": "Простій: відключати негайно",
+      "idle_timeout_never": "Простій: ніколи",
+      "active": "Активне",
+      "idle": "Очікування",
+      "reconnecting": "Повторне підключення",
+      "link_down": "Зв’язок втрачено",
+      "terminals": "Термінали",
+      "sftp": "SFTP",
+      "forwards": "Перенаправлення",
+      "summary": "Усього з’єднань: {{total}} • Посилання: {{refs}}",
+      "live": "Наживо",
+      "overview_pool_usage": "Використання пулу",
+      "overview_consumers": "Споживачі",
+      "overview_attention": "Потребує уваги",
+      "overview_healthy": "Немає з’єднань у стані перепідключення або збою",
+      "overview_error": "Помилка",
+      "overview_refresh_interval": "Оновлення кожні {{seconds}} с",
+      "topology_nodes_edges": "Вузли: {{nodes}} • Ребра: {{edges}}",
+      "topology_roots_children": "Корені: {{roots}} / Дочірні: {{children}}",
+      "ide": "IDE"
+    },
+    "status": {
+      "reconnecting_title": "Повторне підключення",
+      "reconnecting_wait": "З’єднання відновлюється. Зачекайте та повторіть спробу.",
+      "reconnect_unstable": "Нестабільне з’єднання",
+      "try_again_later": "З’єднання ще не стабілізувалося. Спробуйте пізніше.",
+      "connection_failed": "Помилка підключення",
+      "no_connection_id": "Після повторного підключення не призначено ідентифікатор з’єднання."
+    },
+    "failedFetchStats": "Не вдалося отримати статистику",
+    "ble": {
+      "resolve": {
+        "no_adapters": "немає доступних адаптерів Bluetooth",
+        "adapter_open_failed": "не вдалося відкрити BLE-адаптер: {error}",
+        "device_enumeration_failed": "не вдалося перелічити BLE-пристрої: {error}",
+        "scan_failed": "помилка сканування BLE: {error}",
+        "no_device_matched": "поруч не знайдено BLE-пристрою, що відповідає профілю ({identity})",
+        "ambiguous_device": "Кілька BLE-пристроїв відповідають {identity}; виберіть пристрій після нового сканування.",
+        "device_busy": "Цей BLE-пристрій ({device}) уже відкрито; закрийте його термінал перед повторним відкриттям.",
+        "cancelled": "BLE-з’єднання скасовано",
+        "connect_failed": "не вдалося підключитися до BLE: {error}",
+        "service_discovery_failed": "не вдалося виявити служби: {error}",
+        "service_mismatch": "пристрій знайдено, але він не оголошує цільову службу {uuid}",
+        "direct_connect_failed": "Пряме підключення до {identity} не вдалося: {reason}. Повторіть спробу або виконайте пошук пристрою через нове з’єднання.",
+        "invalid_service_uuid": "неприпустимий UUID служби: {uuid}"
+      }
+    }
+  }
+}

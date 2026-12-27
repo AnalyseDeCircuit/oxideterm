@@ -936,13 +936,14 @@ impl SftpTransferBatch {
 
         if batch.success > 0 && batch.failed == 0 {
             let description = if batch.skipped > 0 {
-                sftp_i18n_transferred_skipped(
-                    i18n.t("sftp.toast.transferred_skipped"),
-                    batch.success,
-                    batch.skipped,
+                let skipped = batch.skipped.to_string();
+                i18n.t_count_with(
+                    "sftp.toast.transferred_skipped",
+                    batch.success as u64,
+                    &[("skipped", skipped.as_str())],
                 )
             } else {
-                sftp_i18n_count(i18n.t("sftp.toast.transferred_count"), batch.success)
+                i18n.t_count("sftp.toast.transferred_count", batch.success as u64)
             };
             Some(transfer_notice(
                 if is_upload {
@@ -960,10 +961,7 @@ impl SftpTransferBatch {
                 } else {
                     i18n.t("sftp.toast.download_failed")
                 },
-                Some(sftp_i18n_count(
-                    i18n.t("sftp.toast.failed_count"),
-                    batch.failed,
-                )),
+                Some(i18n.t_count("sftp.toast.failed_count", batch.failed as u64)),
                 TerminalNoticeVariant::Error,
             ))
         } else if batch.success > 0 || batch.failed > 0 {
@@ -999,12 +997,6 @@ fn transfer_notice(
         status_text: None,
         progress: None,
     }
-}
-
-fn sftp_i18n_transferred_skipped(template: String, count: usize, skipped: usize) -> String {
-    template
-        .replace("{{count}}", &count.to_string())
-        .replace("{{skipped}}", &skipped.to_string())
 }
 
 fn sftp_i18n_partial_detail(

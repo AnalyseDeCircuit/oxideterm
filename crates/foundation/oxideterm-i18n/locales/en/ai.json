@@ -16,6 +16,7 @@
     },
     "images": {
       "tool_invalid": "The tool returned an unreadable, unsupported, or oversized image.",
+      "count_one": "{{count}} image",
       "count": "{{count}} images",
       "request_limit": "These images exceed the request size limit. Remove some images or start a new conversation.",
       "add": "Add images",
@@ -82,6 +83,7 @@
     },
     "background_tasks": {
       "title": "Background tasks",
+      "run_count_one": "{{count}} run",
       "run_count": "{{count}} runs",
       "queued": "Queued",
       "running": "Running",
@@ -91,6 +93,7 @@
       "cancelled": "Cancelled",
       "completed": "Background task completed",
       "failed": "Background task failed",
+      "notification_body_one": "Finished after {{count}} run.",
       "notification_body": "Finished after {{count}} runs."
     },
     "chat": {
@@ -124,6 +127,7 @@
       "delete_conversation": "Delete conversation",
       "rename_conversation": "Rename conversation",
       "save_conversation_title": "Save title",
+      "turns_count_one": "{{count}} turn",
       "turns_count": "{{count}} turns",
       "today": "Today",
       "yesterday": "Yesterday",
@@ -208,13 +212,17 @@
       "acp_approaching_limit": "Context approaching limit. Consider starting a new chat.",
       "summarize": "Summarize",
       "summarize_confirm": "Compress conversation history into a summary?",
+      "summary_prefix_one": "Summary of {{count}} message",
       "summary_prefix": "Summary of {{count}} messages",
+      "messages_trimmed_one": "{{count}} old message was not sent to AI (exceeded context window)",
       "messages_trimmed": "{{count}} old messages were not sent to AI (exceeded context window)",
       "model_switched_warning": "Model context reduced. Current conversation uses {{percentage}}% of the new limit.",
       "compact_button": "Compact",
       "view_original": "View original",
+      "compacted_messages_one": "{{count}} message compacted",
       "compacted_messages": "{{count}} messages compacted",
       "compaction_running": "Compacting conversation history...",
+      "compaction_done_one": "Compacted {{count}} message into a summary.",
       "compaction_done": "Compacted {{count}} messages into a summary.",
       "system_instructions": "System Instructions",
       "tool_definitions": "Tool Definitions",
@@ -232,6 +240,7 @@
       "compaction_nothing_to_compact": "Not enough history to compact yet.",
       "view_compaction_summary": "View summary",
       "in_turn_compacted": "Context compacted",
+      "pruned_tool_outputs_one": "Pruned {{count}} old tool output",
       "pruned_tool_outputs": "Pruned {{count}} old tool outputs"
     },
     "model_selector": {
@@ -538,6 +547,7 @@
     "tool_status": {
       "enabled": "Tools on",
       "rounds_short": "{{count}}",
+      "tools_short_one": "{{count}} tool",
       "tools_short": "{{count}} tools",
       "disabled": "Tools off",
       "disabled_short": "Off",

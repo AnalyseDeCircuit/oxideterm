@@ -49,6 +49,7 @@
     },
     "login_actions": {
       "title": "Acciones de inicio de sesión (Expect / Send)",
+      "summary_enabled_one": "{{count}} paso",
       "summary_enabled": "{{count}} pasos",
       "summary_off": "Desactivado",
       "save_required": "Guarda la conexión para usar las acciones de inicio de sesión (Guardar o Guardar y conectar).",
@@ -189,7 +190,8 @@
       "proxy_jump_add": "Añadir",
       "proxy_chain_empty": "No hay servidores de salto configurados.",
       "proxy_chain_title": "Cadena de proxy",
-      "proxy_chain_count": "{{count}} servidor(es) de salto configurado(s).",
+      "proxy_chain_count_one": "{{count}} servidor de salto configurado.",
+      "proxy_chain_count": "{{count}} servidores de salto configurados.",
       "proxy_chain_add_jump": "Añadir servidor de salto",
       "proxy_chain_jump_server": "Servidor de salto",
       "proxy_chain_host": "Host",
@@ -256,6 +258,7 @@
       "ssh_algorithms_disabled": "Algoritmos desactivados",
       "ssh_algorithms_edit_hint": "Los primeros tienen prioridad. Arrastre o use Alt+↑/↓ para mover; Espacio activa o desactiva. Mantenga al menos un algoritmo activo.",
       "ssh_algorithms_custom": "Personalizado",
+      "ssh_algorithms_custom_count_one": "{{count}} personalizada",
       "ssh_algorithms_custom_count": "{{count}} personalizadas",
       "ssh_algorithms_category_kex": "Intercambio de claves (KEX)",
       "ssh_algorithms_category_host_key": "Clave del host",
@@ -294,6 +297,7 @@
       "tool_drill_down_hint": "Permite abrir conexiones interactivas al siguiente salto desde este nodo activo. Las rutas de salto estáticas de otras conexiones no se ven afectadas.",
       "tool_host_tools": "Habilitar herramientas de host",
       "tool_host_tools_hint": "Permite la monitorización, las capturas y las operaciones de herramientas de host (incluidas consultas de IA, MCP y complementos) en este host. Desactívalo en servidores auditados o restringidos.",
+      "ssh_tools_disabled_count_one": "{{count}} herramienta desactivada",
       "ssh_tools_disabled_count": "{{count}} herramientas desactivadas",
       "generate_key": "Generar",
       "generate_key_confirm": "Generar y usar"

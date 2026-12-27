@@ -103,6 +103,7 @@
       "bind_denied": "Le système d’exploitation a refusé la mise en écoute sur {address}.",
       "bind_denied_low_port": "Autorisation refusée pour la liaison à {address}. Les ports inférieurs à 1024 peuvent nécessiter des privilèges élevés.",
       "session_suspended_title": "Session déconnectée",
+      "session_suspended_desc_one": "{{count}} transfert suspendu. Récupération automatique à la reconnexion.",
       "session_suspended_desc": "{{count}} transferts suspendus. Récupération automatique à la reconnexion."
     },
     "detection": {

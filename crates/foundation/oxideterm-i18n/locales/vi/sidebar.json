@@ -830,7 +830,7 @@
     },
     "host_schedules": {
       "search_placeholder": "Search tác vụ đã lên lịchs...",
-      "count_suffix": "tasks",
+      "count_suffix": "tác vụ",
       "loading": "Scanning tác vụ đã lên lịchs...",
       "empty": "No tác vụ đã lên lịchs match",
       "unavailable": "Tác vụ đã lên lịch tools are not available on this host.",
@@ -857,20 +857,20 @@
         "at": "at",
         "launchd": "launchd",
         "windows": "Windows",
-        "unknown": "Unknown"
+        "unknown": "Không rõ"
       },
       "enabled": {
-        "enabled": "Enabled",
-        "disabled": "Disabled",
-        "static": "Static",
-        "masked": "Masked",
-        "unknown": "Unknown"
+        "enabled": "Đã bật",
+        "disabled": "Đã tắt",
+        "static": "Tĩnh",
+        "masked": "Đã ẩn chặn",
+        "unknown": "Không rõ"
       },
       "active": {
-        "active": "Active",
-        "inactive": "Inactive",
-        "failed": "Failed",
-        "unknown": "Unknown"
+        "active": "Đang hoạt động",
+        "inactive": "Không hoạt động",
+        "failed": "Thất bại",
+        "unknown": "Không rõ"
       },
       "columns": {
         "task": "Tác vụ",
@@ -898,10 +898,10 @@
       "diagnostic_title": "Tác vụ đã lên lịch diagnostics",
       "follow_title": "Tác vụ đã lên lịch logs: {{name}}",
       "logs": {
-        "title": "Logs: {{name}}",
-        "loading": "Loading logs...",
-        "empty": "No recent logs.",
-        "close": "Close logs"
+        "title": "Nhật ký: {{name}}",
+        "loading": "Đang tải nhật ký...",
+        "empty": "Không có nhật ký gần đây.",
+        "close": "Đóng nhật ký"
       },
       "confirm": {
         "title": "Confirm tác vụ đã lên lịch action",
@@ -911,13 +911,13 @@
         "run_now_desc": "Run tác vụ đã lên lịch {{name}} now? Unit: {{unit}}."
       },
       "toast": {
-        "snapshot_loaded": "Loaded {{count}} scheduled tasks.",
-        "diagnostic_opened": "Opened schedule diagnostics.",
-        "follow_opened": "Opened schedule log follow for {{name}}.",
-        "logs_failed": "Failed to load schedule logs.",
+        "snapshot_loaded": "Đã tải {{count}} tác vụ đã lên lịch.",
+        "diagnostic_opened": "Đã mở chẩn đoán tác vụ đã lên lịch.",
+        "follow_opened": "Đã mở theo dõi nhật ký tác vụ đã lên lịch cho {{name}}.",
+        "logs_failed": "Không thể tải nhật ký tác vụ đã lên lịch.",
         "enable_succeeded": "Đã bật {{name}}.",
         "disable_succeeded": "Đã tắt {{name}}.",
-        "run_now_started": "Started {{name}}."
+        "run_now_started": "Đã khởi chạy {{name}}."
       }
     },
     "host_ports": {

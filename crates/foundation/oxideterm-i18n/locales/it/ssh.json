@@ -49,6 +49,7 @@
     },
     "login_actions": {
       "title": "Azioni di accesso (Expect / Send)",
+      "summary_enabled_one": "{{count}} passaggio",
       "summary_enabled": "{{count}} passaggi",
       "summary_off": "Disattivo",
       "save_required": "Salva la connessione per usare le azioni di accesso (Salva o Salva e connetti).",
@@ -189,6 +190,7 @@
       "proxy_jump_add": "Aggiungi",
       "proxy_chain_empty": "Nessun jump server configurato.",
       "proxy_chain_title": "Catena proxy",
+      "proxy_chain_count_one": "{{count}} jump server configurato.",
       "proxy_chain_count": "{{count}} jump server configurati.",
       "proxy_chain_add_jump": "Aggiungi jump server",
       "proxy_chain_jump_server": "Jump server",
@@ -256,6 +258,7 @@
       "ssh_algorithms_disabled": "Algoritmi disattivati",
       "ssh_algorithms_edit_hint": "Le voci in alto hanno priorità. Trascina o usa Alt+↑/↓ per spostare; Spazio attiva o disattiva. Mantieni almeno un algoritmo attivo.",
       "ssh_algorithms_custom": "Personalizzato",
+      "ssh_algorithms_custom_count_one": "{{count}} personalizzata",
       "ssh_algorithms_custom_count": "{{count}} personalizzate",
       "ssh_algorithms_category_kex": "Scambio chiavi (KEX)",
       "ssh_algorithms_category_host_key": "Chiave host",
@@ -294,6 +297,7 @@
       "tool_drill_down_hint": "Consente connessioni interattive al salto successivo da questo nodo attivo. Le rotte jump-host statiche configurate su altre connessioni restano invariate.",
       "tool_host_tools": "Abilita strumenti host",
       "tool_host_tools_hint": "Consente monitoraggio, snapshot e operazioni degli strumenti host (incluse query di IA, MCP e plugin) per questo host. Disattiva sui server soggetti ad audit o con restrizioni.",
+      "ssh_tools_disabled_count_one": "{{count}} strumento disabilitato",
       "ssh_tools_disabled_count": "{{count}} strumenti disabilitati",
       "generate_key": "Genera",
       "generate_key_confirm": "Genera e usa"

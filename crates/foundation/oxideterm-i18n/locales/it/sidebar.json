@@ -59,8 +59,8 @@
       "sftp": "SFTP",
       "sftp_sessions": "Sessioni SFTP",
       "files": "Gestione File",
-      "forwards": "Port Forwarding",
-      "forwards_title": "Port Forwarding",
+      "forwards": "Inoltro porte",
+      "forwards_title": "Inoltro porte",
       "runtime": "Dashboard",
       "runtime_description": "Monitora l'utilizzo delle connessioni e la topologia",
       "runtime_overview": "Panoramica",
@@ -117,7 +117,8 @@
       "privacy_mode_disable": "Disattiva modalità privacy (mostra indirizzi host)"
     },
     "active_sessions": "Sessioni attive",
-    "session_removed_count": "Eliminate: {{count}}",
+    "session_removed_count_one": "{{count}} eliminata",
+    "session_removed_count": "{{count}} eliminate",
     "session_removed_count_skipped": "Eliminate: {{removed}} · Ignorate: {{skipped}}",
     "no_sessions": "Nessuna sessione",
     "add_new_connection": "Clicca + per aggiungere una connessione",
@@ -282,6 +283,7 @@
         "pods": "pod",
         "registries": "registri"
       },
+      "pod_containers_one": "{{count}} container",
       "pod_containers": "{{count}} container",
       "empty": {
         "discovery_failed": "Rilevamento dei motori dei container non riuscito.",
@@ -450,6 +452,7 @@
       "password_placeholder": "Password (facoltativa)",
       "search_placeholder": "Cerca chiavi",
       "keys_empty": "Nessuna chiave trovata.",
+      "key_count_one": "{{count}} chiave",
       "key_count": "{{count}} chiavi",
       "endpoint_hint": "Endpoint",
       "browse_unsupported": "Questo host non supporta la consultazione delle chiavi Redis.",
@@ -461,6 +464,7 @@
         "cancel": "Annulla",
         "ttl_placeholder": "Secondi",
         "ttl_never_action": "Mai",
+        "truncated_one": "Mostrata {{count}} riga.",
         "truncated": "Mostrate le prime {{count}} righe.",
         "edit_conflict": "Il valore è cambiato sul server. Ricarica prima di salvare.",
         "edit_unsupported": "Questo valore contiene byte o interruzioni di riga non modificabili in sicurezza.",
@@ -534,6 +538,7 @@
         "description": "Eliminare {{key}}? L'operazione non è reversibile.",
         "confirm": "Elimina",
         "cancel": "Annulla",
+        "prefix_description_one": "Eliminare {{count}} chiave sotto {{prefix}}?",
         "prefix_description": "Eliminare tutte le {{count}} chiavi sotto {{prefix}}?",
         "more": "+{{count}} altre"
       },
@@ -671,6 +676,7 @@
       },
       "follow_title": "Log host: {{preset}}",
       "toast": {
+        "snapshot_loaded_one": "{{count}} voce di log caricata.",
         "snapshot_loaded": "{{count}} voci di log caricate.",
         "follow_opened": "Seguendo i log {{preset}}."
       }
@@ -810,6 +816,7 @@
         "action_desc": "Eseguire l’azione tmux su {{target}} nella sessione {{name}}?"
       },
       "toast": {
+        "snapshot_loaded_one": "{{count}} sessione tmux caricata.",
         "snapshot_loaded": "{{count}} sessioni tmux caricate.",
         "attach_opened": "Collegamento a {{name}}.",
         "new_session_opened": "Apertura di {{name}}.",
@@ -830,7 +837,7 @@
     },
     "host_schedules": {
       "search_placeholder": "Search attività pianificatas...",
-      "count_suffix": "tasks",
+      "count_suffix": "attività",
       "loading": "Scanning attività pianificatas...",
       "empty": "No attività pianificatas match",
       "unavailable": "Attività pianificate tools are not available on this host.",
@@ -857,20 +864,20 @@
         "at": "at",
         "launchd": "launchd",
         "windows": "Windows",
-        "unknown": "Unknown"
+        "unknown": "Sconosciuta"
       },
       "enabled": {
-        "enabled": "Enabled",
-        "disabled": "Disabled",
-        "static": "Static",
-        "masked": "Masked",
-        "unknown": "Unknown"
+        "enabled": "Abilitata",
+        "disabled": "Disabilitata",
+        "static": "Statica",
+        "masked": "Mascherata",
+        "unknown": "Sconosciuto"
       },
       "active": {
-        "active": "Active",
-        "inactive": "Inactive",
-        "failed": "Failed",
-        "unknown": "Unknown"
+        "active": "Attiva",
+        "inactive": "Inattiva",
+        "failed": "Non riuscita",
+        "unknown": "Sconosciuto"
       },
       "columns": {
         "task": "Attività",
@@ -898,10 +905,10 @@
       "diagnostic_title": "Attività pianificate diagnostics",
       "follow_title": "Attività pianificate logs: {{name}}",
       "logs": {
-        "title": "Logs: {{name}}",
-        "loading": "Loading logs...",
-        "empty": "No recent logs.",
-        "close": "Close logs"
+        "title": "Log: {{name}}",
+        "loading": "Caricamento log...",
+        "empty": "Nessun log recente.",
+        "close": "Chiudi log"
       },
       "confirm": {
         "title": "Confirm attività pianificata action",
@@ -911,13 +918,14 @@
         "run_now_desc": "Run attività pianificata {{name}} now? Unit: {{unit}}."
       },
       "toast": {
-        "snapshot_loaded": "Loaded {{count}} scheduled tasks.",
-        "diagnostic_opened": "Opened schedule diagnostics.",
-        "follow_opened": "Opened schedule log follow for {{name}}.",
-        "logs_failed": "Failed to load schedule logs.",
+        "snapshot_loaded_one": "Caricata {{count}} attività pianificata.",
+        "snapshot_loaded": "Caricate {{count}} attività pianificate.",
+        "diagnostic_opened": "Diagnostica attività pianificate aperta.",
+        "follow_opened": "Monitoraggio log dell'attività pianificata aperto per {{name}}.",
+        "logs_failed": "Impossibile caricare i log dell'attività pianificata.",
         "enable_succeeded": "{{name}} abilitata.",
         "disable_succeeded": "{{name}} disabilitata.",
-        "run_now_started": "Started {{name}}."
+        "run_now_started": "Avviata {{name}}."
       }
     },
     "host_ports": {
@@ -970,6 +978,7 @@
       },
       "diagnostic_title": "Diagnostica porte",
       "toast": {
+        "snapshot_loaded_one": "Caricata {{count}} porta.",
         "snapshot_loaded": "Caricate {{count}} porte.",
         "diagnostic_opened": "Diagnostica porte aperta.",
         "copied_endpoint": "{{endpoint}} copiato.",
@@ -1015,7 +1024,7 @@
         "attention": "Da controllare"
       },
       "kinds": {
-        "mount": "Mount",
+        "mount": "Punto di mount",
         "large_dir": "Directory grande",
         "large_file": "File grande",
         "block": "Dispositivo a blocchi",
@@ -1034,6 +1043,7 @@
       },
       "diagnostic_title": "Diagnostica dischi",
       "toast": {
+        "snapshot_loaded_one": "Caricata {{count}} voce del file system.",
         "snapshot_loaded": "Caricate {{count}} voci del file system.",
         "diagnostic_opened": "Diagnostica dischi aperta.",
         "copied_path": "{{path}} copiato."
@@ -1050,7 +1060,9 @@
         "file_count_hotspot": "Hotspot conteggio file"
       },
       "values": {
+        "inode_count_one": "{{count}} inode",
         "inode_count": "{{count}} inode",
+        "file_count_one": "{{count}} file",
         "file_count": "{{count}} file"
       }
     },
@@ -1118,6 +1130,7 @@
       },
       "inspect_title": "Dettagli pacchetto",
       "toast": {
+        "snapshot_loaded_one": "{{count}} pacchetto caricato.",
         "snapshot_loaded": "{{count}} pacchetti caricati.",
         "inspect_unsupported": "I dettagli dei pacchetti non sono ancora supportati per {{manager}}.",
         "inspect_opened": "Dettagli aperti per {{name}}.",
@@ -1181,7 +1194,7 @@
         "remove_session": "Rimuovi sessione",
         "remove_selected": "Elimina selezione",
         "cancel_reconnect": "Annulla riconnessione",
-        "port_forwarding": "Port Forwarding",
+        "port_forwarding": "Inoltro porte",
         "drill_in": "Prossimo hop",
         "saved_next_hop": "Prossimo hop salvato...",
         "connect": "Connetti",
@@ -1192,7 +1205,7 @@
       "connect": "Connetti",
       "new_terminal": "Nuovo Terminale",
       "sftp_explorer": "Esplora SFTP",
-      "port_forwarding": "Port Forwarding",
+      "port_forwarding": "Inoltro porte",
       "disconnect": "Disconnetti",
       "reconnect": "Riconnetti",
       "drill_in": "Prossimo hop",
@@ -1204,6 +1217,7 @@
       "description": "Scegli una connessione salvata da collegare sotto {{host}}.",
       "empty": "Nessuna connessione salvata disponibile.",
       "cancel": "Annulla",
+      "proxy_chain_badge_one": "{{count}} hop",
       "proxy_chain_badge": "{{count}} hop",
       "parent_not_ready": "Connetti prima il nodo padre prima di aggiungere un prossimo hop salvato.",
       "not_found": "Connessione salvata non trovata.",

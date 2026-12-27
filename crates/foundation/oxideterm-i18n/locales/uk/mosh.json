@@ -1,0 +1,47 @@
+{
+  "terminal": {
+    "typeMosh": "Mosh"
+  },
+  "modals": {
+    "new_connection": {
+      "transport_mosh": "Mosh"
+    }
+  },
+  "mosh": {
+    "form": {
+      "title": "Нове з’єднання Mosh",
+      "description": "Відкриває мобільний UTF-8 термінал із роумінгом. SSH використовується лише для запуску mosh-server; інструменти SSH недоступні.",
+      "advanced": "Налаштування Mosh",
+      "capability_hint": "Одне з’єднання відкриває один термінал. SFTP, IDE, перенаправлення портів і перепідключення SSH недоступні.",
+      "jump_route_hint": "Проміжні хости використовуються лише для початкового запуску через SSH. UDP-хост і порт Mosh мають залишатися безпосередньо доступними з цього пристрою.",
+      "server_executable": "Виконуваний файл mosh-server",
+      "server_executable_required": "Потрібно вказати виконуваний файл mosh-server",
+      "udp_host": "Перевизначення UDP-хоста",
+      "udp_host_placeholder": "Необов’язковий публічний хост або IP",
+      "udp_port": "UDP-порт або діапазон",
+      "udp_port_placeholder": "Автоматично, 60001 або 60000:61000",
+      "udp_port_hint": "Залиште порожнім, щоб mosh-server вибрав UDP-порт автоматично.",
+      "invalid_udp_port": "Уведіть коректний UDP-порт або висхідний діапазон",
+      "locale": "Віддалена локаль",
+      "locale_placeholder": "Необов’язково, наприклад uk_UA.UTF-8",
+      "ip_family": "Сімейство IP",
+      "ip_auto": "Авто",
+      "ipv4": "IPv4",
+      "ipv6": "IPv6",
+      "prediction": "Локальне передбачення",
+      "prediction_adaptive": "Адаптивне",
+      "prediction_always": "Завжди",
+      "prediction_never": "Ніколи",
+      "save_failed": "Не вдалося зберегти профіль Mosh",
+      "missing_credentials": "Відсутні облікові дані Mosh"
+    }
+  },
+  "sessionManager": {
+    "mosh_profiles": {
+      "delete": "Видалити",
+      "delete_failed": "Не вдалося видалити профіль Mosh",
+      "confirm_delete": "Видалити профіль Mosh «{{name}}»?",
+      "missing_credentials": "Для цього профілю Mosh немає збережених облікових даних"
+    }
+  }
+}

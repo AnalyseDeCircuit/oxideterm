@@ -132,10 +132,10 @@
       "branch_next": "次のバージョン"
     },
     "profile": {
-      "default": "Default",
-      "select": "Select execution profile",
-      "active": "Execution profile: {{profile}}",
-      "default_badge": "Default"
+      "default": "デフォルト",
+      "select": "実行プロファイルを選択",
+      "active": "実行プロファイル: {{profile}}",
+      "default_badge": "デフォルト"
     },
     "quick_prompts": {
       "explain_command": "コマンドを説明",
@@ -345,7 +345,7 @@
         "stop_port_forward": "転送停止",
         "sftp_list_dir": "SFTP 一覧",
         "sftp_read_file": "SFTP 読取",
-        "sftp_write_file": "SFTP Write",
+        "sftp_write_file": "SFTP 書込",
         "sftp_stat": "SFTP 情報",
         "sftp_get_cwd": "SFTP パス",
         "ide_get_open_files": "開いたファイル",
@@ -495,8 +495,8 @@
         "terminal": "端末"
       },
       "bypass_badge": "Bypass",
-      "policy": "Policy",
-      "command_record": "Command record",
+      "policy": "ポリシー",
+      "command_record": "コマンド記録",
       "policy_reason_tool_disabled": "ポリシーでツールが無効",
       "policy_reason_read_only": "読み取り専用操作は自動許可",
       "policy_reason_read_only_mode": "読み取り専用モードが読み取り以外の操作を拒否",

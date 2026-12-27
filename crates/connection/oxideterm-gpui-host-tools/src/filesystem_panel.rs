@@ -892,18 +892,26 @@ fn host_filesystem_usage_label(i18n: &I18n, entry: &ResourceFilesystemEntry) -> 
         return host_filesystem_percent_dash(&entry.used_percent);
     }
     if entry.kind == "inode_dir" {
-        return crate::notice::i18n_replace(
-            i18n,
-            "sidebar.host_filesystems.values.inode_count",
-            &[("count", host_filesystem_blank_dash(&entry.inode_used))],
-        );
+        return if let Ok(count) = entry.inode_used.trim().parse::<u64>() {
+            i18n.t_count("sidebar.host_filesystems.values.inode_count", count)
+        } else {
+            crate::notice::i18n_replace(
+                i18n,
+                "sidebar.host_filesystems.values.inode_count",
+                &[("count", host_filesystem_blank_dash(&entry.inode_used))],
+            )
+        };
     }
     if entry.kind == "count_dir" {
-        return crate::notice::i18n_replace(
-            i18n,
-            "sidebar.host_filesystems.values.file_count",
-            &[("count", host_filesystem_blank_dash(&entry.inode_used))],
-        );
+        return if let Ok(count) = entry.inode_used.trim().parse::<u64>() {
+            i18n.t_count("sidebar.host_filesystems.values.file_count", count)
+        } else {
+            crate::notice::i18n_replace(
+                i18n,
+                "sidebar.host_filesystems.values.file_count",
+                &[("count", host_filesystem_blank_dash(&entry.inode_used))],
+            )
+        };
     }
     host_filesystem_size_label(&entry.size_bytes)
 }

@@ -115,8 +115,10 @@
     "delete": {
       "confirmTitle": "Löschen bestätigen",
       "folderWarning": "Dies löscht dauerhaft alle Inhalte im Ordner.",
-      "willCloseTabs": "{{count}} geöffnete Tab(s) werden geschlossen.",
-      "hasUnsaved": "Löschen nicht möglich: {{count}} Datei(en) haben nicht gespeicherte Änderungen. Bitte zuerst speichern oder verwerfen.",
+      "willCloseTabs_one": "{{count}} geöffneter Tab wird geschlossen.",
+      "willCloseTabs": "{{count}} geöffnete Tabs werden geschlossen.",
+      "hasUnsaved_one": "Löschen nicht möglich: {{count}} Datei hat nicht gespeicherte Änderungen. Bitte zuerst speichern oder verwerfen.",
+      "hasUnsaved": "Löschen nicht möglich: {{count}} Dateien haben nicht gespeicherte Änderungen. Bitte zuerst speichern oder verwerfen.",
       "confirm": "Löschen",
       "deleting": "Wird gelöscht..."
     },
@@ -157,6 +159,7 @@
     "split_editor": "Editor teilen",
     "close_split": "Teilung schließen",
     "status_git_branch": "git: {{branch}}",
+    "status_unsaved_count_one": "{{count}} ungespeichert",
     "status_unsaved_count": "{{count}} ungespeichert"
   }
 }

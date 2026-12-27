@@ -7,7 +7,6 @@
 /// the crate testable without depending on the app-level locale crate.
 #[derive(Clone, Debug)]
 pub struct IdeLabels {
-    #[cfg(not(target_family = "wasm"))]
     pub(crate) i18n: oxideterm_i18n::I18n,
     pub markdown_edit: String,
     pub markdown_preview: String,
@@ -108,8 +107,6 @@ pub struct IdeLabels {
     pub validation_name_too_long: String,
     pub delete_confirm_title: String,
     pub delete_folder_warning: String,
-    pub delete_will_close_tabs: String,
-    pub delete_has_unsaved: String,
     pub delete_confirm: String,
     pub delete_deleting: String,
     pub sftp_mode: String,
@@ -133,7 +130,6 @@ pub struct IdeLabels {
     pub agent_manual_update_expected_compatibility_version: String,
     pub agent_retry_btn: String,
     pub status_git_branch: String,
-    pub status_unsaved_count: String,
     pub status_line: String,
     pub status_column: String,
     pub status_plain_text: String,
@@ -145,7 +141,6 @@ pub struct IdeLabels {
 impl Default for IdeLabels {
     fn default() -> Self {
         Self {
-            #[cfg(not(target_family = "wasm"))]
             i18n: oxideterm_i18n::I18n::new(oxideterm_i18n::Locale::En),
             markdown_edit: "Edit Markdown".into(),
             markdown_preview: "Preview Markdown".into(),
@@ -264,9 +259,6 @@ impl Default for IdeLabels {
             delete_confirm_title: "Confirm Delete".into(),
             delete_folder_warning:
                 "This will permanently delete all contents inside the folder.".into(),
-            delete_will_close_tabs: "{{count}} open tab(s) will be closed.".into(),
-            delete_has_unsaved:
-                "Cannot delete: {{count}} file(s) have unsaved changes. Save or discard changes first.".into(),
             delete_confirm: "Delete".into(),
             delete_deleting: "Deleting...".into(),
             sftp_mode: "SFTP".into(),
@@ -293,7 +285,6 @@ impl Default for IdeLabels {
                 "Required compatibility version: {{version}}".into(),
             agent_retry_btn: "Retry Deploy".into(),
             status_git_branch: "git: {{branch}}".into(),
-            status_unsaved_count: "{{count}} unsaved".into(),
             status_line: "Line".into(),
             status_column: "Column".into(),
             status_plain_text: "Plain text".into(),
@@ -329,7 +320,6 @@ impl IdeLabels {
 
     pub fn localized(i18n: &oxideterm_i18n::I18n) -> Self {
         IdeLabels {
-            #[cfg(not(target_family = "wasm"))]
             i18n: i18n.clone(),
             markdown_edit: i18n.t("ide.markdown_edit"),
             markdown_preview: i18n.t("ide.markdown_preview"),
@@ -431,8 +421,6 @@ impl IdeLabels {
             validation_name_too_long: i18n.t("ide.validation.nameTooLong"),
             delete_confirm_title: i18n.t("ide.delete.confirmTitle"),
             delete_folder_warning: i18n.t("ide.delete.folderWarning"),
-            delete_will_close_tabs: i18n.t("ide.delete.willCloseTabs"),
-            delete_has_unsaved: i18n.t("ide.delete.hasUnsaved"),
             delete_confirm: i18n.t("ide.delete.confirm"),
             delete_deleting: i18n.t("ide.delete.deleting"),
             sftp_mode: i18n.t("ide.agent_status_sftp"),
@@ -459,7 +447,6 @@ impl IdeLabels {
                 .t("ide.agent_manual_update_expected_compatibility_version"),
             agent_retry_btn: i18n.t("ide.agent_retry_btn"),
             status_git_branch: i18n.t("ide.status_git_branch"),
-            status_unsaved_count: i18n.t("ide.status_unsaved_count"),
             status_line: i18n.t("sftp.preview.line"),
             status_column: i18n.t("sftp.preview.column"),
             status_plain_text: i18n.t("settings_view.knowledge.format_plain_text"),
@@ -473,6 +460,18 @@ impl IdeLabels {
                 i18n.t("markdown.callout.caution"),
             ],
         }
+    }
+
+    pub fn delete_will_close_tabs(&self, count: usize) -> String {
+        self.i18n.t_count("ide.delete.willCloseTabs", count as u64)
+    }
+
+    pub fn delete_has_unsaved(&self, count: usize) -> String {
+        self.i18n.t_count("ide.delete.hasUnsaved", count as u64)
+    }
+
+    pub fn status_unsaved_count(&self, count: usize) -> String {
+        self.i18n.t_count("ide.status_unsaved_count", count as u64)
     }
 
     #[cfg(not(target_family = "wasm"))]

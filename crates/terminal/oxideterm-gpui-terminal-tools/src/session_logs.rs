@@ -496,9 +496,10 @@ impl Render for SessionLogManagerView {
             .unwrap_or_else(|| frame.log_root.clone());
 
         // Header
-        let count_label = i18n
-            .t("terminal.session_log.manager_count")
-            .replace("{{count}}", &self.entries.len().to_string());
+        let count_label = i18n.t_count(
+            "terminal.session_log.manager_count",
+            self.entries.len() as u64,
+        );
         let open_folder_root = root_path.clone();
         let dispatch_folder = self.dispatch.clone();
         let dispatch_close = self.dispatch.clone();

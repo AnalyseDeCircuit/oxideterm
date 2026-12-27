@@ -153,9 +153,9 @@ impl AiProviderSettingsView {
                             .gap_y(px(4.0))
                             .text_size(px(self.tokens.metrics.ui_text_2xs))
                             .text_color(rgb(self.tokens.ui.text_muted))
-                            .child(self.i18n_count(
+                            .child(self.i18n.t_count(
                                 "settings_view.ai.provider_models_summary",
-                                provider.models.len(),
+                                provider.models.len() as u64,
                             ))
                             .when(provider_key_state.shows_key_control(), |row| {
                                 row.child(format!(

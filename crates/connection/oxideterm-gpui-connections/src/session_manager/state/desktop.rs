@@ -122,8 +122,10 @@ impl SessionManagerState {
             }
             Ok(false) => (
                 false,
-                i18n.t("settings_view.connections.ssh_config.batch_import_skipped")
-                    .replace("{{count}}", "1"),
+                i18n.t_count(
+                    "settings_view.connections.ssh_config.batch_import_skipped",
+                    1,
+                ),
             ),
             Err(error) => (
                 false,

@@ -1273,8 +1273,14 @@ fn build_index(i18n: &I18n, host: SettingsHost) -> Vec<SearchEntry> {
             let label = i18n.t(spec.title_key);
             let mut text = format!("{} {}", label, spec.title_key.replace(['.', '_', '-'], " "));
             for key in spec.search_keys {
+                let plural = i18n.t_plural(key, 2);
                 text.push(' ');
-                text.push_str(&i18n.t(key));
+                text.push_str(&plural);
+                let singular = i18n.t_plural(key, 1);
+                if singular != plural {
+                    text.push(' ');
+                    text.push_str(&singular);
+                }
                 text.push(' ');
                 text.push_str(&key.replace(['.', '_', '-'], " "));
             }

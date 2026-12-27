@@ -351,7 +351,7 @@ impl AiProviderSettingsView {
     }
 
     fn i18n_count(&self, key: &str, count: usize) -> String {
-        self.i18n.t(key).replace("{{count}}", &count.to_string())
+        self.i18n.t_count(key, count as u64)
     }
 
     fn field(

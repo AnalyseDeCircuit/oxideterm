@@ -841,11 +841,10 @@ impl IdeSurface {
                         theme.text_muted,
                     )))
                     .child(
-                        div().min_w_0().flex_1().child(
-                            self.labels
-                                .delete_will_close_tabs
-                                .replace("{{count}}", &affected.to_string()),
-                        ),
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .child(self.labels.delete_will_close_tabs(affected)),
                     ),
             );
         }
@@ -870,11 +869,10 @@ impl IdeSurface {
                         theme.error,
                     )))
                     .child(
-                        div().min_w_0().flex_1().child(
-                            self.labels
-                                .delete_has_unsaved
-                                .replace("{{count}}", &unsaved.to_string()),
-                        ),
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .child(self.labels.delete_has_unsaved(unsaved)),
                     ),
             );
         }

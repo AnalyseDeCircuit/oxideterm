@@ -117,6 +117,7 @@
       "privacy_mode_disable": "Disable Privacy Mode (show host addresses)"
     },
     "active_sessions": "Active Sessions",
+    "session_removed_count_one": "{{count}} removed",
     "session_removed_count": "{{count}} removed",
     "session_removed_count_skipped": "Removed {{removed}} · Skipped {{skipped}}",
     "no_sessions": "No Sessions",
@@ -282,6 +283,7 @@
         "pods": "pods",
         "registries": "Registries"
       },
+      "pod_containers_one": "{{count}} container",
       "pod_containers": "{{count}} containers",
       "empty": {
         "discovery_failed": "Container engine detection failed",
@@ -450,6 +452,7 @@
       "password_placeholder": "Password (optional)",
       "search_placeholder": "Search keys",
       "keys_empty": "No keys found.",
+      "key_count_one": "{{count}} key",
       "key_count": "{{count}} keys",
       "endpoint_hint": "Endpoints",
       "browse_unsupported": "This host does not support browsing Redis keys.",
@@ -461,6 +464,7 @@
         "cancel": "Cancel",
         "ttl_placeholder": "Seconds",
         "ttl_never_action": "Never",
+        "truncated_one": "Showing the first {{count}} line.",
         "truncated": "Showing the first {{count}} lines.",
         "edit_conflict": "The value changed on the server. Reload before saving.",
         "edit_unsupported": "This value contains bytes or line breaks that cannot be edited safely.",
@@ -534,6 +538,7 @@
         "description": "Delete {{key}}? This cannot be undone.",
         "confirm": "Delete",
         "cancel": "Cancel",
+        "prefix_description_one": "Delete {{count}} key under {{prefix}}?",
         "prefix_description": "Delete all {{count}} keys under {{prefix}}?",
         "more": "+{{count}} more"
       },
@@ -671,6 +676,7 @@
       },
       "follow_title": "Host logs: {{preset}}",
       "toast": {
+        "snapshot_loaded_one": "Loaded {{count}} log entry.",
         "snapshot_loaded": "Loaded {{count}} log entries.",
         "follow_opened": "Following {{preset}} logs."
       }
@@ -810,6 +816,7 @@
         "action_desc": "Run tmux action on {{target}} in session {{name}}?"
       },
       "toast": {
+        "snapshot_loaded_one": "Loaded {{count}} tmux session.",
         "snapshot_loaded": "Loaded {{count}} tmux sessions.",
         "attach_opened": "Attaching to {{name}}.",
         "new_session_opened": "Opening {{name}}.",
@@ -911,6 +918,7 @@
         "run_now_desc": "Run scheduled task {{name}} now? Unit: {{unit}}."
       },
       "toast": {
+        "snapshot_loaded_one": "Loaded {{count}} scheduled task.",
         "snapshot_loaded": "Loaded {{count}} scheduled tasks.",
         "diagnostic_opened": "Opened schedule diagnostics.",
         "follow_opened": "Opened schedule log follow for {{name}}.",
@@ -970,6 +978,7 @@
       },
       "diagnostic_title": "Port diagnostics",
       "toast": {
+        "snapshot_loaded_one": "Loaded {{count}} port.",
         "snapshot_loaded": "Loaded {{count}} ports.",
         "diagnostic_opened": "Opened port diagnostics.",
         "copied_endpoint": "Copied {{endpoint}}.",
@@ -1034,6 +1043,7 @@
       },
       "diagnostic_title": "Disk diagnostics",
       "toast": {
+        "snapshot_loaded_one": "Loaded {{count}} filesystem entry.",
         "snapshot_loaded": "Loaded {{count}} filesystem entries.",
         "diagnostic_opened": "Opened disk diagnostics.",
         "copied_path": "Copied {{path}}."
@@ -1050,7 +1060,9 @@
         "file_count_hotspot": "File count hotspot"
       },
       "values": {
+        "inode_count_one": "{{count}} inode",
         "inode_count": "{{count}} inodes",
+        "file_count_one": "{{count}} file",
         "file_count": "{{count}} files"
       }
     },
@@ -1118,6 +1130,7 @@
       },
       "inspect_title": "Package details",
       "toast": {
+        "snapshot_loaded_one": "Loaded {{count}} package.",
         "snapshot_loaded": "Loaded {{count}} packages.",
         "inspect_unsupported": "Package details are not supported for {{manager}} yet.",
         "inspect_opened": "Opened details for {{name}}.",
@@ -1204,6 +1217,7 @@
       "description": "Choose a saved connection to attach under {{host}}.",
       "empty": "No saved connections available.",
       "cancel": "Cancel",
+      "proxy_chain_badge_one": "{{count}} hop",
       "proxy_chain_badge": "{{count}} hops",
       "parent_not_ready": "Connect the parent node before adding a saved next hop.",
       "not_found": "Saved connection was not found.",

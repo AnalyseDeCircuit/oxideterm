@@ -1148,9 +1148,7 @@ impl HostToolsEntity {
         let is_database = row.is_database;
         let row_key = row.key.clone();
         let row_database = row.database;
-        let count_label = i18n
-            .t("sidebar.host_redis.key_count")
-            .replace("{{count}}", &row.key_count.to_string());
+        let count_label = i18n.t_count("sidebar.host_redis.key_count", row.key_count as u64);
 
         let mut element = div()
             .id(host_tools_row_id("host-redis-row", &row.path, path.clone()))
@@ -1620,10 +1618,11 @@ impl HostToolsEntity {
             .filter(|database| database.key_count > database.keys.len() as u64)
             .map(|database| database.key_count);
         let description: AnyElement = if keys.len() > 1 {
-            let heading = i18n
-                .t("sidebar.host_redis.delete.prefix_description")
-                .replace("{{prefix}}", &key)
-                .replace("{{count}}", &keys.len().to_string());
+            let heading = i18n.t_count_with(
+                "sidebar.host_redis.delete.prefix_description",
+                keys.len() as u64,
+                &[("prefix", key.as_str())],
+            );
             let visible = keys.iter().take(200);
             let mut list = div().flex().flex_col().gap(px(1.0));
             for (index, name) in visible.enumerate() {

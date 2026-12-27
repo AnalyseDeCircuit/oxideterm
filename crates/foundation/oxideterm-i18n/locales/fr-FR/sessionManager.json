@@ -49,7 +49,8 @@
       "no_connections_hint": "Créez une nouvelle connexion pour commencer",
       "no_search_results": "Aucune connexion ne correspond à votre recherche",
       "select_all": "Tout sélectionner",
-      "selected_count": "{{count}} sélectionné(s)",
+      "selected_count_one": "{{count}} sélectionné",
+      "selected_count": "{{count}} sélectionnés",
       "never_used": "Jamais"
     },
     "time": {
@@ -70,6 +71,7 @@
       "manage_tags": "Gérer les tags",
       "move_to_group": "Déplacer vers le groupe",
       "confirm_delete": "Supprimer la connexion \"{{name}}\" ?",
+      "confirm_batch_delete_one": "Supprimer {{count}} connexion sélectionnée ?",
       "confirm_batch_delete": "Supprimer les {{count}} connexions sélectionnées ?"
     },
     "batch": {
@@ -87,12 +89,14 @@
     },
     "toast": {
       "connection_deleted": "Connexion supprimée",
+      "connections_deleted_one": "{{count}} connexion supprimée",
       "connections_deleted": "{{count}} connexions supprimées",
       "delete_failed": "Impossible d’enregistrer la suppression. Réessayez.",
       "cleanup_failed": "Certains éléments associés n’ont pas pu être supprimés.",
       "delete_skipped": "{{count}} ignorés",
       "connection_duplicated": "Connexion dupliquée",
       "connection_not_found": "Connexion enregistrée introuvable",
+      "connect_group_skipped_one": "{{count}} profil nécessite des identifiants ou une vérification avant la connexion",
       "connect_group_skipped": "{{count}} profils nécessitent des identifiants ou une vérification avant la connexion",
       "connect_group_skipped_more": "+ {{count}} de plus",
       "group_created": "Groupe créé",
@@ -101,6 +105,7 @@
       "rename_group_failed": "Échec du renommage du groupe",
       "group_deleted": "Groupe supprimé",
       "delete_group_failed": "Échec de la suppression du groupe",
+      "connections_moved_one": "{{count}} connexion déplacée vers \"{{group}}\"",
       "connections_moved": "{{count}} connexions déplacées vers \"{{group}}\"",
       "tags_updated": "Tags mis à jour",
       "test_in_progress": "Test de connexion en cours...",
@@ -160,13 +165,13 @@
       "brand_icon_hint": "Les logos des distributions conservent leurs couleurs et proportions d’origine."
     },
     "serial_profiles": {
-      "title": "Serial Profiles",
-      "count": "{{count}} profile(s)",
-      "open": "Open",
-      "delete": "Delete",
-      "open_failed": "Failed to open serial profile",
-      "delete_failed": "Failed to delete serial profile",
-      "confirm_delete": "Delete serial profile \"{{name}}\"?"
+      "title": "Profils série",
+      "count": "{{count}} profil(s)",
+      "open": "Ouvrir",
+      "delete": "Supprimer",
+      "open_failed": "Échec de l’ouverture du profil série",
+      "delete_failed": "Échec de la suppression du profil série",
+      "confirm_delete": "Supprimer le profil série « {{name}} » ?"
     },
     "telnet_profiles": {
       "title": "Profils Telnet",
@@ -270,10 +275,14 @@
       "preview_empty_title": "Aucun hôte analysé",
       "preview_empty_hint": "Saisissez une connexion par ligne à gauche pour prévisualiser les cibles ici.",
       "summary_added": "{{count}} à ajouter",
+      "summary_skipped_one": "{{count}} ignoré",
       "summary_skipped": "{{count}} ignorés",
+      "summary_invalid_one": "{{count}} invalide",
       "summary_invalid": "{{count}} invalides",
       "summary": "{{added}} à écrire · {{skipped}} ignorés · {{invalid}} en erreur",
+      "more_issues_one": "+{{count}} autre problème",
       "more_issues": "+{{count}} autres problèmes",
+      "preview_overflow_one": "Affiche la première ligne ({{count}})",
       "preview_overflow": "Affiche les {{count}} premières lignes",
       "issue_line": "Ligne {{line}} :",
       "duplicate_label": "Noms existants",
@@ -287,6 +296,7 @@
       "add_button": "Ajouter {{count}}",
       "proxy_yes": "SSH",
       "toast": {
+        "added_one": "{{count}} connexion écrite",
         "added": "{{count}} connexions écrites"
       },
       "column": {

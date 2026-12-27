@@ -752,9 +752,10 @@ impl OxideDialogs {
                                 SelectableTextRole::NonSelectable,
                                 "oxide-import-section-count",
                                 section.id.as_str(),
-                                self.i18n
-                                    .t("modals.import.plugin_settings_items")
-                                    .replace("{{count}}", &section.field_keys.len().to_string()),
+                                self.i18n.t_count(
+                                    "modals.import.plugin_settings_items",
+                                    section.field_keys.len() as u64,
+                                ),
                                 self.tokens.ui.text_muted,
                                 cx,
                             )),
