@@ -480,6 +480,13 @@ impl WorkspaceApp {
         if visual || typography || locale_changed || previous_settings.ide != settings.ide {
             self.apply_ide_runtime_settings_to_surfaces(cx);
         }
+        if previous_settings.connection_defaults.video_decode
+            != settings.connection_defaults.video_decode
+        {
+            self.remote_desktop.update(cx, |desktops, cx| {
+                desktops.sync_decode_preference(settings.connection_defaults.video_decode, cx);
+            });
+        }
         if visual
             || locale_changed
             || previous_settings.keybindings.remote_desktop != settings.keybindings.remote_desktop

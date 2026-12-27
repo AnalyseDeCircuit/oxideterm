@@ -23,6 +23,10 @@ mod spice_vv;
 pub use spice_vv::SpiceVvFile;
 mod request_writer;
 mod secret;
+mod video;
+pub use video::{
+    VideoCodec, VideoDecodeBackend, VideoDecodePreference, VideoDecodeState, VideoDecodeStatus,
+};
 mod worker;
 
 pub use certificate_store::{

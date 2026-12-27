@@ -1211,6 +1211,32 @@ impl<'a> SettingsSelectMenu<'a> {
                 }
                 Some(popup)
             }
+            (SettingsTab::Connections, SettingsSelect::DesktopVideoDecode) => {
+                let mut popup = select_overlay_popup(&self.tokens, width);
+                for mode in oxideterm_settings::VideoDecodePreference::ALL {
+                    popup = popup.child(select_option_action(
+                        select_option(
+                            &self.tokens,
+                            self.i18n.t(mode.label_key()),
+                            mode == settings.connection_defaults.video_decode,
+                        ),
+                        false,
+                        false,
+                        self.action(move |this, _event, window, cx| {
+                            this.send(SelectMenuRequest::Close, window, cx);
+                            this.send(
+                                SelectMenuRequest::Edit(Box::new(move |settings| {
+                                    settings.connection_defaults.video_decode = mode;
+                                })),
+                                window,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }),
+                    ));
+                }
+                Some(popup)
+            }
             (
                 SettingsTab::Connections,
                 SettingsSelect::ConnectionIdleTimeout | SettingsSelect::ClosedSessionRetention,

@@ -139,6 +139,7 @@ impl RemoteDesktopFakeBackend {
             | RemoteDesktopHelperRequest::SpiceUploadLocalFiles { .. }
             | RemoteDesktopHelperRequest::SpiceCancelFileTransfer { .. }
             | RemoteDesktopHelperRequest::SpiceSetDisplayTuning { .. }
+            | RemoteDesktopHelperRequest::SetVideoDecodePreference { .. }
             | RemoteDesktopHelperRequest::UpdateDisplayLayout { .. }
             | RemoteDesktopHelperRequest::Authenticate { .. }
             | RemoteDesktopHelperRequest::SynchronizeLockKeys { .. }

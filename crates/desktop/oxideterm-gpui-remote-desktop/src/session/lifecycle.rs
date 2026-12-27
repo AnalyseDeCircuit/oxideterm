@@ -386,6 +386,10 @@ impl RemoteDesktopSessionEntity {
                         continue;
                     }
                     match event {
+                        RemoteDesktopHelperEvent::VideoDecodeStatus { status } => {
+                            changed |= self.decode.accept(status);
+                            continue;
+                        }
                         RemoteDesktopHelperEvent::ServerCertificate { certificate } => {
                             self.handle_certificate(generation, certificate, cx);
                             changed = true;
@@ -785,6 +789,7 @@ impl RemoteDesktopSessionEntity {
         }
 
         if changed && self.state.status() != RemoteDesktopSessionStatus::Connected {
+            self.decode.menu_open = false;
             self.reset_keys_menu();
             self.suppressed_mapped_keys.clear();
         }
@@ -950,7 +955,7 @@ impl RemoteDesktopSessionEntity {
             return false;
         }
         self.start_connection_audit("desktop_connect", None);
-        let profile = self.profile.clone();
+        let profile = self.worker_profile();
         let provider = self.provider.clone();
         let password_available = self.password.is_some();
         let frame_slot = self.frame_slot.clone();
@@ -1006,7 +1011,7 @@ impl RemoteDesktopSessionEntity {
         self.start_connection_audit("desktop_reconnect", Some(source));
         let (initial_request_size, initial_viewport_size) =
             initial_remote_desktop_sizes_for_session(self);
-        let profile = self.profile.clone();
+        let profile = self.worker_profile();
         let provider = self.provider.clone();
         let password_available = self.password.is_some();
         let generation = next_remote_desktop_worker_generation(self.worker_generation);

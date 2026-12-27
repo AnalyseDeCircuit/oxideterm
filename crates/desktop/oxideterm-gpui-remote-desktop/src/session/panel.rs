@@ -368,7 +368,7 @@ impl DesktopChrome<'_> {
                     .child(self.render_spice_usb_menu(session, window, cx)),
             )
         })
-        .when(session.spice.display_menu_open, |surface| {
+        .when(session.decode.menu_open, |surface| {
             surface.child(
                 context_menu_backdrop()
                     .on_mouse_down(
@@ -379,7 +379,7 @@ impl DesktopChrome<'_> {
                         MouseButton::Right,
                         cx.listener(|this, _, _, cx| this.close_spice_menus(cx)),
                     )
-                    .child(self.render_spice_display_menu(session, window, cx)),
+                    .child(self.render_display_menu(session, window, cx)),
             )
         })
         .children(certificate_dialog)
@@ -1053,32 +1053,35 @@ impl DesktopChrome<'_> {
                             },
                         ))
                     })
-                    .when(session.spice_display_tuning_available(), |actions| {
-                        let session_entity = cx.entity().downgrade();
-                        let trigger = self.remote_desktop_footer_action_button(
-                            format!("remote-desktop-spice-display-{}", tab_id.0),
-                            LucideIcon::Monitor,
-                            self.i18n.t("remote_desktop.spice_display_tuning"),
-                            false,
-                            false,
-                            cx.listener(move |this, _event, _window, cx| {
-                                this.toggle_spice_display_menu(cx);
-                            }),
-                        );
-                        actions.child(select_anchor_probe(
-                            SelectAnchorId::RemoteDesktopSpiceDisplayMenu(tab_id.0),
-                            trigger,
-                            move |anchor, _window, cx| {
-                                let _ = session_entity.update(cx, |session, cx| {
-                                    if session.spice.display_anchor.replace(anchor) != Some(anchor)
-                                        && session.spice.display_menu_open
-                                    {
-                                        cx.notify();
-                                    }
-                                });
-                            },
-                        ))
-                    })
+                    .when(
+                        session.spice_display_tuning_available() || session.decode_available(),
+                        |actions| {
+                            let session_entity = cx.entity().downgrade();
+                            let trigger = self.remote_desktop_footer_action_button(
+                                format!("remote-desktop-spice-display-{}", tab_id.0),
+                                LucideIcon::Monitor,
+                                self.i18n.t("remote_desktop.spice_display_tuning"),
+                                false,
+                                false,
+                                cx.listener(move |this, _event, _window, cx| {
+                                    this.toggle_display_menu(cx);
+                                }),
+                            );
+                            actions.child(select_anchor_probe(
+                                SelectAnchorId::RemoteDesktopSpiceDisplayMenu(tab_id.0),
+                                trigger,
+                                move |anchor, _window, cx| {
+                                    let _ = session_entity.update(cx, |session, cx| {
+                                        if session.decode.anchor.replace(anchor) != Some(anchor)
+                                            && session.decode.menu_open
+                                        {
+                                            cx.notify();
+                                        }
+                                    });
+                                },
+                            ))
+                        },
+                    )
                     .child(self.remote_desktop_footer_action_button(
                         format!("remote-desktop-reconnect-{}", tab_id.0),
                         LucideIcon::RefreshCw,
@@ -1304,7 +1307,7 @@ impl DesktopChrome<'_> {
         .into_any_element()
     }
 
-    fn render_spice_display_menu(
+    fn render_display_menu(
         &self,
         session: &RemoteDesktopSessionEntity,
         window: &Window,
@@ -1313,7 +1316,7 @@ impl DesktopChrome<'_> {
         use oxideterm_remote_desktop::{
             RemoteDesktopSpiceCompression, RemoteDesktopSpiceVideoCodec,
         };
-        let Some(anchor) = session.spice.display_anchor else {
+        let Some(anchor) = session.decode.anchor else {
             return div().into_any_element();
         };
         let current_compression = session.spice.image_compression;
@@ -1335,12 +1338,20 @@ impl DesktopChrome<'_> {
             (RemoteDesktopSpiceVideoCodec::H264, "H.264".to_string()),
             (RemoteDesktopSpiceVideoCodec::Vp9, "VP9".to_string()),
         ];
-        let menu_width = 220.0;
-        let item_count = 2 + compressions.len() + codecs.len();
+        let spice = session.spice_display_tuning_available();
+        let decode = session.decode_available();
+        let menu_width = if decode { 300.0 } else { 220.0 };
+        let diagnostics = session.decode.diagnostic(self.i18n);
+        let item_count = if spice {
+            2 + compressions.len() + codecs.len()
+        } else {
+            0
+        } + if decode { 5 + diagnostics.len() } else { 0 };
         let menu_height = context_menu_item_height_estimate(self.tokens) * item_count as f32
             + context_menu_separator_height_estimate(self.tokens)
             + self.tokens.metrics.ui_menu_padding * 2.0;
         let viewport = window.viewport_size();
+        let menu_height = menu_height.min((f32::from(viewport.height) - 72.0).max(80.0));
         let (preferred_y, slide_y, origin) =
             self.bar_popover_layout(anchor, menu_height, REMOTE_DESKTOP_RESIZE_MENU_GAP);
         let placement = clamp_context_menu_position(
@@ -1352,58 +1363,102 @@ impl DesktopChrome<'_> {
             menu_height,
             REMOTE_DESKTOP_RESIZE_MENU_VIEWPORT_PADDING,
         );
-        let mut menu =
-            context_menu_event_boundary(dropdown_menu_content(self.tokens).w(px(menu_width)))
+        let mut menu = dropdown_menu_content(self.tokens).w(px(menu_width));
+        if decode {
+            use oxideterm_remote_desktop::VideoDecodePreference as Mode;
+            menu = menu.child(dropdown_menu_label(
+                self.tokens,
+                self.i18n.t("remote_desktop.decode_mode"),
+                false,
+            ));
+            for choice in std::iter::once(None).chain(Mode::ALL.map(Some)) {
+                let label = choice.map_or_else(
+                    || self.i18n.t("remote_desktop.decode_follow"),
+                    |mode| self.i18n.t(mode.label_key()),
+                );
+                let item = dropdown_menu_item(
+                    self.tokens,
+                    label,
+                    DropdownMenuItemKind::Radio(session.decode.choice() == choice),
+                    false,
+                    false,
+                );
+                menu = menu.child(menu_action(
+                    item,
+                    false,
+                    false,
+                    ContextMenuActionableStyle::default(),
+                    cx.listener(move |this, _, _, cx| this.choose_decode(choice, cx)),
+                ));
+            }
+            for label in diagnostics {
+                menu = menu.child(dropdown_menu_label(self.tokens, label, false));
+            }
+            if spice {
+                menu = menu.child(dropdown_menu_separator(self.tokens));
+            }
+        }
+        if spice {
+            menu = menu.child(dropdown_menu_label(
+                self.tokens,
+                self.i18n.t("remote_desktop.spice_image_compression"),
+                false,
+            ));
+            for (choice, label) in compressions {
+                let item = dropdown_menu_item(
+                    self.tokens,
+                    label,
+                    DropdownMenuItemKind::Radio(current_compression == choice),
+                    false,
+                    false,
+                );
+                menu = menu.child(menu_action(
+                    item,
+                    false,
+                    false,
+                    ContextMenuActionableStyle::default(),
+                    cx.listener(move |this, _event, _window, cx| {
+                        this.set_spice_display_tuning(choice, current_codec, cx);
+                        this.close_spice_menus(cx);
+                    }),
+                ));
+            }
+            menu = menu
+                .child(dropdown_menu_separator(self.tokens))
                 .child(dropdown_menu_label(
                     self.tokens,
-                    self.i18n.t("remote_desktop.spice_image_compression"),
+                    self.i18n.t("remote_desktop.spice_video_codec"),
                     false,
                 ));
-        for (choice, label) in compressions {
-            let item = dropdown_menu_item(
-                self.tokens,
-                label,
-                DropdownMenuItemKind::Radio(current_compression == choice),
-                false,
-                false,
-            );
-            menu = menu.child(menu_action(
-                item,
-                false,
-                false,
-                ContextMenuActionableStyle::default(),
-                cx.listener(move |this, _event, _window, cx| {
-                    this.set_spice_display_tuning(choice, current_codec, cx);
-                    this.close_spice_menus(cx);
-                }),
-            ));
+            for (choice, label) in codecs {
+                let item = dropdown_menu_item(
+                    self.tokens,
+                    label,
+                    DropdownMenuItemKind::Radio(current_codec == choice),
+                    false,
+                    false,
+                );
+                menu = menu.child(menu_action(
+                    item,
+                    false,
+                    false,
+                    ContextMenuActionableStyle::default(),
+                    cx.listener(move |this, _event, _window, cx| {
+                        this.set_spice_display_tuning(current_compression, choice, cx);
+                        this.close_spice_menus(cx);
+                    }),
+                ));
+            }
         }
-        menu = menu
-            .child(dropdown_menu_separator(self.tokens))
-            .child(dropdown_menu_label(
-                self.tokens,
-                self.i18n.t("remote_desktop.spice_video_codec"),
-                false,
-            ));
-        for (choice, label) in codecs {
-            let item = dropdown_menu_item(
-                self.tokens,
-                label,
-                DropdownMenuItemKind::Radio(current_codec == choice),
-                false,
-                false,
-            );
-            menu = menu.child(menu_action(
-                item,
-                false,
-                false,
-                ContextMenuActionableStyle::default(),
-                cx.listener(move |this, _event, _window, cx| {
-                    this.set_spice_display_tuning(current_compression, choice, cx);
-                    this.close_spice_menus(cx);
-                }),
-            ));
-        }
+        let menu = context_menu_event_boundary(
+            div().child(
+                div()
+                    .id("desktop-display-scroll")
+                    .max_h(px(menu_height))
+                    .overflow_y_scroll()
+                    .child(menu),
+            ),
+        );
         deferred(
             anchored()
                 .anchor(Corner::TopLeft)

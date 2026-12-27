@@ -306,6 +306,10 @@ pub enum RemoteDesktopHelperRequest {
     SpiceCancelFileTransfer {
         transfer_id: String,
     },
+    SetVideoDecodePreference {
+        request_id: u64,
+        preference: crate::VideoDecodePreference,
+    },
     SpiceSetDisplayTuning {
         image_compression: RemoteDesktopSpiceCompression,
         video_codec: RemoteDesktopSpiceVideoCodec,
@@ -526,6 +530,14 @@ impl fmt::Debug for RemoteDesktopHelperRequest {
                 .debug_struct("SpiceCancelFileTransfer")
                 .field("transfer_id", transfer_id)
                 .finish(),
+            Self::SetVideoDecodePreference {
+                request_id,
+                preference,
+            } => formatter
+                .debug_struct("SetVideoDecodePreference")
+                .field("request_id", request_id)
+                .field("preference", preference)
+                .finish(),
             Self::SpiceSetDisplayTuning {
                 image_compression,
                 video_codec,
@@ -561,6 +573,9 @@ impl fmt::Debug for RemoteDesktopHelperRequest {
     rename_all_fields = "camelCase"
 )]
 pub enum RemoteDesktopHelperEvent {
+    VideoDecodeStatus {
+        status: crate::VideoDecodeStatus,
+    },
     Status {
         status: RemoteDesktopSessionStatus,
         message: Option<String>,
@@ -706,6 +721,10 @@ impl fmt::Debug for RemoteDesktopHelperEvent {
             Self::Connected { size } => formatter
                 .debug_struct("Connected")
                 .field("size", size)
+                .finish(),
+            Self::VideoDecodeStatus { status } => formatter
+                .debug_tuple("VideoDecodeStatus")
+                .field(status)
                 .finish(),
             Self::CapabilitiesNegotiated { capabilities } => formatter
                 .debug_struct("CapabilitiesNegotiated")

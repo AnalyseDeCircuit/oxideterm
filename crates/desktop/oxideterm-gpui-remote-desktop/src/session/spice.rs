@@ -17,9 +17,7 @@ pub(super) struct RemoteDesktopSpiceRuntimeState {
     pub(super) image_compression: RemoteDesktopSpiceCompression,
     pub(super) video_codec: RemoteDesktopSpiceVideoCodec,
     pub(super) usb_menu_open: bool,
-    pub(super) display_menu_open: bool,
     pub(super) usb_anchor: Option<oxideterm_gpui_ui::select::OverlayAnchor>,
-    pub(super) display_anchor: Option<oxideterm_gpui_ui::select::OverlayAnchor>,
 }
 
 impl RemoteDesktopSessionEntity {
@@ -52,15 +50,15 @@ impl RemoteDesktopSessionEntity {
     pub(super) fn toggle_spice_usb_menu(&mut self, cx: &mut Context<Self>) {
         self.spice.usb_menu_open = !self.spice.usb_menu_open;
         if self.spice.usb_menu_open {
-            self.spice.display_menu_open = false;
+            self.decode.menu_open = false;
             self.keys_menu.close();
         }
         cx.notify();
     }
 
-    pub(super) fn toggle_spice_display_menu(&mut self, cx: &mut Context<Self>) {
-        self.spice.display_menu_open = !self.spice.display_menu_open;
-        if self.spice.display_menu_open {
+    pub(super) fn toggle_display_menu(&mut self, cx: &mut Context<Self>) {
+        self.decode.menu_open = !self.decode.menu_open;
+        if self.decode.menu_open {
             self.spice.usb_menu_open = false;
             self.keys_menu.close();
         }
@@ -68,9 +66,9 @@ impl RemoteDesktopSessionEntity {
     }
 
     pub(super) fn close_spice_menus(&mut self, cx: &mut Context<Self>) {
-        if self.spice.usb_menu_open || self.spice.display_menu_open {
+        if self.spice.usb_menu_open || self.decode.menu_open {
             self.spice.usb_menu_open = false;
-            self.spice.display_menu_open = false;
+            self.decode.menu_open = false;
             cx.notify();
         }
     }

@@ -395,6 +395,9 @@ pub fn effective_session_options(
 ) -> RemoteDesktopSessionOptions {
     let capabilities = &provider.capabilities;
     RemoteDesktopSessionOptions {
+        video_decode: capabilities
+            .hardware_video_decode
+            .then_some(requested.video_decode.unwrap_or_default()),
         clipboard: crate::RemoteDesktopClipboardOptions {
             text: requested.clipboard.text && capabilities.clipboard_text,
             images: requested.clipboard.images && capabilities.clipboard_data,
@@ -808,6 +811,7 @@ mod tests {
         provider.capabilities.clipboard_data = false;
         provider.capabilities.clipboard_files = false;
         let requested = RemoteDesktopSessionOptions {
+            video_decode: Some(crate::VideoDecodePreference::Software),
             clipboard: crate::RemoteDesktopClipboardOptions {
                 text: true,
                 images: true,
@@ -831,6 +835,7 @@ mod tests {
         };
 
         let effective = effective_session_options(requested, &provider);
+        assert_eq!(effective.video_decode, None);
 
         assert!(effective.clipboard.text);
         assert!(!effective.clipboard.images);

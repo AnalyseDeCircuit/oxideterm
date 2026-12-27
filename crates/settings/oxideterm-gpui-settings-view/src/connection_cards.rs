@@ -33,6 +33,19 @@ impl SettingsControls<'_> {
                         "22".to_string(),
                         cx,
                     ),
+                    self.setting_row(
+                        "remote_desktop.decode_mode",
+                        "",
+                        self.settings_select_control(
+                            SettingsSelect::DesktopVideoDecode,
+                            self.i18n
+                                .t(self.settings.connection_defaults.video_decode.label_key()),
+                            false,
+                            Some(self.tokens.metrics.settings_select_width),
+                            cx,
+                        ),
+                        cx,
+                    ),
                 ]),
             ),
             ConnectionsGroups => self.settings_card(

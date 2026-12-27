@@ -372,6 +372,10 @@ pub struct RemoteDesktopKeyboardOptions {
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteDesktopSessionOptions {
+    /// None inherits the application default. During startup Some also
+    /// opts into decoder status messages from a compatible helper.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_decode: Option<crate::VideoDecodePreference>,
     #[serde(default)]
     pub clipboard: RemoteDesktopClipboardOptions,
     #[serde(default)]

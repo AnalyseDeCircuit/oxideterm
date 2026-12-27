@@ -5041,6 +5041,44 @@ impl ConnectionFormView {
                 capabilities,
                 cx,
             ))
+            .when(capabilities.hardware_video_decode, |column| {
+                let selected = self
+                    .connection_form_state(cx)
+                    .form
+                    .as_ref()
+                    .and_then(|form| form.remote_desktop_session_options.video_decode);
+                let mut options = div().flex().flex_wrap().items_center().gap(px(4.0));
+                for choice in std::iter::once(None)
+                    .chain(oxideterm_remote_desktop::VideoDecodePreference::ALL.map(Some))
+                {
+                    let key =
+                        choice.map_or("remote_desktop.decode_inherit", |mode| mode.label_key());
+                    options = options.child(
+                        oxideterm_gpui_ui::segmented_control_item(
+                            &self.tokens,
+                            self.i18n.t(key),
+                            selected == choice,
+                        )
+                        .flex_none()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                this.update_connection_form_state(cx, |state| {
+                                    if let Some(form) = state.form.as_mut() {
+                                        form.remote_desktop_session_options.video_decode = choice;
+                                    }
+                                });
+                                cx.notify();
+                            }),
+                        ),
+                    );
+                }
+                column.child(form_field(
+                    &self.tokens,
+                    self.i18n.t("remote_desktop.decode_mode"),
+                    options,
+                ))
+            })
             .child(self.form_hairline())
             .child({
                 use oxideterm_remote_desktop::RemoteDesktopModifierPreset;

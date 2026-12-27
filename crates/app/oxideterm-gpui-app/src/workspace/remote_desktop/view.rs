@@ -531,7 +531,13 @@ impl WorkspaceApp {
             .keybindings
             .remote_desktop
             .clone();
+        let decode = self
+            .settings_store
+            .settings()
+            .connection_defaults
+            .video_decode;
         session.update(cx, |session, cx| {
+            session.set_default_decode_preference(decode, cx);
             session.set_keyboard_settings(keyboard_settings, cx);
         });
         Self::mount_remote_desktop_panel(&session, &self.remote_desktop, cx);

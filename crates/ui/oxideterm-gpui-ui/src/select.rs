@@ -224,6 +224,7 @@ pub enum SelectAnchorId {
     SettingsLoginManagedKey,
     SettingsConnectionIdleTimeout,
     SettingsClosedSessionRetention,
+    SettingsDesktopVideoDecode,
     SettingsMonitorSamplingInterval,
     SettingsGpuSamplingInterval,
     SettingsProcessesSamplingInterval,
@@ -410,6 +411,7 @@ impl SelectAnchorId {
                 | Self::SettingsLoginManagedKey
                 | Self::SettingsConnectionIdleTimeout
                 | Self::SettingsClosedSessionRetention
+                | Self::SettingsDesktopVideoDecode
                 | Self::SettingsMonitorSamplingInterval
                 | Self::SettingsGpuSamplingInterval
                 | Self::SettingsProcessesSamplingInterval

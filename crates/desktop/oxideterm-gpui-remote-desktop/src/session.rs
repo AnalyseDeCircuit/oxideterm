@@ -44,6 +44,7 @@ use zeroize::Zeroizing;
 mod certificate;
 mod clipboard;
 mod compositor;
+mod decode;
 mod gesture;
 mod input;
 mod interaction;
@@ -428,6 +429,7 @@ pub struct RemoteDesktopSessionEntity {
     audio_routing_lease: oxideterm_pcm_audio::HostAudioRoutingLease,
     vnc_files: RemoteDesktopVncFileBrowserState,
     spice: RemoteDesktopSpiceRuntimeState,
+    decode: decode::DecodeSession,
 }
 
 impl RemoteDesktopSessionEntity {
@@ -542,6 +544,7 @@ impl RemoteDesktopSessionEntity {
                 video_codec: spice_video_codec,
                 ..RemoteDesktopSpiceRuntimeState::default()
             },
+            decode: Default::default(),
         }
     }
 

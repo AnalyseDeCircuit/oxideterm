@@ -145,6 +145,7 @@ fn spice_form_reopens_saved_endpoint_in_view_only_mode() {
 #[test]
 fn remote_desktop_edit_form_restores_options_without_loading_secret() {
     let session_options = RemoteDesktopSessionOptions {
+        video_decode: Some(oxideterm_remote_desktop::VideoDecodePreference::Software),
         clipboard: RemoteDesktopClipboardOptions {
             text: false,
             images: false,

@@ -1605,6 +1605,79 @@ fn shutdown_after_window_close_releases_worker_and_secrets_once(cx: &mut TestApp
 }
 
 #[gpui::test]
+fn decode_policy_respects_overrides_and_rejects_stale_completion(cx: &mut TestAppContext) {
+    use oxideterm_remote_desktop::{
+        VideoDecodeBackend, VideoDecodePreference as Mode, VideoDecodeStatus,
+    };
+    let window = cx.add_window(|_, _| RemoteDesktopSessionTestRoot);
+    let mut profile = preview_remote_desktop_profile(RemoteDesktopProtocol::Rdp);
+    profile.session_options.video_decode = Some(Mode::Software);
+    let mut provider = builtin_preview_provider_registry()
+        .unwrap()
+        .get_for_protocol(profile.protocol)
+        .cloned()
+        .unwrap();
+    provider.capabilities.hardware_video_decode = true;
+    provider.capabilities.dynamic_video_decode = true;
+    let (tx, rx) = mpsc::channel();
+    let session = cx.new(|_| {
+        RemoteDesktopSessionEntity::new(
+            TabId(33),
+            profile,
+            provider,
+            None,
+            PathBuf::new(),
+            RemoteDesktopFrameDeliverySlot::new(),
+            window.into(),
+        )
+    });
+    session.update(cx, |s, cx| {
+        assert_eq!(
+            s.worker_profile().session_options.video_decode,
+            Some(Mode::Software)
+        );
+        s.worker = Some(RemoteDesktopWorkerOwner::new(tx, thread::spawn(|| {})));
+        s.set_default_decode_preference(Mode::PreferHardware, cx);
+        assert!(rx.try_recv().is_err());
+        s.choose_decode(Some(Mode::Auto), cx);
+        s.choose_decode(None, cx);
+        for (request_id, preference) in [(1, Mode::Auto), (2, Mode::Software)] {
+            assert_eq!(
+                rx.try_recv().unwrap(),
+                RemoteDesktopHelperRequest::SetVideoDecodePreference {
+                    request_id,
+                    preference
+                }
+            );
+        }
+        let latest = VideoDecodeStatus {
+            request_id: 2,
+            preference: Mode::Software,
+            backend: VideoDecodeBackend::Software,
+            ..Default::default()
+        };
+        s.decode.accept(latest);
+        s.decode.accept(VideoDecodeStatus {
+            request_id: 1,
+            backend: VideoDecodeBackend::VideoToolbox,
+            preference: Mode::Auto,
+            ..Default::default()
+        });
+        assert_eq!(s.decode.status, latest);
+        s.profile.session_options.video_decode = None;
+        s.set_default_decode_preference(Mode::Auto, cx);
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            RemoteDesktopHelperRequest::SetVideoDecodePreference {
+                request_id: 3,
+                preference: Mode::Auto
+            }
+        );
+        assert_eq!(s.profile.session_options.video_decode, None);
+    });
+}
+
+#[gpui::test]
 fn audio_playback_state_coordinates_host_arbitration_and_releases_on_stop_or_disconnect(
     cx: &mut TestAppContext,
 ) {

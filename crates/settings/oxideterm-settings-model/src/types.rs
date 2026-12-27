@@ -144,6 +144,7 @@ pub enum SettingsSelect {
     LoginManagedKey,
     ConnectionIdleTimeout,
     ClosedSessionRetention,
+    DesktopVideoDecode,
     MonitorSamplingInterval,
     GpuSamplingInterval,
     ProcessesSamplingInterval,

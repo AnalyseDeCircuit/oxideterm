@@ -978,6 +978,7 @@ fn terminal_options(options: &PublicTerminalOptions) -> ConnectionTerminalOption
 
 fn remote_desktop_options(options: &PublicRemoteDesktopOptions) -> RemoteDesktopSessionOptions {
     RemoteDesktopSessionOptions {
+        video_decode: None,
         clipboard: RemoteDesktopClipboardOptions {
             text: options.clipboard_text,
             images: options.clipboard_images,

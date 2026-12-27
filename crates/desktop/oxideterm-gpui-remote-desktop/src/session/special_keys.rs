@@ -356,7 +356,7 @@ impl RemoteDesktopSessionEntity {
         self.keys_menu.toggle();
         if self.keys_menu.open {
             self.spice.usb_menu_open = false;
-            self.spice.display_menu_open = false;
+            self.decode.menu_open = false;
         }
         cx.notify();
     }

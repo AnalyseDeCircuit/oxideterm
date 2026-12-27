@@ -5428,6 +5428,7 @@ mod tests {
     fn remote_desktop_profile_update_preserves_options_and_controls_credential_lifecycle() {
         let mut store = load_empty_store("remote-desktop-update");
         let initial_options = oxideterm_remote_desktop::RemoteDesktopSessionOptions {
+            video_decode: Some(oxideterm_remote_desktop::VideoDecodePreference::PreferHardware),
             clipboard: oxideterm_remote_desktop::RemoteDesktopClipboardOptions {
                 text: false,
                 images: true,

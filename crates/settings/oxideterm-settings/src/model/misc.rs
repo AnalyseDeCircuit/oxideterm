@@ -449,7 +449,7 @@ impl Default for ExperimentalSettings {
 
 pub use oxideterm_remote_desktop::{
     RemoteDesktopKeyMappingRule, RemoteDesktopKeyboardSettings, RemoteDesktopLocalShortcut,
-    RemoteDesktopModifierPreset, remote_desktop_code_keycap,
+    RemoteDesktopModifierPreset, VideoDecodePreference, remote_desktop_code_keycap,
 };
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]

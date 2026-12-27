@@ -124,6 +124,7 @@ impl SettingsSelectAnchorExt for SettingsSelect {
             Self::LoginManagedKey => SelectAnchorId::SettingsLoginManagedKey,
             Self::ConnectionIdleTimeout => SelectAnchorId::SettingsConnectionIdleTimeout,
             Self::ClosedSessionRetention => SelectAnchorId::SettingsClosedSessionRetention,
+            Self::DesktopVideoDecode => SelectAnchorId::SettingsDesktopVideoDecode,
             Self::MonitorSamplingInterval => SelectAnchorId::SettingsMonitorSamplingInterval,
             Self::GpuSamplingInterval => SelectAnchorId::SettingsGpuSamplingInterval,
             Self::ProcessesSamplingInterval => SelectAnchorId::SettingsProcessesSamplingInterval,
