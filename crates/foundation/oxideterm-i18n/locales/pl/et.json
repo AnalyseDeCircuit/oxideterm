@@ -1,0 +1,60 @@
+{
+  "terminal": {
+    "typeEt": "Eternal Terminal"
+  },
+  "modals": {
+    "new_connection": {
+      "transport_et": "Eternal Terminal"
+    }
+  },
+  "et": {
+    "form": {
+      "title": "Nowe połączenie Eternal Terminal",
+      "description": "Otwiera trwały terminal TCP z automatycznym wznawianiem po zmianie adresu IP i uśpieniu. SSH służy wyłącznie do uruchomienia etterminal.",
+      "advanced": "Ustawienia Eternal Terminal",
+      "capability_hint": "Obsługuje automatyczne ponowne łączenie, bufor przewijania, tmux -CC oraz przekierowanie portów ET (-t/-r). SFTP i IDE są niedostępne.",
+      "jump_route_hint": "Hosty przesiadkowe SSH są używane wyłącznie na etapie inicjalizacji. Skonfiguruj poniższy host przesiadkowy ET, jeśli docelowy port TCP ET nie jest bezpośrednio osiągalny.",
+      "et_port": "Port ET",
+      "et_port_placeholder": "2022",
+      "invalid_et_port": "Podaj prawidłowy port TCP ET (1–65535)",
+      "et_host": "Nadpisanie hosta ET",
+      "et_host_placeholder": "Opcjonalny bezpośredni host TCP lub adres IP",
+      "server_executable": "Plik wykonywalny etterminal",
+      "server_executable_required": "Plik wykonywalny etterminal jest wymagany",
+      "server_fifo": "Ścieżka FIFO serwera",
+      "server_fifo_placeholder": "Opcjonalna ścieżka --serverfifo",
+      "ip_family": "Rodzina IP",
+      "ip_auto": "Automatycznie",
+      "ipv4": "IPv4",
+      "ipv6": "IPv6",
+      "disconnect_timeout": "Limit czasu rozłączenia (sekundy)",
+      "disconnect_timeout_placeholder": "Opcjonalnie, np. 60",
+      "invalid_disconnect_timeout": "Podaj dodatni limit czasu rozłączenia w sekundach",
+      "tunnels": "Tunele lokalne (-t)",
+      "tunnels_placeholder": "Rozdzielone przecinkami, np. 8080:80, 127.0.0.1:5432:5432",
+      "reverse_tunnels": "Tunele zwrotne (-r)",
+      "reverse_tunnels_placeholder": "Rozdzielone przecinkami, np. 9000:3000, /tmp/a.sock:/tmp/b.sock",
+      "tunnels_hint": "Przekieruj porty TCP lub gniazda Unix przez połączenie ET.",
+      "invalid_tunnel": "Nieprawidłowa reguła tunelu ET (użyj local:remote, host:port:host:port lub /unix:/unix)",
+      "jumphost_enabled": "Użyj hosta przesiadkowego ET",
+      "jumphost_host": "Host przesiadkowy",
+      "jumphost_host_placeholder": "bastion.example.com",
+      "jumphost_ssh_port": "Port SSH hosta przesiadkowego",
+      "jumphost_et_port": "Port ET hosta przesiadkowego",
+      "jumphost_username": "Nazwa użytkownika hosta przesiadkowego",
+      "jumphost_server_executable": "Plik wykonywalny etterminal na hoście przesiadkowym",
+      "jumphost_server_fifo": "Ścieżka FIFO serwera na hoście przesiadkowym",
+      "jumphost_required": "Host i nazwa użytkownika hosta przesiadkowego są wymagane, gdy włączono host przesiadkowy ET",
+      "save_failed": "Nie udało się zapisać profilu Eternal Terminal",
+      "missing_credentials": "Brak poświadczeń Eternal Terminal"
+    }
+  },
+  "sessionManager": {
+    "et_profiles": {
+      "delete": "Usuń",
+      "delete_failed": "Nie udało się usunąć profilu Eternal Terminal",
+      "confirm_delete": "Usunąć profil Eternal Terminal „{{name}}”?",
+      "missing_credentials": "Ten profil Eternal Terminal nie ma zapisanych poświadczeń"
+    }
+  }
+}

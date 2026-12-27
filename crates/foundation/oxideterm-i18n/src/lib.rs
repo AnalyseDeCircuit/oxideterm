@@ -5,7 +5,7 @@ use flate2::read::ZlibDecoder;
 include!(concat!(env!("OUT_DIR"), "/catalogs.rs"));
 
 const ABSENT_ENTRY_LEN: u32 = u32::MAX;
-const LOCALE_COUNT: usize = 13;
+const LOCALE_COUNT: usize = 15;
 
 static KEY_TABLE: OnceLock<StringTable> = OnceLock::new();
 static LOCALE_TABLES: [OnceLock<StringTable>; LOCALE_COUNT] =
@@ -191,8 +191,10 @@ pub enum Locale {
     It,
     Ja,
     Ko,
+    Pl,
     PtBr,
     Tr,
+    Uk,
     Vi,
     ZhCn,
     ZhTw,
@@ -209,11 +211,13 @@ impl Locale {
             Self::It => 5,
             Self::Ja => 6,
             Self::Ko => 7,
-            Self::PtBr => 8,
-            Self::Tr => 9,
-            Self::Vi => 10,
-            Self::ZhCn => 11,
-            Self::ZhTw => 12,
+            Self::Pl => 8,
+            Self::PtBr => 9,
+            Self::Tr => 10,
+            Self::Uk => 11,
+            Self::Vi => 12,
+            Self::ZhCn => 13,
+            Self::ZhTw => 14,
         }
     }
 
@@ -227,8 +231,10 @@ impl Locale {
             Self::It => IT_BLOB,
             Self::Ja => JA_BLOB,
             Self::Ko => KO_BLOB,
+            Self::Pl => PL_BLOB,
             Self::PtBr => PT_BR_BLOB,
             Self::Tr => TR_BLOB,
+            Self::Uk => UK_BLOB,
             Self::Vi => VI_BLOB,
             Self::ZhCn => ZH_CN_BLOB,
             Self::ZhTw => ZH_TW_BLOB,
@@ -260,6 +266,8 @@ impl Locale {
                     PluralCategory::Other
                 }
             }
+            Self::Pl => cldr_polish_cardinal(count),
+            Self::Uk => cldr_east_slavic_cardinal(count),
         }
     }
 
@@ -273,6 +281,11 @@ impl Locale {
             Self::En | Self::De | Self::EsEs | Self::It | Self::FrFr | Self::PtBr => {
                 &[PluralCategory::One, PluralCategory::Other]
             }
+            Self::Pl | Self::Uk => &[
+                PluralCategory::One,
+                PluralCategory::Few,
+                PluralCategory::Many,
+            ],
         }
     }
 }
@@ -472,8 +485,10 @@ mod tests {
             Locale::It,
             Locale::Ja,
             Locale::Ko,
+            Locale::Pl,
             Locale::PtBr,
             Locale::Tr,
+            Locale::Uk,
             Locale::Vi,
             Locale::ZhCn,
             Locale::ZhTw,
@@ -610,7 +625,7 @@ mod tests {
             (122, Few),
         ];
         for (n, expected) in polish_cases {
-            assert_eq!(cldr_polish_cardinal(n), expected, "polish n={n}");
+            assert_eq!(Locale::Pl.plural_category(n), expected, "polish n={n}");
         }
 
         // East Slavic (ru/uk) CLDR integer cardinal boundaries (note 21 -> One, 11 -> Many).
@@ -632,7 +647,7 @@ mod tests {
             (122, Few),
         ];
         for (n, expected) in east_slavic_cases {
-            assert_eq!(cldr_east_slavic_cardinal(n), expected, "east_slavic n={n}");
+            assert_eq!(Locale::Uk.plural_category(n), expected, "uk n={n}");
         }
     }
 
@@ -669,6 +684,52 @@ mod tests {
             "2 transferts"
         );
 
+        // Polish resolves three cardinal forms (One / Few / Many) directly from catalog.
+        let pl = I18n::new(Locale::Pl);
+        assert_eq!(
+            pl.t_count("settings_view.sftp.transfer_count", 0),
+            "0 transferów"
+        );
+        assert_eq!(
+            pl.t_count("settings_view.sftp.transfer_count", 1),
+            "1 transfer"
+        );
+        assert_eq!(
+            pl.t_count("settings_view.sftp.transfer_count", 2),
+            "2 transfery"
+        );
+        assert_eq!(
+            pl.t_count("settings_view.sftp.transfer_count", 5),
+            "5 transferów"
+        );
+        assert_eq!(
+            pl.t_count("settings_view.sftp.transfer_count", 12),
+            "12 transferów"
+        );
+        assert_eq!(
+            pl.t_count("settings_view.sftp.transfer_count", 22),
+            "22 transfery"
+        );
+
+        // Ukrainian resolves East Slavic cardinal forms (note 21 -> One).
+        let uk = I18n::new(Locale::Uk);
+        assert_eq!(
+            uk.t_count("terminal.session_log.manager_count", 1),
+            "1 файл"
+        );
+        assert_eq!(
+            uk.t_count("terminal.session_log.manager_count", 2),
+            "2 файли"
+        );
+        assert_eq!(
+            uk.t_count("terminal.session_log.manager_count", 5),
+            "5 файлів"
+        );
+        assert_eq!(
+            uk.t_count("terminal.session_log.manager_count", 21),
+            "21 файл"
+        );
+
         // Single-key fallback stays compatible without requiring suffix splits.
         let zh = I18n::new(Locale::ZhCn);
         assert_eq!(
@@ -697,6 +758,8 @@ mod tests {
             ("language.vietnamese", "Tiếng Việt"),
             ("language.indonesian", "Bahasa Indonesia"),
             ("language.turkish", "Türkçe"),
+            ("language.polish", "Polski"),
+            ("language.ukrainian", "Українська"),
         ];
         let locales = [
             Locale::De,
@@ -707,8 +770,10 @@ mod tests {
             Locale::It,
             Locale::Ja,
             Locale::Ko,
+            Locale::Pl,
             Locale::PtBr,
             Locale::Tr,
+            Locale::Uk,
             Locale::Vi,
             Locale::ZhCn,
             Locale::ZhTw,

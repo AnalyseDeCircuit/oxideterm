@@ -1,0 +1,47 @@
+{
+  "terminal": {
+    "typeMosh": "Mosh"
+  },
+  "modals": {
+    "new_connection": {
+      "transport_mosh": "Mosh"
+    }
+  },
+  "mosh": {
+    "form": {
+      "title": "Nowe połączenie Mosh",
+      "description": "Otwiera mobilny terminal UTF-8. SSH służy wyłącznie do uruchomienia mosh-server; narzędzia SSH są niedostępne.",
+      "advanced": "Ustawienia Mosh",
+      "capability_hint": "Jedno połączenie otwiera jeden terminal. SFTP, IDE, przekierowanie portów i ponowne łączenie SSH są niedostępne.",
+      "jump_route_hint": "Hosty przesiadkowe są używane wyłącznie do uruchomienia SSH. Host i port UDP Mosh muszą być bezpośrednio osiągalne z tego urządzenia.",
+      "server_executable": "Plik wykonywalny mosh-server",
+      "server_executable_required": "Plik wykonywalny mosh-server jest wymagany",
+      "udp_host": "Nadpisanie hosta UDP",
+      "udp_host_placeholder": "Opcjonalny publiczny host lub adres IP",
+      "udp_port": "Port UDP lub zakres",
+      "udp_port_placeholder": "Automatycznie, 60001 lub 60000:61000",
+      "udp_port_hint": "Pozostaw puste, aby mosh-server automatycznie wybrał port UDP.",
+      "invalid_udp_port": "Podaj prawidłowy port UDP lub rosnący zakres",
+      "locale": "Zdalne ustawienia regionalne",
+      "locale_placeholder": "Opcjonalnie, np. pl_PL.UTF-8",
+      "ip_family": "Rodzina IP",
+      "ip_auto": "Automatycznie",
+      "ipv4": "IPv4",
+      "ipv6": "IPv6",
+      "prediction": "Lokalne przewidywanie",
+      "prediction_adaptive": "Adaptacyjne",
+      "prediction_always": "Zawsze",
+      "prediction_never": "Nigdy",
+      "save_failed": "Nie udało się zapisać profilu Mosh",
+      "missing_credentials": "Brak poświadczeń Mosh"
+    }
+  },
+  "sessionManager": {
+    "mosh_profiles": {
+      "delete": "Usuń",
+      "delete_failed": "Nie udało się usunąć profilu Mosh",
+      "confirm_delete": "Usunąć profil Mosh „{{name}}”?",
+      "missing_credentials": "Ten profil Mosh nie ma zapisanych poświadczeń"
+    }
+  }
+}

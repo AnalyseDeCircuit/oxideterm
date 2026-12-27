@@ -1,0 +1,25 @@
+{
+  "settings": {
+    "title": "Ustawienia",
+    "general": {
+      "title": "Ogólne",
+      "language": "Język",
+      "theme": "Motyw"
+    },
+    "terminal": {
+      "title": "Terminal",
+      "font_size": "Rozmiar czcionki",
+      "font_family": "Rodzina czcionek",
+      "selection_copy": "Kopiuj przy zaznaczeniu",
+      "paste_protection": "Ochrona przed wklejaniem"
+    },
+    "sidebar_ui": {
+      "title": "Interfejs paska bocznego",
+      "width": "Szerokość"
+    },
+    "toast": {
+      "renderer_changed": "Zmieniono renderer",
+      "renderer_changed_desc": "Renderer terminala zmieniono na {{renderer}}. Nowe terminale będą go używać, a istniejące pozostaną bez zmian."
+    }
+  }
+}

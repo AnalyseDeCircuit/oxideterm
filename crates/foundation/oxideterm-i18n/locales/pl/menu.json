@@ -1,0 +1,30 @@
+{
+  "menu": {
+    "app": "OxideTerm",
+    "services": "Usługi",
+    "new_terminal": "Nowy terminal",
+    "close_tab": "Zamknij kartę",
+    "show_main_window": "Pokaż okno główne",
+    "hide_main_window": "Ukryj okno główne",
+    "quit": "Zakończ OxideTerm",
+    "confirm_quit": "Zakończyć OxideTerm? Wszystkie aktywne sesje terminala i połączenia zostaną zamknięte.",
+    "unlock_to_finish_quit": "Odblokuj, aby zapisać lub odrzucić zmiany przed zakończeniem.",
+    "edit": "Edycja",
+    "cut": "Wytnij",
+    "copy": "Kopiuj",
+    "paste": "Wklej",
+    "find": "Znajdź",
+    "find_next": "Znajdź następne",
+    "find_previous": "Znajdź poprzednie",
+    "terminal": "Terminal",
+    "split_horizontal": "Podziel poziomo",
+    "split_vertical": "Podziel pionowo",
+    "close_pane": "Zamknij panel",
+    "window": "Okno",
+    "next_tab": "Następna karta",
+    "previous_tab": "Poprzednia karta",
+    "language": "Język",
+    "settings": "Ustawienia",
+    "view": "Widok"
+  }
+}
