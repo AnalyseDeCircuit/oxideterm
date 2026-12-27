@@ -211,14 +211,30 @@ impl WorkspaceApp {
         }
 
         let selected_is_default = selected_shell_id.as_deref() == default_shell_id.as_deref();
+        let modern = self.tokens.is_modern_shell();
+        let card_radius = if modern {
+            self.tokens.radii.modern_modal()
+        } else {
+            self.tokens.radii.lg
+        };
+        let card_border = if modern {
+            oxideterm_gpui_ui::surface::modern_popover_border_color(&self.tokens)
+        } else {
+            rgb(theme.border)
+        };
         let card = overlay_content_boundary(
             div()
                 .w(px(LOCAL_SHELL_LAUNCHER_WIDTH))
                 .max_w_full()
-                .rounded(px(self.tokens.radii.lg))
+                .rounded(px(card_radius))
+                .when(modern, |card| card.clip_rounded())
                 .border_1()
-                .border_color(rgb(theme.border))
-                .bg(rgb(theme.bg_panel))
+                .border_color(card_border)
+                .bg(rgb(if modern {
+                    theme.bg_elevated
+                } else {
+                    theme.bg_panel
+                }))
                 .shadow(oxideterm_gpui_ui::theme_overlay_shadow(&self.tokens))
                 .p(px(16.0))
                 .flex()

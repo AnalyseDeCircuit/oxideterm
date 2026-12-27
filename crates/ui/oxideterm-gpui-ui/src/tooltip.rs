@@ -60,7 +60,7 @@ pub fn tooltip_surface(
     };
     crate::surface::material_surface(tokens, div(), crate::surface::MaterialRole::Popover)
         .rounded(px(if modern {
-            tokens.radii.md.max(8.0)
+            tokens.radii.md
         } else {
             tokens.radii.sm
         }))
@@ -82,7 +82,7 @@ pub fn tooltip_surface(
                         div()
                             .ml_auto()
                             .rounded(px(if modern {
-                                tokens.radii.xs.max(4.0)
+                                tokens.radii.xs
                             } else {
                                 tokens.radii.xs
                             }))

@@ -1780,6 +1780,10 @@ impl WorkspaceApp {
             .when(self.version_migration.open, |root| {
                 root.child(self.render_version_migration_modal(window, cx))
             })
+            .at(DesktopPortal::ModernUiPrompt as u16)
+            .when(self.modern_ui_prompt_visible(), |root| {
+                root.child(self.render_modern_ui_prompt_modal(cx))
+            })
             .at(DesktopPortal::LegalNotice as u16)
             .when(
                 overlay_confirm_snapshot.as_ref().is_some_and(|snapshot| {

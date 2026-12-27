@@ -43,7 +43,7 @@ pub fn ai_tool_condensed_toggle(
         .items_center()
         .gap(px(tokens.spacing.one + tokens.spacing.one / 2.0))
         .rounded(px(if modern {
-            tokens.radii.md.max(8.0)
+            tokens.radii.md
         } else {
             tokens.radii.md
         }))
@@ -81,7 +81,7 @@ pub fn ai_tool_item(tokens: &ThemeTokens, call: &AiToolCallView) -> Div {
         .min_w_0()
         .overflow_hidden()
         .rounded(px(if modern {
-            tokens.radii.lg.max(10.0)
+            tokens.radii.lg
         } else {
             tokens.radii.sm
         }))
@@ -115,7 +115,7 @@ pub fn ai_tool_item_header(
         .px(px(if modern { 8.0 } else { tokens.spacing.one }))
         .py(px(if modern { 5.0 } else { tokens.spacing.one }))
         .rounded(px(if modern {
-            tokens.radii.md.max(8.0)
+            tokens.radii.md
         } else {
             tokens.radii.sm
         }))
@@ -224,7 +224,7 @@ pub fn ai_tool_approval_button(
         .items_center()
         .gap(px(tokens.spacing.one))
         .rounded(px(if modern {
-            tokens.radii.md.max(8.0)
+            tokens.radii.md
         } else {
             tokens.radii.md
         }))
@@ -294,7 +294,7 @@ pub fn ai_tool_pre(
         .overflow_hidden()
         .track_scroll(scroll_handle)
         .when(modern, |pre| {
-            pre.rounded(px(tokens.radii.md.max(8.0)))
+            pre.rounded(px(tokens.radii.md))
                 .border_1()
                 .border_color(crate::surface::control_border_color(tokens))
         })

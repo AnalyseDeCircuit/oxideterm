@@ -468,6 +468,9 @@ impl CloudSyncPageRenderer {
             cloud_sync_button_options(variant, disabled),
             listener,
         )
+        .when(self.tokens.is_modern_shell(), |button| {
+            button.rounded(px(self.tokens.radii.modern_capsule(30.0)))
+        })
         .into_any_element()
     }
 

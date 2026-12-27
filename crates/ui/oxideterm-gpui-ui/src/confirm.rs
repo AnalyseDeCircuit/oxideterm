@@ -1,3 +1,4 @@
+use crate::button::button_focus_visible;
 use gpui::{
     AnyElement, App, MouseButton, MouseDownEvent, ParentElement, Styled, Window, div, point,
     prelude::*, px, rgb, rgba, svg,
@@ -257,18 +258,202 @@ pub fn confirm_dialog_with_focus_motion(
     let visible = phase == crate::motion::ExitPhase::Visible;
     let modern = tokens.is_modern_shell();
     let dialog_radius = if modern {
-        tokens.radii.lg.max(12.0)
+        tokens.radii.modern_confirm()
     } else {
         tokens.radii.lg
     };
     let dialog_border = if modern {
         if theme.is_light() {
-            rgba((theme.border_strong << 8) | 0xb8)
+            rgba(0x0f172a1c)
         } else {
             rgba(0xffffff22)
         }
     } else {
         rgba((theme.border << 8) | CONFIRM_BORDER_ALPHA)
+    };
+    let footer = if modern {
+        let is_light = theme.is_light();
+        let button_height = 36.0;
+        let button_radius = tokens.radii.modern_capsule(button_height);
+        let cancel_bg = if is_light {
+            rgba(0x0f172a0f)
+        } else {
+            rgba(0xffffff17)
+        };
+        let cancel_hover = if is_light {
+            rgba(0x0f172a18)
+        } else {
+            rgba(0xffffff24)
+        };
+        let cancel_border = if is_light {
+            rgba(0x0f172a14)
+        } else {
+            rgba(0xffffff14)
+        };
+        let r = ((accent >> 16) & 0xff) as f32 / 255.0;
+        let g = ((accent >> 8) & 0xff) as f32 / 255.0;
+        let b = (accent & 0xff) as f32 / 255.0;
+        let confirm_fg = if 0.2126 * r + 0.7152 * g + 0.0722 * b >= 0.62 {
+            rgb(0x111111)
+        } else {
+            rgb(0xffffff)
+        };
+        let confirm_hover_bg = rgba((accent << 8) | 0xe3);
+
+        div()
+            .w_full()
+            .px(px(20.0))
+            .pb(px(20.0))
+            .flex()
+            .flex_row()
+            .gap(px(10.0))
+            .child(
+                button_focus_visible(
+                    tokens,
+                    div()
+                        .flex_1()
+                        .h(px(button_height))
+                        .px(px(14.0))
+                        .rounded(px(button_radius))
+                        .border_1()
+                        .border_color(cancel_border)
+                        .bg(cancel_bg)
+                        .hover(move |style| style.bg(cancel_hover))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .text_size(px(tokens.metrics.ui_text_sm))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rgb(theme.text_heading))
+                        .whitespace_nowrap()
+                        .child(view.cancel_label),
+                    focused_action == Some(ConfirmDialogAction::Cancel),
+                )
+                .id(gpui::ElementId::NamedChild(
+                    std::sync::Arc::new(id.clone()),
+                    "cancel".into(),
+                ))
+                .active(|style| style.opacity(0.76))
+                .role(gpui::Role::Button)
+                .debug_selector({
+                    let id = id.clone();
+                    move || format!("{id}-cancel")
+                })
+                .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                    on_cancel(event, window, cx);
+                }),
+            )
+            .child(
+                button_focus_visible(
+                    tokens,
+                    div()
+                        .flex_1()
+                        .h(px(button_height))
+                        .px(px(14.0))
+                        .rounded(px(button_radius))
+                        .bg(rgb(accent))
+                        .hover(move |style| style.bg(confirm_hover_bg))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .text_size(px(tokens.metrics.ui_text_sm))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(confirm_fg)
+                        .whitespace_nowrap()
+                        .child(view.confirm_label),
+                    focused_action == Some(ConfirmDialogAction::Confirm),
+                )
+                .id(gpui::ElementId::NamedChild(
+                    std::sync::Arc::new(id.clone()),
+                    "confirm".into(),
+                ))
+                .active(|style| style.opacity(0.76))
+                .role(gpui::Role::Button)
+                .debug_selector({
+                    let id = id.clone();
+                    move || format!("{id}-confirm")
+                })
+                .on_mouse_down(MouseButton::Left, on_confirm),
+            )
+    } else {
+        div()
+            .w_full()
+            .flex()
+            // Tauri clips split footer button backgrounds through
+            // DialogContent's rounded overflow-hidden surface.
+            // GPUI needs the footer row to own that bottom clip too.
+            .rounded_b(px(rounded_shell_child_radius(tokens.radii.lg)))
+            .overflow_hidden()
+            .border_t_1()
+            .border_color(rgba((theme.border << 8) | CONFIRM_DIVIDER_ALPHA))
+            .child(
+                split_footer_button(
+                    tokens,
+                    view.cancel_label,
+                    SplitFooterButtonOptions {
+                        text_color: rgb(theme.text_muted),
+                        hover_text_color: rgb(theme.text),
+                        hover_background: rgb(theme.bg_hover),
+                        font_weight: gpui::FontWeight::MEDIUM,
+                        focus_visible: focused_action == Some(ConfirmDialogAction::Cancel),
+                        right_separator: true,
+                        separator_color: Some(rgba((theme.border << 8) | CONFIRM_DIVIDER_ALPHA)),
+                        disabled: false,
+                        loading: false,
+                        height: Some(CONFIRM_ACTION_HEIGHT),
+                        padding_y: None,
+                        font_size: Some(tokens.metrics.ui_text_sm),
+                        edge: SplitFooterButtonEdge::Left,
+                    },
+                )
+                .id(gpui::ElementId::NamedChild(
+                    std::sync::Arc::new(id.clone()),
+                    "cancel".into(),
+                ))
+                .active(|style| style.opacity(0.76))
+                .role(gpui::Role::Button)
+                .debug_selector({
+                    let id = id.clone();
+                    move || format!("{id}-cancel")
+                })
+                .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                    on_cancel(event, window, cx);
+                }),
+            )
+            .child(
+                split_footer_button(
+                    tokens,
+                    view.confirm_label,
+                    SplitFooterButtonOptions {
+                        text_color: rgb(confirm_color),
+                        hover_text_color: rgb(confirm_hover_color),
+                        hover_background: rgba((accent << 8) | CONFIRM_ACTION_HOVER_ALPHA),
+                        font_weight: gpui::FontWeight::SEMIBOLD,
+                        focus_visible: focused_action == Some(ConfirmDialogAction::Confirm),
+                        right_separator: false,
+                        separator_color: None,
+                        disabled: false,
+                        loading: false,
+                        height: Some(CONFIRM_ACTION_HEIGHT),
+                        padding_y: None,
+                        font_size: Some(tokens.metrics.ui_text_sm),
+                        edge: SplitFooterButtonEdge::Right,
+                    },
+                )
+                .id(gpui::ElementId::NamedChild(
+                    std::sync::Arc::new(id.clone()),
+                    "confirm".into(),
+                ))
+                .active(|style| style.opacity(0.76))
+                .role(gpui::Role::Button)
+                .debug_selector({
+                    let id = id.clone();
+                    move || format!("{id}-confirm")
+                })
+                .on_mouse_down(MouseButton::Left, on_confirm),
+            )
     };
     let card =
         crate::surface::material_surface(tokens, div(), crate::surface::MaterialRole::Dialog)
@@ -295,9 +480,13 @@ pub fn confirm_dialog_with_focus_motion(
                     .flex_col()
                     .items_center()
                     .gap(px(CONFIRM_BODY_GAP))
-                    .px(px(CONFIRM_BODY_PAD_X))
-                    .pt(px(CONFIRM_BODY_PAD_TOP))
-                    .pb(px(CONFIRM_BODY_PAD_BOTTOM))
+                    .px(px(if modern { 22.0 } else { CONFIRM_BODY_PAD_X }))
+                    .pt(px(if modern { 24.0 } else { CONFIRM_BODY_PAD_TOP }))
+                    .pb(px(if modern {
+                        18.0
+                    } else {
+                        CONFIRM_BODY_PAD_BOTTOM
+                    }))
                     .child(
                         div()
                             .size(px(CONFIRM_ICON_WRAPPER_SIZE))
@@ -305,8 +494,11 @@ pub fn confirm_dialog_with_focus_motion(
                             .items_center()
                             .justify_center()
                             .rounded_full()
-                            .border_1()
-                            .border_color(rgba((accent << 8) | CONFIRM_ICON_RING_ALPHA))
+                            .when(!modern, |badge| {
+                                badge
+                                    .border_1()
+                                    .border_color(rgba((accent << 8) | CONFIRM_ICON_RING_ALPHA))
+                            })
                             .bg(rgba((accent << 8) | CONFIRM_ICON_BG_ALPHA))
                             .child(
                                 svg()
@@ -318,9 +510,17 @@ pub fn confirm_dialog_with_focus_motion(
                     .child(
                         div()
                             .text_align(gpui::TextAlign::Center)
-                            .text_size(px(tokens.metrics.ui_text_sm))
+                            .text_size(px(if modern {
+                                tokens.metrics.ui_text_sm + 1.0
+                            } else {
+                                tokens.metrics.ui_text_sm
+                            }))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgb(theme.text))
+                            .text_color(rgb(if modern {
+                                theme.text_heading
+                            } else {
+                                theme.text
+                            }))
                             .child(view.title),
                     )
                     .when_some(view.description, |body, description| {
@@ -333,89 +533,7 @@ pub fn confirm_dialog_with_focus_motion(
                         )
                     }),
             )
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    // Tauri clips split footer button backgrounds through
-                    // DialogContent's rounded overflow-hidden surface.
-                    // GPUI needs the footer row to own that bottom clip too.
-                    .rounded_b(px(rounded_shell_child_radius(tokens.radii.lg)))
-                    .overflow_hidden()
-                    .border_t_1()
-                    .border_color(rgba((theme.border << 8) | CONFIRM_DIVIDER_ALPHA))
-                    .child(
-                        split_footer_button(
-                            tokens,
-                            view.cancel_label,
-                            SplitFooterButtonOptions {
-                                text_color: rgb(theme.text_muted),
-                                hover_text_color: rgb(theme.text),
-                                hover_background: rgb(theme.bg_hover),
-                                font_weight: gpui::FontWeight::MEDIUM,
-                                focus_visible: focused_action == Some(ConfirmDialogAction::Cancel),
-                                right_separator: true,
-                                separator_color: Some(rgba(
-                                    (theme.border << 8) | CONFIRM_DIVIDER_ALPHA,
-                                )),
-                                disabled: false,
-                                loading: false,
-                                height: Some(CONFIRM_ACTION_HEIGHT),
-                                padding_y: None,
-                                font_size: Some(tokens.metrics.ui_text_sm),
-                                edge: SplitFooterButtonEdge::Left,
-                            },
-                        )
-                        .id(gpui::ElementId::NamedChild(
-                            std::sync::Arc::new(id.clone()),
-                            "cancel".into(),
-                        ))
-                        .active(|style| style.opacity(0.76))
-                        .role(gpui::Role::Button)
-                        .debug_selector({
-                            let id = id.clone();
-                            move || format!("{id}-cancel")
-                        })
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            move |event, window, cx| {
-                                on_cancel(event, window, cx);
-                            },
-                        ),
-                    )
-                    .child(
-                        split_footer_button(
-                            tokens,
-                            view.confirm_label,
-                            SplitFooterButtonOptions {
-                                text_color: rgb(confirm_color),
-                                hover_text_color: rgb(confirm_hover_color),
-                                hover_background: rgba((accent << 8) | CONFIRM_ACTION_HOVER_ALPHA),
-                                font_weight: gpui::FontWeight::SEMIBOLD,
-                                focus_visible: focused_action == Some(ConfirmDialogAction::Confirm),
-                                right_separator: false,
-                                separator_color: None,
-                                disabled: false,
-                                loading: false,
-                                height: Some(CONFIRM_ACTION_HEIGHT),
-                                padding_y: None,
-                                font_size: Some(tokens.metrics.ui_text_sm),
-                                edge: SplitFooterButtonEdge::Right,
-                            },
-                        )
-                        .id(gpui::ElementId::NamedChild(
-                            std::sync::Arc::new(id.clone()),
-                            "confirm".into(),
-                        ))
-                        .active(|style| style.opacity(0.76))
-                        .role(gpui::Role::Button)
-                        .debug_selector({
-                            let id = id.clone();
-                            move || format!("{id}-confirm")
-                        })
-                        .on_mouse_down(MouseButton::Left, on_confirm),
-                    ),
-            );
+            .child(footer);
     // Keep scrim dim and foreground card on independent tracks so outside
     // dismissal works on frame 0 while the card rises with un-multiplied shadow.
     staged_overlay_root()

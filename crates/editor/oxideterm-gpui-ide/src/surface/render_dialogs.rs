@@ -445,6 +445,22 @@ impl IdeSurface {
             .iter()
             .map(|group| group.matches.len())
             .sum::<usize>();
+        let modern = tokens.is_modern_shell();
+        let panel_radius = if modern {
+            tokens.radii.modern_palette()
+        } else {
+            tokens.radii.md
+        };
+        let panel_border = if modern {
+            oxideterm_gpui_ui::surface::modern_popover_border_color(&tokens)
+        } else {
+            rgb(tokens.ui.border)
+        };
+        let header_divider = if modern {
+            oxideterm_gpui_ui::surface::hairline_divider_color(&tokens, false)
+        } else {
+            rgb(tokens.ui.border)
+        };
         let panel = div()
             .debug_selector(|| "ide-project-search-panel".into())
             .absolute()
@@ -455,10 +471,15 @@ impl IdeSurface {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .rounded(px(tokens.radii.md))
+            .rounded(px(panel_radius))
+            .when(modern, |panel| panel.clip_rounded())
             .border_1()
-            .border_color(rgb(tokens.ui.border))
-            .bg(rgb(tokens.ui.bg))
+            .border_color(panel_border)
+            .bg(rgb(if modern {
+                tokens.ui.bg_elevated
+            } else {
+                tokens.ui.bg
+            }))
             .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(&tokens))
             .occlude()
             .child(
@@ -469,7 +490,7 @@ impl IdeSurface {
                     .items_center()
                     .gap_2()
                     .border_b_1()
-                    .border_color(rgb(tokens.ui.border))
+                    .border_color(header_divider)
                     .child(self.icon("lucide/search.svg", 15.0, tokens.ui.text_muted))
                     .child(IdeSurfaceInputElement::new(
                         text_input_control(

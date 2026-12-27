@@ -381,6 +381,22 @@ impl WorkspaceApp {
                 },
             ));
 
+        let modern = self.tokens.is_modern_shell();
+        let popover_radius = if modern {
+            self.tokens.radii.modern_menu()
+        } else {
+            self.tokens.radii.lg
+        };
+        let popover_border = if modern {
+            oxideterm_gpui_ui::surface::modern_popover_border_color(&self.tokens)
+        } else {
+            rgb(theme.border)
+        };
+        let header_divider = if modern {
+            oxideterm_gpui_ui::surface::hairline_divider_color(&self.tokens, false)
+        } else {
+            rgb(theme.border)
+        };
         let popover = position_detached_local_terminals_popover(
             div(),
             self.settings_store.settings().sidebar_ui.swap_sidebars,
@@ -388,9 +404,10 @@ impl WorkspaceApp {
         )
         .w(px(DETACHED_TERMINAL_POPOVER_WIDTH))
         .overflow_hidden()
-        .rounded(px(self.tokens.radii.lg))
+        .rounded(px(popover_radius))
+        .when(modern, |popover| popover.clip_rounded())
         .border_1()
-        .border_color(rgb(theme.border))
+        .border_color(popover_border)
         .bg(rgba(
             (theme.bg_elevated << 8) | DETACHED_TERMINAL_POPOVER_ALPHA,
         ))
@@ -403,10 +420,10 @@ impl WorkspaceApp {
                 .items_center()
                 .justify_between()
                 .border_b_1()
-                .border_color(rgb(theme.border))
+                .border_color(header_divider)
                 // Browser popovers clip the painted header through the
                 // parent radius; GPUI must align to the inner border curve.
-                .rounded_t(px(rounded_shell_child_radius(self.tokens.radii.lg)))
+                .rounded_t(px(rounded_shell_child_radius(popover_radius)))
                 .bg(rgba((theme.bg << 8) | DETACHED_TERMINAL_HEADER_ALPHA))
                 .px(px(12.0))
                 .py(px(8.0))

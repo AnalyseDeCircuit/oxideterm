@@ -51,6 +51,7 @@ mod root {
     pub(super) mod host_tools;
     pub(super) mod init;
     pub(super) mod modal_owner;
+    pub(super) mod modern_ui_prompt;
     pub(super) mod render;
     pub(super) mod runtime_settings;
     #[cfg(test)]
@@ -439,6 +440,7 @@ pub(crate) struct WorkspaceApp {
         Entity<oxideterm_gpui_shell::palette::ShellPalette<command_palette::PaletteAction>>,
     _command_palette_observation: Subscription,
     version_migration: VersionMigrationState,
+    modern_ui_prompt_open: bool,
     onboarding: OnboardingState,
     onboarding_view: Entity<oxideterm_gpui_onboarding::OnboardingView>,
     shortcuts_modal: ShortcutsModalState,

@@ -94,7 +94,9 @@ impl Favorites<'_> {
                 .id("quick-bar-category")
                 .w(px(selector_width))
                 .h(px(28.0))
-                .when(modern, |trigger| trigger.rounded(px(8.0)))
+                .when(modern, |trigger| {
+                    trigger.rounded(px(self.tokens.radii.modern_row()))
+                })
                 .flex_none()
                 .role(gpui::Role::Button)
                 .aria_label(label)
@@ -147,7 +149,7 @@ impl Favorites<'_> {
                         .when(modern, |tag| {
                             tag.px(px(6.0))
                                 .h(px(22.0))
-                                .rounded(px(6.0))
+                                .rounded(px(self.tokens.radii.sm))
                                 .bg(oxideterm_gpui_ui::control_soft_fill_color(&self.tokens))
                         })
                         .text_size(px(10.0))

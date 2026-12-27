@@ -26,10 +26,11 @@ pub(crate) struct MenuChromeSpec {
 
 pub(crate) fn menu_chrome_spec(tokens: &ThemeTokens) -> MenuChromeSpec {
     if tokens.is_modern_shell() {
+        let surface_radius = tokens.radii.modern_menu();
+        let padding = tokens.metrics.ui_menu_padding.max(5.0);
         return MenuChromeSpec {
-            // 10px outer shell minus 4px container padding yields an exact 6px concentric item radius.
-            surface_radius: tokens.radii.lg.max(10.0),
-            item_radius: tokens.radii.sm.max(6.0),
+            surface_radius,
+            item_radius: oxideterm_theme::UiRadii::modern_concentric(surface_radius, padding),
         };
     }
     MenuChromeSpec {
@@ -143,7 +144,7 @@ pub enum MenuItemKind {
 
 pub fn menu_content(tokens: &ThemeTokens) -> Div {
     let padding = if tokens.is_modern_shell() {
-        tokens.metrics.ui_menu_padding.max(6.0)
+        tokens.metrics.ui_menu_padding.max(5.0)
     } else {
         tokens.metrics.ui_menu_padding
     };

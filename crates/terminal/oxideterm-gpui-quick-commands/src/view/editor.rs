@@ -20,7 +20,7 @@ impl QuickCommandsView {
             rgba((theme.border << 8) | 0x80)
         };
         let chip_radius = if modern {
-            self.tokens.radii.md.max(8.0)
+            self.tokens.radii.md
         } else {
             self.tokens.radii.md
         };
@@ -256,7 +256,7 @@ impl QuickCommandsView {
             rgba((theme.border << 8) | 0x80)
         };
         let chip_radius = if modern {
-            self.tokens.radii.md.max(8.0)
+            self.tokens.radii.md
         } else {
             self.tokens.radii.md
         };
@@ -684,7 +684,7 @@ impl QuickCommandsView {
             rows = rows.child(
                 div()
                     .rounded(px(if modern {
-                        self.tokens.radii.md.max(8.0)
+                        self.tokens.radii.md
                     } else {
                         self.tokens.radii.md
                     }))
@@ -930,7 +930,7 @@ impl QuickCommandsView {
             .flex_none()
             .p(px(QUICK_COMMAND_TEXTAREA_VERTICAL_PADDING))
             .rounded(px(if modern {
-                self.tokens.radii.md.max(8.0)
+                self.tokens.radii.md
             } else {
                 self.tokens.radii.md
             }))

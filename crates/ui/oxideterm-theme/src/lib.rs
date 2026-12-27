@@ -561,6 +561,65 @@ impl UiRadii {
             active_indicator: 2.0,
         }
     }
+
+    /// Scales a Modern-shell corner radius calibrated for the default `6px`
+    /// `border_radius` setting (where `apply_shell_style(Modern)` sets
+    /// `radii.md = 8px`) proportionally across `0..=16px`, yielding true sharp
+    /// corners at `0px` and capping cleanly at `max_px`.
+    pub fn modern_scaled(&self, default_px: f32, max_px: f32) -> f32 {
+        if self.md <= 0.0 {
+            return 0.0;
+        }
+        ((self.md / 8.0) * default_px).min(max_px)
+    }
+
+    /// Concentric inner radius for a child inset by `padding_px` inside an
+    /// outer Modern surface with `outer_radius`.
+    pub fn modern_concentric(outer_radius: f32, padding_px: f32) -> f32 {
+        (outer_radius - padding_px).max(0.0)
+    }
+
+    /// Sidebar rows, rail pills, and compact controls (8px at default 6px).
+    pub fn modern_row(&self) -> f32 {
+        self.modern_scaled(8.0, 14.0)
+    }
+
+    /// Context menus and dropdown surfaces (14px at default 6px).
+    pub fn modern_menu(&self) -> f32 {
+        self.modern_scaled(14.0, 20.0)
+    }
+
+    /// Multi-line toast cards (16px at default 6px).
+    pub fn modern_toast(&self) -> f32 {
+        self.modern_scaled(16.0, 22.0)
+    }
+
+    /// Single-line pill toast cards (20px at default 6px).
+    pub fn modern_toast_pill(&self) -> f32 {
+        self.modern_scaled(20.0, 26.0)
+    }
+
+    /// Command palette surfaces (20px at default 6px).
+    pub fn modern_palette(&self) -> f32 {
+        self.modern_scaled(20.0, 26.0)
+    }
+
+    /// Standard modal and form sheets (22px at default 6px).
+    pub fn modern_modal(&self) -> f32 {
+        self.modern_scaled(22.0, 28.0)
+    }
+
+    /// Compact confirmation alerts (26px at default 6px).
+    pub fn modern_confirm(&self) -> f32 {
+        self.modern_scaled(26.0, 32.0)
+    }
+
+    /// Concentric capsule radius for a button of `height_px`: reaches a full
+    /// capsule (`height / 2`) at default `6px` and scales smoothly to `0px`.
+    pub fn modern_capsule(&self, height_px: f32) -> f32 {
+        let half = (height_px * 0.5).max(0.0);
+        self.modern_scaled(half, half)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -754,6 +813,17 @@ impl ThemeTokens {
         self.shell_style.is_modern()
     }
 
+    /// Scales a Modern-calibrated corner radius regardless of whether the
+    /// current window is in Classic (`radii.md == 6px` at default) or Modern
+    /// (`radii.md == 8px` at default), avoiding radius jumps during live previews.
+    pub fn modern_scaled_radius(&self, default_px: f32, max_px: f32) -> f32 {
+        if self.radii.md <= 0.0 {
+            return 0.0;
+        }
+        let baseline = if self.is_modern_shell() { 8.0 } else { 6.0 };
+        ((self.radii.md / baseline) * default_px).min(max_px)
+    }
+
     pub fn apply_shell_style(&mut self, style: UiShellStyle) {
         self.shell_style = style;
         if style.is_modern() {
@@ -764,14 +834,14 @@ impl ThemeTokens {
             self.metrics.titlebar_height = unified_height;
             self.metrics.traffic_light_y =
                 ((unified_height - self.metrics.traffic_light_diameter) / 2.0).round();
-            // Lift Modern control radii to a crisp 4 / 6 / 8 / 10 ladder unless the
-            // user explicitly selected sharp 0px corners.
-            if self.radii.md > 0.0 {
-                self.radii.xs = self.radii.xs.max(4.0);
-                self.radii.sm = self.radii.sm.max(6.0);
-                self.radii.md = self.radii.md.max(8.0);
-                self.radii.lg = self.radii.lg.max(10.0);
-            }
+            // Scale Modern control radii proportionally from the user's
+            // `border_radius` (`0..=16px`, calibrated to 4 / 6 / 8 / 12 at default
+            // 6px) so every slider position responds smoothly and 0px stays sharp.
+            let scale = (self.radii.md / 6.0).max(0.0);
+            self.radii.xs = (scale * 4.0).min(10.0);
+            self.radii.sm = (scale * 6.0).min(12.0);
+            self.radii.md = (scale * 8.0).min(16.0);
+            self.radii.lg = (scale * 12.0).min(20.0);
             // Carve an unmistakable surface step between the matte outer chrome
             // (`bg_panel` / `shell_bg`) and the elevated rounded workspace sheet
             // (`bg` / `bg_card`) across all light and dark palettes.

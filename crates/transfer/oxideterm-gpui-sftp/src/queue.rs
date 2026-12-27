@@ -1045,7 +1045,7 @@ impl<R: Clone + Hash + Eq + 'static> SftpQueueView<R> {
                 sftp_bg(theme.bg, has_background)
             })
             .when(modern, |el| {
-                el.rounded(px(self.frame.tokens.radii.lg.max(10.0)))
+                el.rounded(px(self.frame.tokens.radii.lg))
                     .overflow_hidden()
                     .clip_rounded()
                     .border_1()

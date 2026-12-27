@@ -487,7 +487,7 @@ impl ForwardsView {
             .child({
                 let modern = self.tokens.is_modern_shell();
                 let card_radius = if modern {
-                    self.tokens.radii.lg.max(10.0)
+                    self.tokens.radii.lg
                 } else {
                     self.tokens.radii.lg
                 };

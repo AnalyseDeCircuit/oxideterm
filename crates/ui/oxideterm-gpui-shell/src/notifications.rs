@@ -641,7 +641,7 @@ impl NotificationFrame {
             .mb_2()
             .p(px(if modern { 10.0 } else { 8.0 }))
             .rounded(px(if modern {
-                self.tokens.radii.lg.max(10.0)
+                self.tokens.radii.lg
             } else {
                 self.tokens.radii.md
             }))

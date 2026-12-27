@@ -115,6 +115,12 @@ impl WorkspaceApp {
             .is_some_and(|pane| pane.read(cx).recording_interrupted());
         // Clear the top-right terminal search bar when both are open at once.
         let top_offset = if self.search_visible(cx) { 64.0 } else { 12.0 };
+        let modern = self.tokens.is_modern_shell();
+        let pill_radius = if modern {
+            self.tokens.radii.modern_toast_pill()
+        } else {
+            self.tokens.radii.lg
+        };
         div()
             .absolute()
             .top(px(top_offset))
@@ -122,7 +128,8 @@ impl WorkspaceApp {
             .flex()
             .items_center()
             .gap(px(8.0))
-            .rounded_lg()
+            .rounded(px(pill_radius))
+            .when(modern, |el| el.clip_rounded())
             .border_1()
             .border_color(rgba((theme.error << 8) | 0x59))
             .bg(rgba((theme.bg_elevated << 8) | 0xe6))
@@ -286,7 +293,7 @@ impl WorkspaceApp {
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .rounded_md()
+                                        .rounded(px(self.tokens.radii.sm))
                                         .cursor_pointer()
                                         .bg(if player.search_visible {
                                             rgb(theme.bg_hover)
@@ -334,7 +341,7 @@ impl WorkspaceApp {
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .rounded_md()
+                                        .rounded(px(self.tokens.radii.sm))
                                         .cursor_pointer()
                                         .hover(move |style| style.bg(rgb(theme.bg_hover)))
                                         .on_mouse_down(
@@ -380,7 +387,7 @@ impl WorkspaceApp {
                                                         .min_w(px(0.0))
                                                         .flex()
                                                         .items_center()
-                                                        .rounded_md()
+                                                        .rounded(px(self.tokens.radii.md))
                                                         .border_1()
                                                         .border_color(if player.search_focused {
                                                             rgba((theme.accent << 8) | 0x80)
@@ -489,7 +496,7 @@ impl WorkspaceApp {
                                                     .flex()
                                                     .items_center()
                                                     .gap(px(8.0))
-                                                    .rounded_md()
+                                                    .rounded(px(self.tokens.radii.sm))
                                                     .px(px(6.0))
                                                     .cursor_pointer()
                                                     .hover(move |style| {

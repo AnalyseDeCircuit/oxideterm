@@ -77,20 +77,35 @@ impl IdeSurface {
             .as_ref()
             .map(|branch| self.labels.status_git_branch.replace("{{branch}}", branch));
         let dirty_label = (dirty_count > 0).then(|| self.labels.status_unsaved_count(dirty_count));
+        let modern = self.tokens.is_modern_shell();
         div()
             .flex_none()
             .h(px(oxideterm_gpui_ui::WORKSPACE_STATUS_BAR_HEIGHT))
-            .px_2()
+            .px(px(if modern { 12.0 } else { 8.0 }))
             .flex()
             .items_center()
             .justify_between()
             .border_t_1()
-            .border_color(oxideterm_gpui_ui::chrome_seam_color(
-                &self.tokens,
-                self.runtime_settings.background_active,
-            ))
+            .border_color(if modern {
+                oxideterm_gpui_ui::hairline_divider_color(
+                    &self.tokens,
+                    self.runtime_settings.background_active,
+                )
+            } else {
+                oxideterm_gpui_ui::chrome_seam_color(
+                    &self.tokens,
+                    self.runtime_settings.background_active,
+                )
+            })
             .bg(if self.runtime_settings.background_active {
-                rgba((self.tokens.ui.bg_panel << 8) | IDE_BG_ACTIVE_THEME_ALPHA)
+                let surface = if modern {
+                    self.tokens.ui.bg
+                } else {
+                    self.tokens.ui.bg_panel
+                };
+                rgba((surface << 8) | IDE_BG_ACTIVE_THEME_ALPHA)
+            } else if modern {
+                rgb(self.tokens.ui.bg)
             } else {
                 rgb(self.tokens.ui.bg_panel)
             })

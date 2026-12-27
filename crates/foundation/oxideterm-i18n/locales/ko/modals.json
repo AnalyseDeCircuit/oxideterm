@@ -875,6 +875,13 @@
       "windows_admin_caveat": "Windows OpenSSH: 관리자 계정은 사용자 .ssh 폴더 대신 제한된 ACL이 적용된 C:\\ProgramData\\ssh\\administrators_authorized_keys를 사용합니다.",
       "switch_auth": "저장된 연결을 이 키 인증으로 전환",
       "switched_auth": "저장된 연결을 이 관리 키로 전환했습니다."
+    },
+    "modern_ui_prompt": {
+      "title": "새로운 모던 인터페이스",
+      "subtitle_classic": "현재 클래식 스타일입니다. 아래 미리보기를 눌러 비교해 보세요.",
+      "subtitle_modern": "모던 스타일을 미리 보는 중입니다. 설정 → 모양에서 언제든 변경할 수 있습니다.",
+      "keep_classic": "클래식 유지",
+      "use_modern": "모던 사용"
     }
   },
   "export": {

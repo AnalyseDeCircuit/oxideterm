@@ -875,6 +875,13 @@
       "windows_admin_caveat": "Windows OpenSSH 提示：管理员账户默认读取 C:\\ProgramData\\ssh\\administrators_authorized_keys（且需严格 ACL 权限），而非用户目录下的 .ssh\\authorized_keys。",
       "switch_auth": "将该已保存连接切换为托管密钥认证",
       "switched_auth": "已将该连接切换为托管密钥认证。"
+    },
+    "modern_ui_prompt": {
+      "title": "全新现代界面",
+      "subtitle_classic": "当前为经典外观，点击下方缩略图可实时预览",
+      "subtitle_modern": "已实时预览现代外观，随时可在「设置 → 外观」切换",
+      "keep_classic": "保持经典",
+      "use_modern": "使用现代风格"
     }
   },
   "export": {

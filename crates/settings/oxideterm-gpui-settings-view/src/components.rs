@@ -73,9 +73,9 @@ impl SettingsComponents<'_> {
             .w_full()
             .min_w(px(0.0))
             .rounded(px(if modern {
-                self.tokens.radii.lg.max(10.0)
+                self.tokens.radii.lg
             } else {
-                self.tokens.radii.lg.max(10.0)
+                self.tokens.radii.lg
             }))
             .border_1()
             .border_color(if modern {

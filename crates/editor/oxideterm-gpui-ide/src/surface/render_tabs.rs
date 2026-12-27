@@ -128,7 +128,7 @@ impl IdeSurface {
                 })
                 .when(modern, |tab| {
                     tab.h(px((IDE_WORKSPACE_HEADER_HEIGHT - 8.0).max(24.0)))
-                        .rounded(px(8.0))
+                        .rounded(px(self.tokens.radii.modern_row()))
                         .when(active, |tab| {
                             tab.border_1().border_color(modern_active_border).shadow(
                                 oxideterm_gpui_ui::surface::modern_pill_shadow(&self.tokens),

@@ -286,7 +286,7 @@ impl TerminalTriggerPage<'_> {
         div()
             .w_full()
             .rounded(px(if modern {
-                self.tokens.radii.lg.max(12.0)
+                self.tokens.radii.lg
             } else {
                 self.tokens.radii.md
             }))
@@ -1454,7 +1454,7 @@ impl TerminalTriggerPage<'_> {
                                 .w(px(16.0))
                                 .h(px(16.0))
                                 .flex_none()
-                                .rounded(px(4.0))
+                                .rounded(px(self.tokens.radii.sm))
                                 .border_1()
                                 .border_color(if checked {
                                     rgb(self.tokens.ui.accent)

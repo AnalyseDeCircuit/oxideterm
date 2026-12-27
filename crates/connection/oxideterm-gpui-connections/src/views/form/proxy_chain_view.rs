@@ -1853,7 +1853,7 @@ impl ConnectionFormView {
         let light = theme.is_light();
         let modern = self.tokens.is_modern_shell();
         let top_radius = oxideterm_gpui_ui::modal::rounded_shell_child_radius(if modern {
-            self.tokens.radii.lg.max(12.0)
+            self.tokens.radii.lg
         } else {
             self.tokens.radii.lg
         });
@@ -2492,7 +2492,7 @@ impl ConnectionFormView {
                     "proxy-chain-collapsed"
                 })
                 .rounded(px(if self.tokens.is_modern_shell() {
-                    self.tokens.radii.lg.max(10.0)
+                    self.tokens.radii.lg
                 } else {
                     self.tokens.radii.md
                 }))
@@ -2964,7 +2964,7 @@ impl ConnectionFormView {
                     })
                     .bg(rgb(theme.bg_card))
                     .rounded(px(if self.tokens.is_modern_shell() {
-                        self.tokens.radii.lg.max(10.0)
+                        self.tokens.radii.lg
                     } else {
                         self.tokens.radii.md
                     }))

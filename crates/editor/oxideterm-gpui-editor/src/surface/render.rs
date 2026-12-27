@@ -1159,10 +1159,17 @@ impl TextEditorView {
             .max(8.0);
         let has_selection = self.has_primary_or_secondary_selection();
         let can_edit = !self.read_only;
+        let modern = self.language_notice_tokens.is_modern_shell();
+        let popup_radius = if modern {
+            self.language_notice_tokens.radii.modern_menu()
+        } else {
+            self.language_notice_tokens.radii.lg
+        };
         let popup = div()
             .w(px(menu_width))
             .p(px(CM_CONTEXT_MENU_PADDING))
-            .rounded(px(10.0))
+            .rounded(px(popup_radius))
+            .when(modern, |menu| menu.clip_rounded())
             .border_1()
             .border_color(rgba((self.appearance.border_hex << 8) | 0x99))
             .bg(rgba((self.appearance.gutter_background_hex << 8) | 0xf2))
@@ -1268,7 +1275,11 @@ impl TextEditorView {
             .items_center()
             .gap(px(8.0))
             .px(px(8.0))
-            .rounded(px(6.0))
+            .rounded(px(if self.language_notice_tokens.is_modern_shell() {
+                self.language_notice_tokens.radii.modern_row()
+            } else {
+                self.language_notice_tokens.radii.sm
+            }))
             .text_size(px(12.0))
             .text_color(rgb(text_hex))
             .opacity(if enabled { 1.0 } else { 0.45 })

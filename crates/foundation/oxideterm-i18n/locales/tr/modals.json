@@ -875,6 +875,13 @@
       "windows_admin_caveat": "Windows OpenSSH: Yönetici hesapları, kullanıcı profili .ssh klasörü yerine kısıtlı ACL'lere sahip C:\\ProgramData\\ssh\\administrators_authorized_keys dosyasını kullanır.",
       "switch_auth": "Kayıtlı bağlantıyı bu anahtara geçir",
       "switched_auth": "Kayıtlı bağlantı bu yönetilen anahtara geçirildi."
+    },
+    "modern_ui_prompt": {
+      "title": "Yeni Modern Arayüz",
+      "subtitle_classic": "Klasik görünümü kullanıyorsunuz. Karşılaştırmak için önizlemeye tıklayın.",
+      "subtitle_modern": "Modern görünüm önizleniyor. İstediğiniz zaman Ayarlar → Görünüm'den değiştirin.",
+      "keep_classic": "Klasik kalsın",
+      "use_modern": "Modern kullan"
     }
   },
   "export": {

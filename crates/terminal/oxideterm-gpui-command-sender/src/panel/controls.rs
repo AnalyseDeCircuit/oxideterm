@@ -211,7 +211,7 @@ impl ExpandedView {
             .h(px(TERMINAL_SENDER_CONTROL_HEIGHT))
             .p(px(2.0))
             .rounded(px(if modern {
-                self.frame.tokens.radii.md.max(8.0)
+                self.frame.tokens.radii.md
             } else {
                 self.frame.tokens.radii.sm
             }))
@@ -549,7 +549,7 @@ impl ExpandedView {
                 div()
                     .h(px(TERMINAL_SENDER_CONTROL_HEIGHT))
                     .rounded(px(if modern {
-                        self.frame.tokens.radii.md.max(8.0)
+                        self.frame.tokens.radii.md
                     } else {
                         self.frame.tokens.radii.sm
                     }))

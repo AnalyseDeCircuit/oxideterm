@@ -1200,6 +1200,10 @@ impl WorkspaceApp {
             command_palette,
             palette_surface,
             _command_palette_observation: command_palette_observation,
+            modern_ui_prompt_open: Self::should_open_modern_ui_prompt(
+                settings,
+                version_migration.open,
+            ),
             version_migration,
             onboarding: OnboardingState::from_settings(settings),
             onboarding_view,

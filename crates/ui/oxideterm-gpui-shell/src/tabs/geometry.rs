@@ -419,18 +419,19 @@ impl TabStripState {
     ) -> f32 {
         let metrics = tokens.metrics;
         let modern = tokens.is_modern_shell();
-        let padding_x = if modern {
-            metrics.tab_padding_x.max(10.0)
+        // Match the exact Modern tab box model: asymmetric pl(9)/pr(5) (since the
+        // 16px close hit-target already carries inner visual margin), 4px inner gap,
+        // 2px slot margins (px(1)), and 2px active semibold glyph advance. The
+        // active backdrop border is positioned absolutely and consumes no layout width.
+        let (horizontal_padding, gap, modern_extra) = if modern {
+            (9.0 + 5.0, 4.0, 4.0)
         } else {
-            metrics.tab_padding_x
+            (metrics.tab_padding_x * 2.0, metrics.tab_gap, 0.0)
         };
-        // Account for Modern slot margins (4px), 1px side borders (2px), and
-        // active semibold glyph advance so IP/host titles do not clip early.
-        let modern_extra = if modern { 8.0 } else { 0.0 };
         (self.text_width(title, metrics.tab_font_size, font, window)
-            + padding_x * 2.0
+            + horizontal_padding
             + metrics.tab_icon_size
-            + metrics.tab_gap * 2.0
+            + gap * 2.0
             + controls
             + modern_extra
             + 1.0)

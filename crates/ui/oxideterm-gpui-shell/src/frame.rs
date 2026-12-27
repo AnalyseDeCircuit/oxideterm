@@ -139,7 +139,6 @@ impl Render for WorkspaceShell {
         let solid_chrome = env.chrome_background.a >= 0.99;
         let sheet_radius = oxideterm_gpui_ui::surface::modern_workspace_sheet_radius(&env.tokens);
         let title_row = slots.title_row.filter(|_| !env.zen_mode);
-        let has_title_row = title_row.is_some();
         // In Modern mode, dock the context sidebar and its tool rail inside the
         // workbench sheet alongside the main canvas (separated by 1px internal
         // hairlines), while navigation remains on the outer matte chrome.
@@ -231,7 +230,6 @@ impl Render for WorkspaceShell {
                         .clip_rounded()
                         .border_r_1()
                 })
-                .when(has_title_row, |sheet| sheet.border_t_1())
                 .when(solid_chrome, |sheet| sheet.bg(sheet_bg))
                 .border_color(sheet_border)
                 .when_some(chrome(sheet_left_rail), |sheet, rail| {

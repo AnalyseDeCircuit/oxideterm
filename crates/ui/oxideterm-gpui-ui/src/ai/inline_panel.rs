@@ -31,7 +31,7 @@ pub fn ai_inline_panel_shell(tokens: &ThemeTokens, left: f32, top: f32) -> Div {
             .top(px(top))
             .overflow_hidden()
             .rounded(px(if modern {
-                tokens.radii.lg.max(12.0)
+                tokens.radii.modern_menu()
             } else {
                 tokens.radii.md
             }))
@@ -47,7 +47,7 @@ pub fn ai_inline_panel_shell(tokens: &ThemeTokens, left: f32, top: f32) -> Div {
 
 pub fn ai_inline_loading_bar(tokens: &ThemeTokens) -> Div {
     let shell_radius = if tokens.is_modern_shell() {
-        tokens.radii.lg.max(12.0)
+        tokens.radii.modern_menu()
     } else {
         tokens.radii.md
     };
@@ -107,7 +107,7 @@ pub fn ai_inline_kbd_hint(
         .child(
             div()
                 .rounded(px(if modern {
-                    tokens.radii.sm.max(6.0)
+                    tokens.radii.sm
                 } else {
                     tokens.radii.sm
                 }))
@@ -239,7 +239,7 @@ pub fn ai_inline_action_button(
         .items_center()
         .gap(px(tokens.spacing.one))
         .rounded(px(if modern {
-            tokens.radii.md.max(8.0)
+            tokens.radii.md
         } else {
             tokens.radii.sm
         }))

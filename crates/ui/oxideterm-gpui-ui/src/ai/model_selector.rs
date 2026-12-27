@@ -141,7 +141,7 @@ pub fn ai_model_selector_dropdown(
             .w(px(MODEL_SELECTOR_DROPDOWN_WIDTH))
             .overflow_hidden()
             .rounded(px(if modern {
-                tokens.radii.lg.max(10.0)
+                tokens.radii.lg
             } else {
                 tokens.radii.lg
             }))
@@ -177,7 +177,7 @@ pub fn ai_model_selector_search_bar(
                 .items_center()
                 .gap(px(tokens.spacing.one + tokens.spacing.one / 2.0))
                 .rounded(px(if modern {
-                    tokens.radii.md.max(8.0)
+                    tokens.radii.md
                 } else {
                     tokens.radii.xs
                 }))
@@ -471,7 +471,7 @@ pub fn ai_model_selector_model_row(
                     .inset_0()
                     .mx(px(6.0))
                     .my(px(1.0))
-                    .rounded(px(tokens.radii.md.max(8.0)))
+                    .rounded(px(tokens.radii.md))
                     .bg(if active {
                         active_bg
                     } else if highlighted {
@@ -518,7 +518,7 @@ pub fn ai_model_selector_footer(
 ) -> Div {
     let modern = tokens.is_modern_shell();
     let outer_radius = if modern {
-        tokens.radii.lg.max(10.0)
+        tokens.radii.lg
     } else {
         tokens.radii.lg
     };
@@ -569,7 +569,7 @@ pub fn ai_model_selector_footer_primary(
 ) -> Div {
     let modern = tokens.is_modern_shell();
     let outer_radius = if modern {
-        tokens.radii.lg.max(10.0)
+        tokens.radii.lg
     } else {
         tokens.radii.lg
     };

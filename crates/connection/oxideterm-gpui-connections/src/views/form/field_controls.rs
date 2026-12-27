@@ -3850,7 +3850,7 @@ impl ConnectionFormView {
         let modern = self.tokens.is_modern_shell();
         div()
             .rounded(px(if modern {
-                self.tokens.radii.lg.max(12.0)
+                self.tokens.radii.lg
             } else {
                 self.tokens.radii.md
             }))

@@ -57,7 +57,7 @@ pub fn settings_appearance_card_shell(
     let card = div()
         .w_full()
         .min_w(px(0.0))
-        .rounded(px(tokens.radii.lg.max(10.0)))
+        .rounded(px(tokens.radii.lg))
         .border_1()
         .border_color(rgb(tokens.ui.border))
         .px(px(tokens.metrics.settings_card_padding))

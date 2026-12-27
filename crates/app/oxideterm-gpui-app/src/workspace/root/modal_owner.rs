@@ -174,6 +174,7 @@ pub(in crate::workspace) enum ActiveWindowModalOwner {
     },
     CommandPalette,
     VersionMigration,
+    ModernUiPrompt,
     Onboarding,
     LegalNotice {
         phase: oxideterm_gpui_ui::motion::ExitPhase,
@@ -247,6 +248,7 @@ pub(super) enum DesktopPortal {
     BatchAdd,
     CommandPalette,
     VersionMigration,
+    ModernUiPrompt,
     LegalNotice,
     NativeUpdateReleaseNotes,
     Shortcuts,
@@ -323,6 +325,7 @@ impl ActiveWindowModalOwner {
             Self::BatchAdd { .. } => DesktopPortal::BatchAdd,
             Self::CommandPalette => DesktopPortal::CommandPalette,
             Self::VersionMigration => DesktopPortal::VersionMigration,
+            Self::ModernUiPrompt => DesktopPortal::ModernUiPrompt,
             Self::Onboarding => DesktopPortal::Base,
             Self::LegalNotice { .. } => DesktopPortal::LegalNotice,
             Self::NativeUpdateReleaseNotes { .. } => DesktopPortal::NativeUpdateReleaseNotes,
@@ -394,6 +397,7 @@ impl ActiveWindowModalOwner {
             | Self::AiTextEditor
             | Self::CommandPalette
             | Self::VersionMigration
+            | Self::ModernUiPrompt
             | Self::Onboarding
             | Self::Shortcuts
             | Self::AppLockDialog
@@ -519,6 +523,7 @@ pub(in crate::workspace) struct ActiveWindowModalProjection {
     pub(in crate::workspace) batch_add_phase: Option<oxideterm_gpui_ui::motion::ExitPhase>,
     pub(in crate::workspace) command_palette_open: bool,
     pub(in crate::workspace) version_migration_open: bool,
+    pub(in crate::workspace) modern_ui_prompt_open: bool,
     pub(in crate::workspace) onboarding_open: bool,
     pub(in crate::workspace) shortcuts_open: bool,
     pub(in crate::workspace) app_lock_dialog_open: bool,
@@ -722,6 +727,9 @@ impl ActiveWindowModalProjection {
         let version_migration_owner = self
             .version_migration_open
             .then_some(ActiveWindowModalOwner::VersionMigration);
+        let modern_ui_prompt_owner = self
+            .modern_ui_prompt_open
+            .then_some(ActiveWindowModalOwner::ModernUiPrompt);
         let onboarding_owner = (self.onboarding_open && !self.version_migration_open)
             .then_some(ActiveWindowModalOwner::Onboarding);
         let shortcuts_owner = self
@@ -782,6 +790,7 @@ impl ActiveWindowModalProjection {
                 batch_add_owner,
                 command_palette_owner,
                 version_migration_owner,
+                modern_ui_prompt_owner,
                 onboarding_owner,
                 shortcuts_owner,
                 app_lock_owner,
@@ -985,6 +994,7 @@ impl WorkspaceApp {
             batch_add_phase,
             command_palette_open: self.command_palette.read(cx).is_open(),
             version_migration_open: self.version_migration.open,
+            modern_ui_prompt_open: self.modern_ui_prompt_visible(),
             onboarding_open: self.onboarding.open
                 && (!self.onboarding.disclaimer_accepted
                     || self
@@ -1576,6 +1586,9 @@ impl WorkspaceApp {
             }
             ActiveWindowModalOwner::VersionMigration => {
                 let _ = self.handle_version_migration_key(event, cx);
+            }
+            ActiveWindowModalOwner::ModernUiPrompt => {
+                let _ = self.handle_modern_ui_prompt_key(event, cx);
             }
             ActiveWindowModalOwner::Onboarding => {
                 let _ = self.handle_onboarding_key(event, cx);

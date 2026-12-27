@@ -875,6 +875,13 @@
       "windows_admin_caveat": "OpenSSH Windows: Akun Administrator menggunakan C:\\ProgramData\\ssh\\administrators_authorized_keys dengan ACL terbatas, bukan folder .ssh pada profil pengguna.",
       "switch_auth": "Alihkan koneksi tersimpan ke kunci ini",
       "switched_auth": "Koneksi tersimpan dialihkan ke kunci terkelola ini."
+    },
+    "modern_ui_prompt": {
+      "title": "Antarmuka Modern Baru",
+      "subtitle_classic": "Anda menggunakan tampilan Klasik. Klik pratinjau untuk membandingkan.",
+      "subtitle_modern": "Pratinjau Modern aktif. Ubah kapan saja di Pengaturan → Tampilan.",
+      "keep_classic": "Tetap Klasik",
+      "use_modern": "Gunakan Modern"
     }
   },
   "export": {

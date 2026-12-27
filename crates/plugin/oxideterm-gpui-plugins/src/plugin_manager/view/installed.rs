@@ -286,27 +286,27 @@ impl ManagerPanel {
                                                 .text_color(rgb(theme.text_heading))
                                                 .child(plugin.manifest.name.clone()),
                                         )
-                                        .child(
+                                        .child(if modern {
+                                            div()
+                                                .flex_none()
+                                                .text_size(px(11.0))
+                                                .font_features(
+                                                    oxideterm_gpui_ui::tabular_nums_features(),
+                                                )
+                                                .text_color(rgb(theme.text_muted))
+                                                .child(format!("v{}", plugin.manifest.version))
+                                        } else {
                                             div()
                                                 .flex_none()
                                                 .rounded(px(self.frame.tokens.radii.sm))
                                                 .border_1()
-                                                .border_color(if modern {
-                                                    oxideterm_gpui_ui::hairline_divider_color(
-                                                        &self.frame.tokens,
-                                                        has_background,
-                                                    )
-                                                } else {
+                                                .border_color(
                                                     oxideterm_gpui_settings_view::plugin_manager::plugin_manager_theme_border_half(
                                                         theme.border,
                                                         has_background,
-                                                    )
-                                                })
-                                                .bg(rgb(if modern {
-                                                    theme.bg_secondary
-                                                } else {
-                                                    theme.bg_panel
-                                                }))
+                                                    ),
+                                                )
+                                                .bg(rgb(theme.bg_panel))
                                                 .px(px(6.0))
                                                 .py(px(1.0))
                                                 .text_size(px(11.0))
@@ -314,8 +314,8 @@ impl ManagerPanel {
                                                     oxideterm_gpui_ui::tabular_nums_features(),
                                                 )
                                                 .text_color(rgb(theme.text_muted))
-                                                .child(format!("v{}", plugin.manifest.version)),
-                                        )
+                                                .child(format!("v{}", plugin.manifest.version))
+                                        })
                                         .child(if modern {
                                             div()
                                                 .flex_none()

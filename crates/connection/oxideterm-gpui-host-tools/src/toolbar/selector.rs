@@ -385,10 +385,23 @@ impl HostToolsToolbar {
                         }
                     }))
                     .overflow_hidden()
-                    .rounded(px(tokens.radii.md))
+                    .rounded(px(if tokens.is_modern_shell() {
+                        tokens.radii.modern_menu()
+                    } else {
+                        tokens.radii.md
+                    }))
+                    .when(tokens.is_modern_shell(), |popup| popup.clip_rounded())
                     .border_1()
-                    .border_color(rgb(tokens.ui.border))
-                    .bg(rgb(tokens.ui.bg_panel))
+                    .border_color(if tokens.is_modern_shell() {
+                        oxideterm_gpui_ui::surface::modern_popover_border_color(tokens)
+                    } else {
+                        rgb(tokens.ui.border)
+                    })
+                    .bg(rgb(if tokens.is_modern_shell() {
+                        tokens.ui.bg_elevated
+                    } else {
+                        tokens.ui.bg_panel
+                    }))
                     .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(tokens)),
             )
             .child(options)

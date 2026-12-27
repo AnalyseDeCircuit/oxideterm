@@ -149,6 +149,17 @@ impl ConnectionCanvasView {
             ));
         }
 
+        let modern = frame.tokens.is_modern_shell();
+        let menu_radius = if modern {
+            frame.tokens.radii.modern_menu()
+        } else {
+            frame.tokens.radii.lg
+        };
+        let menu_border = if modern {
+            oxideterm_gpui_ui::surface::modern_popover_border_color(&frame.tokens)
+        } else {
+            rgb(theme.border)
+        };
         let menu_body = context_menu_event_boundary(
             div()
                 .absolute()
@@ -156,9 +167,10 @@ impl ConnectionCanvasView {
                 .top(px(menu.y))
                 .w(px(228.0))
                 .overflow_hidden()
-                .rounded(px(frame.tokens.radii.lg))
+                .rounded(px(menu_radius))
+                .when(modern, |menu| menu.clip_rounded())
                 .border_1()
-                .border_color(rgb(theme.border))
+                .border_color(menu_border)
                 .bg(rgba((theme.bg_elevated << 8) | 0xf2))
                 .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
                     &frame.tokens,
@@ -172,7 +184,7 @@ impl ConnectionCanvasView {
                 .border_color(rgba((theme.border << 8) | TOPOLOGY_PANEL_BORDER_ALPHA_50))
                 // Match Tauri menu clipping: the header paints at the top
                 // edge but must still follow the rounded shell.
-                .rounded_t(px(rounded_shell_child_radius(frame.tokens.radii.lg)))
+                .rounded_t(px(rounded_shell_child_radius(menu_radius)))
                 .bg(rgba((theme.bg << 8) | 0x80))
                 .child(
                     div()

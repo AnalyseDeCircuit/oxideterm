@@ -43,6 +43,7 @@ struct SettingsNavigationDrag {
     background: Rgba,
     border: Rgba,
     text: Rgba,
+    radius: f32,
 }
 
 impl SettingsNavigationDrag {
@@ -61,7 +62,7 @@ impl Render for SettingsNavigationDrag {
                 .max_w(px(300.0))
                 .px(px(12.0))
                 .py(px(8.0))
-                .rounded(px(8.0))
+                .rounded(px(self.radius))
                 .border_1()
                 .border_color(self.border)
                 .bg(self.background)
@@ -199,6 +200,11 @@ impl NavigationEditorBody<'_> {
             background: rgb(self.tokens.ui.bg_panel),
             border: rgb(self.tokens.ui.accent),
             text: rgb(self.tokens.ui.text),
+            radius: if self.tokens.is_modern_shell() {
+                self.tokens.radii.modern_row()
+            } else {
+                self.tokens.radii.md
+            },
         }
     }
 

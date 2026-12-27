@@ -244,13 +244,25 @@ impl AiAssistantSidebarView {
                     }),
             );
         }
+        let modern = self.tokens.is_modern_shell();
+        let dropdown_radius = if modern {
+            self.tokens.radii.modern_menu()
+        } else {
+            self.tokens.radii.md
+        };
+        let dropdown_border = if modern {
+            oxideterm_gpui_ui::surface::modern_popover_border_color(&self.tokens)
+        } else {
+            rgb(self.tokens.ui.border)
+        };
         material_surface(&self.tokens, div(), MaterialRole::Popover)
             .w(px(dropdown_width))
             .h(px(dropdown_height))
             .relative()
-            .rounded(px(self.tokens.radii.md))
+            .rounded(px(dropdown_radius))
+            .when(modern, |dropdown| dropdown.clip_rounded())
             .border_1()
-            .border_color(rgb(self.tokens.ui.border))
+            .border_color(dropdown_border)
             .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
                 &self.tokens,
             ))
@@ -626,12 +638,24 @@ impl AiAssistantSidebarView {
 
     pub fn render_ai_chat_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         let menu_width = self.ai_chat_menu_width();
+        let modern = self.tokens.is_modern_shell();
+        let menu_radius = if modern {
+            self.tokens.radii.modern_menu()
+        } else {
+            self.tokens.radii.md
+        };
+        let menu_border = if modern {
+            oxideterm_gpui_ui::surface::modern_popover_border_color(&self.tokens)
+        } else {
+            rgb(self.tokens.ui.border)
+        };
         material_surface(&self.tokens, div(), MaterialRole::Popover)
             .w(px(menu_width))
-            .py(px(2.0))
-            .rounded(px(self.tokens.radii.md))
+            .py(px(if modern { 4.0 } else { 2.0 }))
+            .rounded(px(menu_radius))
+            .when(modern, |menu| menu.clip_rounded())
             .border_1()
-            .border_color(rgb(self.tokens.ui.border))
+            .border_color(menu_border)
             .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
                 &self.tokens,
             ))
@@ -667,12 +691,17 @@ impl AiAssistantSidebarView {
         action: AiHeaderAction,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let modern = self.tokens.is_modern_shell();
         let item = div()
-            .mx(px(2.0))
+            .mx(px(if modern { 4.0 } else { 2.0 }))
             .flex()
             .items_center()
             .gap(px(8.0))
-            .rounded(px(self.tokens.radii.md))
+            .rounded(px(if modern {
+                self.tokens.radii.modern_row()
+            } else {
+                self.tokens.radii.md
+            }))
             .px(px(10.0))
             .py(px(7.0))
             .text_size(px(12.0))
@@ -738,12 +767,24 @@ impl AiAssistantSidebarView {
     }
     pub fn render_ai_safety_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         // Tauri DropdownMenuContent uses w-64 and opens upward from the compact status bar.
+        let modern = self.tokens.is_modern_shell();
+        let menu_radius = if modern {
+            self.tokens.radii.modern_menu()
+        } else {
+            self.tokens.radii.lg
+        };
+        let menu_border = if modern {
+            oxideterm_gpui_ui::surface::modern_popover_border_color(&self.tokens)
+        } else {
+            rgb(self.tokens.ui.border)
+        };
         let menu = material_surface(&self.tokens, div(), MaterialRole::Popover)
             .w(px(256.0))
             .overflow_hidden()
-            .rounded(px(self.tokens.radii.lg))
+            .rounded(px(menu_radius))
+            .when(modern, |menu| menu.clip_rounded())
             .border_1()
-            .border_color(rgb(self.tokens.ui.border))
+            .border_color(menu_border)
             .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
                 &self.tokens,
             ))
@@ -1624,12 +1665,24 @@ impl AiAssistantSidebarView {
         let capability = oxideterm_ai::model_reasoning_capability(&provider.provider_type, model);
         let mut levels = vec![AiReasoningLevel::Auto];
         levels.extend(capability.levels);
+        let modern = self.tokens.is_modern_shell();
+        let menu_radius = if modern {
+            self.tokens.radii.modern_menu()
+        } else {
+            self.tokens.radii.lg
+        };
+        let menu_border = if modern {
+            oxideterm_gpui_ui::surface::modern_popover_border_color(&self.tokens)
+        } else {
+            rgb(self.tokens.ui.border)
+        };
         let mut menu = material_surface(&self.tokens, div(), MaterialRole::Popover)
             .w(px(AI_REASONING_MENU_WIDTH))
             .overflow_hidden()
-            .rounded(px(self.tokens.radii.lg))
+            .rounded(px(menu_radius))
+            .when(modern, |menu| menu.clip_rounded())
             .border_1()
-            .border_color(rgb(self.tokens.ui.border))
+            .border_color(menu_border)
             .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
                 &self.tokens,
             ))

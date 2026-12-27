@@ -1474,7 +1474,7 @@ fn render_code_block_shell(
 ) -> gpui::Div {
     let modern = tokens.is_modern_shell();
     let block_radius = if modern {
-        tokens.radii.lg.max(10.0)
+        tokens.radii.lg
     } else {
         tokens.radii.md
     };
@@ -1534,7 +1534,7 @@ fn render_code_block_header(
 ) -> AnyElement {
     let modern = tokens.is_modern_shell();
     let block_radius = if modern {
-        tokens.radii.lg.max(10.0)
+        tokens.radii.lg
     } else {
         tokens.radii.md
     };
@@ -1811,7 +1811,7 @@ fn render_blockquote_shell(
         .overflow_hidden()
         .bg(bg)
         .rounded(px(if modern {
-            tokens.radii.md.max(10.0)
+            tokens.radii.modern_scaled(10.0, 16.0)
         } else {
             tokens.radii.md
         }))
@@ -2039,7 +2039,7 @@ fn render_selectable_table(
     let has_body_rows = !rows.is_empty();
     let table_radius = px(oxideterm_gpui_ui::modal::rounded_shell_child_radius(
         if modern {
-            tokens.radii.lg.max(10.0)
+            tokens.radii.lg
         } else {
             tokens.radii.md
         },

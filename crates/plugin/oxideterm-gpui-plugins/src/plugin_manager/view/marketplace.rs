@@ -57,7 +57,7 @@ impl ManagerPanel {
         let theme = self.frame.tokens.ui;
         let modern = self.frame.tokens.is_modern_shell();
         let radius = if modern {
-            self.frame.tokens.radii.lg.max(10.0)
+            self.frame.tokens.radii.lg
         } else {
             self.frame.tokens.radii.md
         };

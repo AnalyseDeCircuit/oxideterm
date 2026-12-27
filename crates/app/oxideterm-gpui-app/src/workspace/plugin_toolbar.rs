@@ -212,6 +212,17 @@ impl WorkspaceApp {
             view.schema,
             cx,
         );
+        let modern = self.tokens.is_modern_shell();
+        let panel_radius = if modern {
+            self.tokens.radii.modern_menu()
+        } else {
+            self.tokens.radii.lg
+        };
+        let border_color = if modern {
+            oxideterm_gpui_ui::surface::modern_popover_border_color(&self.tokens)
+        } else {
+            rgb(theme.border)
+        };
         div()
             .absolute()
             .bottom(px(12.0))
@@ -221,10 +232,15 @@ impl WorkspaceApp {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .rounded(px(8.0))
+            .rounded(px(panel_radius))
+            .when(modern, |panel| panel.clip_rounded())
             .border_1()
-            .border_color(rgb(theme.border))
-            .bg(rgb(theme.bg_panel))
+            .border_color(border_color)
+            .bg(rgb(if modern {
+                theme.bg_elevated
+            } else {
+                theme.bg_panel
+            }))
             .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
                 &self.tokens,
             ))

@@ -352,7 +352,7 @@ impl QuickCommandsView {
                 .child(if modern {
                     div()
                         .size(px(40.0))
-                        .rounded(px(12.0))
+                        .rounded(px(self.tokens.radii.lg))
                         .bg(oxideterm_gpui_ui::control_soft_fill_color(&self.tokens))
                         .flex()
                         .items_center()
@@ -538,7 +538,7 @@ impl QuickCommandsView {
                     .group("quick-command-category")
                     .cursor_pointer()
                     .rounded(px(if modern {
-                        self.tokens.radii.md.max(8.0)
+                        self.tokens.radii.md
                     } else {
                         self.tokens.radii.md
                     }))

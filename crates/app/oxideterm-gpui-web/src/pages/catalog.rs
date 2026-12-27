@@ -567,7 +567,8 @@ impl Workspace {
                     license_url: None,
                     failed: false,
                     notice: None,
-                    actions: vec![toggle.into_any_element()],
+                    header_action: Some(toggle.into_any_element()),
+                    actions: Vec::new(),
                 },
                 has_background,
             );

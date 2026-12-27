@@ -167,9 +167,11 @@ impl DesktopChrome<'_> {
         let state = session.keys_menu;
         let viewport = window.viewport_size();
         let estimated_height = self.estimate_keys_menu_height(state.page);
+        let (preferred_y, slide_y, origin) =
+            self.bar_popover_layout(anchor, estimated_height, REMOTE_DESKTOP_KEYS_MENU_GAP);
         let placement = clamp_context_menu_position(
             f32::from(anchor.bounds.right()) - REMOTE_DESKTOP_KEYS_MENU_WIDTH,
-            f32::from(anchor.bounds.top()) - estimated_height - REMOTE_DESKTOP_KEYS_MENU_GAP,
+            preferred_y,
             f32::from(viewport.width),
             f32::from(viewport.height),
             REMOTE_DESKTOP_KEYS_MENU_WIDTH,
@@ -210,8 +212,8 @@ impl DesktopChrome<'_> {
                     self.tokens,
                     "remote-desktop-keys-menu",
                     div().child(overlay_content_boundary(content)),
-                    4.0,
-                    gpui::point(0.5, 1.0),
+                    slide_y,
+                    origin,
                 )),
         )
         .with_priority(oxideterm_gpui_ui::modal::TAURI_POPOVER_LAYER_PRIORITY)

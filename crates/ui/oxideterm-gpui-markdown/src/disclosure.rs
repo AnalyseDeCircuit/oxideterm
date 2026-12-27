@@ -94,9 +94,7 @@ impl RenderOnce for HtmlDisclosure {
         .cursor_pointer()
         .py(px(self.tokens.spacing.one))
         .when(modern, |header| {
-            header
-                .px(px(6.0))
-                .rounded(px(self.tokens.radii.md.max(8.0)))
+            header.px(px(6.0)).rounded(px(self.tokens.radii.md))
         })
         .hover(move |header| header.bg(hover_bg))
         .on_click(move |_, window, cx| {

@@ -56,7 +56,7 @@ impl ManagerStyle<'_> {
         let theme = self.tokens.ui;
         let modern = self.tokens.is_modern_shell();
         let radius = if modern {
-            self.tokens.radii.md.max(8.0)
+            self.tokens.radii.md
         } else {
             self.tokens.radii.md
         };
@@ -172,11 +172,29 @@ impl ManagerStyle<'_> {
         let theme = self.tokens.ui;
         let modern = self.tokens.is_modern_shell();
         let radius = if modern {
-            self.tokens.radii.md.max(8.0)
+            self.tokens.radii.md
         } else {
             self.tokens.radii.md
         };
         let is_installed_check = disabled && matches!(icon, LucideIcon::CheckCircle);
+        if is_installed_check {
+            // Render already-installed state as a quiet status indicator rather
+            // than a disabled button frame so primary Install/Update CTAs stand out.
+            return div()
+                .flex_none()
+                .h(px(PLUGIN_MANAGER_ROW_ACTION_SIZE))
+                .px(px(6.0))
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .whitespace_nowrap()
+                .text_size(px(self.tokens.metrics.ui_text_xs))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(rgb(theme.text_secondary))
+                .child(Self::render_lucide_icon(icon, 13.0, rgb(theme.success)))
+                .child(label)
+                .into_any_element();
+        }
         div()
             .flex_none()
             .h(px(PLUGIN_MANAGER_ROW_ACTION_SIZE))
@@ -225,9 +243,7 @@ impl ManagerStyle<'_> {
             .child(Self::render_lucide_icon(
                 icon,
                 13.0,
-                rgb(if is_installed_check {
-                    theme.success
-                } else if disabled {
+                rgb(if disabled {
                     theme.text_muted
                 } else {
                     theme.accent_text
@@ -246,7 +262,7 @@ impl ManagerStyle<'_> {
         let theme = self.tokens.ui;
         let modern = self.tokens.is_modern_shell();
         let radius = if modern {
-            self.tokens.radii.md.max(8.0)
+            self.tokens.radii.md
         } else {
             self.tokens.radii.md
         };
@@ -706,8 +722,7 @@ impl ManagerView<'_> {
             .homepage
             .as_deref()
             .and_then(native_plugin_safe_https_url);
-        let mut actions = Vec::with_capacity(3);
-        actions.push(
+        let header_action = Some(
             (self.button)(
                 if expanded {
                     LucideIcon::ChevronDown
@@ -730,7 +745,7 @@ impl ManagerView<'_> {
             )
             .into_any_element(),
         );
-        actions.push(
+        let actions = vec![
             self.render_native_plugin_install_activity(Some(&entry.id))
                 .unwrap_or_else(|| {
                     self.render_native_plugin_manager_button(
@@ -755,7 +770,7 @@ impl ManagerView<'_> {
                         },
                     )
                 }),
-        );
+        ];
 
         let notice = newer_requirement
             .map(|message| (message, theme.warning))
@@ -784,6 +799,7 @@ impl ManagerView<'_> {
                     .and_then(native_plugin_safe_https_url),
                 failed,
                 notice,
+                header_action,
                 actions,
             },
             has_background,

@@ -121,6 +121,17 @@ impl AiInlinePanelView {
             };
         let placement = terminal_ai_inline_panel_placement(frame.cursor, estimated_height);
 
+        let modern = self.tokens.is_modern_shell();
+        let panel_radius = if modern {
+            self.tokens.radii.modern_menu()
+        } else {
+            self.tokens.radii.md
+        };
+        let panel_border = if modern {
+            oxideterm_gpui_ui::surface::modern_popover_border_color(&self.tokens)
+        } else {
+            rgb(theme.border)
+        };
         div()
             .absolute()
             .top(px(placement.top))
@@ -129,13 +140,14 @@ impl AiInlinePanelView {
                 material_surface(&self.tokens, div(), MaterialRole::Popover)
                     .relative()
                     .w(px(AI_INLINE_PANEL_WIDTH))
-                    .rounded(px(self.tokens.radii.md))
+                    .rounded(px(panel_radius))
+                    .when(modern, |panel| panel.clip_rounded())
                     // Tauri inline panels clip loading strips and action bars
                     // through the rounded shell; GPUI needs the same explicit
                     // panel clipping before any edge child paints.
                     .overflow_hidden()
                     .border_1()
-                    .border_color(rgb(theme.border))
+                    .border_color(panel_border)
                     .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
                         &self.tokens,
                     ))

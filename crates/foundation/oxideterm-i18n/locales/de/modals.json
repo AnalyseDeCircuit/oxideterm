@@ -889,6 +889,13 @@
       "windows_admin_caveat": "Windows OpenSSH: Administratorkonten verwenden C:\\ProgramData\\ssh\\administrators_authorized_keys mit restriktiven ACLs statt des .ssh-Ordners im Benutzerprofil.",
       "switch_auth": "Gespeicherte Verbindung auf diesen Schlüssel umstellen",
       "switched_auth": "Gespeicherte Verbindung wurde auf diesen verwalteten Schlüssel umgestellt."
+    },
+    "modern_ui_prompt": {
+      "title": "Neue moderne Oberfläche",
+      "subtitle_classic": "Du nutzt Klassisch. Klicke auf eine Vorschau zum Vergleichen.",
+      "subtitle_modern": "Moderne Vorschau aktiv. Jederzeit unter Einstellungen → Erscheinungsbild änderbar.",
+      "keep_classic": "Klassisch behalten",
+      "use_modern": "Modern verwenden"
     }
   },
   "export": {

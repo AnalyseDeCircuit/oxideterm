@@ -127,13 +127,29 @@ impl IdeSurface {
             .min(f32::from(_window.viewport_size().width) - width - 8.0)
             .max(8.0);
         let y = (f32::from(menu.trigger_bounds.top()) - height - 6.0).max(8.0);
+        let modern = self.tokens.is_modern_shell();
+        let popup_radius = if modern {
+            self.tokens.radii.modern_menu()
+        } else {
+            self.tokens.radii.md
+        };
+        let popup_border = if modern {
+            oxideterm_gpui_ui::surface::modern_popover_border_color(&self.tokens)
+        } else {
+            rgb(self.tokens.ui.border)
+        };
         let popup = div()
             .w(px(width))
             .py(px(IDE_AGENT_MENU_PADDING_Y))
-            .rounded(px(self.tokens.radii.md))
+            .rounded(px(popup_radius))
+            .when(modern, |popup| popup.clip_rounded())
             .border_1()
-            .border_color(rgb(self.tokens.ui.border))
-            .bg(rgb(self.tokens.ui.bg_panel))
+            .border_color(popup_border)
+            .bg(rgb(if modern {
+                self.tokens.ui.bg_elevated
+            } else {
+                self.tokens.ui.bg_panel
+            }))
             .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
                 &self.tokens,
             ))

@@ -292,7 +292,7 @@ impl Render for ChoiceDialogView {
                 .px(px(14.0))
                 .py(px(11.0))
                 .rounded(px(if modern {
-                    tokens.radii.lg.max(12.0)
+                    tokens.radii.modern_scaled(12.0, 18.0)
                 } else {
                     tokens.radii.md
                 }))
@@ -498,7 +498,12 @@ impl Render for ChoiceDialogView {
                                     radius: ButtonRadius::Md,
                                     disabled: false,
                                 },
-                            ),
+                            )
+                            .when(modern, |btn| {
+                                btn.rounded(px(tokens
+                                    .radii
+                                    .modern_capsule(tokens.metrics.ui_button_default_height)))
+                            }),
                             self.keyboard_focus && self.focused_control == ChoiceFocus::Cancel,
                         )
                         .id("choice-dialog-cancel")
@@ -532,7 +537,12 @@ impl Render for ChoiceDialogView {
                                     radius: ButtonRadius::Md,
                                     disabled: false,
                                 },
-                            ),
+                            )
+                            .when(modern, |btn| {
+                                btn.rounded(px(tokens
+                                    .radii
+                                    .modern_capsule(tokens.metrics.ui_button_default_height)))
+                            }),
                             self.keyboard_focus && self.focused_control == ChoiceFocus::Confirm,
                         )
                         .id("choice-dialog-confirm")

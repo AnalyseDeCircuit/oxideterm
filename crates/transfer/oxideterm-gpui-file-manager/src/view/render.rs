@@ -791,18 +791,23 @@ impl FileManagerView {
         has_background: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let modern = self.tokens.is_modern_shell();
         div()
             .h(px(28.0))
             .flex()
             .items_center()
-            .px(px(8.0))
+            .px(px(if modern { 12.0 } else { 8.0 }))
             .border_b_1()
-            .border_color(file_manager_border(self.tokens.ui.border, has_background))
-            .bg(file_manager_panel_bg(
-                self.tokens.ui.bg_panel,
-                has_background,
-                0xff,
-            ))
+            .border_color(if modern {
+                oxideterm_gpui_ui::hairline_divider_color(&self.tokens, has_background)
+            } else {
+                file_manager_border(self.tokens.ui.border, has_background)
+            })
+            .bg(if modern && !has_background {
+                rgb(self.tokens.ui.bg)
+            } else {
+                file_manager_panel_bg(self.tokens.ui.bg_panel, has_background, 0xff)
+            })
             .child(self.render_file_manager_column(
                 self.i18n.t("fileManager.colName"),
                 LocalSortField::Name,
@@ -1164,99 +1169,129 @@ impl FileManagerView {
                         // Selection remains page-owned and is sampled only
                         // for rows requested by the virtual-list viewport.
                         let selected = file_manager.read(_cx).selected.contains(&file.name);
+                        let modern = tokens.is_modern_shell();
+                        let hover_bg = if modern {
+                            oxideterm_gpui_ui::control_soft_hover_color(&tokens)
+                        } else {
+                            file_manager_hover_bg(theme.bg_hover, has_background)
+                        };
+                        let selected_bg = rgba(
+                            (theme.accent << 8)
+                                | if modern {
+                                    if theme.is_light() { 0x1a } else { 0x26 }
+                                } else {
+                                    FILE_MANAGER_SELECTED_BG_ALPHA
+                                },
+                        );
                         div()
                             .w_full()
                             .h(px(FILE_MANAGER_ROW_HEIGHT))
+                            .when(modern, |row| row.px(px(6.0)).py(px(1.0)))
                             .flex()
-                            .flex_row()
-                            .items_center()
-                            .px(px(8.0))
-                            .py(px(4.0))
-                            .border_b_1()
-                            .border_color(rgba(theme.border << 8))
-                            .text_size(px(FILE_MANAGER_TEXT_XS))
-                            .text_color(if selected {
-                                rgb(theme.accent)
-                            } else {
-                                rgb(theme.text)
-                            })
-                            .bg(if selected {
-                                rgba((theme.accent << 8) | FILE_MANAGER_SELECTED_BG_ALPHA)
-                            } else {
-                                rgba(theme.bg << 8)
-                            })
-                            .when(!selected, |row| {
-                                row.hover(move |row| {
-                                    row.bg(file_manager_hover_bg(theme.bg_hover, has_background))
-                                })
-                            })
-                            .cursor_pointer()
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w(px(0.0))
+                                    .h_full()
                                     .flex()
+                                    .flex_row()
                                     .items_center()
-                                    .gap(px(8.0))
-                                    .child(row.icon.render(FILE_MANAGER_ICON_MD, &tokens))
-                                    // Tauri marks file rows as `select-none`. Plain text keeps
-                                    // virtual-list scrolling free of per-cell anchor probes.
-                                    .child(div().truncate().child(row.display_name.clone())),
-                            )
-                            .child(
-                                div()
-                                    .w(px(FILE_MANAGER_SIZE_COL))
-                                    .flex_none()
-                                    .text_align(gpui::TextAlign::Right)
-                                    .font_features(oxideterm_gpui_ui::tabular_nums_features())
-                                    .text_color(rgb(theme.text_muted))
-                                    .child(row.size_text.clone()),
-                            )
-                            .child(
-                                div()
-                                    .w(px(FILE_MANAGER_MODIFIED_COL))
-                                    .flex_none()
-                                    .text_align(gpui::TextAlign::Right)
-                                    .font_features(oxideterm_gpui_ui::tabular_nums_features())
-                                    .text_color(rgb(theme.text_muted))
-                                    .child(row.modified_text.clone()),
-                            )
-                            .on_mouse_down(MouseButton::Left, {
-                                let file_manager = file_manager.clone();
-                                let visible = list_items.clone();
-                                move |event: &MouseDownEvent, _window, cx| {
-                                    let entry = &visible[index];
-                                    file_manager.update(cx, |file_manager, cx| {
-                                        if event.click_count >= 2 {
-                                            file_manager.activate_entry(entry.clone(), cx);
-                                        } else {
-                                            file_manager.clear_context_menu_immediately();
-                                            file_manager.select_entry(
-                                                entry.name.clone(),
-                                                event.modifiers,
-                                                visible.as_ref(),
-                                            );
-                                            cx.notify();
+                                    .px(px(if modern { 6.0 } else { 8.0 }))
+                                    .when(!modern, |row| {
+                                        row.py(px(4.0))
+                                            .border_b_1()
+                                            .border_color(rgba(theme.border << 8))
+                                    })
+                                    .when(modern, |row| row.rounded(px(tokens.radii.modern_row())))
+                                    .text_size(px(FILE_MANAGER_TEXT_XS))
+                                    .when(modern && selected, |row| {
+                                        row.font_weight(gpui::FontWeight::MEDIUM)
+                                    })
+                                    .text_color(if selected {
+                                        rgb(theme.accent)
+                                    } else {
+                                        rgb(theme.text)
+                                    })
+                                    .bg(if selected {
+                                        selected_bg
+                                    } else {
+                                        rgba(theme.bg << 8)
+                                    })
+                                    .when(!selected, |row| row.hover(move |row| row.bg(hover_bg)))
+                                    .cursor_pointer()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.0))
+                                            .child(row.icon.render(FILE_MANAGER_ICON_MD, &tokens))
+                                            // Tauri marks file rows as `select-none`. Plain text keeps
+                                            // virtual-list scrolling free of per-cell anchor probes.
+                                            .child(
+                                                div().truncate().child(row.display_name.clone()),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .w(px(FILE_MANAGER_SIZE_COL))
+                                            .flex_none()
+                                            .text_align(gpui::TextAlign::Right)
+                                            .font_features(
+                                                oxideterm_gpui_ui::tabular_nums_features(),
+                                            )
+                                            .text_color(rgb(theme.text_muted))
+                                            .child(row.size_text.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .w(px(FILE_MANAGER_MODIFIED_COL))
+                                            .flex_none()
+                                            .text_align(gpui::TextAlign::Right)
+                                            .font_features(
+                                                oxideterm_gpui_ui::tabular_nums_features(),
+                                            )
+                                            .text_color(rgb(theme.text_muted))
+                                            .child(row.modified_text.clone()),
+                                    )
+                                    .on_mouse_down(MouseButton::Left, {
+                                        let file_manager = file_manager.clone();
+                                        let visible = list_items.clone();
+                                        move |event: &MouseDownEvent, _window, cx| {
+                                            let entry = &visible[index];
+                                            file_manager.update(cx, |file_manager, cx| {
+                                                if event.click_count >= 2 {
+                                                    file_manager.activate_entry(entry.clone(), cx);
+                                                } else {
+                                                    file_manager.clear_context_menu_immediately();
+                                                    file_manager.select_entry(
+                                                        entry.name.clone(),
+                                                        event.modifiers,
+                                                        visible.as_ref(),
+                                                    );
+                                                    cx.notify();
+                                                }
+                                                cx.stop_propagation();
+                                            });
                                         }
-                                        cx.stop_propagation();
-                                    });
-                                }
-                            })
-                            .on_mouse_down(MouseButton::Right, {
-                                let file_manager = file_manager.clone();
-                                let visible = list_items.clone();
-                                move |event: &MouseDownEvent, _window, cx| {
-                                    file_manager.update(cx, |file_manager, cx| {
-                                        file_manager.open_context_menu(
-                                            Some(visible[index].clone()),
-                                            f32::from(event.position.x),
-                                            f32::from(event.position.y),
-                                            cx,
-                                        );
-                                        cx.stop_propagation();
-                                    });
-                                }
-                            })
+                                    })
+                                    .on_mouse_down(MouseButton::Right, {
+                                        let file_manager = file_manager.clone();
+                                        let visible = list_items.clone();
+                                        move |event: &MouseDownEvent, _window, cx| {
+                                            file_manager.update(cx, |file_manager, cx| {
+                                                file_manager.open_context_menu(
+                                                    Some(visible[index].clone()),
+                                                    f32::from(event.position.x),
+                                                    f32::from(event.position.y),
+                                                    cx,
+                                                );
+                                                cx.stop_propagation();
+                                            });
+                                        }
+                                    }),
+                            )
                             .into_any_element()
                     })
                     .collect::<Vec<_>>()

@@ -889,6 +889,13 @@
       "windows_admin_caveat": "Windows OpenSSH: las cuentas de administrador usan C:\\ProgramData\\ssh\\administrators_authorized_keys con ACL restringidas en lugar de la carpeta .ssh del perfil de usuario.",
       "switch_auth": "Cambiar la conexión guardada a esta clave",
       "switched_auth": "La conexión guardada ahora usa esta clave gestionada."
+    },
+    "modern_ui_prompt": {
+      "title": "Nueva interfaz moderna",
+      "subtitle_classic": "Estás usando el estilo clásico. Haz clic en una vista previa para comparar.",
+      "subtitle_modern": "Vista previa moderna activa. Puedes cambiarla en Ajustes → Apariencia.",
+      "keep_classic": "Mantener clásico",
+      "use_modern": "Usar moderno"
     }
   },
   "export": {

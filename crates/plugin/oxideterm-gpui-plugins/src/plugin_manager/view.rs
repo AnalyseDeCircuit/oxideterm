@@ -412,7 +412,7 @@ impl ManagerPanel {
             div()
                 .w_full()
                 .rounded(px(if modern {
-                    self.frame.tokens.radii.lg.max(10.0)
+                    self.frame.tokens.radii.lg
                 } else {
                     self.frame.tokens.radii.lg
                 }))

@@ -86,7 +86,11 @@ impl CatalogView {
 
     fn session_manager_card_surface(&self, radius: f32, has_background: bool) -> Div {
         let modern = self.tokens.is_modern_shell();
-        let card_radius = if modern { radius.max(10.0) } else { radius };
+        let card_radius = if modern {
+            self.tokens.radii.modern_scaled(10.0, 16.0)
+        } else {
+            radius
+        };
         let surface = oxideterm_gpui_ui::semantic_surface(
             &self.tokens,
             oxideterm_gpui_ui::SurfaceOptions::new(oxideterm_gpui_ui::SurfaceKind::Inspector)
@@ -1856,7 +1860,11 @@ impl CatalogView {
                 row.px_2()
                     .py(px(5.0))
                     .gap(px(self.tokens.spacing.two))
-                    .rounded(px(if modern { 8.0 } else { self.tokens.radii.sm }))
+                    .rounded(px(if modern {
+                        self.tokens.radii.modern_row()
+                    } else {
+                        self.tokens.radii.sm
+                    }))
                     .cursor_pointer()
                     .when(is_selected && modern, |row| {
                         row.border_1()

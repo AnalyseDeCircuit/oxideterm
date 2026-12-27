@@ -875,6 +875,13 @@
       "windows_admin_caveat": "Windows OpenSSH 提示：系統管理員帳戶預設使用 C:\\ProgramData\\ssh\\administrators_authorized_keys（並需受限 ACL 權限），而非使用者目錄下的 .ssh\\authorized_keys。",
       "switch_auth": "將此已儲存連線切換為託管金鑰驗證",
       "switched_auth": "已將此連線切換為託管金鑰驗證。"
+    },
+    "modern_ui_prompt": {
+      "title": "全新現代介面",
+      "subtitle_classic": "目前為經典外觀，點擊下方縮圖可即時預覽",
+      "subtitle_modern": "已即時預覽現代外觀，隨時可在「設定 → 外觀」切換",
+      "keep_classic": "保持經典",
+      "use_modern": "使用現代風格"
     }
   },
   "export": {

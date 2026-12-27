@@ -136,7 +136,7 @@ pub fn checkbox_with_state(
                 .items_center()
                 .justify_center()
                 .rounded(px(if modern {
-                    tokens.radii.xs.max(5.0)
+                    tokens.radii.modern_scaled(5.0, 8.0)
                 } else {
                     tokens.radii.xs
                 }))

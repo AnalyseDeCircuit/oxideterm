@@ -173,6 +173,17 @@ pub fn render_completion_popup(
     accept: impl Fn(usize, &mut App) + Clone + 'static,
 ) -> AnyElement {
     let theme = tokens.ui;
+    let modern = tokens.is_modern_shell();
+    let popup_radius = if modern {
+        tokens.radii.modern_menu()
+    } else {
+        tokens.radii.md
+    };
+    let popup_border = if modern {
+        oxideterm_gpui_ui::surface::modern_popover_border_color(tokens)
+    } else {
+        rgb(theme.border)
+    };
     let mut popup = {
         use oxideterm_gpui_ui::scroll::ScrollableElement;
         div()
@@ -182,9 +193,10 @@ pub fn render_completion_popup(
             ))
             .flex()
             .flex_col()
-            .rounded(px(tokens.radii.md))
+            .rounded(px(popup_radius))
+            .when(modern, |popup| popup.clip_rounded())
             .border_1()
-            .border_color(rgb(theme.border))
+            .border_color(popup_border)
             .bg(rgba((theme.bg_elevated << 8) | PATH_COMPLETION_BG_ALPHA))
             .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(tokens))
             // Deferred drawing alone does not prevent the file list behind the popup from hit-testing.

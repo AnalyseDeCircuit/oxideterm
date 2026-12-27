@@ -85,7 +85,7 @@ impl ScopeTrigger {
                 .mx(px(tokens.spacing.two))
                 .px(px(8.0))
                 .rounded(px(if modern {
-                    tokens.radii.md.max(8.0)
+                    tokens.radii.modern_row()
                 } else {
                     tokens.radii.md
                 }))

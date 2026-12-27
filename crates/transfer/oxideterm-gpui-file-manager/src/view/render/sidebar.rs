@@ -273,7 +273,7 @@ impl FileManagerView {
             .items_center()
             .gap(px(8.0))
             .rounded(px(if modern {
-                self.tokens.radii.md.max(8.0)
+                self.tokens.radii.md
             } else {
                 self.tokens.radii.sm
             }))
@@ -510,7 +510,7 @@ impl FileManagerView {
                 div()
                     .absolute()
                     .inset_0()
-                    .rounded(px(self.tokens.radii.md.max(8.0)))
+                    .rounded(px(self.tokens.radii.modern_row()))
                     .border_1()
                     .border_color(oxideterm_gpui_ui::control_border_color(&self.tokens))
                     .bg(bg)

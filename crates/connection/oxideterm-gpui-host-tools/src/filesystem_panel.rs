@@ -755,7 +755,11 @@ impl FilesystemPanelView<'_> {
                     .px_1p5()
                     .flex()
                     .items_center()
-                    .rounded(px(10.0))
+                    .rounded(px(if tokens.is_modern_shell() {
+                        tokens.radii.modern_capsule(20.0)
+                    } else {
+                        tokens.radii.lg
+                    }))
                     .bg(rgba((color << 8) | MONITOR_TINT_ALPHA))
                     .text_size(px(tokens.metrics.ui_text_2xs))
                     .text_color(rgb(color))

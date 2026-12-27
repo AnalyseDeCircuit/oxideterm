@@ -569,8 +569,8 @@ pub fn action_chip(
     let radius = if modern {
         match options.radius {
             ButtonRadius::None => 0.0,
-            ButtonRadius::Sm => tokens.radii.sm.max(6.0),
-            ButtonRadius::Md => tokens.radii.md.max(7.0),
+            ButtonRadius::Sm => tokens.radii.sm,
+            ButtonRadius::Md => tokens.radii.modern_scaled(7.0, 12.0),
         }
     } else {
         button_radius_px(tokens, options.radius)
@@ -992,8 +992,8 @@ fn button_base(tokens: &ThemeTokens, options: ButtonOptions, has_background: boo
     let radius = if modern {
         match options.radius {
             ButtonRadius::None => 0.0,
-            ButtonRadius::Sm => tokens.radii.sm.max(6.0),
-            ButtonRadius::Md => tokens.radii.md.max(8.0),
+            ButtonRadius::Sm => tokens.radii.sm,
+            ButtonRadius::Md => tokens.radii.md,
         }
     } else {
         button_radius_px(tokens, options.radius)

@@ -401,7 +401,7 @@ fn text_input_with_content_align_and_viewport(
         .flex()
         .items_center()
         .rounded(px(if modern {
-            tokens.radii.md.max(8.0)
+            tokens.radii.md
         } else {
             tokens.radii.md
         }))

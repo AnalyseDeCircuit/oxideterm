@@ -904,6 +904,13 @@
       "windows_admin_caveat": "Windows OpenSSH: konta administratorów używają pliku C:\\ProgramData\\ssh\\administrators_authorized_keys z restrykcyjnymi listami ACL zamiast folderu .ssh w profilu użytkownika.",
       "switch_auth": "Przełącz zapisane połączenie na ten klucz",
       "switched_auth": "Zapisane połączenie zostało przełączone na ten zarządzany klucz."
+    },
+    "modern_ui_prompt": {
+      "title": "Nowy nowoczesny interfejs",
+      "subtitle_classic": "Używasz stylu klasycznego. Kliknij podgląd, aby porównać.",
+      "subtitle_modern": "Podgląd stylu nowoczesnego. Zmień w każdej chwili w Ustawienia → Wygląd.",
+      "keep_classic": "Pozostań przy klasycznym",
+      "use_modern": "Użyj nowoczesnego"
     }
   },
   "export": {

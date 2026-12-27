@@ -305,7 +305,7 @@ pub fn directory_entry<H: 'static>(
         .w_full()
         .h(px(30.0))
         .rounded(px(if modern {
-            tokens.radii.md.max(8.0)
+            tokens.radii.md
         } else {
             tokens.radii.sm
         }))
@@ -453,7 +453,7 @@ pub fn directory_message(tokens: &ThemeTokens, icon: AnyElement, message: String
     div()
         .min_h(px(72.0))
         .rounded(px(if modern {
-            tokens.radii.md.max(8.0)
+            tokens.radii.md
         } else {
             tokens.radii.md
         }))

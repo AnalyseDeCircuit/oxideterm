@@ -95,7 +95,9 @@ impl QuickCommandsView {
                 .id("quick-commands-launcher-category")
                 .w(px(trigger_width))
                 .h(px(if modern { 28.0 } else { 26.0 }))
-                .when(modern, |trigger| trigger.rounded(px(8.0)))
+                .when(modern, |trigger| {
+                    trigger.rounded(px(self.tokens.radii.modern_row()))
+                })
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _event, _window, cx| {
@@ -340,7 +342,7 @@ impl QuickCommandsView {
                     .items_center()
                     .gap(px(5.0))
                     .rounded(px(if modern {
-                        self.tokens.radii.md.max(8.0)
+                        self.tokens.radii.md
                     } else {
                         self.tokens.radii.md
                     }))
@@ -515,7 +517,7 @@ impl QuickCommandsView {
                     rows = rows.child(
                         div()
                             .rounded(px(if self.tokens.is_modern_shell() {
-                                self.tokens.radii.md.max(8.0)
+                                self.tokens.radii.md
                             } else {
                                 self.tokens.radii.md
                             }))
@@ -824,7 +826,7 @@ impl QuickCommandsView {
         div()
             .w_full()
             .rounded(px(if modern {
-                self.tokens.radii.md.max(8.0)
+                self.tokens.radii.md
             } else {
                 self.tokens.radii.sm
             }))
@@ -1037,7 +1039,7 @@ impl QuickCommandsView {
         };
         div()
             .rounded(px(if modern {
-                self.tokens.radii.md.max(8.0)
+                self.tokens.radii.md
             } else {
                 self.tokens.radii.md
             }))

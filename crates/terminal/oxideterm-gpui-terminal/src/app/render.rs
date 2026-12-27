@@ -1876,6 +1876,13 @@ impl TerminalPane {
             _ => !prompt.value.is_empty(),
         };
 
+        let tokens = &self.theme.tokens;
+        let modern = tokens.is_modern_shell();
+        let dialog_radius = if modern {
+            tokens.radii.modern_modal()
+        } else {
+            tokens.radii.lg
+        };
         div()
             .absolute()
             .top_0()
@@ -1892,7 +1899,8 @@ impl TerminalPane {
             .child(
                 div()
                     .w(px(480.0))
-                    .rounded(px(8.0))
+                    .rounded(px(dialog_radius))
+                    .when(modern, |dialog| dialog.clip_rounded())
                     .border_1()
                     .border_color(rgba(serial_color_alpha(self.theme.foreground, 0x44)))
                     .bg(rgba(serial_color_alpha(self.theme.background, 0xfa)))
@@ -1913,7 +1921,7 @@ impl TerminalPane {
                             .px(px(10.0))
                             .flex()
                             .items_center()
-                            .rounded(px(4.0))
+                            .rounded(px(tokens.radii.sm))
                             .border_1()
                             .border_color(rgba(serial_color_alpha(self.theme.foreground, 0x55)))
                             .bg(rgba(serial_color_alpha(self.theme.background, 0xff)))
@@ -1965,12 +1973,19 @@ impl TerminalPane {
         (generation, message): (u64, String),
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let modern = self.theme.tokens.is_modern_shell();
+        let message_radius = if modern {
+            self.theme.tokens.radii.modern_toast()
+        } else {
+            self.theme.tokens.radii.md
+        };
         div()
             .absolute()
             .top(px(self.terminal_control_bar_height() + 8.0))
             .right(px(8.0))
             .max_w(px(520.0))
-            .rounded(px(6.0))
+            .rounded(px(message_radius))
+            .when(modern, |banner| banner.clip_rounded())
             .border_1()
             .border_color(rgba(serial_color_alpha(self.theme.foreground, 0x44)))
             .bg(rgba(serial_color_alpha(self.theme.background, 0xf5)))
@@ -2014,10 +2029,17 @@ impl TerminalPane {
             .take(2)
             .collect();
 
+        let modern = tokens.is_modern_shell();
+        let banner_radius = if modern {
+            tokens.radii.modern_toast()
+        } else {
+            tokens.radii.md
+        };
         div()
             .id("terminal-encoding-hint-banner")
             .max_w(px(520.0))
-            .rounded(px(6.0))
+            .rounded(px(banner_radius))
+            .when(modern, |banner| banner.clip_rounded())
             .border_1()
             .border_color(rgba(serial_color_alpha(self.theme.foreground, 0x44)))
             .bg(rgba(serial_color_alpha(self.theme.background, 0xf5)))

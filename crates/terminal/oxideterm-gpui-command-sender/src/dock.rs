@@ -87,7 +87,11 @@ pub fn compact_submit_button(
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(7.0))
+        .rounded(px(if tokens.is_modern_shell() {
+            tokens.radii.modern_row()
+        } else {
+            tokens.radii.md
+        }))
         .cursor_pointer()
         .bg(bg)
         .hover(move |style| style.bg(hover_bg))

@@ -939,6 +939,10 @@ pub struct PersistedSettings {
     #[serde(default)]
     pub onboarding_disclaimer_accepted: bool,
     pub onboarding_completed: bool,
+    // One-time notice for completed legacy profiles that predate the Modern UI style.
+    // Fresh installs default to `true`; legacy files missing `uiStyle` flip this to `false` during normalization.
+    #[serde(default)]
+    pub modern_ui_prompt_dismissed: bool,
     #[serde(default)]
     pub command_palette_mru: Vec<String>,
     #[serde(default)]
@@ -989,6 +993,7 @@ impl Default for PersistedSettings {
             experimental: ExperimentalSettings::default(),
             onboarding_disclaimer_accepted: false,
             onboarding_completed: false,
+            modern_ui_prompt_dismissed: true,
             command_palette_mru: Vec::new(),
             plugin_marketplace_sort: PluginMarketplaceSort::Name,
             keybindings: KeybindingSettings::default(),

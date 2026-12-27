@@ -632,7 +632,7 @@ impl Render for MeasuredTabStrip {
             let modern_tab_border = if show_reconnect_progress {
                 rgb(theme.warning)
             } else {
-                rgba((theme.border_strong << 8) | if theme.is_light() { 0x99 } else { 0x80 })
+                rgba((theme.border_strong << 8) | if theme.is_light() { 0x48 } else { 0x28 })
             };
             // Fill the full 34px strip height with top-rounded modern tabs that
             // connect seamlessly down into the workbench sheet below.
@@ -663,16 +663,18 @@ impl Render for MeasuredTabStrip {
             .debug_selector(move || format!("workspace-tab-{}", tab_id.0))
             .w_full()
             .h_full()
-            .px(px(if modern {
-                tokens.metrics.tab_padding_x.max(10.0)
-            } else {
-                tokens.metrics.tab_padding_x
-            }))
+            .when_else(
+                modern,
+                |tab| tab.pl(px(9.0)).pr(px(5.0)).gap(px(4.0)),
+                |tab| {
+                    tab.px(px(tokens.metrics.tab_padding_x))
+                        .gap(px(tokens.metrics.tab_gap))
+                },
+            )
             .relative()
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(tokens.metrics.tab_gap))
             .when(modern, |tab| {
                 tab.rounded_t(px(modern_tab_radius))
                     .when(show_reconnect_progress && !active, |tab| {
@@ -929,7 +931,7 @@ impl Render for MeasuredTabStrip {
                     .relative()
                     .flex()
                     .items_center()
-                    .when(modern, |slot| slot.px(px(2.0)).pt(px(3.0)))
+                    .when(modern, |slot| slot.px(px(1.0)).pt(px(3.0)))
                     .when(
                         insertion_slot == Some(current_visible_index) || after_last,
                         |slot| {
@@ -983,14 +985,16 @@ fn return_placeholder(
     let placeholder = div()
         .w_full()
         .h_full()
-        .px(px(if modern {
-            tokens.metrics.tab_padding_x.max(10.0)
-        } else {
-            tokens.metrics.tab_padding_x
-        }))
+        .when_else(
+            modern,
+            |tab| tab.pl(px(9.0)).pr(px(5.0)).gap(px(4.0)),
+            |tab| {
+                tab.px(px(tokens.metrics.tab_padding_x))
+                    .gap(px(tokens.metrics.tab_gap))
+            },
+        )
         .flex()
         .items_center()
-        .gap(px(tokens.metrics.tab_gap))
         .when_else(
             modern,
             |tab| {
@@ -1025,7 +1029,7 @@ fn return_placeholder(
         .w(px(tab_width))
         .h_full()
         .flex_none()
-        .when(modern, |slot| slot.px(px(2.0)).pt(px(3.0)))
+        .when(modern, |slot| slot.px(px(1.0)).pt(px(3.0)))
         .flex()
         .items_center()
         .child(placeholder)
@@ -1045,21 +1049,23 @@ fn exit_visual(
     let modern = tokens.is_modern_shell();
     let tab = div()
         .w(px(if modern {
-            (exiting.width - 4.0).max(0.0)
+            (exiting.width - 2.0).max(0.0)
         } else {
             exiting.width
         }))
         .h_full()
         .flex_none()
         .relative()
-        .px(px(if modern {
-            tokens.metrics.tab_padding_x.max(10.0)
-        } else {
-            tokens.metrics.tab_padding_x
-        }))
+        .when_else(
+            modern,
+            |tab| tab.pl(px(9.0)).pr(px(5.0)).gap(px(4.0)),
+            |tab| {
+                tab.px(px(tokens.metrics.tab_padding_x))
+                    .gap(px(tokens.metrics.tab_gap))
+            },
+        )
         .flex()
         .items_center()
-        .gap(px(tokens.metrics.tab_gap))
         .when(modern, |tab| {
             tab.rounded_t(px(8.0)).when(exiting.was_active, |tab| {
                 tab.border_t_1()

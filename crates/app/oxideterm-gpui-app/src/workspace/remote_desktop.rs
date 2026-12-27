@@ -1,9 +1,8 @@
 use super::*;
 use oxideterm_gpui_remote_desktop::{
-    DesktopWindowAction, PendingRemoteDesktopSshTunnel, RemoteDesktopCornerInsets,
-    RemoteDesktopPanelAppearance, RemoteDesktopPanelView, RemoteDesktopSessionEvent,
-    preview_remote_desktop_profile, remote_desktop_tab_visible,
-    resize::remote_desktop_scale_factor_percent,
+    DesktopWindowAction, PendingRemoteDesktopSshTunnel, RemoteDesktopPanelAppearance,
+    RemoteDesktopPanelView, RemoteDesktopSessionEvent, preview_remote_desktop_profile,
+    remote_desktop_tab_visible, resize::remote_desktop_scale_factor_percent,
 };
 use oxideterm_remote_desktop::{
     RemoteDesktopConnectionProfile, RemoteDesktopFileTransferFailureKind, RemoteDesktopProtocol,

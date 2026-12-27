@@ -101,7 +101,7 @@ impl AiBackgroundTaskView {
                     .items_center()
                     .gap(px(6.0))
                     .px(px(6.0))
-                    .rounded(px(5.0))
+                    .rounded(px(self.tokens.radii.sm))
                     .bg(rgba((self.tokens.ui.border << 8) | 0x0d))
                     .child(Self::render_lucide_icon(
                         LucideIcon::Clock,
@@ -132,7 +132,7 @@ impl AiBackgroundTaskView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded(px(4.0))
+                            .rounded(px(self.tokens.radii.xs))
                             .cursor_pointer()
                             .hover(|style| style.bg(rgba((self.tokens.ui.error << 8) | 0x1a)))
                             .child(Self::render_lucide_icon(

@@ -147,7 +147,7 @@ pub fn activity_button_with_pill(
             tokens.is_modern_shell() && active && paint_active_pill,
             |icon_el| {
                 icon_el
-                    .rounded(px(8.0))
+                    .rounded(px(tokens.radii.modern_row()))
                     .shadow(oxideterm_gpui_ui::surface::modern_pill_shadow(tokens))
             },
         )

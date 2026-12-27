@@ -46,11 +46,12 @@ fn render_tree_row_virtual(
         .gap_1()
         .cursor_pointer()
         .when(modern, |row| {
-            row.rounded(px(8.0)).when(selected, |row| {
-                row.border_1()
-                    .border_color(oxideterm_gpui_ui::control_border_color(tokens))
-                    .shadow(oxideterm_gpui_ui::surface::modern_pill_shadow(tokens))
-            })
+            row.rounded(px(tokens.radii.modern_row()))
+                .when(selected, |row| {
+                    row.border_1()
+                        .border_color(oxideterm_gpui_ui::control_border_color(tokens))
+                        .shadow(oxideterm_gpui_ui::surface::modern_pill_shadow(tokens))
+                })
         })
         .bg(row_bg)
         .text_size(px(tokens.metrics.ui_text_xs))

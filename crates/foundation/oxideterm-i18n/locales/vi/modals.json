@@ -875,6 +875,13 @@
       "windows_admin_caveat": "Windows OpenSSH: tài khoản quản trị sử dụng C:\\ProgramData\\ssh\\administrators_authorized_keys với ACL hạn chế thay vì thư mục .ssh trong hồ sơ người dùng.",
       "switch_auth": "Chuyển kết nối đã lưu sang khóa này",
       "switched_auth": "Đã chuyển kết nối sang xác thực bằng khóa này."
+    },
+    "modern_ui_prompt": {
+      "title": "Giao diện Hiện đại mới",
+      "subtitle_classic": "Bạn đang dùng giao diện Cổ điển. Nhấp vào hình xem trước để so sánh.",
+      "subtitle_modern": "Đang xem trước giao diện Hiện đại. Đổi bất cứ lúc nào trong Cài đặt → Giao diện.",
+      "keep_classic": "Giữ Cổ điển",
+      "use_modern": "Dùng Hiện đại"
     }
   },
   "export": {

@@ -19,7 +19,7 @@ pub fn tabs_list(tokens: &ThemeTokens) -> Div {
         .gap(px(2.0))
         .p(px(if modern { 3.0 } else { 2.0 }))
         .rounded(px(if modern {
-            tokens.radii.md.max(8.0)
+            tokens.radii.md
         } else {
             tokens.radii.md
         }))
@@ -42,7 +42,7 @@ pub fn tabs_trigger(tokens: &ThemeTokens, label: String, selected: bool) -> Div 
     let modern = tokens.is_modern_shell();
     let focus_ring = crate::button::tauri_focus_visible_ring(tokens);
     let pill_radius = if modern {
-        tokens.radii.sm.max(6.0)
+        tokens.radii.sm
     } else {
         tokens.radii.sm
     };
@@ -132,7 +132,7 @@ pub fn spring_tabs_trigger(tokens: &ThemeTokens, label: String, selected: bool) 
     let modern = tokens.is_modern_shell();
     let focus_ring = crate::button::tauri_focus_visible_ring(tokens);
     let pill_radius = if modern {
-        tokens.radii.sm.max(6.0)
+        tokens.radii.sm
     } else {
         tokens.radii.sm
     };
@@ -203,7 +203,7 @@ fn spring_tabs_list_inner(
     let theme = tokens.ui;
     let modern = tokens.is_modern_shell();
     let pill_radius = if modern {
-        tokens.radii.sm.max(6.0)
+        tokens.radii.sm
     } else {
         tokens.radii.sm
     };

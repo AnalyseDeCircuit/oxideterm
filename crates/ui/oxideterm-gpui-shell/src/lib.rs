@@ -13,6 +13,7 @@ pub mod panes;
 mod rails;
 pub mod sessions;
 pub mod shortcuts;
+pub mod style_prompt;
 pub mod tabs;
 pub mod titlebar;
 pub mod toolbar_menu;

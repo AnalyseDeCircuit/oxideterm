@@ -521,7 +521,7 @@ impl KnowledgeWorkspaceView {
             })
         })
         .when(modern, |row| {
-            row.rounded(px(self.tokens.radii.md.max(8.0)))
+            row.rounded(px(self.tokens.radii.md))
                 .border_1()
                 .border_color(if selected {
                     oxideterm_gpui_ui::control_border_color(&self.tokens)

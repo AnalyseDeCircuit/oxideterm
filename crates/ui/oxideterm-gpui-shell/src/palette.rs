@@ -285,7 +285,13 @@ impl PaletteStyle {
             (row_count as f32 * COMMAND_PALETTE_VIRTUAL_ROW_HEIGHT).min(list_max_height);
         let virtual_rows = ranked_items;
         let style = self.clone();
-        let shell_radius = if modern || anchored_bubble {
+        let shell_radius = if modern {
+            if anchored_bubble {
+                self.tokens.radii.modern_menu()
+            } else {
+                self.tokens.radii.modern_palette()
+            }
+        } else if anchored_bubble {
             self.tokens.radii.lg.max(12.0)
         } else {
             self.tokens.radii.lg
@@ -295,7 +301,9 @@ impl PaletteStyle {
         } else {
             rgba((self.tokens.ui.border << 8) | 0x59)
         };
-        let footer_bg = if modern || anchored_bubble {
+        let footer_bg = if modern {
+            rgba(0x00000000)
+        } else if anchored_bubble {
             oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
         } else {
             rgba((self.tokens.ui.bg_panel << 8) | 0x26)
@@ -340,11 +348,13 @@ impl PaletteStyle {
             .text_color(rgb(self.tokens.ui.text));
             oxideterm_gpui_ui::surface::theme_overlay_surface_shadow(surface, &self.tokens)
         } else {
-            dialog_content(&self.tokens).w(px(if compact {
-                compact_palette_panel_width(f32::from(viewport.width))
-            } else {
-                command_palette_panel_width(f32::from(viewport.width))
-            }))
+            dialog_content(&self.tokens)
+                .when(modern, |s| s.rounded(px(shell_radius)))
+                .w(px(if compact {
+                    compact_palette_panel_width(f32::from(viewport.width))
+                } else {
+                    command_palette_panel_width(f32::from(viewport.width))
+                }))
         };
         let search_row_height = if anchored_bubble {
             36.0
@@ -570,7 +580,7 @@ impl PaletteStyle {
         div()
             .flex_none()
             .rounded(px(if modern {
-                self.tokens.radii.sm.max(6.0)
+                self.tokens.radii.modern_scaled(6.0, 10.0)
             } else {
                 self.tokens.radii.sm
             }))
@@ -670,7 +680,7 @@ impl PaletteStyle {
             .h_full()
             .px(px(if modern { 10.0 } else { 8.0 }))
             .rounded(px(if modern {
-                self.tokens.radii.md.max(8.0)
+                oxideterm_theme::UiRadii::modern_concentric(self.tokens.radii.modern_palette(), 9.0)
             } else {
                 self.tokens.radii.sm
             }))
@@ -768,7 +778,7 @@ impl PaletteStyle {
                     trailing = trailing.child(
                         div()
                             .rounded(px(if modern {
-                                self.tokens.radii.sm.max(6.0)
+                                self.tokens.radii.modern_scaled(6.0, 10.0)
                             } else {
                                 self.tokens.radii.xs
                             }))

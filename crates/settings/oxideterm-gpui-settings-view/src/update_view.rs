@@ -571,12 +571,19 @@ impl NativeUpdateNotice<'_> {
 
         let actions = self.render_native_update_notification_actions();
 
+        let modern = tokens.is_modern_shell();
+        let card_radius = if modern {
+            tokens.radii.modern_toast()
+        } else {
+            tokens.radii.lg
+        };
         let card = update_card_surface(tokens, tone)
             .relative()
             .w_full()
             .max_w(px(tokens.metrics.ui_toast_width))
             .overflow_hidden()
-            .rounded(px(tokens.radii.lg))
+            .rounded(px(card_radius))
+            .when(modern, |card| card.clip_rounded())
             .border_1()
             .border_color(border_color)
             .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(tokens))

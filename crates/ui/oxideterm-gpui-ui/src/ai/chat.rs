@@ -168,11 +168,7 @@ pub fn ai_chat_input_chips(tokens: &ThemeTokens) -> Div {
 pub fn ai_chat_input_frame(tokens: &ThemeTokens, focused: bool) -> Div {
     let modern = tokens.is_modern_shell();
     let theme = tokens.ui;
-    let radius = if modern {
-        tokens.radii.lg.max(10.0)
-    } else {
-        tokens.radii.lg
-    };
+    let radius = tokens.radii.lg;
     let fill = if modern {
         if theme.is_light() {
             rgb(theme.bg_card)
@@ -278,11 +274,7 @@ pub fn ai_send_button(
         } else {
             tokens.spacing.one / 2.0
         }))
-        .rounded(px(if modern {
-            tokens.radii.md.max(8.0)
-        } else {
-            tokens.radii.md
-        }))
+        .rounded(px(tokens.radii.md))
         .bg(bg)
         .text_color(fg)
         .text_size(px(ai_text_2xs(tokens)))
@@ -445,7 +437,7 @@ pub fn ai_message_body(
         .mt(px(tokens.spacing.one))
         .when(role == AiMessageRole::User, |body| {
             body.rounded(px(if modern {
-                tokens.radii.lg.max(10.0)
+                tokens.radii.lg
             } else {
                 tokens.radii.md
             }))

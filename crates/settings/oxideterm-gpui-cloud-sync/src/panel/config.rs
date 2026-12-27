@@ -243,7 +243,7 @@ impl CloudSyncPageRenderer {
             div()
                 .w_full()
                 .rounded(px(if modern {
-                    self.tokens.radii.lg.max(12.0)
+                    self.tokens.radii.lg
                 } else {
                     self.tokens.radii.md
                 }))

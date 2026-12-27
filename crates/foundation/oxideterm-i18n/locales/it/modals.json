@@ -889,6 +889,13 @@
       "windows_admin_caveat": "Windows OpenSSH: gli account amministratore usano C:\\ProgramData\\ssh\\administrators_authorized_keys con ACL ristrette anziché la cartella .ssh del profilo utente.",
       "switch_auth": "Passa la connessione salvata a questa chiave",
       "switched_auth": "Connessione salvata aggiornata a questa chiave gestita."
+    },
+    "modern_ui_prompt": {
+      "title": "Nuova interfaccia moderna",
+      "subtitle_classic": "Stai usando lo stile Classico. Fai clic su un'anteprima per confrontare.",
+      "subtitle_modern": "Anteprima Moderna attiva. Cambia quando vuoi in Impostazioni → Aspetto.",
+      "keep_classic": "Mantieni Classico",
+      "use_modern": "Usa Moderno"
     }
   },
   "export": {

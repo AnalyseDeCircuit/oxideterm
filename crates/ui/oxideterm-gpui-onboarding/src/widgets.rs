@@ -98,11 +98,7 @@ pub(crate) fn grouped_surface(
     let mut card = div()
         .w_full()
         .min_w(px(0.0))
-        .rounded(px(if modern {
-            tokens.radii.lg.max(10.0)
-        } else {
-            tokens.radii.lg
-        }))
+        .rounded(px(tokens.radii.lg))
         .when(modern, |card| card.clip_rounded())
         .border_1()
         .border_color(if modern {
@@ -153,6 +149,11 @@ pub(crate) fn action_button(
             disabled,
         },
     )
+    .when(tokens.is_modern_shell(), |button| {
+        button.rounded(px(tokens
+            .radii
+            .modern_capsule(tokens.metrics.ui_button_default_height)))
+    })
     .id(id)
     .debug_selector(move || selector)
     .when_some(icon, |button, (icon_path, leading)| {

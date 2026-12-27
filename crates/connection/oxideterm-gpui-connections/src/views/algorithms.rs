@@ -103,6 +103,7 @@ struct AlgorithmDrag {
     border: gpui::Rgba,
     foreground: gpui::Rgba,
     mono_font: SharedString,
+    radius: f32,
 }
 
 impl Render for AlgorithmDrag {
@@ -110,7 +111,7 @@ impl Render for AlgorithmDrag {
         div()
             .px(px(10.0))
             .py(px(5.0))
-            .rounded(px(6.0))
+            .rounded(px(self.radius))
             .border_1()
             .border_color(self.border)
             .bg(self.background)
@@ -420,6 +421,11 @@ impl<'a> SshAlgorithmEditor<'a> {
                 border: rgb(theme.accent),
                 foreground: rgb(theme.text),
                 mono_font: mono_font.clone(),
+                radius: if self.tokens.is_modern_shell() {
+                    self.tokens.radii.modern_row()
+                } else {
+                    self.tokens.radii.md
+                },
             };
             let accent = theme.accent;
             let can_move_up = checked && index > 0;

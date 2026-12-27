@@ -703,7 +703,7 @@ pub fn select_inline_trigger_chrome(
         .h(px(tokens.metrics.ui_control_height))
         .min_w(px(0.0))
         .rounded(px(if modern {
-            tokens.radii.md.max(8.0)
+            tokens.radii.md
         } else {
             tokens.radii.md
         }))
@@ -748,7 +748,7 @@ pub fn select_inline_menu(tokens: &ThemeTokens) -> Div {
         div()
             .w_full()
             .rounded(px(if modern {
-                tokens.radii.lg.max(10.0)
+                tokens.radii.lg
             } else {
                 tokens.radii.md
             }))
@@ -800,7 +800,7 @@ pub fn select_inline_option_row(tokens: &ThemeTokens, selected: bool, highlighte
             tokens.metrics.ui_control_height
         }))
         .px(px(tokens.metrics.ui_control_padding_x))
-        .when(modern, |row| row.rounded(px(tokens.radii.sm.max(6.0))))
+        .when(modern, |row| row.rounded(px(tokens.radii.sm)))
         .flex()
         .items_center()
         .justify_between()
@@ -882,7 +882,7 @@ fn select_trigger_chrome(
         .justify_between()
         .overflow_hidden()
         .rounded(px(if modern {
-            tokens.radii.md.max(8.0)
+            tokens.radii.md
         } else {
             tokens.radii.md
         }))
@@ -924,7 +924,7 @@ fn select_trigger_chrome(
                     .ml(px(tokens.spacing.two))
                     .size(px(20.0))
                     .flex_none()
-                    .rounded(px(6.0))
+                    .rounded(px(tokens.radii.sm))
                     .bg(crate::surface::control_soft_fill_color(tokens))
                     .flex()
                     .items_center()
@@ -1118,7 +1118,7 @@ fn select_item_with_state(
     let modern = tokens.is_modern_shell();
     let surface_inset = tokens.metrics.ui_menu_padding * SELECT_OPTION_SURFACE_INSET_RATIO;
     let item_radius = if modern {
-        tokens.radii.md.max(8.0)
+        tokens.radii.md
     } else {
         tokens.radii.md
     };

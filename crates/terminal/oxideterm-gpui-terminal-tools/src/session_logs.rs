@@ -1254,7 +1254,7 @@ impl Render for SessionLogManagerView {
             .children(pagination);
 
         let radius = if modern {
-            tokens.radii.lg.max(12.0)
+            tokens.radii.lg
         } else {
             tokens.radii.lg
         };

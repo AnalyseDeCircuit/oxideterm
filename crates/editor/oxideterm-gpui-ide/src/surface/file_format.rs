@@ -157,13 +157,29 @@ impl IdeSurface {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let modern = self.tokens.is_modern_shell();
+        let popup_radius = if modern {
+            self.tokens.radii.modern_menu()
+        } else {
+            self.tokens.radii.md
+        };
+        let popup_border = if modern {
+            oxideterm_gpui_ui::surface::modern_popover_border_color(&self.tokens)
+        } else {
+            rgb(self.tokens.ui.border)
+        };
         let mut popup = div()
             .w(px(250.0))
             .py_1()
-            .rounded(px(self.tokens.radii.md))
+            .rounded(px(popup_radius))
+            .when(modern, |popup| popup.clip_rounded())
             .border_1()
-            .border_color(rgb(self.tokens.ui.border))
-            .bg(rgb(self.tokens.ui.bg_panel))
+            .border_color(popup_border)
+            .bg(rgb(if modern {
+                self.tokens.ui.bg_elevated
+            } else {
+                self.tokens.ui.bg_panel
+            }))
             .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
                 &self.tokens,
             ))

@@ -875,6 +875,13 @@
       "windows_admin_caveat": "Windows OpenSSH: 管理者アカウントではユーザープロファイルの .ssh ではなく、適切な ACL が設定された C:\\ProgramData\\ssh\\administrators_authorized_keys が使用されます。",
       "switch_auth": "保存済み接続をこの鍵認証に切り替え",
       "switched_auth": "保存済み接続をこの管理鍵に切り替えました。"
+    },
+    "modern_ui_prompt": {
+      "title": "新しいモダンUI",
+      "subtitle_classic": "現在はクラシック表示です。下のプレビューをクリックして比較できます。",
+      "subtitle_modern": "モダン表示をプレビュー中。設定 → 外観からいつでも切り替えられます。",
+      "keep_classic": "クラシックのまま",
+      "use_modern": "モダンを使う"
     }
   },
   "export": {

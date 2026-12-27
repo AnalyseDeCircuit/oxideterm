@@ -726,6 +726,16 @@ pub fn sanitize_settings_value(raw: Value) -> Result<SanitizedSettings> {
     let mut settings = PersistedSettings::default().to_value();
 
     merge_json(&mut settings, &raw);
+    // Legacy profiles from before the Modern shell lack both `uiStyle` and
+    // `modernUiPromptDismissed`. Surface the one-time chooser only for those
+    // completed profiles so fresh installs and explicit choices stay quiet.
+    if raw.get("modernUiPromptDismissed").is_none()
+        && raw.pointer("/appearance/uiStyle").is_none()
+        && settings.get("onboardingCompleted").and_then(Value::as_bool) == Some(true)
+        && let Some(object) = settings.as_object_mut()
+    {
+        object.insert("modernUiPromptDismissed".to_string(), json!(false));
+    }
     // Released settings used the terminal theme for the entire application.
     // Materialize that choice once so subsequent terminal changes stay independent.
     if raw.pointer("/appearance/theme").is_none() {
@@ -2127,5 +2137,48 @@ mod tests {
             MAX_TERMINAL_CHARACTER_SPACING
         );
         assert_eq!(v4_explicit.settings.terminal.line_height, 0.95);
+    }
+
+    #[test]
+    fn legacy_completed_settings_without_ui_style_triggers_modern_ui_prompt_once() {
+        let legacy = sanitize_settings_value(json!({
+            "version": SETTINGS_SCHEMA_VERSION,
+            "onboardingCompleted": true
+        }))
+        .expect("sanitize legacy completed settings");
+        assert!(
+            !legacy.settings.modern_ui_prompt_dismissed,
+            "completed legacy settings missing uiStyle must open the one-time Modern prompt"
+        );
+        assert_eq!(legacy.settings.appearance.ui_style, UiStyle::Classic);
+
+        let incomplete = sanitize_settings_value(json!({
+            "version": SETTINGS_SCHEMA_VERSION,
+            "onboardingCompleted": false
+        }))
+        .expect("sanitize incomplete onboarding settings");
+        assert!(
+            incomplete.settings.modern_ui_prompt_dismissed,
+            "fresh/incomplete profiles must not show the upgrade prompt"
+        );
+
+        let explicit_style = sanitize_settings_value(json!({
+            "version": SETTINGS_SCHEMA_VERSION,
+            "onboardingCompleted": true,
+            "appearance": { "uiStyle": "classic" }
+        }))
+        .expect("sanitize settings with explicit uiStyle");
+        assert!(
+            explicit_style.settings.modern_ui_prompt_dismissed,
+            "profiles with an explicit uiStyle choice must stay quiet"
+        );
+
+        let dismissed = sanitize_settings_value(json!({
+            "version": SETTINGS_SCHEMA_VERSION,
+            "onboardingCompleted": true,
+            "modernUiPromptDismissed": true
+        }))
+        .expect("sanitize already-dismissed settings");
+        assert!(dismissed.settings.modern_ui_prompt_dismissed);
     }
 }

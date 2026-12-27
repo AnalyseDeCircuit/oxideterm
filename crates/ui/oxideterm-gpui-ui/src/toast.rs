@@ -158,13 +158,14 @@ pub fn toast(tokens: &ThemeTokens, view: ToastView) -> AnyElement {
         .flex_none()
         .when(!single_line, |badge| badge.mt(px(1.0)))
         .rounded(px(if modern {
-            tokens.radii.md.max(8.0)
+            tokens.radii.modern_capsule(metrics.icon_box)
         } else {
             tokens.radii.sm
         }))
         .bg(rgba((accent << 8) | 0x1a))
-        .border_1()
-        .border_color(rgba((accent << 8) | 0x38))
+        .when(!modern, |badge| {
+            badge.border_1().border_color(rgba((accent << 8) | 0x38))
+        })
         .flex()
         .items_center()
         .justify_center()
@@ -198,7 +199,11 @@ pub fn toast(tokens: &ThemeTokens, view: ToastView) -> AnyElement {
         .gap(px(metrics.gap))
         .overflow_hidden()
         .rounded(px(if modern {
-            tokens.radii.lg.max(10.0)
+            if single_line {
+                tokens.radii.modern_toast_pill()
+            } else {
+                tokens.radii.modern_toast()
+            }
         } else {
             tokens.radii.lg
         }))
@@ -295,13 +300,20 @@ pub fn toast(tokens: &ThemeTokens, view: ToastView) -> AnyElement {
 }
 
 pub fn toast_action(tokens: &ThemeTokens, label: impl Into<String>) -> Div {
+    let modern = tokens.is_modern_shell();
     div()
         .h(px(tokens.metrics.ui_button_sm_height))
         .flex()
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .rounded(px(tokens.radii.sm))
+        .rounded(px(if modern {
+            tokens
+                .radii
+                .modern_capsule(tokens.metrics.ui_button_sm_height)
+        } else {
+            tokens.radii.sm
+        }))
         .border_1()
         .border_color(rgba((tokens.ui.border << 8) | 0xb0))
         .bg(rgba((tokens.ui.bg_hover << 8) | 0x55))
@@ -318,6 +330,7 @@ pub fn toast_action(tokens: &ThemeTokens, label: impl Into<String>) -> Div {
 }
 
 pub fn toast_close(tokens: &ThemeTokens) -> Div {
+    let modern = tokens.is_modern_shell();
     let button_size = tokens.metrics.ui_toast_close_size + tokens.spacing.two;
     let icon_size = (tokens.metrics.ui_toast_close_size - 2.0).max(12.0);
 
@@ -330,7 +343,11 @@ pub fn toast_close(tokens: &ThemeTokens) -> Div {
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .rounded(px(tokens.radii.sm))
+        .rounded(px(if modern {
+            tokens.radii.modern_capsule(button_size)
+        } else {
+            tokens.radii.sm
+        }))
         .opacity(0.75)
         .hover(|button| {
             button

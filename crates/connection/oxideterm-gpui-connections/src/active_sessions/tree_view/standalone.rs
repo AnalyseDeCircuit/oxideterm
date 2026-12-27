@@ -275,9 +275,19 @@ impl SessionTree<'_> {
                     }),
             )
             .when_some(protocol_badge, |row, (label, tone)| {
-                row.child(div().ml(px(6.0)).flex_none().child(
-                    oxideterm_gpui_ui::protocol_micro_badge(self.tokens, label, tone),
-                ))
+                row.child(
+                    div()
+                        .ml(px(6.0))
+                        .flex_none()
+                        .when(trailing_actions.is_some(), |el| {
+                            el.group_hover("session-node-row", |el| el.opacity(0.0))
+                        })
+                        .child(oxideterm_gpui_ui::protocol_micro_badge(
+                            self.tokens,
+                            label,
+                            tone,
+                        )),
+                )
             })
             .child(self.render_session_status_dot(status))
             .when_some(trailing_actions, |row, actions| row.child(actions))

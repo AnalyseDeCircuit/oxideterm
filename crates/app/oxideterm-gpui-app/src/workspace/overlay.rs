@@ -1034,10 +1034,22 @@ impl WorkspaceOverlayEntity {
 }
 
 fn render_zen_hint(tokens: &ThemeTokens, label: &str) -> AnyElement {
+    let modern = tokens.is_modern_shell();
+    let card_radius = if modern {
+        tokens.radii.modern_toast_pill()
+    } else {
+        tokens.radii.md
+    };
+    let card_border = if modern {
+        oxideterm_gpui_ui::surface::modern_popover_border_color(tokens)
+    } else {
+        rgb(tokens.ui.border)
+    };
     let card = div()
-        .rounded(px(tokens.radii.md))
+        .rounded(px(card_radius))
+        .when(modern, |card| card.clip_rounded())
         .border_1()
-        .border_color(rgb(tokens.ui.border))
+        .border_color(card_border)
         .bg(rgba((tokens.ui.bg_elevated << 8) | 0xe6))
         .px(px(16.0))
         .py(px(8.0))
@@ -1070,10 +1082,22 @@ fn render_terminal_font_size_hud(
     mono_font_family: SharedString,
     font_size: i64,
 ) -> AnyElement {
+    let modern = tokens.is_modern_shell();
+    let card_radius = if modern {
+        tokens.radii.modern_toast_pill()
+    } else {
+        tokens.radii.sm
+    };
+    let card_border = if modern {
+        oxideterm_gpui_ui::surface::modern_popover_border_color(tokens)
+    } else {
+        rgb(tokens.ui.border)
+    };
     let card = div()
-        .rounded(px(tokens.radii.sm))
+        .rounded(px(card_radius))
+        .when(modern, |card| card.clip_rounded())
         .border_1()
-        .border_color(rgb(tokens.ui.border))
+        .border_color(card_border)
         .bg(rgba(
             (tokens.ui.bg_elevated << 8) | TERMINAL_FONT_SIZE_HUD_BACKGROUND_ALPHA,
         ))

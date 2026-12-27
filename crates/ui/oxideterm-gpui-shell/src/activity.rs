@@ -70,7 +70,7 @@ pub fn primary(
                 .child(oxideterm_gpui_ui::surface::opaque_control_surface(
                     div()
                         .size(px(size))
-                        .rounded(px(8.0))
+                        .rounded(px(tokens.radii.modern_row()))
                         .bg(active_bg)
                         .border_1()
                         .border_color(active_border)

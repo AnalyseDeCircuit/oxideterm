@@ -38,7 +38,7 @@ impl ForwardsView {
         let form = div()
             .relative()
             .rounded(px(if modern {
-                self.tokens.radii.lg.max(10.0)
+                self.tokens.radii.lg
             } else {
                 self.tokens.radii.xs
             }))
@@ -208,7 +208,7 @@ impl ForwardsView {
                     ))
                     .overflow_hidden()
                     .rounded(px(if modern {
-                        self.tokens.radii.lg.max(12.0)
+                        self.tokens.radii.lg
                     } else {
                         self.tokens.radii.lg
                     }))
@@ -541,7 +541,7 @@ impl ForwardsView {
             .gap(px(16.0))
             .p_4()
             .rounded(px(if modern {
-                self.tokens.radii.lg.max(12.0)
+                self.tokens.radii.lg
             } else {
                 self.tokens.radii.xs
             }))
