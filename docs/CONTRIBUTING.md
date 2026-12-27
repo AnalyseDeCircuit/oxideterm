@@ -6,16 +6,16 @@ Pull requests are welcome, including bug fixes, documentation, translations, and
 
 Before starting a substantial change, open an issue to discuss the problem, intended behavior, and implementation direction. Small, focused fixes may be proposed directly. Changes are evaluated based on project direction, maintainability, cross-platform behavior, and the long-term cost of supporting them, so not every proposal will be merged.
 
-Check existing issues and pull requests to avoid duplicating work. Read the [Development Guide](development/README.md) and repository [guidelines](../AGENTS.md) before preparing a change. The development guide covers local setup, crate ownership, verification, and platform-specific requirements.
+Check existing issues and pull requests to avoid duplicating work. Read the [Development Guide](/docs/development/README.md) and repository [guidelines](/AGENTS.md) before preparing a change. The development guide covers local setup, crate ownership, verification, and platform-specific requirements.
 
-Features that do not need changes to the core application may be a better fit for a [plugin](user-guide/en/plugin-development.md). If a required plugin API is missing, open an issue to discuss the interface.
+Features that do not need changes to the core application may be a better fit for a [plugin](/docs/user-guide/en/plugin-development.md). If a required plugin API is missing, open an issue to discuss the interface.
 
 ## Prepare a pull request
 
 1. Fork the repository and create a branch from the latest `main`.
 2. Keep the PR focused on one problem or feature. Leave unrelated refactoring, formatting, and dependency updates out of the diff.
-3. Follow the [local development instructions](development/local-development.md). Reuse existing components, theme tokens, and runtime ownership patterns.
-4. Run the relevant checks from the [verification matrix](development/verification.md), and exercise the affected user workflow.
+3. Follow the [local development instructions](/docs/development/local-development.md). Reuse existing components, theme tokens, and runtime ownership patterns.
+4. Run the relevant checks from the [verification matrix](/docs/development/verification.md), and exercise the affected user workflow.
 5. Open a PR against `main`. Use a draft while the implementation is still in progress, then mark it ready for review when the changes and verification are complete.
 
 In the PR description, explain:
@@ -29,7 +29,7 @@ For performance changes, include before-and-after measurements using the same wo
 
 ## Keep the UI consistent across platforms
 
-Prefer OxideTerm's existing GPUI-rendered controls over operating-system-native widgets and dialogs. Reuse the shared buttons, text fields, menus, modals, and scrollbars, together with their theme tokens and interaction handling. This keeps appearance and behavior consistent across macOS, Windows, and Linux. Read the [product UI guide](development/gpui-product-ui.md) and the complete implementation of a similar interaction before making UI changes.
+Prefer OxideTerm's existing GPUI-rendered controls over operating-system-native widgets and dialogs. Reuse the shared buttons, text fields, menus, modals, and scrollbars, together with their theme tokens and interaction handling. This keeps appearance and behavior consistent across macOS, Windows, and Linux. Read the [product UI guide](/docs/development/gpui-product-ui.md) and the complete implementation of a similar interaction before making UI changes.
 
 Use native UI only when a required platform integration cannot reasonably be handled by the existing components, and explain that need in the PR. Do not build a separate custom control when a shared component already covers the interaction.
 
@@ -42,7 +42,7 @@ git diff --check
 cargo fmt --check
 ```
 
-Before submitting a code PR, compilation checks and relevant tests must pass for the affected code on at least one supported platform. Expand the scope when the change crosses layers, and exercise the affected user workflow. Include the commands, results, and platform in the PR description; CI supplements this verification. Documentation-only changes need link and content checks, not a Rust build. The [verification matrix](development/verification.md) lists the checks for each area and explains the CI jobs.
+Before submitting a code PR, compilation checks and relevant tests must pass for the affected code on at least one supported platform. Expand the scope when the change crosses layers, and exercise the affected user workflow. Include the commands, results, and platform in the PR description; CI supplements this verification. Documentation-only changes need link and content checks, not a Rust build. The [verification matrix](/docs/development/verification.md) lists the checks for each area and explains the CI jobs.
 
 Bug fixes should have focused regression coverage where the behavior can be tested reliably. Prefer extending an existing test. Do not remove assertions, ignore failures, or weaken behavior just to make CI pass.
 
@@ -56,7 +56,7 @@ Push follow-up changes to the same PR branch so the discussion and revision hist
 
 ## AI-assisted contributions
 
-Before asking an AI coding tool to make changes, ensure it reads and follows the root [AGENTS.md](../AGENTS.md) and any applicable directory-specific `AGENTS.md` files. These are required project instructions covering architecture, component reuse, testing, and sensitive data. If your tool does not load them automatically, provide them explicitly.
+Before asking an AI coding tool to make changes, ensure it reads and follows the root [AGENTS.md](/AGENTS.md) and any applicable directory-specific `AGENTS.md` files. These are required project instructions covering architecture, component reuse, testing, and sensitive data. If your tool does not load them automatically, provide them explicitly.
 
 AI-assisted contributions are welcome, including from contributors still learning Rust or the codebase. Explain the problem you want to solve and the behavior you expect. AI tools may run the required compilation checks and tests, but those checks must actually run and pass before you submit a code PR. Read the output and report the results; an AI-generated statement that the code works does not replace verification. You can use AI tools to work through review feedback as well.
 
