@@ -285,6 +285,9 @@ pub struct Config {
     /// The maximum amount of scrolling history.
     pub scrolling_history: usize,
 
+    /// ConPTY keeps absolute screen coordinates stable when the viewport grows.
+    pub conpty: bool,
+
     /// Default cursor style to reset the cursor to.
     pub default_cursor_style: CursorStyle,
 
@@ -311,6 +314,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             scrolling_history: 10000,
+            conpty: false,
             program_version: None,
             semantic_escape_chars: SEMANTIC_ESCAPE_CHARS.to_owned(),
             default_cursor_style: Default::default(),
@@ -977,10 +981,10 @@ impl<T> Term<T> {
         self.resize_generation = self.resize_generation.wrapping_add(1);
 
         // Move vi mode cursor with the content.
-        let history_size = self.history_size();
-        let mut delta = num_lines as i32 - old_lines as i32;
+        let grow_below = self.config.conpty && num_lines > old_lines;
+        let mut delta = if grow_below { 0 } else { num_lines as i32 - old_lines as i32 };
         let min_delta = cmp::min(0, num_lines as i32 - self.grid.cursor.point.line.0 - 1);
-        delta = cmp::min(cmp::max(delta, min_delta), history_size as i32);
+        delta = cmp::min(cmp::max(delta, min_delta), self.history_size() as i32);
         self.vi_mode_cursor.point.line += delta;
 
         let is_alt = self.mode.contains(TermMode::ALT_SCREEN);
@@ -993,6 +997,13 @@ impl<T> Term<T> {
                 (screen, points)
             })
         });
+        // ConPTY applications can redraw at the old absolute row without first
+        // repainting the screen. Keep that row stable even when the primary
+        // screen is hidden behind an alternate screen during the resize.
+        if grow_below {
+            let primary = if is_alt { &mut self.inactive_grid } else { &mut self.grid };
+            primary.grow_lines_below(num_lines);
+        }
         self.grid.resize(!is_alt, num_lines, num_cols);
         self.inactive_grid.resize(is_alt, num_lines, num_cols);
         if let (Some(events), Some(old)) = (&self.graphics_events, old_graphics) {

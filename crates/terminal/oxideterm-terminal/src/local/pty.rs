@@ -216,6 +216,7 @@ impl LocalPtySession {
         let stats_rx = Arc::<ReadReports>::default();
         let stats_tx = stats_rx.clone();
         let mut terminal_config = interactive_terminal_config(scrollback_lines);
+        terminal_config.conpty = cfg!(windows);
         terminal_config.local_resume = resume.is_some();
         terminal_config.unicode_width_policy = local_config.unicode_width_policy;
 

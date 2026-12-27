@@ -1513,6 +1513,48 @@ fn vi_cursor_keep_pos_on_scrollback_buffer() {
 }
 
 #[test]
+fn grow_lines_keeps_conpty_prompt_at_the_row_addressed_by_psreadline() {
+    let config = Config { conpty: true, ..Config::default() };
+    let mut term = Term::new(config, &TermSize::new(90, 20), VoidListener);
+    let mut parser = crate::TerminalParser::new();
+    for n in 1..=100 {
+        parser.advance(&mut term, format!("{n:03}:output\r\n").as_bytes());
+    }
+    parser.advance(&mut term, b"O1039>abc");
+
+    // ConPTY sends no repaint on growth. PSReadLine addresses the old input row
+    // until a smaller viewport forces the prompt up to the new bottom.
+    for (cols, rows, prompt, redraw, expected) in [
+        (160, 42, 20, "\x1b[20;7Habcdef", "O1039>abcdef"),
+        (75, 14, 14, "\x1b[14;7Habcdefghi", "O1039>abcdefghi"),
+        (160, 42, 14, "\x1b[14;7Habcdefghijkl", "O1039>abcdefghijkl"),
+        (90, 20, 14, "\x1b[14;7Habcdefghijklmno", "O1039>abcdefghijklmno"),
+    ] {
+        term.resize(TermSize::new(cols, rows));
+        assert_eq!(term.grid.cursor.point.line, Line(prompt - 1));
+        parser.advance(&mut term, redraw.as_bytes());
+        let row = |y| term.bounds_to_string(
+            Point::new(Line(y), Column(0)), Point::new(Line(y), term.last_column()),
+        );
+        assert_eq!(row(prompt - 2), "100:output");
+        assert_eq!(row(prompt - 1), expected);
+        assert_eq!(row(term.topmost_line().0), "001:output");
+        if rows > prompt as usize {
+            assert_eq!(row(rows as i32 - 1), "");
+        }
+    }
+
+    // A full-screen program can own the alternate screen during a window change.
+    parser.advance(&mut term, b"\x1b[?1049h");
+    term.resize(TermSize::new(90, 42));
+    parser.advance(&mut term, b"\x1b[?1049l!");
+    assert_eq!(
+        term.bounds_to_string(Point::new(Line(13), Column(0)), Point::new(Line(13), term.last_column())),
+        "O1039>abcdefghijklmno!",
+    );
+}
+
+#[test]
 fn grow_lines_updates_active_cursor_pos() {
     let mut size = TermSize::new(100, 10);
     let mut term = Term::new(Config::default(), &size, VoidListener);

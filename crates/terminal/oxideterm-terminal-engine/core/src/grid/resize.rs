@@ -64,6 +64,24 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         self.cursor.template = template;
     }
 
+    /// Grow the primary viewport without pulling scrollback into addressable rows.
+    pub(crate) fn grow_lines_below<D>(&mut self, target: usize)
+    where
+        T: ResetDiscriminant<D>,
+        D: PartialEq,
+    {
+        let added = target - self.lines;
+        self.raw.grow_visible_lines(target);
+        // Storage is bottom-first. Offset the new origin by exactly the extra
+        // rows so neither visible nor historical content changes coordinates.
+        self.raw.rotate(-(added as isize));
+        let blank = T::default();
+        for line in self.lines..target {
+            self.raw[Line(line as i32)].reset(&blank);
+        }
+        self.lines = target;
+    }
+
     /// Add lines to the visible area.
     ///
     /// Alacritty keeps the cursor at the bottom of the terminal as long as there
