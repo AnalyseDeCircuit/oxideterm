@@ -1521,20 +1521,27 @@ mod tests {
         let json = cx.update(|window, _| window.debug_a11y_tree_json().unwrap());
         let tree: serde_json::Value = serde_json::from_str(&json).unwrap();
         let nodes = tree["nodes"].as_object().unwrap();
-        let labels = root.read_with(cx, |root, cx| {
+        let expected_buttons = root.read_with(cx, |root, cx| {
             let i18n = &root.0.read(cx).i18n;
             [
-                i18n.t("fileManager.refresh"),
-                i18n.t("fileManager.addBookmark"),
+                (i18n.t("fileManager.refresh"), 1),
+                (i18n.t("fileManager.addBookmark"), 2),
             ]
         });
-        for label in labels {
+        let mut seen_ids = std::collections::HashSet::new();
+        for (label, expected_count) in expected_buttons {
             let ids = nodes
                 .values()
                 .filter(|node| node["aria"]["role"] == "Button" && node["aria"]["label"] == label)
                 .map(|node| node["accesskit_id"].as_str().unwrap())
-                .collect::<std::collections::HashSet<_>>();
-            assert_eq!(ids.len(), 2, "expected separate buttons for {label}");
+                .collect::<Vec<_>>();
+            assert_eq!(ids.len(), expected_count, "button count for {label}");
+            for id in ids {
+                assert!(
+                    seen_ids.insert(id),
+                    "duplicate AccessKit ID {id} for {label}"
+                );
+            }
         }
     }
 
