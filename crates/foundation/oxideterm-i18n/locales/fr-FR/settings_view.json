@@ -1250,6 +1250,8 @@
         "auto_load_hint": "Affiche les hôtes de la configuration SSH utilisée dans la palette de commandes et le gestionnaire de connexions sans les importer.",
         "auto_sync": "Synchroniser automatiquement les hôtes de la configuration SSH",
         "auto_sync_hint": "Importe les nouveaux hôtes et met à jour les connexions SSH déjà importées lorsque la configuration change. Les connexions manuelles ne sont jamais remplacées.",
+        "use_agent": "Utiliser SSH Agent pour les nouveaux imports",
+        "use_agent_hint": "Sinon, suivre la configuration SSH. Concerne les nouveaux hôtes et bastions, y compris les imports automatiques. IdentityAgent none et IdentitiesOnly restent en vigueur.",
         "allow_proxy_command": "Autoriser les programmes ProxyCommand directs",
         "allow_proxy_command_hint": "Exécute les programmes directs configurés manuellement ou référencés par les hôtes SSH importés. Désactivé par défaut ; les opérateurs shell, tubes et redirections sont refusés.",
         "load_failed": "Impossible de lire la configuration SSH : {{error}}",

@@ -1253,6 +1253,8 @@
         "auto_load_hint": "Wyświetlaj hosty z wybranej konfiguracji SSH w Palecie poleceń i Menedżerze połączeń bez ich importowania.",
         "auto_sync": "Automatycznie synchronizuj hosty z konfiguracji SSH",
         "auto_sync_hint": "Importuj nowe hosty i aktualizuj wcześniej zaimportowane połączenia z konfiguracji SSH przy jej zmianie. Połączenia dodane ręcznie nigdy nie są nadpisywane.",
+        "use_agent": "Używaj SSH Agent przy nowym imporcie",
+        "use_agent_hint": "Po wyłączeniu obowiązuje konfiguracja SSH. Dotyczy nowych hostów i serwerów pośrednich, również przy imporcie automatycznym. IdentityAgent none i IdentitiesOnly nadal obowiązują.",
         "allow_proxy_command": "Zezwalaj na bezpośrednie programy ProxyCommand",
         "allow_proxy_command_hint": "Uruchamiaj bezpośrednie pliki wykonywalne skonfigurowane ręcznie lub wskazane przez zaimportowane hosty z konfiguracji SSH. Domyślnie wyłączone; operatory powłoki, potoki i przekierowania są odrzucane.",
         "load_failed": "Nie udało się odczytać konfiguracji SSH: {{error}}",

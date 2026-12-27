@@ -97,6 +97,10 @@ impl WorkspaceApp {
                     self.load_command_palette_ssh_config_hosts(cx);
                 }
             }
+            ConnectionRequest::UseSshAgent(enabled) => {
+                self.edit_settings(|settings| settings.ssh_config.use_ssh_agent = enabled, cx);
+                self.sync_ssh_config_sync_service();
+            }
             ConnectionRequest::SyncHosts(enabled) => {
                 self.edit_settings(
                     |settings| set_ssh_config_auto_sync_hosts(settings, enabled),
@@ -146,6 +150,7 @@ impl WorkspaceApp {
                         action,
                         &mut self.connection_store,
                         &ai_settings,
+                        self.settings_store.settings().ssh_config.use_ssh_agent,
                         runtime,
                         &self.i18n,
                         cx,
@@ -158,15 +163,21 @@ impl WorkspaceApp {
         }
     }
     pub(in crate::workspace) fn sync_ssh_config_sync_service(&mut self) {
-        let enabled = self.settings_store.settings().ssh_config.auto_sync_hosts;
-        if enabled == self.ssh_config_sync_service.is_some() {
+        let settings = &self.settings_store.settings().ssh_config;
+        let enabled = settings.auto_sync_hosts;
+        let use_agent = settings.use_ssh_agent;
+        if self.ssh_config_sync_service.as_ref().map(|s| s.use_agent)
+            == enabled.then_some(use_agent)
+        {
             return;
         }
+        self.ssh_config_sync_service.take();
         self.ssh_config_sync_service = enabled.then(|| {
-            oxideterm_connections::SshConfigSyncService::start(
+            oxideterm_connections::SshConfigSyncService::start_with_policy(
                 self.connection_store.path().to_path_buf(),
                 oxideterm_connections::default_ssh_config_path(),
                 Duration::from_secs(10),
+                use_agent,
             )
         });
     }

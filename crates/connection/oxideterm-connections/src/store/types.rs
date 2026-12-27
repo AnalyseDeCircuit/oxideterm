@@ -536,6 +536,8 @@ impl std::fmt::Debug for LoginActions {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ConnectionOptions {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_config_auth: Option<Box<crate::SshImportPolicy>>,
     /// Local only: an imported or synchronized profile cannot authorize terminal input.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login_actions: Option<LoginActions>,
@@ -3075,12 +3077,16 @@ pub type SaveConnectionWithSftpPolicy =
 /// Carries explicit SSH tool preferences without changing legacy request literals.
 #[derive(Clone, Debug)]
 pub struct SshToolPreferences<Sftp> {
+    pub ssh_config_auth: Option<Box<crate::SshImportPolicy>>,
     pub sftp_on_connect: Sftp,
     pub ssh_tools: ConnectionSshTools,
 }
 
 /// Legacy editors only know the enable flag; editing another field must preserve Never.
 pub trait SftpOnConnectUpdate {
+    fn ssh_config_auth(&self) -> Option<&crate::SshImportPolicy> {
+        None
+    }
     fn ssh_tools(&self) -> Option<ConnectionSshTools> {
         None
     }
@@ -3110,6 +3116,9 @@ impl SftpOnConnectUpdate for ConnectionSftpOnConnectPolicy {
 }
 
 impl<Sftp: SftpOnConnectUpdate> SftpOnConnectUpdate for SshToolPreferences<Sftp> {
+    fn ssh_config_auth(&self) -> Option<&crate::SshImportPolicy> {
+        self.ssh_config_auth.as_deref()
+    }
     fn ssh_tools(&self) -> Option<ConnectionSshTools> {
         Some(self.ssh_tools)
     }

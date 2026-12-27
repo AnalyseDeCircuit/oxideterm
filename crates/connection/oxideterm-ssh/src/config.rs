@@ -49,28 +49,61 @@ fn agent_forwarding_endpoint_key_suffix(
 }
 
 fn authentication_key_suffix(auth: &AuthMethod) -> String {
-    let shared = auth
-        .shared_login_credential()
-        .map_or_else(String::new, |binding| {
-            let mut digest = Sha256::new();
-            digest.update((binding.credential_id().len() as u64).to_be_bytes());
-            digest.update(binding.credential_id().as_bytes());
-            digest.update(binding.revision.as_bytes());
-            format!(":credential={:x}", digest.finalize())
-        });
-    let (server_identity, delegate_credentials) = match auth {
+    // Never feed passwords or passphrases into the registry key.
+    let metadata = match auth {
+        AuthMethod::Shared(binding) => {
+            ("shared", binding.credential_id(), binding.revision.as_str())
+        }
+        AuthMethod::Key { key_path, .. } => ("key", key_path.as_str(), ""),
+        AuthMethod::ManagedKey { key_id, .. } => ("managed", key_id.as_str(), ""),
+        AuthMethod::Certificate {
+            key_path,
+            cert_path,
+            ..
+        } => ("cert", key_path.as_str(), cert_path.as_str()),
+        AuthMethod::Password { .. } => return String::new(),
+        AuthMethod::KeyboardInteractive => return ":kbd".into(),
+        AuthMethod::Agent => return ":agent".into(),
+        AuthMethod::OpenSsh {
+            primary,
+            identities,
+        } => {
+            let digest =
+                Sha256::digest(serde_json::to_vec(identities).expect("identity paths serialize"));
+            return format!(
+                ":identities={digest:x}{}",
+                authentication_key_suffix(primary)
+            );
+        }
         AuthMethod::KerberosPreferred {
             server_identity,
             delegate_credentials,
-            ..
-        } => (server_identity, delegate_credentials),
-        _ => return shared,
+            fallback,
+        } => {
+            let shared = authentication_key_suffix(fallback);
+            let identity = server_identity.as_deref().unwrap_or_default();
+            // The configured service identity can reveal internal host naming, so the
+            // registry key retains only a digest while still separating GSS contexts.
+            let digest = Sha256::digest(identity.as_bytes());
+            return format!(":gssapi={digest:x}:delegate={delegate_credentials}{shared}");
+        }
     };
-    let identity = server_identity.as_deref().unwrap_or_default();
-    // The configured service identity can reveal internal host naming, so the
-    // registry key retains only a digest while still separating GSS contexts.
-    let digest = Sha256::digest(identity.as_bytes());
-    format!(":gssapi={digest:x}:delegate={delegate_credentials}{shared}")
+    let digest =
+        Sha256::digest(serde_json::to_vec(&metadata).expect("authentication metadata serializes"));
+    format!(":credential={digest:x}")
+}
+
+fn login_endpoint_suffix(auth: &AuthMethod, label: &str, inline: Option<&str>) -> String {
+    let endpoint = auth.login_agent_endpoint(inline);
+    let method = match auth {
+        AuthMethod::KerberosPreferred { fallback, .. } => fallback.as_ref(),
+        other => other,
+    };
+    if endpoint.is_some() || matches!(method, AuthMethod::Agent | AuthMethod::OpenSsh { .. }) {
+        agent_endpoint_key_suffix(label, endpoint)
+    } else {
+        String::new()
+    }
 }
 
 fn host_key_policy_suffix(
@@ -356,12 +389,11 @@ impl SshConfig {
                     } else {
                         ""
                     };
-                    let identity_agent_suffix = hop
-                        .auth
-                        .login_agent_endpoint(hop.identity_agent.as_deref())
-                        .map_or_else(String::new, |endpoint| {
-                            agent_endpoint_key_suffix("identity-agent", Some(endpoint))
-                        });
+                    let identity_agent_suffix = login_endpoint_suffix(
+                        &hop.auth,
+                        "identity-agent",
+                        hop.identity_agent.as_deref(),
+                    );
                     let forwarding_socket_suffix = if hop.agent_forwarding {
                         agent_forwarding_endpoint_key_suffix(
                             "forwarding-agent",
@@ -409,12 +441,8 @@ impl SshConfig {
         } else {
             ""
         };
-        let identity_agent_key = self
-            .auth
-            .login_agent_endpoint(self.identity_agent.as_deref())
-            .map_or_else(String::new, |endpoint| {
-                agent_endpoint_key_suffix("identity_agent", Some(endpoint))
-            });
+        let identity_agent_key =
+            login_endpoint_suffix(&self.auth, "identity_agent", self.identity_agent.as_deref());
         let agent_forwarding_socket_key = if self.agent_forwarding {
             agent_forwarding_endpoint_key_suffix(
                 "agent_forwarding_socket",
@@ -555,6 +583,10 @@ pub enum AuthMethod {
         passphrase: Option<Zeroizing<String>>,
     },
     Agent,
+    OpenSsh {
+        primary: Box<AuthMethod>,
+        identities: Box<oxideterm_connections::SshIdentities>,
+    },
     ManagedKey {
         key_id: String,
         passphrase: Option<Zeroizing<String>>,
@@ -594,6 +626,7 @@ impl fmt::Debug for AuthMethod {
                 )
                 .finish(),
             Self::Agent => formatter.write_str("Agent"),
+            Self::OpenSsh { .. } => formatter.write_str("OpenSsh"),
             Self::ManagedKey { key_id, passphrase } => formatter
                 .debug_struct("ManagedKey")
                 .field("key_id", key_id)
@@ -630,7 +663,56 @@ impl fmt::Debug for AuthMethod {
     }
 }
 
+impl SshConfig {
+    pub fn apply_import_policy(&mut self, policy: Option<&oxideterm_connections::SshImportPolicy>) {
+        let Some(policy) = policy else { return };
+        self.auth.apply_identities(&policy.target);
+        for (index, hop) in self.proxy_chain.iter_mut().flatten().enumerate() {
+            if let Some(ids) = policy.hop(index, &hop.host, hop.port, &hop.username) {
+                hop.auth.apply_identities(ids);
+            }
+        }
+    }
+}
 impl AuthMethod {
+    pub fn import_identities(&self) -> Option<&oxideterm_connections::SshIdentities> {
+        match self {
+            Self::KerberosPreferred { fallback, .. } => fallback.import_identities(),
+            Self::OpenSsh { identities, .. } => Some(identities.as_ref()),
+            _ => None,
+        }
+    }
+    pub fn apply_identities(&mut self, ids: &oxideterm_connections::SshIdentities) {
+        if !ids.configured() {
+            return;
+        }
+        match self {
+            Self::KerberosPreferred { fallback, .. } => return fallback.apply_identities(ids),
+            Self::Agent
+                if ids.agent_only
+                    || ids
+                        .keys()
+                        .next()
+                        .is_none_or(|p| p.to_ascii_lowercase().ends_with(".pub")) => {}
+            Self::Key { key_path, .. }
+                if !ids.agent_only
+                    && ids.keys().next() == Some(key_path.as_str())
+                    && ids.certs().next().is_none() => {}
+            Self::Certificate {
+                key_path,
+                cert_path,
+                ..
+            } if !ids.agent_only
+                && ids.keys().next() == Some(key_path.as_str())
+                && ids.certs().next() == Some(cert_path.as_str()) => {}
+            _ => return,
+        }
+        let primary = Box::new(std::mem::replace(self, Self::Agent));
+        *self = Self::OpenSsh {
+            primary,
+            identities: Box::new(ids.clone()),
+        };
+    }
     /// Passwords and supplied passphrases are retained only for the active connection attempt.
     pub fn has_runtime_secret(&self) -> bool {
         match self {
@@ -639,6 +721,7 @@ impl AuthMethod {
             | Self::ManagedKey { passphrase, .. }
             | Self::Certificate { passphrase, .. } => passphrase.is_some(),
             Self::KerberosPreferred { fallback, .. } => fallback.has_runtime_secret(),
+            Self::OpenSsh { primary, .. } => primary.has_runtime_secret(),
             Self::Agent | Self::KeyboardInteractive | Self::Shared(_) => false,
         }
     }

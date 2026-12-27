@@ -175,7 +175,13 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         if self.connections.session_manager.update(cx, |manager, cx| {
-            manager.import_ssh_config_host(&mut self.connection_store, &alias, &self.i18n, cx)
+            manager.import_ssh_config_host(
+                &mut self.connection_store,
+                &alias,
+                self.settings_store.settings().ssh_config.use_ssh_agent,
+                &self.i18n,
+                cx,
+            )
         }) {
             self.queue_cloud_sync_dirty_refresh(cx);
         }

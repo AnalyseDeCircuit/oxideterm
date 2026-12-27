@@ -1,5 +1,5 @@
 use super::*;
-use oxideterm_connections::{resolve_ssh_config_alias, saved_connection_from_ssh_host};
+use oxideterm_connections::{resolve_ssh_config_alias, saved_connection_from_ssh_host_with_policy};
 use oxideterm_gpui_palette::{
     self as desktop, DesktopPalette, PaletteExecution, PaletteItem,
     shortcuts::{ShortcutFrame, ShortcutHost},
@@ -917,7 +917,10 @@ impl WorkspaceApp {
                     return;
                 }
                 match result {
-                    Ok(Some(host)) => match saved_connection_from_ssh_host(host) {
+                    Ok(Some(host)) => match saved_connection_from_ssh_host_with_policy(
+                        host,
+                        this.settings_store.settings().ssh_config.use_ssh_agent,
+                    ) {
                         Ok(conn) => {
                             this.prepare_modal_interaction_boundary(cx);
                             let form =

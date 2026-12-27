@@ -1,7 +1,5 @@
 use super::*;
-use oxideterm_connections::{
-    list_ssh_config_hosts, resolve_ssh_config_alias, saved_connection_from_ssh_host,
-};
+use oxideterm_connections::list_ssh_config_hosts;
 
 #[cfg(test)]
 mod tests {
@@ -417,46 +415,18 @@ impl WorkspaceApp {
             return;
         }
         self.onboarding.import_state = OnboardingImportState::Loading;
-        let existing_names = self
-            .connection_store
-            .connections()
-            .iter()
-            .map(|connection| connection.name.clone())
-            .collect::<HashSet<_>>();
-        let aliases = list_ssh_config_hosts(&existing_names)
-            .map(|hosts| {
-                hosts
-                    .into_iter()
-                    .filter(|host| host.alias != "*")
-                    .map(|host| host.alias)
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        let mut imported = 0usize;
-        for alias in aliases {
-            if self
-                .connection_store
-                .connections()
-                .iter()
-                .any(|connection| connection.name == alias)
-            {
-                continue;
+        let imported = match oxideterm_connections::import_ssh_config_hosts(
+            &mut self.connection_store,
+            None,
+            self.settings_store.settings().ssh_config.use_ssh_agent,
+        ) {
+            Ok(result) => result.imported.len(),
+            Err(_) => {
+                self.onboarding.import_state = OnboardingImportState::Idle;
+                self.notify_onboarding_view(cx);
+                return;
             }
-            let Ok(Some(host)) = resolve_ssh_config_alias(&alias) else {
-                continue;
-            };
-            let Ok(connection) = saved_connection_from_ssh_host(host) else {
-                continue;
-            };
-            if self
-                .connection_store
-                .import_ssh_connection(connection)
-                .is_ok()
-            {
-                imported += 1;
-            }
-        }
-        let _ = self.connection_store.save();
+        };
         self.settings_workspace.update(cx, |settings, _cx| {
             settings.acknowledge_external_store_state()
         });

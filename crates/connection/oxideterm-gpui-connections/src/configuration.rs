@@ -140,6 +140,7 @@ pub fn form_from_saved_connection(
         .unwrap_or_default();
     let upstream_proxy_form = upstream_proxy_form_fields(&conn.upstream_proxy);
     let mut form = NewConnectionForm::default();
+    form.ssh_config_auth = conn.ssh_import_policy().map(|p| Box::new(p.into_owned()));
     form.name = conn.name.clone();
     form.host = conn.host.clone();
     form.port = conn.port.to_string();
@@ -527,6 +528,7 @@ pub fn save_request_from_form_with_proxy_hop_prefix(
         id,
         None,
     )?;
+    request.open_sftp_on_connect.ssh_config_auth = form.ssh_config_auth.clone();
     request.upstream_proxy = saved_upstream_proxy_policy_from_form(form)?;
     request.proxy_command = saved_proxy_command_from_form(form);
     Ok(request)
@@ -549,6 +551,7 @@ pub fn save_request_from_form_with_existing_auth(
         id,
         existing_auth,
     )?;
+    request.open_sftp_on_connect.ssh_config_auth = form.ssh_config_auth.clone();
     request.upstream_proxy = saved_upstream_proxy_policy_from_form(form)?;
     request.proxy_command = saved_proxy_command_from_form(form);
     Ok(request)

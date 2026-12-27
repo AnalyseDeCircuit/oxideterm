@@ -1250,6 +1250,8 @@
         "auto_load_hint": "Show hosts from the selected SSH configuration in the command palette and Connection Manager without importing them.",
         "auto_sync": "Automatically sync SSH Config hosts",
         "auto_sync_hint": "Import new hosts and update previously imported SSH Config connections when the configuration changes. Manual connections are never overwritten.",
+        "use_agent": "Use SSH Agent for new imports",
+        "use_agent_hint": "Off: follow SSH config. Applies to new hosts and jump hosts, including automatic imports. IdentityAgent none and IdentitiesOnly still apply.",
         "allow_proxy_command": "Allow direct ProxyCommand programs",
         "allow_proxy_command_hint": "Run direct executables configured manually or referenced by imported SSH Config hosts. Disabled by default; shell operators, pipes, and redirections are rejected.",
         "load_failed": "Failed to read SSH Config: {{error}}",

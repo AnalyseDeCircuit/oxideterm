@@ -325,6 +325,7 @@ pub(super) fn connection_request_from_spec(
             .map(|connection| connection.options.dedicated_new_terminal_connection)
             .unwrap_or(false),
         open_sftp_on_connect: oxideterm_connections::SshToolPreferences {
+            ssh_config_auth: None,
             sftp_on_connect: existing
                 .is_some_and(|connection| connection.options.open_sftp_on_connect),
             ssh_tools: existing

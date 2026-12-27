@@ -599,6 +599,7 @@ fn proxy_chain_metadata(config: &SshConfig) -> Vec<SavedProxyHop> {
 
 fn auth_metadata(auth: &AuthMethod) -> SavedAuth {
     match auth {
+        AuthMethod::OpenSsh { primary, .. } => auth_metadata(primary),
         // Restoring an unsaved workspace draft must not grant access to a catalog credential.
         AuthMethod::Shared(_) | AuthMethod::Password { .. } => SavedAuth::Password {
             empty_password: false,

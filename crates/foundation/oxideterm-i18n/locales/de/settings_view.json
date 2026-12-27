@@ -1250,6 +1250,8 @@
         "auto_load_hint": "Hosts aus der verwendeten SSH-Konfiguration ohne Import in der Befehlspalette und im Verbindungsmanager anzeigen.",
         "auto_sync": "Hosts aus der SSH-Konfiguration automatisch synchronisieren",
         "auto_sync_hint": "Neue Hosts importieren und zuvor importierte SSH-Konfigurationsverbindungen bei Änderungen aktualisieren. Manuelle Verbindungen werden nie überschrieben.",
+        "use_agent": "SSH Agent für neue Importe verwenden",
+        "use_agent_hint": "Aus: SSH-Konfiguration verwenden. Gilt für neue Hosts und Sprungserver, auch beim automatischen Import. IdentityAgent none und IdentitiesOnly gelten weiterhin.",
         "allow_proxy_command": "Direkte ProxyCommand-Programme zulassen",
         "allow_proxy_command_hint": "Manuell konfigurierte oder aus importierten SSH-Konfigurationen referenzierte Programme direkt ausführen. Standardmäßig deaktiviert; Shell-Operatoren, Pipes und Umleitungen werden abgelehnt.",
         "load_failed": "SSH-Konfiguration konnte nicht gelesen werden: {{error}}",

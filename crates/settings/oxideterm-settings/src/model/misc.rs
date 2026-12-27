@@ -482,6 +482,8 @@ pub struct NewConnectionSettings {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SshConfigSettings {
+    #[serde(default)]
+    pub use_ssh_agent: bool,
     pub auto_load_hosts: bool,
     #[serde(default)]
     pub auto_sync_hosts: bool,
@@ -493,6 +495,7 @@ impl Default for SshConfigSettings {
     fn default() -> Self {
         Self {
             auto_load_hosts: true,
+            use_ssh_agent: false,
             auto_sync_hosts: false,
             allow_proxy_command: false,
         }

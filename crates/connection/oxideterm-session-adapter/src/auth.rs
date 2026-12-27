@@ -44,10 +44,11 @@ pub fn auth_method_from_saved_auth(
             ..
         } => AuthMethod::key_secret(
             key_path.clone(),
-            plaintext_passphrase
-                .clone()
-                .or_else(|| store.get_saved_auth_passphrase(auth).ok().flatten())
-                .map(SecretString::into_zeroizing),
+            match plaintext_passphrase {
+                Some(value) => Some(value.clone()),
+                None => store.get_saved_auth_passphrase(auth).ok()?,
+            }
+            .map(SecretString::into_zeroizing),
         ),
         SavedAuth::Certificate {
             key_path,
@@ -57,10 +58,11 @@ pub fn auth_method_from_saved_auth(
         } => AuthMethod::certificate_secret(
             key_path.clone(),
             cert_path.clone(),
-            plaintext_passphrase
-                .clone()
-                .or_else(|| store.get_saved_auth_passphrase(auth).ok().flatten())
-                .map(SecretString::into_zeroizing),
+            match plaintext_passphrase {
+                Some(value) => Some(value.clone()),
+                None => store.get_saved_auth_passphrase(auth).ok()?,
+            }
+            .map(SecretString::into_zeroizing),
         ),
         SavedAuth::ManagedKey {
             key_id,
@@ -68,10 +70,12 @@ pub fn auth_method_from_saved_auth(
             ..
         } => AuthMethod::managed_key_secret(
             key_id.clone(),
-            passphrase_keychain_id
-                .as_ref()
-                .and_then(|_| store.get_saved_auth_passphrase(auth).ok().flatten())
-                .map(SecretString::into_zeroizing),
+            if passphrase_keychain_id.is_some() {
+                store.get_saved_auth_passphrase(auth).ok()?
+            } else {
+                None
+            }
+            .map(SecretString::into_zeroizing),
         ),
         // Keyboard-interactive prompts are collected by the runtime prompt handler.
         SavedAuth::KeyboardInteractive => AuthMethod::KeyboardInteractive,

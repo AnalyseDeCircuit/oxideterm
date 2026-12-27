@@ -1247,6 +1247,8 @@
         "auto_load_hint": "Tampilkan host dari konfigurasi SSH terpilih di palet perintah dan Manajer Koneksi tanpa mengimpornya.",
         "auto_sync": "Sinkronkan host SSH Config secara otomatis",
         "auto_sync_hint": "Impor host baru dan perbarui koneksi SSH Config yang sebelumnya diimpor saat konfigurasi berubah. Koneksi manual tidak pernah ditimpa.",
+        "use_agent": "Gunakan SSH Agent untuk impor baru",
+        "use_agent_hint": "Jika nonaktif, ikuti konfigurasi SSH. Berlaku untuk host dan host perantara baru, termasuk impor otomatis. IdentityAgent none dan IdentitiesOnly tetap berlaku.",
         "allow_proxy_command": "Izinkan program ProxyCommand langsung",
         "allow_proxy_command_hint": "Jalankan file eksekusi langsung yang dikonfigurasi manual atau dirujuk oleh host SSH Config yang diimpor. Dinonaktifkan secara bawaan; operator shell, pipe, dan pengalihan ditolak.",
         "load_failed": "Gagal membaca SSH Config: {{error}}",

@@ -146,6 +146,35 @@ pub struct ConnectionDraft {
 }
 
 pub fn saved_connection_from_ssh_host(host: SshConfigHost) -> Result<SavedConnection> {
+    saved_connection_from_ssh_host_with_policy(host, false)
+}
+
+pub fn saved_connection_from_ssh_host_with_policy(
+    mut host: SshConfigHost,
+    use_agent: bool,
+) -> Result<SavedConnection> {
+    if host.proxy_chain.iter().any(|h| h.requires_proxy_command) {
+        anyhow::bail!("ProxyCommand on a jump host requires a separately authorized route");
+    }
+    let configure = |ids: &mut crate::SshIdentities, endpoint: Option<&str>| {
+        ids.agent_only = use_agent && !endpoint.is_some_and(|v| v.eq_ignore_ascii_case("none"));
+    };
+    configure(&mut host.identities, host.identity_agent.as_deref());
+    let mut policy = crate::SshImportPolicy {
+        use_agent,
+        alias: host.alias.clone(),
+        target: host.identities.clone(),
+        hops: Vec::with_capacity(host.proxy_chain.len()),
+    };
+    for hop in &mut host.proxy_chain {
+        configure(&mut hop.identities, hop.identity_agent.as_deref());
+        policy.hops.push(crate::HopIdentities {
+            host: hop.host.clone(),
+            port: hop.port.unwrap_or(22),
+            username: hop.user.get_or_insert_with(current_username).clone(),
+            identities: hop.identities.clone(),
+        });
+    }
     let now = Utc::now();
     let has_proxy_command = host.proxy_command.is_some();
     let has_remote_command = host.remote_command.is_some();
@@ -155,8 +184,7 @@ pub fn saved_connection_from_ssh_host(host: SshConfigHost) -> Result<SavedConnec
         .filter(|command| !command.is_empty())
         .map(|command| command.expose_secret().to_string());
     let auth = saved_auth_from_ssh_host_options(
-        host.identity_file,
-        host.certificate_file,
+        &host.identities,
         host.gssapi_authentication,
         host.gssapi_server_identity,
         host.gssapi_delegate_credentials,
@@ -171,8 +199,7 @@ pub fn saved_connection_from_ssh_host(host: SshConfigHost) -> Result<SavedConnec
             port: hop.port.unwrap_or(22),
             username: hop.user.unwrap_or_else(current_username),
             auth: saved_auth_from_ssh_host_options(
-                hop.identity_file,
-                hop.certificate_file,
+                &hop.identities,
                 hop.gssapi_authentication,
                 hop.gssapi_server_identity,
                 hop.gssapi_delegate_credentials,
@@ -205,6 +232,7 @@ pub fn saved_connection_from_ssh_host(host: SshConfigHost) -> Result<SavedConnec
         upstream_proxy: SavedUpstreamProxyPolicy::UseGlobal,
         proxy_command: None,
         options: ConnectionOptions {
+            ssh_config_auth: Some(Box::new(policy)),
             connect_timeout_seconds: host.connect_timeout_seconds,
             keep_alive_interval: host.keep_alive_interval_seconds.unwrap_or(0),
             keep_alive_count_max: host.keep_alive_count_max,
@@ -265,13 +293,21 @@ pub(crate) fn saved_auth_from_ssh_paths(
 }
 
 fn saved_auth_from_ssh_host_options(
-    identity_file: Option<String>,
-    certificate_file: Option<String>,
+    ids: &crate::SshIdentities,
     gssapi_authentication: bool,
     gssapi_server_identity: Option<String>,
     gssapi_delegate_credentials: bool,
 ) -> SavedAuth {
-    let fallback = saved_auth_from_ssh_paths(identity_file, certificate_file);
+    let key = ids.keys().next();
+    let fallback =
+        if ids.agent_only || key.is_some_and(|s| s.to_ascii_lowercase().ends_with(".pub")) {
+            SavedAuth::Agent
+        } else {
+            saved_auth_from_ssh_paths(
+                key.map(str::to_owned),
+                ids.certs().next().map(str::to_owned),
+            )
+        };
     if !gssapi_authentication {
         return fallback;
     }
@@ -322,6 +358,7 @@ pub fn save_request_from_draft(
         ssh_algorithms: draft.ssh_algorithms,
         dedicated_new_terminal_connection: draft.dedicated_new_terminal_connection,
         open_sftp_on_connect: crate::SshToolPreferences {
+            ssh_config_auth: None,
             sftp_on_connect: crate::ConnectionSftpOnConnectPolicy::from_flags(
                 draft.open_sftp_on_connect,
                 draft.disable_sftp_on_connect,
@@ -588,8 +625,11 @@ mod tests {
                 host: "jump.example.com".to_string(),
                 user: Some("operator".to_string()),
                 port: Some(2200),
-                identity_file: Some("/keys/jump".to_string()),
-                certificate_file: None,
+                identities: crate::SshIdentities {
+                    files: vec!["/keys/jump".to_string()],
+                    ..Default::default()
+                },
+                requires_proxy_command: false,
                 gssapi_authentication: false,
                 gssapi_server_identity: None,
                 gssapi_delegate_credentials: false,

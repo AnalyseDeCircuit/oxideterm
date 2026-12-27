@@ -115,6 +115,11 @@ pub fn export_connections_to_ssh_config(
 
         let signing_agent = emit_auth_directives(
             &connection.auth,
+            connection
+                .options
+                .ssh_config_auth
+                .as_ref()
+                .map(|p| &p.target),
             connection.options.identity_agent.as_deref(),
             logins,
             &mut content,
@@ -125,6 +130,7 @@ pub fn export_connections_to_ssh_config(
         let mut jump_blocks = String::new();
         if let Some(proxy_jump) = format_proxy_jump(
             &connection.proxy_chain,
+            connection.options.ssh_config_auth.as_deref(),
             connection.options.jump_host.as_deref(),
             &alias,
             &mut used_aliases,
@@ -228,6 +234,7 @@ fn normalize_comparison_path(path: &Path) -> PathBuf {
 
 fn emit_auth_directives<'a>(
     auth: &SavedAuth,
+    identities: Option<&crate::SshIdentities>,
     identity_agent: Option<&'a str>,
     logins: &'a [SshLoginCredential],
     content: &mut String,
@@ -246,45 +253,77 @@ fn emit_auth_directives<'a>(
         }
     }
 
-    match auth.conventional_fallback() {
-        SavedAuth::Key { key_path, .. } => {
-            if let Some(formatted) = format_ssh_path_arg(key_path) {
-                let _ = writeln!(content, "    IdentityFile {formatted}");
-            }
+    if let Some(ids) = identities.filter(|p| p.configured())
+        && matches!(
+            auth.conventional_fallback(),
+            SavedAuth::Agent | SavedAuth::Key { .. } | SavedAuth::Certificate { .. }
+        )
+    {
+        if ids.identities_only {
+            content.push_str("    IdentitiesOnly yes\n");
         }
-        SavedAuth::Certificate {
-            key_path,
-            cert_path,
-            ..
-        } => {
-            if let Some(formatted) = format_ssh_path_arg(key_path) {
-                let _ = writeln!(content, "    IdentityFile {formatted}");
-            }
-            if let Some(formatted) = format_ssh_path_arg(cert_path) {
-                let _ = writeln!(content, "    CertificateFile {formatted}");
-            }
-        }
-        SavedAuth::ManagedKey { .. } => {
-            // Managed keys live in the protected store and are never exported to ssh_config.
-            summary.managed_key_hosts += 1;
-        }
-        SavedAuth::Shared { credential_id } => {
-            if let Some(item) = logins.iter().find(|p| p.id == *credential_id) {
-                if item.validate().is_ok() {
-                    let endpoint = if matches!(item.auth, SavedAuth::Agent) {
-                        item.identity_agent.as_deref()
-                    } else {
-                        identity_agent
-                    };
-                    return emit_auth_directives(&item.auth, endpoint, &[], content, summary);
+        if ids.agent_only && !ids.identities_only {
+            content.push_str("    IdentityFile none\n");
+        } else {
+            for file in &ids.files {
+                if let Some(path) = format_ssh_path_arg(file) {
+                    let _ = writeln!(content, "    IdentityFile {path}");
                 }
             }
-            return None;
+            for file in &ids.certificates {
+                if let Some(path) = format_ssh_path_arg(file) {
+                    let _ = writeln!(content, "    CertificateFile {path}");
+                }
+            }
         }
-        SavedAuth::Password { .. }
-        | SavedAuth::KeyboardInteractive
-        | SavedAuth::Agent
-        | SavedAuth::KerberosPreferred { .. } => {}
+    } else {
+        match auth.conventional_fallback() {
+            SavedAuth::Key { key_path, .. } => {
+                if let Some(formatted) = format_ssh_path_arg(key_path) {
+                    let _ = writeln!(content, "    IdentityFile {formatted}");
+                }
+            }
+            SavedAuth::Certificate {
+                key_path,
+                cert_path,
+                ..
+            } => {
+                if let Some(formatted) = format_ssh_path_arg(key_path) {
+                    let _ = writeln!(content, "    IdentityFile {formatted}");
+                }
+                if let Some(formatted) = format_ssh_path_arg(cert_path) {
+                    let _ = writeln!(content, "    CertificateFile {formatted}");
+                }
+            }
+            SavedAuth::ManagedKey { .. } => {
+                // Managed keys live in the protected store and are never exported to ssh_config.
+                summary.managed_key_hosts += 1;
+            }
+            SavedAuth::Shared { credential_id } => {
+                if let Some(item) = logins.iter().find(|p| p.id == *credential_id) {
+                    if item.validate().is_ok() {
+                        let endpoint = if matches!(item.auth, SavedAuth::Agent) {
+                            item.identity_agent.as_deref()
+                        } else {
+                            identity_agent
+                        };
+                        return emit_auth_directives(
+                            &item.auth,
+                            None,
+                            endpoint,
+                            &[],
+                            content,
+                            summary,
+                        );
+                    }
+                }
+                return None;
+            }
+            SavedAuth::Password { .. }
+            | SavedAuth::KeyboardInteractive
+            | SavedAuth::Agent
+            | SavedAuth::KerberosPreferred { .. } => {}
+        }
     }
     if let Some(agent) = identity_agent.and_then(format_ssh_path_arg) {
         let _ = writeln!(content, "    IdentityAgent {agent}");
@@ -339,6 +378,7 @@ fn emit_algorithm_directives(preferences: &SshAlgorithmPreferences, content: &mu
 
 fn format_proxy_jump(
     proxy_chain: &[SavedProxyHop],
+    policy: Option<&crate::SshImportPolicy>,
     jump_host: Option<&str>,
     target_alias: &str,
     used_aliases: &mut HashSet<String>,
@@ -356,22 +396,21 @@ fn format_proxy_jump(
             let user = hop.username.trim();
             let mut algorithms = String::new();
             emit_algorithm_directives(&hop.ssh_algorithms, &mut algorithms);
-            if hop.auth.shared_credential_id().is_some() {
-                let signing_agent = emit_auth_directives(
-                    &hop.auth,
-                    hop.identity_agent.as_deref(),
-                    logins,
+            let signing_agent = emit_auth_directives(
+                &hop.auth,
+                policy.and_then(|p| p.hop(index, &hop.host, hop.port, &hop.username)),
+                hop.identity_agent.as_deref(),
+                logins,
+                &mut algorithms,
+                summary,
+            );
+            if hop.agent_forwarding {
+                emit_agent_forwarding(
                     &mut algorithms,
-                    summary,
+                    signing_agent,
+                    hop.identity_agent.as_deref(),
+                    hop.agent_forwarding_socket.as_deref(),
                 );
-                if hop.agent_forwarding {
-                    emit_agent_forwarding(
-                        &mut algorithms,
-                        signing_agent,
-                        hop.identity_agent.as_deref(),
-                        hop.agent_forwarding_socket.as_deref(),
-                    );
-                }
             }
             if !algorithms.is_empty() {
                 // A ProxyJump endpoint cannot carry algorithm directives inline.
@@ -714,18 +753,20 @@ mod tests {
         assert!(rendered.contains("    IdentityFile \"~/.ssh/my key/id_ed25519\"\n"));
         assert!(rendered.contains("    CertificateFile ~/.ssh/id_ed25519-cert.pub\n"));
         assert!(
-            gpu.identity_file
-                .as_deref()
+            gpu.identities
+                .keys()
+                .next()
                 .is_some_and(|path| path.ends_with(".ssh/my key/id_ed25519")),
             "unexpected identity_file: {:?}",
-            gpu.identity_file
+            gpu.identities
         );
         assert!(
-            gpu.certificate_file
-                .as_deref()
+            gpu.identities
+                .certs()
+                .next()
                 .is_some_and(|path| path.ends_with(".ssh/id_ed25519-cert.pub")),
             "unexpected certificate_file: {:?}",
-            gpu.certificate_file
+            gpu.identities
         );
         assert!(gpu.agent_forwarding);
         assert_eq!(gpu.compression, Some(true));

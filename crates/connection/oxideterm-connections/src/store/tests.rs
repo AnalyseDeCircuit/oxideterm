@@ -4168,6 +4168,7 @@ mod tests {
             },
         };
         source_connection.options = ConnectionOptions {
+            ssh_config_auth: None,
             host_tool_overrides: serde_json::from_str(
                 r#"{"gpu":{"enabled":false},"logs":{"interval_secs":0}}"#,
             )

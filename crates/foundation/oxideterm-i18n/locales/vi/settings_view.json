@@ -1247,6 +1247,8 @@
         "auto_load_hint": "Hiển thị máy chủ từ cấu hình SSH đang dùng trong bảng lệnh và trình quản lý kết nối mà không cần nhập.",
         "auto_sync": "Tự động đồng bộ host từ cấu hình SSH",
         "auto_sync_hint": "Nhập host mới và cập nhật các kết nối SSH đã nhập trước đó khi cấu hình thay đổi. Kết nối thủ công không bao giờ bị ghi đè.",
+        "use_agent": "Dùng SSH Agent khi nhập mới",
+        "use_agent_hint": "Khi tắt, dùng cấu hình SSH. Áp dụng cho máy chủ mới và máy chủ trung chuyển, kể cả khi nhập tự động. Vẫn tuân theo IdentityAgent none và IdentitiesOnly.",
         "allow_proxy_command": "Cho phép chương trình ProxyCommand trực tiếp",
         "allow_proxy_command_hint": "Chạy trực tiếp tệp thực thi được cấu hình thủ công hoặc do máy chủ SSH đã nhập tham chiếu. Mặc định bị tắt; toán tử shell, đường ống và chuyển hướng sẽ bị từ chối.",
         "load_failed": "Không thể đọc cấu hình SSH: {{error}}",

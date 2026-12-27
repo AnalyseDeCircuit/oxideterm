@@ -242,6 +242,36 @@ mod path_auth_tests {
         let keys = load_agent_fallback_keys([key_path], &agent_public_keys);
 
         assert!(keys.is_empty());
+        let public_path = dir.join("selector.pub");
+        std::fs::write(&public_path, key.public_key().to_openssh().unwrap()).unwrap();
+        let other = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
+        let available = vec![
+            AgentIdentity::from(other.public_key().clone()),
+            AgentIdentity::from(key.public_key().clone()),
+        ];
+        let mut ids = oxideterm_connections::SshIdentities {
+            files: vec![public_path.to_string_lossy().into_owned()],
+            ..Default::default()
+        };
+        let candidates = select_identities(&ids, available.clone());
+        assert_eq!(
+            candidates
+                .selected
+                .iter()
+                .map(|i| i.public_key().public_key_base64())
+                .collect::<Vec<_>>(),
+            [key.public_key().public_key_base64()]
+        );
+        assert!(candidates.files.is_empty() && candidates.other.is_empty());
+        std::fs::write(&public_path, "malformed").unwrap();
+        let invalid = select_identities(&ids, available.clone());
+        assert!(
+            invalid.selected.is_empty() && invalid.other.is_empty() && invalid.files.is_empty()
+        );
+        ids.agent_only = true;
+        ids.identities_only = true;
+        let strict = select_identities(&ids, available);
+        assert!(strict.selected.is_empty() && strict.other.is_empty() && strict.files.is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }
 

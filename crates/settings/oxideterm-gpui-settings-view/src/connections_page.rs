@@ -50,6 +50,7 @@ const SSH_KEY_HEADER_TEXT_BASIS: f32 = 320.0; // Let long localized descriptions
 pub enum ConnectionRequest {
     LoadHosts(bool),
     SyncHosts(bool),
+    UseSshAgent(bool),
     ProxyCommand(bool),
     OpenSsh,
     CloseSsh,
@@ -462,6 +463,31 @@ impl ConnectionPage<'_> {
             }
         }
 
+        let use_agent = self.settings.ssh_config.use_ssh_agent;
+        let list = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.0))
+            .child(
+                self.setting_row(
+                    "settings_view.connections.ssh_config.use_agent",
+                    "settings_view.connections.ssh_config.use_agent_hint",
+                    switch(
+                        &self.tokens,
+                        "ssh-config-use-agent",
+                        String::new(),
+                        use_agent,
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        self.press(ConnectionRequest::UseSshAgent(!use_agent)),
+                    )
+                    .into_any_element(),
+                    cx,
+                ),
+            )
+            .child(list);
         let dispatch = self.dispatch.clone();
         Some(view.render(
             self.ssh_config_source_description(),
@@ -492,7 +518,15 @@ impl ConnectionPage<'_> {
             .store
             .connections()
             .iter()
-            .map(|connection| connection.name.clone())
+            .flat_map(|connection| {
+                std::iter::once(connection.name.clone()).chain(
+                    connection
+                        .options
+                        .ssh_config_auth
+                        .as_ref()
+                        .map(|p| p.alias.clone()),
+                )
+            })
             .collect::<HashSet<_>>();
         list_ssh_config_hosts(&existing_names).unwrap_or_default()
     }

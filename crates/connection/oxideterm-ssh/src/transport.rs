@@ -1122,6 +1122,7 @@ include!("transport/client.rs");
 include!("transport/handler.rs");
 include!("transport/auth_audit.rs");
 include!("transport/auth.rs");
+include!("transport/identities.rs");
 include!("transport/paths.rs");
 include!("transport/proxy_command.rs");
 

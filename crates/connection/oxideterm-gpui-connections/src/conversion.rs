@@ -177,7 +177,30 @@ pub fn build_ssh_config(
         }
     };
     let proxy_command = if !form.proxy_command_enabled {
-        None
+        if form.discovery_origin.is_none()
+            && form
+                .tags
+                .iter()
+                .any(|tag| tag == oxideterm_connections::SSH_CONFIG_TAG)
+            && form
+                .tags
+                .iter()
+                .any(|tag| tag == oxideterm_connections::SSH_PROXY_COMMAND_TAG)
+        {
+            let alias = form
+                .ssh_config_auth
+                .as_ref()
+                .map_or(form.name.as_str(), |policy| policy.alias.as_str());
+            oxideterm_session_adapter::imported_proxy_command(
+                alias,
+                &host,
+                port.unwrap_or(22),
+                &username,
+                settings.ssh_config.allow_proxy_command,
+            )
+        } else {
+            None
+        }
     } else if form.discovery_origin.is_some() {
         Some(ProxyCommandConfig::AuthorizationRequired)
     } else {
@@ -287,7 +310,7 @@ pub fn build_ssh_config(
         }
     });
     form.confirm_login_credential_endpoints();
-    let config = SshConfig {
+    let mut config = SshConfig {
         ssh_tools: form.ssh_tools,
         discovery_origin,
         totp: store.totp_binding(form.totp_credential_id.as_deref()),
@@ -320,6 +343,9 @@ pub fn build_ssh_config(
         disable_remote_env_detection: !form.remote_env_detection,
         ..SshConfig::default()
     };
+    if config.discovery_origin.is_none() {
+        config.apply_import_policy(form.ssh_config_auth.as_deref());
+    }
     if !config.discovery_login_matches_source() {
         return Err(i18n.t("settings_view.ssh_login.unavailable"));
     }
@@ -417,7 +443,12 @@ pub fn saved_proxy_hop_auth_from_store(
             // Resolve directly into a zeroizing runtime owner without exposing the secret
             // through the metadata-only jump-server form.
             auth_method_from_saved_auth(connection_store, &saved_connection.auth)
-                .map(Some)
+                .map(|mut auth| {
+                    if let Some(policy) = saved_connection.ssh_import_policy() {
+                        auth.apply_identities(&policy.target);
+                    }
+                    Some(auth)
+                })
                 .ok_or_else(|| missing_credentials_message.to_string())
         })
         .collect()
@@ -552,8 +583,35 @@ pub fn form_from_runtime_config(
     title: Option<&str>,
     default_group: String,
 ) -> NewConnectionForm {
-    let auth_fields = runtime_auth_form_fields(config.auth);
     let mut form = NewConnectionForm::default();
+    if config.auth.import_identities().is_some()
+        || config
+            .proxy_chain
+            .iter()
+            .flatten()
+            .any(|hop| hop.auth.import_identities().is_some())
+    {
+        form.ssh_config_auth = Some(Box::new(oxideterm_connections::SshImportPolicy {
+            alias: title.unwrap_or(&config.host).to_owned(),
+            target: config.auth.import_identities().cloned().unwrap_or_default(),
+            use_agent: config
+                .auth
+                .import_identities()
+                .is_some_and(|p| p.agent_only),
+            hops: config
+                .proxy_chain
+                .iter()
+                .flatten()
+                .map(|h| oxideterm_connections::HopIdentities {
+                    host: h.host.clone(),
+                    port: h.port,
+                    username: h.username.clone(),
+                    identities: h.auth.import_identities().cloned().unwrap_or_default(),
+                })
+                .collect(),
+        }));
+    }
+    let auth_fields = runtime_auth_form_fields(config.auth);
     form.name = title
         .filter(|title| !title.trim().is_empty())
         .map(str::to_string)
@@ -672,6 +730,7 @@ struct RuntimeAuthFormFields {
 
 fn runtime_auth_form_fields(auth: AuthMethod) -> RuntimeAuthFormFields {
     match auth {
+        AuthMethod::OpenSsh { primary, .. } => runtime_auth_form_fields(*primary),
         AuthMethod::Password {
             mut password,
             prompt,
@@ -1343,6 +1402,36 @@ mod runtime_save_tests {
         assert_eq!(
             form.agent_forwarding_socket.as_deref(),
             Some("/tmp/target-forward.sock")
+        );
+        let mut auth = AuthMethod::Agent;
+        auth.apply_identities(&oxideterm_connections::SshIdentities {
+            files: vec!["selected.pub".into()],
+            ..Default::default()
+        });
+        let mut form = form_from_runtime_config(
+            SshConfig {
+                host: "db.test".into(),
+                port: 22,
+                username: "deploy".into(),
+                auth,
+                ..Default::default()
+            },
+            Some("db"),
+            "Ungrouped".into(),
+        );
+        assert_eq!(form.auth_tab, SshAuthTab::Agent);
+        let (_file, store) = standalone_login_store(&[]);
+        let (config, _) = build_ssh_config(
+            &mut form,
+            &store,
+            &Default::default(),
+            &Default::default(),
+            RuntimeSecretHandoff::CopyForTest,
+        )
+        .unwrap();
+        assert_eq!(
+            config.auth.import_identities().unwrap().files,
+            ["selected.pub"]
         );
     }
 

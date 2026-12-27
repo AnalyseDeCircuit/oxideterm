@@ -1247,6 +1247,8 @@
         "auto_load_hint": "無需匯入，直接在命令面板和連線管理器中顯示目前 SSH 設定檔中的主機。",
         "auto_sync": "自動同步 SSH 設定主機",
         "auto_sync_hint": "設定變更時匯入新主機，並更新先前由 SSH 設定匯入的連線。手動連線不會被覆寫。",
+        "use_agent": "新匯入的連線使用 SSH Agent",
+        "use_agent_hint": "關閉時遵循 SSH 設定。適用於新匯入的主機與跳板主機，包含自動匯入。仍遵守 IdentityAgent none 和 IdentitiesOnly。",
         "allow_proxy_command": "允許直接執行 ProxyCommand 程式",
         "allow_proxy_command_hint": "執行手動設定或已匯入 SSH 設定主機引用的直接可執行程式。預設停用；不支援 Shell 運算子、管線與重新導向。",
         "load_failed": "讀取 SSH 設定失敗：{{error}}",

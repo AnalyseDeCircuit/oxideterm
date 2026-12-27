@@ -25,16 +25,17 @@ impl SettingsWorkspaceEntity {
         request: ConnectionAction,
         store: &mut ConnectionStore,
         ai_settings: &AiSettings,
+        use_agent: bool,
         runtime: Arc<tokio::runtime::Runtime>,
         i18n: &I18n,
         cx: &mut Context<Self>,
     ) -> bool {
         match request {
             ConnectionAction::ImportSelectedSsh => {
-                return self.import_selected_settings_ssh_hosts(store, i18n, cx);
+                return self.import_selected_settings_ssh_hosts(store, use_agent, i18n, cx);
             }
             ConnectionAction::ImportSsh(alias) => {
-                return self.import_settings_ssh_host(alias, store, i18n, cx);
+                return self.import_settings_ssh_host(alias, store, use_agent, i18n, cx);
             }
             ConnectionAction::PreviewImport => {
                 if self.connection_import_source == ConnectionImportSource::AiSmartImport {
@@ -258,30 +259,32 @@ impl SettingsWorkspaceEntity {
         &mut self,
         alias: String,
         store: &mut ConnectionStore,
+        use_agent: bool,
         i18n: &I18n,
         cx: &mut Context<Self>,
     ) -> bool {
-        let (completed, status) =
-            match oxideterm_connections::import_ssh_config_alias(store, &alias) {
-                Ok(true) => {
-                    let status = i18n
-                        .t("settings_view.errors.import_success")
-                        .replace("{{name}}", &alias);
-                    (true, status)
-                }
-                Ok(false) => (
-                    false,
-                    i18n.t_count(
-                        "settings_view.connections.ssh_config.batch_import_skipped",
-                        1,
-                    ),
+        let (completed, status) = match oxideterm_connections::import_ssh_config_alias_with_policy(
+            store, &alias, use_agent,
+        ) {
+            Ok(true) => {
+                let status = i18n
+                    .t("settings_view.errors.import_success")
+                    .replace("{{name}}", &alias);
+                (true, status)
+            }
+            Ok(false) => (
+                false,
+                i18n.t_count(
+                    "settings_view.connections.ssh_config.batch_import_skipped",
+                    1,
                 ),
-                Err(error) => (
-                    false,
-                    i18n.t("settings_view.errors.import_failed")
-                        .replace("{{error}}", &error.to_string()),
-                ),
-            };
+            ),
+            Err(error) => (
+                false,
+                i18n.t("settings_view.errors.import_failed")
+                    .replace("{{error}}", &error.to_string()),
+            ),
+        };
         if completed {
             self.ssh_config_selected_hosts.remove(&alias);
         }
@@ -294,28 +297,34 @@ impl SettingsWorkspaceEntity {
     fn import_selected_settings_ssh_hosts(
         &mut self,
         store: &mut ConnectionStore,
+        use_agent: bool,
         i18n: &I18n,
         cx: &mut Context<Self>,
     ) -> bool {
         let aliases = self.selected_ssh_config_hosts();
-        let mut imported = 0usize;
-        let mut skipped = 0usize;
-        let mut errors = Vec::new();
-        let mut completed_aliases = Vec::new();
-
-        for alias in aliases {
-            match oxideterm_connections::import_ssh_config_alias(store, &alias) {
-                Ok(true) => {
-                    imported += 1;
-                    completed_aliases.push(alias);
-                }
-                Ok(false) => {
-                    skipped += 1;
-                    completed_aliases.push(alias);
-                }
-                Err(error) => errors.push(format!("{alias}: {error}")),
+        let result = match oxideterm_connections::import_ssh_config_hosts(
+            store,
+            Some(&aliases),
+            use_agent,
+        ) {
+            Ok(result) => result,
+            Err(error) => {
+                self.connection_import_status = Some(
+                    i18n.t("settings_view.errors.import_failed")
+                        .replace("{{error}}", &error.to_string()),
+                );
+                cx.notify();
+                return false;
             }
-        }
+        };
+        let imported = result.imported.len();
+        let skipped = result.skipped.len();
+        let completed_aliases = result.imported.into_iter().chain(result.skipped);
+        let errors = result
+            .errors
+            .into_iter()
+            .map(|e| e.alias)
+            .collect::<Vec<_>>();
 
         let mut parts = Vec::new();
         if imported > 0 {
@@ -331,11 +340,14 @@ impl SettingsWorkspaceEntity {
             ));
         }
         if !errors.is_empty() {
-            parts.push(errors.join(", "));
+            parts.push(
+                i18n.t("settings_view.errors.import_failed")
+                    .replace("{{error}}", &errors.join(", ")),
+            );
         }
         let status = (!parts.is_empty()).then(|| parts.join("; "));
-        for alias in &completed_aliases {
-            self.ssh_config_selected_hosts.remove(alias);
+        for alias in completed_aliases {
+            self.ssh_config_selected_hosts.remove(&alias);
         }
         self.connection_import_status = status;
         cx.notify();

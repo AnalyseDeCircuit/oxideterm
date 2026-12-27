@@ -856,6 +856,13 @@ async fn authenticate_flow(
         .map(|handler| handler as &dyn SshPromptHandler)
         .or(prompt_handler);
     let result = match auth {
+        AuthMethod::OpenSsh {
+            primary,
+            identities,
+        } => {
+            authenticate_imported(handle, config, audit, prompt_handler, primary, identities)
+                .await?
+        }
         AuthMethod::Password { password, prompt } => {
             let prompted;
             let password = if *prompt {
@@ -1118,6 +1125,7 @@ fn auth_method_label(auth: &AuthMethod) -> &'static str {
         AuthMethod::Password { .. } => "password",
         AuthMethod::Key { .. } => "publickey",
         AuthMethod::Agent => "agent",
+        AuthMethod::OpenSsh { .. } => "openssh",
         AuthMethod::ManagedKey { .. } => "managed-key",
         AuthMethod::Certificate { .. } => "certificate",
         AuthMethod::KeyboardInteractive => "keyboard-interactive",

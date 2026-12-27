@@ -620,6 +620,13 @@ impl ConnectionStore {
             options.ssh_algorithms = request.ssh_algorithms;
             options.totp_credential_id = request.totp_credential_id;
             options.dedicated_new_terminal_connection = request.dedicated_new_terminal_connection;
+            if existing.is_none() {
+                options.ssh_config_auth = request
+                    .open_sftp_on_connect
+                    .ssh_config_auth()
+                    .cloned()
+                    .map(Box::new);
+            }
             if let Some(ssh_tools) = request.open_sftp_on_connect.ssh_tools() {
                 options.ssh_tools = ssh_tools;
             }
@@ -651,6 +658,10 @@ impl ConnectionStore {
                 self.materialize_auth_with_runtime_secret(request.auth, existing_auth.as_ref())?;
             let (proxy_chain, proxy_chain_secrets) =
                 self.materialize_proxy_chain_with_runtime_secrets(request.proxy_chain)?;
+            if let (Some(old), Some(policy)) = (existing.as_ref(), options.ssh_config_auth.as_mut())
+            {
+                policy.edited(old, &auth, options.identity_agent.as_deref(), &proxy_chain);
+            }
             if !proxy_chain.is_empty() {
                 // A modern embedded route supersedes the legacy saved-connection reference.
                 options.jump_host = None;
@@ -3552,6 +3563,75 @@ impl ConnectionStore {
             self.save()?;
         }
         Ok(())
+    }
+
+    // Only OpenSSH metadata may take this path. No credential materialization or keychain writes.
+    pub(crate) fn save_ssh_config_batch(&mut self, changes: Vec<SavedConnection>) -> Result<()> {
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_import",
+            None,
+            Some("ssh_connection"),
+        );
+        let mut indexes = self
+            .data
+            .connections
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (c.id.clone(), i))
+            .collect::<std::collections::HashMap<_, _>>();
+        let previous = self.data.clone();
+        let result = (|| {
+            for mut row in changes {
+                non_empty(row.name.trim(), "Connection name")?;
+                non_empty(row.host.trim(), "Host")?;
+                non_empty(row.username.trim(), "Username")?;
+                row.options.ssh_algorithms.validate()?;
+                for hop in &row.proxy_chain {
+                    non_empty(hop.host.trim(), "Proxy host")?;
+                    non_empty(hop.username.trim(), "Proxy username")?;
+                    hop.ssh_algorithms.validate()?;
+                }
+                if row.id.is_empty() {
+                    anyhow::ensure!(
+                        collect_connection_keychain_ids(&row).is_empty(),
+                        "Unexpected OpenSSH secret reference"
+                    );
+                    row.id = Uuid::new_v4().to_string();
+                    if let Some(name) = normalize_optional_group_name(row.group.as_deref())?
+                        && !self.data.groups.contains(&name)
+                    {
+                        self.data.groups.push(name);
+                    }
+                    self.data.connections.push(row);
+                } else {
+                    let i = indexes
+                        .remove(&row.id)
+                        .ok_or_else(|| anyhow::anyhow!("OpenSSH connection changed"))?;
+                    let old = &self.data.connections[i];
+                    anyhow::ensure!(
+                        collect_connection_keychain_ids(old)
+                            == collect_connection_keychain_ids(&row),
+                        "OpenSSH cannot replace saved credentials"
+                    );
+                    row.created_at = old.created_at;
+                    row.last_used_at = old.last_used_at;
+                    row.privilege_credentials
+                        .clone_from(&old.privilege_credentials);
+                    self.data.connections[i] = row;
+                }
+            }
+            self.normalize();
+            self.save()
+        })();
+        if result.is_err() {
+            self.data = previous;
+        }
+        audit.result(&result);
+        result
     }
 
     pub fn import_ssh_connection(

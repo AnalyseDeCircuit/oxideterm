@@ -1250,6 +1250,8 @@
         "auto_load_hint": "Mostra os hosts da configuração SSH em uso na paleta de comandos e no gerenciador de conexões sem importá-los.",
         "auto_sync": "Sincronizar automaticamente os hosts da configuração SSH",
         "auto_sync_hint": "Importa novos hosts e atualiza conexões SSH importadas anteriormente quando a configuração muda. Conexões manuais nunca são substituídas.",
+        "use_agent": "Usar SSH Agent em novas importações",
+        "use_agent_hint": "Se desativado, segue a configuração SSH. Vale para novos hosts e servidores de salto, inclusive nas importações automáticas. IdentityAgent none e IdentitiesOnly continuam valendo.",
         "allow_proxy_command": "Permitir programas ProxyCommand diretos",
         "allow_proxy_command_hint": "Executa programas diretos configurados manualmente ou referenciados por hosts SSH importados. Desativado por padrão; operadores de shell, pipes e redirecionamentos são rejeitados.",
         "load_failed": "Não foi possível ler a configuração SSH: {{error}}",

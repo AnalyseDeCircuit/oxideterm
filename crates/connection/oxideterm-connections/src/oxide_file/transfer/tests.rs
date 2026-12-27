@@ -472,6 +472,7 @@ mod tests {
             upstream_proxy: SavedUpstreamProxyPolicy::UseGlobal,
             proxy_command: None,
             options: ConnectionOptions {
+                ssh_config_auth: None,
                 ssh_tools: Default::default(),
                 host_tool_overrides: Default::default(),
                 totp_credential_id: None,

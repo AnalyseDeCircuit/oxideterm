@@ -1247,6 +1247,8 @@
         "auto_load_hint": "使用中のSSH設定ファイルのホストを、インポートせずにコマンドパレットと接続マネージャーに表示します。",
         "auto_sync": "SSH設定のホストを自動同期",
         "auto_sync_hint": "設定変更時に新しいホストをインポートし、以前にインポートしたSSH接続を更新します。手動接続は上書きしません。",
+        "use_agent": "新規インポートに SSH Agent を使用",
+        "use_agent_hint": "オフの場合は SSH 設定に従います。自動インポートを含む新規ホストと踏み台に適用します。IdentityAgent none と IdentitiesOnly は引き続き有効です。",
         "allow_proxy_command": "直接 ProxyCommand プログラムを許可",
         "allow_proxy_command_hint": "手動で設定した実行ファイル、またはインポートした SSH 設定のホストが参照する実行ファイルを直接起動します。既定では無効で、シェル演算子、パイプ、リダイレクトは拒否されます。",
         "load_failed": "SSH設定を読み込めませんでした: {{error}}",

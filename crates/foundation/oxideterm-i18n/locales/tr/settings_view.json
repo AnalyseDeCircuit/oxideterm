@@ -1247,6 +1247,8 @@
         "auto_load_hint": "Seçili SSH yapılandırmasındaki sunucuları içe aktarmadan komut paletinde ve Bağlantı Yöneticisi'nde gösterir.",
         "auto_sync": "SSH Config sunucularını otomatik eşitle",
         "auto_sync_hint": "Yapılandırma değiştiğinde yeni sunucuları içe aktarır ve daha önce içe aktarılan SSH Config bağlantılarını günceller. Elle oluşturulan bağlantılar asla üzerine yazılmaz.",
+        "use_agent": "Yeni içe aktarımlarda SSH Agent kullan",
+        "use_agent_hint": "Kapalıyken SSH yapılandırması izlenir. Otomatik içe aktarımlar dahil yeni sunucular ve atlama sunucuları için geçerlidir. IdentityAgent none ve IdentitiesOnly korunur.",
         "allow_proxy_command": "Doğrudan ProxyCommand programlarına izin ver",
         "allow_proxy_command_hint": "Elle yapılandırılan veya içe aktarılan SSH Config sunucularının başvurduğu doğrudan yürütülebilir dosyaları çalıştırır. Varsayılan olarak kapalıdır; kabuk işleçleri, borular ve yönlendirmeler reddedilir.",
         "load_failed": "SSH Config okunamadı: {{error}}",

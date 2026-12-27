@@ -687,7 +687,7 @@ async fn authenticate_agent(
     config: &SshConfig,
     audit: &mut AuthenticationAudit,
 ) -> Result<AgentAuthenticationAttempt, SshTransportError> {
-    let mut offered_public_keys = HashSet::new();
+    let offered_public_keys = HashSet::new();
     let endpoint = match resolve_ssh_agent_endpoint(
         config
             .auth
@@ -712,6 +712,17 @@ async fn authenticate_agent(
             });
         }
     };
+    authenticate_agent_identities(handle, config, audit, &endpoint, &identities).await
+}
+
+async fn authenticate_agent_identities(
+    handle: &mut client::Handle<NativeClientHandler>,
+    config: &SshConfig,
+    audit: &mut AuthenticationAudit,
+    endpoint: &SshAgentEndpoint,
+    identities: &[AgentIdentity],
+) -> Result<AgentAuthenticationAttempt, SshTransportError> {
+    let mut offered_public_keys = HashSet::new();
     if identities.is_empty() {
         return Ok(AgentAuthenticationAttempt {
             result: None,
@@ -773,9 +784,7 @@ async fn authenticate_agent(
                         &config.username,
                         identity.clone(),
                         hash_alg,
-                        AgentSigner {
-                            endpoint: &endpoint,
-                        },
+                        AgentSigner { endpoint },
                     ),
                 )
                 .await;
@@ -888,9 +897,9 @@ async fn request_agent_identities(
     let mut agent = connect_agent_endpoint(endpoint)
         .await
         .map_err(|_| "SSH agent is unavailable")?;
-    agent
-        .request_identities()
+    timeout(AUTH_NETWORK_TIMEOUT, agent.request_identities())
         .await
+        .map_err(|_| "SSH agent identity request timed out")?
         .map_err(|_| "SSH agent identities could not be read")
 }
 

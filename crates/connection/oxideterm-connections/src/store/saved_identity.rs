@@ -168,6 +168,9 @@ impl ConnectionStore {
                 ),
             )
             .ok()?;
+            if let Some(policy) = &record.options.ssh_config_auth {
+                serde_json::to_writer(&mut digest, policy).ok()?;
+            }
             if include_shared_revisions {
                 for credential_id in std::iter::once(&record.auth)
                     .chain(record.proxy_chain.iter().map(|hop| &hop.auth))

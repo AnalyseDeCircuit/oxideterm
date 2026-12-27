@@ -443,6 +443,57 @@ fn saved_proxy_chain_maps_to_shared_and_independent_runtime_configs() {
     assert_eq!(target.timeout_secs, 180);
     assert!(target.proxy_chain.is_none());
     assert!(ssh_config_for_saved_connection_hop(&store, &settings, &connection, 2).is_none());
+    let policy = oxideterm_connections::SshImportPolicy {
+        alias: "db".into(),
+        target: oxideterm_connections::SshIdentities {
+            files: vec!["db.pub".into()],
+            ..Default::default()
+        },
+        hops: vec![oxideterm_connections::HopIdentities {
+            host: "jump.example.com".into(),
+            port: 2222,
+            username: "ops".into(),
+            identities: oxideterm_connections::SshIdentities {
+                files: vec!["jump.pub".into()],
+                ..Default::default()
+            },
+        }],
+        ..Default::default()
+    };
+    connection.options.ssh_config_auth = Some(Box::new(policy));
+    let jump = ssh_config_for_saved_connection_hop(&store, &settings, &connection, 0).unwrap();
+    assert_eq!(jump.auth.import_identities().unwrap().files, ["jump.pub"]);
+    let first = ssh_config_from_saved_connection(&store, &settings, &connection).unwrap();
+    assert_eq!(first.auth.import_identities().unwrap().files, ["db.pub"]);
+    assert!(!first.connection_key().contains("db.pub"));
+    connection
+        .options
+        .ssh_config_auth
+        .as_mut()
+        .unwrap()
+        .target
+        .files[0] = "another.pub".into();
+    let second = ssh_config_from_saved_connection(&store, &settings, &connection).unwrap();
+    assert_ne!(first.saved_open_identity, second.saved_open_identity);
+    assert_ne!(first.connection_key(), second.connection_key());
+    connection.options.ssh_config_auth = None;
+    connection.auth = SavedAuth::Key {
+        key_path: "legacy.pub".into(),
+        has_passphrase: false,
+        passphrase_keychain_id: None,
+        plaintext_passphrase: None,
+    };
+    connection
+        .tags
+        .push(oxideterm_connections::SSH_CONFIG_TAG.to_string());
+    let legacy = ssh_config_from_saved_connection(&store, &settings, &connection).unwrap();
+    assert_eq!(
+        legacy.auth.import_identities().unwrap().files,
+        ["legacy.pub"]
+    );
+    connection.tags.clear();
+    let manual = ssh_config_from_saved_connection(&store, &settings, &connection).unwrap();
+    assert!(matches!(manual.auth, AuthMethod::Key { .. }));
     let _ = std::fs::remove_file(path);
 }
 
