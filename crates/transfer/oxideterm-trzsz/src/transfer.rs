@@ -18,6 +18,19 @@ use crate::{MAX_TRANSFER_CHUNK_SIZE, TextProgressBar, TrzszError};
 
 pub const DEFAULT_MAX_DATA_CHUNK_SIZE: usize = 10 * 1024 * 1024;
 
+// Retain the wire allocation until decoding, without shifting the DATA body.
+struct Payload {
+    line: String,
+    start: usize,
+}
+
+impl std::ops::Deref for Payload {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.line[self.start..]
+    }
+}
+
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 static STANDARD: std::sync::LazyLock<base64::engine::simd::Simd> = std::sync::LazyLock::new(|| {
     base64::engine::simd::Simd::standard(base64::engine::general_purpose::PAD)
@@ -345,11 +358,20 @@ impl TrzszTransfer {
     }
 
     fn send_line(&self, kind: &str, buffer: impl AsRef<[u8]>) {
-        let mut line = Vec::new();
-        line.extend_from_slice(format!("#{kind}:").as_bytes());
-        line.extend_from_slice(buffer.as_ref());
+        let bytes = buffer.as_ref();
+        let mut line = self.record_prefix(kind, bytes.len());
+        line.extend_from_slice(bytes);
         line.extend_from_slice(self.protocol_newline.as_bytes());
         (self.writer)(line);
+    }
+
+    fn record_prefix(&self, kind: &str, payload_len: usize) -> Vec<u8> {
+        let mut line =
+            Vec::with_capacity(kind.len() + 2 + payload_len + self.protocol_newline.len());
+        line.push(b'#');
+        line.extend_from_slice(kind.as_bytes());
+        line.push(b':');
+        line
     }
 
     fn recv_line(
@@ -357,47 +379,39 @@ impl TrzszTransfer {
         expect_type: &str,
         may_have_junk: bool,
         deadline: Instant,
-    ) -> Result<String, TrzszError> {
+    ) -> Result<Payload, TrzszError> {
         if self.stopped {
             return Err(TrzszError::InvalidState("Stopped".to_string()));
         }
-
-        if self.is_windows_shell || self.remote_is_windows {
-            let line = self.buffer.read_windows_until(deadline)?;
-            if let Some(index) = line.rfind(&format!("#{expect_type}:")) {
-                return Ok(line[index..].to_string());
-            }
-            let fallback_index = line.rfind('#');
-            return Ok(if fallback_index.is_some_and(|index| index > 0) {
-                line[fallback_index.expect("checked")..].to_string()
-            } else {
-                line
-            });
-        }
-
-        let mut line = self.buffer.read_line_until(deadline, MAX_LINE)?;
-        if self.tmux_output_junk || may_have_junk {
+        let windows = self.is_windows_shell || self.remote_is_windows;
+        let mut line = if windows {
+            self.buffer.read_windows_until(deadline)?
+        } else {
+            self.buffer.read_line_until(deadline, MAX_LINE)?
+        };
+        let tmux = !windows && (self.tmux_output_junk || may_have_junk);
+        if tmux {
             while line.ends_with('\r') {
                 line.pop();
                 let remaining = MAX_LINE.saturating_sub(line.len());
                 line.push_str(&self.buffer.read_line_until(deadline, remaining)?);
             }
-
-            if let Some(index) = line.rfind(&format!("#{expect_type}:")) {
-                line = line[index..].to_string();
-            } else if let Some(index) = line.rfind('#')
-                && index > 0
-            {
-                line = line[index..].to_string();
-            }
-
-            line = strip_tmux_status_line(line);
         }
-
-        Ok(line)
+        let mut start = 0;
+        if windows || tmux {
+            start = line
+                .rfind(&format!("#{expect_type}:"))
+                .or_else(|| line.rfind('#'))
+                .unwrap_or(0);
+        }
+        if tmux && let Some(clean) = strip_tmux_status_line(&line[start..]) {
+            line = clean;
+            start = 0;
+        }
+        Ok(Payload { line, start })
     }
 
-    fn recv_check(&self, expect_type: &str, may_have_junk: bool) -> Result<String, TrzszError> {
+    fn recv_check(&self, expect_type: &str, may_have_junk: bool) -> Result<Payload, TrzszError> {
         self.recv_check_until(expect_type, may_have_junk, Instant::now() + self.timeout)
     }
 
@@ -406,7 +420,7 @@ impl TrzszTransfer {
         expect_type: &str,
         may_have_junk: bool,
         deadline: Instant,
-    ) -> Result<String, TrzszError> {
+    ) -> Result<Payload, TrzszError> {
         let mut line = self.recv_line(expect_type, may_have_junk, deadline)?;
         let Some((kind, _)) = line
             .strip_prefix('#')
@@ -421,7 +435,7 @@ impl TrzszTransfer {
                 "Unexpected record while waiting for {expect_type}"
             )));
         }
-        line.drain(..expect_type.len() + 2);
+        line.start += expect_type.len() + 2;
         Ok(line)
     }
 
@@ -446,8 +460,7 @@ impl TrzszTransfer {
     }
 
     fn send_string(&self, kind: &str, value: &str) -> Result<(), TrzszError> {
-        self.send_line(kind, encode_buffer(value.as_bytes())?);
-        Ok(())
+        self.send_binary(kind, value.as_bytes())
     }
 
     fn recv_string(&self, kind: &str, may_have_junk: bool) -> Result<String, TrzszError> {
@@ -459,7 +472,17 @@ impl TrzszTransfer {
     }
 
     fn send_binary(&self, kind: &str, buffer: &[u8]) -> Result<(), TrzszError> {
-        self.send_line(kind, encode_buffer(buffer)?);
+        let compressed = compress_buffer(buffer)?;
+        let len = base64::encoded_len(compressed.len(), true)
+            .ok_or_else(|| TrzszError::InvalidState("Encoded record too large".into()))?;
+        let mut wire = self.record_prefix(kind, len);
+        let start = wire.len();
+        wire.resize(start + len, 0);
+        STANDARD
+            .encode_slice(compressed, &mut wire[start..])
+            .map_err(|_| TrzszError::InvalidState("Encoded record too large".into()))?;
+        wire.extend_from_slice(self.protocol_newline.as_bytes());
+        (self.writer)(wire);
         Ok(())
     }
 
@@ -793,10 +816,15 @@ impl TrzszTransfer {
     }
 }
 
-fn encode_buffer(buffer: &[u8]) -> Result<String, TrzszError> {
+fn compress_buffer(buffer: &[u8]) -> Result<Vec<u8>, TrzszError> {
     let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
     encoder.write_all(buffer)?;
-    Ok(STANDARD.encode(encoder.finish()?))
+    Ok(encoder.finish()?)
+}
+
+#[cfg(test)]
+fn encode_buffer(buffer: &[u8]) -> Result<String, TrzszError> {
+    Ok(STANDARD.encode(compress_buffer(buffer)?))
 }
 
 #[cfg(test)]
@@ -822,12 +850,10 @@ fn decode_buffer(buffer: &str, limit: usize) -> Result<Vec<u8>, TrzszError> {
     Ok(output)
 }
 
-fn strip_tmux_status_line(line: String) -> String {
+fn strip_tmux_status_line(line: &str) -> Option<String> {
     const START: &str = "\x1bP=";
     const END: &str = "\x1b\\";
-    let Some((prefix, mut tail)) = line.split_once(START) else {
-        return line;
-    };
+    let (prefix, mut tail) = line.split_once(START)?;
     let mut output = String::from(prefix);
     // Skip each complete status once, dropping an incomplete suffix as before.
     while let Some((_, rest)) = tail
@@ -842,7 +868,7 @@ fn strip_tmux_status_line(line: String) -> String {
             break;
         }
     }
-    output
+    Some(output)
 }
 
 #[cfg(test)]
@@ -898,6 +924,31 @@ mod tests {
         let encoded = encode_buffer(config.to_string().as_bytes()).unwrap();
         transfer.add_received_data(format!("#CFG:{encoded}\n").as_bytes());
         assert_eq!(transfer.recv_config().unwrap(), config);
+
+        // Independently encoded zlib/standard Base64, with terminal noise before the record.
+        transfer.tmux_output_junk = true;
+        transfer.add_received_data(b"noise#DATA:eJzLSM3JyQcABiwCFQ==\n");
+        assert_eq!(transfer.recv_data(false, &[], 5).unwrap(), b"hello");
+        transfer.set_remote_platform(true);
+        transfer.add_received_data(b"#DATA:eJzLSM3JyQcABiwCFQ==!\n");
+        assert_eq!(transfer.recv_data(false, &[], 5).unwrap(), b"hello");
+        transfer.send_binary("DATA", b"hello").unwrap();
+        let writes = output.lock().unwrap();
+        let payload = writes
+            .last()
+            .unwrap()
+            .strip_prefix(b"#DATA:")
+            .unwrap()
+            .strip_suffix(b"!\n")
+            .unwrap();
+        let compressed = base64::engine::general_purpose::STANDARD
+            .decode(payload)
+            .unwrap();
+        let mut text = String::new();
+        ZlibDecoder::new(compressed.as_slice())
+            .read_to_string(&mut text)
+            .unwrap();
+        assert_eq!(text, "hello");
     }
 
     #[test]
@@ -908,7 +959,10 @@ mod tests {
             TrzszTransfer::new(move |bytes| out.lock().unwrap().push(bytes), false, 1024);
         transfer.add_received_data("错:private-input\n#OTHER:private-input\n".as_bytes());
         for _ in 0..2 {
-            let error = transfer.recv_check("DATA", false).unwrap_err();
+            let error = transfer
+                .recv_check("DATA", false)
+                .err()
+                .expect("invalid record");
             assert!(!error.to_string().contains("private-input"));
         }
         transfer

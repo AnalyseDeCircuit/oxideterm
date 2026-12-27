@@ -38,6 +38,7 @@ impl Decoder {
         &mut self,
         cancelled: &std::sync::atomic::AtomicBool,
         native_video: bool,
+        processor: &mut crate::pixels::Processor,
     ) -> Result<Option<(DecodedImage, Duration, Option<Duration>)>, MediaError> {
         if native_video && let Source::Video(video) = &mut self.source {
             return Ok(video.next_native(cancelled)?.map(|frame| {
@@ -46,8 +47,13 @@ impl Decoder {
                 (DecodedImage::Native(frame), duration, Some(timestamp))
             }));
         }
+        let buffer = if self.is_bgra() {
+            processor.take_video_input()
+        } else {
+            Vec::new()
+        };
         Ok(self
-            .next(cancelled)?
+            .next(cancelled, buffer)?
             .map(|(image, duration, timestamp)| (DecodedImage::Pixels(image), duration, timestamp)))
     }
 
@@ -183,10 +189,11 @@ impl Decoder {
     pub fn next(
         &mut self,
         cancelled: &std::sync::atomic::AtomicBool,
+        buffer: Vec<u8>,
     ) -> Result<Option<(DynamicImage, Duration, Option<Duration>)>, MediaError> {
         if let Source::Video(video) = &mut self.source {
             return Ok(video
-                .next(cancelled)?
+                .next(cancelled, buffer)?
                 .map(|frame| (frame.image, frame.duration, Some(frame.timestamp))));
         }
         let frame = match &mut self.source {

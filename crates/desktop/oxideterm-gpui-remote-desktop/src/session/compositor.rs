@@ -6,7 +6,10 @@ use crate::{RemoteDesktopFrameSnapshot, state::FrameComposition};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tokio::sync::{Notify, oneshot};
 
-type SnapshotRequest = oneshot::Sender<Option<RemoteDesktopFrameSnapshot>>;
+struct SnapshotRequest {
+    after_generation: Option<u64>,
+    reply: oneshot::Sender<Option<RemoteDesktopFrameSnapshot>>,
+}
 
 /// A session owns one long-lived task per helper generation. Neither an idle
 /// session nor a hidden desktop without observers occupies an executor thread.
@@ -104,10 +107,10 @@ impl DesktopCompositor {
                 tokio::select! {
                     _ = frames.notified() => {},
                     request = requests.recv() => {
-                        let Some(reply) = request else { break };
+                        let Some(SnapshotRequest { after_generation, reply }) = request else { break };
                         // Snapshot only complete batches, and only on demand.
                         if !reply.is_closed() && !signals.stopped.load(Ordering::Acquire) {
-                            let _ = reply.send(work.snapshot());
+                            let _ = reply.send(work.snapshot(after_generation));
                         }
                         continue;
                     }
@@ -205,7 +208,11 @@ impl DesktopCompositor {
         self.shared.generation.load(Ordering::Acquire)
     }
 
-    pub(super) fn snapshot(&self, cx: &App) -> Task<Result<RemoteDesktopFrameSnapshot, String>> {
+    pub(super) fn snapshot(
+        &self,
+        after_generation: Option<u64>,
+        cx: &App,
+    ) -> Task<Result<RemoteDesktopFrameSnapshot, String>> {
         let requests = self.snapshots.clone();
         let signals = self.shared.clone();
         cx.background_spawn(async move {
@@ -214,7 +221,10 @@ impl DesktopCompositor {
             }
             let (reply, receive) = oneshot::channel();
             requests
-                .send(reply)
+                .send(SnapshotRequest {
+                    after_generation,
+                    reply,
+                })
                 .await
                 .map_err(|_| "Desktop session closed")?;
             let snapshot = receive.await.map_err(|_| "Desktop session closed")?;
@@ -294,7 +304,7 @@ mod tests {
                 },
             );
         }
-        let snapshot = cx.read(|app| compositor.snapshot(app)).await.unwrap();
+        let snapshot = cx.read(|app| compositor.snapshot(None, app)).await.unwrap();
         assert_eq!(snapshot.bgra_bytes, [7, 8, 9, 255].repeat(2));
         assert!(!wake.take());
         let present = |cx: &mut gpui::TestAppContext| {
@@ -328,7 +338,7 @@ mod tests {
         let newest = compositor.take_latest(false).unwrap();
         assert_eq!(newest.generation(), compositor.generation());
         assert_eq!(
-            newest.snapshot().unwrap().bgra_bytes,
+            newest.snapshot(None).unwrap().bgra_bytes,
             [7, 2, 3, 255].repeat(2)
         );
     }

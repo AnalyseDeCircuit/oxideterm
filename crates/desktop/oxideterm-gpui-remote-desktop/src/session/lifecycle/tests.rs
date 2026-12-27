@@ -1220,7 +1220,20 @@ async fn connected_frames_notify_the_panel_without_notifying_session_observers(
     cx.run_until_parked();
     let capture =
         |cx: &TestAppContext| cx.read(|app| session.read(app).request_public_mcp_frame(app));
-    assert_eq!(capture(cx).await.unwrap().bgra_bytes, pixels);
+    let first = capture(cx).await.unwrap();
+    assert_eq!(first.bgra_bytes, pixels);
+    let poll = |cx: &TestAppContext| {
+        cx.read(|app| {
+            session
+                .read(app)
+                .request_public_mcp_frame_after(Some(first.generation), app)
+        })
+    };
+    let unchanged = poll(cx).await.unwrap();
+    assert_eq!(unchanged.generation, first.generation);
+    assert_eq!(unchanged.graphics_epoch, first.graphics_epoch);
+    assert_eq!(unchanged.size, size);
+    assert!(unchanged.bgra_bytes.is_empty());
 
     // Cross the executor quantum without a single UI acknowledgement.
     for value in 0..80u8 {
@@ -1235,7 +1248,7 @@ async fn connected_frames_notify_the_panel_without_notifying_session_observers(
     }
     cx.run_until_parked();
     assert_eq!(
-        capture(cx).await.unwrap().bgra_bytes,
+        poll(cx).await.unwrap().bgra_bytes,
         [79, 0, 0, 255, 4, 5, 6, 255]
     );
     for (x, draw) in [

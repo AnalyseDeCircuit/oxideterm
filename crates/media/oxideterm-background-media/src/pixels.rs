@@ -10,6 +10,8 @@ pub(crate) struct RecycledPixels {
 
 #[derive(Default)]
 pub(crate) struct Processor {
+    // The decoder's working-set lease covers one input even when output is scaled.
+    video_input: Vec<u8>,
     resizer: fast_image_resize::Resizer,
     scratch: Option<crate::PixelLease>,
     shape: Option<((u32, u32), (u32, u32))>,
@@ -82,6 +84,30 @@ pub(crate) fn process_poster(
 }
 
 impl Processor {
+    pub(crate) fn take_video_input(&mut self) -> Vec<u8> {
+        if !self.video_input.is_empty() {
+            return std::mem::take(&mut self.video_input);
+        }
+        if self.shape.is_some_and(|(input, output)| input == output) {
+            // A returned full-size GPU output becomes decoder workspace. Its
+            // output lease ends here; process() admits it again on publication.
+            let old = self
+                .pool
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .buffers
+                .pop();
+            if let Some((pixels, _lease)) = old {
+                return pixels;
+            }
+        }
+        Vec::new()
+    }
+
+    pub(crate) fn recycle_video_input(&mut self, image: DynamicImage) {
+        self.video_input = image.into_rgba8().into_raw();
+    }
+
     pub fn process(
         &mut self,
         image: DynamicImage,
@@ -109,7 +135,11 @@ impl Processor {
             self.scratch = None;
             let mut pool = self.pool.lock().unwrap_or_else(|error| error.into_inner());
             pool.buffers.clear();
-            pool.bytes = if shape.0 != dimensions { bytes } else { 0 };
+            pool.bytes = if shape.0 != dimensions || bgra {
+                bytes
+            } else {
+                0
+            };
             self.shape = Some(shape);
         }
         let resizing = dimensions != image.dimensions();
@@ -169,7 +199,11 @@ impl Processor {
                         )),
                 )
                 .map_err(|error| MediaError::Decode(error.to_string()))?;
-            drop(image);
+            if bgra && retain_scratch {
+                self.recycle_video_input(image);
+            } else {
+                drop(image);
+            }
             drop(source_lease);
             if !retain_scratch {
                 // Poster processing is one-shot; release resize working memory
@@ -189,7 +223,11 @@ impl Processor {
         let _blur_scratch = budget.reserve(if output.blur > 0.01 { bytes * 4 } else { 0 })?;
         let image = if output.blur > 0.01 && bgra {
             // Video is opaque; the box-filter approximation avoids a radius-dependent convolution cost.
-            image.fast_blur(output.blur)
+            let blurred = image.fast_blur(output.blur);
+            if !resizing && retain_scratch {
+                self.recycle_video_input(image);
+            }
+            blurred
         } else if output.blur > 0.01 {
             image.blur(output.blur)
         } else {

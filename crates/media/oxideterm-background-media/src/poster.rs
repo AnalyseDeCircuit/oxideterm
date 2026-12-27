@@ -281,7 +281,7 @@ pub fn decode_poster_cancellable(
     let (info, bgra, image) = {
         let mut decoder = Decoder::open(path, &budget, cancelled)?;
         let (image, _, _) = decoder
-            .next(cancelled)?
+            .next(cancelled, Vec::new())?
             .ok_or_else(|| MediaError::Decode("media contains no frame".into()))?;
         (decoder.info.clone(), decoder.is_bgra(), image)
     };

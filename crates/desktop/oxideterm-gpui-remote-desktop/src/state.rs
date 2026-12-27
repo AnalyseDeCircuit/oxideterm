@@ -1223,6 +1223,13 @@ impl RemoteDesktopViewState {
     }
 
     pub fn frame_snapshot(&self) -> Option<RemoteDesktopFrameSnapshot> {
+        self.frame_snapshot_where(|_, _| true)
+    }
+
+    fn frame_snapshot_where(
+        &self,
+        needs_pixels: impl FnOnce(u64, RemoteDesktopSize) -> bool,
+    ) -> Option<RemoteDesktopFrameSnapshot> {
         let frame = self.frame_image.as_ref()?;
         let graphics_epoch = self.active_graphics_epoch?;
         // Only explicit snapshots wait for a complete batch. Presentation uses
@@ -1230,9 +1237,15 @@ impl RemoteDesktopViewState {
         let checkpoint = frame.checkpoint.lock().ok()?;
         let (graphics_epoch, generation) =
             checkpoint.unwrap_or((graphics_epoch, self.frame_generation));
-        let pixels = frame.bytes.lock().ok()?.clone();
+        // Decide under the same checkpoint as the snapshot. A metadata-only poll
+        // must not retain the backing and force a copy on the next dirty rectangle.
+        let pixels = if needs_pixels(generation, frame.size) {
+            Some(frame.bytes.lock().ok()?.clone())
+        } else {
+            None
+        };
         drop(checkpoint);
-        let bgra_bytes = (*pixels).clone();
+        let bgra_bytes = pixels.map_or_else(Vec::new, |pixels| (*pixels).clone());
         Some(RemoteDesktopFrameSnapshot {
             size: frame.size,
             graphics_epoch,

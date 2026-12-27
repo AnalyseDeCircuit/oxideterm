@@ -223,6 +223,7 @@ fn native_h264_pixels_timestamps_loops_and_cancellation() {
             height: 48,
             ..output(0.0)
         };
+        let mut first_buffer = None;
         for (time, expected) in [
             (0, [0, 0, 253, 255]),
             (1000, [254, 0, 0, 255]),
@@ -240,6 +241,13 @@ fn native_h264_pixels_timestamps_loops_and_cancellation() {
             assert_eq!((frame.width, frame.height), (64, 48));
             assert_eq!(frame.timestamp, Duration::from_millis(time));
             assert_eq!(frame.duration, Duration::from_millis(40));
+            if time == 0 {
+                first_buffer = Some(frame.pixels.as_ptr());
+            } else if time == 1000 {
+                // The first frame was released before this request. Dropped
+                // intermediate frames should pass its allocation through.
+                assert_eq!(Some(frame.pixels.as_ptr()), first_buffer);
+            }
             for (&value, expected) in frame.pixels[..4].iter().zip(expected) {
                 assert!(
                     i32::from(value).abs_diff(expected) <= 3,

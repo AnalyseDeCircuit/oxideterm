@@ -378,6 +378,7 @@ impl VideoDecoder {
     pub fn next(
         &mut self,
         cancelled: &std::sync::atomic::AtomicBool,
+        buffer_bytes: Vec<u8>,
     ) -> Result<Option<VideoFrame>, MediaError> {
         let Some(sample) = self.next_sample(cancelled)? else {
             return Ok(None);
@@ -396,7 +397,8 @@ impl VideoDecoder {
         }
         let width = info.width() as usize;
         let height = info.height() as usize;
-        let mut bgra = vec![0; pixel_bytes(info.width(), info.height())?];
+        let mut bgra =
+            super::software_buffer(buffer_bytes, pixel_bytes(info.width(), info.height())?);
         for y in 0..height {
             let row = data
                 .get(y * stride as usize..y * stride as usize + width * 4)

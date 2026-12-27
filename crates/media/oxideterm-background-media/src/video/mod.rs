@@ -28,6 +28,15 @@ pub enum NativeVideoDevice {
     DmaBuf,
 }
 
+// Only reuse exact layouts: a smaller stream must not retain a former 4K allocation.
+fn software_buffer(buffer: Vec<u8>, len: usize) -> Vec<u8> {
+    if buffer.len() == len {
+        buffer
+    } else {
+        vec![0; len]
+    }
+}
+
 pub(crate) struct VideoFrame {
     // Native decoders deliver BGRA directly; geometric image operations preserve channel order.
     pub image: image::DynamicImage,

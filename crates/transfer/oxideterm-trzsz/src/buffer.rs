@@ -246,7 +246,17 @@ impl TrzszBuffer {
 
         let bytes = &state.next_buffer[state.next_index..];
         let remaining = limit - out.len();
-        let end = delimiter.and_then(|d| memchr::memchr(d, bytes));
+        // In the common case a single scan finds the complete record. Even
+        // after Ctrl-C, consume through its delimiter and prioritize the size limit.
+        let mut interrupted = false;
+        let end = delimiter.and_then(|d| {
+            let first = memchr::memchr2(d, 0x03, bytes)?;
+            if bytes[first] == d {
+                return Some(first);
+            }
+            interrupted = true;
+            memchr::memchr(d, &bytes[first + 1..]).map(|i| first + 1 + i)
+        });
         let len = match delimiter {
             Some(_) => end.unwrap_or(bytes.len()),
             None => bytes.len().min(remaining),
@@ -258,7 +268,6 @@ impl TrzszBuffer {
             });
         }
         let consumed = len + usize::from(end.is_some());
-        let interrupted = delimiter.is_some() && memchr::memchr(0x03, &bytes[..len]).is_some();
         if out.is_empty() && state.next_index == 0 && consumed == bytes.len() {
             *out = std::mem::take(&mut state.next_buffer);
             out.truncate(len);
@@ -298,6 +307,18 @@ mod tests {
         buffer.add_buffer(b"2\n#SUCC:12\n");
         assert_eq!(buffer.read_line().unwrap(), "#NUM:12");
         assert_eq!(buffer.read_line().unwrap(), "#SUCC:12");
+        buffer.add_buffer(b"a\x03b\nnext\n");
+        assert!(matches!(
+            buffer.read_line_until(Instant::now() + DEFAULT_TIMEOUT, 2),
+            Err(TrzszError::ChunkTooLarge {
+                requested: 3,
+                max: 2
+            })
+        ));
+        assert!(
+            matches!(buffer.read_line(), Err(TrzszError::InvalidState(s)) if s == "Interrupted")
+        );
+        assert_eq!(buffer.read_line().unwrap(), "next");
     }
 
     #[test]

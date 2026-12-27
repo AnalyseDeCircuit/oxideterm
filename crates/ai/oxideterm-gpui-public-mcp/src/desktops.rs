@@ -24,9 +24,9 @@ impl LiveSessions<'_> {
     }
 
     pub fn handle_public_mcp_desktop_frame(&self, request: DomainRequest, cx: &mut App) {
-        let desktop_ref = match &request.call {
-            PublicToolCall::DesktopFrame(args) => &args.desktop_ref,
-            PublicToolCall::DesktopAct(args) => &args.desktop_ref,
+        let (desktop_ref, after_generation) = match &request.call {
+            PublicToolCall::DesktopFrame(args) => (&args.desktop_ref, args.after_generation),
+            PublicToolCall::DesktopAct(args) => (&args.desktop_ref, None),
             _ => return,
         };
         let Ok((record, session)) =
@@ -54,7 +54,9 @@ impl LiveSessions<'_> {
                 }
             }
         } else {
-            session.read(cx).request_public_mcp_frame(cx)
+            session
+                .read(cx)
+                .request_public_mcp_frame_after(after_generation, cx)
         };
         let background = self.public_mcp.background().clone();
         let audit = session.read(cx).audit_context();

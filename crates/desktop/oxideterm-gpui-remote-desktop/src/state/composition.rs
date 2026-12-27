@@ -95,8 +95,15 @@ impl FrameComposition {
         self.state.begin_composition()
     }
 
-    pub(crate) fn snapshot(&self) -> Option<RemoteDesktopFrameSnapshot> {
-        self.state.frame_snapshot()
+    pub(crate) fn snapshot(
+        &self,
+        after_generation: Option<u64>,
+    ) -> Option<RemoteDesktopFrameSnapshot> {
+        self.state.frame_snapshot_where(|generation, size| {
+            after_generation != Some(generation)
+                && u64::from(size.width) * u64::from(size.height)
+                    <= oxideterm_public_mcp::calls::DESKTOP_MAX_FRAME_PIXELS
+        })
     }
 
     pub(crate) fn generation(&self) -> u64 {

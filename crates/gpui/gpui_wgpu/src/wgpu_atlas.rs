@@ -147,6 +147,59 @@ impl WgpuAtlas {
         self.state.lock().backend.flush_uploads();
     }
 
+    fn queue_update(
+        &self,
+        key: &AtlasKey,
+        bounds: Bounds<DevicePixels>,
+        bytes: &[u8],
+        shared: Option<&Arc<Vec<u8>>>,
+    ) -> Result<()> {
+        let mut lock = self.state.lock();
+        let Some(tile) = lock.tile(key) else {
+            return Ok(());
+        };
+        let texture = lock.backend.validate_upload(tile, bounds, bytes)?;
+        let format = texture.format;
+        let data = if format == wgpu::TextureFormat::Rgba8Unorm {
+            let generation = texture.generation;
+            // Dynamic textures have dedicated allocations. Do not block other
+            // atlas users during conversion or queue the result on a replacement.
+            if matches!(key, AtlasKey::DynamicTexture(_)) {
+                drop(lock);
+                let converted = swizzle_upload_data(bytes, format).into_owned();
+                lock = self.state.lock();
+                if lock.tile(key) != Some(tile)
+                    || lock
+                        .backend
+                        .storage
+                        .get(tile.texture_id)
+                        .is_none_or(|t| t.generation != generation)
+                {
+                    return Ok(());
+                }
+                UploadPixels::Owned(converted)
+            } else {
+                UploadPixels::Owned(swizzle_upload_data(bytes, format).into_owned())
+            }
+        } else if let Some(shared) = shared {
+            UploadPixels::Shared(Arc::clone(shared))
+        } else {
+            UploadPixels::Owned(bytes.to_vec())
+        };
+        lock.backend
+            .pending_uploads
+            .entry((tile.texture_id, tile.tile_id.0))
+            .or_default()
+            .push(PendingUpload {
+                bounds: Bounds {
+                    origin: tile.bounds.origin + bounds.origin,
+                    size: bounds.size,
+                },
+                data,
+            });
+        Ok(())
+    }
+
     pub fn take_dropped_textures(&self) -> bool {
         std::mem::take(&mut self.state.lock().backend.dropped_textures)
     }
@@ -419,19 +472,7 @@ impl PlatformAtlas for WgpuAtlas {
     }
 
     fn update(&self, key: &AtlasKey, bounds: Bounds<DevicePixels>, bytes: &[u8]) -> Result<()> {
-        let mut lock = self.state.lock();
-        let Some(tile) = lock.tile(key) else {
-            return Ok(());
-        };
-
-        lock.backend.validate_upload(tile, bounds, bytes)?;
-        let upload_bounds = Bounds {
-            origin: tile.bounds.origin + bounds.origin,
-            size: bounds.size,
-        };
-        lock.backend
-            .upload_texture(tile.texture_id, tile.tile_id, upload_bounds, bytes);
-        Ok(())
+        self.queue_update(key, bounds, bytes, None)
     }
 
     fn update_shared(
@@ -440,32 +481,7 @@ impl PlatformAtlas for WgpuAtlas {
         bounds: Bounds<DevicePixels>,
         bytes: &Arc<Vec<u8>>,
     ) -> Result<()> {
-        let mut lock = self.state.lock();
-        let Some(tile) = lock.tile(key) else {
-            return Ok(());
-        };
-        lock.backend.validate_upload(tile, bounds, bytes)?;
-        let texture = lock
-            .backend
-            .storage
-            .get(tile.texture_id)
-            .context("missing atlas texture")?;
-        let data = match swizzle_upload_data(bytes, texture.format) {
-            Cow::Borrowed(_) => UploadPixels::Shared(bytes.clone()),
-            Cow::Owned(data) => UploadPixels::Owned(data),
-        };
-        lock.backend
-            .pending_uploads
-            .entry((tile.texture_id, tile.tile_id.0))
-            .or_default()
-            .push(PendingUpload {
-                bounds: Bounds {
-                    origin: tile.bounds.origin + bounds.origin,
-                    size: bounds.size,
-                },
-                data,
-            });
-        Ok(())
+        self.queue_update(key, bounds, bytes, Some(bytes))
     }
 
     fn remove(&self, key: &AtlasKey) {
@@ -742,7 +758,7 @@ impl WgpuAtlasTextures {
         tile: AtlasTile,
         bounds: Bounds<DevicePixels>,
         bytes: &[u8],
-    ) -> Result<()> {
+    ) -> Result<&WgpuAtlasTexture> {
         anyhow::ensure!(
             bounds.origin.x.0 >= 0 && bounds.origin.y.0 >= 0,
             "texture update origin must be non-negative"
@@ -780,7 +796,7 @@ impl WgpuAtlasTextures {
             "texture update contains {} bytes, expected {expected_len}",
             bytes.len()
         );
-        Ok(())
+        Ok(texture)
     }
 
     fn flush_uploads(&mut self) {
@@ -931,10 +947,13 @@ impl WgpuAtlasTexture {
 fn swizzle_upload_data<'a>(bytes: &'a [u8], format: wgpu::TextureFormat) -> Cow<'a, [u8]> {
     match format {
         wgpu::TextureFormat::Rgba8Unorm => {
-            let mut data = bytes.to_vec();
-            for pixel in data.chunks_exact_mut(4) {
-                pixel.swap(0, 2);
-            }
+            let (pixels, tail) = bytes.as_chunks::<4>();
+            let mut data = pixels
+                .iter()
+                .map(|&[b, g, r, a]| [r, g, b, a])
+                .collect::<Vec<_>>()
+                .into_flattened();
+            data.extend_from_slice(tail);
             Cow::Owned(data)
         }
         _ => Cow::Borrowed(bytes),
@@ -1152,6 +1171,15 @@ mod tests {
             upload.data.as_ref(),
             vec![0x30, 0x20, 0x10, 0x40, 0xCC, 0xBB, 0xAA, 0xDD]
         );
+        drop(lock);
+        let shared = Arc::new(vec![1, 2, 3, 4]);
+        atlas.update_shared(&key, texture_bounds(0, 1, 1, 1), &shared)?;
+        let lock = atlas.state.lock();
+        let updates = &lock.backend.pending_uploads[&(tile.texture_id, tile.tile_id.0)];
+        assert_eq!(updates[0].bounds, texture_bounds(1, 0, 1, 2));
+        assert_eq!(updates[1].bounds, texture_bounds(0, 1, 1, 1));
+        assert_eq!(updates[1].data.as_ref(), &[3, 2, 1, 4]);
+        assert_eq!(shared.as_slice(), &[1, 2, 3, 4]);
         drop(lock);
         atlas.before_frame();
         let after = atlas.get_texture_info(tile.texture_id).unwrap();

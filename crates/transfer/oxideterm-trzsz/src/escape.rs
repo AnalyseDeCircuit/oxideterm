@@ -30,11 +30,16 @@ pub(crate) fn escaped(data: &[u8], codes: &[EscapeCode]) -> Option<Vec<u8>> {
     for &[from, a, b] in codes.iter().rev() {
         table[from as usize] = Some([a, b]);
     }
+    // Most binary records quote only a few bytes. Leave room for sparse
+    // expansion without a second scan; dense input grows at most once.
     let mut start = 0;
+    let spare = data.len().div_ceil(32);
     let mut out = Vec::new();
     let mut quote = |i: usize| {
         if start == 0 {
-            out.reserve(data.len() * 2);
+            out.reserve_exact(data.len() + spare);
+        } else if out.len() - start == spare {
+            out.reserve_exact(data.len() * 2 - out.len());
         }
         out.extend_from_slice(&data[start..i]);
         out.extend_from_slice(&table[data[i] as usize].unwrap());

@@ -205,6 +205,7 @@ impl VideoDecoder {
     pub fn next(
         &mut self,
         cancelled: &std::sync::atomic::AtomicBool,
+        buffer_bytes: Vec<u8>,
     ) -> Result<Option<VideoFrame>, MediaError> {
         let Some(frame) = self.next_native(cancelled)? else {
             return Ok(None);
@@ -232,7 +233,7 @@ impl VideoDecoder {
             if data.is_null() || stride < width as usize * 4 {
                 return Err(MediaError::Decode("invalid video row layout".into()));
             }
-            let mut bgra = vec![0; pixel_bytes(width, height)?];
+            let mut bgra = super::software_buffer(buffer_bytes, pixel_bytes(width, height)?);
             for y in 0..height as usize {
                 let row = std::slice::from_raw_parts(data.add(y * stride), width as usize * 4);
                 bgra[y * width as usize * 4..(y + 1) * width as usize * 4].copy_from_slice(row);

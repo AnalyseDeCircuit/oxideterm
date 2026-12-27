@@ -55,14 +55,24 @@ impl RemoteDesktopSessionEntity {
         &self,
         cx: &App,
     ) -> Task<Result<crate::RemoteDesktopFrameSnapshot, String>> {
+        self.request_public_mcp_frame_after(None, cx)
+    }
+
+    /// Unchanged or oversized frames carry only metadata. The MCP host still
+    /// decides the response and audit outcome, in that order of precedence.
+    pub fn request_public_mcp_frame_after(
+        &self,
+        after_generation: Option<u64>,
+        cx: &App,
+    ) -> Task<Result<crate::RemoteDesktopFrameSnapshot, String>> {
         if let Some(compositor) = &self.compositor {
-            return compositor.snapshot(cx);
+            return compositor.snapshot(after_generation, cx);
         }
         // Static sessions can still own a completed frame after input stops.
         let snapshot = self.state.begin_composition();
         cx.background_spawn(async move {
             snapshot
-                .snapshot()
+                .snapshot(after_generation)
                 .ok_or_else(|| "The remote desktop has not produced a framebuffer".into())
         })
     }

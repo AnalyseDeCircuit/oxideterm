@@ -412,6 +412,7 @@ impl VideoDecoder {
     pub fn next(
         &mut self,
         cancelled: &std::sync::atomic::AtomicBool,
+        buffer_bytes: Vec<u8>,
     ) -> Result<Option<VideoFrame>, MediaError> {
         unsafe {
             loop {
@@ -466,7 +467,10 @@ impl VideoDecoder {
                 {
                     return Err(MediaError::Decode("invalid video buffer layout".into()));
                 }
-                let mut bgra = vec![0; pixel_bytes(self.raw_width, self.raw_height)?];
+                let mut bgra = super::software_buffer(
+                    buffer_bytes,
+                    pixel_bytes(self.raw_width, self.raw_height)?,
+                );
                 for y in 0..height {
                     let row = if self.stride < 0 { height - 1 - y } else { y };
                     let src = std::slice::from_raw_parts(data.add(row * stride), width * 4);

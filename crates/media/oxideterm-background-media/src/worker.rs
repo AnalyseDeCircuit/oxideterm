@@ -256,8 +256,11 @@ fn run(
                 loop {
                     control.wait()?;
                     let started = std::time::Instant::now();
-                    let Some((image, duration, pts)) = decoder
-                        .next_for_stream(&control.cancelled, delivery.native_device.is_some())?
+                    let Some((image, duration, pts)) = decoder.next_for_stream(
+                        &control.cancelled,
+                        delivery.native_device.is_some(),
+                        &mut processor,
+                    )?
                     else {
                         if sequence == loop_start_sequence {
                             return Err(MediaError::Decode("media contains no frames".into()));
@@ -284,6 +287,11 @@ fn run(
                             sequence - loop_start_sequence == u64::from(count)
                         });
                     if !duration.is_zero() && timestamp <= request.earliest && !final_frame {
+                        if decoder.is_bgra()
+                            && let crate::decoder::DecodedImage::Pixels(image) = image
+                        {
+                            processor.recycle_video_input(image);
+                        }
                         processing_time += started.elapsed();
                         continue;
                     }
