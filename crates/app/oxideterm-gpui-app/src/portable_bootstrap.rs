@@ -86,6 +86,7 @@ struct BootstrapLaunch {
 struct BootstrapWindow {
     action: BootstrapAction,
     portable_status: Option<PortableStatusSnapshot>,
+    title: SharedString,
     i18n: I18n,
     tokens: ThemeTokens,
     ui_font_family: String,
@@ -218,10 +219,18 @@ impl BootstrapWindow {
     ) -> Self {
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
+        let i18n = I18n::new(locale_from_settings(settings.general.language));
+        let title = SharedString::from(i18n.t(if portable_status.is_some() {
+            "portable_bootstrap.title"
+        } else {
+            "vault_bootstrap.title"
+        }));
+        window.set_window_title(&title);
         Self {
             action,
             portable_status,
-            i18n: I18n::new(locale_from_settings(settings.general.language)),
+            title,
+            i18n,
             tokens: portable_bootstrap_tokens_from_settings(
                 &settings,
                 matches!(
@@ -458,6 +467,16 @@ impl BootstrapWindow {
             return;
         }
 
+        #[cfg(target_os = "macos")]
+        if self.accepts_input()
+            && self.focus_handle.is_focused(window)
+            && let Some(text) = crate::platform::password_key_text(&event.keystroke)
+        {
+            self.replace_active_text(None, text, cx);
+            cx.stop_propagation();
+            return;
+        }
+
         let modifiers = event.keystroke.modifiers;
         let text_edit_modifier = if cfg!(target_os = "macos") {
             modifiers.platform
@@ -679,12 +698,6 @@ impl Focusable for BootstrapWindow {
 
 impl Render for BootstrapWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = if self.portable_status.is_some() {
-            self.i18n.t("portable_bootstrap.title")
-        } else {
-            self.i18n.t("vault_bootstrap.title")
-        };
-        window.set_window_title(&SharedString::from(title.clone()));
         let setup = self.action.is_setup();
         let pending = self.action_task.is_some();
         let description = match self.action {
@@ -887,7 +900,7 @@ impl Render for BootstrapWindow {
                     .line_height(px(26.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(self.tokens.ui.text_heading))
-                    .child(title),
+                    .child(self.title.clone()),
             )
             .when_some(self.portable_status.as_ref(), |panel, status| {
                 panel.child(self.render_portable_paths_card(status))

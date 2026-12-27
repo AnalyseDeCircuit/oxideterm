@@ -331,16 +331,18 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> ShellContent {
         self.advance_theme_transition(window, cx);
-        self.rails
-            .fit(window.viewport_size().width.into(), &self.tokens);
-        self.rails.remember_focus(window, cx);
         let window_id = window.window_handle().window_id();
-        let previous_tab = self.active_tab_id(cx);
-        self.sync_tab_scope(cx);
-        self.sync_visible_main_tabs(cx);
-        if previous_tab != self.active_tab_id(cx) {
-            self.sync_active_tab_surface(cx);
-            self.needs_active_pane_focus = true;
+        if !self.app_lock.locked {
+            self.rails
+                .fit(window.viewport_size().width.into(), &self.tokens);
+            self.rails.remember_focus(window, cx);
+            let previous_tab = self.active_tab_id(cx);
+            self.sync_tab_scope(cx);
+            self.sync_visible_main_tabs(cx);
+            if previous_tab != self.active_tab_id(cx) {
+                self.sync_active_tab_surface(cx);
+                self.needs_active_pane_focus = true;
+            }
         }
         let mut active_ime_target = self.active_ime_target_for_window(window_id, cx);
         // Shared fields can take focus without changing GPUI's FocusHandle. An
@@ -359,15 +361,16 @@ impl WorkspaceApp {
         });
         self.begin_selectable_text_frame();
         self.schedule_pending_auto_close_terminal_sessions(window, cx);
+        if self.app_lock.locked {
+            let title = self.i18n.t("settings_view.general.app_lock_window_title");
+            if !cfg!(target_os = "macos") || window.window_title() != title {
+                window.set_window_title(&title);
+            }
+            return ShellContent::Exclusive(self.render_app_lock_screen(window, cx));
+        }
         self.sync_ai_workspace_visibility(cx);
         self.sync_knowledge_cache_visibility(cx);
         self.sync_terminal_render_caches(cx);
-        if self.app_lock.locked {
-            window.set_window_title(&SharedString::from(
-                self.i18n.t("settings_view.general.app_lock_window_title"),
-            ));
-            return ShellContent::Exclusive(self.render_app_lock_screen(window, cx));
-        }
         // Confirmation snapshots are immutable frame inputs. Sampling each
         // owner once avoids repeatedly cloning typed payloads during render.
         let ai_chat_confirm_snapshot = self.ai.state.read(cx).chat_confirm_snapshot();

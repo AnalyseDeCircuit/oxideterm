@@ -332,6 +332,13 @@ the actual WGPU uniform.
   for ordinary text fields.
 - `gpui_macos/src/window.rs`: bypass the input context for secure keystrokes
   and balance Secure Event Input on key-window changes, field changes and close.
+  Keep the native character (including Caps Lock) on key-down. Password owners
+  can consume ordinary text during dispatch after shortcut matching; a consumed
+  event must not also call `replace_text_in_range`. Keep the secure handler
+  fallback for unconsumed characters and the existing modifier/editing routes.
+- `gpui_macos/src/events.rs`: retain one keyboard layout per translated key
+  event and reuse its unmodified or shifted text before command-layout mapping.
+  Do not reuse the layout across events or translate special keys as text.
 - `gpui_linux/src/linux/{x11,wayland}/{client,window}.rs`: bypass XIM before
   filtering, disable Wayland text-input-v3, skip local compose and ignore late
   transactions while the focused field is secure.
@@ -342,6 +349,10 @@ the actual WGPU uniform.
   sharing a focus handle. Verify direct typing, a single Unicode paste over
   a selection, no preedit or stale commit, and restored ordinary composition.
   Include the standalone unlock window without workspace key bindings.
+  Check repeated characters, Caps Lock, Shift punctuation, Option and Cmd
+  shortcuts, and changing layouts between keys. A masked SSH challenge must
+  keep its echo-enabled prompts composable; lock-screen edits must repaint
+  without waiting for the next caret blink.
 
 ### macOS Insert and function-key routing (#1028)
 

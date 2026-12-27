@@ -9,7 +9,10 @@ use crate::{
     LMGetKbdType, NSStringExt, TISCopyCurrentKeyboardLayoutInputSource, TISGetInputSourceProperty,
     UCKeyTranslate, kTISPropertyUnicodeKeyLayoutData,
 };
-use core_foundation::data::{CFDataGetBytePtr, CFDataRef};
+use core_foundation::{
+    base::TCFType,
+    data::{CFData, CFDataRef},
+};
 use core_graphics::event::CGKeyCode;
 use objc2::{msg_send, runtime::AnyObject};
 use objc2_app_kit::{
@@ -354,12 +357,11 @@ pub(crate) unsafe fn platform_input_from_native(
 }
 
 pub(super) fn parse_keystroke(native_event: &NSEvent) -> Keystroke {
-    let characters = unsafe {
+    let first_char = unsafe {
         let characters: *mut AnyObject = msg_send![native_event, charactersIgnoringModifiers];
-        characters.to_str().to_string()
+        characters.to_str().chars().next().map(u32::from)
     };
     let mut key_char = None;
-    let first_char = characters.chars().next().map(u32::from);
     let modifiers = native_event.modifierFlags();
 
     let control = modifiers.contains(NSEventModifierFlags::Control);
@@ -445,16 +447,33 @@ pub(super) fn parse_keystroke(native_event: &NSEvent) -> Keystroke {
             // * Russian          7 | 7    | cmd-7 | cmd-&        (shift-7 is . but when cmd is down, should use cmd layout)
             // * German QWERTZ    ; | ö    | cmd-ö | cmd-Ö        (Zed's shift special case only applies to a-z)
             //
-            let mut chars_ignoring_modifiers =
-                chars_for_modified_key(native_event.keyCode(), NO_MOD);
-            let mut chars_with_shift = chars_for_modified_key(native_event.keyCode(), SHIFT_MOD);
-            let always_use_cmd_layout = always_use_command_layout();
+            // All variants of a single key must use the same layout. Don't cache
+            // across events: switching input sources can change the next key.
+            let layout = current_layout_data();
+            let keyboard_type = unsafe { LMGetKbdType() as u32 };
+            let translate =
+                |code, mods| chars_for_modified_key(layout.as_ref(), keyboard_type, code, mods);
+            let code = native_event.keyCode();
+            let mut chars_ignoring_modifiers = translate(code, NO_MOD);
+            let mut chars_with_shift = if shift {
+                translate(code, SHIFT_MOD)
+            } else {
+                String::new()
+            };
+            if !control && !command && !function {
+                key_char = Some(if alt {
+                    translate(code, OPTION_MOD | if shift { SHIFT_MOD } else { NO_MOD })
+                } else if shift {
+                    chars_with_shift.clone()
+                } else {
+                    chars_ignoring_modifiers.clone()
+                });
+            }
 
             // Handle Dvorak+QWERTY / Russian / Armenian
-            if command || always_use_cmd_layout {
-                let chars_with_cmd = chars_for_modified_key(native_event.keyCode(), CMD_MOD);
-                let chars_with_both =
-                    chars_for_modified_key(native_event.keyCode(), CMD_MOD | SHIFT_MOD);
+            if command || (!translate(0, NO_MOD).is_ascii() && translate(0, CMD_MOD).is_ascii()) {
+                let chars_with_cmd = translate(code, CMD_MOD);
+                let chars_with_both = translate(code, CMD_MOD | SHIFT_MOD);
 
                 // We don't do this in the case that the shifted command key generates
                 // the same character as the unshifted command key (Norwegian, e.g.)
@@ -467,18 +486,6 @@ pub(super) fn parse_keystroke(native_event: &NSEvent) -> Keystroke {
                     chars_with_shift = chars_with_cmd.to_ascii_uppercase();
                 }
                 chars_ignoring_modifiers = chars_with_cmd;
-            }
-
-            if !control && !command && !function {
-                let mut mods = NO_MOD;
-                if shift {
-                    mods |= SHIFT_MOD;
-                }
-                if alt {
-                    mods |= OPTION_MOD;
-                }
-
-                key_char = Some(chars_for_modified_key(native_event.keyCode(), mods));
             }
 
             if shift
@@ -509,12 +516,20 @@ pub(super) fn parse_keystroke(native_event: &NSEvent) -> Keystroke {
     }
 }
 
-fn always_use_command_layout() -> bool {
-    if chars_for_modified_key(0, NO_MOD).is_ascii() {
-        return false;
+fn current_layout_data() -> Option<CFData> {
+    unsafe {
+        let keyboard = TISCopyCurrentKeyboardLayoutInputSource();
+        if keyboard.is_null() {
+            return None;
+        }
+        let data =
+            TISGetInputSourceProperty(keyboard, kTISPropertyUnicodeKeyLayoutData as *const c_void)
+                as CFDataRef;
+        // The property is borrowed from the input source.
+        let layout = (!data.is_null()).then(|| CFData::wrap_under_get_rule(data));
+        let _: () = msg_send![keyboard, release];
+        layout
     }
-
-    chars_for_modified_key(0, CMD_MOD).is_ascii()
 }
 
 const NO_MOD: u32 = 0;
@@ -522,7 +537,12 @@ const CMD_MOD: u32 = 1;
 const SHIFT_MOD: u32 = 2;
 const OPTION_MOD: u32 = 8;
 
-fn chars_for_modified_key(code: CGKeyCode, modifiers: u32) -> String {
+fn chars_for_modified_key(
+    layout: Option<&CFData>,
+    keyboard_type: u32,
+    code: CGKeyCode,
+    modifiers: u32,
+) -> String {
     // Values from: https://github.com/phracker/MacOSX-SDKs/blob/master/MacOSX10.6.sdk/System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks/HIToolbox.framework/Versions/A/Headers/Events.h#L126
     // shifted >> 8 for UCKeyTranslate
     const CG_SPACE_KEY: u16 = 49;
@@ -532,27 +552,15 @@ fn chars_for_modified_key(code: CGKeyCode, modifiers: u32) -> String {
     #[allow(non_upper_case_globals)]
     const kUCKeyTranslateNoDeadKeysMask: u32 = 0;
 
-    let keyboard_type = unsafe { LMGetKbdType() as u32 };
     const BUFFER_SIZE: usize = 4;
     let mut dead_key_state = 0;
     let mut buffer: [u16; BUFFER_SIZE] = [0; BUFFER_SIZE];
     let mut buffer_size: usize = 0;
 
-    let keyboard = unsafe { TISCopyCurrentKeyboardLayoutInputSource() };
-    if keyboard.is_null() {
-        return "".to_string();
-    }
-    let layout_data = unsafe {
-        TISGetInputSourceProperty(keyboard, kTISPropertyUnicodeKeyLayoutData as *const c_void)
-            as CFDataRef
+    let Some(layout) = layout else {
+        return String::new();
     };
-    if layout_data.is_null() {
-        unsafe {
-            let _: () = msg_send![keyboard, release];
-        }
-        return "".to_string();
-    }
-    let keyboard_layout = unsafe { CFDataGetBytePtr(layout_data) };
+    let keyboard_layout = layout.bytes().as_ptr();
 
     unsafe {
         UCKeyTranslate(
@@ -581,7 +589,6 @@ fn chars_for_modified_key(code: CGKeyCode, modifiers: u32) -> String {
                 &mut buffer as *mut u16,
             );
         }
-        let _: () = msg_send![keyboard, release];
     }
     String::from_utf16(&buffer[..buffer_size]).unwrap_or_default()
 }

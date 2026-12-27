@@ -16,7 +16,7 @@ use super::{
 use crate::launch::PendingStandaloneSftpPairLaunch;
 use gpui::{Context, EventEmitter, Task};
 use oxideterm_connections::{SaveConnectionWithSftpPolicy, SecretString};
-use oxideterm_editor_core::utf16::replace_utf16;
+use oxideterm_editor_core::utf16::replace_secret_utf16;
 use oxideterm_ssh::{
     HostKeyStatus, KeyboardInteractivePromptRequest, NativeSessionTreeConnectAction,
     NativeSessionTreeConnectPlan, SshConfig, SshPromptError, UpstreamProxyConfig,
@@ -1433,7 +1433,7 @@ impl ConnectionFlowEntity {
         let Some(response) = challenge.responses.get_mut(challenge.focused_prompt) else {
             return false;
         };
-        response.push_str(text);
+        replace_secret_utf16(response, None, text);
         cx.emit(AuthenticationChanged);
         true
     }
@@ -1454,7 +1454,7 @@ impl ConnectionFlowEntity {
         let Some(response) = challenge.responses.get_mut(index) else {
             return false;
         };
-        replace_utf16(response, replacement_range, text);
+        replace_secret_utf16(response, replacement_range, text);
         cx.emit(AuthenticationChanged);
         true
     }

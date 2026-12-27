@@ -2693,7 +2693,7 @@ impl WorkspaceApp {
         }
     }
 
-    fn replace_platform_ime_text(
+    pub(super) fn replace_platform_ime_text(
         &mut self,
         target: WorkspaceImeTarget,
         replacement_range: Option<Range<usize>>,
@@ -3250,11 +3250,9 @@ impl WorkspaceApp {
             self.ime_selection_for_navigation(target, value.encode_utf16().count(), cx)
         });
         self.replace_ime_target_text_inner(target, replacement_range, text, cx);
-        if let (Some(before), Some(selection), Some(after)) = (
-            before,
-            selection,
-            self.text_for_ime_target(target, cx).map(Zeroizing::new),
-        ) {
+        if let (Some(before), Some(selection)) = (before, selection)
+            && let Some(after) = self.text_for_ime_target(target, cx).map(Zeroizing::new)
+        {
             let after_len = after.encode_utf16().count();
             let caret = caret_after.unwrap_or(after_len).min(after_len);
             self.workspace_input.update(cx, |input, _| {
@@ -3425,7 +3423,15 @@ impl WorkspaceApp {
                         ai.replace_settings_input(input, replacement_range, text, cx);
                     });
                 } else if self.focused_settings_input == Some(input) {
-                    replace_utf16(&mut self.settings_input_draft, replacement_range, text);
+                    if input.is_secret() {
+                        oxideterm_editor_core::utf16::replace_secret_utf16(
+                            &mut self.settings_input_draft,
+                            replacement_range,
+                            text,
+                        );
+                    } else {
+                        replace_utf16(&mut self.settings_input_draft, replacement_range, text);
+                    }
                     self.apply_settings_input_draft(input, cx);
                 }
             }
@@ -3936,6 +3942,25 @@ mod tests {
 
     #[test]
     fn platform_text_input_accepts_printable_text_and_rejects_manual_keys() {
+        #[cfg(target_os = "macos")]
+        {
+            use crate::platform::password_key_text;
+            let mut shifted = key("a", Some("A"), Modifiers::shift());
+            assert_eq!(password_key_text(&shifted), Some("A"));
+            for modifier in [
+                Modifiers::super_key(),
+                Modifiers::control(),
+                Modifiers::alt(),
+                Modifiers::function(),
+            ] {
+                shifted.modifiers = modifier;
+                assert_eq!(password_key_text(&shifted), None);
+            }
+            assert_eq!(
+                password_key_text(&key("enter", Some("\n"), Modifiers::default())),
+                None
+            );
+        }
         assert!(keystroke_platform_text(&key("a", Some("a"), Modifiers::default())).is_some());
         assert!(keystroke_platform_text(&key("space", Some(" "), Modifiers::default())).is_some());
         assert!(
@@ -4379,18 +4404,133 @@ mod tests {
         );
     }
 
-    #[gpui::test]
-    fn revealed_secret_inputs_copy_and_cut_plaintext_while_masked_inputs_block_clipboard(
+    fn password_workspace(
         cx: &mut gpui::TestAppContext,
-    ) {
+    ) -> Option<(
+        gpui::Entity<super::WorkspaceApp>,
+        &mut gpui::VisualTestContext,
+    )> {
+        use crate::workspace::session_manager::tests::isolated_workspace_fixture;
         use gpui::AppContext as _;
 
+        // First-run and migration portals own keyboard focus ahead of a password form.
+        let _dir = isolated_workspace_fixture(cx, "OXIDETERM_PASSWORD_INPUT_DIR")?;
         cx.executor().allow_parking();
+        let mut settings = oxideterm_settings::SettingsStore::load_default().unwrap();
+        settings.settings_mut().onboarding_completed = true;
+        settings.settings_mut().ssh_config.auto_load_hosts = false;
+        settings.save().unwrap();
         let (shell, cx) = cx.add_window_view(|window, cx| {
             let workspace = cx.new(|cx| super::WorkspaceApp::new(window, cx, None, None).unwrap());
             crate::workspace::window_shell::WorkspaceWindowShell::new(workspace, window, cx)
         });
-        let workspace = shell.read_with(cx, |shell, _| shell.session_entity());
+        Some((shell.read_with(cx, |shell, _| shell.session_entity()), cx))
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn ssh_password_consumes_native_text_once_but_echo_prompts_keep_ime(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use oxideterm_ssh::{KeyboardInteractivePrompt, KeyboardInteractivePromptRequest};
+        let Some((workspace, cx)) = password_workspace(cx) else {
+            return;
+        };
+        let (tx, _rx) = tokio::sync::oneshot::channel();
+        cx.update(|window, cx| {
+            workspace.update(cx, |view, cx| {
+                view.open_keyboard_interactive_challenge(
+                    KeyboardInteractivePromptRequest {
+                        flow_id: "prompt".into(),
+                        name: "Authentication".into(),
+                        instructions: String::new(),
+                        prompts: vec![
+                            KeyboardInteractivePrompt {
+                                prompt: "Password".into(),
+                                echo: false,
+                            },
+                            KeyboardInteractivePrompt {
+                                prompt: "Name".into(),
+                                echo: true,
+                            },
+                        ],
+                        chained: false,
+                    },
+                    tx,
+                    window,
+                    cx,
+                );
+            });
+        });
+        // Native key-down and text service commits are distinct events. A consumed
+        // character suppresses the second commit; a visible prompt needs it.
+        let event = || {
+            gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                keystroke: key("a", Some("A"), Modifiers::shift()),
+                is_held: false,
+                prefer_character_input: false,
+            })
+        };
+        cx.update(|window, cx| {
+            assert!(!window.dispatch_event(event(), cx).propagate);
+            assert!(!window.dispatch_event(event(), cx).propagate);
+            workspace.update(cx, |view, cx| {
+                view.connections.flow.update(cx, |flow, cx| {
+                    assert_eq!(flow.keyboard_interactive_response(0), Some("AA"));
+                    flow.focus_keyboard_interactive_prompt(1, cx);
+                });
+            });
+        });
+        cx.update(|window, cx| {
+            assert!(window.dispatch_event(event(), cx).propagate);
+            let flow = workspace.read(cx).connections.flow.read(cx);
+            assert_eq!(flow.keyboard_interactive_response(1), Some(""));
+        });
+    }
+
+    #[gpui::test]
+    fn lock_password_edits_repaint_before_the_next_caret_tick(cx: &mut gpui::TestAppContext) {
+        use futures_util::{FutureExt, StreamExt};
+
+        let Some((workspace, cx)) = password_workspace(cx) else {
+            return;
+        };
+        let input = SettingsInput::AppLockCurrentPassword;
+        let target = WorkspaceImeTarget::Settings(input);
+        cx.update(|window, cx| {
+            workspace.update(cx, |view, cx| {
+                // Exercise the locked UI without publishing a lock marker.
+                view.app_lock.locked = true;
+                view.focus_settings_input(input, String::new(), cx);
+                window.focus(&view.focus_handle, cx);
+                view.replace_platform_ime_text(target, None, "a🔐b", cx);
+                view.set_ime_selection_from_anchor(target, 1, 3);
+                cx.notify();
+            });
+        });
+        for (stroke, expected) in [("x", "axb"), ("x", "axxb"), ("backspace", "axb")] {
+            let mut changes = cx.notifications(&workspace);
+            cx.update(|window, cx| {
+                window.dispatch_keystroke(Keystroke::parse(stroke).unwrap(), cx);
+            });
+            assert_eq!(changes.next().now_or_never(), Some(Some(())), "{stroke}");
+            workspace.read_with(cx, |view, cx| {
+                assert!(view.settings_input_draft == expected);
+                assert_eq!(
+                    view.text_for_ime_target(target, cx),
+                    Some("•".repeat(expected.len()))
+                );
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn revealed_secret_inputs_copy_and_cut_plaintext_while_masked_inputs_block_clipboard(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let Some((workspace, cx)) = password_workspace(cx) else {
+            return;
+        };
 
         let password = "p@ss-密😄123";
         let target = WorkspaceImeTarget::NewConnection(NewConnectionField::Password);

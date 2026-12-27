@@ -1301,6 +1301,10 @@ impl WorkspaceApp {
         }
         let route = owner.key_route(event.keystroke.key.as_str());
         if route.dispatch_owner.is_some() && owner.allows_modal_ime() {
+            #[cfg(target_os = "macos")]
+            if self.commit_modal_password_key(owner, &event.keystroke, window, cx) {
+                return true;
+            }
             if self.defer_active_ime_key(&event.keystroke, window, cx) {
                 window.focus(&self.focus_handle, cx);
                 // The root keeps background routing blocked while the top modal

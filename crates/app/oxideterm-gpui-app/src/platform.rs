@@ -17,6 +17,19 @@ use crate::{
 #[cfg(target_os = "macos")]
 gpui::actions!(oxideterm, [Hide, HideOthers, Minimize, MinimizeAll]);
 
+// AppKit's secure key-down carries the actual typed character, including
+// Shift and Caps Lock. Other backends can still deliver a separate text event.
+#[cfg(target_os = "macos")]
+pub(crate) fn password_key_text(key: &gpui::Keystroke) -> Option<&str> {
+    let modifiers = key.modifiers;
+    if modifiers.platform || modifiers.control || modifiers.alt || modifiers.function {
+        return None;
+    }
+    key.key_char
+        .as_deref()
+        .filter(|text| !text.is_empty() && !text.chars().any(char::is_control))
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) fn install_window_actions(cx: &mut gpui::App) {
     cx.on_action(|_: &Hide, cx| cx.hide());

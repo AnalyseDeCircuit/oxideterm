@@ -251,6 +251,11 @@ impl WorkspaceApp {
         self.sync_main_window_activity(cx);
         self.sync_window_frame_delivery(cx);
         self.sync_forwarding_sampling_visibility(cx);
+        // Retire the visible surfaces when the lock takes ownership, not on
+        // each password edit. Unlocked frames resume normal visibility sync.
+        self.sync_ai_workspace_visibility(cx);
+        self.sync_knowledge_cache_visibility(cx);
+        self.sync_terminal_render_caches(cx);
         self.sync_host_tools_lifecycle(false, cx);
         self.workspace_runtime.update(cx, |runtime, cx| {
             runtime.set_window_visible(false, cx);
@@ -798,6 +803,21 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(target_os = "macos")]
+        if self.focus_handle.is_focused(window)
+            && self.focused_settings_input == Some(SettingsInput::AppLockCurrentPassword)
+            && let Some(text) = crate::platform::password_key_text(&event.keystroke)
+        {
+            self.replace_platform_ime_text(
+                WorkspaceImeTarget::Settings(SettingsInput::AppLockCurrentPassword),
+                None,
+                text,
+                cx,
+            );
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         if self.defer_active_ime_key(&event.keystroke, window, cx) {
             return;
         }

@@ -6,6 +6,55 @@ use super::super::root::modal_owner::{
 use super::*;
 
 impl WorkspaceApp {
+    #[cfg(target_os = "macos")]
+    pub(in crate::workspace) fn commit_modal_password_key(
+        &mut self,
+        owner: Owner,
+        key: &Keystroke,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        // GPUI already resolved paste, shortcuts and pending chords. Use the
+        // blocking owner selected by capture, not a second workspace-wide lookup.
+        if !matches!(
+            owner,
+            Owner::KeyboardInteractiveChallenge
+                | Owner::AppLockDialog
+                | Owner::ActiveTabWindowModal {
+                    kind: TabModal::PortablePassword | TabModal::VaultPassword,
+                    ..
+                }
+        ) || !self.focus_handle.is_focused(window)
+        {
+            return false;
+        }
+        let Some(text) = crate::platform::password_key_text(key) else {
+            return false;
+        };
+        let Some(target) = self.modal_ime_target(owner, cx) else {
+            return false;
+        };
+        if let WorkspaceImeTarget::KeyboardInteractive(index) = target
+            && !self
+                .connections
+                .flow
+                .read(cx)
+                .keyboard_interactive_challenge()
+                .is_some_and(|challenge| {
+                    !challenge.external_wait
+                        && challenge
+                            .request
+                            .prompts
+                            .get(index)
+                            .is_some_and(|prompt| !prompt.echo)
+                })
+        {
+            return false;
+        }
+        self.replace_platform_ime_text(target, None, text, cx);
+        true
+    }
+
     pub(super) fn modal_ime_target(&self, owner: Owner, cx: &App) -> Option<WorkspaceImeTarget> {
         use WorkspaceImeTarget as Target;
         if owner.phase() != oxideterm_gpui_ui::motion::ExitPhase::Visible {

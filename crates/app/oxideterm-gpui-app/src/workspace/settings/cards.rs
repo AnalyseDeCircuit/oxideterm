@@ -255,6 +255,18 @@ impl WorkspaceApp {
         use oxideterm_gpui_settings_view::desktop_edits::{
             DraftTarget, ManagerField, draft_target,
         };
+        // Lock passwords live in the window draft until submission. No settings
+        // entity will repaint them, and they must not enter persisted settings.
+        if matches!(
+            input,
+            SettingsInput::AppLockCurrentPassword
+                | SettingsInput::AppLockNewPassword
+                | SettingsInput::AppLockConfirmPassword
+        ) {
+            self.show_active_input_caret(cx);
+            cx.notify();
+            return;
+        }
         match draft_target(
             self.settings_workspace.read(cx),
             || {
