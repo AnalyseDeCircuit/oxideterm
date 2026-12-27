@@ -18,7 +18,7 @@
 [**FAQ**](#faq) ·
 [**Laporkan masalah**](https://github.com/AnalyseDeCircuit/oxideterm/issues)
 
-[English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md) | [Bahasa Indonesia](README.id.md) | [Türkçe](README.tr.md) | [Русский](README.ru.md)
+[English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md) | [Bahasa Indonesia](README.id.md) | [Türkçe](README.tr.md) | [Polski](README.pl.md) | [Русский](README.ru.md) | [Українська](README.uk.md)
 
 <img src="../../docs/screenshots/dashboard.png" alt="Dasbor topologi koneksi langsung yang menampilkan statistik pool lokal serta node SSH, Mosh, dan RDP aktif" width="920">
 
@@ -295,7 +295,7 @@ Item bertanda *(plugin)* dipasang dari Marketplace Plugin di dalam aplikasi.
 - Tumpukan fon dengan fon CJK terpisah, ligatur dan ketebalan, serta tipografi editor tersendiri
 - Penskalaan antarmuka, gaya kursor, jarak tepi, dan pengaturan gerak
 - Pintasan papan ketik kustom, serta pengaturan yang dapat dicari dan diatur ulang
-- 13 bahasa antarmuka, masukan IME, dan teks dua arah
+- 16 bahasa antarmuka, masukan IME, dan teks dua arah
 
 ### Plugin
 
@@ -457,7 +457,7 @@ crates/
 ├── oxideterm-gpui-ide/        # Remote IDE
 ├── oxideterm-ai/              # OxideSens: providers, MCP, RAG
 ├── oxideterm-cli/             # The oxideterm command
-├── oxideterm-i18n/            # Locale catalogs for the 13 interface languages
+├── oxideterm-i18n/            # Locale catalogs for the 16 interface languages
 └── gpui/                      # Patched Zed GPUI and Linux XIM
 ```
 

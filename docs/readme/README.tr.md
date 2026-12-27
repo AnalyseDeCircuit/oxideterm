@@ -18,7 +18,7 @@
 [**SSS**](#faq) ·
 [**Sorun bildir**](https://github.com/AnalyseDeCircuit/oxideterm/issues)
 
-[English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md) | [Bahasa Indonesia](README.id.md) | [Türkçe](README.tr.md) | [Русский](README.ru.md)
+[English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md) | [Bahasa Indonesia](README.id.md) | [Türkçe](README.tr.md) | [Polski](README.pl.md) | [Русский](README.ru.md) | [Українська](README.uk.md)
 
 <img src="../../docs/screenshots/dashboard.png" alt="Yerel havuz istatistiklerini ve etkin SSH, Mosh ile RDP düğümlerini gösteren canlı bağlantı topolojisi panosu" width="920">
 
@@ -295,7 +295,7 @@ Kurulu eklentileri yönetin ve mağazaya göz atın.
 - Ayrı CJK yazı tipleri, bitişik harfler ve ağırlıklarla yazı tipi yığınları ile ayrı düzenleyici tipografisi
 - Arayüz ölçekleme, imleç stili, iç boşluk ve hareket ayarları
 - Özel klavye kısayolları ile aranabilir ve yeniden sıralanabilir ayarlar
-- 13 arayüz dili, IME girişi ve çift yönlü metin
+- 16 arayüz dili, IME girişi ve çift yönlü metin
 
 ### Eklentiler
 
@@ -459,7 +459,7 @@ crates/
 ├── oxideterm-gpui-ide/        # Remote IDE
 ├── oxideterm-ai/              # OxideSens: providers, MCP, RAG
 ├── oxideterm-cli/             # The oxideterm command
-├── oxideterm-i18n/            # Locale catalogs for the 13 interface languages
+├── oxideterm-i18n/            # Locale catalogs for the 16 interface languages
 └── gpui/                      # Patched Zed GPUI and Linux XIM
 ```
 

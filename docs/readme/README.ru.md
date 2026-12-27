@@ -18,7 +18,7 @@
 [**FAQ**](#faq) ·
 [**Сообщить о проблеме**](https://github.com/AnalyseDeCircuit/oxideterm/issues)
 
-[English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md) | [Bahasa Indonesia](README.id.md) | [Türkçe](README.tr.md) | [Русский](README.ru.md)
+[English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md) | [Bahasa Indonesia](README.id.md) | [Türkçe](README.tr.md) | [Polski](README.pl.md) | [Русский](README.ru.md) | [Українська](README.uk.md)
 
 <img src="https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm/main/docs/screenshots/dashboard.png" alt="Панель топологии подключений со статистикой локального пула и активными узлами SSH, Mosh и RDP" width="920">
 
@@ -295,7 +295,7 @@ OxideTerm показывает список портов, прослушивае
 - Наборы шрифтов с отдельными шрифтами CJK, лигатурами и настройкой толщины начертания; отдельные настройки шрифтов редактора
 - Масштаб интерфейса, вид курсора, отступы и настройки анимации
 - Настраиваемые горячие клавиши; поиск и изменение порядка настроек
-- 13 языков интерфейса, ввод через IME и двунаправленный текст
+- 16 языков интерфейса, ввод через IME и двунаправленный текст
 
 ### Плагины
 
