@@ -451,6 +451,7 @@ impl Workspace {
                         let checked = p.scope.contains(&field);
                         cloud_sync_toggle(
                             &self.tokens,
+                            key,
                             div().child(self.i18n.t(key)).into_any_element(),
                             checked,
                             cx.listener(move |h, _, _, cx| {

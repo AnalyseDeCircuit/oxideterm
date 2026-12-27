@@ -73,8 +73,11 @@ impl CloudSyncPageRenderer {
                     }
                 }
                 CloudSyncConfigRow::AutoUploadToggle => {
-                    behavior_rows.push(self.render_form_toggle(
-                        "plugin.cloud_sync.settings.auto_upload_enabled",
+                    behavior_rows.push(cloud_sync_form_toggle(
+                        &self.tokens,
+                        "cloud-sync-auto-upload",
+                        self.i18n
+                            .t("plugin.cloud_sync.settings.auto_upload_enabled"),
                         auto_upload_enabled,
                         {
                             let cloud_sync = self.cloud_sync.clone();
@@ -88,7 +91,6 @@ impl CloudSyncPageRenderer {
                                 cx.stop_propagation();
                             }
                         },
-                        cx,
                     ));
                 }
                 CloudSyncConfigRow::ConflictSelect => {
@@ -341,6 +343,7 @@ impl CloudSyncPageRenderer {
         let cloud_sync = self.cloud_sync.clone();
         cloud_sync_toggle(
             &self.tokens,
+            gpui::SharedString::from(label_identity.clone()),
             self.render.selectable_text(
                 SelectableTextRole::NonSelectable,
                 "cloud-sync-scope-section-toggle",
@@ -674,38 +677,17 @@ impl CloudSyncPageRenderer {
 
     fn render_toggle(
         &self,
-        label_key: &str,
+        label_key: &'static str,
         checked: bool,
         listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
         cx: &mut App,
     ) -> AnyElement {
         cloud_sync_toggle(
             &self.tokens,
+            label_key,
             self.render.selectable_text(
                 SelectableTextRole::NonSelectable,
                 "cloud-sync-toggle-label",
-                label_key,
-                self.i18n.t(label_key),
-                self.tokens.ui.text_muted,
-                cx,
-            ),
-            checked,
-            listener,
-        )
-    }
-
-    fn render_form_toggle(
-        &self,
-        label_key: &str,
-        checked: bool,
-        listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
-        cx: &mut App,
-    ) -> AnyElement {
-        cloud_sync_form_toggle(
-            &self.tokens,
-            self.render.selectable_text(
-                SelectableTextRole::NonSelectable,
-                "cloud-sync-form-toggle-label",
                 label_key,
                 self.i18n.t(label_key),
                 self.tokens.ui.text_muted,

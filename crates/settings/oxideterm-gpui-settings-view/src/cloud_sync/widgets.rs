@@ -14,8 +14,8 @@ use oxideterm_gpui_ui::button::{
     ButtonOptions, ButtonRadius, ButtonSize, ButtonVariant, ToolbarButtonOptions,
 };
 use oxideterm_gpui_ui::select::{
-    select_inline_menu, select_inline_option_row, select_inline_trigger_chrome,
-    select_option_action,
+    select_inline_menu, select_inline_trigger_chrome, select_option_action,
+    select_option_element_highlighted, with_select_chevron,
 };
 use oxideterm_gpui_ui::{SurfaceKind, SurfaceOptions, SurfacePadding, semantic_surface};
 use oxideterm_theme::ThemeTokens;
@@ -432,26 +432,23 @@ pub fn cloud_sync_tab_button(tokens: &ThemeTokens, active: bool, child: AnyEleme
         .child(child)
 }
 
-pub fn cloud_sync_form_grid(children: impl IntoIterator<Item = AnyElement>) -> AnyElement {
-    children
-        .into_iter()
-        .fold(
-            div()
-                .w_full()
-                .min_w(px(0.0))
-                .flex()
-                .flex_wrap()
-                .gap(px(CLOUD_SYNC_FORM_GRID_GAP)),
-            |grid, child| {
-                grid.child(
-                    div()
-                        .min_w(px(CLOUD_SYNC_FORM_FIELD_MIN_WIDTH))
-                        .flex_1()
-                        .child(child),
-                )
-            },
-        )
-        .into_any_element()
+pub fn cloud_sync_form_grid(children: impl IntoIterator<Item = AnyElement>) -> Div {
+    children.into_iter().fold(
+        div()
+            .w_full()
+            .min_w(px(0.0))
+            .flex()
+            .flex_wrap()
+            .gap(px(CLOUD_SYNC_FORM_GRID_GAP)),
+        |grid, child| {
+            grid.child(
+                div()
+                    .min_w(px(CLOUD_SYNC_FORM_FIELD_MIN_WIDTH))
+                    .flex_1()
+                    .child(child),
+            )
+        },
+    )
 }
 
 pub fn cloud_sync_toggle_grid(
@@ -887,7 +884,8 @@ pub fn cloud_sync_check_row(
         })
         .child(
             div()
-                .size(px(16.0))
+                .flex_none()
+                .size(px(tokens.metrics.ui_checkbox_size))
                 .rounded(px(999.0))
                 .border_1()
                 .border_color(if checked {
@@ -899,9 +897,14 @@ pub fn cloud_sync_check_row(
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(tokens.metrics.ui_text_2xs))
-                .text_color(rgb(theme.bg))
-                .child(if checked { "✓" } else { "" }),
+                .when(checked, |mark| {
+                    mark.child(
+                        gpui::svg()
+                            .path(oxideterm_gpui_ui::icons::LucideIcon::Check.path())
+                            .size(px(tokens.metrics.ui_checkbox_icon_size))
+                            .text_color(rgb(theme.accent_text)),
+                    )
+                }),
         )
         .child(
             div()
@@ -1097,43 +1100,9 @@ pub fn cloud_sync_secret_row(input: AnyElement, action: Option<AnyElement>) -> A
 /// Clean toggle row matching the settings row pattern — no individual border.
 pub fn cloud_sync_toggle(
     tokens: &ThemeTokens,
+    id: impl Into<gpui::ElementId>,
     label: AnyElement,
     checked: bool,
-    listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
-) -> AnyElement {
-    cloud_sync_toggle_with_layout(
-        tokens,
-        label,
-        checked,
-        tokens.metrics.ui_text_sm,
-        5.0,
-        listener,
-    )
-}
-
-/// Aligns a toggle with the label baseline used by neighboring form fields.
-pub fn cloud_sync_form_toggle(
-    tokens: &ThemeTokens,
-    label: AnyElement,
-    checked: bool,
-    listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
-) -> AnyElement {
-    cloud_sync_toggle_with_layout(
-        tokens,
-        label,
-        checked,
-        tokens.metrics.ui_text_xs,
-        0.0,
-        listener,
-    )
-}
-
-fn cloud_sync_toggle_with_layout(
-    tokens: &ThemeTokens,
-    label: AnyElement,
-    checked: bool,
-    text_size: f32,
-    vertical_padding: f32,
     listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let theme = tokens.ui;
@@ -1144,47 +1113,33 @@ fn cloud_sync_toggle_with_layout(
         .items_center()
         .justify_between()
         .gap(px(12.0))
-        .py(px(vertical_padding))
+        .py(px(5.0))
         .cursor_pointer()
         .on_mouse_down(MouseButton::Left, listener)
         .child(
             div()
                 .min_w(px(0.0))
                 .flex_1()
-                .text_size(px(text_size))
+                .text_size(px(tokens.metrics.ui_text_sm))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(theme.text))
                 .child(label),
         )
-        .child(
-            div()
-                .flex_shrink_0()
-                .w(px(18.0))
-                .h(px(18.0))
-                .rounded(px(tokens.radii.xs))
-                .border_1()
-                .border_color(if checked {
-                    rgb(theme.accent)
-                } else {
-                    rgb(theme.border)
-                })
-                .bg(if checked {
-                    rgb(theme.accent)
-                } else {
-                    rgba(0x00000000)
-                })
-                .flex()
-                .items_center()
-                .justify_center()
-                .when(checked, |box_el: Div| {
-                    box_el.child(
-                        div()
-                            .text_size(px(tokens.metrics.ui_text_2xs))
-                            .text_color(rgb(theme.bg))
-                            .child("✓"),
-                    )
-                }),
-        )
+        .child(oxideterm_gpui_ui::checkbox(tokens, id, String::new(), checked).flex_none())
+        .into_any_element()
+}
+
+pub fn cloud_sync_form_toggle(
+    tokens: &ThemeTokens,
+    id: impl Into<gpui::ElementId>,
+    label: String,
+    checked: bool,
+    listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    oxideterm_gpui_ui::checkbox(tokens, id, label, checked)
+        .w_full()
+        .h(px(tokens.metrics.ui_control_height))
+        .on_mouse_down(MouseButton::Left, listener)
         .into_any_element()
 }
 
@@ -1220,33 +1175,12 @@ pub fn cloud_sync_select_trigger(
     value: AnyElement,
     listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    select_inline_trigger_chrome(tokens, open, focused, focus_visible)
+    let trigger = select_inline_trigger_chrome(tokens, open, focused, focus_visible)
         .on_mouse_down(MouseButton::Left, listener)
         // Match the shared SelectTrigger primitive: the value owns the flexible
         // width and truncates instead of being measured at one-character width.
-        .child(div().flex_1().min_w(px(0.0)).truncate().child(value))
-        .child(
-            div()
-                .flex_shrink_0()
-                .text_size(px(tokens.metrics.ui_text_sm))
-                .text_color(rgb(tokens.ui.text_muted))
-                .child({
-                    // The bundled browser fonts lack U+2304.
-                    #[cfg(target_family = "wasm")]
-                    {
-                        gpui::svg()
-                            .path("lucide/chevron-down.svg")
-                            .size(px(tokens.metrics.ui_select_check_size))
-                            .text_color(rgb(tokens.ui.text_muted))
-                            .into_any_element()
-                    }
-                    #[cfg(not(target_family = "wasm"))]
-                    {
-                        "⌄".into_any_element()
-                    }
-                }),
-        )
-        .into_any_element()
+        .child(div().flex_1().min_w(px(0.0)).truncate().child(value));
+    with_select_chevron(tokens, trigger).into_any_element()
 }
 
 pub fn cloud_sync_select_menu(
@@ -1268,9 +1202,7 @@ pub fn cloud_sync_select_option(
     on_mouse_move: impl Fn(&MouseMoveEvent, &mut Window, &mut App) + 'static,
     on_select: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let option_row = select_inline_option_row(tokens, selected, highlighted)
-        .on_mouse_move(on_mouse_move)
-        .child(label)
-        .when(selected, |row| row.child("✓"));
+    let option_row = select_option_element_highlighted(tokens, label, selected, highlighted)
+        .on_mouse_move(on_mouse_move);
     select_option_action(option_row, false, false, on_select).into_any_element()
 }

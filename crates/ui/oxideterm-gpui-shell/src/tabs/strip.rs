@@ -945,6 +945,9 @@ impl Render for MeasuredTabStrip {
                     .flex()
                     .items_center()
                     .when(modern, |slot| slot.px(px(1.0)).pt(px(3.0)))
+                    // Only adjacent tabs need a gutter. The first titlebar slot
+                    // shares its leading edge with the workbench below.
+                    .when(in_titlebar && item_index == 0, |slot| slot.pl(px(0.0)))
                     .when(
                         insertion_slot == Some(current_visible_index) || after_last,
                         |slot| {

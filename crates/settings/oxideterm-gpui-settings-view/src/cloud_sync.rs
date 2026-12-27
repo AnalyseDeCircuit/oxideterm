@@ -831,7 +831,8 @@ impl CloudPage<'_> {
         if !behavior_rows.is_empty() {
             card = card
                 .child(div().w_full().h(px(1.0)).bg(rgb(theme.border)))
-                .child(cloud_sync_form_grid(behavior_rows));
+                // The checkbox shares the control line with a labeled select.
+                .child(cloud_sync_form_grid(behavior_rows).items_end());
         }
         cloud_sync_titled_card(
             &self.tokens,

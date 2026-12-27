@@ -868,11 +868,6 @@ fn select_trigger_chrome(
             crate::surface::control_border_color(tokens),
         )
     };
-    let chevron_size = if modern {
-        (tokens.metrics.ui_select_check_size - 1.0).max(11.0)
-    } else {
-        tokens.metrics.ui_select_check_size
-    };
     div()
         .h(px(tokens.metrics.ui_control_height))
         .w_full()
@@ -892,12 +887,7 @@ fn select_trigger_chrome(
         .when(modern && cursor == CursorStyle::PointingHand, |trigger| {
             trigger.shadow(crate::surface::modern_control_shadow(tokens))
         })
-        .pl(px(tokens.metrics.ui_control_padding_x))
-        .pr(px(if modern && show_chevron {
-            (tokens.metrics.ui_control_padding_x - 4.0).max(6.0)
-        } else {
-            tokens.metrics.ui_control_padding_x
-        }))
+        .px(px(tokens.metrics.ui_control_padding_x))
         .text_size(px(tokens.metrics.ui_text_sm))
         .when(modern && !placeholder, |trigger| {
             trigger.font_weight(gpui::FontWeight::MEDIUM)
@@ -918,41 +908,40 @@ fn select_trigger_chrome(
             trigger.hover(move |style| style.bg(hover_bg).border_color(hover_border))
         })
         .child(div().flex_1().min_w(px(0.0)).truncate().child(value))
-        .when(show_chevron, |trigger| {
-            let chevron_slot = if modern {
-                div()
-                    .ml(px(tokens.spacing.two))
-                    .size(px(20.0))
-                    .flex_none()
+        .when(show_chevron, |trigger| with_select_chevron(tokens, trigger))
+}
+
+/// Inline triggers keep their own focus handling but share the trailing icon and inset.
+pub fn with_select_chevron(tokens: &ThemeTokens, trigger: Div) -> Div {
+    let modern = tokens.is_modern_shell();
+    let size = tokens.metrics.ui_select_check_size;
+    let slot = div()
+        .ml(px(tokens.spacing.two))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .when_else(
+            modern,
+            |slot| {
+                slot.size(px(20.0))
                     .rounded(px(tokens.radii.sm))
                     .bg(crate::surface::control_soft_fill_color(tokens))
-                    .flex()
-                    .items_center()
-                    .justify_center()
                     .opacity(0.88)
-            } else {
-                div()
-                    .ml(px(tokens.spacing.two))
-                    .size(px(tokens.metrics.ui_select_check_size))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_color(rgb(tokens.ui.text_muted))
-                    .opacity(0.72)
-            };
-            trigger.child(
-                chevron_slot
-                    // Use the shared Lucide asset instead of a font glyph so
-                    // select affordances render consistently across locales.
-                    .child(
-                        svg()
-                            .path(SELECT_CHEVRON_DOWN_PATH)
-                            .size(px(chevron_size))
-                            .text_color(rgb(tokens.ui.text_muted)),
-                    ),
-            )
+            },
+            |slot| slot.size(px(size)).opacity(0.72),
+        )
+        .child(
+            svg()
+                .path(SELECT_CHEVRON_DOWN_PATH)
+                .size(px(if modern { (size - 1.0).max(11.0) } else { size }))
+                .text_color(rgb(tokens.ui.text_muted)),
+        );
+    trigger
+        .when(modern, |trigger| {
+            trigger.pr(px((tokens.metrics.ui_control_padding_x - 4.0).max(6.0)))
         })
+        .child(slot)
 }
 
 pub fn select_trigger_focus_visible(tokens: &ThemeTokens, trigger: Div, focused: bool) -> Div {
