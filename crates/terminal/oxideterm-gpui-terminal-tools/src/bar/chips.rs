@@ -107,12 +107,13 @@ impl BarView {
                 .h(px(chip_style.height))
                 .px(px(if modern { 7.0 } else { 2.0 }))
                 .when(modern, |pill| {
-                    pill.rounded_full().bg(
-                        oxideterm_gpui_command_sender::dock::modern_context_chip_fill(
-                            &self.tokens,
-                            false,
-                        ),
-                    )
+                    pill.rounded(px(self.tokens.radii.modern_capsule(chip_style.height)))
+                        .bg(
+                            oxideterm_gpui_command_sender::dock::modern_context_chip_fill(
+                                &self.tokens,
+                                false,
+                            ),
+                        )
                 })
                 .flex_none()
                 .flex()
@@ -302,7 +303,9 @@ impl BarView {
                     .into_any_element(),
                 trailing,
             )
-            .when(modern, |chip| chip.rounded_full())
+            .when(modern, |chip| {
+                chip.rounded(px(self.tokens.radii.modern_capsule(22.0)))
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _event, _window, cx| {
@@ -395,7 +398,9 @@ impl BarView {
                     .into_any_element(),
                 trailing,
             )
-            .when(modern, |chip| chip.rounded_full())
+            .when(modern, |chip| {
+                chip.rounded(px(self.tokens.radii.modern_capsule(22.0)))
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _event, _window, cx| {

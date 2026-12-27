@@ -76,7 +76,7 @@ impl HostToolsEntity {
                     .flex_col()
                     .gap_2()
                     .border_b_1()
-                    .border_color(rgba((tokens.ui.border << 8) | MONITOR_BORDER_ALPHA))
+                    .border_color(crate::helpers::host_tools_divider(tokens))
                     .child(self.render_host_process_search(&search_ime, tokens, i18n, cx))
                     .child(self.render_host_process_filter_row(tokens, i18n, selectable_text, cx))
                     .child(self.render_host_process_sort_row(rows.len(), tokens, i18n, cx)),
@@ -177,46 +177,38 @@ impl HostToolsEntity {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let active = self.ui.host_process_filter == filter;
-        let theme = tokens.ui;
-        div()
-            .flex_none()
-            .px_2()
-            .h(px(24.0))
-            .flex()
-            .items_center()
-            .rounded(px(tokens.radii.sm))
-            .text_size(px(tokens.metrics.ui_text_2xs))
-            .cursor_pointer()
-            .bg(if active {
-                rgb(theme.bg_hover)
-            } else {
-                rgba(0x00000000)
-            })
-            .text_color(if active {
-                rgb(theme.text)
-            } else {
-                rgb(theme.text_muted)
-            })
-            .hover(move |chip| chip.bg(rgb(theme.bg_hover)))
-            .child(selectable_text.render_label(
-                HostToolsTextRole::NonSelectable,
-                "host-process-filter",
-                label_key,
-                i18n.t(label_key),
-                if active { theme.text } else { theme.text_muted },
-                cx,
-            ))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |host_tools, _event, _window, cx| {
-                    // Filtering and expansion are process-page state transitions.
-                    host_tools.ui.host_process_filter = filter;
-                    host_tools.ui.host_process_expanded_pid = None;
-                    cx.notify();
-                    cx.stop_propagation();
-                }),
-            )
-            .into_any_element()
+        let text_color = crate::helpers::host_tools_chip_text(tokens, active);
+        crate::helpers::host_tools_style_chip(
+            div()
+                .flex_none()
+                .px_2()
+                .h(px(24.0))
+                .flex()
+                .items_center()
+                .text_size(px(tokens.metrics.ui_text_2xs))
+                .cursor_pointer(),
+            tokens,
+            active,
+        )
+        .child(selectable_text.render_label(
+            HostToolsTextRole::NonSelectable,
+            "host-process-filter",
+            label_key,
+            i18n.t(label_key),
+            text_color,
+            cx,
+        ))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |host_tools, _event, _window, cx| {
+                // Filtering and expansion are process-page state transitions.
+                host_tools.ui.host_process_filter = filter;
+                host_tools.ui.host_process_expanded_pid = None;
+                cx.notify();
+                cx.stop_propagation();
+            }),
+        )
+        .into_any_element()
     }
 
     fn render_host_process_sort_row(
@@ -297,48 +289,39 @@ impl HostToolsEntity {
     ) -> AnyElement {
         let active = self.ui.host_process_sort == sort;
         let descending = self.ui.host_process_sort_descending;
-        let theme = tokens.ui;
         let mut label = i18n.t(label_key);
         if active {
             label.push_str(if descending { " ↓" } else { " ↑" });
         }
-        div()
-            .flex_none()
-            .px_1p5()
-            .h(px(22.0))
-            .flex()
-            .items_center()
-            .rounded(px(tokens.radii.sm))
-            .cursor_pointer()
-            .bg(if active {
-                rgb(theme.bg_hover)
-            } else {
-                rgba(0x00000000)
-            })
-            .text_color(if active {
-                rgb(theme.text)
-            } else {
-                rgb(theme.text_muted)
-            })
-            .hover(move |button| button.bg(rgb(theme.bg_hover)))
-            .child(label)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |host_tools, _event, _window, cx| {
-                    // Sorting changes only the process view owned by this entity.
-                    let ui = &mut host_tools.ui;
-                    if ui.host_process_sort == sort {
-                        ui.host_process_sort_descending = !ui.host_process_sort_descending;
-                    } else {
-                        ui.host_process_sort = sort;
-                        ui.host_process_sort_descending =
-                            !matches!(sort, ProcessSort::Command | ProcessSort::User);
-                    }
-                    cx.notify();
-                    cx.stop_propagation();
-                }),
-            )
-            .into_any_element()
+        crate::helpers::host_tools_style_chip(
+            div()
+                .flex_none()
+                .px_1p5()
+                .h(px(22.0))
+                .flex()
+                .items_center()
+                .cursor_pointer(),
+            tokens,
+            active,
+        )
+        .child(label)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |host_tools, _event, _window, cx| {
+                // Sorting changes only the process view owned by this entity.
+                let ui = &mut host_tools.ui;
+                if ui.host_process_sort == sort {
+                    ui.host_process_sort_descending = !ui.host_process_sort_descending;
+                } else {
+                    ui.host_process_sort = sort;
+                    ui.host_process_sort_descending =
+                        !matches!(sort, ProcessSort::Command | ProcessSort::User);
+                }
+                cx.notify();
+                cx.stop_propagation();
+            }),
+        )
+        .into_any_element()
     }
 
     fn visible_host_process_rows(
@@ -519,8 +502,12 @@ impl HostToolsEntity {
             .items_center()
             .gap_2()
             .border_b_1()
-            .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
-            .bg(oxideterm_gpui_ui::control_soft_fill_color(tokens))
+            .border_color(crate::helpers::host_tools_divider(tokens))
+            .bg(if tokens.is_modern_shell() {
+                rgb(theme.bg)
+            } else {
+                oxideterm_gpui_ui::control_soft_fill_color(tokens)
+            })
             .text_size(px(tokens.metrics.ui_text_2xs))
             .text_color(rgb(theme.text_muted))
             .child(
@@ -614,6 +601,7 @@ impl HostToolsEntity {
             )
         });
 
+        let row_hover = crate::helpers::host_tools_soft_hover_bg(tokens);
         div()
             .id(host_tools_row_id(
                 "host-process-row",
@@ -623,9 +611,9 @@ impl HostToolsEntity {
             .w_full()
             .min_w_0()
             .border_b_1()
-            .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
+            .border_color(crate::helpers::host_tools_divider(tokens))
             .cursor_pointer()
-            .hover(|row| row.bg(rgb(theme.bg_hover)))
+            .hover(move |row| row.bg(row_hover))
             .child(
                 div()
                     .w_full()
@@ -921,12 +909,18 @@ impl HostToolsEntity {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = tokens.ui;
+        let modern = tokens.is_modern_shell();
         div()
-            .px_3()
-            .pb_3()
-            .pt_2()
-            .border_t_1()
-            .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
+            .when(modern, |el| {
+                crate::helpers::host_tools_inset_card(el.mx_3().mb_2().p_3(), tokens)
+            })
+            .when(!modern, |el| {
+                el.px_3()
+                    .pb_3()
+                    .pt_2()
+                    .border_t_1()
+                    .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
+            })
             .flex()
             .flex_col()
             .gap_1()

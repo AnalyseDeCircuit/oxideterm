@@ -59,21 +59,51 @@ impl ConnectionCanvasView {
         let is_light = (r * 299 + g * 587 + b * 114) >= 145_000;
         let chip_hover_alpha = if is_light { 0x16 } else { 0x26 };
 
+        let modern = frame.tokens.is_modern_shell();
+        let segmented_outer_radius = if modern {
+            frame.tokens.radii.lg
+        } else {
+            frame.tokens.radii.md
+        };
+        let segmented_tab_radius = if modern {
+            oxideterm_theme::UiRadii::modern_concentric(segmented_outer_radius, 2.0)
+        } else {
+            frame.tokens.radii.sm
+        };
+        let toolbar_divider = if modern {
+            oxideterm_gpui_ui::hairline_divider_color(&frame.tokens, false)
+        } else {
+            rgba((theme.border << 8) | 0x80)
+        };
+
         let filter_tab = |id: &'static str, mode: RuntimeCanvasFilter, label: String| {
             let selected = filter == mode;
             div()
                 .id(id)
                 .px(px(10.0))
                 .py(px(3.5))
-                .rounded(px(frame.tokens.radii.sm))
+                .rounded(px(segmented_tab_radius))
                 .cursor(CursorStyle::PointingHand)
                 .when(selected, |tab| {
                     tab.bg(rgb(theme.bg_elevated))
                         .border_1()
-                        .border_color(rgba((theme.border << 8) | 0xb0))
+                        .border_color(if modern {
+                            oxideterm_gpui_ui::control_border_color(&frame.tokens)
+                        } else {
+                            rgba((theme.border << 8) | 0xb0)
+                        })
+                        .when(modern, |tab| {
+                            tab.shadow(oxideterm_gpui_ui::modern_pill_shadow(&frame.tokens))
+                        })
                 })
                 .when(!selected, |tab| {
-                    tab.hover(|s| s.bg(rgba((theme.text_muted << 8) | chip_hover_alpha)))
+                    tab.hover(|s| {
+                        s.bg(if modern {
+                            oxideterm_gpui_ui::control_soft_hover_color(&frame.tokens)
+                        } else {
+                            rgba((theme.text_muted << 8) | chip_hover_alpha)
+                        })
+                    })
                 })
                 .on_mouse_down(
                     MouseButton::Left,
@@ -116,9 +146,14 @@ impl ConnectionCanvasView {
             .w_full()
             .px(px(16.0))
             .border_b_1()
-            .border_color(rgb(theme.border))
+            .border_color(if modern {
+                oxideterm_gpui_ui::hairline_divider_color(&frame.tokens, false)
+            } else {
+                rgb(theme.border)
+            })
             .bg(rgba(
-                (theme.bg_panel << 8) | if has_background { 0xd0 } else { 0xff },
+                ((if modern { theme.bg } else { theme.bg_panel }) << 8)
+                    | if has_background { 0xd0 } else { 0xff },
             ))
             .flex()
             .items_center()
@@ -151,12 +186,7 @@ impl ConnectionCanvasView {
                                     .child(frame.i18n.t("sidebar.panels.runtime")),
                             ),
                     )
-                    .child(
-                        div()
-                            .w(px(1.0))
-                            .h(px(14.0))
-                            .bg(rgba((theme.border << 8) | 0x80)),
-                    )
+                    .child(div().w(px(1.0)).h(px(14.0)).bg(toolbar_divider))
                     .child(
                         div()
                             .font_family(mono_family.clone())
@@ -174,12 +204,7 @@ impl ConnectionCanvasView {
                                 )
                             }),
                     )
-                    .child(
-                        div()
-                            .w(px(1.0))
-                            .h(px(14.0))
-                            .bg(rgba((theme.border << 8) | 0x80)),
-                    )
+                    .child(div().w(px(1.0)).h(px(14.0)).bg(toolbar_divider))
                     .child(
                         div()
                             .flex()
@@ -264,10 +289,18 @@ impl ConnectionCanvasView {
                     .child(
                         div()
                             .p(px(2.0))
-                            .rounded(px(frame.tokens.radii.md))
-                            .bg(rgba((theme.bg_sunken << 8) | 0xc8))
+                            .rounded(px(segmented_outer_radius))
+                            .bg(if modern {
+                                oxideterm_gpui_ui::control_soft_fill_color(&frame.tokens)
+                            } else {
+                                rgba((theme.bg_sunken << 8) | 0xc8)
+                            })
                             .border_1()
-                            .border_color(rgba((theme.border << 8) | 0x70))
+                            .border_color(if modern {
+                                oxideterm_gpui_ui::control_border_color(&frame.tokens)
+                            } else {
+                                rgba((theme.border << 8) | 0x70)
+                            })
                             .flex()
                             .items_center()
                             .gap(px(2.0))
@@ -289,12 +322,7 @@ impl ConnectionCanvasView {
                                 attn_filter_label,
                             )),
                     )
-                    .child(
-                        div()
-                            .w(px(1.0))
-                            .h(px(14.0))
-                            .bg(rgba((theme.border << 8) | 0x80)),
-                    )
+                    .child(div().w(px(1.0)).h(px(14.0)).bg(toolbar_divider))
                     .child(self.canvas_tooltip_icon_button(
                         &frame.tokens,
                         LucideIcon::RefreshCw,
@@ -346,7 +374,11 @@ impl ConnectionCanvasView {
                             .id("canvas-tool-new-conn")
                             .px(px(9.0))
                             .py(px(4.0))
-                            .rounded(px(frame.tokens.radii.md))
+                            .rounded(px(if modern {
+                                frame.tokens.radii.modern_row()
+                            } else {
+                                frame.tokens.radii.md
+                            }))
                             .cursor(CursorStyle::PointingHand)
                             .bg(rgba((theme.accent << 8) | 0x20))
                             .border_1()

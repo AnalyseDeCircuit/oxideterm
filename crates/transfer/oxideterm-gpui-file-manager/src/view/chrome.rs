@@ -1,5 +1,5 @@
 use super::*;
-use gpui::Div;
+use gpui::{Div, Stateful};
 #[cfg(not(target_family = "wasm"))]
 use oxideterm_gpui_ui::text_input::text_input_with_viewport;
 use oxideterm_gpui_ui::text_input::{TextInputAnchorProbe, text_input_anchor_probe};
@@ -139,7 +139,7 @@ impl FileManagerView {
         input: FileManagerInput,
         view: TextInputView<'_>,
         _cx: &mut App,
-    ) -> Div {
+    ) -> Stateful<Div> {
         #[cfg(target_family = "wasm")]
         {
             let field = &self.fields.views[&input];
@@ -147,7 +147,12 @@ impl FileManagerView {
                 f.sync_value(view.value, cx);
                 f.environment(self.tokens, view.placeholder, cx);
             });
-            div().w_full().h_full().min_w_0().child(field.clone())
+            div()
+                .id(("file-manager-text-input", input.anchor_id().0))
+                .w_full()
+                .h_full()
+                .min_w_0()
+                .child(field.clone())
         }
         #[cfg(not(target_family = "wasm"))]
         {
@@ -167,22 +172,21 @@ impl FileManagerView {
                 },
                 &ime.viewport,
                 ime.active_offset,
-            );
-            div()
-                .w_full()
-                .min_w_0()
-                .child(oxideterm_gpui_ui::text_input_a11y(
-                    control.id(("file-manager-text-input", input.anchor_id().0)),
-                    aria_label,
-                    &view,
-                ))
+            )
+            .w_full()
+            .min_w_0();
+            oxideterm_gpui_ui::text_input_a11y(
+                control.id(("file-manager-text-input", input.anchor_id().0)),
+                aria_label,
+                &view,
+            )
         }
     }
 
     pub(super) fn text_input_with_workspace_ime(
         &self,
         input: FileManagerInput,
-        control: Div,
+        control: Stateful<Div>,
         prepare: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         cx: &Context<Self>,
     ) -> TextInputAnchorProbe {

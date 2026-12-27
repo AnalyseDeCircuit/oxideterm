@@ -177,6 +177,7 @@
     "cmd_open_connection_manager": "Bağlantı Yöneticisini Aç",
     "cmd_theme_next": "Sonraki Tema",
     "cmd_theme_prev": "Önceki Tema",
+    "cmd_switch_ui_style": "Görünüm Stilini Değiştir (Klasik / Modern)",
     "cmd_font_increase": "Yazı Tipini Büyüt",
     "cmd_font_decrease": "Yazı Tipini Küçült",
     "cmd_font_reset": "Yazı Tipi Boyutunu Sıfırla",

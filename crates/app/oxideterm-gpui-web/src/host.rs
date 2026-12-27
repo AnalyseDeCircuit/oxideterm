@@ -1492,14 +1492,28 @@ impl Workspace {
                 .tab_row(self.strip.clone().into_any_element(), true, true, &env, cx)
         });
         let merged_tabs = merge_tabs.then(|| tab_bar.take()).flatten();
+        let (title_row, leading_tabs_aligned) = if env.titlebar_visible {
+            let (row, aligned) = self.titlebar(w, &env, merged_tabs, cx);
+            (Some(row), aligned)
+        } else {
+            (None, false)
+        };
+        let first_tab_active = self.layout.active_tab_id().is_some_and(|active| {
+            self.layout
+                .main_tabs()
+                .next()
+                .is_some_and(|(_, tab)| tab.id == active)
+        });
+        let flush_active_leading_tab = merge_tabs
+            && leading_tabs_aligned
+            && first_tab_active
+            && self.strip.read(cx).leading_edge_settled();
         ShellContent::Frame(ShellFrameSlots {
             root,
             background: self
                 .window_wallpaper()
                 .and_then(|bg| self.wallpaper_layer(bg)),
-            title_row: env
-                .titlebar_visible
-                .then(|| self.titlebar(w, &env, merged_tabs, cx)),
+            title_row,
             left_rail: self
                 .rails
                 .left
@@ -1515,6 +1529,7 @@ impl Workspace {
             center,
             tab_bar,
             tabs_in_titlebar: merge_tabs,
+            flush_active_leading_tab,
             overlays,
             environment: env,
         })

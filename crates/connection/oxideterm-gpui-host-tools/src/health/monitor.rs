@@ -694,11 +694,16 @@ impl HostToolsEntity {
                 render_sparkline(render, *kind == MonitorSparklineKind::Cpu).into_any_element()
             }
             CompactMonitorRow::SectionHeader { kind, disk_io } => {
+                let modern = tokens.is_modern_shell();
                 compact_row(COMPACT_MONITOR_SECTION_ROW_HEIGHT)
                     .justify_between()
-                    .bg(rgba((theme.bg_sunken << 8) | 0x45))
+                    .bg(if modern {
+                        rgb(theme.bg)
+                    } else {
+                        rgba((theme.bg_sunken << 8) | 0x45)
+                    })
                     .border_t_1()
-                    .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
+                    .border_color(crate::helpers::host_tools_divider(&tokens))
                     .child(compact_section_label(
                         monitor_section_label_key(*kind),
                         render,
@@ -735,9 +740,13 @@ impl HostToolsEntity {
                     COMPACT_MONITOR_NETWORK_SUMMARY_ROW_HEIGHT,
                     layout,
                 )
-                .bg(rgba((theme.bg_sunken << 8) | 0x45))
+                .bg(if tokens.is_modern_shell() {
+                    rgb(theme.bg)
+                } else {
+                    rgba((theme.bg_sunken << 8) | 0x45)
+                })
                 .border_t_1()
-                .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
+                .border_color(crate::helpers::host_tools_divider(&tokens))
                 .into_any_element()
             }
             CompactMonitorRow::Interface {

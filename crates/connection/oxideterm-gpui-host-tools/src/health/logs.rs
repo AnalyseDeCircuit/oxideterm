@@ -62,7 +62,7 @@ impl HostToolsEntity {
                     .flex_col()
                     .gap_2()
                     .border_b_1()
-                    .border_color(rgba((tokens.ui.border << 8) | MONITOR_BORDER_ALPHA))
+                    .border_color(crate::helpers::host_tools_divider(tokens))
                     .child(self.render_host_log_search(&search_ime, tokens, i18n, cx))
                     .child(self.render_host_log_preset_row(tokens, i18n, cx))
                     .child(self.render_host_log_status_row(
@@ -253,8 +253,8 @@ impl HostToolsEntity {
                 size: 24.0,
                 disabled: selected_connection_id.is_empty(),
                 has_background: true,
-                background: Some(rgb(theme.bg_hover)),
-                hover_background: Some(rgb(theme.bg_panel)),
+                background: Some(crate::helpers::host_tools_icon_bg(tokens)),
+                hover_background: Some(crate::helpers::host_tools_hover_bg(tokens)),
                 idle_opacity: if selected_connection_id.is_empty() {
                     0.45
                 } else {
@@ -437,7 +437,7 @@ impl HostToolsEntity {
             .items_center()
             .gap_2()
             .border_b_1()
-            .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
+            .border_color(crate::helpers::host_tools_divider(tokens))
             .bg(rgb(theme.bg))
             .text_size(px(tokens.metrics.ui_text_2xs))
             .text_color(rgb(theme.text_muted))
@@ -500,9 +500,9 @@ impl HostToolsEntity {
             .w_full()
             .min_w_0()
             .border_b_1()
-            .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
+            .border_color(crate::helpers::host_tools_divider(tokens))
             .cursor_pointer()
-            .hover(|row| row.bg(rgb(theme.bg_hover)))
+            .hover(|row| row.bg(crate::helpers::host_tools_soft_hover_bg(tokens)))
             .child(
                 div()
                     .w_full()
@@ -612,14 +612,10 @@ impl HostToolsEntity {
         mono_font_family: SharedString,
     ) -> AnyElement {
         let theme = tokens.ui;
-        div()
+        crate::helpers::host_tools_inset_card(div(), tokens)
             .id("host-logs-detail-scroll")
             .mx_3()
             .mb_2()
-            .rounded(px(tokens.radii.md))
-            .border_1()
-            .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
-            .bg(rgb(theme.bg_panel))
             .restrict_scroll_to_axis()
             .overflow_x_scrollbar()
             .child(
@@ -896,27 +892,18 @@ fn log_level_color(level: &str, theme: &AppUiColors) -> u32 {
 }
 
 fn host_log_preset_chip(active: bool, tokens: &ThemeTokens) -> Div {
-    let theme = tokens.ui;
     // Preset chips are page-local controls, so their visual state follows the
     // same token contract without depending on the workspace root.
-    div()
-        .flex_none()
-        .h(px(tokens.metrics.ui_button_sm_height * 0.75))
-        .px(px(tokens.spacing.two))
-        .flex()
-        .items_center()
-        .rounded(px(tokens.radii.md))
-        .cursor_pointer()
-        .bg(if active {
-            rgb(theme.bg_hover)
-        } else {
-            rgba(0x00000000)
-        })
-        .text_size(px(tokens.metrics.ui_text_xs))
-        .text_color(if active {
-            rgb(theme.text)
-        } else {
-            rgb(theme.text_muted)
-        })
-        .hover(move |chip| chip.bg(rgb(theme.bg_hover)))
+    crate::helpers::host_tools_style_chip(
+        div()
+            .flex_none()
+            .h(px(tokens.metrics.ui_button_sm_height * 0.75))
+            .px(px(tokens.spacing.two))
+            .flex()
+            .items_center()
+            .cursor_pointer()
+            .text_size(px(tokens.metrics.ui_text_xs)),
+        tokens,
+        active,
+    )
 }

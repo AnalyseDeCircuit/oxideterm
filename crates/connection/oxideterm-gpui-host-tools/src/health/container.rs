@@ -754,7 +754,7 @@ impl HostToolsEntity {
             .flex_col()
             .gap_2()
             .border_b_1()
-            .border_color(rgba((tokens.ui.border << 8) | MONITOR_BORDER_ALPHA))
+            .border_color(crate::helpers::host_tools_divider(tokens))
             .children(access)
             .when(!panel.read_only && !diagnostic_only, |header| {
                 header
@@ -942,7 +942,9 @@ impl HostToolsEntity {
             )
             .h(px(26.0))
             .p(px(2.0))
-            .rounded(px(tokens.radii.sm))
+            .when(!tokens.is_modern_shell(), |el| {
+                el.rounded(px(tokens.radii.sm))
+            })
             .into_any_element()
         } else {
             let label = match panel.instance.as_ref() {
@@ -1052,7 +1054,9 @@ impl HostToolsEntity {
         )
         .h(px(28.0))
         .p(px(2.0))
-        .rounded(px(tokens.radii.sm))
+        .when(!tokens.is_modern_shell(), |el| {
+            el.rounded(px(tokens.radii.sm))
+        })
         .into_any_element()
     }
 
@@ -1234,7 +1238,7 @@ impl HostToolsEntity {
                     .items_center()
                     .gap_2()
                     .border_b_1()
-                    .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
+                    .border_color(crate::helpers::host_tools_divider(tokens))
                     .child(
                         div()
                             .flex_1()
@@ -1500,8 +1504,8 @@ impl HostToolsEntity {
                     IconButtonOptions {
                         size: 24.0,
                         has_background: true,
-                        background: Some(rgb(theme.bg_hover)),
-                        hover_background: Some(rgb(theme.bg_panel)),
+                        background: Some(crate::helpers::host_tools_icon_bg(tokens)),
+                        hover_background: Some(crate::helpers::host_tools_hover_bg(tokens)),
                         idle_opacity: 1.0,
                         ..IconButtonOptions::compact(24.0)
                     },
@@ -1612,43 +1616,34 @@ impl HostToolsEntity {
     ) -> AnyElement {
         let active = self.host_container.image_sort == Some(sort);
         let descending = self.host_container.image_sort_descending;
-        let theme = tokens.ui;
         let mut label = i18n.t(label_key);
         if active {
             label.push_str(if descending { " ↓" } else { " ↑" });
         }
-        div()
-            .flex_none()
-            .px_1p5()
-            .h(px(22.0))
-            .flex()
-            .items_center()
-            .rounded(px(tokens.radii.sm))
-            .cursor_pointer()
-            .bg(if active {
-                rgb(theme.bg_hover)
-            } else {
-                rgba(0x00000000)
-            })
-            .text_color(if active {
-                rgb(theme.text)
-            } else {
-                rgb(theme.text_muted)
-            })
-            .hover(move |button| button.bg(rgb(theme.bg_hover)))
-            .child(label)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |host_tools, _event, _window, cx| {
-                    let state = &mut host_tools.host_container;
-                    let next = next_image_sort(state.image_sort, state.image_sort_descending, sort);
-                    state.image_sort = next.0;
-                    state.image_sort_descending = next.1;
-                    cx.notify();
-                    cx.stop_propagation();
-                }),
-            )
-            .into_any_element()
+        crate::helpers::host_tools_style_chip(
+            div()
+                .flex_none()
+                .px_1p5()
+                .h(px(22.0))
+                .flex()
+                .items_center()
+                .cursor_pointer(),
+            tokens,
+            active,
+        )
+        .child(label)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |host_tools, _event, _window, cx| {
+                let state = &mut host_tools.host_container;
+                let next = next_image_sort(state.image_sort, state.image_sort_descending, sort);
+                state.image_sort = next.0;
+                state.image_sort_descending = next.1;
+                cx.notify();
+                cx.stop_propagation();
+            }),
+        )
+        .into_any_element()
     }
 
     fn render_container_metric_sort_button(
@@ -1663,41 +1658,32 @@ impl HostToolsEntity {
             .host_container
             .container_sort
             .filter(|sort| sort.key == key);
-        let theme = tokens.ui;
         let mut label = i18n.t(label_key);
         if let Some(sort) = active {
             label.push_str(if sort.descending { " ↓" } else { " ↑" });
         }
-        div()
-            .flex_none()
-            .px_1p5()
-            .h(px(22.0))
-            .flex()
-            .items_center()
-            .rounded(px(tokens.radii.sm))
-            .cursor_pointer()
-            .bg(if active.is_some() {
-                rgb(theme.bg_hover)
-            } else {
-                rgba(0x00000000)
-            })
-            .text_color(if active.is_some() {
-                rgb(theme.text)
-            } else {
-                rgb(theme.text_muted)
-            })
-            .hover(move |button| button.bg(rgb(theme.bg_hover)))
-            .child(label)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |host_tools, _event, _window, cx| {
-                    let state = &mut host_tools.host_container;
-                    state.container_sort = next_container_sort(state.container_sort, key);
-                    cx.notify();
-                    cx.stop_propagation();
-                }),
-            )
-            .into_any_element()
+        crate::helpers::host_tools_style_chip(
+            div()
+                .flex_none()
+                .px_1p5()
+                .h(px(22.0))
+                .flex()
+                .items_center()
+                .cursor_pointer(),
+            tokens,
+            active.is_some(),
+        )
+        .child(label)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |host_tools, _event, _window, cx| {
+                let state = &mut host_tools.host_container;
+                state.container_sort = next_container_sort(state.container_sort, key);
+                cx.notify();
+                cx.stop_propagation();
+            }),
+        )
+        .into_any_element()
     }
 
     fn render_container_table(
@@ -1808,8 +1794,8 @@ impl HostToolsEntity {
         let options = IconButtonOptions {
             size: 20.0,
             has_background: true,
-            background: Some(rgb(theme.bg_hover)),
-            hover_background: Some(rgb(theme.bg_panel)),
+            background: Some(crate::helpers::host_tools_icon_bg(tokens)),
+            hover_background: Some(crate::helpers::host_tools_hover_bg(tokens)),
             idle_opacity: if enabled { 1.0 } else { 0.35 },
             disabled: !enabled,
             ..IconButtonOptions::compact(20.0)
@@ -1968,8 +1954,8 @@ impl HostToolsEntity {
             .items_center()
             .gap_2()
             .border_b_1()
-            .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
-            .hover(|style| style.bg(rgb(theme.bg_hover)));
+            .border_color(crate::helpers::host_tools_divider(tokens))
+            .hover(|style| style.bg(crate::helpers::host_tools_soft_hover_bg(tokens)));
         match row {
             ContainerRow::Container(container, stat_index) => {
                 // A live sample may have changed between list layout and row paint.
@@ -2342,7 +2328,9 @@ let terminal_os_type=self.connection_os_type(connection_id).unwrap_or_default();
                 }
 actions });
                 Self::render_container_summary(
-                    shell.when(selected, |row| row.bg(rgb(theme.bg_hover))),
+                    shell.when(selected, |row| {
+                        row.bg(crate::helpers::host_tools_soft_hover_bg(tokens))
+                    }),
                     container,
                     self.host_container
                         .stats
@@ -2611,7 +2599,9 @@ actions });
                 // Tag and ID are the long fields; size and creation time sit at
                 // the end of each line so they stay readable next to them.
                 shell
-                    .when(selected, |row| row.bg(rgb(theme.bg_hover)))
+                    .when(selected, |row| {
+                        row.bg(crate::helpers::host_tools_soft_hover_bg(tokens))
+                    })
                     .flex_col()
                     .items_stretch()
                     .gap(px(3.0))
@@ -3044,7 +3034,9 @@ actions });
                     actions
                 });
                 shell
-                    .when(selected, |row| row.bg(rgb(theme.bg_hover)))
+                    .when(selected, |row| {
+                        row.bg(crate::helpers::host_tools_soft_hover_bg(tokens))
+                    })
                     .flex_col()
                     .items_stretch()
                     .gap(px(3.0))

@@ -52,6 +52,10 @@ pub struct ShellFrameSlots {
     pub left_panel: RailElements,
     pub tab_bar: Option<AnyElement>,
     pub tabs_in_titlebar: bool,
+    /// True when the first visible titlebar tab is active and sits flush with
+    /// the docked left sidebar edge so the workbench sheet merges seamlessly
+    /// beneath it without a curved top-left corner gap.
+    pub flush_active_leading_tab: bool,
     pub center: AnyElement,
     pub right_panel: RailElements,
     pub right_rail: Option<AnyElement>,

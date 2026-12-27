@@ -177,6 +177,7 @@
     "cmd_open_connection_manager": "Buka Pengelola Koneksi",
     "cmd_theme_next": "Tema Berikutnya",
     "cmd_theme_prev": "Tema Sebelumnya",
+    "cmd_switch_ui_style": "Ubah Gaya Tampilan (Klasik / Modern)",
     "cmd_font_increase": "Perbesar Ukuran Font",
     "cmd_font_decrease": "Perkecil Ukuran Font",
     "cmd_font_reset": "Atur Ulang Ukuran Font",

@@ -93,6 +93,7 @@ pub enum PaletteAction {
     KermitReceive,
     ShowWelcome,
     ShowVersionMigration,
+    ShowUiStylePrompt,
     RuntimePluginCommand {
         plugin_id: String,
         command: String,

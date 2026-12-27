@@ -181,6 +181,7 @@
     "cmd_open_connection_manager": "Открыть менеджер подключений",
     "cmd_theme_next": "Следующая тема",
     "cmd_theme_prev": "Предыдущая тема",
+    "cmd_switch_ui_style": "Переключить стиль интерфейса (Классический / Современный)",
     "cmd_font_increase": "Увеличить шрифт",
     "cmd_font_decrease": "Уменьшить шрифт",
     "cmd_font_reset": "Сбросить размер шрифта",

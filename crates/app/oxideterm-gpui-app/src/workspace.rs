@@ -441,6 +441,7 @@ pub(crate) struct WorkspaceApp {
     _command_palette_observation: Subscription,
     version_migration: VersionMigrationState,
     modern_ui_prompt_open: bool,
+    modern_ui_prompt_initial_style: oxideterm_settings::UiStyle,
     onboarding: OnboardingState,
     onboarding_view: Entity<oxideterm_gpui_onboarding::OnboardingView>,
     shortcuts_modal: ShortcutsModalState,

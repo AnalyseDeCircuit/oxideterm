@@ -72,6 +72,54 @@ pub struct WorkspaceTitlebar {
 }
 
 impl WorkspaceTitlebar {
+    /// Width of the left titlebar column when merged tabs align directly with
+    /// the docked left sidebar's straight vertical edge.
+    fn aligned_leading_width(&self, tokens: &ThemeTokens, viewport_width: f32) -> Option<f32> {
+        let Some(edge) = self.center_tabs_leading_align else {
+            return None;
+        };
+        if self.center_tabs.is_none() || viewport_width < 960.0 {
+            return None;
+        }
+        if !self.actions_on_left {
+            return Some(edge);
+        }
+        let TitlebarStyle {
+            button_size,
+            button_padding,
+            ..
+        } = self.style;
+        let left_controls_width = self.left_controls.as_ref().map_or(0.0, |v| v.0);
+        let action_button_width = button_size + button_padding * 2.0;
+        let rail_edge_inset =
+            (tokens.metrics.activity_bar_width - action_button_width).max(0.0) / 2.0;
+        let left_toggle = &self.sidebar_toggles[0];
+        const GROUP_SEPARATOR_WIDTH: f32 = 9.0;
+        let left_toggle_edge_inset = if left_toggle.is_some() && left_controls_width == 0.0 {
+            rail_edge_inset
+        } else {
+            0.0
+        };
+        let left_toggle_width = left_toggle.as_ref().map_or(0.0, |(w, _)| {
+            *w + left_toggle_edge_inset + GROUP_SEPARATOR_WIDTH
+        });
+        let floating_toggle_width = self.floating_toggle.as_ref().map_or(0.0, |(w, _)| *w);
+        // CommandPalette, ZenMode, and Theme (3 buttons) plus optional floating toggle.
+        let actions_width = action_button_width * 3.0 + floating_toggle_width;
+        const MIN_ALIGNED_SCOPE_WIDTH: f32 = 72.0;
+        let min_aligned_leading = left_controls_width
+            + left_toggle_width
+            + MIN_ALIGNED_SCOPE_WIDTH
+            + actions_width
+            + 16.0;
+        (edge >= min_aligned_leading).then_some(edge)
+    }
+
+    /// True when merged tabs start flush with the docked left sidebar edge.
+    pub fn leading_tabs_aligned(&self, tokens: &ThemeTokens, viewport_width: f32) -> bool {
+        self.aligned_leading_width(tokens, viewport_width).is_some()
+    }
+
     pub fn render(
         self,
         tokens: &ThemeTokens,
@@ -129,6 +177,7 @@ impl WorkspaceTitlebar {
             }
             _ => 0.0,
         };
+        let aligned_leading_width = self.aligned_leading_width(tokens, viewport_width);
         let actions_on_left = self.actions_on_left;
         // Align the outermost action with the activity rail unless caption controls intervene.
         let rail_edge_inset =
@@ -192,20 +241,6 @@ impl WorkspaceTitlebar {
             + right_toggle_width
             + if actions_on_left { 0.0 } else { actions_width };
         let side_min_width = left_min_width.max(right_min_width);
-        // Align the merged tab strip past the docked workbench's 12px top-left
-        // corner so the active folder-tab sits cleanly on the flat top rim.
-        const MIN_ALIGNED_VIEWPORT_WIDTH: f32 = 960.0;
-        const MIN_ALIGNED_SCOPE_WIDTH: f32 = 72.0;
-        let min_aligned_leading = if actions_in_merged_left {
-            left_controls_width + left_toggle_width + MIN_ALIGNED_SCOPE_WIDTH + actions_width + 16.0
-        } else {
-            0.0
-        };
-        let aligned_leading_width = self.center_tabs_leading_align.filter(|&edge| {
-            merged_tabs.is_some()
-                && viewport_width >= MIN_ALIGNED_VIEWPORT_WIDTH
-                && edge >= min_aligned_leading
-        });
         let scope_available_width = if let Some(leading_w) = aligned_leading_width {
             let reserved = left_controls_width
                 + left_toggle_width

@@ -89,7 +89,7 @@ impl Workspace {
         env: &ShellEnvironment,
         center_tabs: Option<AnyElement>,
         cx: &Context<Self>,
-    ) -> AnyElement {
+    ) -> (AnyElement, bool) {
         let t = &self.tokens;
         let scheme = self
             .settings
@@ -131,7 +131,8 @@ impl Workspace {
             && !self.rails.left.collapsed()
             && !self.rails.left.floating())
         .then(|| self.rails.left.occupied_width(t) + oxideterm_gpui_shell::MODERN_SHEET_GUTTER);
-        WorkspaceTitlebar {
+        let viewport_width = f32::from(window.viewport_size().width);
+        let titlebar = WorkspaceTitlebar {
             style: TitlebarStyle::new(t),
             background: self.chrome_fill(t.ui.shell_bg()),
             divider: self.chrome_divider(),
@@ -151,36 +152,39 @@ impl Workspace {
                 cx,
             )),
             sidebar_toggles: self.rails.titlebar_toggles(TitlebarStyle::new(t), env, cx),
-        }
-        .render(
-            t,
-            f32::from(window.viewport_size().width),
-            |width, text, hover| self.scope_trigger(width, text, hover, cx),
-            |wrapper, button| {
-                let action = match button.action {
-                    TitlebarAction::Palette => Action::Palette,
-                    TitlebarAction::Zen => Action::Zen,
-                    TitlebarAction::Theme => Action::Theme,
-                };
-                let icon = svg()
-                    .path(button.icon.path())
-                    .size(px(button.icon_size))
-                    .text_color(button.color)
-                    .into_any_element();
-                wrapper
-                    .child(self.bind_button(
-                        icon_button(t, icon, button.options),
-                        button.label_key,
-                        self.i18n.t(button.label_key),
-                        button.shortcut.and_then(|key| self.shortcut(key, cx)),
-                        cx,
-                        move |host, window, cx| host.action(action, window, cx),
-                    ))
-                    .into_any_element()
-            },
-        )
-        .flex_none()
-        .into_any_element()
+        };
+        let leading_tabs_aligned = titlebar.leading_tabs_aligned(t, viewport_width);
+        let element = titlebar
+            .render(
+                t,
+                viewport_width,
+                |width, text, hover| self.scope_trigger(width, text, hover, cx),
+                |wrapper, button| {
+                    let action = match button.action {
+                        TitlebarAction::Palette => Action::Palette,
+                        TitlebarAction::Zen => Action::Zen,
+                        TitlebarAction::Theme => Action::Theme,
+                    };
+                    let icon = svg()
+                        .path(button.icon.path())
+                        .size(px(button.icon_size))
+                        .text_color(button.color)
+                        .into_any_element();
+                    wrapper
+                        .child(self.bind_button(
+                            icon_button(t, icon, button.options),
+                            button.label_key,
+                            self.i18n.t(button.label_key),
+                            button.shortcut.and_then(|key| self.shortcut(key, cx)),
+                            cx,
+                            move |host, window, cx| host.action(action, window, cx),
+                        ))
+                        .into_any_element()
+                },
+            )
+            .flex_none()
+            .into_any_element();
+        (element, leading_tabs_aligned)
     }
 
     pub(super) fn toggle_theme(&mut self, w: &mut Window, cx: &mut Context<Self>) {

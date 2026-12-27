@@ -208,8 +208,12 @@ impl HostToolsDialogs {
                                         IconButtonOptions {
                                             size: 24.0,
                                             has_background: true,
-                                            background: Some(rgb(theme.bg_hover)),
-                                            hover_background: Some(rgb(theme.bg_panel)),
+                                            background: Some(crate::helpers::host_tools_icon_bg(
+                                                &self.tokens,
+                                            )),
+                                            hover_background: Some(
+                                                crate::helpers::host_tools_hover_bg(&self.tokens),
+                                            ),
                                             idle_opacity: 1.0,
                                             ..IconButtonOptions::compact(24.0)
                                         },
@@ -334,24 +338,49 @@ impl HostToolsDialogs {
                              active: bool,
                              flag: HostContainerRunFlag,
                              cx: &mut Context<Self>| {
+                let modern = self.tokens.is_modern_shell();
                 div()
                     .id(id)
                     .h(px(24.0))
                     .px_2()
                     .flex()
                     .items_center()
-                    .rounded(px(self.tokens.radii.md))
+                    .rounded(px(if modern {
+                        self.tokens.radii.modern_row()
+                    } else {
+                        self.tokens.radii.md
+                    }))
                     .cursor_pointer()
                     .text_size(px(self.tokens.metrics.ui_text_2xs))
-                    .when(active, |chip| {
-                        chip.bg(rgb(theme.bg_panel))
-                            .border_1()
-                            .border_color(rgba((theme.accent << 8) | MONITOR_BORDER_ALPHA))
-                            .text_color(rgb(theme.text))
+                    .when(modern, |chip| {
+                        chip.border_1()
+                            .border_color(if active {
+                                rgba((theme.accent << 8) | 0x45)
+                            } else {
+                                oxideterm_gpui_ui::control_border_color(&self.tokens)
+                            })
+                            .bg(crate::helpers::host_tools_chip_bg(&self.tokens, active))
+                            .text_color(rgb(crate::helpers::host_tools_chip_text(
+                                &self.tokens,
+                                active,
+                            )))
+                            .when(!active, |chip| {
+                                chip.hover(|chip| {
+                                    chip.bg(crate::helpers::host_tools_soft_hover_bg(&self.tokens))
+                                })
+                            })
                     })
-                    .when(!active, |chip| {
-                        chip.text_color(rgb(theme.text_muted))
-                            .hover(|chip| chip.bg(rgb(theme.bg_hover)))
+                    .when(!modern, |chip| {
+                        chip.when(active, |chip| {
+                            chip.bg(rgb(theme.bg_panel))
+                                .border_1()
+                                .border_color(rgba((theme.accent << 8) | MONITOR_BORDER_ALPHA))
+                                .text_color(rgb(theme.text))
+                        })
+                        .when(!active, |chip| {
+                            chip.text_color(rgb(theme.text_muted))
+                                .hover(|chip| chip.bg(rgb(theme.bg_hover)))
+                        })
                     })
                     .child(label)
                     .on_mouse_down(
@@ -503,13 +532,23 @@ impl HostToolsDialogs {
                                                         .id(("host-container-registry-pick", index))
                                                         .px_2()
                                                         .py(px(2.0))
-                                                        .rounded(px(self.tokens.radii.sm))
+                                                        .rounded(px(
+                                                            crate::helpers::host_tools_chip_radius(
+                                                                &self.tokens,
+                                                            ),
+                                                        ))
                                                         .cursor_pointer()
                                                         .text_size(px(self.tokens.metrics.ui_text_2xs))
                                                         .text_color(rgb(theme.text_muted))
-                                                        .bg(rgb(theme.bg_hover))
+                                                        .bg(crate::helpers::host_tools_icon_bg(
+                                                            &self.tokens,
+                                                        ))
                                                         .hover(move |chip| {
-                                                            chip.bg(rgb(theme.bg_panel))
+                                                            chip.bg(
+                                                                crate::helpers::host_tools_hover_bg(
+                                                                    &self.tokens,
+                                                                ),
+                                                            )
                                                         })
                                                         .child(pick.clone())
                                                         .on_mouse_down(

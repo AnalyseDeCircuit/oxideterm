@@ -473,8 +473,9 @@ impl Toolbar<'_> {
         };
         let bar = if modern {
             bar.px(px(crate::dock::TERMINAL_SENDER_MODERN_CONTENT_INSET))
-                .py(px(3.0))
-                .border_color(crate::dock::modern_dock_hairline(self.tokens, false))
+                .py(px(4.0))
+                .border_t_0()
+                .bg(rgba(0x00000000))
         } else {
             bar
         };

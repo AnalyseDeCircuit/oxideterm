@@ -1428,9 +1428,25 @@ impl WorkspaceApp {
                 .then(|| tab_bar.take())
                 .flatten();
         let tabs_in_titlebar = merged_tabs.is_some();
-        let title_row = environment
-            .titlebar_visible
-            .then(|| self.render_title_bar(window, &environment, merged_tabs, cx));
+        let (title_row, leading_tabs_aligned) = if environment.titlebar_visible {
+            let (row, aligned) = self.render_title_bar(window, &environment, merged_tabs, cx);
+            (Some(row), aligned)
+        } else {
+            (None, false)
+        };
+        let first_tab_active = {
+            let host = self.tab_host.read(cx);
+            let active = host.group_selection(false);
+            active.is_some()
+                && host
+                    .group_tabs(false)
+                    .next()
+                    .is_some_and(|(_, tab)| Some(tab.id) == active)
+        };
+        let flush_active_leading_tab = tabs_in_titlebar
+            && leading_tabs_aligned
+            && first_tab_active
+            && self.main_window_tabs.read(cx).leading_edge_settled();
         let left_rail = self
             .rails
             .left
@@ -1503,8 +1519,19 @@ impl WorkspaceApp {
         let right_rail = right_rail.map(rail);
         use super::modal_owner::DesktopPortal;
         let frame = ShellFrameSlots {
-            root, environment, background: window_background_layer, title_row, left_rail, left_panel,
-            tab_bar, tabs_in_titlebar, center: content, right_panel, right_rail, overlays: Default::default(),
+            root,
+            environment,
+            background: window_background_layer,
+            title_row,
+            left_rail,
+            left_panel,
+            tab_bar,
+            tabs_in_titlebar,
+            flush_active_leading_tab,
+            center: content,
+            right_panel,
+            right_rail,
+            overlays: Default::default(),
         }
             .when(embedded_sftp_resize_cursor_active, |root| {
                 root.child(

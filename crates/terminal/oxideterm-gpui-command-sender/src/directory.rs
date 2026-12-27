@@ -86,8 +86,10 @@ pub fn directory_chip(
             .into_any_element(),
         Vec::new(),
     );
-    chip.when(modern, |chip| chip.rounded_full())
-        .id("terminal-cwd-chip")
+    chip.when(modern, |chip| {
+        chip.rounded(px(tokens.radii.modern_capsule(22.0)))
+    })
+    .id("terminal-cwd-chip")
 }
 
 pub fn picker_left(chip: Bounds<Pixels>, bar: Bounds<Pixels>) -> f32 {

@@ -177,6 +177,7 @@
     "cmd_open_connection_manager": "Mở trình quản lý kết nối",
     "cmd_theme_next": "Chủ đề tiếp theo",
     "cmd_theme_prev": "Chủ đề trước",
+    "cmd_switch_ui_style": "Chuyển kiểu giao diện (Cổ điển / Hiện đại)",
     "cmd_font_increase": "Tăng cỡ chữ",
     "cmd_font_decrease": "Giảm cỡ chữ",
     "cmd_font_reset": "Đặt lại cỡ chữ",

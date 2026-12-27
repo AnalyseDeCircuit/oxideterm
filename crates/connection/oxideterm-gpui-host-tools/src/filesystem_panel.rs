@@ -34,7 +34,6 @@ const HOST_FILESYSTEM_FS_COLUMN_WIDTH: f32 = 74.0;
 const HOST_FILESYSTEM_RO_COLUMN_WIDTH: f32 = 48.0;
 const HOST_FILESYSTEM_SIZE_COLUMN_WIDTH: f32 = 104.0;
 const HOST_FILESYSTEM_CONTEXT_COLUMNS_MIN_WIDTH: f32 = 720.0;
-const MONITOR_BORDER_ALPHA: u32 = 0x80;
 const MONITOR_TINT_ALPHA: u32 = 0x1a;
 
 /// Window-owned geometry and presentation for the non-secret filesystem search.
@@ -127,7 +126,7 @@ impl FilesystemPanelView<'_> {
                     .flex_col()
                     .gap_2()
                     .border_b_1()
-                    .border_color(rgba((tokens.ui.border << 8) | MONITOR_BORDER_ALPHA))
+                    .border_color(crate::helpers::host_tools_divider(tokens))
                     .child(self.render_search())
                     .child(self.render_host_filesystem_filter_row(tokens, i18n))
                     .child(self.render_host_filesystem_status_row(
@@ -282,8 +281,8 @@ impl FilesystemPanelView<'_> {
                         IconButtonOptions {
                             size: 24.0,
                             has_background: true,
-                            background: Some(rgb(theme.bg_hover)),
-                            hover_background: Some(rgb(theme.bg_panel)),
+                            background: Some(crate::helpers::host_tools_icon_bg(tokens)),
+                            hover_background: Some(crate::helpers::host_tools_hover_bg(tokens)),
                             idle_opacity: 1.0,
                             ..IconButtonOptions::compact(24.0)
                         },
@@ -411,7 +410,7 @@ impl FilesystemPanelView<'_> {
             .items_center()
             .gap_2()
             .border_b_1()
-            .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
+            .border_color(crate::helpers::host_tools_divider(tokens))
             .bg(rgb(theme.bg))
             .text_size(px(tokens.metrics.ui_text_2xs))
             .text_color(rgb(theme.text_muted))
@@ -499,6 +498,7 @@ impl FilesystemPanelView<'_> {
         let size = host_filesystem_size_label(&entry.size_bytes);
         let read_only = host_filesystem_read_only_display(i18n, entry.read_only);
 
+        let row_hover = crate::helpers::host_tools_soft_hover_bg(tokens);
         div()
             .id((
                 ElementId::from((
@@ -510,9 +510,9 @@ impl FilesystemPanelView<'_> {
             .w_full()
             .min_w_0()
             .border_b_1()
-            .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
+            .border_color(crate::helpers::host_tools_divider(tokens))
             .cursor_pointer()
-            .hover(|row| row.bg(rgb(theme.bg_hover)))
+            .hover(move |row| row.bg(row_hover))
             .child(
                 div()
                     .w_full()
@@ -692,8 +692,8 @@ impl FilesystemPanelView<'_> {
                 IconButtonOptions {
                     size: 22.0,
                     has_background: true,
-                    background: Some(rgb(theme.bg_hover)),
-                    hover_background: Some(rgb(theme.bg_panel)),
+                    background: Some(crate::helpers::host_tools_icon_bg(tokens)),
+                    hover_background: Some(crate::helpers::host_tools_hover_bg(tokens)),
                     idle_opacity: 1.0,
                     ..IconButtonOptions::compact(22.0)
                 },
@@ -710,8 +710,8 @@ impl FilesystemPanelView<'_> {
                 IconButtonOptions {
                     size: 22.0,
                     has_background: true,
-                    background: Some(rgb(theme.bg_hover)),
-                    hover_background: Some(rgb(theme.bg_panel)),
+                    background: Some(crate::helpers::host_tools_icon_bg(tokens)),
+                    hover_background: Some(crate::helpers::host_tools_hover_bg(tokens)),
                     idle_opacity: 1.0,
                     ..IconButtonOptions::compact(22.0)
                 },
@@ -776,14 +776,8 @@ impl FilesystemPanelView<'_> {
         mono_font_family: SharedString,
     ) -> AnyElement {
         let theme = tokens.ui;
-        div()
+        crate::helpers::host_tools_inset_card(div().mx_3().mb_2(), tokens)
             .id("host-filesystem-detail-scroll")
-            .mx_3()
-            .mb_2()
-            .rounded(px(tokens.radii.md))
-            .border_1()
-            .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
-            .bg(rgb(theme.bg_panel))
             .restrict_scroll_to_axis()
             .overflow_x_scrollbar()
             .child(
@@ -971,27 +965,18 @@ fn host_filesystem_percent_value(value: &str) -> u32 {
 }
 
 fn host_filesystem_filter_chip(active: bool, tokens: &ThemeTokens) -> Div {
-    let theme = tokens.ui;
-    div()
-        .flex_none()
-        .h(px(tokens.metrics.ui_button_sm_height * 0.75))
-        .px(px(tokens.spacing.two))
-        .flex()
-        .items_center()
-        .rounded(px(tokens.radii.md))
-        .cursor_pointer()
-        .bg(if active {
-            rgb(theme.bg_hover)
-        } else {
-            rgba(0x00000000)
-        })
-        .text_size(px(tokens.metrics.ui_text_xs))
-        .text_color(if active {
-            rgb(theme.text)
-        } else {
-            rgb(theme.text_muted)
-        })
-        .hover(move |chip| chip.bg(rgb(theme.bg_hover)))
+    crate::helpers::host_tools_style_chip(
+        div()
+            .flex_none()
+            .h(px(tokens.metrics.ui_button_sm_height * 0.75))
+            .px(px(tokens.spacing.two))
+            .flex()
+            .items_center()
+            .cursor_pointer()
+            .text_size(px(tokens.metrics.ui_text_xs)),
+        tokens,
+        active,
+    )
 }
 
 fn host_filesystem_meta_label(

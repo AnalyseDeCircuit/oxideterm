@@ -251,19 +251,38 @@ impl ConnectionCanvasView {
             ));
         }
 
+        let modern = frame.tokens.is_modern_shell();
         div()
             .absolute()
             .bottom(px(14.0))
             .left(px(16.0))
             .px(px(10.0))
             .py(px(5.0))
-            .rounded(px(frame.tokens.radii.md))
+            .rounded(px(if modern {
+                frame.tokens.radii.modern_toast()
+            } else {
+                frame.tokens.radii.md
+            }))
             .border_1()
-            .border_color(rgba((theme.border << 8) | 0xb0))
+            .border_color(if modern {
+                oxideterm_gpui_ui::surface::modern_popover_border_color(&frame.tokens)
+            } else {
+                rgba((theme.border << 8) | 0xb0)
+            })
             .bg(rgba(
-                (theme.bg_panel << 8) | if frame.has_background { 0xd0 } else { 0xe8 },
+                ((if modern {
+                    theme.bg_elevated
+                } else {
+                    theme.bg_panel
+                }) << 8)
+                    | if frame.has_background { 0xd8 } else { 0xee },
             ))
-            .shadow_sm()
+            .when(modern, |el| {
+                el.shadow(oxideterm_gpui_ui::surface::modern_pill_shadow(
+                    &frame.tokens,
+                ))
+            })
+            .when(!modern, |el| el.shadow_sm())
             .flex()
             .items_center()
             .gap(px(6.0))
@@ -291,19 +310,38 @@ impl ConnectionCanvasView {
         let fit_layout = full_layout.clone();
         let zoom_pct = format!("{}%", (zoom_k * 100.0).round() as i32);
 
+        let modern = frame.tokens.is_modern_shell();
         div()
             .absolute()
             .bottom(px(14.0))
             .right(px(16.0))
             .px(px(6.0))
             .py(px(3.0))
-            .rounded(px(frame.tokens.radii.md))
+            .rounded(px(if modern {
+                frame.tokens.radii.modern_toast()
+            } else {
+                frame.tokens.radii.md
+            }))
             .border_1()
-            .border_color(rgba((theme.border << 8) | 0xb0))
+            .border_color(if modern {
+                oxideterm_gpui_ui::surface::modern_popover_border_color(&frame.tokens)
+            } else {
+                rgba((theme.border << 8) | 0xb0)
+            })
             .bg(rgba(
-                (theme.bg_panel << 8) | if frame.has_background { 0xd0 } else { 0xe8 },
+                ((if modern {
+                    theme.bg_elevated
+                } else {
+                    theme.bg_panel
+                }) << 8)
+                    | if frame.has_background { 0xd8 } else { 0xee },
             ))
-            .shadow_sm()
+            .when(modern, |el| {
+                el.shadow(oxideterm_gpui_ui::surface::modern_pill_shadow(
+                    &frame.tokens,
+                ))
+            })
+            .when(!modern, |el| el.shadow_sm())
             .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
                 cx.stop_propagation();
             })
@@ -318,7 +356,11 @@ impl ConnectionCanvasView {
                     .id("canvas-zoom-out")
                     .w(px(24.0))
                     .h(px(24.0))
-                    .rounded(px(frame.tokens.radii.sm))
+                    .rounded(px(if modern {
+                        frame.tokens.radii.modern_row()
+                    } else {
+                        frame.tokens.radii.sm
+                    }))
                     .cursor(CursorStyle::PointingHand)
                     .hover(|s| s.bg(rgba((theme.text_muted << 8) | 0x20)))
                     .on_mouse_down(
@@ -407,6 +449,7 @@ impl ConnectionCanvasView {
             )
         };
 
+        let modern = frame.tokens.is_modern_shell();
         div()
             .absolute()
             .bottom(px(64.0))
@@ -418,13 +461,31 @@ impl ConnectionCanvasView {
                 div()
                     .px(px(14.0))
                     .py(px(10.0))
-                    .rounded(px(frame.tokens.radii.lg))
+                    .rounded(px(if modern {
+                        frame.tokens.radii.modern_toast()
+                    } else {
+                        frame.tokens.radii.lg
+                    }))
                     .border_1()
-                    .border_color(rgba((theme.border << 8) | 0xc0))
+                    .border_color(if modern {
+                        oxideterm_gpui_ui::surface::modern_popover_border_color(&frame.tokens)
+                    } else {
+                        rgba((theme.border << 8) | 0xc0)
+                    })
                     .bg(rgba(
-                        (theme.bg_panel << 8) | if frame.has_background { 0xd8 } else { 0xf4 },
+                        ((if modern {
+                            theme.bg_elevated
+                        } else {
+                            theme.bg_panel
+                        }) << 8)
+                            | if frame.has_background { 0xd8 } else { 0xf4 },
                     ))
-                    .shadow_sm()
+                    .when(modern, |el| {
+                        el.shadow(oxideterm_gpui_ui::surface::modern_sheet_shadow(
+                            &frame.tokens,
+                        ))
+                    })
+                    .when(!modern, |el| el.shadow_sm())
                     .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
                         cx.stop_propagation();
                     })
@@ -456,7 +517,11 @@ impl ConnectionCanvasView {
                                 .id("canvas-empty-new-connection")
                                 .px(px(10.0))
                                 .py(px(5.0))
-                                .rounded(px(frame.tokens.radii.md))
+                                .rounded(px(if modern {
+                                    frame.tokens.radii.modern_row()
+                                } else {
+                                    frame.tokens.radii.md
+                                }))
                                 .cursor(CursorStyle::PointingHand)
                                 .bg(rgba((theme.accent << 8) | 0x20))
                                 .border_1()

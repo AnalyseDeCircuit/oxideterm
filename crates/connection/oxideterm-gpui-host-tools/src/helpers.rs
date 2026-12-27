@@ -284,3 +284,123 @@ pub(crate) fn monitor_value_level_color(level: MonitorValueLevel, tokens: &Theme
         MonitorValueLevel::Critical => tokens.ui.error,
     }
 }
+
+/// Hairline panel/row divider for Modern Host Tools, preserving Classic alpha borders.
+pub(crate) fn host_tools_divider(tokens: &ThemeTokens) -> Rgba {
+    if tokens.is_modern_shell() {
+        oxideterm_gpui_ui::hairline_divider_color(tokens, false)
+    } else {
+        rgba((tokens.ui.border << 8) | MONITOR_BORDER_ALPHA)
+    }
+}
+
+/// Soft translucent hover fill for Modern Host Tools controls and rows.
+pub(crate) fn host_tools_hover_bg(tokens: &ThemeTokens) -> Rgba {
+    if tokens.is_modern_shell() {
+        oxideterm_gpui_ui::control_soft_hover_color(tokens)
+    } else {
+        rgb(tokens.ui.bg_panel)
+    }
+}
+
+/// Soft translucent idle fill for Modern Host Tools action icon buttons.
+pub(crate) fn host_tools_icon_bg(tokens: &ThemeTokens) -> Rgba {
+    if tokens.is_modern_shell() {
+        oxideterm_gpui_ui::control_soft_fill_color(tokens)
+    } else {
+        rgb(tokens.ui.bg_hover)
+    }
+}
+
+/// Soft translucent hover fill for controls whose Classic fallback uses `bg_hover`.
+pub(crate) fn host_tools_soft_hover_bg(tokens: &ThemeTokens) -> Rgba {
+    if tokens.is_modern_shell() {
+        oxideterm_gpui_ui::control_soft_hover_color(tokens)
+    } else {
+        rgb(tokens.ui.bg_hover)
+    }
+}
+
+/// Inset card / detail tray surface background, border, and radius for Host Tools.
+pub(crate) fn host_tools_card_bg(tokens: &ThemeTokens) -> Rgba {
+    if tokens.is_modern_shell() {
+        rgb(tokens.ui.bg_secondary)
+    } else {
+        rgb(tokens.ui.bg_panel)
+    }
+}
+
+pub(crate) fn host_tools_card_radius(tokens: &ThemeTokens) -> f32 {
+    if tokens.is_modern_shell() {
+        tokens.radii.lg
+    } else {
+        tokens.radii.md
+    }
+}
+
+pub(crate) fn host_tools_chip_radius(tokens: &ThemeTokens) -> f32 {
+    if tokens.is_modern_shell() {
+        tokens.radii.modern_row()
+    } else {
+        tokens.radii.sm
+    }
+}
+
+pub(crate) fn host_tools_chip_bg(tokens: &ThemeTokens, active: bool) -> Rgba {
+    if tokens.is_modern_shell() {
+        if active {
+            rgba((tokens.ui.accent << 8) | if tokens.ui.is_light() { 0x1a } else { 0x26 })
+        } else {
+            oxideterm_gpui_ui::control_soft_fill_color(tokens)
+        }
+    } else if active {
+        rgb(tokens.ui.bg_hover)
+    } else {
+        rgba(0x00000000)
+    }
+}
+
+pub(crate) fn host_tools_chip_text(tokens: &ThemeTokens, active: bool) -> u32 {
+    if tokens.is_modern_shell() {
+        if active {
+            tokens.ui.accent
+        } else {
+            tokens.ui.text_muted
+        }
+    } else if active {
+        tokens.ui.text
+    } else {
+        tokens.ui.text_muted
+    }
+}
+
+/// Applies unified Modern chip chrome (soft fill / accent selection + hairline border)
+/// while leaving Classic flat chips untouched.
+pub(crate) fn host_tools_style_chip(
+    chip: gpui::Div,
+    tokens: &ThemeTokens,
+    active: bool,
+) -> gpui::Div {
+    let modern = tokens.is_modern_shell();
+    let hover_bg = host_tools_soft_hover_bg(tokens);
+    chip.rounded(px(host_tools_chip_radius(tokens)))
+        .when(modern, |el| {
+            el.border_1().border_color(if active {
+                rgba((tokens.ui.accent << 8) | 0x45)
+            } else {
+                oxideterm_gpui_ui::control_border_color(tokens)
+            })
+        })
+        .bg(host_tools_chip_bg(tokens, active))
+        .text_color(rgb(host_tools_chip_text(tokens, active)))
+        .when(!active, |el| el.hover(move |s| s.bg(hover_bg)))
+        .when(active && !modern, |el| el.hover(move |s| s.bg(hover_bg)))
+}
+
+/// Applies unified Modern inset-card / detail-tray chrome while preserving Classic panels.
+pub(crate) fn host_tools_inset_card(card: gpui::Div, tokens: &ThemeTokens) -> gpui::Div {
+    card.rounded(px(host_tools_card_radius(tokens)))
+        .border_1()
+        .border_color(host_tools_divider(tokens))
+        .bg(host_tools_card_bg(tokens))
+}

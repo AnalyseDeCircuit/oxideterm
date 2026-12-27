@@ -181,6 +181,7 @@
     "cmd_open_connection_manager": "Otwórz menedżer połączeń",
     "cmd_theme_next": "Następny motyw",
     "cmd_theme_prev": "Poprzedni motyw",
+    "cmd_switch_ui_style": "Przełącz styl wyglądu (Klasyczny / Nowoczesny)",
     "cmd_font_increase": "Powiększ czcionkę",
     "cmd_font_decrease": "Pomniejsz czcionkę",
     "cmd_font_reset": "Resetuj rozmiar czcionki",

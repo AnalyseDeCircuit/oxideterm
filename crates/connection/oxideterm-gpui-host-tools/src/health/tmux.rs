@@ -122,7 +122,7 @@ impl HostToolsEntity {
                     .flex_col()
                     .gap_2()
                     .border_b_1()
-                    .border_color(rgba((tokens.ui.border << 8) | MONITOR_BORDER_ALPHA))
+                    .border_color(crate::helpers::host_tools_divider(tokens))
                     .child(provider_tabs)
                     .child(self.render_host_tmux_search(&search_ime, tokens, i18n, cx))
                     .child(self.render_host_tmux_status_row(
@@ -251,8 +251,8 @@ impl HostToolsEntity {
                     oxideterm_gpui_ui::button::IconButtonOptions {
                         size: 24.0,
                         has_background: true,
-                        background: Some(rgb(theme.bg_hover)),
-                        hover_background: Some(rgb(theme.bg_panel)),
+                        background: Some(crate::helpers::host_tools_icon_bg(tokens)),
+                        hover_background: Some(crate::helpers::host_tools_hover_bg(tokens)),
                         idle_opacity: 1.0,
                         ..oxideterm_gpui_ui::button::IconButtonOptions::compact(24.0)
                     },
@@ -489,7 +489,7 @@ impl HostToolsEntity {
             .items_center()
             .gap_2()
             .border_b_1()
-            .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
+            .border_color(crate::helpers::host_tools_divider(tokens))
             .bg(rgb(theme.bg))
             .text_size(px(tokens.metrics.ui_text_2xs))
             .text_color(rgb(theme.text_muted))
@@ -573,9 +573,9 @@ impl HostToolsEntity {
             .w_full()
             .min_w_0()
             .border_b_1()
-            .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
+            .border_color(crate::helpers::host_tools_divider(tokens))
             .cursor_pointer()
-            .hover(|row| row.bg(rgb(theme.bg_hover)))
+            .hover(|row| row.bg(crate::helpers::host_tools_soft_hover_bg(tokens)))
             .child(
                 div()
                     .w_full()
@@ -765,8 +765,8 @@ impl HostToolsEntity {
                     size: 22.0,
                     disabled: is_running,
                     has_background: true,
-                    background: Some(rgb(theme.bg_hover)),
-                    hover_background: Some(rgb(theme.bg_panel)),
+                    background: Some(crate::helpers::host_tools_icon_bg(tokens)),
+                    hover_background: Some(crate::helpers::host_tools_hover_bg(tokens)),
                     idle_opacity: 1.0,
                     ..oxideterm_gpui_ui::button::IconButtonOptions::compact(22.0)
                 },
@@ -795,8 +795,8 @@ impl HostToolsEntity {
                     size: 22.0,
                     disabled: is_running,
                     has_background: true,
-                    background: Some(rgb(theme.bg_hover)),
-                    hover_background: Some(rgb(theme.bg_panel)),
+                    background: Some(crate::helpers::host_tools_icon_bg(tokens)),
+                    hover_background: Some(crate::helpers::host_tools_hover_bg(tokens)),
                     idle_opacity: 1.0,
                     ..oxideterm_gpui_ui::button::IconButtonOptions::compact(22.0)
                 },
@@ -894,8 +894,8 @@ impl HostToolsEntity {
                     size: 20.0,
                     disabled: is_running,
                     has_background: true,
-                    background: Some(rgb(theme.bg_hover)),
-                    hover_background: Some(rgb(theme.bg_panel)),
+                    background: Some(crate::helpers::host_tools_icon_bg(tokens)),
+                    hover_background: Some(crate::helpers::host_tools_hover_bg(tokens)),
                     idle_opacity: 1.0,
                     ..oxideterm_gpui_ui::button::IconButtonOptions::compact(20.0)
                 },
@@ -992,8 +992,8 @@ impl HostToolsEntity {
                     size: 20.0,
                     disabled: is_running,
                     has_background: true,
-                    background: Some(rgb(theme.bg_hover)),
-                    hover_background: Some(rgb(theme.bg_panel)),
+                    background: Some(crate::helpers::host_tools_icon_bg(tokens)),
+                    hover_background: Some(crate::helpers::host_tools_hover_bg(tokens)),
                     idle_opacity: 1.0,
                     ..oxideterm_gpui_ui::button::IconButtonOptions::compact(20.0)
                 },
@@ -1071,7 +1071,7 @@ impl HostToolsEntity {
             .pb_3()
             .pt_2()
             .border_t_1()
-            .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
+            .border_color(crate::helpers::host_tools_divider(tokens))
             .flex()
             .flex_col()
             .gap_1()
@@ -1119,13 +1119,9 @@ impl HostToolsEntity {
         let theme = tokens.ui;
         let expanded = self.ui.host_tmux_expanded_window_id.as_deref() == Some(window.id.as_str());
         let window_id = window.id.clone();
-        div()
+        crate::helpers::host_tools_inset_card(div(), tokens)
             .id((gpui::ElementId::from("host-tmux-window"), window.id.clone()))
             .mt_1()
-            .rounded(px(tokens.radii.md))
-            .border_1()
-            .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
-            .bg(rgb(theme.bg_panel))
             .overflow_hidden()
             .child(
                 div()
@@ -1135,7 +1131,7 @@ impl HostToolsEntity {
                     .items_center()
                     .gap_2()
                     .cursor_pointer()
-                    .hover(|row| row.bg(rgb(theme.bg_hover)))
+                    .hover(|row| row.bg(crate::helpers::host_tools_soft_hover_bg(tokens)))
                     .child(
                         div()
                             .min_w_0()
@@ -1188,7 +1184,7 @@ impl HostToolsEntity {
             .when(expanded, |card| {
                 let mut body = div()
                     .border_t_1()
-                    .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA));
+                    .border_color(crate::helpers::host_tools_divider(tokens));
                 // Pane rows stay lazy so collapsed windows do not allocate action closures.
                 for pane in snapshot.panes.iter().filter(|p| p.window_id == window.id) {
                     body = body.child(self.render_host_tmux_pane_detail(

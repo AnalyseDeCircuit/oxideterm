@@ -177,6 +177,7 @@
     "cmd_open_connection_manager": "開啟連線管理器",
     "cmd_theme_next": "下一個主題",
     "cmd_theme_prev": "上一個主題",
+    "cmd_switch_ui_style": "切換外觀風格（經典 / 現代）",
     "cmd_font_increase": "增大字體",
     "cmd_font_decrease": "減小字體",
     "cmd_font_reset": "重設字體大小",

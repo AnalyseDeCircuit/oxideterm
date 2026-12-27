@@ -1018,7 +1018,9 @@ impl FileManagerView {
                         },
                         cx,
                     )
-                    .bg(file_manager_bg(self.tokens.ui.bg_sunken, has_background)),
+                    .when(!self.tokens.is_modern_shell(), |el| {
+                        el.bg(file_manager_bg(self.tokens.ui.bg_sunken, has_background))
+                    }),
                     |this, cx| {
                         this.file_manager.update(cx, |file_manager, cx| {
                             file_manager.focused_input = Some(FileManagerInput::DialogValue);
@@ -1082,7 +1084,9 @@ impl FileManagerView {
                         },
                         cx,
                     )
-                    .bg(file_manager_bg(self.tokens.ui.bg_sunken, has_background)),
+                    .when(!self.tokens.is_modern_shell(), |el| {
+                        el.bg(file_manager_bg(self.tokens.ui.bg_sunken, has_background))
+                    }),
                     |this, cx| {
                         this.file_manager.update(cx, |file_manager, cx| {
                             file_manager.focused_input = Some(FileManagerInput::DialogValue);

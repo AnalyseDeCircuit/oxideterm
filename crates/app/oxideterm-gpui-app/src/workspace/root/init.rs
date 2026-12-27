@@ -1204,6 +1204,7 @@ impl WorkspaceApp {
                 settings,
                 version_migration.open,
             ),
+            modern_ui_prompt_initial_style: settings.appearance.ui_style,
             version_migration,
             onboarding: OnboardingState::from_settings(settings),
             onboarding_view,

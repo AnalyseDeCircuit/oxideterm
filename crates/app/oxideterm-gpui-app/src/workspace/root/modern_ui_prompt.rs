@@ -17,6 +17,20 @@ impl WorkspaceApp {
             && !version_migration_open
     }
 
+    pub(in crate::workspace) fn open_modern_ui_prompt_from_palette(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        if self.onboarding_disclaimer_locked() {
+            return;
+        }
+        self.prepare_modal_interaction_boundary(cx);
+        self.modern_ui_prompt_initial_style = self.settings_store.settings().appearance.ui_style;
+        self.modern_ui_prompt_open = true;
+        self.needs_active_pane_focus = false;
+        cx.notify();
+    }
+
     pub(in crate::workspace) fn modern_ui_prompt_visible(&self) -> bool {
         self.modern_ui_prompt_open
             && !self.app_lock.locked
@@ -71,7 +85,7 @@ impl WorkspaceApp {
         }
         match event.keystroke.key.as_str() {
             "escape" => {
-                self.finish_modern_ui_prompt(UiStyle::Classic, cx);
+                self.finish_modern_ui_prompt(self.modern_ui_prompt_initial_style, cx);
                 true
             }
             "enter" => {
@@ -117,7 +131,7 @@ impl WorkspaceApp {
                     this.finish_modern_ui_prompt(UiStyle::Modern, cx);
                 })),
                 on_dismiss: Box::new(cx.listener(|this, _, _, cx| {
-                    this.finish_modern_ui_prompt(UiStyle::Classic, cx);
+                    this.finish_modern_ui_prompt(this.modern_ui_prompt_initial_style, cx);
                 })),
             },
         )

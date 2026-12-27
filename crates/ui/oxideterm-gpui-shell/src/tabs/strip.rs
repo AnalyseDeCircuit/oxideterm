@@ -108,6 +108,12 @@ impl MeasuredTabStrip {
         }
     }
 
+    /// True when the strip is at its leading scroll edge and not actively dragging.
+    pub fn leading_edge_settled(&self) -> bool {
+        let scroll_x = f32::from(-self.state.scroll_handle.offset().x);
+        scroll_x <= 1.0 && !self.state.drag.as_ref().is_some_and(|drag| drag.active)
+    }
+
     pub fn live_tab_at(&self, position: Point<Pixels>) -> Option<TabId> {
         let viewport = self.state.scroll_handle.bounds();
         if !viewport.contains(&position) {
@@ -481,7 +487,7 @@ impl Render for MeasuredTabStrip {
             .flex()
             .flex_row()
             .items_center()
-            .pl(px(if modern {
+            .pl(px(if modern && !in_titlebar {
                 tokens.metrics.tabbar_leading_offset.max(10.0)
             } else {
                 tokens.metrics.tabbar_leading_offset
@@ -498,7 +504,7 @@ impl Render for MeasuredTabStrip {
                     cx.notify();
                 }
             }))
-            .on_scroll(cx.listener(move |this, event: &ScrollEvent, _window, cx| {
+            .on_scroll(cx.listener(move |this, event: &ScrollEvent, window, cx| {
                 let max = (this.content_width
                     - f32::from(this.state.scroll_handle.bounds().size.width))
                 .max(0.);
@@ -515,7 +521,12 @@ impl Render for MeasuredTabStrip {
                     tabbar_scroll_x_after_wheel(current, delta, max)
                 };
                 if (current - next).abs() >= 0.01 {
+                    let was_settled = current <= 1.0;
+                    let now_settled = next <= 1.0;
                     this.state.set_offset(next, max);
+                    if was_settled != now_settled {
+                        (this.dispatch)(ShellTabRequest::DragChanged, window, cx);
+                    }
                     cx.notify()
                 }
                 if delta != 0. || max <= 1. {
@@ -618,7 +629,7 @@ impl Render for MeasuredTabStrip {
             let tab_group = gpui::SharedString::from(format!("workspace-tab-group-{}", tab_id.0));
             let next_tab_active = next_is_active[item_index];
             let modern_tab_radius = if in_titlebar {
-                8.0
+                tokens.radii.modern_row()
             } else {
                 (sheet_radius - 4.0).max(8.0)
             };
@@ -631,6 +642,8 @@ impl Render for MeasuredTabStrip {
             };
             let modern_tab_border = if show_reconnect_progress {
                 rgb(theme.warning)
+            } else if in_titlebar {
+                crate::frame::modern_sheet_border_and_seam(&tokens, !frame.translucent).0
             } else {
                 rgba((theme.border_strong << 8) | if theme.is_light() { 0x48 } else { 0x28 })
             };

@@ -89,7 +89,9 @@ fn panel_frame(
         } else {
             rgb(tokens.ui.border)
         })
-        .bg(if has_background {
+        .bg(if modern {
+            rgba(0x00000000)
+        } else if has_background {
             rgba((tokens.ui.bg << 8) | oxideterm_gpui_ui::theme_glass_card_background_alpha(tokens))
         } else {
             rgb(tokens.ui.bg)

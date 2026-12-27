@@ -903,6 +903,7 @@ fn desktop_command(command: palette_catalog::Command) -> Option<PaletteAction> {
         C::ShowShortcuts => PaletteAction::Keybinding("app.showShortcuts"),
         C::ShowWelcome => PaletteAction::ShowWelcome,
         C::ShowVersionMigration => PaletteAction::ShowVersionMigration,
+        C::ShowUiStylePrompt => PaletteAction::ShowUiStylePrompt,
         _ => return None,
     })
 }

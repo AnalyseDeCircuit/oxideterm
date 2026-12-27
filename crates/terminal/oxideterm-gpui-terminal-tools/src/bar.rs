@@ -225,7 +225,11 @@ impl BarView {
                         .flex()
                         .items_center()
                         .gap(px(4.0))
-                        .rounded(px(self.tokens.radii.md))
+                        .rounded(px(if self.tokens.is_modern_shell() {
+                            self.tokens.radii.modern_capsule(22.0)
+                        } else {
+                            self.tokens.radii.md
+                        }))
                         .border_1()
                         .border_color(rgba((theme.accent << 8) | 0x4d))
                         .bg(rgba((theme.accent << 8) | 0x20))
@@ -340,7 +344,11 @@ impl BarView {
                                     .flex()
                                     .items_center()
                                     .gap(px(4.0))
-                                    .rounded(px(self.tokens.radii.md))
+                                    .rounded(px(if self.tokens.is_modern_shell() {
+                                        self.tokens.radii.modern_capsule(22.0)
+                                    } else {
+                                        self.tokens.radii.md
+                                    }))
                                     .border_1()
                                     .border_color(rgba((theme.accent << 8) | 0x4d))
                                     .bg(rgba((theme.accent << 8) | 0x20))
@@ -441,7 +449,11 @@ impl BarView {
                                     .flex()
                                     .items_center()
                                     .gap(px(4.0))
-                                    .rounded(px(self.tokens.radii.md))
+                                    .rounded(px(if self.tokens.is_modern_shell() {
+                                        self.tokens.radii.modern_capsule(22.0)
+                                    } else {
+                                        self.tokens.radii.md
+                                    }))
                                     .border_1()
                                     .border_color(rgba((theme.error << 8) | 0x4d))
                                     .bg(rgba((theme.error << 8) | 0x1a))

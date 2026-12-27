@@ -177,6 +177,7 @@
     "cmd_open_connection_manager": "연결 관리자 열기",
     "cmd_theme_next": "다음 테마",
     "cmd_theme_prev": "이전 테마",
+    "cmd_switch_ui_style": "외관 스타일 전환 (클래식 / 모던)",
     "cmd_font_increase": "글꼴 크기 키우기",
     "cmd_font_decrease": "글꼴 크기 줄이기",
     "cmd_font_reset": "글꼴 크기 초기화",

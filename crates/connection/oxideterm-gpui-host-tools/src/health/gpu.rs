@@ -56,7 +56,7 @@ impl HostToolsEntity {
                     .flex_col()
                     .gap_2()
                     .border_b_1()
-                    .border_color(rgba((tokens.ui.border << 8) | MONITOR_BORDER_ALPHA))
+                    .border_color(crate::helpers::host_tools_divider(tokens))
                     .when_some(summary, |header, summary| header.child(summary))
                     .child(status),
             )
@@ -350,8 +350,12 @@ impl HostToolsEntity {
             .items_center()
             .gap_2()
             .border_b_1()
-            .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
-            .bg(oxideterm_gpui_ui::control_soft_fill_color(tokens))
+            .border_color(crate::helpers::host_tools_divider(tokens))
+            .bg(if tokens.is_modern_shell() {
+                rgb(theme.bg)
+            } else {
+                oxideterm_gpui_ui::control_soft_fill_color(tokens)
+            })
             .text_size(px(tokens.metrics.ui_text_2xs))
             .text_color(rgb(theme.text_muted))
             .child(
@@ -408,13 +412,14 @@ impl HostToolsEntity {
             _ => percent_text(device.memory_utilization_percent),
         };
 
+        let row_hover = crate::helpers::host_tools_soft_hover_bg(tokens);
         div()
             .w_full()
             .min_w_0()
             .border_b_1()
-            .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
+            .border_color(crate::helpers::host_tools_divider(tokens))
             .cursor_pointer()
-            .hover(|row| row.bg(rgb(theme.bg_hover)))
+            .hover(move |row| row.bg(row_hover))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _event, _window, cx| {

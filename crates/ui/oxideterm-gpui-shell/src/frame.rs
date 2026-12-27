@@ -4,6 +4,37 @@ use gpui::{
     prelude::*, px,
 };
 
+/// Shared Modern workbench sheet outer border and internal split hairline,
+/// smoothly blended across background luminance so light/dark crossfades stay
+/// continuous and titlebar tabs match the sheet's vertical edge seamlessly.
+pub(crate) fn modern_sheet_border_and_seam(
+    tokens: &oxideterm_theme::ThemeTokens,
+    solid_chrome: bool,
+) -> (gpui::Rgba, gpui::Rgba) {
+    let r = ((tokens.ui.bg >> 16) & 0xff) as f32 / 255.0;
+    let g = ((tokens.ui.bg >> 8) & 0xff) as f32 / 255.0;
+    let b = (tokens.ui.bg & 0xff) as f32 / 255.0;
+    let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    let light_t = ((luma - 0.18) / (0.65 - 0.18)).clamp(0.0, 1.0);
+    let mix = |dark: gpui::Rgba, light: gpui::Rgba| gpui::Rgba {
+        r: dark.r + (light.r - dark.r) * light_t,
+        g: dark.g + (light.g - dark.g) * light_t,
+        b: dark.b + (light.b - dark.b) * light_t,
+        a: dark.a + (light.a - dark.a) * light_t,
+    };
+    let border = mix(
+        gpui::rgba(0xffffff1c),
+        gpui::rgba((tokens.ui.border_strong << 8) | 0xb3),
+    );
+    // Keep the internal split hairline noticeably softer than the outer
+    // sheet rim while staying legible when both panes share `theme.bg`.
+    let seam = mix(
+        gpui::rgba(if solid_chrome { 0xffffff14 } else { 0xffffff0e }),
+        gpui::rgba((tokens.ui.border_strong << 8) | if solid_chrome { 0x66 } else { 0x38 }),
+    );
+    (border, seam)
+}
+
 pub struct WorkspaceShell {
     focus: FocusHandle,
     frame: Box<FrameSource>,
@@ -157,35 +188,7 @@ impl Render for WorkspaceShell {
         let nav_on_left = !env.swap_sidebars && (left_rail.is_some() || left.drawer.is_some());
         let nav_on_right = env.swap_sidebars && (right_rail.is_some() || right.drawer.is_some());
         let sheet_bg = gpui::rgb(env.tokens.ui.bg);
-        let (sheet_border, internal_seam) = {
-            // Blend smoothly across luminance instead of snapping at `is_light()` so
-            // light/dark appearance crossfades animate the sheet rim and internal
-            // split hairline without a jump.
-            let r = ((env.tokens.ui.bg >> 16) & 0xff) as f32 / 255.0;
-            let g = ((env.tokens.ui.bg >> 8) & 0xff) as f32 / 255.0;
-            let b = (env.tokens.ui.bg & 0xff) as f32 / 255.0;
-            let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-            let light_t = ((luma - 0.18) / (0.65 - 0.18)).clamp(0.0, 1.0);
-            let mix = |dark: gpui::Rgba, light: gpui::Rgba| gpui::Rgba {
-                r: dark.r + (light.r - dark.r) * light_t,
-                g: dark.g + (light.g - dark.g) * light_t,
-                b: dark.b + (light.b - dark.b) * light_t,
-                a: dark.a + (light.a - dark.a) * light_t,
-            };
-            let border = mix(
-                gpui::rgba(0xffffff1c),
-                gpui::rgba((env.tokens.ui.border_strong << 8) | 0xb3),
-            );
-            // Keep the internal split hairline noticeably softer than the outer
-            // sheet rim while staying legible when both panes share `theme.bg`.
-            let seam = mix(
-                gpui::rgba(if solid_chrome { 0xffffff14 } else { 0xffffff0e }),
-                gpui::rgba(
-                    (env.tokens.ui.border_strong << 8) | if solid_chrome { 0x66 } else { 0x38 },
-                ),
-            );
-            (border, seam)
-        };
+        let (sheet_border, internal_seam) = modern_sheet_border_and_seam(&env.tokens, solid_chrome);
         let main_content = div()
             .flex_1()
             .debug_selector(|| "workspace-main-content".into())
@@ -217,12 +220,17 @@ impl Render for WorkspaceShell {
                 .flex_row()
                 .overflow_hidden()
                 // Run flush to the window's right and bottom edges; round only
-                // the inner corner where the workbench meets docked navigation.
-                .when(nav_on_left, |sheet| {
+                // the inner corner where the workbench meets docked navigation,
+                // unless the active first tab sits flush above it and absorbs
+                // that corner into one continuous vertical left edge.
+                .when(nav_on_left && !slots.flush_active_leading_tab, |sheet| {
                     sheet
                         .rounded_tl(px(sheet_radius))
                         .clip_rounded()
                         .border_l_1()
+                })
+                .when(nav_on_left && slots.flush_active_leading_tab, |sheet| {
+                    sheet.border_l_1()
                 })
                 .when(nav_on_right, |sheet| {
                     sheet

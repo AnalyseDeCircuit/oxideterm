@@ -372,7 +372,7 @@ fn render_monitoring_disabled(
                 .px_3()
                 .py_1()
                 .rounded(px(if modern {
-                    render.tokens.radii.md
+                    render.tokens.radii.modern_row()
                 } else {
                     render.tokens.radii.md
                 }))

@@ -57,12 +57,12 @@ impl HostToolsEntity {
                         background: Some(if danger {
                             rgba((theme.error << 8) | MONITOR_TINT_ALPHA)
                         } else {
-                            rgb(theme.bg_hover)
+                            crate::helpers::host_tools_icon_bg(tokens)
                         }),
                         hover_background: Some(if danger {
                             rgba((theme.error << 8) | 0x30)
                         } else {
-                            rgb(theme.bg_panel)
+                            crate::helpers::host_tools_hover_bg(tokens)
                         }),
                         idle_opacity: 1.0,
                         ..oxideterm_gpui_ui::button::IconButtonOptions::compact(22.0)
@@ -467,8 +467,12 @@ impl HostToolsEntity {
                                         oxideterm_gpui_ui::button::IconButtonOptions {
                                             size: 24.0,
                                             has_background: true,
-                                            background: Some(rgb(theme.bg_hover)),
-                                            hover_background: Some(rgb(theme.bg_panel)),
+                                            background: Some(crate::helpers::host_tools_icon_bg(
+                                                tokens,
+                                            )),
+                                            hover_background: Some(
+                                                crate::helpers::host_tools_hover_bg(tokens),
+                                            ),
                                             idle_opacity: 1.0,
                                             ..oxideterm_gpui_ui::button::IconButtonOptions::compact(
                                                 24.0,

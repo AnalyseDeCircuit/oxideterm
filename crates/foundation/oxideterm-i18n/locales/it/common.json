@@ -179,6 +179,7 @@
     "cmd_open_connection_manager": "Apri gestore connessioni",
     "cmd_theme_next": "Tema successivo",
     "cmd_theme_prev": "Tema precedente",
+    "cmd_switch_ui_style": "Cambia stile aspetto (Classico / Moderno)",
     "cmd_font_increase": "Aumenta dimensione carattere",
     "cmd_font_decrease": "Riduci dimensione carattere",
     "cmd_font_reset": "Reimposta dimensione carattere",

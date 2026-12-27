@@ -57,7 +57,7 @@ impl HostToolsEntity {
             .flex_col()
             .gap_2()
             .border_b_1()
-            .border_color(rgba((tokens.ui.border << 8) | MONITOR_BORDER_ALPHA))
+            .border_color(crate::helpers::host_tools_divider(tokens))
             .child(self.render_mux_tabs(cx, tokens))
             .child(self.render_host_tmux_search(search_ime, tokens, i18n, cx))
             .child(self.render_mux_status_row(
@@ -222,8 +222,8 @@ impl HostToolsEntity {
                                 size: 24.0,
                                 disabled: self.mux_action_running(),
                                 has_background: true,
-                                background: Some(rgb(theme.bg_hover)),
-                                hover_background: Some(rgb(theme.bg_panel)),
+                                background: Some(crate::helpers::host_tools_icon_bg(tokens)),
+                                hover_background: Some(crate::helpers::host_tools_hover_bg(tokens)),
                                 idle_opacity: 1.0,
                                 ..oxideterm_gpui_ui::button::IconButtonOptions::compact(24.0)
                             },
@@ -257,8 +257,8 @@ impl HostToolsEntity {
                             size: 24.0,
                             disabled: default_attach.is_none() || !terminal_available,
                             has_background: true,
-                            background: Some(rgb(theme.bg_hover)),
-                            hover_background: Some(rgb(theme.bg_panel)),
+                            background: Some(crate::helpers::host_tools_icon_bg(tokens)),
+                            hover_background: Some(crate::helpers::host_tools_hover_bg(tokens)),
                             idle_opacity: 1.0,
                             ..oxideterm_gpui_ui::button::IconButtonOptions::compact(24.0)
                         },
@@ -412,8 +412,8 @@ impl HostToolsEntity {
                     oxideterm_gpui_ui::button::IconButtonOptions {
                         size: 18.0,
                         has_background: true,
-                        background: Some(rgb(theme.bg_hover)),
-                        hover_background: Some(rgb(theme.bg_panel)),
+                        background: Some(crate::helpers::host_tools_icon_bg(tokens)),
+                        hover_background: Some(crate::helpers::host_tools_hover_bg(tokens)),
                         idle_opacity: 1.0,
                         ..oxideterm_gpui_ui::button::IconButtonOptions::compact(18.0)
                     },
@@ -570,9 +570,9 @@ impl HostToolsEntity {
             .w_full()
             .min_w_0()
             .border_b_1()
-            .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
+            .border_color(crate::helpers::host_tools_divider(tokens))
             .cursor_pointer()
-            .hover(|row| row.bg(rgb(theme.bg_hover)))
+            .hover(|row| row.bg(crate::helpers::host_tools_soft_hover_bg(tokens)))
             .child(
                 div()
                     .w_full()
@@ -613,8 +613,8 @@ impl HostToolsEntity {
                             size: 22.0,
                             disabled: attach_command.is_none() || !terminal_available,
                             has_background: true,
-                            background: Some(rgb(theme.bg_hover)),
-                            hover_background: Some(rgb(theme.bg_panel)),
+                            background: Some(crate::helpers::host_tools_icon_bg(tokens)),
+                            hover_background: Some(crate::helpers::host_tools_hover_bg(tokens)),
                             idle_opacity: 1.0,
                             ..oxideterm_gpui_ui::button::IconButtonOptions::compact(22.0)
                         },
@@ -931,8 +931,8 @@ impl HostToolsEntity {
                         size: 22.0,
                         disabled: command.is_none() || !terminal_available,
                         has_background: true,
-                        background: Some(rgb(theme.bg_hover)),
-                        hover_background: Some(rgb(theme.bg_panel)),
+                        background: Some(crate::helpers::host_tools_icon_bg(tokens)),
+                        hover_background: Some(crate::helpers::host_tools_hover_bg(tokens)),
                         idle_opacity: 1.0,
                         ..oxideterm_gpui_ui::button::IconButtonOptions::compact(22.0)
                     },
@@ -986,11 +986,11 @@ impl HostToolsEntity {
             .w_full()
             .min_w_0()
             .border_b_1()
-            .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
+            .border_color(crate::helpers::host_tools_divider(tokens))
             .when(show_chevron, |outer| {
                 outer
                     .cursor_pointer()
-                    .hover(|hovered| hovered.bg(rgb(theme.bg_hover)))
+                    .hover(|hovered| hovered.bg(crate::helpers::host_tools_soft_hover_bg(tokens)))
             })
             .when(show_chevron, |outer| {
                 let key = key.clone();

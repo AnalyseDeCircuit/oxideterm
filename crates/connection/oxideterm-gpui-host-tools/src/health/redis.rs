@@ -693,7 +693,7 @@ impl HostToolsEntity {
                     .flex_col()
                     .gap_2()
                     .border_b_1()
-                    .border_color(rgba((tokens.ui.border << 8) | MONITOR_BORDER_ALPHA))
+                    .border_color(crate::helpers::host_tools_divider(tokens))
                     .child(self.render_host_redis_endpoints(
                         snapshot.endpoints,
                         snapshot.selected_endpoint,
@@ -754,6 +754,7 @@ impl HostToolsEntity {
                     ResourceRedisEndpointKind::Docker => format!("Docker · {}", endpoint.target),
                     ResourceRedisEndpointKind::Podman => format!("Podman · {}", endpoint.target),
                 };
+                let modern = tokens.is_modern_shell();
                 div()
                     .id(host_tools_row_id(
                         "host-redis-endpoint",
@@ -767,18 +768,29 @@ impl HostToolsEntity {
                     .flex()
                     .items_center()
                     .gap_1()
-                    .rounded(px(tokens.radii.md))
+                    .rounded(px(crate::helpers::host_tools_chip_radius(tokens)))
                     .border_1()
-                    .border_color(rgba(if active {
-                        (theme.accent << 8) | MONITOR_BORDER_ALPHA
+                    .border_color(if active {
+                        rgba((theme.accent << 8) | if modern { 0x45 } else { MONITOR_BORDER_ALPHA })
+                    } else if modern {
+                        oxideterm_gpui_ui::control_border_color(tokens)
                     } else {
-                        (theme.border << 8) | MONITOR_BORDER_ALPHA
-                    }))
+                        rgba((theme.border << 8) | MONITOR_BORDER_ALPHA)
+                    })
                     .when(active, |chip| {
-                        chip.bg(rgba((theme.bg_panel << 8) | MONITOR_TINT_ALPHA))
+                        chip.bg(if modern {
+                            crate::helpers::host_tools_chip_bg(tokens, true)
+                        } else {
+                            rgba((theme.bg_panel << 8) | MONITOR_TINT_ALPHA)
+                        })
+                    })
+                    .when(!active && modern, |chip| {
+                        chip.bg(crate::helpers::host_tools_chip_bg(tokens, false))
                     })
                     .cursor_pointer()
-                    .hover(|chip| chip.bg(rgb(theme.bg_hover)))
+                    .when(!active || !modern, |chip| {
+                        chip.hover(|chip| chip.bg(crate::helpers::host_tools_soft_hover_bg(tokens)))
+                    })
                     .child(render_lucide_icon(
                         icon,
                         12.0,
@@ -950,12 +962,12 @@ impl HostToolsEntity {
                     oxideterm_gpui_ui::button::IconButtonOptions {
                         size: 24.0,
                         has_background: true,
-                        background: Some(rgb(if show_all_databases {
-                            theme.bg_panel
+                        background: Some(if show_all_databases {
+                            crate::helpers::host_tools_chip_bg(tokens, true)
                         } else {
-                            theme.bg_hover
-                        })),
-                        hover_background: Some(rgb(theme.bg_panel)),
+                            crate::helpers::host_tools_icon_bg(tokens)
+                        }),
+                        hover_background: Some(crate::helpers::host_tools_hover_bg(tokens)),
                         idle_opacity: 1.0,
                         ..oxideterm_gpui_ui::button::IconButtonOptions::compact(24.0)
                     },
@@ -1161,9 +1173,9 @@ impl HostToolsEntity {
             .items_center()
             .gap_1()
             .border_b_1()
-            .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
+            .border_color(crate::helpers::host_tools_divider(tokens))
             .when(row.expandable || row.is_key, |row| row.cursor_pointer())
-            .hover(|row| row.bg(rgb(theme.bg_hover)))
+            .hover(|row| row.bg(crate::helpers::host_tools_soft_hover_bg(tokens)))
             .when_some(chevron, |element, chevron| {
                 let toggle_path = path.clone();
                 element.child(

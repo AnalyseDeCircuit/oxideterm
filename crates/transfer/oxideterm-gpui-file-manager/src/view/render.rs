@@ -892,8 +892,10 @@ impl FileManagerView {
             .h_full()
             .px(px(0.0))
             .border_0()
+            .rounded_none()
             .bg(rgba(0x00000000))
-            .text_size(px(FILE_MANAGER_TEXT_XS));
+            .text_size(px(FILE_MANAGER_TEXT_XS))
+            .line_height(px(18.0));
 
         // The shared primitive keeps address completion geometry out of the render update path.
         self.text_input_with_workspace_ime(
