@@ -59,10 +59,13 @@ impl TerminalSearchBar<'_> {
             active_match,
         } = self;
         let theme = tokens.ui;
-        let input_height = search_input_height(
-            editor.read(cx).buffer().line_count(),
-            editor.read(cx).line_height(),
-        );
+        let input = editor.read(cx);
+        let lines = input.buffer().line_count();
+        let line_height = input.line_height();
+        let input_height = search_input_height(lines, line_height);
+        // The inline editor paints from its viewport origin. Center that viewport,
+        // keeping the caret, IME anchor and placeholder on the same baseline.
+        let padding_y = (input_height - lines.max(1) as f32 * line_height).max(0.0) / 2.0;
         let active_match = active_match.filter(|index| *index < match_count);
         let navigation_disabled = !has_query || match_count == 0;
         let result_label = if invalid_pattern {
@@ -117,6 +120,7 @@ impl TerminalSearchBar<'_> {
                             .min_w(px(160.0))
                             .max_w_full()
                             .h(px(input_height))
+                            .py(px(padding_y))
                             .capture_any_mouse_down(cx.listener(move |this, _, window, cx| {
                                 dispatch(this, TerminalSearchAction::Focus, window, cx);
                             }))
