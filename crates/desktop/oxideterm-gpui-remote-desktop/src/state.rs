@@ -9,6 +9,7 @@ use std::{
 
 use gpui::{DevicePixels, DynamicTexture, RenderImage, size};
 use image::{Frame as ImageFrame, RgbaImage};
+use oxideterm_remote_desktop::graphics::Draw;
 use oxideterm_remote_desktop::{
     NegotiatedCapabilities, RemoteDesktopCursorShape, RemoteDesktopErrorCategory,
     RemoteDesktopFrame, RemoteDesktopFrameCompression, RemoteDesktopFrameFormat,
@@ -178,12 +179,14 @@ struct RemoteDesktopRendererUploadState {
 
 #[derive(Clone, Debug)]
 pub(crate) struct RemoteDesktopTextureUpdate {
+    draw: Option<Draw>,
     sequence_ids: Vec<u64>,
     pub(crate) rect: RemoteDesktopRect,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct RemoteDesktopTextureUpload {
+    pub(crate) draw: Option<Draw>,
     pub(crate) sequence_ids: Vec<u64>,
     pub(crate) rect: RemoteDesktopRect,
     pub(crate) bytes: Arc<Vec<u8>>,
@@ -229,6 +232,12 @@ impl RemoteDesktopFrameSurface {
         }
     }
 
+    pub(crate) fn invalidate_renderer(&self) {
+        if let Ok(mut state) = self.renderer_upload_state.lock() {
+            state.confirmed_resource_generation = None;
+        }
+    }
+
     pub(crate) fn pending_texture_uploads(
         &self,
         renderer_resource_generation: u64,
@@ -252,6 +261,7 @@ impl RemoteDesktopFrameSurface {
                 return Arc::default();
             };
             if prepared_uploads.len() == 1
+                && prepared_uploads[0].draw.is_none()
                 && is_full_frame_rect(self.size, prepared_uploads[0].rect)
             {
                 // Initial frames are already immutable upload snapshots. Bind
@@ -271,6 +281,7 @@ impl RemoteDesktopFrameSurface {
                 .flat_map(|update| update.sequence_ids.iter().copied())
                 .collect();
             return Arc::new(vec![RemoteDesktopTextureUpload {
+                draw: None,
                 sequence_ids,
                 rect,
                 bytes: Arc::clone(&backing_bytes),
@@ -377,11 +388,13 @@ impl CachedRemoteDesktopFrameImage {
         )));
         let full_rect = RemoteDesktopRect::new(0, 0, frame_size.width, frame_size.height);
         let pending_texture_updates = Arc::new(Mutex::new(vec![RemoteDesktopTextureUpdate {
+            draw: None,
             sequence_ids: vec![0],
             rect: full_rect,
         }]));
         let prepared_texture_uploads =
             Arc::new(Mutex::new(Arc::new(vec![RemoteDesktopTextureUpload {
+                draw: None,
                 sequence_ids: vec![0],
                 rect: full_rect,
                 bytes: Arc::clone(&shared_bytes),
@@ -441,10 +454,12 @@ impl CachedRemoteDesktopFrameImage {
             let old_backing = std::mem::replace(&mut *backing_bytes, Arc::clone(&shared_bytes));
             pending_updates.clear();
             pending_updates.push(RemoteDesktopTextureUpdate {
+                draw: None,
                 sequence_ids: vec![sequence_id],
                 rect: full_rect,
             });
             *prepared_uploads = Arc::new(vec![RemoteDesktopTextureUpload {
+                draw: None,
                 sequence_ids: vec![sequence_id],
                 rect: full_rect,
                 bytes: shared_bytes,
@@ -479,18 +494,19 @@ impl CachedRemoteDesktopFrameImage {
                 *prepared = Arc::default();
             }
         }
-        if !copy_update_to_bgra_backing(
-            Arc::make_mut(&mut *bytes).as_mut_slice(),
-            self.size.width,
-            update,
-            normalized,
-        ) {
+        let backing = Arc::make_mut(&mut *bytes).as_mut_slice();
+        let applied = match update.draw {
+            Some(draw) => draw.apply(backing, self.size, update.rect),
+            None => copy_update_to_bgra_backing(backing, self.size.width, update, normalized),
+        };
+        if !applied {
             return None;
         }
         drop(bytes);
         let sequence = self.next_texture_update_sequence;
         self.next_texture_update_sequence = sequence.saturating_add(1);
         if let [full] = pending.as_mut_slice()
+            && full.draw.is_none()
             && is_full_frame_rect(self.size, full.rect)
         {
             // A late acknowledgement of the previous full upload must not
@@ -502,8 +518,19 @@ impl CachedRemoteDesktopFrameImage {
                 slot.recycle_frame_buffer(std::mem::take(&mut update.bytes));
             }
         } else {
-            push_pending_texture_update(&mut pending, sequence, update.size, update.rect);
-            if normalized {
+            push_pending_texture_update(
+                &mut pending,
+                sequence,
+                update.size,
+                update.rect,
+                update.draw,
+            );
+            if update.draw.is_none()
+                && (normalized || update.format == RemoteDesktopFrameFormat::Bgra8)
+            {
+                if !normalized {
+                    convert_framebuffer_bytes_to_gpui_bgra(&mut update.bytes, update.format);
+                }
                 delivery
                     .regions
                     .push((sequence, std::mem::take(&mut update.bytes)));
@@ -520,6 +547,10 @@ impl CachedRemoteDesktopFrameImage {
             return;
         };
         simplify_pending_texture_regions(&mut pending, self.size);
+        let ordered = pending.iter().any(|u| u.draw.is_some());
+        let previous = ordered
+            .then(|| self.prepared_texture_uploads.lock().ok().map(|p| p.clone()))
+            .flatten();
         let mut uploads = Vec::with_capacity(pending.len());
         for index in 0..pending.len() {
             let update = &pending[index];
@@ -527,6 +558,56 @@ impl CachedRemoteDesktopFrameImage {
             let Some(&sequence) = update.sequence_ids.iter().max() else {
                 continue;
             };
+            if ordered {
+                // A later copy may sample an earlier upload even if a subsequent
+                // fill overwrites it. Only immutable original pixels are safe.
+                if let Some(old) = previous
+                    .as_ref()
+                    .and_then(|list| list.iter().find(|u| u.sequence_ids == update.sequence_ids))
+                {
+                    uploads.push(old.clone());
+                    continue;
+                }
+                let bytes = if update.draw.is_some() {
+                    Arc::default()
+                } else if let Some(source) =
+                    delivery.regions.iter().position(|(id, _)| *id == sequence)
+                {
+                    Arc::new(delivery.regions.swap_remove(source).1)
+                } else {
+                    // Previously coalesced regions no longer have ordered inputs.
+                    let sequence = pending
+                        .iter()
+                        .flat_map(|u| &u.sequence_ids)
+                        .copied()
+                        .max()
+                        .unwrap();
+                    let rect = RemoteDesktopRect::new(0, 0, self.size.width, self.size.height);
+                    pending.clear();
+                    pending.push(RemoteDesktopTextureUpdate {
+                        draw: None,
+                        sequence_ids: vec![sequence],
+                        rect,
+                    });
+                    uploads.clear();
+                    uploads.push(RemoteDesktopTextureUpload {
+                        draw: None,
+                        sequence_ids: vec![sequence],
+                        rect,
+                        bytes: backing.clone(),
+                        renderer_resource_generation: None,
+                    });
+                    break;
+                };
+                uploads.push(RemoteDesktopTextureUpload {
+                    draw: update.draw,
+                    sequence_ids: vec![sequence],
+                    rect,
+                    bytes,
+                    renderer_resource_generation: None,
+                });
+                continue;
+            }
             // A bounding rectangle can overlap another region after coalescing.
             // In that case only the final backing contains authoritative pixels.
             let direct = update.sequence_ids.len() == 1
@@ -552,6 +633,7 @@ impl CachedRemoteDesktopFrameImage {
             ids.clear();
             ids.push(sequence);
             uploads.push(RemoteDesktopTextureUpload {
+                draw: None,
                 sequence_ids: vec![sequence],
                 rect,
                 bytes,
@@ -561,10 +643,13 @@ impl CachedRemoteDesktopFrameImage {
         drop(pending);
         drop(backing);
         if let Some(slot) = delivery.slot {
-            for upload in uploads
-                .iter()
-                .filter(|upload| !is_full_frame_rect(self.size, upload.rect))
-            {
+            for upload in uploads.iter().filter(|upload| {
+                upload.draw.is_none()
+                    && !is_full_frame_rect(self.size, upload.rect)
+                    && !previous.as_ref().is_some_and(|list| {
+                        list.iter().any(|u| Arc::ptr_eq(&u.bytes, &upload.bytes))
+                    })
+            }) {
                 slot.recycle_shared_frame_buffer(upload.bytes.clone());
             }
         }
@@ -886,7 +971,7 @@ impl RemoteDesktopViewState {
     ) {
         stats.frame_updates += 1;
         record_frame_trace(stats, update.trace_id);
-        if !is_full_frame_rect(update.size, update.rect)
+        if (update.draw.is_some() || !is_full_frame_rect(update.size, update.rect))
             && self.is_current_graphics_epoch(update.graphics_epoch)
             && let Some(frame_image) = self.frame_image.as_mut()
             && frame_image.apply_update(&mut update, delivery).is_some()
@@ -1264,6 +1349,7 @@ fn pending_texture_stats(
         pending_texture_updates: updates.len(),
         pending_texture_upload_bytes: updates
             .iter()
+            .filter(|u| u.draw.is_none())
             .map(|update| {
                 usize::try_from(frame_rect_pixels(update.rect))
                     .ok()
@@ -1279,11 +1365,13 @@ fn push_pending_texture_update(
     sequence_id: u64,
     size: RemoteDesktopSize,
     rect: RemoteDesktopRect,
+    draw: Option<Draw>,
 ) {
     if rect.width == 0 || rect.height == 0 {
         return;
     }
     pending_updates.push(RemoteDesktopTextureUpdate {
+        draw,
         sequence_ids: vec![sequence_id],
         rect,
     });
@@ -1297,6 +1385,27 @@ fn simplify_pending_texture_regions(
     size: RemoteDesktopSize,
 ) {
     if pending_updates.len() <= 1 {
+        return;
+    }
+    if pending_updates.iter().any(|u| u.draw.is_some()) {
+        if pending_updates.len()
+            > oxideterm_remote_desktop::REMOTE_DESKTOP_MAX_FRAME_UPDATE_BATCH_REGIONS
+            || pending_texture_stats(pending_updates).pending_texture_upload_bytes
+                >= frame_size_pixels(size) as usize * 4
+        {
+            let sequence = pending_updates
+                .iter()
+                .flat_map(|u| &u.sequence_ids)
+                .copied()
+                .max()
+                .unwrap();
+            pending_updates.clear();
+            pending_updates.push(RemoteDesktopTextureUpdate {
+                draw: None,
+                sequence_ids: vec![sequence],
+                rect: RemoteDesktopRect::new(0, 0, size.width, size.height),
+            });
+        }
         return;
     }
     merge_touching_texture_rects(pending_updates);
@@ -1318,6 +1427,7 @@ fn simplify_pending_texture_regions(
         sequence_ids.dedup();
         pending_updates.clear();
         pending_updates.push(RemoteDesktopTextureUpdate {
+            draw: None,
             sequence_ids,
             rect: RemoteDesktopRect::new(0, 0, size.width, size.height),
         });
@@ -1938,6 +2048,54 @@ mod tests {
     }
 
     #[test]
+    fn graphics_commands_keep_original_sources_and_refresh_after_renderer_loss() {
+        let mut state = RemoteDesktopViewState::new("Server", RemoteDesktopProtocol::Vnc);
+        let size = RemoteDesktopSize {
+            width: 1,
+            height: 3,
+        };
+        state.apply_event(RemoteDesktopHelperEvent::Frame {
+            frame: RemoteDesktopFrame::new(
+                size,
+                RemoteDesktopFrameFormat::Bgra8,
+                vec![1, 0, 0, 255, 2, 0, 0, 255, 3, 0, 0, 255],
+            ),
+        });
+        drain_pending_texture_updates(&state);
+        let top = RemoteDesktopRect::new(0, 0, 1, 1);
+        let copy = Draw::CopyRect { x: 0, y: 0 };
+        let fill = Draw::SolidFill {
+            bgra: [8, 0, 0, 255],
+        };
+        state.apply_frame_events([RemoteDesktopHelperEvent::FrameUpdateBatch {
+            batch: RemoteDesktopFrameUpdateBatch::new(vec![
+                RemoteDesktopFrameUpdate::new(
+                    size,
+                    top,
+                    RemoteDesktopFrameFormat::Bgra8,
+                    vec![7, 0, 0, 255],
+                ),
+                copy.update(size, RemoteDesktopRect::new(0, 1, 1, 2)),
+                fill.update(size, top),
+            ]),
+        }]);
+        let surface = state.frame_surface().unwrap();
+        let pending = surface.pending_texture_uploads(TEST_RENDERER_RESOURCE_GENERATION);
+        assert_eq!(
+            pending.iter().map(|u| u.draw).collect::<Vec<_>>(),
+            [None, Some(copy), Some(fill)]
+        );
+        assert_eq!(pending[0].bytes.as_slice(), [7, 0, 0, 255]);
+        assert!(pending[1].bytes.is_empty() && pending[2].bytes.is_empty());
+        let expected = [8, 0, 0, 255, 7, 0, 0, 255, 2, 0, 0, 255];
+        assert_eq!(state.frame_snapshot().unwrap().bgra_bytes, expected);
+        let reset = surface.pending_texture_uploads(TEST_RENDERER_RESOURCE_GENERATION + 1);
+        assert_eq!(reset[0].bytes.as_slice(), expected);
+        surface.acknowledge_texture_uploads(&reset);
+        assert_eq!(pending_texture_update_count(&state), 0);
+    }
+
+    #[test]
     fn batched_dirty_updates_queue_dynamic_texture_uploads() {
         let mut state = RemoteDesktopViewState::new("Server", RemoteDesktopProtocol::Rdp);
         let size = RemoteDesktopSize {
@@ -2333,12 +2491,14 @@ mod tests {
         let mut updates = Vec::new();
         for (sequence_id, x) in [0, 2, 4, 6].into_iter().enumerate() {
             updates.push(RemoteDesktopTextureUpdate {
+                draw: None,
                 sequence_ids: vec![sequence_id as u64],
                 rect: RemoteDesktopRect::new(x, 0, 1, size.height),
             });
         }
         for (offset, y) in [0, 2, 4, 6].into_iter().enumerate() {
             updates.push(RemoteDesktopTextureUpdate {
+                draw: None,
                 sequence_ids: vec![(offset + 4) as u64],
                 rect: RemoteDesktopRect::new(0, y, size.width, 1),
             });

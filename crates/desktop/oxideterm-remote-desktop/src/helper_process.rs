@@ -57,6 +57,7 @@ pub(crate) fn spawn_remote_desktop_helper(
     let (mut child, frames) = crate::graphics::HostFrames::spawn(
         &mut command,
         provider.capabilities.shared_frames && provider.capabilities.binary_frames,
+        provider.capabilities.graphics_commands,
     )?;
     #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     let mut child = command.spawn()?;

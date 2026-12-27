@@ -589,7 +589,11 @@ impl MetalRenderer {
             clippy::arc_with_non_send_sync,
             reason = "PlatformWindow::sprite_atlas requires Arc, not Send or Sync"
         )]
-        let sprite_atlas = Arc::new(MetalAtlas::new(device.clone(), supports_shared_storage));
+        let sprite_atlas = Arc::new(MetalAtlas::new(
+            device.clone(),
+            supports_shared_storage,
+            command_queue.clone(),
+        ));
         let mut cache = ptr::null_mut();
         // SAFETY: The output pointer is writable and both optional attribute dictionaries are absent.
         let status = unsafe {

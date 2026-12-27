@@ -10,6 +10,8 @@ use crate::{RemoteDesktopHelperEvent as Event, RemoteDesktopJsonLineError as Err
 use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead, Write};
 
+mod batch;
+use batch::Commands;
 mod host;
 mod staging;
 mod writer;
@@ -25,6 +27,7 @@ const POOL_BUDGET: usize = 256 * 1024 * 1024;
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum Message {
+    Commands(Commands),
     Open(PoolOffer),
     Accepted(PoolAccepted),
     Ready {
@@ -50,7 +53,9 @@ impl Message {
         output.write_all(&[PREFIX])?;
         output.write_all(&bytes)?;
         output.write_all(b"\n")?;
-        output.flush()?;
+        if !matches!(self, Self::Commands(c) if c.uploads != 0) {
+            output.flush()?;
+        }
         Ok(())
     }
 

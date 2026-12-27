@@ -14,6 +14,8 @@ use crate::{
     RemoteDesktopRect, RemoteDesktopSize,
 };
 
+mod commands;
+pub use commands::Draw;
 mod publisher;
 mod receiver;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -36,6 +38,8 @@ const MAX_SLOTS: u8 = 4;
 pub struct FrameChannel {
     pub(crate) version: u16,
     pub(crate) endpoint: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) commands: bool,
 }
 
 /// One immutable offer per mapping. A new pool ID is required even when

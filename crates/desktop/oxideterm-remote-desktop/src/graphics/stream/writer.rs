@@ -27,6 +27,7 @@ pub struct SharedFrameWriter {
     pool: Option<Pool>,
     last_pool: u64,
     stager: FrameStager,
+    command_sequence: u64,
 }
 
 impl SharedFrameWriter {
@@ -42,6 +43,7 @@ impl SharedFrameWriter {
         {
             // SAFETY: taking the startup field consumes the transferred endpoint.
             writer.channel = unsafe { ChildChannel::take(offer.endpoint) }.ok();
+            writer.stager.commands = offer.commands && writer.channel.is_some();
         }
         writer
     }
@@ -135,7 +137,37 @@ impl SharedFrameWriter {
         self.write(output, &frame.recover()?)
     }
 
+    /// Move mixed batches out of the queue without cloning their pixel payloads.
+    pub fn write_owned(&mut self, output: &mut impl Write, event: Event) -> Result<(), Error> {
+        let mut updates = match event {
+            Event::FrameUpdate { update } if update.draw.is_some() => vec![update],
+            Event::FrameUpdateBatch { batch } if batch.updates.iter().any(|u| u.draw.is_some()) => {
+                batch.updates
+            }
+            other => return self.write(output, &other),
+        };
+        if !self.stager.supports_commands() {
+            return Err(super::invalid().into());
+        }
+        self.command_sequence = self
+            .command_sequence
+            .checked_add(1)
+            .ok_or_else(super::invalid)?;
+        let commands = super::Commands::split(self.command_sequence, &mut updates)?;
+        Message::Commands(commands).write(output)?;
+        if updates.is_empty() {
+            return Ok(());
+        }
+        let pixels = Event::FrameUpdateBatch {
+            batch: crate::RemoteDesktopFrameUpdateBatch::new(updates),
+        };
+        self.write(output, &pixels)
+    }
+
     pub fn write(&mut self, output: &mut impl Write, event: &Event) -> Result<(), Error> {
+        if event.has_draw_commands() {
+            return Err(super::invalid().into());
+        }
         if self.channel.is_none() {
             return write_event_line(output, event);
         }

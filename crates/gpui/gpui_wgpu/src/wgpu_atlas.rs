@@ -87,6 +87,7 @@ struct WgpuAtlasTextures {
     max_texture_size: u32,
     color_texture_format: wgpu::TextureFormat,
     storage: WgpuAtlasStorage,
+    scratch: Option<wgpu::Texture>,
     pending_uploads: FxHashMap<(AtlasTextureId, u32), smallvec::SmallVec<[PendingUpload; 1]>>,
     resource_generation: u64,
     next_texture_generation: u64,
@@ -117,6 +118,7 @@ impl WgpuAtlas {
             max_texture_size,
             color_texture_format,
             storage: WgpuAtlasStorage::default(),
+            scratch: None,
             pending_uploads: FxHashMap::default(),
             next_texture_generation: 0,
             resource_generation: 0,
@@ -283,6 +285,7 @@ impl WgpuAtlas {
         self.state.lock().clear(|textures| {
             textures.dropped_textures |= textures.storage.has_live_textures();
             textures.storage = WgpuAtlasStorage::default();
+            textures.scratch = None;
             textures.pending_uploads.clear();
             textures.resource_generation = textures.resource_generation.wrapping_add(1);
         });
@@ -297,6 +300,7 @@ impl WgpuAtlas {
             textures.queue = context.queue.clone();
             textures.color_texture_format = context.color_texture_format();
             textures.storage = WgpuAtlasStorage::default();
+            textures.scratch = None;
             textures.pending_uploads.clear();
             textures.max_texture_size = context.device.limits().max_texture_dimension_2d;
             textures.resource_generation = textures.resource_generation.wrapping_add(1);
@@ -311,6 +315,90 @@ impl WgpuAtlas {
 }
 
 impl PlatformAtlas for WgpuAtlas {
+    fn draw_texture(
+        &self,
+        key: &AtlasKey,
+        bounds: Bounds<DevicePixels>,
+        draw: gpui::TextureDraw,
+    ) -> Result<()> {
+        let mut state = self.state.lock();
+        let tile = state.tile(key).context("missing dynamic texture")?;
+        draw.validate(key, &tile, bounds)?;
+        let gpu = &mut state.backend;
+        // queue.write_texture is deferred until submit; flush earlier pixels before a source read.
+        gpu.flush_uploads();
+        let id = tile.texture_id;
+        let dst = gpu.storage[id.kind]
+            .textures
+            .get_mut(id.index as usize)
+            .and_then(Option::as_mut)
+            .context("retired texture")?;
+        let size = wgpu::Extent3d {
+            width: bounds.size.width.0 as u32,
+            height: bounds.size.height.0 as u32,
+            depth_or_array_layers: 1,
+        };
+        if gpu.scratch.as_ref().is_none_or(|t| {
+            t.width() < size.width || t.height() < size.height || t.format() != dst.format
+        }) {
+            gpu.scratch = Some(gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("dynamic texture scratch"),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: dst.format,
+                usage: wgpu::TextureUsages::COPY_SRC
+                    | wgpu::TextureUsages::COPY_DST
+                    | wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            }));
+        }
+        let tmp = gpu.scratch.as_ref().context("missing scratch")?;
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        let at = |p: Point<DevicePixels>| wgpu::TexelCopyTextureInfo {
+            texture: &dst.texture,
+            mip_level: 0,
+            aspect: wgpu::TextureAspect::All,
+            origin: wgpu::Origin3d {
+                x: p.x.0 as u32,
+                y: p.y.0 as u32,
+                z: 0,
+            },
+        };
+        match draw {
+            gpui::TextureDraw::Copy(src) => {
+                encoder.copy_texture_to_texture(at(src), tmp.as_image_copy(), size)
+            }
+            gpui::TextureDraw::Fill([b, g, r, _]) => {
+                let view = tmp.create_view(&Default::default());
+                let color = wgpu::Color {
+                    r: r as f64 / 255.,
+                    g: g as f64 / 255.,
+                    b: b as f64 / 255.,
+                    a: 1.,
+                };
+                let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(color),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+            }
+        }
+        encoder.copy_texture_to_texture(tmp.as_image_copy(), at(bounds.origin), size);
+        gpu.queue.submit([encoder.finish()]);
+        dst.content_version = dst.content_version.wrapping_add(1);
+        Ok(())
+    }
+
     fn gpu_submission(&self) -> Result<gpui::GpuSubmission> {
         let submission = gpui::GpuSubmission::default();
         self.submissions.lock().push(submission.clone());
@@ -529,7 +617,7 @@ impl WgpuAtlasTextures {
             }
         }
 
-        let texture = self.push_texture(size, texture_kind, dedicated, is_image);
+        let texture = self.push_texture(size, texture_kind, dedicated, is_image, dynamic);
         texture.allocate(size)
     }
 
@@ -539,6 +627,7 @@ impl WgpuAtlasTextures {
         kind: AtlasTextureKind,
         dedicated: bool,
         is_image: bool,
+        dynamic: bool,
     ) -> &mut WgpuAtlasTexture {
         let max_texture_size = self.max_texture_size as i32;
         let max_atlas_size = Size {
@@ -574,7 +663,13 @@ impl WgpuAtlasTextures {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST
+                | if dynamic {
+                    wgpu::TextureUsages::COPY_SRC
+                } else {
+                    wgpu::TextureUsages::empty()
+                },
             view_formats: &[],
             texture_binding_view_dimension: None,
         });

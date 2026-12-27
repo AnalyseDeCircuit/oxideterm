@@ -52,10 +52,16 @@ pub(crate) struct HostFrames {
     bootstrap: Option<FrameChannel>,
     pool: Option<Pool>,
     last_pool: u64,
+    commands: bool,
+    command_sequence: u64,
 }
 
 impl HostFrames {
-    pub(crate) fn spawn(command: &mut Command, enabled: bool) -> io::Result<(Child, Self)> {
+    pub(crate) fn spawn(
+        command: &mut Command,
+        enabled: bool,
+        commands: bool,
+    ) -> io::Result<(Child, Self)> {
         if !enabled {
             return Ok((command.spawn()?, Self::default()));
         }
@@ -63,7 +69,9 @@ impl HostFrames {
         let mut state = Self::default();
         if let Some((channel, endpoint)) = channel {
             state.channel = Some(channel);
+            state.commands = commands;
             state.bootstrap = Some(FrameChannel {
+                commands,
                 endpoint,
                 version: SHARED_FRAME_VERSION,
             });
@@ -112,14 +120,33 @@ impl HostFrames {
         slot: &Slot,
         mut request_recovery: impl FnMut(),
     ) -> Result<Option<Event>, Error> {
+        let mut pending: Option<super::Commands> = None;
         loop {
             if reader.fill_buf()?.first() != Some(&PREFIX) {
-                return crate::worker::read_inline_event(reader, slot);
+                let event = crate::worker::read_inline_event(reader, slot)?;
+                return match pending {
+                    Some(commands) => Ok(Some(commands.finish(event)?)),
+                    None => Ok(event),
+                };
             }
             if self.channel.is_none() {
                 return Err(invalid().into());
             }
             match Message::read(reader)? {
+                Message::Commands(commands) => {
+                    if !self.commands
+                        || pending.is_some()
+                        || self.command_sequence.checked_add(1) != Some(commands.sequence)
+                    {
+                        return Err(invalid().into());
+                    }
+                    commands.validate()?;
+                    self.command_sequence = commands.sequence;
+                    if commands.uploads == 0 {
+                        return Ok(Some(commands.finish(None)?));
+                    }
+                    pending = Some(commands);
+                }
                 Message::Open(offer) => self.open(offer)?,
                 Message::Accepted(ack) => {
                     let pool = self.pool.as_mut().ok_or_else(invalid)?;
@@ -138,11 +165,15 @@ impl HostFrames {
                     }
                     let lease = match receiver.receive(frame).map_err(|_| invalid())? {
                         FrameDecision::Read(lease) => lease,
-                        FrameDecision::Stale => continue,
+                        FrameDecision::Stale => {
+                            pending = None;
+                            continue;
+                        }
                         FrameDecision::Discard {
                             release,
                             request_base,
                         } => {
+                            pending = None;
                             pool.mapping.release(release.slot, release.sequence)?;
                             if request_base {
                                 request_recovery();
@@ -182,7 +213,11 @@ impl HostFrames {
                     let done = receiver.complete(lease).map_err(|_| invalid())?;
                     pool.mapping.release(done.slot, done.sequence)?;
                     slot.record_shared_frame(range.len());
-                    return Ok(Some(super::frame_event(updates)));
+                    let event = super::frame_event(updates);
+                    return Ok(Some(match pending {
+                        Some(commands) => commands.finish(Some(event))?,
+                        None => event,
+                    }));
                 }
             }
         }

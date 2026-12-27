@@ -6,9 +6,10 @@ use gpui::{
 };
 use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_metal::{
-    MTLBlitCommandEncoder, MTLBuffer, MTLCommandBuffer, MTLCommandEncoder, MTLDevice, MTLOrigin,
-    MTLPixelFormat, MTLRegion, MTLResource, MTLResourceOptions, MTLSize, MTLStorageMode,
-    MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
+    MTLBlitCommandEncoder, MTLBuffer, MTLClearColor, MTLCommandBuffer, MTLCommandEncoder,
+    MTLCommandQueue, MTLDevice, MTLLoadAction, MTLOrigin, MTLPixelFormat, MTLRegion,
+    MTLRenderPassDescriptor, MTLResource, MTLResourceOptions, MTLSize, MTLStorageMode,
+    MTLStoreAction, MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
 };
 use parking_lot::Mutex;
 use std::{borrow::Cow, ptr::NonNull, sync::Arc};
@@ -45,6 +46,8 @@ pub struct MetalAtlas {
     state: Mutex<AtlasState<MetalAtlasTextures>>,
     submissions: Mutex<Vec<gpui::GpuSubmission>>,
     uploads: Mutex<Vec<StreamUpload>>,
+    queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+    scratch: Mutex<Option<Retained<ProtocolObject<dyn MTLTexture>>>>,
     glyphs_invalidated: AtlasInvalidationFlag,
 }
 
@@ -58,6 +61,7 @@ impl MetalAtlas {
     pub(crate) fn new(
         device: Retained<ProtocolObject<dyn MTLDevice>>,
         supports_shared_storage: bool,
+        queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     ) -> Self {
         let state = AtlasState::new(MetalAtlasTextures {
             device,
@@ -74,6 +78,8 @@ impl MetalAtlas {
             state: Mutex::new(state),
             submissions: Mutex::new(Vec::new()),
             uploads: Mutex::new(Vec::new()),
+            queue,
+            scratch: Mutex::new(None),
             glyphs_invalidated,
         }
     }
@@ -185,6 +191,154 @@ struct MetalAtlasTextures {
 }
 
 impl PlatformAtlas for MetalAtlas {
+    fn draw_texture(
+        &self,
+        key: &AtlasKey,
+        bounds: Bounds<DevicePixels>,
+        draw: gpui::TextureDraw,
+    ) -> Result<()> {
+        let dst = {
+            let state = self.state.lock();
+            let tile = state.tile(key).context("missing dynamic texture")?;
+            draw.validate(key, &tile, bounds)?;
+            let texture = state
+                .backend
+                .texture(tile.texture_id)
+                .context("missing texture")?;
+            texture
+                .gpu_writes
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            texture.metal_texture.clone()
+        };
+        let width = bounds.size.width.0 as usize;
+        let height = bounds.size.height.0 as usize;
+        let origin = |p: Point<DevicePixels>| MTLOrigin {
+            x: p.x.0 as usize,
+            y: p.y.0 as usize,
+            z: 0,
+        };
+        let zero = MTLOrigin { x: 0, y: 0, z: 0 };
+        let size = MTLSize {
+            width,
+            height,
+            depth: 1,
+        };
+        let mut scratch = self.scratch.lock();
+        if scratch
+            .as_ref()
+            .is_none_or(|t| t.width() < width || t.height() < height)
+        {
+            let desc = MTLTextureDescriptor::new();
+            // SAFETY: both extents were checked against the resident tile.
+            unsafe {
+                desc.setWidth(width);
+                desc.setHeight(height);
+            }
+            desc.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
+            desc.setUsage(MTLTextureUsage::RenderTarget);
+            desc.setStorageMode(MTLStorageMode::Private);
+            *scratch = Some(
+                self.state
+                    .lock()
+                    .backend
+                    .device
+                    .newTextureWithDescriptor(&desc)
+                    .context("allocating dynamic texture scratch")?,
+            );
+        }
+        let tmp = scratch
+            .as_ref()
+            .context("missing dynamic texture scratch")?;
+        let command = self
+            .queue
+            .commandBuffer()
+            .context("creating texture command buffer")?;
+        // Uploads and edits must be visible to later copies on the same renderer queue.
+        if let gpui::TextureDraw::Fill([b, g, r, _]) = draw {
+            let pass = MTLRenderPassDescriptor::new();
+            // SAFETY: attachment zero is always present.
+            let color = unsafe { pass.colorAttachments().objectAtIndexedSubscript(0) };
+            color.setTexture(Some(tmp));
+            color.setStoreAction(MTLStoreAction::Store);
+            color.setLoadAction(MTLLoadAction::Clear);
+            color.setClearColor(MTLClearColor {
+                red: r as f64 / 255.,
+                green: g as f64 / 255.,
+                blue: b as f64 / 255.,
+                alpha: 1.,
+            });
+            command
+                .renderCommandEncoderWithDescriptor(&pass)
+                .context("creating clear encoder")?
+                .endEncoding();
+        }
+        let blit = command
+            .blitCommandEncoder()
+            .context("creating texture copy encoder")?;
+        // SAFETY: the scratch is a distinct, retained BGRA8 resource covering the checked rectangle.
+        unsafe {
+            if let gpui::TextureDraw::Copy(src) = draw {
+                blit.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
+                    &dst, 0, 0, origin(src), size, tmp, 0, 0, zero);
+            }
+            blit.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
+                tmp, 0, 0, zero, size, &dst, 0, 0, origin(bounds.origin));
+        }
+        blit.endEncoding();
+        command.commit();
+        Ok(())
+    }
+
+    fn update_shared(
+        &self,
+        key: &AtlasKey,
+        bounds: Bounds<DevicePixels>,
+        bytes: &Arc<Vec<u8>>,
+    ) -> Result<()> {
+        // replaceRegion is a CPU write and cannot be ordered after an in-flight blit.
+        let state = self.state.lock();
+        let tile = state.tile(key).context("missing dynamic texture")?;
+        gpui::TextureDraw::Copy(bounds.origin).validate(key, &tile, bounds)?;
+        let upload = AtlasUpload::new(tile.texture_id.kind, bounds.size, bytes)?;
+        let dst = state
+            .backend
+            .texture(tile.texture_id)
+            .context("missing texture")?;
+        if !dst.gpu_writes.load(std::sync::atomic::Ordering::Relaxed) {
+            return dst.upload(bounds.origin, &upload);
+        }
+        let pitch = upload.bytes_per_row.div_ceil(256) * 256;
+        let height = bounds.size.height.0 as usize;
+        let buffer = state
+            .backend
+            .device
+            .newBufferWithLength_options(pitch * height, MTLResourceOptions::StorageModeShared)
+            .context("allocating dynamic texture upload")?;
+        let command = self
+            .queue
+            .commandBuffer()
+            .context("creating texture upload command")?;
+        let blit = command
+            .blitCommandEncoder()
+            .context("creating texture upload encoder")?;
+        // SAFETY: AtlasUpload checked the byte count. Metal retains the padded staging buffer.
+        unsafe {
+            for (y, row) in bytes.chunks_exact(upload.bytes_per_row).enumerate() {
+                std::ptr::copy_nonoverlapping(
+                    row.as_ptr(),
+                    buffer.contents().as_ptr().cast::<u8>().add(y * pitch),
+                    row.len(),
+                );
+            }
+            blit.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
+                &buffer, 0, pitch, pitch * height, MTLSize { width: bounds.size.width.0 as usize, height, depth: 1 },
+                &dst.metal_texture, 0, 0, MTLOrigin { x: bounds.origin.x.0 as usize, y: bounds.origin.y.0 as usize, z: 0 });
+        }
+        blit.endEncoding();
+        command.commit();
+        Ok(())
+    }
+
     fn contains(&self, key: &AtlasKey) -> bool {
         self.state.lock().contains(key)
     }
@@ -533,6 +687,7 @@ impl MetalAtlasTextures {
             metal_texture,
             live_atlas_keys: 0,
             allocated_tiles: 0,
+            gpu_writes: Default::default(),
         };
 
         Ok(texture_list.textures[index].insert(atlas_texture))
@@ -558,6 +713,7 @@ struct MetalAtlasTexture {
     metal_texture: Retained<ProtocolObject<dyn MTLTexture>>,
     live_atlas_keys: u32,
     allocated_tiles: u32,
+    gpu_writes: std::sync::atomic::AtomicBool,
 }
 
 impl MetalAtlasTexture {
@@ -871,6 +1027,66 @@ mod tests {
     }
 
     #[test]
+    fn graphics_commands_copy_overlapping_rows_and_order_uploads() {
+        let atlas = create_atlas().expect("Metal device required");
+        let key = make_dynamic_texture_key(4);
+        let dims = size(DevicePixels(1), DevicePixels(4));
+        let tile = insert_tile(&atlas, key.clone(), dims);
+        let row = |y| point(DevicePixels(0), DevicePixels(y));
+        let bounds = |y, h| Bounds::new(row(y), size(DevicePixels(1), DevicePixels(h)));
+        atlas
+            .update(
+                &key,
+                bounds(0, 4),
+                &[1, 0, 0, 255, 2, 0, 0, 255, 3, 0, 0, 255, 4, 0, 0, 255],
+            )
+            .unwrap();
+        atlas
+            .draw_texture(&key, bounds(1, 3), gpui::TextureDraw::Copy(row(0)))
+            .unwrap();
+        atlas
+            .update_shared(&key, bounds(2, 1), &Arc::new(vec![7, 8, 9, 255]))
+            .unwrap();
+        atlas
+            .draw_texture(&key, bounds(0, 3), gpui::TextureDraw::Copy(row(1)))
+            .unwrap();
+        atlas
+            .draw_texture(&key, bounds(3, 1), gpui::TextureDraw::Fill([4, 5, 6, 255]))
+            .unwrap();
+        let texture = atlas.metal_texture(tile.texture_id).unwrap();
+        let fence = atlas.queue.commandBuffer().unwrap();
+        #[cfg(target_os = "macos")]
+        if texture.storageMode() == MTLStorageMode::Managed {
+            let blit = fence.blitCommandEncoder().unwrap();
+            blit.synchronizeResource(ProtocolObject::from_ref(&*texture));
+            blit.endEncoding();
+        }
+        fence.commit();
+        fence.waitUntilCompleted();
+        let mut bytes = [0u8; 16];
+        // SAFETY: four complete pixels fit the buffer; the queue has finished all writes.
+        unsafe {
+            texture.getBytes_bytesPerRow_fromRegion_mipmapLevel(
+                NonNull::from(&mut bytes).cast(),
+                4,
+                MTLRegion {
+                    origin: MTLOrigin { x: 0, y: 0, z: 0 },
+                    size: MTLSize {
+                        width: 1,
+                        height: 4,
+                        depth: 1,
+                    },
+                },
+                0,
+            );
+        }
+        assert_eq!(
+            bytes,
+            [1, 0, 0, 255, 7, 8, 9, 255, 3, 0, 0, 255, 4, 5, 6, 255]
+        );
+    }
+
+    #[test]
     fn test_invalid_upload_does_not_allocate() {
         let Some(atlas) = create_atlas() else {
             return;
@@ -1173,7 +1389,8 @@ mod tests {
         let device = MTLCreateSystemDefaultDevice()?;
         let supports_shared_storage =
             cfg!(target_os = "ios") || device.supportsFamily(MTLGPUFamily::Apple1);
-        Some(MetalAtlas::new(device, supports_shared_storage))
+        let queue = device.newCommandQueue()?;
+        Some(MetalAtlas::new(device, supports_shared_storage, queue))
     }
 
     fn make_image_key(image_id: usize, frame_index: usize) -> AtlasKey {

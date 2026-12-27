@@ -829,6 +829,11 @@ Core changes:
 - `crates/gpui/gpui/src/platform.rs`
   - adds `AtlasKey::DynamicTexture` as a polychrome atlas entry;
   - adds `PlatformAtlas::update` for relative dirty-region uploads;
+  - adds `TextureDraw` and `PlatformAtlas::draw_texture` for ordered copies
+    and opaque fills of dedicated dynamic textures. Validate source and destination,
+    use a separate scratch texture for overlaps, and keep later pixel uploads
+    ordered after GPU writes. An unsupported edit must return an error so the
+    caller can restore its current backing rather than replaying a partial scroll;
   - adds `PlatformAtlas::resource_generation` for GPU-resource invalidation;
 - `crates/gpui/gpui/src/window.rs`
   - validates positive dimensions, bounds, overflow, and exact four-byte BGRA

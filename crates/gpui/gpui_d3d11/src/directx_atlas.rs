@@ -1,5 +1,7 @@
+use anyhow::Context as _;
 use etagere::AtlasAllocator;
 use parking_lot::Mutex;
+use windows::Win32::Graphics::Direct3D11::{D3D11_BIND_RENDER_TARGET, ID3D11RenderTargetView};
 use windows::Win32::Graphics::{
     Direct3D11::{
         D3D11_ASYNC_GETDATA_DONOTFLUSH, D3D11_BIND_SHADER_RESOURCE, D3D11_BOX, D3D11_QUERY_DESC,
@@ -50,6 +52,7 @@ struct DirectXAtlasTextures {
     device: ID3D11Device,
     device_context: ID3D11DeviceContext,
     resource_generation: u64,
+    scratch: Option<(u32, u32, ID3D11Texture2D, ID3D11RenderTargetView)>,
     monochrome_textures: AtlasTextureList<DirectXAtlasTexture>,
     polychrome_textures: AtlasTextureList<DirectXAtlasTexture>,
     subpixel_textures: AtlasTextureList<DirectXAtlasTexture>,
@@ -73,6 +76,7 @@ impl DirectXAtlas {
             device: device.clone(),
             device_context: device_context.clone(),
             resource_generation: 0,
+            scratch: None,
             monochrome_textures: Default::default(),
             polychrome_textures: Default::default(),
             subpixel_textures: Default::default(),
@@ -111,6 +115,7 @@ impl DirectXAtlas {
         }
         let mut lock = self.state.lock();
         lock.clear(|textures| {
+            textures.scratch = None;
             textures.device = device.clone();
             textures.device_context = device_context.clone();
             textures.monochrome_textures = AtlasTextureList::default();
@@ -138,6 +143,92 @@ impl DirectXAtlas {
 }
 
 impl PlatformAtlas for DirectXAtlas {
+    fn draw_texture(
+        &self,
+        key: &AtlasKey,
+        bounds: Bounds<DevicePixels>,
+        draw: gpui::TextureDraw,
+    ) -> anyhow::Result<()> {
+        let mut state = self.state.lock();
+        let tile = state.tile(key).context("missing dynamic texture")?;
+        draw.validate(key, &tile, bounds)?;
+        let gpu = &mut state.backend;
+        let (width, height) = (bounds.size.width.0 as u32, bounds.size.height.0 as u32);
+        let region = |left, top| D3D11_BOX {
+            left,
+            top,
+            front: 0,
+            right: left + width,
+            bottom: top + height,
+            back: 1,
+        };
+        // SAFETY: the immediate context is serialized by the atlas lock. Both resources
+        // have matching BGRA formats and checked bounds, including overlapping scrolls.
+        unsafe {
+            if gpu
+                .scratch
+                .as_ref()
+                .is_none_or(|(w, h, ..)| *w < width || *h < height)
+            {
+                let desc = D3D11_TEXTURE2D_DESC {
+                    Width: width,
+                    Height: height,
+                    MipLevels: 1,
+                    ArraySize: 1,
+                    Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    SampleDesc: DXGI_SAMPLE_DESC {
+                        Count: 1,
+                        Quality: 0,
+                    },
+                    Usage: D3D11_USAGE_DEFAULT,
+                    BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
+                    CPUAccessFlags: 0,
+                    MiscFlags: 0,
+                };
+                let mut tmp = None;
+                gpu.device.CreateTexture2D(&desc, None, Some(&mut tmp))?;
+                let tmp = tmp.context("allocating dynamic texture scratch")?;
+                let mut view = None;
+                gpu.device
+                    .CreateRenderTargetView(&tmp, None, Some(&mut view))?;
+                gpu.scratch = Some((width, height, tmp, view.context("creating scratch view")?));
+            }
+            let (_, _, tmp, view) = gpu.scratch.as_ref().context("missing scratch")?;
+            let dst = &gpu
+                .texture(tile.texture_id)
+                .context("retired texture")?
+                .texture;
+            let ctx = &gpu.device_context;
+            match draw {
+                gpui::TextureDraw::Copy(p) => ctx.CopySubresourceRegion(
+                    tmp,
+                    0,
+                    0,
+                    0,
+                    0,
+                    dst,
+                    0,
+                    Some(&region(p.x.0 as u32, p.y.0 as u32)),
+                ),
+                gpui::TextureDraw::Fill([b, g, r, _]) => ctx.ClearRenderTargetView(
+                    view,
+                    &[r as f32 / 255., g as f32 / 255., b as f32 / 255., 1.],
+                ),
+            }
+            ctx.CopySubresourceRegion(
+                dst,
+                0,
+                bounds.origin.x.0 as u32,
+                bounds.origin.y.0 as u32,
+                0,
+                tmp,
+                0,
+                Some(&region(0, 0)),
+            );
+        }
+        Ok(())
+    }
+
     fn contains(&self, key: &AtlasKey) -> bool {
         self.state.lock().contains(key)
     }

@@ -167,10 +167,23 @@ pub fn decode_event_line(
     decode_line(line)
 }
 
+impl RemoteDesktopHelperEvent {
+    pub fn has_draw_commands(&self) -> bool {
+        match self {
+            Self::FrameUpdate { update } => update.draw.is_some(),
+            Self::FrameUpdateBatch { batch } => batch.updates.iter().any(|u| u.draw.is_some()),
+            _ => false,
+        }
+    }
+}
+
 pub fn write_event_line(
     writer: &mut impl Write,
     event: &RemoteDesktopHelperEvent,
 ) -> Result<(), RemoteDesktopJsonLineError> {
+    if event.has_draw_commands() {
+        return Err(RemoteDesktopJsonLineError::InvalidFrameUpdateBatch);
+    }
     match event {
         RemoteDesktopHelperEvent::Frame { frame } => write_binary_event(
             writer,

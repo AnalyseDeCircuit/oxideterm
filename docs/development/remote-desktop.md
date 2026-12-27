@@ -68,6 +68,22 @@ the existing binary stdio format (L0) is sufficient.
    helper memory. A broken delta chain requests one fresh base. Invalid control
    framing is a transport error, not a reason to reinterpret bytes as pixels.
 
+## Ordered desktop drawing (P2)
+
+Keep protocol version 1. Only a provider advertising both shared frames and
+`graphicsCommands` receives `frameChannel.commands: true`. Without this opt-in
+the helper emits ordinary pixel frames. A command header carries a per-connection
+sequence, epoch, size and indexed CopyRect/SolidFill operations. For mixed batches,
+exactly one pixel packet follows (shared or inline) and fills the remaining positions.
+Never substitute the final pixels of a rectangle for an earlier source.
+
+The host validates the complete batch before delivery. A copy reads the pre-copy
+image, including for overlapping scrolls. Metal, D3D11 and WGPU stage through a
+separate reusable texture; fills clear a renderable scratch surface, then copy
+the requested area. The CPU mirror serves synchronous MCP snapshots and restores
+the final image after renderer loss or partial submission failure. No per-frame
+GPU readback is required. Paint diagnostics distinguish GPU draws from pixel uploads.
+
 ### Next implementation gates
 
 | Boundary | Required evidence before enabling |

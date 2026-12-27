@@ -34,7 +34,10 @@ impl Slots {
 /// Only the ordered writer assigns sequence numbers: a superseded or dropped
 /// queue entry releases its reservation without punching a hole in the stream.
 #[derive(Clone, Default)]
-pub struct FrameStager(Arc<Mutex<Weak<Mutex<Slots>>>>);
+pub struct FrameStager {
+    storage: Arc<Mutex<Weak<Mutex<Slots>>>>,
+    pub(super) commands: bool,
+}
 
 pub struct StagedFrame {
     pub(super) storage: Storage,
@@ -56,18 +59,22 @@ impl std::fmt::Debug for StagedFrame {
 }
 
 impl FrameStager {
+    pub fn supports_commands(&self) -> bool {
+        self.commands
+    }
+
     pub(super) fn install(&self, layout: PoolLayout, mapping: ChildMapping) -> Storage {
         let storage = Arc::new(Mutex::new(Slots {
             layout,
             mapping,
             pending: Default::default(),
         }));
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Arc::downgrade(&storage);
+        *self.storage.lock().unwrap_or_else(|e| e.into_inner()) = Arc::downgrade(&storage);
         storage
     }
 
     pub(super) fn clear(&self) {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Weak::new();
+        *self.storage.lock().unwrap_or_else(|e| e.into_inner()) = Weak::new();
     }
 
     /// On contention or backpressure the caller keeps its normal owned event.
@@ -154,7 +161,7 @@ impl FrameStager {
         regions: &[Rect],
         write: impl FnOnce(&mut ChildMapping, std::ops::Range<usize>, bool) -> Option<()>,
     ) -> Option<StagedFrame> {
-        let storage = self.0.try_lock().ok()?.upgrade()?;
+        let storage = self.storage.try_lock().ok()?.upgrade()?;
         let mut slots = storage.try_lock().ok()?;
         let offer = slots.layout.offer();
         if (offer.size, offer.format, offer.graphics_epoch) != (size, format, epoch) {

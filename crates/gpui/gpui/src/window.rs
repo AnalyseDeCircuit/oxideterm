@@ -6936,6 +6936,20 @@ impl Window {
         }
     }
 
+    /// Edit existing pixels in submission order. The caller must restore a base on failure.
+    pub fn draw_dynamic_texture(
+        &mut self,
+        data: &DynamicTexture,
+        bounds: Bounds<DevicePixels>,
+        draw: crate::TextureDraw,
+    ) -> Result<()> {
+        let key = DynamicTextureParams {
+            texture_id: data.id,
+        }
+        .into();
+        self.sprite_atlas.draw_texture(&key, bounds, draw)
+    }
+
     /// Upload a full streaming frame and track the actual renderer submission.
     pub fn update_stream_texture(
         &mut self,

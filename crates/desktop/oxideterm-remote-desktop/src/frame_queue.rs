@@ -150,7 +150,9 @@ impl RemoteDesktopFrameQueue {
             let epoch_changed = self
                 .active_graphics_epoch
                 .is_some_and(|e| e != delta.graphics_epoch);
-            let changed = epoch_changed || self.surface_size.is_some_and(|s| s != delta.size);
+            let changed = epoch_changed
+                || self.surface_size.is_some_and(|s| s != delta.size)
+                || (self.surface_size.is_none() && event.has_draw_commands());
             self.active_graphics_epoch = Some(delta.graphics_epoch);
             self.surface_size = Some(delta.size);
             if changed || self.base_state != BaseState::Streaming {
@@ -173,7 +175,7 @@ impl RemoteDesktopFrameQueue {
         }
 
         let incoming_bytes = frame_event_bytes(&event);
-        if defer_pixels {
+        if defer_pixels || event.has_draw_commands() {
             // Visible updates retain their original order and buffer ownership.
             // Their total size is additive; never walk a growing tail here.
             self.queued_dirty_bytes = self.queued_dirty_bytes.saturating_add(incoming_bytes);
@@ -183,7 +185,12 @@ impl RemoteDesktopFrameQueue {
                     RemoteDesktopHelperEvent::FrameUpdateBatch { batch: next },
                 ) if batch.updates.len() + next.updates.len()
                     <= REMOTE_DESKTOP_MAX_FRAME_UPDATE_BATCH_REGIONS
-                    && batch.updates[0].format == next.updates[0].format =>
+                    && batch.updates[0].format == next.updates[0].format
+                    && !batch
+                        .updates
+                        .iter()
+                        .chain(&next.updates)
+                        .any(|u| u.draw.is_some()) =>
                 {
                     batch.updates.extend(next.updates);
                 }
@@ -406,13 +413,14 @@ impl RemoteDesktopFrameDeliverySlot {
         // allocation instead of patching a second frame under the queue lock.
         let event = match event {
             RemoteDesktopHelperEvent::FrameUpdate { update }
-                if update.rect
-                    == crate::RemoteDesktopRect::new(
-                        0,
-                        0,
-                        update.size.width,
-                        update.size.height,
-                    )
+                if update.draw.is_none()
+                    && update.rect
+                        == crate::RemoteDesktopRect::new(
+                            0,
+                            0,
+                            update.size.width,
+                            update.size.height,
+                        )
                     && update.is_complete()
                     && update.compression == crate::RemoteDesktopFrameCompression::None =>
             {
@@ -424,7 +432,8 @@ impl RemoteDesktopFrameDeliverySlot {
                 // A full region is a new base even in a batch. Apply only its
                 // ordered suffix on the producer, outside the delivery lock.
                 if let Some(index) = batch.updates.iter().rposition(|update| {
-                    update.compression == crate::RemoteDesktopFrameCompression::None
+                    update.draw.is_none()
+                        && update.compression == crate::RemoteDesktopFrameCompression::None
                         && update.rect
                             == crate::RemoteDesktopRect::new(
                                 0,
@@ -501,7 +510,7 @@ impl RemoteDesktopFrameDeliverySlot {
         if queue.presenting.len() == 0
             && matches!(
                 queue.frames.front(),
-                Some(RemoteDesktopHelperEvent::FrameUpdateBatch { .. })
+                Some(RemoteDesktopHelperEvent::FrameUpdateBatch { batch }) if !batch.updates.iter().any(|u| u.draw.is_some())
             )
             && let Some(RemoteDesktopHelperEvent::FrameUpdateBatch { batch }) =
                 queue.frames.pop_front()
@@ -604,7 +613,17 @@ fn frame_event_bytes(event: &RemoteDesktopHelperEvent) -> usize {
     match event {
         RemoteDesktopHelperEvent::Frame { frame } => frame.bytes.len(),
         RemoteDesktopHelperEvent::FrameUpdate { update } => update.bytes.len(),
-        RemoteDesktopHelperEvent::FrameUpdateBatch { batch } => batch.byte_len(),
+        RemoteDesktopHelperEvent::FrameUpdateBatch { batch } => batch
+            .updates
+            .iter()
+            .map(|u| {
+                if u.draw.is_some() {
+                    u.expected_len().unwrap_or_default() / 4
+                } else {
+                    u.bytes.len()
+                }
+            })
+            .fold(0, usize::saturating_add),
         RemoteDesktopHelperEvent::FrameStreamReset { .. } => 0,
         _ => 0,
     }

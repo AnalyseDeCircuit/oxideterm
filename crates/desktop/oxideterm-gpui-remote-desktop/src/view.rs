@@ -386,6 +386,7 @@ fn paint_remote_desktop_surface(
     let renderer_resource_generation = window.renderer_resource_generation();
     let updates = surface.pending_texture_uploads(renderer_resource_generation);
     let mut uploaded_count = 0usize;
+    let mut draw_count = 0usize;
     for update in updates.iter() {
         let rect_pixels =
             u64::from(update.rect.width).saturating_mul(u64::from(update.rect.height));
@@ -400,16 +401,59 @@ fn paint_remote_desktop_surface(
                 DevicePixels(update.rect.height as i32),
             ),
         );
-        if window
-            .update_dynamic_texture_shared(&surface.texture, update_bounds, &update.bytes)
-            .is_ok()
-        {
+        use oxideterm_remote_desktop::graphics::Draw;
+        let result = match update.draw {
+            Some(draw) => window.draw_dynamic_texture(
+                &surface.texture,
+                update_bounds,
+                match draw {
+                    Draw::CopyRect { x, y } => gpui::TextureDraw::Copy(point(
+                        DevicePixels(x as i32),
+                        DevicePixels(y as i32),
+                    )),
+                    Draw::SolidFill { bgra } => gpui::TextureDraw::Fill(bgra),
+                },
+            ),
+            None => {
+                window.update_dynamic_texture_shared(&surface.texture, update_bounds, &update.bytes)
+            }
+        };
+        if result.is_ok() {
             uploaded_count = uploaded_count.saturating_add(1);
+            if update.draw.is_some() {
+                draw_count += 1;
+                continue;
+            }
             upload_count = upload_count.saturating_add(1);
             upload_bytes = upload_bytes.saturating_add(rect_bytes);
             upload_pixels = upload_pixels.saturating_add(rect_pixels);
             largest_upload_pixels = largest_upload_pixels.max(rect_pixels);
         } else {
+            if updates.iter().any(|u| u.draw.is_some()) {
+                // Never replay a partially executed copy chain. Restore the final snapshot instead.
+                uploaded_count = 0;
+                surface.invalidate_renderer();
+                let refresh = surface.pending_texture_uploads(renderer_resource_generation);
+                if let [full] = refresh.as_slice()
+                    && window
+                        .update_dynamic_texture_shared(
+                            &surface.texture,
+                            Bounds::new(
+                                point(DevicePixels(0), DevicePixels(0)),
+                                surface.texture.size(),
+                            ),
+                            &full.bytes,
+                        )
+                        .is_ok()
+                {
+                    surface.acknowledge_texture_uploads(&refresh);
+                    upload_bytes += full.bytes.len();
+                    let pixels = u64::from(full.rect.width) * u64::from(full.rect.height);
+                    upload_pixels += pixels;
+                    largest_upload_pixels = largest_upload_pixels.max(pixels);
+                    upload_count += 1;
+                }
+            }
             break;
         }
     }
@@ -418,14 +462,14 @@ fn paint_remote_desktop_surface(
         surface.acknowledge_texture_uploads(&updates[..uploaded_count]);
     }
     if let Some(upload_started_at) = upload_started_at
-        && upload_count > 0
+        && (upload_count > 0 || draw_count > 0)
     {
         let frame_pixels =
             u64::from(surface.size.width).saturating_mul(u64::from(surface.size.height));
         let upload_ratio_per_mille = ratio_per_mille(upload_pixels, frame_pixels);
         let largest_ratio_per_mille = ratio_per_mille(largest_upload_pixels, frame_pixels);
         eprintln!(
-            "[oxideterm:remote-desktop-paint] gen={} uploads={} upload_bytes={} upload_pixels={} upload_ratio_per_mille={} largest_upload_ratio_per_mille={} upload_us={}",
+            "[oxideterm:remote-desktop-paint] gen={} draws={draw_count} uploads={} upload_bytes={} upload_pixels={} upload_ratio_per_mille={} largest_upload_ratio_per_mille={} upload_us={}",
             surface.generation,
             upload_count,
             upload_bytes,

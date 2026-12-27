@@ -2040,8 +2040,63 @@ impl From<DynamicTextureParams> for AtlasKey {
     }
 }
 
+/// An in-place edit of an existing, dedicated dynamic texture.
+#[derive(Clone, Copy, Debug)]
+pub enum TextureDraw {
+    /// Copy from the previous contents, including overlapping ranges.
+    Copy(Point<DevicePixels>),
+    /// Opaque, non-premultiplied BGRA8.
+    Fill([u8; 4]),
+}
+
+impl TextureDraw {
+    /// Check both endpoints before handing coordinates to a native driver.
+    pub fn validate(
+        self,
+        key: &AtlasKey,
+        tile: &AtlasTile,
+        bounds: Bounds<DevicePixels>,
+    ) -> Result<()> {
+        let fits = |p: Point<DevicePixels>| {
+            p.x.0 >= 0
+                && p.y.0 >= 0
+                && bounds.size.width.0 > 0
+                && bounds.size.height.0 > 0
+                && p.x
+                    .0
+                    .checked_add(bounds.size.width.0)
+                    .is_some_and(|n| n <= tile.bounds.size.width.0)
+                && p.y
+                    .0
+                    .checked_add(bounds.size.height.0)
+                    .is_some_and(|n| n <= tile.bounds.size.height.0)
+        };
+        anyhow::ensure!(
+            matches!(key, AtlasKey::DynamicTexture(_))
+                && tile.bounds.origin == Point::default()
+                && fits(bounds.origin)
+                && match self {
+                    Self::Copy(src) => fits(src),
+                    Self::Fill(bgra) => bgra[3] == 255,
+                },
+            "invalid dynamic texture edit"
+        );
+        Ok(())
+    }
+}
+
 #[expect(missing_docs)]
 pub trait PlatformAtlas {
+    /// Unsupported backends ask the caller to refresh from its backing pixels.
+    fn draw_texture(
+        &self,
+        _key: &AtlasKey,
+        _bounds: Bounds<DevicePixels>,
+        _draw: TextureDraw,
+    ) -> Result<()> {
+        anyhow::bail!("dynamic texture drawing is unavailable")
+    }
+
     /// Register completion against the next actual renderer submission.
     fn gpu_submission(&self) -> Result<crate::GpuSubmission> {
         anyhow::bail!("streaming submissions are not supported by this platform atlas")
