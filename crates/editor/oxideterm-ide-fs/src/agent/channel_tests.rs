@@ -54,16 +54,11 @@ impl Peer {
         let public_key = key.public_key().clone();
         let server = tokio::spawn(async move {
             let (stream, _) = listener.accept().await.unwrap();
-            let connection = server::run_stream(
-                Arc::new(server::Config {
-                    keys: vec![key],
-                    ..Default::default()
-                }),
-                stream,
-                self,
-            )
-            .await
-            .unwrap();
+            let mut config = server::Config::default();
+            config.keys = vec![key];
+            let connection = server::run_stream(Arc::new(config), stream, self)
+                .await
+                .unwrap();
             let _ = connection.await;
         });
         (port, public_key, server)

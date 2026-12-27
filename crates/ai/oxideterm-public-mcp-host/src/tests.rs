@@ -1991,11 +1991,10 @@ async fn local_path_directory_transfer_streams_tar_archive_both_directions() {
         .to_string();
     let server_root = remote_root_path.clone();
     let server = tokio::spawn(async move {
-        let config = Arc::new(server::Config {
-            keys: vec![key],
-            auth_rejection_time: Duration::ZERO,
-            ..Default::default()
-        });
+        let mut config = server::Config::default();
+        config.keys = vec![key];
+        config.auth_rejection_time = Duration::ZERO;
+        let config = Arc::new(config);
         let mut conns = tokio::task::JoinSet::new();
         loop {
             let (socket, _) = listener.accept().await.unwrap();
