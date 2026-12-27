@@ -94,7 +94,8 @@
     "indonesian": "Bahasa Indonesia",
     "turkish": "Türkçe",
     "polish": "Polski",
-    "ukrainian": "Українська"
+    "ukrainian": "Українська",
+    "russian": "Русский"
   },
   "markdown": {
     "mermaid_unsupported": "Nieobsługiwany diagram Mermaid",

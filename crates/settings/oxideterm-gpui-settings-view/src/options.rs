@@ -699,7 +699,7 @@ pub fn settings_slider_anchor_id(slider: SettingsSlider) -> SelectAnchorId {
     }
 }
 
-pub fn language_options() -> [Language; 15] {
+pub fn language_options() -> [Language; 16] {
     [
         Language::De,
         Language::En,
@@ -710,6 +710,7 @@ pub fn language_options() -> [Language; 15] {
         Language::Ko,
         Language::Pl,
         Language::PtBr,
+        Language::Ru,
         Language::Tr,
         Language::Uk,
         Language::Vi,

@@ -16,7 +16,9 @@
     },
     "images": {
       "tool_invalid": "Инструмент вернул нечитаемое, неподдерживаемое или слишком большое изображение.",
-      "count": "{{count}} изобр.",
+      "count_one": "{{count}} изображение",
+      "count_few": "{{count}} изображения",
+      "count_many": "{{count}} изображений",
       "request_limit": "Эти изображения превышают лимит размера запроса. Удалите часть изображений или начните новый диалог.",
       "add": "Добавить изображения",
       "loading": "Чтение изображений…",
@@ -82,7 +84,9 @@
     },
     "background_tasks": {
       "title": "Фоновые задачи",
-      "run_count": "Запусков: {{count}}",
+      "run_count_one": "{{count}} запуск",
+      "run_count_few": "{{count}} запуска",
+      "run_count_many": "{{count}} запусков",
       "queued": "В очереди",
       "running": "Выполняется",
       "waiting": "Ожидание",
@@ -91,7 +95,9 @@
       "cancelled": "Отменено",
       "completed": "Фоновая задача завершена",
       "failed": "Фоновая задача завершилась с ошибкой",
-      "notification_body": "Завершено после {{count}} запусков."
+      "notification_body_one": "Завершено после {{count}} запуска.",
+      "notification_body_few": "Завершено после {{count}} запусков.",
+      "notification_body_many": "Завершено после {{count}} запусков."
     },
     "chat": {
       "back_to_question": "К вопросу",
@@ -124,7 +130,9 @@
       "delete_conversation": "Удалить диалог",
       "rename_conversation": "Переименовать диалог",
       "save_conversation_title": "Сохранить название",
-      "turns_count": "Сообщений: {{count}}",
+      "turns_count_one": "{{count}} раунд",
+      "turns_count_few": "{{count}} раунда",
+      "turns_count_many": "{{count}} раундов",
       "today": "Сегодня",
       "yesterday": "Вчера",
       "double_click_rename": "Двойной клик для переименования",
@@ -208,14 +216,22 @@
       "acp_approaching_limit": "Контекст близок к лимиту. Рекомендуется начать новый чат.",
       "summarize": "Суммаризировать",
       "summarize_confirm": "Сжать историю диалога в краткую сводку?",
-      "summary_prefix": "Сводка по {{count}} сообщениям",
-      "messages_trimmed": "Старых сообщений не отправлено AI (превышен лимит контекста): {{count}}",
+      "summary_prefix_one": "Сводка ({{count}} сообщение)",
+      "summary_prefix_few": "Сводка ({{count}} сообщения)",
+      "summary_prefix_many": "Сводка ({{count}} сообщений)",
+      "messages_trimmed_one": "{{count}} старое сообщение не отправлено ИИ (превышено окно контекста)",
+      "messages_trimmed_few": "{{count}} старых сообщения не отправлены ИИ (превышено окно контекста)",
+      "messages_trimmed_many": "{{count}} старых сообщений не отправлено ИИ (превышено окно контекста)",
       "model_switched_warning": "Контекст модели уменьшен. Текущий диалог занимает {{percentage}}% нового лимита.",
       "compact_button": "Сжать",
       "view_original": "Показать оригинал",
-      "compacted_messages": "Сжато сообщений: {{count}}",
+      "compacted_messages_one": "Сжато {{count}} сообщение",
+      "compacted_messages_few": "Сжато {{count}} сообщения",
+      "compacted_messages_many": "Сжато {{count}} сообщений",
       "compaction_running": "Сжатие истории диалога...",
-      "compaction_done": "Сжато {{count}} сообщений в краткую сводку.",
+      "compaction_done_one": "В сводку сжато {{count}} сообщение.",
+      "compaction_done_few": "В сводку сжато {{count}} сообщения.",
+      "compaction_done_many": "В сводку сжато {{count}} сообщений.",
       "system_instructions": "Системные инструкции",
       "tool_definitions": "Определения инструментов",
       "reserved_output": "Зарезервировано для ответа",
@@ -232,7 +248,9 @@
       "compaction_nothing_to_compact": "Истории пока недостаточно для сжатия.",
       "view_compaction_summary": "Показать сводку",
       "in_turn_compacted": "Контекст сжат",
-      "pruned_tool_outputs": "Сокращено старых выводов инструментов: {{count}}"
+      "pruned_tool_outputs_one": "Сокращён {{count}} старый вывод инструмента",
+      "pruned_tool_outputs_few": "Сокращено {{count}} старых вывода инструментов",
+      "pruned_tool_outputs_many": "Сокращено {{count}} старых выводов инструментов"
     },
     "model_selector": {
       "ok": "OK",
@@ -445,17 +463,29 @@
         "credential-sensitive": "Работа с учётными данными"
       },
       "capability_labels": {
-        "command.run": "Выполнение команд",
-        "filesystem.read": "Чтение файлов",
-        "filesystem.write": "Запись файлов",
-        "filesystem.search": "Поиск файлов",
-        "navigation.open": "Открытие представлений",
-        "state.list": "Чтение состояния",
-        "settings.read": "Чтение настроек",
-        "settings.write": "Запись настроек",
-        "terminal.observe": "Наблюдение за терминалом",
-        "terminal.send": "Ввод в терминал",
-        "terminal.wait": "Ожидание терминала"
+        "command": {
+          "run": "Выполнение команд"
+        },
+        "filesystem": {
+          "read": "Чтение файлов",
+          "write": "Запись файлов",
+          "search": "Поиск файлов"
+        },
+        "navigation": {
+          "open": "Открытие представлений"
+        },
+        "state": {
+          "list": "Чтение состояния"
+        },
+        "settings": {
+          "read": "Чтение настроек",
+          "write": "Запись настроек"
+        },
+        "terminal": {
+          "observe": "Наблюдение за терминалом",
+          "send": "Ввод в терминал",
+          "wait": "Ожидание терминала"
+        }
       },
       "policy_decisions": {
         "allow": "Разрешено",
@@ -538,7 +568,9 @@
     "tool_status": {
       "enabled": "Инструменты вкл.",
       "rounds_short": "{{count}}",
-      "tools_short": "Инстр.: {{count}}",
+      "tools_short_one": "{{count}} инструмент",
+      "tools_short_few": "{{count}} инструмента",
+      "tools_short_many": "{{count}} инструментов",
       "disabled": "Инструменты выкл.",
       "disabled_short": "Выкл.",
       "disabled_count": "Отключено: {{count}}",

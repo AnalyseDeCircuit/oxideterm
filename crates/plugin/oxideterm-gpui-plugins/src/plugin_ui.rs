@@ -380,6 +380,7 @@ pub fn native_plugin_locale_tag(locale: oxideterm_i18n::Locale) -> &'static str 
         Locale::Ko => "ko",
         Locale::Pl => "pl",
         Locale::PtBr => "pt-BR",
+        Locale::Ru => "ru",
         Locale::Tr => "tr",
         Locale::Uk => "uk",
         Locale::Vi => "vi",

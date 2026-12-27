@@ -243,7 +243,7 @@ use crate::{
     ShellLauncher, ShowShortcuts, SplitHorizontal, SplitNavLeft, SplitNavRight, SplitVertical,
     SwitchLocaleChinese, SwitchLocaleEnglish, SwitchLocaleFrench, SwitchLocaleGerman,
     SwitchLocaleIndonesian, SwitchLocaleItalian, SwitchLocaleJapanese, SwitchLocaleKorean,
-    SwitchLocalePolish, SwitchLocalePortugueseBrazil, SwitchLocaleSpanish,
+    SwitchLocalePolish, SwitchLocalePortugueseBrazil, SwitchLocaleRussian, SwitchLocaleSpanish,
     SwitchLocaleTraditionalChinese, SwitchLocaleTurkish, SwitchLocaleUkrainian,
     SwitchLocaleVietnamese, TerminalAiPanel, TerminalClearScreen, TerminalFreeTypeMode,
     TerminalRecording, ToggleFullscreen, TogglePrivacyMode, ToggleSidebar, ZenMode,

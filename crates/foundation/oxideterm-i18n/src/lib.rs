@@ -5,7 +5,7 @@ use flate2::read::ZlibDecoder;
 include!(concat!(env!("OUT_DIR"), "/catalogs.rs"));
 
 const ABSENT_ENTRY_LEN: u32 = u32::MAX;
-const LOCALE_COUNT: usize = 15;
+const LOCALE_COUNT: usize = 16;
 
 static KEY_TABLE: OnceLock<StringTable> = OnceLock::new();
 static LOCALE_TABLES: [OnceLock<StringTable>; LOCALE_COUNT] =
@@ -193,6 +193,7 @@ pub enum Locale {
     Ko,
     Pl,
     PtBr,
+    Ru,
     Tr,
     Uk,
     Vi,
@@ -213,11 +214,12 @@ impl Locale {
             Self::Ko => 7,
             Self::Pl => 8,
             Self::PtBr => 9,
-            Self::Tr => 10,
-            Self::Uk => 11,
-            Self::Vi => 12,
-            Self::ZhCn => 13,
-            Self::ZhTw => 14,
+            Self::Ru => 10,
+            Self::Tr => 11,
+            Self::Uk => 12,
+            Self::Vi => 13,
+            Self::ZhCn => 14,
+            Self::ZhTw => 15,
         }
     }
 
@@ -233,6 +235,7 @@ impl Locale {
             Self::Ko => KO_BLOB,
             Self::Pl => PL_BLOB,
             Self::PtBr => PT_BR_BLOB,
+            Self::Ru => RU_BLOB,
             Self::Tr => TR_BLOB,
             Self::Uk => UK_BLOB,
             Self::Vi => VI_BLOB,
@@ -267,7 +270,7 @@ impl Locale {
                 }
             }
             Self::Pl => cldr_polish_cardinal(count),
-            Self::Uk => cldr_east_slavic_cardinal(count),
+            Self::Ru | Self::Uk => cldr_east_slavic_cardinal(count),
         }
     }
 
@@ -281,7 +284,7 @@ impl Locale {
             Self::En | Self::De | Self::EsEs | Self::It | Self::FrFr | Self::PtBr => {
                 &[PluralCategory::One, PluralCategory::Other]
             }
-            Self::Pl | Self::Uk => &[
+            Self::Pl | Self::Ru | Self::Uk => &[
                 PluralCategory::One,
                 PluralCategory::Few,
                 PluralCategory::Many,
@@ -487,6 +490,7 @@ mod tests {
             Locale::Ko,
             Locale::Pl,
             Locale::PtBr,
+            Locale::Ru,
             Locale::Tr,
             Locale::Uk,
             Locale::Vi,
@@ -647,6 +651,7 @@ mod tests {
             (122, Few),
         ];
         for (n, expected) in east_slavic_cases {
+            assert_eq!(Locale::Ru.plural_category(n), expected, "ru n={n}");
             assert_eq!(Locale::Uk.plural_category(n), expected, "uk n={n}");
         }
     }
@@ -711,7 +716,25 @@ mod tests {
             "22 transfery"
         );
 
-        // Ukrainian resolves East Slavic cardinal forms (note 21 -> One).
+        // Russian and Ukrainian resolve East Slavic cardinal forms (note 21 -> One).
+        let ru = I18n::new(Locale::Ru);
+        assert_eq!(
+            ru.t_count("terminal.session_log.manager_count", 1),
+            "1 файл"
+        );
+        assert_eq!(
+            ru.t_count("terminal.session_log.manager_count", 2),
+            "2 файла"
+        );
+        assert_eq!(
+            ru.t_count("terminal.session_log.manager_count", 5),
+            "5 файлов"
+        );
+        assert_eq!(
+            ru.t_count("terminal.session_log.manager_count", 21),
+            "21 файл"
+        );
+
         let uk = I18n::new(Locale::Uk);
         assert_eq!(
             uk.t_count("terminal.session_log.manager_count", 1),
@@ -759,6 +782,7 @@ mod tests {
             ("language.indonesian", "Bahasa Indonesia"),
             ("language.turkish", "Türkçe"),
             ("language.polish", "Polski"),
+            ("language.russian", "Русский"),
             ("language.ukrainian", "Українська"),
         ];
         let locales = [
@@ -772,6 +796,7 @@ mod tests {
             Locale::Ko,
             Locale::Pl,
             Locale::PtBr,
+            Locale::Ru,
             Locale::Tr,
             Locale::Uk,
             Locale::Vi,

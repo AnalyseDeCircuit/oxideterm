@@ -117,7 +117,9 @@
       "privacy_mode_disable": "Выключить режим приватности (показать адреса хостов)"
     },
     "active_sessions": "Активные сессии",
-    "session_removed_count": "Удалено: {{count}}",
+    "session_removed_count_one": "Удалён {{count}} элемент",
+    "session_removed_count_few": "Удалено {{count}} элемента",
+    "session_removed_count_many": "Удалено {{count}} элементов",
     "session_removed_count_skipped": "Удалено: {{removed}} · Пропущено: {{skipped}}",
     "no_sessions": "Нет сессий",
     "add_new_connection": "Нажмите +, чтобы добавить новое подключение",
@@ -282,7 +284,9 @@
         "pods": "подов",
         "registries": "Реестры"
       },
-      "pod_containers": "Контейнеров: {{count}}",
+      "pod_containers_one": "{{count}} контейнер",
+      "pod_containers_few": "{{count}} контейнера",
+      "pod_containers_many": "{{count}} контейнеров",
       "empty": {
         "discovery_failed": "Не удалось определить движок контейнеров",
         "containers": "Нет контейнеров",
@@ -450,7 +454,9 @@
       "password_placeholder": "Пароль (необязательно)",
       "search_placeholder": "Поиск ключей",
       "keys_empty": "Ключи не найдены.",
-      "key_count": "Ключей: {{count}}",
+      "key_count_one": "{{count}} ключ",
+      "key_count_few": "{{count}} ключа",
+      "key_count_many": "{{count}} ключей",
       "endpoint_hint": "Точки подключения",
       "browse_unsupported": "Этот хост не поддерживает просмотр ключей Redis.",
       "tree_current": "{current}",
@@ -461,7 +467,9 @@
         "cancel": "Отмена",
         "ttl_placeholder": "Секунды",
         "ttl_never_action": "Никогда",
-        "truncated": "Показаны первые {{count}} строк.",
+        "truncated_one": "Показана первая {{count}} строка.",
+        "truncated_few": "Показаны первые {{count}} строки.",
+        "truncated_many": "Показаны первые {{count}} строк.",
         "edit_conflict": "Значение изменилось на сервере. Обновите перед сохранением.",
         "edit_unsupported": "Это значение содержит байты или переносы строк, которые нельзя безопасно изменить.",
         "type": "Тип",
@@ -534,7 +542,9 @@
         "description": "Удалить {{key}}? Это действие необратимо.",
         "confirm": "Удалить",
         "cancel": "Отмена",
-        "prefix_description": "Удалить все ключи ({{count}}) под {{prefix}}?",
+        "prefix_description_one": "Удалить {{count}} ключ в {{prefix}}?",
+        "prefix_description_few": "Удалить все {{count}} ключа в {{prefix}}?",
+        "prefix_description_many": "Удалить все {{count}} ключей в {{prefix}}?",
         "more": "+ ещё {{count}}"
       },
       "error": "Ошибка обнаружения Redis",
@@ -671,7 +681,9 @@
       },
       "follow_title": "Журналы хоста: {{preset}}",
       "toast": {
-        "snapshot_loaded": "Загружено записей журнала: {{count}}.",
+        "snapshot_loaded_one": "Загружена {{count}} запись журнала.",
+        "snapshot_loaded_few": "Загружено {{count}} записи журнала.",
+        "snapshot_loaded_many": "Загружено {{count}} записей журнала.",
         "follow_opened": "Отслеживание журналов: {{preset}}."
       }
     },
@@ -701,10 +713,12 @@
       "row_space": "пространство",
       "row_tab": "вкладка",
       "row_pane": "панель",
-      "tabs_suffix": "вкладок",
       "tabs_suffix_one": "вкладка",
-      "panes_suffix": "панелей",
+      "tabs_suffix_few": "вкладки",
+      "tabs_suffix_many": "вкладок",
       "panes_suffix_one": "панель",
+      "panes_suffix_few": "панели",
+      "panes_suffix_many": "панелей",
       "status": {
         "working": "работает",
         "blocked": "заблокирован",
@@ -810,7 +824,9 @@
         "action_desc": "Выполнить действие tmux над {{target}} в сессии {{name}}?"
       },
       "toast": {
-        "snapshot_loaded": "Загружено сессий tmux: {{count}}.",
+        "snapshot_loaded_one": "Загружена {{count}} сессия tmux.",
+        "snapshot_loaded_few": "Загружено {{count}} сессии tmux.",
+        "snapshot_loaded_many": "Загружено {{count}} сессий tmux.",
         "attach_opened": "Подключение к {{name}}.",
         "new_session_opened": "Открытие {{name}}.",
         "action_succeeded": "Действие tmux выполнено для {{target}}.",
@@ -911,7 +927,9 @@
         "run_now_desc": "Запустить запланированную задачу {{name}} сейчас? Юнит: {{unit}}."
       },
       "toast": {
-        "snapshot_loaded": "Загружено запланированных задач: {{count}}.",
+        "snapshot_loaded_one": "Загружена {{count}} запланированная задача.",
+        "snapshot_loaded_few": "Загружено {{count}} запланированные задачи.",
+        "snapshot_loaded_many": "Загружено {{count}} запланированных задач.",
         "diagnostic_opened": "Открыта диагностика расписаний.",
         "follow_opened": "Открыто отслеживание журналов для {{name}}.",
         "logs_failed": "Не удалось загрузить журналы расписания.",
@@ -970,7 +988,9 @@
       },
       "diagnostic_title": "Диагностика портов",
       "toast": {
-        "snapshot_loaded": "Загружено портов: {{count}}.",
+        "snapshot_loaded_one": "Загружен {{count}} порт.",
+        "snapshot_loaded_few": "Загружено {{count}} порта.",
+        "snapshot_loaded_many": "Загружено {{count}} портов.",
         "diagnostic_opened": "Открыта диагностика портов.",
         "copied_endpoint": "Скопировано: {{endpoint}}.",
         "kill_command_copied": "Скопировано: {{command}}"
@@ -1034,7 +1054,9 @@
       },
       "diagnostic_title": "Диагностика дисков",
       "toast": {
-        "snapshot_loaded": "Загружено записей файловых систем: {{count}}.",
+        "snapshot_loaded_one": "Загружена {{count}} запись файловой системы.",
+        "snapshot_loaded_few": "Загружено {{count}} записи файловой системы.",
+        "snapshot_loaded_many": "Загружено {{count}} записей файловой системы.",
         "diagnostic_opened": "Открыта диагностика дисков.",
         "copied_path": "Скопировано: {{path}}."
       },
@@ -1050,8 +1072,12 @@
         "file_count_hotspot": "Много файлов"
       },
       "values": {
-        "inode_count": "{{count}} inode",
-        "file_count": "{{count}} файлов"
+        "inode_count_one": "{{count}} inode",
+        "inode_count_few": "{{count}} inode",
+        "inode_count_many": "{{count}} inode",
+        "file_count_one": "{{count}} файл",
+        "file_count_few": "{{count}} файла",
+        "file_count_many": "{{count}} файлов"
       }
     },
     "host_packages": {
@@ -1118,7 +1144,9 @@
       },
       "inspect_title": "Детали пакета",
       "toast": {
-        "snapshot_loaded": "Загружено пакетов: {{count}}.",
+        "snapshot_loaded_one": "Загружен {{count}} пакет.",
+        "snapshot_loaded_few": "Загружено {{count}} пакета.",
+        "snapshot_loaded_many": "Загружено {{count}} пакетов.",
         "inspect_unsupported": "Детали пакета пока не поддерживаются для {{manager}}.",
         "inspect_opened": "Открыты детали для {{name}}.",
         "copied_name": "Скопировано: {{name}}.",
@@ -1204,7 +1232,9 @@
       "description": "Выберите сохранённое подключение для добавления под {{host}}.",
       "empty": "Нет доступных сохранённых подключений.",
       "cancel": "Отмена",
-      "proxy_chain_badge": "Переходов: {{count}}",
+      "proxy_chain_badge_one": "{{count}} переход",
+      "proxy_chain_badge_few": "{{count}} перехода",
+      "proxy_chain_badge_many": "{{count}} переходов",
       "parent_not_ready": "Подключите родительский узел перед добавлением сохранённого Next Hop.",
       "not_found": "Сохранённое подключение не найдено.",
       "missing_credentials": "В этом сохранённом подключении отсутствуют учётные данные для подключения.",

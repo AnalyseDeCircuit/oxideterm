@@ -6,7 +6,7 @@
 
 [![Последний релиз](https://img.shields.io/github/v/release/AnalyseDeCircuit/oxideterm?label=release)](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest)
 [![Платформы](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue)](#install)
-[![Лицензия](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
+[![Лицензия](https://img.shields.io/badge/license-GPL--3.0-blue)](../../LICENSE)
 [![Сообщество LINUX DO](https://img.shields.io/badge/LINUX-DO-FFB003.svg)](https://linux.do/)
 [![WeChat](https://img.shields.io/badge/WeChat-Join-07C160?logo=wechat&logoColor=white)](https://github.com/AnalyseDeCircuit/oxideterm/issues/752)
 [![OxideTerm Mobile](https://img.shields.io/badge/OxideTerm%20Mobile-iOS%20%26%20Android-E26722?logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZmZmZiIgZD0iTTguNSAyaDdsMS44IDEuOC00LjEgNC4xSDkuOEw2LjIgNC4zIDguNSAyem0xMC4yIDMuMkwyMC41IDd2OC41bC00LjItMi40VjguNWwyLjQtMy4zek0zLjUgOC41bDQuMiAyLjR2NC42bC0yLjQgMy4zTDMuNSAxN1Y4LjV6bTE0LjMgMTEuMkwxNS41IDIyaC03bC0xLjgtMS44IDQuMS00LjFoMy40bDMuNiAzLjZ6Ii8%2BPC9zdmc%2B)](https://github.com/AnalyseDeCircuit/OxideTerm-mobile)
@@ -14,11 +14,11 @@
 
 [**Скачать**](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest) ·
 [**Документация**](https://oxideterm.app) ·
-[**История изменений**](.github/release-notes/stable-changelog.md) ·
+[**История изменений**](../../.github/release-notes/stable-changelog.md) ·
 [**FAQ**](#faq) ·
 [**Сообщить о проблеме**](https://github.com/AnalyseDeCircuit/oxideterm/issues)
 
-[English](README.md) | [简体中文](docs/readme/README.zh-Hans.md) | [繁體中文](docs/readme/README.zh-Hant.md) | [日本語](docs/readme/README.ja.md) | [한국어](docs/readme/README.ko.md) | [Français](docs/readme/README.fr.md) | [Deutsch](docs/readme/README.de.md) | [Español](docs/readme/README.es.md) | [Italiano](docs/readme/README.it.md) | [Português](docs/readme/README.pt-BR.md) | [Tiếng Việt](docs/readme/README.vi.md) | [Bahasa Indonesia](docs/readme/README.id.md) | [Türkçe](docs/readme/README.tr.md)
+[English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md) | [Bahasa Indonesia](README.id.md) | [Türkçe](README.tr.md) | [Русский](README.ru.md)
 
 <img src="https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm/main/docs/screenshots/dashboard.png" alt="Панель топологии подключений со статистикой локального пула и активными узлами SSH, Mosh и RDP" width="920">
 
@@ -178,7 +178,7 @@ OxideTerm показывает список портов, прослушивае
 - Нативный режим управления `tmux -CC` с раскладками панелей и перетаскиваемыми разделителями
 - Группы синхронного ввода для отправки текста в несколько терминалов; отправка текста или шестнадцатеричных данных с настройкой темпа, интервалов и повторов
 - Быстрые команды с группами, закреплением, текстовыми и секретными параметрами, параметрами выбора и правилами отображения для хостов
-- [Журналы сессий](docs/user-guide/en/desktop.md#session-logs), обновляемые в процессе работы: шаблоны имён файлов, ограничения размера и срока хранения, сохранение кодов ANSI по желанию
+- [Журналы сессий](../user-guide/en/desktop.md#session-logs), обновляемые в процессе работы: шаблоны имён файлов, ограничения размера и срока хранения, сохранение кодов ANSI по желанию
 - Записи `.cast` со встроенным проигрывателем
 - Копирование, вырезание и вставка с учётом выделения в Vim, Neovim и Emacs — локально и в поддерживаемых сессиях SSH
 - Отдельные последовательности Backspace и Delete и кодировки текста для каждого подключения
@@ -267,7 +267,7 @@ OxideTerm показывает список портов, прослушивае
 - Codex и Claude Code через ACP; средства запуска OpenCode, Antigravity, Cursor, Grok Build, GitHub Copilot CLI, Qwen Code и Kimi CLI *(плагин)*
 - Серверы MCP через stdio, Streamable HTTP или устаревший SSE
 - External MCP Control: редакторы и другие ИИ-инструменты могут использовать сохранённые подключения через OxideTerm; разрешения выдаются по группам инструментов и могут быть отозваны
-- [Навыки агентов](docs/agent-skills.md) (`SKILL.md`) с автодополнением `/skill-name`
+- [Навыки агентов](../agent-skills.md) (`SKILL.md`) с автодополнением `/skill-name`
 - База знаний из заметок Markdown с поиском по ключевым словам BM25 и векторным поиском HNSW, токенизацией CJK и диаграммами Mermaid в предварительном просмотре
 
 ### Безопасность
@@ -319,7 +319,7 @@ oxideterm forwards list --format json
 oxideterm oxide export ./profile.oxide --connection prod --password-stdin
 ```
 
-Автодополнение доступно для Bash, Zsh, Fish, PowerShell и Elvish. Все команды перечислены в [руководстве по CLI](docs/user-guide/en/cli.md).
+Автодополнение доступно для Bash, Zsh, Fish, PowerShell и Elvish. Все команды перечислены в [руководстве по CLI](../user-guide/en/cli.md).
 
 ---
 
@@ -411,9 +411,9 @@ nix run github:AnalyseDeCircuit/oxideterm
 - **Можно ли импортировать существующие хосты?**
   Да. Доступен импорт из `~/.ssh/config`, SecureCRT, Xshell, Termius, MobaXterm, WindTerm, Electerm, FinalShell, XTerminal, PuTTY и пакетов `.oxide`, с предварительным просмотром перед сохранением.
 - **Что делать, если с моей видеокартой окно пустое или не отрисовывается?**
-  Запустите OxideTerm с `OXIDETERM_RENDER_PROFILE=compatibility` и откройте [руководство по устранению неполадок](docs/user-guide/en/troubleshooting.md): в нём есть рекомендации по GPU, Wayland/X11 и настройке IME.
+  Запустите OxideTerm с `OXIDETERM_RENDER_PROFILE=compatibility` и откройте [руководство по устранению неполадок](../user-guide/en/troubleshooting.md): в нём есть рекомендации по GPU, Wayland/X11 и настройке IME.
 - **Где найти справку по CLI, API плагинов и MCP?**
-  См. [справочник CLI](docs/user-guide/en/cli.md), [руководство по разработке плагинов и API](docs/user-guide/en/plugin-development.md), [руководство по ИИ и MCP](docs/user-guide/en/ai-and-mcp.md) и полное [руководство пользователя](docs/user-guide/en/README.md).
+  См. [справочник CLI](../user-guide/en/cli.md), [руководство по разработке плагинов и API](../user-guide/en/plugin-development.md), [руководство по ИИ и MCP](../user-guide/en/ai-and-mcp.md) и полное [руководство пользователя](../user-guide/en/README.md).
 
 ---
 
@@ -444,30 +444,30 @@ cargo run
 
 ```text
 crates/
-├── oxideterm-gpui-app/        # Desktop windows and runtime integration
-├── oxideterm-gpui-web/        # Browser workspace and transports
-├── oxideterm-gpui-shell/      # Shared workspace frame, tabs and pane layout
-├── oxideterm-gpui-terminal/   # Desktop terminal panes and session integration
-├── oxideterm-gpui-terminal-view/ # Shared canvas, input and standalone TerminalView
-├── oxideterm-terminal-emulator/  # Grid, escape-sequence parsing and snapshots
-├── oxideterm-terminal/        # Native sessions and transport I/O
-├── oxideterm-ssh/             # SSH connections, NodeRouter, jump hosts
-├── oxideterm-sftp/            # SFTP sessions and transfers
-├── oxideterm-forwarding/      # Port forwarding runtime
-├── oxideterm-gpui-ide/        # Remote IDE
-├── oxideterm-ai/              # OxideSens: providers, MCP, RAG
-├── oxideterm-cli/             # The oxideterm command
-├── oxideterm-i18n/            # Locale catalogs for the 13 interface languages
-└── gpui/                      # Patched Zed GPUI and Linux XIM
+├── app/oxideterm-gpui-app/            # Desktop windows and runtime integration
+├── app/oxideterm-gpui-web/            # Browser workspace and transports
+├── app/oxideterm-cli/                 # The oxideterm command
+├── ui/oxideterm-gpui-shell/           # Shared workspace frame, tabs and pane layout
+├── terminal/oxideterm-gpui-terminal/  # Desktop terminal panes and session integration
+├── terminal/oxideterm-gpui-terminal-view/ # Shared canvas, input and standalone TerminalView
+├── terminal/oxideterm-terminal-engine/    # Grid, escape-sequence parsing and snapshots
+├── terminal/oxideterm-terminal/       # Native sessions and transport I/O
+├── connection/oxideterm-ssh/          # SSH connections, NodeRouter, jump hosts
+├── connection/oxideterm-forwarding/   # Port forwarding runtime
+├── transfer/oxideterm-sftp/           # SFTP sessions and transfers
+├── editor/oxideterm-gpui-ide/         # Remote IDE
+├── ai/oxideterm-ai/                   # OxideSens: providers, MCP, RAG
+├── foundation/oxideterm-i18n/         # Locale catalogs for the 16 interface languages
+└── gpui/                              # Patched Zed GPUI and Linux XIM
 ```
 
-Далее: [руководство по разработке](docs/development/README.md), [карта крейтов](docs/development/crate-map.md) и [обзор архитектуры](docs/user-guide/en/architecture.md).
+Далее: [руководство по разработке](../development/README.md), [карта крейтов](../development/crate-map.md) и [обзор архитектуры](../user-guide/en/architecture.md).
 
 ---
 
 ## Участие в разработке
 
-Приветствуются код, документация, переводы, плагины, тестирование и воспроизводимые примеры ошибок. Перед крупным изменением создайте issue. В [CONTRIBUTING.md](docs/CONTRIBUTING.md) описано, как подготовить pull request.
+Приветствуются код, документация, переводы, плагины, тестирование и воспроизводимые примеры ошибок. Перед крупным изменением создайте issue. В [CONTRIBUTING.md](../CONTRIBUTING.md) описано, как подготовить pull request.
 
 Диагностический архив со скрытыми конфиденциальными данными помогает быстрее исправить ошибку:
 
@@ -495,7 +495,7 @@ OxideTerm использует следующие проекты с открыт
 
 - [russh](https://github.com/warp-tech/russh) и [aws-lc-rs](https://github.com/aws/aws-lc-rs): протокол SSH и криптография
 - [GPUI](https://gpui.rs/): фреймворк интерфейса с GPU-ускорением из редактора Zed
-- [Alacritty](https://github.com/alacritty/alacritty): основа экранного буфера, нативного PTY и эталонных тестов, адаптированных для [терминального движка OxideTerm](crates/terminal/oxideterm-terminal-engine/UPSTREAM.md)
+- [Alacritty](https://github.com/alacritty/alacritty): основа экранного буфера, нативного PTY и эталонных тестов, адаптированных для [терминального движка OxideTerm](../../crates/terminal/oxideterm-terminal-engine/UPSTREAM.md)
 - [portable-pty](https://github.com/wez/wezterm/tree/main/pty): локальные Shell с использованием ConPTY в Windows
 - [Tokio](https://tokio.rs): асинхронная среда выполнения
 - [Wasmtime](https://wasmtime.dev/): выполнение плагинов WASM
@@ -511,9 +511,9 @@ OxideTerm использует следующие проекты с открыт
 
 ## Лицензия
 
-OxideTerm распространяется по лицензии [GPL-3.0-only](LICENSE) без дополнительных ограничений. Уведомления о зависимостях приведены в [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) и [NOTICE](NOTICE).
+OxideTerm распространяется по лицензии [GPL-3.0-only](../../LICENSE) без дополнительных ограничений. Уведомления о зависимостях приведены в [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md) и [NOTICE](../../NOTICE).
 
-Используйте OxideTerm только в системах, которые принадлежат вам или доступ к которым вам разрешён. Полный текст правового уведомления — в [LEGAL.md](LEGAL.md).
+Используйте OxideTerm только в системах, которые принадлежат вам или доступ к которым вам разрешён. Полный текст правового уведомления — в [LEGAL.md](../../LEGAL.md).
 
 ## История звёзд
 
