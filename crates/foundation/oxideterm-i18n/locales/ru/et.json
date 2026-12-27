@@ -1,0 +1,60 @@
+{
+  "terminal": {
+    "typeEt": "Eternal Terminal"
+  },
+  "modals": {
+    "new_connection": {
+      "transport_et": "Eternal Terminal"
+    }
+  },
+  "et": {
+    "form": {
+      "title": "Новое подключение Eternal Terminal",
+      "description": "Открыть постоянный TCP-терминал с автоматическим переподключением при смене IP и выходе из сна. SSH используется только для запуска etterminal.",
+      "advanced": "Настройки Eternal Terminal",
+      "capability_hint": "Поддерживаются автопереподключение, буфер прокрутки, tmux -CC и проброс портов ET (-t/-r). SFTP и IDE недоступны.",
+      "jump_route_hint": "Jump-хосты SSH используются только при запуске. Настройте ET Jumphost ниже, если целевой TCP-порт ET недоступен напрямую.",
+      "et_port": "Порт ET",
+      "et_port_placeholder": "2022",
+      "invalid_et_port": "Введите корректный TCP-порт ET (1–65535)",
+      "et_host": "Переопределение хоста ET",
+      "et_host_placeholder": "Необязательный прямой TCP-хост или IP",
+      "server_executable": "Исполняемый файл etterminal",
+      "server_executable_required": "Укажите исполняемый файл etterminal",
+      "server_fifo": "Путь к FIFO сервера",
+      "server_fifo_placeholder": "Необязательный путь --serverfifo",
+      "ip_family": "Семейство IP",
+      "ip_auto": "Авто",
+      "ipv4": "IPv4",
+      "ipv6": "IPv6",
+      "disconnect_timeout": "Тайм-аут отключения (сек.)",
+      "disconnect_timeout_placeholder": "Необязательно, например 60",
+      "invalid_disconnect_timeout": "Введите положительный тайм-аут отключения в секундах",
+      "tunnels": "Локальные туннели (-t)",
+      "tunnels_placeholder": "Через запятую, например 8080:80, 127.0.0.1:5432:5432",
+      "reverse_tunnels": "Обратные туннели (-r)",
+      "reverse_tunnels_placeholder": "Через запятую, например 9000:3000, /tmp/a.sock:/tmp/b.sock",
+      "tunnels_hint": "Проброс TCP-портов или Unix-сокетов через подключение ET.",
+      "invalid_tunnel": "Некорректное правило туннеля ET (используйте local:remote, host:port:host:port или /unix:/unix)",
+      "jumphost_enabled": "Использовать ET Jumphost",
+      "jumphost_host": "Jumphost",
+      "jumphost_host_placeholder": "bastion.example.com",
+      "jumphost_ssh_port": "SSH-порт Jumphost",
+      "jumphost_et_port": "ET-порт Jumphost",
+      "jumphost_username": "Имя пользователя Jumphost",
+      "jumphost_server_executable": "Исполняемый файл etterminal на Jumphost",
+      "jumphost_server_fifo": "Путь к FIFO сервера на Jumphost",
+      "jumphost_required": "При включённом ET Jumphost укажите хост и имя пользователя",
+      "save_failed": "Не удалось сохранить профиль Eternal Terminal",
+      "missing_credentials": "Отсутствуют учётные данные Eternal Terminal"
+    }
+  },
+  "sessionManager": {
+    "et_profiles": {
+      "delete": "Удалить",
+      "delete_failed": "Не удалось удалить профиль Eternal Terminal",
+      "confirm_delete": "Удалить профиль Eternal Terminal «{{name}}»?",
+      "missing_credentials": "У этого профиля Eternal Terminal нет сохранённых учётных данных"
+    }
+  }
+}

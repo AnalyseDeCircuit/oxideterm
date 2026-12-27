@@ -1177,6 +1177,9 @@ impl WorkspaceApp {
                 this.switch_locale(Locale::PtBr, cx);
             }),
         )
+        .on_action(cx.listener(|this, _: &SwitchLocaleRussian, _window, cx| {
+            this.switch_locale(Locale::Ru, cx);
+        }))
         .on_action(cx.listener(|this, _: &SwitchLocaleTurkish, _window, cx| {
             this.switch_locale(Locale::Tr, cx);
         }))

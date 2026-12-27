@@ -163,6 +163,7 @@ gpui::actions!(
         SwitchLocaleKorean,
         SwitchLocalePolish,
         SwitchLocalePortugueseBrazil,
+        SwitchLocaleRussian,
         SwitchLocaleTurkish,
         SwitchLocaleUkrainian,
         SwitchLocaleVietnamese,

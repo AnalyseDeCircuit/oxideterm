@@ -38,6 +38,8 @@ pub enum Language {
     EsEs,
     #[serde(rename = "pt-BR")]
     PtBr,
+    #[serde(rename = "ru")]
+    Ru,
     #[serde(rename = "tr")]
     Tr,
     #[serde(rename = "uk")]
@@ -67,6 +69,7 @@ impl Language {
             Self::Ja => "ja",
             Self::EsEs => "es-ES",
             Self::PtBr => "pt-BR",
+            Self::Ru => "ru",
             Self::Tr => "tr",
             Self::Uk => "uk",
             Self::Vi => "vi",
@@ -115,6 +118,7 @@ impl Language {
             "en" => Some(Self::En),
             "fr" => Some(Self::FrFr),
             "pt" => Some(Self::PtBr),
+            "ru" => Some(Self::Ru),
             "tr" => Some(Self::Tr),
             "uk" => Some(Self::Uk),
             "es" => Some(Self::EsEs),
@@ -523,6 +527,7 @@ mod locale_tests {
             ("zh-Hant-HK", Some(Language::ZhTw)),
             ("zh-MO", Some(Language::ZhTw)),
             ("yue-HK", Some(Language::ZhTw)),
+            ("ru-RU", Some(Language::Ru)),
             ("uk-UA", Some(Language::Uk)),
             ("sv-SE", None),
             ("C", None),

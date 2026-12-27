@@ -1,0 +1,47 @@
+{
+  "terminal": {
+    "typeMosh": "Mosh"
+  },
+  "modals": {
+    "new_connection": {
+      "transport_mosh": "Mosh"
+    }
+  },
+  "mosh": {
+    "form": {
+      "title": "Новое подключение Mosh",
+      "description": "Открыть терминал UTF-8 с поддержкой роуминга. SSH используется только для запуска mosh-server; инструменты SSH недоступны.",
+      "advanced": "Настройки Mosh",
+      "capability_hint": "Одно подключение открывает один терминал. SFTP, IDE, проброс портов и переподключение SSH недоступны.",
+      "jump_route_hint": "Jump-хосты используются только для запуска через SSH. Хост и порт UDP для Mosh должны быть напрямую доступны с этого устройства.",
+      "server_executable": "Исполняемый файл mosh-server",
+      "server_executable_required": "Укажите исполняемый файл mosh-server",
+      "udp_host": "Переопределение UDP-хоста",
+      "udp_host_placeholder": "Необязательный публичный хост или IP",
+      "udp_port": "UDP-порт или диапазон",
+      "udp_port_placeholder": "Авто, 60001 или 60000:61000",
+      "udp_port_hint": "Оставьте пустым, чтобы mosh-server выбрал UDP-порт автоматически.",
+      "invalid_udp_port": "Введите корректный UDP-порт или возрастающий диапазон",
+      "locale": "Удалённая локаль",
+      "locale_placeholder": "Необязательно, например en_US.UTF-8",
+      "ip_family": "Семейство IP",
+      "ip_auto": "Авто",
+      "ipv4": "IPv4",
+      "ipv6": "IPv6",
+      "prediction": "Локальное предсказание",
+      "prediction_adaptive": "Адаптивное",
+      "prediction_always": "Всегда",
+      "prediction_never": "Никогда",
+      "save_failed": "Не удалось сохранить профиль Mosh",
+      "missing_credentials": "Отсутствуют учётные данные Mosh"
+    }
+  },
+  "sessionManager": {
+    "mosh_profiles": {
+      "delete": "Удалить",
+      "delete_failed": "Не удалось удалить профиль Mosh",
+      "confirm_delete": "Удалить профиль Mosh «{{name}}»?",
+      "missing_credentials": "У этого профиля Mosh нет сохранённых учётных данных"
+    }
+  }
+}

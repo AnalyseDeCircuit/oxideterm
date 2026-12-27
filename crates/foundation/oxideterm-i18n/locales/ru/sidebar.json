@@ -1,0 +1,1244 @@
+{
+  "sidebar": {
+    "background_tasks": {
+      "summary": "Фоновые задачи: {{count}}",
+      "search": "Поиск фоновых задач…",
+      "transferring": "Передача",
+      "reconnecting": "Переподключение"
+    },
+    "tab_scope": {
+      "show_all": "Показать все",
+      "count_all": "· {{total}}",
+      "count_filtered": "· {{visible}}/{{total}}",
+      "all_tooltip": "Показать все вкладки ({{total}}) в этом окне.",
+      "filtered_tooltip": "Показаны только вкладки в «{{scope}}» ({{visible}}/{{total}}). Остальные вкладки остаются открытыми.",
+      "all": "Все вкладки",
+      "global": "Глобальные страницы",
+      "local": "Локальные терминалы",
+      "connection": "Подключение",
+      "empty": "В этой области нет вкладок",
+      "search": "Поиск областей вкладок…",
+      "categories": "Категории",
+      "connections": "Подключения",
+      "hint": "↑↓ Выбор · Enter Применить · Esc Отмена"
+    },
+    "search": {
+      "title": "Поиск сессий",
+      "placeholder": "Поиск сессий…",
+      "empty": "Совпадающих сессий нет"
+    },
+    "sort": {
+      "title": "Сортировка сессий",
+      "default": "По умолчанию",
+      "name_ascending": "Имя: А–Я",
+      "name_descending": "Имя: Я–А",
+      "connected_first": "Сначала подключённые"
+    },
+    "actions": {
+      "swap_sides": "Поменять боковые панели местами",
+      "enter_zen": "Режим дзен",
+      "show_left": "Показать левую панель",
+      "hide_left": "Скрыть левую панель",
+      "show_right": "Показать правую панель",
+      "hide_right": "Скрыть правую панель",
+      "attention": "Требует внимания",
+      "pin": "Закрепить панель",
+      "float": "Режим наложения",
+      "save_failed": "Не удалось сохранить раскладку рабочего пространства",
+      "expand": "Развернуть панель",
+      "collapse": "Свернуть панель",
+      "new_local_terminal": "Новый локальный терминал",
+      "open_pylance_guide": "Открыть руководство Pylance"
+    },
+    "panels": {
+      "sessions": "Активные сессии",
+      "sessions_header": "Сессии",
+      "connections_header": "Подключения",
+      "saved": "Сохранённые подключения",
+      "saved_title": "Сохранённые подключения",
+      "sftp": "SFTP",
+      "sftp_sessions": "Сессии SFTP",
+      "files": "Файловый менеджер",
+      "forwards": "Проброс портов",
+      "forwards_title": "Проброс портов",
+      "runtime": "Панель мониторинга",
+      "runtime_description": "Отслеживание подключений и топологии",
+      "runtime_overview": "Обзор",
+      "connection_pool": "Пул подключений",
+      "connection_matrix": "Матрица подключений",
+      "ai": "OxideSens",
+      "ai_assistant": "OxideSens (скоро)",
+      "settings": "Настройки",
+      "no_saved_connections": "Нет сохранённых подключений",
+      "no_active_sessions": "Нет активных сессий",
+      "no_connected_sessions": "Нет подключённых сессий",
+      "import_tooltip": "Импорт из файла .oxide",
+      "export_tooltip": "Экспорт в файл .oxide",
+      "host_tools": "Инструменты хоста",
+      "more_tools": "Другие инструменты",
+      "knowledge": "База знаний",
+      "host_monitor": "Монитор",
+      "gpu": "GPU / NPU",
+      "processes": "Процессы",
+      "services": "Сервисы",
+      "logs": "Журналы",
+      "tmux": "Мультиплексоры терминала",
+      "tmux_management": "Мультиплексоры терминала",
+      "session_manager": "Менеджер подключений",
+      "open_session_manager": "Открыть менеджер подключений",
+      "plugins": "Плагины",
+      "activity": "Активность",
+      "event_log": "Аудит",
+      "notifications": "Уведомления и аудит",
+      "saved_connections": "Сохранённые подключения",
+      "forwarding": "Проброс портов",
+      "ports": "Порты",
+      "schedules": "Расписания",
+      "filesystems": "Диски",
+      "packages": "Пакеты",
+      "redis": "Redis",
+      "container": "Контейнер"
+    },
+    "tooltips": {
+      "switch_to_light": "Переключить на светлую тему",
+      "switch_to_dark": "Переключить на тёмную тему",
+      "settings": "Настройки",
+      "ai_hint": "OxideSens",
+      "ai_disabled": "OxideSens (отключён — нажмите для настройки)",
+      "switch_tree": "Вид деревом",
+      "switch_host": "Вид по хостам",
+      "new_connection": "Новое подключение",
+      "open_in_tab": "Открыть во вкладке",
+      "sort": "Сортировка",
+      "lock_app": "Заблокировать OxideTerm",
+      "setup_app_lock": "Настроить блокировку приложения",
+      "collapse": "Свернуть",
+      "privacy_mode_enable": "Включить режим приватности (скрыть адреса хостов)",
+      "privacy_mode_disable": "Выключить режим приватности (показать адреса хостов)"
+    },
+    "active_sessions": "Активные сессии",
+    "session_removed_count_one": "Удалён {{count}} элемент",
+    "session_removed_count_few": "Удалено {{count}} элемента",
+    "session_removed_count_many": "Удалено {{count}} элементов",
+    "session_removed_count_skipped": "Удалено: {{removed}} · Пропущено: {{skipped}}",
+    "no_sessions": "Нет сессий",
+    "add_new_connection": "Нажмите +, чтобы добавить новое подключение",
+    "host_connection": {
+      "local_machine": "Эта машина"
+    },
+    "host_monitor": {
+      "sampling": {
+        "interval": "{{seconds}}с",
+        "interval_tooltip": "Обновлять системный монитор каждые {{seconds}} с. Нажмите, чтобы изменить."
+      }
+    },
+    "host_gpu": {
+      "count_suffix": "ускорителей",
+      "sampling": {
+        "loading": "Опрос устройств GPU / NPU...",
+        "interval": "{{seconds}}с",
+        "interval_tooltip": "Интервал обновления GPU / NPU: {{seconds}} с. Нажмите, чтобы изменить."
+      },
+      "unavailable": "На этом хосте не найден поддерживаемый инструмент мониторинга GPU / NPU.",
+      "unsupported": "Мониторинг GPU / NPU не поддерживается в этой ОС.",
+      "no_devices": "Поддерживаемые устройства GPU / NPU не найдены.",
+      "error": "Не удалось загрузить данные GPU / NPU",
+      "actions": {
+        "refresh": "Обновить данные GPU / NPU"
+      },
+      "summary": {
+        "utilization": "Средняя загрузка",
+        "memory": "Память устройства",
+        "shared_memory": "Общая память в работе",
+        "temperature": "Макс. температура",
+        "power": "Общее энергопотребление"
+      },
+      "columns": {
+        "device": "Устройство",
+        "utilization": "Загрузка",
+        "memory": "Память"
+      },
+      "details": {
+        "uuid": "UUID",
+        "driver": "Драйвер",
+        "performance_state": "Производительность",
+        "health": "Состояние",
+        "temperature": "Температура",
+        "power": "Питание",
+        "fan": "Вентилятор"
+      },
+      "processes": {
+        "unavailable": "Метрики процессов недоступны для этого устройства.",
+        "title": "Вычислительные процессы",
+        "empty": "Нет вычислительных процессов на этом устройстве."
+      }
+    },
+    "host_processes": {
+      "search_placeholder": "Поиск процессов...",
+      "count_suffix": "процессов",
+      "sampling": "Опрос процессов...",
+      "empty": "Процессы не найдены",
+      "unknown": "Неизвестно",
+      "elapsed": "Время работы",
+      "filters": {
+        "all": "Все",
+        "running": "Активные",
+        "high_cpu": "Высокий CPU",
+        "high_memory": "Много памяти"
+      },
+      "sort": {
+        "cpu": "CPU",
+        "memory": "Память",
+        "pid": "PID",
+        "command": "Команда",
+        "user": "Пользователь"
+      },
+      "states": {
+        "running": "Выполняется",
+        "sleeping": "Спит",
+        "waiting": "Ожидание",
+        "stopped": "Остановлен",
+        "zombie": "Зомби",
+        "idle": "Простой",
+        "unknown": "Неизвестно"
+      },
+      "actions": {
+        "column": "Действия",
+        "term": "Завершить",
+        "kill": "Убить",
+        "stop": "Пауза",
+        "cont": "Продолжить",
+        "renice": "Приоритет",
+        "apply": "Задать",
+        "renice_placeholder": "nice"
+      },
+      "confirm": {
+        "title": "Подтвердите действие с процессом",
+        "cancel": "Отмена",
+        "term_desc": "Отправить TERM процессу PID {{pid}} ({{command}})?",
+        "kill_desc": "Принудительно завершить PID {{pid}} ({{command}}) сигналом KILL. Это действие необратимо.",
+        "stop_desc": "Приостановить PID {{pid}} ({{command}}) сигналом STOP?",
+        "cont_desc": "Возобновить PID {{pid}} ({{command}}) сигналом CONT?",
+        "renice_desc": "Изменить приоритет для PID {{pid}} ({{command}})?"
+      },
+      "toast": {
+        "invalid_nice": "Введите приоритет от -20 до 19.",
+        "action_succeeded": "Действие выполнено для процесса PID {{pid}}."
+      },
+      "sampling_interval": "{{seconds}}с",
+      "sampling_interval_tooltip": "Обновлять процессы каждые {{seconds}} с. Нажмите, чтобы изменить."
+    },
+    "host_docker": {
+      "toast": {
+        "action_succeeded": "Действие Docker выполнено для {{name}}."
+      }
+    },
+    "host_container": {
+      "stats_failed": "Не удалось прочитать потребление ресурсов контейнера",
+      "sudo": {
+        "denied": "Недостаточно прав для Docker",
+        "daemon": "Не удалось подключиться к Docker",
+        "missing": "Утилиты Docker не найдены",
+        "failed": "Не удалось отслеживать Docker",
+        "retry": "Повторить с sudo",
+        "prompt": "Использовать sudo для чтения списка контейнеров Docker и ресурсов на этом хосте. Пароль не сохраняется.",
+        "password": "Удалённый пароль sudo",
+        "active": "Docker · sudo · Только чтение",
+        "auth_failed": "Авторизация sudo не удалась или отменена",
+        "expired": "Авторизация sudo истекла. Обновление приостановлено.",
+        "reauthorize": "Авторизоваться снова",
+        "stop": "Остановить мониторинг с sudo"
+      },
+      "sampling": {
+        "interval": "{{seconds}}с",
+        "interval_tooltip": "Обновлять контейнеры каждые {{seconds}} с. Нажмите, чтобы изменить."
+      },
+      "engines": {
+        "docker": "Docker",
+        "nerdctl": "nerdctl",
+        "podman": "Podman",
+        "wslc": "wslc"
+      },
+      "transports": {
+        "socket": "Socket",
+        "tcp": "TCP",
+        "cli": "CLI"
+      },
+      "tabs": {
+        "containers": "Контейнеры",
+        "images": "Образы",
+        "volumes": "Тома",
+        "networks": "Сети",
+        "pods": "Поды",
+        "registries": "Реестры"
+      },
+      "search_placeholder": "Поиск",
+      "loading": "Загрузка…",
+      "unavailable": "Ни один движок контейнеров недоступен.",
+      "error": "Не удалось загрузить данные контейнеров",
+      "counts": {
+        "containers": "контейнеров",
+        "images": "образов",
+        "volumes": "томов",
+        "networks": "сетей",
+        "pods": "подов",
+        "registries": "Реестры"
+      },
+      "pod_containers_one": "{{count}} контейнер",
+      "pod_containers_few": "{{count}} контейнера",
+      "pod_containers_many": "{{count}} контейнеров",
+      "empty": {
+        "discovery_failed": "Не удалось определить движок контейнеров",
+        "containers": "Нет контейнеров",
+        "images": "Нет образов",
+        "volumes": "Нет томов",
+        "networks": "Нет сетей",
+        "pods": "Нет подов",
+        "no_engine": "Движок контейнеров не обнаружен",
+        "registries": "Нет авторизованных реестров"
+      },
+      "states": {
+        "running": "Запущен",
+        "exited": "Завершён",
+        "created": "Создан",
+        "paused": "На паузе",
+        "restarting": "Перезапуск",
+        "removing": "Удаление",
+        "stopped": "Остановлен",
+        "dead": "Мёртв",
+        "degraded": "Сбой",
+        "unknown": "Неизвестно"
+      },
+      "actions": {
+        "kill": "Принудительно завершить",
+        "prune_containers": "Удалить остановленные контейнеры",
+        "disk_usage": "Использование диска",
+        "start": "Запустить",
+        "stop": "Остановить",
+        "restart": "Перезапустить",
+        "pause": "Пауза",
+        "unpause": "Продолжить",
+        "remove": "Удалить",
+        "prune": "Очистить",
+        "inspect": "Инспектировать",
+        "logs": "Журналы",
+        "follow_logs": "Следить за журналами",
+        "exec": "Shell",
+        "refresh": "Обновить",
+        "history": "История",
+        "run": "Запустить",
+        "pull": "Загрузить",
+        "push": "Отправить",
+        "build": "Собрать",
+        "login": "Войти",
+        "create": "Создать",
+        "tag": "Тег",
+        "save": "Сохранить",
+        "usage": "Используется в",
+        "rename": "Переименовать",
+        "attach": "Подсоединиться",
+        "prune_unused": "Очистить неиспользуемые",
+        "load": "Загрузить",
+        "import": "Импорт",
+        "export": "Экспорт",
+        "copy": "Копировать",
+        "copy_id": "Копировать ID",
+        "manifest": "Манифест"
+      },
+      "sort": {
+        "cpu": "CPU",
+        "memory": "Память",
+        "size": "Размер",
+        "time": "Время"
+      },
+      "confirm": {
+        "title": "Подтвердите действие",
+        "cancel": "Отмена"
+      },
+      "confirms": {
+        "kill": "Принудительно завершить {{name}}? Несохранённые данные будут потеряны.",
+        "prune_containers": "Удалить все остановленные контейнеры?",
+        "start": "Запустить {{name}}?",
+        "stop": "Остановить {{name}}?",
+        "restart": "Перезапустить {{name}}?",
+        "pause": "Приостановить {{name}}?",
+        "unpause": "Возобновить {{name}}?",
+        "remove": "Удалить {{name}}? Это действие необратимо.",
+        "remove_image": "Удалить образ {{name}}? Это действие необратимо.",
+        "prune_images": "Удалить все несвязанные образы?",
+        "prune_all_images": "Удалить все неиспользуемые образы?",
+        "remove_volume": "Удалить том {{name}}? Хранимые данные будут удалены.",
+        "prune_volumes": "Удалить все неиспользуемые тома?",
+        "remove_network": "Удалить сеть {{name}}?",
+        "prune_networks": "Удалить все неиспользуемые сети?",
+        "pod_start": "Запустить под {{name}}?",
+        "pod_stop": "Остановить под {{name}}?",
+        "pod_restart": "Перезапустить под {{name}}?",
+        "pod_remove": "Удалить под {{name}}? Это действие необратимо.",
+        "pod_pause": "Приостановить под {{name}}?",
+        "pod_unpause": "Возобновить под {{name}}?"
+      },
+      "captures": {
+        "failed": "Не удалось загрузить детали контейнера",
+        "loading": "Загрузка…",
+        "close": "Закрыть",
+        "empty": "Нет данных для отображения.",
+        "truncated": "Скрыто ещё строк: {{count}}."
+      },
+      "toast": {
+        "action_succeeded": "Успешно: {{name}}.",
+        "capture_failed": "Не удалось получить информацию о контейнере",
+        "terminal_opened": "Терминал открыт.",
+        "copied": "Скопировано: {{name}}"
+      },
+      "columns": {
+        "pid": "PID",
+        "name": "Имя",
+        "cpu": "CPU",
+        "memory": "Память"
+      },
+      "inputs": {
+        "run_name_placeholder": "Имя контейнера (необязательно)",
+        "run_ports_placeholder": "Порты (по одному в строке): 8080:80",
+        "run_volumes_placeholder": "Тома (по одному в строке): /host:/ctr:ro",
+        "run_command_placeholder": "Команда: /bin/sh",
+        "run_detached": "-d в фоне",
+        "run_interactive": "-it интерактивно",
+        "run_auto_remove": "--rm удалить при выходе",
+        "run_title": "Запустить контейнер",
+        "run_placeholder": "образ [команда]",
+        "pull_title": "Загрузить образ",
+        "registry_placeholder": "Реестр (по умолчанию: docker.io)",
+        "pull_placeholder": "nginx:alpine",
+        "push_title": "Отправить образ",
+        "push_placeholder": "my-app:latest",
+        "build_title": "Собрать образ",
+        "build_placeholder": "-t name:tag .",
+        "tag_title": "Поставить тег образу",
+        "tag_placeholder": "registry/image:tag",
+        "save_title": "Сохранить образ",
+        "save_placeholder": "/path/image.tar",
+        "load_title": "Загрузить образ",
+        "load_placeholder": "/path/image.tar",
+        "import_title": "Импортировать образ",
+        "import_placeholder": "/path/rootfs.tar name:tag",
+        "export_title": "Экспортировать контейнер",
+        "export_placeholder": "/path/rootfs.tar",
+        "copy_title": "Копировать файлы",
+        "copy_placeholder": "/src /dest",
+        "volume_title": "Создать том",
+        "volume_placeholder": "имя",
+        "network_title": "Создать сеть",
+        "network_placeholder": "имя [драйвер]",
+        "pod_title": "Создать под",
+        "pod_placeholder": "имя",
+        "rename_title": "Переименовать контейнер",
+        "rename_placeholder": "новое имя",
+        "login_title": "Войти в реестр",
+        "login_placeholder": "реестр"
+      },
+      "sources": {
+        "docker": "Docker",
+        "podman": "Podman"
+      }
+    },
+    "host_redis": {
+      "keys_failed": "Не удалось загрузить ключи Redis",
+      "read_failed": "Не удалось прочитать значение Redis",
+      "permission_denied": "У этой учётной записи нет прав на эту операцию.",
+      "select_endpoint": "Выберите сервис Redis",
+      "loading": "Проверка Redis...",
+      "unavailable": "Утилиты Redis недоступны на этом хосте.",
+      "no_endpoint": "Сервер или контейнер Redis не запущен.",
+      "auth_required": "Введите пароль Redis для просмотра ключей.",
+      "password_placeholder": "Пароль (необязательно)",
+      "search_placeholder": "Поиск ключей",
+      "keys_empty": "Ключи не найдены.",
+      "key_count_one": "{{count}} ключ",
+      "key_count_few": "{{count}} ключа",
+      "key_count_many": "{{count}} ключей",
+      "endpoint_hint": "Точки подключения",
+      "browse_unsupported": "Этот хост не поддерживает просмотр ключей Redis.",
+      "tree_current": "{current}",
+      "filter_all_databases": "Показать все базы данных",
+      "filter_only_with_keys": "Только базы с ключами",
+      "value": {
+        "confirm": "ОК",
+        "cancel": "Отмена",
+        "ttl_placeholder": "Секунды",
+        "ttl_never_action": "Никогда",
+        "truncated_one": "Показана первая {{count}} строка.",
+        "truncated_few": "Показаны первые {{count}} строки.",
+        "truncated_many": "Показаны первые {{count}} строк.",
+        "edit_conflict": "Значение изменилось на сервере. Обновите перед сохранением.",
+        "edit_unsupported": "Это значение содержит байты или переносы строк, которые нельзя безопасно изменить.",
+        "type": "Тип",
+        "size": "Размер",
+        "ttl": "TTL",
+        "ttl_never": "Без истечения",
+        "ttl_missing": "Ключ больше не существует",
+        "ttl_seconds": "{{seconds}}с",
+        "loading": "Загрузка значения...",
+        "empty": "Пустое значение",
+        "unsupported": "Значения типа {{type}} не отображаются.",
+        "view_text": "Текст",
+        "view_json": "JSON",
+        "edit_capped": "Коллекция слишком велика для безопасного редактирования"
+      },
+      "rename": {
+        "placeholder": "Новое имя ключа",
+        "invalid": "Введите другое имя ключа."
+      },
+      "set_value": {
+        "format_json": "Форматировать",
+        "key": "{{db}} · {{key}}",
+        "json_hint": "Режим JSON: значение должно быть валидным JSON.",
+        "text_hint": "Текстовый режим: допускается любое значение.",
+        "confirm": "Задать",
+        "invalid_json": "Некорректный JSON в строке {{line}}, столбце {{column}}"
+      },
+      "create_key": {
+        "ttl": "TTL",
+        "ttl_expires": "Истекает",
+        "member_placeholder": "Элемент",
+        "score_placeholder": "Вес",
+        "invalid_score": "Введите числовой вес.",
+        "title": "Новый ключ",
+        "name_placeholder": "new:key:name",
+        "type": "Тип",
+        "types": {
+          "string": "string",
+          "hash": "hash",
+          "list": "list",
+          "set": "set",
+          "sorted_set": "sorted set",
+          "json": "json"
+        },
+        "ttl_never": "Без истечения",
+        "ttl_placeholder": "TTL в секундах",
+        "value_placeholder": "Значение",
+        "value_hint": "Значение записывается как есть.",
+        "json_hint": "Значение должно быть валидным JSON.",
+        "field_placeholder": "Поле",
+        "element_placeholder": "Значение / элемент",
+        "add_entry": "Добавить",
+        "remove_entry": "Удалить",
+        "entries_empty": "Записей пока нет.",
+        "hash_hint": "Каждая запись добавляется через HSET field value.",
+        "list_hint": "Каждая запись добавляется через RPUSH.",
+        "set_hint": "Каждая запись добавляется через SADD.",
+        "zset_hint": "Каждый элемент добавляется через ZADD member score.",
+        "confirm": "Создать",
+        "cancel": "Отмена",
+        "invalid_name": "Введите корректное имя ключа.",
+        "invalid_ttl": "Введите TTL в целых секундах больше 0.",
+        "invalid_field": "Введите имя поля без табуляции.",
+        "empty_entries": "Добавьте хотя бы одну запись.",
+        "exists": "Такой ключ уже существует."
+      },
+      "delete": {
+        "loaded_only": "Будут удалены только загруженные здесь ключи ({{loaded}}); всего в базе {{total}}.",
+        "title": "Удалить ключ",
+        "description": "Удалить {{key}}? Это действие необратимо.",
+        "confirm": "Удалить",
+        "cancel": "Отмена",
+        "prefix_description_one": "Удалить {{count}} ключ в {{prefix}}?",
+        "prefix_description_few": "Удалить все {{count}} ключа в {{prefix}}?",
+        "prefix_description_many": "Удалить все {{count}} ключей в {{prefix}}?",
+        "more": "+ ещё {{count}}"
+      },
+      "error": "Ошибка обнаружения Redis",
+      "actions": {
+        "refresh": "Проверить Redis",
+        "new_key": "Создать ключ",
+        "copy_key": "Копировать ключ",
+        "copy_value": "Копировать значение",
+        "rename": "Переименовать ключ",
+        "set_value": "Задать значение",
+        "delete": "Удалить ключ",
+        "close": "Закрыть",
+        "delete_prefix": "Удалить поддерево"
+      },
+      "toast": {
+        "ttl_updated": "TTL обновлён: {{key}}",
+        "key_copied": "Ключ скопирован: {{key}}",
+        "value_copied": "Значение скопировано: {{key}}",
+        "value_copy_failed": "Не удалось скопировать значение {{key}}.",
+        "value_set": "Значение заменено: {{key}}",
+        "key_deleted": "Ключ удалён: {{key}}",
+        "key_renamed": "Ключ переименован в {{key}}",
+        "key_created": "Ключ создан: {{key}}",
+        "prefix_delete_incomplete": "Список ключей неполный, поэтому поддерево не было удалено."
+      }
+    },
+    "host_services": {
+      "search_placeholder": "Поиск сервисов...",
+      "count_suffix": "сервисов",
+      "sampling": "Опрос сервисов...",
+      "empty": "Сервисы не найдены",
+      "unavailable": "Менеджер сервисов недоступен на этом хосте.",
+      "error": "Не удалось загрузить список сервисов",
+      "capability": {
+        "full": "Полная поддержка",
+        "partial": "Частичная поддержка",
+        "unknown": "Поддержка неизвестна"
+      },
+      "columns": {
+        "service": "Сервис",
+        "state": "Состояние",
+        "enabled": "Автозапуск",
+        "pid": "PID",
+        "description": "Описание",
+        "load": "Загрузка",
+        "sub_state": "Подсостояние"
+      },
+      "states": {
+        "running": "Запущен",
+        "stopped": "Остановлен",
+        "failed": "Сбой",
+        "activating": "Активация",
+        "deactivating": "Деактивация",
+        "reloading": "Перезагрузка",
+        "unknown": "Неизвестно"
+      },
+      "enabled": {
+        "enabled": "Включён",
+        "disabled": "Отключён",
+        "masked": "Замаскирован",
+        "static": "Статический",
+        "unknown": "Неизвестно"
+      },
+      "actions": {
+        "refresh": "Обновить сервисы",
+        "logs": "Посмотреть журналы",
+        "follow_logs": "Следить за журналами",
+        "start": "Запустить",
+        "stop": "Остановить",
+        "restart": "Перезапустить",
+        "reload": "Перезагрузить",
+        "enable": "Включить",
+        "disable": "Отключить"
+      },
+      "follow_title": "Журналы сервиса: {{name}}",
+      "logs": {
+        "title": "Журналы: {{name}}",
+        "loading": "Загрузка журналов...",
+        "empty": "Свежих журналов нет.",
+        "close": "Закрыть журналы"
+      },
+      "confirm": {
+        "title": "Подтвердите действие с сервисом",
+        "cancel": "Отмена",
+        "start_desc": "Запустить сервис {{id}} ({{name}})?",
+        "stop_desc": "Остановить сервис {{id}} ({{name}})? Текущая работа может прерваться.",
+        "restart_desc": "Перезапустить сервис {{id}} ({{name}})? Текущая работа прервётся.",
+        "reload_desc": "Перезагрузить сервис {{id}} ({{name}})?",
+        "enable_desc": "Включить автозапуск сервиса {{id}} ({{name}})?",
+        "disable_desc": "Отключить автозапуск сервиса {{id}} ({{name}})?"
+      },
+      "toast": {
+        "logs_failed": "Не удалось загрузить журналы сервиса.",
+        "follow_opened": "Отслеживание журналов для {{name}}.",
+        "action_succeeded": "Действие выполнено для сервиса {{name}}."
+      }
+    },
+    "host_logs": {
+      "search_placeholder": "Поиск журналов...",
+      "count_suffix": "записей",
+      "loading": "Загрузка журналов...",
+      "empty": "Записи не найдены",
+      "unavailable": "Журналы хоста недоступны на этом хосте.",
+      "error": "Не удалось загрузить журналы хоста",
+      "capability": {
+        "full": "Полная поддержка",
+        "partial": "Частичная поддержка",
+        "unknown": "Поддержка неизвестна"
+      },
+      "presets": {
+        "all": "Все",
+        "errors": "Ошибки",
+        "auth": "SSH/Auth",
+        "kernel": "Ядро",
+        "system": "Система"
+      },
+      "columns": {
+        "time": "Время",
+        "level": "Уровень",
+        "source": "Источник",
+        "unit": "Юнит",
+        "message": "Сообщение"
+      },
+      "levels": {
+        "error": "Ошибка",
+        "warning": "Предупр.",
+        "info": "Инфо",
+        "debug": "Отладка",
+        "unknown": "Неизвестно"
+      },
+      "actions": {
+        "refresh": "Обновить журналы",
+        "follow": "Следить за журналами"
+      },
+      "follow_title": "Журналы хоста: {{preset}}",
+      "toast": {
+        "snapshot_loaded_one": "Загружена {{count}} запись журнала.",
+        "snapshot_loaded_few": "Загружено {{count}} записи журнала.",
+        "snapshot_loaded_many": "Загружено {{count}} записей журнала.",
+        "follow_opened": "Отслеживание журналов: {{preset}}."
+      }
+    },
+    "multiplexer": {
+      "refresh": "Обновить сессии",
+      "open": "Открыть терминал",
+      "focus": "Фокус",
+      "new_workspace": "Новое пространство",
+      "new_tab": "Новая вкладка",
+      "split": "Разделить панель",
+      "loading": "Загрузка…",
+      "empty": "Совпадающих сессий нет",
+      "unavailable": "Этот мультиплексор не установлен на выбранном хосте.",
+      "failed": "Не удалось получить информацию о сессии",
+      "server_not_running": "Сервер мультиплексора не запущен. Нажмите кнопку подключения для запуска.",
+      "sampling": "Опрос сессий мультиплексора…",
+      "error": "Не удалось загрузить сессии",
+      "sessions_title": "Сессии",
+      "search_empty": "Ничего не найдено",
+      "search_child_empty": "Нет подходящих объектов в этой сессии",
+      "workspace_empty": "В этой сессии нет пространств",
+      "last_refreshed": "Обновлено",
+      "attach_title": "Мультиплексор",
+      "focused": "в фокусе",
+      "restore_error": "ошибка восстановления",
+      "orphan_agent": "отвязанный агент",
+      "row_space": "пространство",
+      "row_tab": "вкладка",
+      "row_pane": "панель",
+      "tabs_suffix_one": "вкладка",
+      "tabs_suffix_few": "вкладки",
+      "tabs_suffix_many": "вкладок",
+      "panes_suffix_one": "панель",
+      "panes_suffix_few": "панели",
+      "panes_suffix_many": "панелей",
+      "status": {
+        "working": "работает",
+        "blocked": "заблокирован",
+        "idle": "ожидание",
+        "done": "готово",
+        "unknown": "неизвестно"
+      },
+      "actions": {
+        "refresh": "Обновить",
+        "agent_attach": "Подсоединиться к агенту",
+        "session_attach": "Подсоединиться к сессии",
+        "session_stop": "Остановить сессию",
+        "session_delete": "Удалить сессию",
+        "new_session": "Новая сессия",
+        "new_workspace": "Новое пространство",
+        "rename": "Переименовать",
+        "close": "Закрыть",
+        "send": "Выполнить команду",
+        "read": "Читать вывод"
+      },
+      "confirm": {
+        "title": "Подтвердите действие мультиплексора",
+        "cancel": "Отмена",
+        "run": "Подтвердить",
+        "close_workspace": "Закрыть пространство {{name}} ({{target}}) в сессии {{session}}? Все вкладки и панели внутри остановятся.",
+        "close_tab": "Закрыть вкладку {{name}} ({{target}}) в сессии {{session}}? Все панели в ней остановятся.",
+        "close_pane": "Закрыть панель {{name}} ({{target}}) в сессии {{session}}? Работа внутри остановится.",
+        "stop_session": "Остановить сессию {{name}}? Все пространства и агенты в сессии остановятся.",
+        "delete_session": "Удалить остановленную сессию {{name}}? Её сохранённое состояние будет удалено."
+      },
+      "inputs": {
+        "new_session": "Новая сессия",
+        "new_session_hint": "Имя сессии",
+        "new_workspace": "Новое пространство",
+        "new_workspace_hint": "имя [/удалённый/путь]",
+        "rename_workspace": "Переименовать пространство",
+        "rename_tab": "Переименовать вкладку",
+        "rename_pane": "Переименовать панель",
+        "rename_hint": "Новое имя",
+        "run_pane": "Выполнить команду в панели",
+        "run_pane_hint": "Команда для ввода в панель",
+        "error_required": "Сначала введите значение.",
+        "error_rejected": "Мультиплексор отклонил это значение."
+      },
+      "read": {
+        "title": "Вывод: {{pane}}",
+        "loading": "Загрузка вывода…",
+        "empty": "Вывода нет.",
+        "close": "Закрыть"
+      },
+      "toast": {
+        "action_succeeded": "Действие мультиплексора выполнено для {{target}}.",
+        "read_failed": "Не удалось прочитать вывод панели.",
+        "attach_opened": "Мультиплексор открыт в окне терминала."
+      }
+    },
+    "host_tmux": {
+      "search_placeholder": "Поиск сессий…",
+      "count_suffix": "сессий",
+      "loading": "Загрузка сессий tmux...",
+      "empty": "Сессии tmux не найдены",
+      "unavailable": "tmux недоступен на этом хосте.",
+      "error": "Не удалось загрузить сессии tmux",
+      "capability": {
+        "full": "Полная поддержка",
+        "partial": "Частичная поддержка",
+        "unknown": "Поддержка неизвестна"
+      },
+      "columns": {
+        "session": "Сессия",
+        "attached": "Статус",
+        "windows": "Окна",
+        "panes": "Панели",
+        "activity": "Активность",
+        "created": "Создано"
+      },
+      "attached": {
+        "yes": "Подключена",
+        "no": "Отсоединена"
+      },
+      "actions": {
+        "new_session": "Новая сессия",
+        "refresh": "Обновить tmux",
+        "attach": "Подсоединиться",
+        "kill_session": "Завершить сессию",
+        "rename_session": "Переименовать сессию",
+        "rename_window": "Переименовать окно",
+        "kill_window": "Закрыть окно",
+        "kill_pane": "Закрыть панель",
+        "send_command": "Отправить команду"
+      },
+      "active_window": "Активно #{{index}} {{name}}",
+      "no_active_window": "Нет активного окна",
+      "attach_title": "tmux: {{name}}",
+      "new_session_title": "Новая сессия tmux",
+      "new_session_name": "новая сессия",
+      "confirm": {
+        "title": "Подтвердите действие tmux",
+        "cancel": "Отмена",
+        "kill_session_desc": "Завершить сессию tmux {{id}} ({{name}})? Все окна и панели в ней будут закрыты.",
+        "kill_window_desc": "Закрыть окно tmux {{target}} в сессии {{name}}? Все панели в нём будут закрыты.",
+        "kill_pane_desc": "Закрыть панель tmux {{target}} в сессии {{name}}? Запущенная команда будет завершена.",
+        "action_desc": "Выполнить действие tmux над {{target}} в сессии {{name}}?"
+      },
+      "toast": {
+        "snapshot_loaded_one": "Загружена {{count}} сессия tmux.",
+        "snapshot_loaded_few": "Загружено {{count}} сессии tmux.",
+        "snapshot_loaded_many": "Загружено {{count}} сессий tmux.",
+        "attach_opened": "Подключение к {{name}}.",
+        "new_session_opened": "Открытие {{name}}.",
+        "action_succeeded": "Действие tmux выполнено для {{target}}.",
+        "input_required": "Введите значение, чтобы продолжить."
+      },
+      "input": {
+        "rename_session_title": "Переименовать сессию",
+        "rename_window_title": "Переименовать окно",
+        "send_command_title": "Отправить команду в панель",
+        "rename_session_desc": "Укажите новое имя для сессии {{target}}.",
+        "rename_window_desc": "Укажите новое имя для окна {{target}} в сессии {{name}}.",
+        "send_command_desc": "Отправить одну команду с Enter в панель {{target}} в сессии {{name}}.",
+        "rename_session_placeholder": "Имя сессии",
+        "rename_window_placeholder": "Имя окна",
+        "send_command_placeholder": "Команда для отправки"
+      }
+    },
+    "host_schedules": {
+      "search_placeholder": "Поиск расписаний...",
+      "count_suffix": "задач",
+      "loading": "Сканирование расписаний...",
+      "empty": "Запланированные задачи не найдены",
+      "unavailable": "Инструменты планировщика недоступны на этом хосте.",
+      "error": "Не удалось загрузить запланированные задачи",
+      "capability": {
+        "full": "Полная поддержка",
+        "partial": "Частичная поддержка",
+        "unknown": "Поддержка неизвестна"
+      },
+      "filters": {
+        "all": "Все",
+        "enabled": "Включённые",
+        "disabled": "Отключённые",
+        "systemd": "systemd",
+        "cron": "cron",
+        "launchd": "launchd",
+        "windows": "Windows",
+        "failed": "Сбои"
+      },
+      "sources": {
+        "systemd": "systemd",
+        "cron": "cron",
+        "anacron": "anacron",
+        "at": "at",
+        "launchd": "launchd",
+        "windows": "Windows",
+        "unknown": "Неизвестно"
+      },
+      "enabled": {
+        "enabled": "Включена",
+        "disabled": "Отключена",
+        "static": "Статическая",
+        "masked": "Замаскирована",
+        "unknown": "Неизвестно"
+      },
+      "active": {
+        "active": "Активна",
+        "inactive": "Неактивна",
+        "failed": "Сбой",
+        "unknown": "Неизвестно"
+      },
+      "columns": {
+        "task": "Задача",
+        "source": "Источник",
+        "state": "Состояние",
+        "enabled": "Включена",
+        "next": "След.",
+        "last": "Посл.",
+        "user": "Пользователь",
+        "schedule": "Расписание",
+        "command": "Команда",
+        "result": "Результат",
+        "description": "Описание",
+        "unit": "Юнит"
+      },
+      "actions": {
+        "refresh": "Обновить расписания",
+        "diagnostic": "Открыть терминал диагностики",
+        "logs": "Посмотреть журналы",
+        "follow_logs": "Следить за журналами",
+        "enable": "Включить",
+        "disable": "Отключить",
+        "run_now": "Запустить сейчас"
+      },
+      "diagnostic_title": "Диагностика расписаний",
+      "follow_title": "Журналы расписания: {{name}}",
+      "logs": {
+        "title": "Журналы: {{name}}",
+        "loading": "Загрузка журналов...",
+        "empty": "Свежих журналов нет.",
+        "close": "Закрыть журналы"
+      },
+      "confirm": {
+        "title": "Подтвердите действие с задачей",
+        "cancel": "Отмена",
+        "enable_desc": "Включить запланированную задачу {{name}}? Юнит: {{unit}}.",
+        "disable_desc": "Отключить запланированную задачу {{name}}? Юнит: {{unit}}. Будущие запуски остановятся.",
+        "run_now_desc": "Запустить запланированную задачу {{name}} сейчас? Юнит: {{unit}}."
+      },
+      "toast": {
+        "snapshot_loaded_one": "Загружена {{count}} запланированная задача.",
+        "snapshot_loaded_few": "Загружено {{count}} запланированные задачи.",
+        "snapshot_loaded_many": "Загружено {{count}} запланированных задач.",
+        "diagnostic_opened": "Открыта диагностика расписаний.",
+        "follow_opened": "Открыто отслеживание журналов для {{name}}.",
+        "logs_failed": "Не удалось загрузить журналы расписания.",
+        "enable_succeeded": "Включена: {{name}}.",
+        "disable_succeeded": "Отключена: {{name}}.",
+        "run_now_started": "Запущена: {{name}}."
+      }
+    },
+    "host_ports": {
+      "search_placeholder": "Поиск портов...",
+      "count_suffix": "портов",
+      "loading": "Сканирование портов...",
+      "empty": "Порты не найдены",
+      "unavailable": "Информация о портах недоступна на этом хосте.",
+      "error": "Не удалось загрузить список портов",
+      "capability": {
+        "full": "Полная поддержка",
+        "partial": "Частичная поддержка",
+        "unknown": "Поддержка неизвестна"
+      },
+      "filters": {
+        "all": "Все",
+        "listening": "Прослушивание",
+        "connected": "Подключённые",
+        "tcp": "TCP",
+        "udp": "UDP",
+        "risky": "Высокий риск"
+      },
+      "columns": {
+        "local": "Локальный адрес",
+        "protocol": "Протокол",
+        "state": "Состояние",
+        "pid": "PID",
+        "process": "Процесс",
+        "remote": "Удалённый адрес",
+        "user": "Пользователь",
+        "command": "Команда",
+        "source": "Источник",
+        "inode": "Inode"
+      },
+      "states": {
+        "listening": "Слушает",
+        "established": "Установлено",
+        "open": "Открыт",
+        "time_wait": "Time wait",
+        "close_wait": "Close wait",
+        "unknown": "Неизвестно"
+      },
+      "actions": {
+        "refresh": "Обновить порты",
+        "diagnostic": "Открыть терминал диагностики",
+        "kill_process": "Остановить процесс",
+        "copy_kill_command": "Копировать команду остановки",
+        "copy_endpoint": "Копировать адрес",
+        "jump_process": "Найти процесс"
+      },
+      "diagnostic_title": "Диагностика портов",
+      "toast": {
+        "snapshot_loaded_one": "Загружен {{count}} порт.",
+        "snapshot_loaded_few": "Загружено {{count}} порта.",
+        "snapshot_loaded_many": "Загружено {{count}} портов.",
+        "diagnostic_opened": "Открыта диагностика портов.",
+        "copied_endpoint": "Скопировано: {{endpoint}}.",
+        "kill_command_copied": "Скопировано: {{command}}"
+      }
+    },
+    "host_filesystems": {
+      "search_placeholder": "Поиск файловых систем...",
+      "count_suffix": "элементов",
+      "loading": "Сканирование дисков...",
+      "empty": "Записи файловых систем не найдены",
+      "unavailable": "Инструменты файловых систем недоступны на этом хосте.",
+      "error": "Не удалось загрузить список файловых систем",
+      "capability": {
+        "full": "Полная поддержка",
+        "partial": "Частичная поддержка",
+        "unknown": "Поддержка неизвестна"
+      },
+      "filters": {
+        "all": "Все",
+        "mounts": "Точки монтирования",
+        "read_only": "Только чтение",
+        "high_usage": "Высокая загрузка",
+        "inode_pressure": "Нехватка inode",
+        "large_items": "Крупные объекты",
+        "blocks": "Блоки",
+        "attention": "Внимание",
+        "inode_hotspots": "Inode / число файлов"
+      },
+      "columns": {
+        "path": "Путь",
+        "kind": "Тип",
+        "usage": "Использование",
+        "inode": "Inode",
+        "fs": "ФС",
+        "size": "Размер",
+        "read_only": "RO",
+        "device": "Устройство",
+        "used_available": "Занято / доступно",
+        "source": "Источник",
+        "detail": "Детали",
+        "options": "Опции",
+        "attention": "Внимание"
+      },
+      "kinds": {
+        "mount": "Монтирование",
+        "large_dir": "Крупный каталог",
+        "large_file": "Крупный файл",
+        "block": "Блок",
+        "unknown": "Неизвестно",
+        "inode_dir": "Много inode",
+        "count_dir": "Много файлов"
+      },
+      "read_only": {
+        "yes": "Да",
+        "no": "Нет"
+      },
+      "actions": {
+        "refresh": "Обновить диски",
+        "diagnostic": "Открыть терминал диагностики",
+        "copy_path": "Копировать путь"
+      },
+      "diagnostic_title": "Диагностика дисков",
+      "toast": {
+        "snapshot_loaded_one": "Загружена {{count}} запись файловой системы.",
+        "snapshot_loaded_few": "Загружено {{count}} записи файловой системы.",
+        "snapshot_loaded_many": "Загружено {{count}} записей файловой системы.",
+        "diagnostic_opened": "Открыта диагностика дисков.",
+        "copied_path": "Скопировано: {{path}}."
+      },
+      "attention": {
+        "critical_usage": "Критическая загрузка",
+        "high_usage": "Высокая загрузка",
+        "critical_inode": "Критически мало inode",
+        "inode_pressure": "Нехватка inode",
+        "low_free_space": "Мало места",
+        "read_only": "Только чтение",
+        "large_item": "Крупный объект",
+        "inode_hotspot": "Много inode",
+        "file_count_hotspot": "Много файлов"
+      },
+      "values": {
+        "inode_count_one": "{{count}} inode",
+        "inode_count_few": "{{count}} inode",
+        "inode_count_many": "{{count}} inode",
+        "file_count_one": "{{count}} файл",
+        "file_count_few": "{{count}} файла",
+        "file_count_many": "{{count}} файлов"
+      }
+    },
+    "host_packages": {
+      "search_placeholder": "Поиск пакетов...",
+      "count_suffix": "пакетов",
+      "loading": "Сканирование пакетов...",
+      "empty": "Пакеты не найдены",
+      "unavailable": "Инструменты управления пакетами недоступны на этом хосте.",
+      "error": "Не удалось загрузить список пакетов",
+      "query_hint": {
+        "cache_missing": "Кэш репозитория недоступен. Попросите администратора обновить кэш, затем обновите список.",
+        "permission_denied": "У этой учётной записи нет прав на запрос пакетов. Обратитесь к администратору.",
+        "unsupported_option": "Пакетный менеджер не поддерживает эту опцию. Проверьте его версию в терминале.",
+        "failed": "Не удалось проверить обновления пакетов. Выполните команду ниже в терминале под той же учётной записью.",
+        "winget": "Не удалось прочитать список пакетов из winget. Выполните команду ниже в терминале для проверки вывода."
+      },
+      "capability": {
+        "full": "Полная поддержка",
+        "partial": "Только чтение",
+        "unknown": "Поддержка неизвестна"
+      },
+      "filters": {
+        "all": "Все",
+        "upgradable": "Обновляемые",
+        "installed": "Установленные",
+        "services": "Сервисы",
+        "apt": "apt",
+        "dnf": "dnf",
+        "yum": "yum",
+        "pacman": "pacman",
+        "brew": "Homebrew",
+        "winget": "winget"
+      },
+      "columns": {
+        "package": "Пакет",
+        "status": "Статус",
+        "installed": "Установлен",
+        "candidate": "Кандидат",
+        "manager": "Менеджер",
+        "service": "Сервис",
+        "arch": "Арх.",
+        "repository": "Репозиторий",
+        "summary": "Описание",
+        "source": "Источник",
+        "owner_paths": "Пути владельца"
+      },
+      "status": {
+        "upgradable": "Обновляемый",
+        "installed": "Установлен",
+        "unknown": "Неизвестно"
+      },
+      "actions": {
+        "refresh": "Обновить пакеты",
+        "uninstall": "Удалить пакет",
+        "upgrade": "Обновить пакет",
+        "inspect": "Открыть детали пакета",
+        "copy_id": "Копировать ID пакета",
+        "copy_name": "Копировать имя пакета"
+      },
+      "confirm": {
+        "uninstall_title": "Удалить пакет",
+        "uninstall_description": "Удалить {{name}}? winget удалит его с этого хоста.",
+        "uninstall": "Удалить"
+      },
+      "inspect_title": "Детали пакета",
+      "toast": {
+        "snapshot_loaded_one": "Загружен {{count}} пакет.",
+        "snapshot_loaded_few": "Загружено {{count}} пакета.",
+        "snapshot_loaded_many": "Загружено {{count}} пакетов.",
+        "inspect_unsupported": "Детали пакета пока не поддерживаются для {{manager}}.",
+        "inspect_opened": "Открыты детали для {{name}}.",
+        "copied_name": "Скопировано: {{name}}.",
+        "copied_id": "Скопировано: {{id}}.",
+        "uninstall_opened": "Удаление {{name}} в терминале.",
+        "uninstall_unsupported": "Удаление через {{manager}} не поддерживается.",
+        "upgrade_opened": "Обновление {{name}}.",
+        "upgrade_unsupported": "Обновление пакетов {{manager}} пока не поддерживается."
+      }
+    },
+    "session_footer_counts": "Активно: {{active}} · Выбрано: {{selected}}",
+    "host_tools_polling": {
+      "connection_missing": "Подключение больше недоступно",
+      "busy": "Операция уже выполняется",
+      "refreshing": "Идёт обновление. Подождите.",
+      "action_failed": "Ошибка операции в {{tool}}",
+      "load_failed": "Не удалось загрузить данные для {{tool}}",
+      "terminal_failed": "Не удалось открыть терминал",
+      "input_not_sent": "Операция отменена: ввод не удалось отправить безопасно.",
+      "action_outcome_unknown": "Результат неизвестен. Обновите, чтобы проверить.",
+      "enabled_field": "Состояние",
+      "interval_field": "Интервал",
+      "inherit": "Глобальное по умолчанию",
+      "save_failed": "Не удалось сохранить настройки инструментов хоста",
+      "choose_host": "Выберите хост",
+      "tool_disabled": "Этот инструмент отключён",
+      "enable_tool": "Включить инструмент",
+      "inherit_interval": "Глобальный интервал",
+      "inherit_value": "Глобальное по умолчанию ({{value}})",
+      "fix_value": "Оставить текущее значение ({{value}})",
+      "retry_partial": "Повторить остановленные проверки",
+      "fixed": "Фиксированно",
+      "interval_source": "Интервал {{value}} · {{source}}",
+      "retry_delay": "Ошибок подряд: {{failures}}. Повтор через {{seconds}} с.",
+      "retry": "Повторить",
+      "refresh_partial": "Обновить доступные элементы. Правый клик — повторить остановленные проверки.",
+      "refresh": "Обновить",
+      "turn_off": "Отключить {{tool}} на «{{host}}»",
+      "turn_on": "Включить {{tool}} на «{{host}}»",
+      "container_dependency": "Точки подключения Redis в контейнерах также будут недоступны.",
+      "manual": "Вручную",
+      "interval": "{{seconds}}с",
+      "manual_tooltip": "Только ручное обновление. Нажмите, чтобы включить автоопрос.",
+      "interval_tooltip": "Автообновление каждые {{seconds}} с. Нажмите, чтобы изменить."
+    }
+  },
+  "sessions": {
+    "tree": {
+      "terminal": "Терминал #{{number}}",
+      "no_sessions": "Нет сессий",
+      "click_to_add": "Нажмите +, чтобы добавить новое подключение",
+      "actions": {
+        "open_session": "Открыть сессию",
+        "new_terminal": "Новый терминал",
+        "sftp": "SFTP",
+        "sftp_console": "Консоль SFTP",
+        "port_forwarding": "Проброс портов",
+        "disconnect": "Отключиться",
+        "reconnect": "Переподключиться",
+        "edit_and_reconnect": "Изменить и переподключиться",
+        "remove_session": "Удалить сессию",
+        "remove_selected": "Удалить выбранные",
+        "cancel_reconnect": "Отменить переподключение",
+        "drill_in": "Перейти глубже (Next Hop)",
+        "saved_next_hop": "Использовать сохранённый Next Hop...",
+        "connect": "Подключиться",
+        "save_as_connection": "Сохранить как подключение..."
+      }
+    },
+    "actions": {
+      "connect": "Подключиться",
+      "new_terminal": "Новый терминал",
+      "sftp_explorer": "Проводник SFTP",
+      "port_forwarding": "Проброс портов",
+      "disconnect": "Отключиться",
+      "reconnect": "Переподключиться",
+      "drill_in": "Перейти глубже (Next Hop)",
+      "saved_next_hop": "Использовать сохранённый Next Hop...",
+      "save_as_connection": "Сохранить как подключение..."
+    },
+    "saved_next_hop": {
+      "title": "Использовать сохранённое подключение как Next Hop",
+      "description": "Выберите сохранённое подключение для добавления под {{host}}.",
+      "empty": "Нет доступных сохранённых подключений.",
+      "cancel": "Отмена",
+      "proxy_chain_badge_one": "{{count}} переход",
+      "proxy_chain_badge_few": "{{count}} перехода",
+      "proxy_chain_badge_many": "{{count}} переходов",
+      "parent_not_ready": "Подключите родительский узел перед добавлением сохранённого Next Hop.",
+      "not_found": "Сохранённое подключение не найдено.",
+      "missing_credentials": "В этом сохранённом подключении отсутствуют учётные данные для подключения.",
+      "materialize_failed": "Не удалось добавить сохранённое подключение в дерево сессий."
+    }
+  }
+}

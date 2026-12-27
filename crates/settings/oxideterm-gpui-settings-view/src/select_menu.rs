@@ -1207,6 +1207,7 @@ pub fn language_label(language: Language) -> String {
         Language::Ko => "한국어",
         Language::Pl => "Polski",
         Language::PtBr => "Português (Brasil)",
+        Language::Ru => "Русский",
         Language::Tr => "Türkçe",
         Language::Uk => "Українська",
         Language::Vi => "Tiếng Việt",

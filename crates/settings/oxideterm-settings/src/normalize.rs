@@ -1036,8 +1036,8 @@ pub fn sanitize_settings_value(raw: Value) -> Result<SanitizedSettings> {
         &mut settings,
         &["general", "language"],
         &[
-            "zh-CN", "en", "fr-FR", "ja", "es-ES", "pt-BR", "tr", "uk", "vi", "ko", "pl", "de",
-            "id", "it", "zh-TW",
+            "zh-CN", "en", "fr-FR", "ja", "es-ES", "pt-BR", "ru", "tr", "uk", "vi", "ko", "pl",
+            "de", "id", "it", "zh-TW",
         ],
         "zh-CN",
         &mut validation_warnings,

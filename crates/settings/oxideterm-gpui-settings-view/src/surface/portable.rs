@@ -652,6 +652,7 @@ fn locale(language: Language) -> Locale {
         Language::Ko => Locale::Ko,
         Language::Pl => Locale::Pl,
         Language::PtBr => Locale::PtBr,
+        Language::Ru => Locale::Ru,
         Language::Tr => Locale::Tr,
         Language::Uk => Locale::Uk,
         Language::Vi => Locale::Vi,
