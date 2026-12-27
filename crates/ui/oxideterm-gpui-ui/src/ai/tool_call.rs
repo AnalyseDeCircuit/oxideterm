@@ -354,10 +354,8 @@ pub fn ai_tool_pre(
         .overflow_hidden()
         .track_scroll(scroll_handle)
         .when(modern, |pre| {
-            let radius = oxideterm_theme::UiRadii::modern_concentric(
-                tokens.radii.modern_toast(),
-                10.0,
-            );
+            let radius =
+                oxideterm_theme::UiRadii::modern_concentric(tokens.radii.modern_toast(), 10.0);
             pre.rounded(px(radius))
                 .border_1()
                 .border_color(crate::surface::hairline_divider_color(tokens, false))
