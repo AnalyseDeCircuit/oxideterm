@@ -48,6 +48,7 @@ MAX_WORKERS = 4
 # Shared with sync-atomgit.yml; os.EX_TEMPFAIL is unavailable on Windows.
 TEMPORARY_FAILURE = 75
 METADATA = ("sha256sums.txt", "latest.json")
+BETA_UPDATER_TAG = "updater-beta"
 OBS_MIN_SPEED_BYTES = 65536
 OBS_LOW_SPEED_TIME_S = 180
 OBS_CONNECT_TIMEOUT_S = 30
@@ -368,6 +369,181 @@ def updater_tag(token: str, api_base: str) -> str | None:
     return release["tag_name"]
 
 
+def parse_semver(raw: str) -> tuple[tuple[int, int, int], tuple[tuple[int, int | str], ...] | None] | None:
+    cleaned = raw.strip().lstrip("vV").split("+", 1)[0]
+    core_part, sep, pre_part = cleaned.partition("-")
+    parts = core_part.split(".")
+    if len(parts) != 3 or not all(p.isdigit() for p in parts):
+        return None
+    core = (int(parts[0]), int(parts[1]), int(parts[2]))
+    if not sep or not pre_part:
+        return (core, None)
+    pre = tuple((0, int(seg)) if seg.isdigit() else (1, seg) for seg in pre_part.split("."))
+    return (core, pre)
+
+
+def compare_semver(
+    left: tuple[tuple[int, int, int], tuple[tuple[int, int | str], ...] | None],
+    right: tuple[tuple[int, int, int], tuple[tuple[int, int | str], ...] | None],
+) -> int:
+    if left[0] != right[0]:
+        return -1 if left[0] < right[0] else 1
+    lpre, rpre = left[1], right[1]
+    if lpre is None and rpre is None:
+        return 0
+    if lpre is None:
+        return 1
+    if rpre is None:
+        return -1
+    if lpre == rpre:
+        return 0
+    return -1 if lpre < rpre else 1
+
+
+def find_attachment(release: dict[str, Any], name: str) -> dict[str, Any] | None:
+    for key in ("assets", "attach_files"):
+        for item in release.get(key) or []:
+            if isinstance(item, dict) and item.get("name") == name:
+                return item
+    return None
+
+
+def fetch_json_url(url: str, token: str | None = None) -> dict[str, Any] | None:
+    headers = {"Accept": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            if resp.status != 200:
+                return None
+            return json.loads(resp.read().decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return None
+
+
+def delete_atomgit_attachment(
+    token: str,
+    api_base: str,
+    encoded_tag: str,
+    name: str,
+    asset: dict[str, Any],
+) -> None:
+    encoded_name = urllib.parse.quote(name, safe="")
+    status, _ = atomgit_http(
+        token,
+        f"{api_base}/releases/{encoded_tag}/attach_files/{encoded_name}",
+        method="DELETE",
+    )
+    if status in (200, 204, 404):
+        return
+    asset_id = asset.get("id")
+    if asset_id is not None:
+        status_id, _ = atomgit_http(
+            token,
+            f"{api_base}/releases/{encoded_tag}/assets/{asset_id}",
+            method="DELETE",
+        )
+        if status_id in (200, 204, 404):
+            return
+        raise PermanentMirrorError(
+            f"Cannot delete existing {name} on AtomGit {encoded_tag} "
+            f"(HTTP {status} / HTTP {status_id})"
+        )
+    raise PermanentMirrorError(
+        f"Cannot delete existing {name} on AtomGit {encoded_tag} (HTTP {status})"
+    )
+
+
+def sync_beta_updater_manifest(
+    token: str,
+    api_base: str,
+    owner: str,
+    repo: str,
+    gh_repo: str,
+    tag: str,
+) -> None:
+    if not tag.startswith("v"):
+        return
+
+    with tempfile.TemporaryDirectory(prefix="atomgit-beta-updater-") as tmpdir:
+        local_manifest = download_github_asset(gh_repo, tag, "latest.json", tmpdir, print)
+        with open(local_manifest, "r", encoding="utf-8") as fh:
+            source_manifest = json.load(fh)
+        source_version = str(source_manifest.get("version") or "").strip()
+        source_ver = parse_semver(source_version)
+        if not source_ver:
+            raise PermanentMirrorError(f"Invalid version in {tag} latest.json: {source_version!r}")
+
+        beta_release = read_release(token, api_base, BETA_UPDATER_TAG)
+        if beta_release is None:
+            create_payload = {
+                "tag_name": BETA_UPDATER_TAG,
+                "target_commitish": "main",
+                "name": "Beta Updater Manifest",
+                "body": "This release hosts latest.json for the beta update channel. Do not delete.",
+                "release_status": "pre",
+            }
+            status, created = atomgit_http(
+                token, f"{api_base}/releases", method="POST", payload=create_payload
+            )
+            if status not in (200, 201):
+                raise PermanentMirrorError(
+                    f"Failed to create AtomGit {BETA_UPDATER_TAG} release (HTTP {status})"
+                )
+            beta_release = created if isinstance(created, dict) else {}
+            print(f"Created AtomGit {BETA_UPDATER_TAG} release.")
+
+        existing_asset = find_attachment(beta_release, "latest.json")
+        download_url = (
+            (existing_asset.get("browser_download_url") if existing_asset else None)
+            or f"https://atomgit.com/{owner}/{repo}/releases/download/{BETA_UPDATER_TAG}/latest.json"
+        )
+        if existing_asset is not None:
+            existing_manifest = fetch_json_url(download_url)
+            if isinstance(existing_manifest, dict):
+                existing_version = str(existing_manifest.get("version") or "").strip()
+                existing_ver = parse_semver(existing_version)
+                if existing_ver and compare_semver(source_ver, existing_ver) < 0:
+                    print(
+                        f"Skipping AtomGit {BETA_UPDATER_TAG} update: "
+                        f"{source_version} is older than existing {existing_version}."
+                    )
+                    return
+                if existing_manifest == source_manifest:
+                    print(f"Verified AtomGit {BETA_UPDATER_TAG} already points to {source_version}.")
+                    return
+            delete_atomgit_attachment(
+                token,
+                api_base,
+                urllib.parse.quote(BETA_UPDATER_TAG, safe=""),
+                "latest.json",
+                existing_asset,
+            )
+
+        upload_asset_to_atomgit(
+            token,
+            api_base,
+            urllib.parse.quote(BETA_UPDATER_TAG, safe=""),
+            "latest.json",
+            local_manifest,
+            print,
+        )
+
+    verify_assets(token, api_base, BETA_UPDATER_TAG, {"latest.json"})
+    verify_url = (
+        f"https://atomgit.com/{owner}/{repo}/releases/download/{BETA_UPDATER_TAG}/latest.json"
+    )
+    for delay in (0, 2, 5, 10, 20):
+        if delay:
+            time.sleep(delay)
+        published = fetch_json_url(verify_url)
+        if isinstance(published, dict) and published.get("version") == source_version:
+            print(f"Verified AtomGit {BETA_UPDATER_TAG} points to {source_version}.")
+            return
+    raise RetryableMirrorError(f"AtomGit {BETA_UPDATER_TAG} does not serve {source_version} yet")
+
+
 def main() -> None:
     tag = os.environ["RELEASE_TAG"].strip()
     token = os.environ["ATOMGIT_TOKEN"].strip()
@@ -537,6 +713,7 @@ def main() -> None:
         raise SystemExit(f"Failed to mirror assets to AtomGit: {details}")
 
     verified = verify_assets(token, api_base, tag, set(by_name))
+    sync_beta_updater_manifest(token, api_base, owner, repo, gh_repo, tag)
     notes_changed = any((verified.get(k) or "").strip() != v.strip() for k, v in notes.items())
     if gh_meta["isPrerelease"]:
         if notes_changed:

@@ -1442,6 +1442,149 @@ jobs:
 
             core.info(`Uploaded ${sourceTag} latest.json to ${channelTag}.`);
 
+  publish-beta-updater:
+    name: Publish beta updater manifest
+    needs:
+      - release
+      - publish-updater
+    runs-on: ubuntu-latest
+    if: >-
+      always() &&
+      inputs.upload_release &&
+      needs.release.result == 'success' &&
+      needs.publish-updater.result == 'success' &&
+      startsWith(needs.release.outputs.tag, 'v')
+    permissions:
+      contents: write
+    steps:
+      - name: Upload latest.json to updater-beta release
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          RELEASE_TAG: ${{ needs.release.outputs.tag }}
+        with:
+          script: |
+            const sourceTag = process.env.RELEASE_TAG;
+            const channelTag = 'updater-beta';
+
+            const parseVersion = (raw) => {
+              const cleaned = String(raw || '').trim().replace(/^v/i, '').split('+')[0];
+              const dashIdx = cleaned.indexOf('-');
+              const corePart = dashIdx === -1 ? cleaned : cleaned.slice(0, dashIdx);
+              const prePart = dashIdx === -1 ? null : cleaned.slice(dashIdx + 1);
+              const nums = corePart.split('.').map((n) => Number.parseInt(n, 10));
+              if (nums.length !== 3 || nums.some(Number.isNaN)) return null;
+              return { nums, pre: prePart ? prePart.split('.') : null };
+            };
+
+            const compareVersions = (a, b) => {
+              for (let i = 0; i < 3; i += 1) {
+                if (a.nums[i] !== b.nums[i]) return a.nums[i] - b.nums[i];
+              }
+              if (!a.pre && !b.pre) return 0;
+              if (!a.pre) return 1;
+              if (!b.pre) return -1;
+              const len = Math.max(a.pre.length, b.pre.length);
+              for (let i = 0; i < len; i += 1) {
+                if (i >= a.pre.length) return -1;
+                if (i >= b.pre.length) return 1;
+                const la = a.pre[i];
+                const lb = b.pre[i];
+                const na = /^\d+$/.test(la);
+                const nb = /^\d+$/.test(lb);
+                if (na && nb) {
+                  const diff = Number.parseInt(la, 10) - Number.parseInt(lb, 10);
+                  if (diff !== 0) return diff;
+                } else if (na !== nb) {
+                  return na ? -1 : 1;
+                } else if (la !== lb) {
+                  return la < lb ? -1 : 1;
+                }
+              }
+              return 0;
+            };
+
+            const { data: sourceRelease } = await github.rest.repos.getReleaseByTag({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              tag: sourceTag,
+            });
+
+            const latestAsset = sourceRelease.assets.find((asset) => asset.name === 'latest.json');
+            if (!latestAsset) {
+              throw new Error(`No latest.json found on ${sourceTag}`);
+            }
+
+            const manifestResponse = await fetch(latestAsset.browser_download_url);
+            if (!manifestResponse.ok) {
+              throw new Error(`failed to download latest.json: HTTP ${manifestResponse.status}`);
+            }
+            const content = await manifestResponse.text();
+            const sourceManifest = JSON.parse(content);
+            const sourceVer = parseVersion(sourceManifest.version);
+
+            let channelRelease;
+            try {
+              const { data } = await github.rest.repos.getReleaseByTag({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                tag: channelTag,
+              });
+              channelRelease = data;
+            } catch (error) {
+              if (error.status !== 404) throw error;
+              const { data } = await github.rest.repos.createRelease({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                tag_name: channelTag,
+                name: 'Beta Updater Manifest',
+                body: 'This release hosts latest.json for the beta update channel. Do not delete.',
+                prerelease: true,
+                draft: false,
+              });
+              channelRelease = data;
+            }
+
+            const existing = channelRelease.assets.find((asset) => asset.name === 'latest.json');
+            if (existing && sourceVer) {
+              const existingResp = await fetch(existing.browser_download_url);
+              if (existingResp.ok) {
+                try {
+                  const existingManifest = JSON.parse(await existingResp.text());
+                  const existingVer = parseVersion(existingManifest.version);
+                  if (existingVer && compareVersions(sourceVer, existingVer) < 0) {
+                    core.info(
+                      `Skipping ${channelTag} update: ${sourceManifest.version} is older than existing ${existingManifest.version}.`
+                    );
+                    return;
+                  }
+                } catch (_) {
+                  // Overwrite malformed existing manifest.
+                }
+              }
+            }
+
+            if (existing) {
+              await github.rest.repos.deleteReleaseAsset({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                asset_id: existing.id,
+              });
+            }
+
+            await github.rest.repos.uploadReleaseAsset({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              release_id: channelRelease.id,
+              name: 'latest.json',
+              data: content,
+              headers: {
+                'content-type': 'application/json',
+                'content-length': Buffer.byteLength(content),
+              },
+            });
+
+            core.info(`Uploaded ${sourceTag} latest.json to ${channelTag}.`);
+
   cleanup-sigs:
     name: Remove signature helper assets
     needs:
