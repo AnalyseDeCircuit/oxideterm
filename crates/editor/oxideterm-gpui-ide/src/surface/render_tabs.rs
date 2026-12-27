@@ -75,10 +75,12 @@ impl IdeSurface {
                 self.runtime_settings.background_active,
             )
         };
-        let mut scroll_viewport = tab_scroll_viewport(&self.tab_scroll_handle)
-            .when(modern, |vp| vp.px(px(6.0)).gap(px(4.0)));
-
         let tab_count = tabs.len();
+        // GPUI treats an empty scroll container's `content_size` as `bounds.size`,
+        // so adding horizontal padding on an empty viewport creates a phantom
+        // `max_offset.x` equal to the padding width and shows a full-width scrollbar.
+        let mut scroll_viewport = tab_scroll_viewport(&self.tab_scroll_handle)
+            .when(modern && tab_count > 0, |vp| vp.px(px(6.0)).gap(px(4.0)));
         let next_is_active: Vec<bool> = tabs
             .iter()
             .enumerate()
@@ -338,11 +340,13 @@ impl IdeSurface {
                     .h_full()
                     .overflow_hidden()
                     .child(scroll_viewport)
-                    .child(
-                        Scrollbar::new(&self.tab_scroll_handle)
-                            .id("ide-tabs-horizontal-scrollbar")
-                            .axis(ScrollbarAxis::Horizontal),
-                    ),
+                    .when(tab_count > 0, |bar| {
+                        bar.child(
+                            Scrollbar::new(&self.tab_scroll_handle)
+                                .id("ide-tabs-horizontal-scrollbar")
+                                .axis(ScrollbarAxis::Horizontal),
+                        )
+                    }),
             )
             .when(
                 self.active_markdown_tab().is_some() && self.active_editor().is_some(),

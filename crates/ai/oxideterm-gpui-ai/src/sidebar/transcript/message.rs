@@ -1838,7 +1838,7 @@ impl AiAssistantSidebarView {
                 .or_else(|| {
                     call.get("summary")
                         .and_then(serde_json::Value::as_str)
-                        .map(str::to_string)
+                        .map(|raw| self.localized_ai_tool_value("policy_reasons", raw))
                 })
                 .unwrap_or_else(
                     || match call.get("status").and_then(serde_json::Value::as_str) {
@@ -1933,7 +1933,8 @@ impl AiAssistantSidebarView {
                 ),
             );
 
-            if status != AiToolStatus::Completed {
+            let modern = self.tokens.is_modern_shell();
+            if status != AiToolStatus::Completed && status != AiToolStatus::PendingApproval {
                 item = item.child(
                     div()
                         .pl(px(self.tokens.spacing.two + 18.0))
@@ -1969,28 +1970,41 @@ impl AiAssistantSidebarView {
                 .map(|(text, enter)| (text.as_str(), *enter))
                 .or(collapsed_command)
             {
-                item = item.child(
-                    ai_tool_args_pre(
-                        &self.tokens,
-                        ("ai-pending-input", ai_message_element_seed(&id)),
-                        div().child(text.to_owned()),
-                        tool_mono_font.clone(),
-                        &self.tool_scroll_handle(
-                            &message.id,
-                            format!("ai-tool-args:{expansion_key}"),
-                        ),
-                    )
-                    .text_size(px(self.tokens.metrics.ui_text_sm))
-                    .text_color(rgb(self.tokens.ui.text)),
-                );
+                let mut preview = div()
+                    .w_full()
+                    .min_w_0()
+                    .px(px(if modern { 10.0 } else { self.tokens.spacing.two }))
+                    .pb(px(if modern {
+                        8.0
+                    } else {
+                        self.tokens.spacing.one + self.tokens.spacing.one / 2.0
+                    }))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(
+                        ai_tool_args_pre(
+                            &self.tokens,
+                            ("ai-pending-input", ai_message_element_seed(&id)),
+                            div().child(text.to_owned()),
+                            tool_mono_font.clone(),
+                            &self.tool_scroll_handle(
+                                &message.id,
+                                format!("ai-tool-args:{expansion_key}"),
+                            ),
+                        )
+                        .text_size(px(self.tokens.metrics.ui_text_sm))
+                        .text_color(rgb(self.tokens.ui.text)),
+                    );
                 if let Some(enter) = enter {
-                    item = item.child(
+                    preview = preview.child(
                         div()
                             .text_size(px(self.tokens.metrics.ui_text_xs))
                             .text_color(rgb(self.tokens.ui.text_muted))
                             .child(self.i18n.t(crate::floating_approval::enter_label(enter))),
                     );
                 }
+                item = item.child(preview);
             }
             if show_details {
                 let (command, argument_text) = details_data
@@ -2295,7 +2309,11 @@ impl AiAssistantSidebarView {
                         Self::render_lucide_icon(
                             LucideIcon::RefreshCw,
                             11.0,
-                            rgb(self.tokens.ui.accent),
+                            rgb(if modern {
+                                self.tokens.ui.bg
+                            } else {
+                                self.tokens.ui.accent
+                            }),
                         ),
                     )
                     .on_mouse_down(
@@ -2326,70 +2344,89 @@ impl AiAssistantSidebarView {
                 if acp_options.is_empty() {
                     let approve_id = id.clone();
                     let reject_id = id.clone();
+                    let approval_note = if wait_expired {
+                        self.i18n.t("settings_view.ai.wait_expired")
+                    } else if !view.summary.is_empty() {
+                        view.summary.clone()
+                    } else {
+                        self.i18n.t("ai.tool_use.approval_required")
+                    };
+                    let approve_btn = ai_tool_approval_button(
+                        &self.tokens,
+                        self.i18n.t(if wait_expired {
+                            "settings_view.ai.continue_waiting"
+                        } else {
+                            "ai.tool_use.approve"
+                        }),
+                        true,
+                        Self::render_lucide_icon(
+                            LucideIcon::Check,
+                            11.0,
+                            rgb(if modern {
+                                self.tokens.ui.bg
+                            } else {
+                                self.tokens.ui.success
+                            }),
+                        ),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _event, _window, cx| {
+                            this.resolve_ai_tool_approval(
+                                approval_generation,
+                                approve_id.clone(),
+                                true,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }),
+                    );
+                    let reject_btn = ai_tool_approval_button(
+                        &self.tokens,
+                        self.i18n.t(if wait_expired {
+                            "settings_view.ai.stop_waiting"
+                        } else {
+                            "ai.tool_use.reject"
+                        }),
+                        false,
+                        Self::render_lucide_icon(
+                            LucideIcon::X,
+                            11.0,
+                            rgb(if modern {
+                                self.tokens.ui.text_muted
+                            } else {
+                                self.tokens.ui.error
+                            }),
+                        ),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _event, _window, cx| {
+                            this.resolve_ai_tool_approval(
+                                approval_generation,
+                                reject_id.clone(),
+                                false,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }),
+                    );
+                    let (first_btn, second_btn) = if modern {
+                        (reject_btn, approve_btn)
+                    } else {
+                        (approve_btn, reject_btn)
+                    };
                     item = item.child(ai_tool_approval_bar(
                         &self.tokens,
                         div()
                             .flex_1()
                             .min_w_0()
+                            .truncate()
                             .text_size(px(self.tokens.metrics.ui_text_2xs))
                             .text_color(rgba((self.tokens.ui.text_muted << 8) | 0xcc))
-                            .child(self.i18n.t(if wait_expired {
-                                "settings_view.ai.wait_expired"
-                            } else {
-                                "ai.tool_use.approval_required"
-                            })),
-                        ai_tool_approval_button(
-                            &self.tokens,
-                            self.i18n.t(if wait_expired {
-                                "settings_view.ai.continue_waiting"
-                            } else {
-                                "ai.tool_use.approve"
-                            }),
-                            true,
-                            Self::render_lucide_icon(
-                                LucideIcon::Check,
-                                11.0,
-                                rgb(self.tokens.ui.success),
-                            ),
-                        )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _event, _window, cx| {
-                                this.resolve_ai_tool_approval(
-                                    approval_generation,
-                                    approve_id.clone(),
-                                    true,
-                                    cx,
-                                );
-                                cx.stop_propagation();
-                            }),
-                        ),
-                        ai_tool_approval_button(
-                            &self.tokens,
-                            self.i18n.t(if wait_expired {
-                                "settings_view.ai.stop_waiting"
-                            } else {
-                                "ai.tool_use.reject"
-                            }),
-                            false,
-                            Self::render_lucide_icon(
-                                LucideIcon::X,
-                                11.0,
-                                rgb(self.tokens.ui.error),
-                            ),
-                        )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _event, _window, cx| {
-                                this.resolve_ai_tool_approval(
-                                    approval_generation,
-                                    reject_id.clone(),
-                                    false,
-                                    cx,
-                                );
-                                cx.stop_propagation();
-                            }),
-                        ),
+                            .child(approval_note),
+                        first_btn,
+                        second_btn,
                     ));
                 } else {
                     let mut option_buttons = div()
@@ -2420,10 +2457,22 @@ impl AiAssistantSidebarView {
                             Self::render_lucide_icon(
                                 LucideIcon::Check,
                                 11.0,
-                                rgb(self.tokens.ui.success),
+                                rgb(if modern {
+                                    self.tokens.ui.bg
+                                } else {
+                                    self.tokens.ui.success
+                                }),
                             )
                         } else {
-                            Self::render_lucide_icon(LucideIcon::X, 11.0, rgb(self.tokens.ui.error))
+                            Self::render_lucide_icon(
+                                LucideIcon::X,
+                                11.0,
+                                rgb(if modern {
+                                    self.tokens.ui.text_muted
+                                } else {
+                                    self.tokens.ui.error
+                                }),
+                            )
                         };
                         option_buttons = option_buttons.child(
                             ai_tool_approval_button(&self.tokens, option_name, allow, icon)

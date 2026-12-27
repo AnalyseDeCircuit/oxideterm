@@ -261,9 +261,30 @@ fn target(value: &Value) -> Option<&str> {
         .find_map(|key| value.get(key)?.as_str().filter(|s| !s.trim().is_empty()))
 }
 
+fn is_internal_runtime_handle_field(key: &str, value: &Value) -> bool {
+    matches!(
+        key,
+        "handle_id"
+            | "handleId"
+            | "session_id"
+            | "sessionId"
+            | "node_id"
+            | "nodeId"
+            | "tab_id"
+            | "tabId"
+            | "pane_id"
+            | "paneId"
+            | "connection_id"
+            | "connectionId"
+    ) || value
+        .as_str()
+        .is_some_and(|text| text.trim() == "[REDACTED_RUNTIME_HANDLE]")
+}
+
 fn format_object_fields(fields: &serde_json::Map<String, Value>) -> Vec<String> {
     fields
         .iter()
+        .filter(|(key, value)| !is_internal_runtime_handle_field(key, value))
         .map(|(key, value)| match value {
             Value::String(text) if !text.contains('\n') => format!("{key}: {text}"),
             _ => format!("{key}: {value}"),
@@ -276,6 +297,7 @@ fn execution_payload(value: &Value, shown_target: Option<&str>) -> String {
         return value.to_string();
     };
     let mut rest = object.clone();
+    rest.retain(|key, value| !is_internal_runtime_handle_field(key, value));
     // Avoid duplicating display-only target labels already shown in the card badge.
     if let Some(shown) = shown_target {
         for key in ["target_label", "targetLabel"] {
@@ -294,11 +316,12 @@ fn execution_payload(value: &Value, shown_target: Option<&str>) -> String {
     ] {
         if let Some(text) = rest.get(key).and_then(Value::as_str).map(str::to_owned) {
             rest.remove(key);
-            if rest.is_empty() {
+            let extra = format_object_fields(&rest);
+            if extra.is_empty() {
                 return text;
             }
             let mut lines = vec![text];
-            lines.extend(format_object_fields(&rest));
+            lines.extend(extra);
             return lines.join("\n");
         }
     }
@@ -701,7 +724,7 @@ impl Render for FloatingApprovalOverlay {
                 (
                     badge,
                     None,
-                    item.tool_name.clone(),
+                    crate::sidebar::transcript::tool_display_name(&i18n, &item.tool_name),
                     format!("ai-{}-{}", item.generation, item.tool_call_id),
                     item.preview_text.clone(),
                     item.preview_truncated,
@@ -750,7 +773,7 @@ impl Render for FloatingApprovalOverlay {
                 (
                     item.source_badge.clone(),
                     item.target_label.clone(),
-                    item.tool_name.clone(),
+                    crate::sidebar::transcript::tool_display_name(&i18n, &item.tool_name),
                     format!("external-{}", item.id),
                     preview_text,
                     preview_truncated,
@@ -822,13 +845,20 @@ impl Render for FloatingApprovalOverlay {
                                 } else {
                                     tokens.radii.sm
                                 }))
-                                .px(px(6.0))
+                                .px(px(7.0))
                                 .py(px(2.0))
+                                .text_size(px(tokens.metrics.ui_text_xs))
                                 .text_color(rgb(theme.text_muted))
                                 .child(primary_badge),
                         )
                     })
-                    .child(div().min_w_0().whitespace_normal().child(tool_name)),
+                    .child(
+                        div()
+                            .min_w_0()
+                            .whitespace_normal()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .child(tool_name),
+                    ),
             )
             .when_some(
                 secondary_target.filter(|target| !target.is_empty()),
@@ -866,7 +896,8 @@ impl Render for FloatingApprovalOverlay {
                                 ))
                         })
                         .rounded(px(preview_radius))
-                        .p(px(8.0))
+                        .px(px(10.0))
+                        .py(px(8.0))
                         .font_family("monospace")
                         .text_size(px(tokens.metrics.ui_text_xs))
                         .child(preview_text),
