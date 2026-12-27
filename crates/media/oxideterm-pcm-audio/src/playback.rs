@@ -25,7 +25,7 @@ use cpal::{
 
 #[cfg(target_os = "macos")]
 use crate::macos;
-use crate::queue::{BoundedPcmQueue, PcmResampler, pcm_has_audible_signal};
+use crate::queue::{BoundedPcmQueue, PcmCursor, PcmResampler, pcm_has_audible_signal};
 
 const DEFAULT_BUFFER_DURATION_MILLISECONDS: usize = 500;
 const AUDIO_PLAYBACK_THREAD_NAME: &str = "oxideterm-pcm-audio";
@@ -256,11 +256,15 @@ impl PcmS16LePlayback {
 
     /// Queues complete interleaved frames and discards stale frames on overload.
     pub fn push(&self, bytes: &[u8]) {
-        let audible = cfg!(target_os = "macos") && pcm_has_audible_signal(bytes);
-        if !audible && !self.accept_silence.load(Ordering::Acquire) {
-            return;
-        }
-        self.queue.push_pcm(bytes);
+        let audible = if self.accept_silence.load(Ordering::Acquire) {
+            self.queue.push_pcm(bytes, cfg!(target_os = "macos"))
+        } else {
+            if !cfg!(target_os = "macos") || !pcm_has_audible_signal(bytes) {
+                return;
+            }
+            self.queue.push_pcm(bytes, false);
+            true
+        };
         if audible && !self.audible_pending.swap(true, Ordering::AcqRel) {
             if let Some(worker) = self.worker.as_ref() {
                 worker.notify_audio_active();
@@ -992,6 +996,7 @@ where
 {
     let needs_resample =
         config.sample_rate.0 != input_sample_rate || config.channels != input_channels;
+    let mut cursor = PcmCursor::default();
     let mut resampler = needs_resample.then(|| {
         PcmResampler::new(
             input_sample_rate,
@@ -1006,7 +1011,7 @@ where
                 if let Some(resampler) = resampler.as_mut() {
                     queue.fill_resampled(output, resampler);
                 } else {
-                    queue.fill(output);
+                    queue.fill(output, &mut cursor);
                 }
             },
             move |error| {
