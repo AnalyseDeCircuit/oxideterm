@@ -206,7 +206,7 @@ impl SshPeer {
     pub fn with_server_config(
         auth_delay: Duration,
         refuse: Option<&'static str>,
-        config: server::Config,
+        mut config: server::Config,
     ) -> Self {
         let runtime = Arc::new(Runtime::new().unwrap());
         let listener = runtime
@@ -220,11 +220,9 @@ impl SshPeer {
             .public_key()
             .fingerprint(russh::keys::HashAlg::Sha256)
             .to_string();
-        let config = Arc::new(server::Config {
-            keys: vec![key],
-            auth_rejection_time: Duration::ZERO,
-            ..config
-        });
+        config.keys = vec![key];
+        config.auth_rejection_time = Duration::ZERO;
+        let config = Arc::new(config);
         let (closed_tx, closed) = crossbeam_channel::unbounded();
         let (hold_pty, pty_gate) = crossbeam_channel::unbounded();
         let (ready_tx, ready_rx) = crossbeam_channel::unbounded();

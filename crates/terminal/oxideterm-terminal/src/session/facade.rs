@@ -1291,10 +1291,12 @@ impl TerminalSession {
         )
     }
 
+    /// Observe the screen without advancing the pane's render baseline (e.g. MCP).
     pub fn snapshot(&self) -> TerminalSnapshot {
         self.backend.snapshot()
     }
 
+    /// Use only for a full frame that will replace the pane's snapshot immediately.
     pub fn snapshot_consuming_damage(&self) -> TerminalSnapshot {
         self.backend.snapshot_consuming_damage()
     }

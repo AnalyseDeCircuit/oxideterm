@@ -217,7 +217,7 @@ impl TerminalPane {
                 let snapshot = {
                     let mut terminal = self.terminal.lock();
                     terminal.feed_trzsz_terminal_output(&bytes);
-                    terminal.snapshot()
+                    terminal.snapshot_consuming_damage()
                 };
                 self.snapshot = self.stamp_snapshot(snapshot);
                 self.mark_terminal_content_changed(cx);

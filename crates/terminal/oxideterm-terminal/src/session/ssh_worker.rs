@@ -1577,7 +1577,7 @@ impl TerminalSessionBackend for SshPtySession {
         self.shared
             .core
             .try_lock_until(Instant::now() + crate::backpressure::PARSER_TURN_BUDGET)
-            .map(|core| core.snapshot())
+            .map(|core| core.snapshot_consuming_damage())
     }
 
     fn snapshot(&self) -> TerminalSnapshot {

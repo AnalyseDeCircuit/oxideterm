@@ -76,13 +76,14 @@ impl TerminalPane {
         {
             return None;
         }
-        let (mode, snapshot) = {
+        let snapshot = {
             let terminal = self.terminal.lock();
-            (terminal.mode(), terminal.snapshot())
+            let mode = terminal.mode();
+            if mode.contains(TermMode::ALT_SCREEN) || mode.intersects(TermMode::MOUSE_MODE) {
+                return None;
+            }
+            terminal.snapshot_consuming_damage()
         };
-        if mode.contains(TermMode::ALT_SCREEN) || mode.intersects(TermMode::MOUSE_MODE) {
-            return None;
-        }
 
         self.snapshot = self.stamp_snapshot(snapshot);
         let now = now_millis();
@@ -348,7 +349,7 @@ impl TerminalPane {
         let snapshot = {
             let mut terminal = self.terminal.lock();
             terminal.scroll_to_display_offset(target_offset);
-            terminal.snapshot()
+            terminal.snapshot_consuming_damage()
         };
         self.clear_smooth_scroll_remainder();
         self.snapshot = self.stamp_snapshot(snapshot);

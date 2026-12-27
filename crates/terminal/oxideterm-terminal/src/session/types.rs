@@ -493,8 +493,9 @@ pub trait TerminalSessionBackend: Send {
     fn command_output_text(&self, _mark: &TerminalCommandMark) -> String {
         String::new()
     }
+    /// A successful attachment establishes the pane's first render baseline.
     fn try_initial_snapshot(&self) -> Option<TerminalSnapshot> {
-        Some(self.snapshot())
+        Some(self.snapshot_consuming_damage())
     }
     fn snapshot(&self) -> TerminalSnapshot;
     /// Takes a full snapshot and resets grid damage while still holding the

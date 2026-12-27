@@ -286,7 +286,7 @@ impl TerminalPane {
             let snapshot = {
                 let mut terminal = self.terminal.lock();
                 terminal.scroll_to_bottom();
-                terminal.snapshot()
+                terminal.snapshot_consuming_damage()
             };
             self.clear_smooth_scroll_remainder();
             self.snapshot = self.stamp_snapshot(snapshot);
@@ -300,7 +300,7 @@ impl TerminalPane {
             let snapshot = {
                 let mut terminal = self.terminal.lock();
                 terminal.scroll_to_top();
-                terminal.snapshot()
+                terminal.snapshot_consuming_damage()
             };
             self.clear_smooth_scroll_remainder();
             self.snapshot = self.stamp_snapshot(snapshot);
@@ -1862,7 +1862,7 @@ impl TerminalPane {
         let snapshot = {
             let mut terminal = self.terminal.lock();
             terminal.scroll_to_display_offset(offset);
-            terminal.snapshot()
+            terminal.snapshot_consuming_damage()
         };
         self.clear_smooth_scroll_remainder();
         self.snapshot = self.stamp_snapshot(snapshot);
@@ -2032,7 +2032,7 @@ impl TerminalPane {
         let snapshot = {
             let mut terminal = self.terminal.lock();
             terminal.scroll_to_display_offset(target_offset);
-            terminal.snapshot()
+            terminal.snapshot_consuming_damage()
         };
         self.clear_smooth_scroll_remainder();
         self.snapshot = self.stamp_snapshot(snapshot);
@@ -2095,7 +2095,7 @@ impl TerminalPane {
                     TerminalScrollAction::Bottom => terminal.scroll_to_bottom(),
                 }
             }
-            terminal.snapshot()
+            terminal.snapshot_consuming_damage()
         };
         self.clear_smooth_scroll_remainder();
         self.snapshot = self.stamp_snapshot(snapshot);
@@ -2116,7 +2116,7 @@ impl TerminalPane {
             .unwrap_or(0)
             .min(matches.len() - 1);
         // Both choosing the anchor and revealing it use the same history origin.
-        let snapshot = self.terminal.lock().snapshot();
+        let snapshot = self.terminal.lock().snapshot_consuming_damage();
         self.snapshot = self.stamp_snapshot(snapshot);
         self.selected_search_match =
             if std::mem::take(&mut self.search_navigation_needs_viewport_anchor) {
@@ -2306,7 +2306,7 @@ impl TerminalPane {
                         .push_back(DeferredTmuxMouse::Down(event.clone()));
                     return;
                 }
-                Ok(Some(true)) => Some(self.terminal.lock().snapshot()),
+                Ok(Some(true)) => Some(self.terminal.lock().snapshot_consuming_damage()),
                 _ => None,
             };
             if let Some(snapshot) = selected_snapshot {
@@ -5350,6 +5350,50 @@ mod tests {
             let snapshot = pane.terminal.lock().snapshot_incremental(&pane.snapshot);
             pane.snapshot = pane.stamp_snapshot(snapshot);
             assert_eq!(pane.visible_text_snapshot().trim_end(), "prompt>");
+        });
+    }
+
+    #[gpui::test]
+    fn mcp_reads_leave_scroll_pending_but_bottom_navigation_commits_it(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| TerminalScrollTestRoot);
+        let pane = cx.update(|window, cx| {
+            cx.new(|cx| {
+                // Keep history at capacity so geometry cannot force a full refresh.
+                let preferences = TerminalUiPreferences {
+                    scrollback_lines: 1,
+                    ..Default::default()
+                };
+                TerminalPane::new_recording_playback(20, 3, preferences, window, cx).unwrap()
+            })
+        });
+        pane.update(cx, |pane, cx| {
+            let initial = {
+                let mut terminal = pane.terminal.lock();
+                terminal.feed_recording_output(b"99\r\n100\r\n101\r\n102");
+                terminal.snapshot_consuming_damage()
+            };
+            pane.snapshot = pane.stamp_snapshot(initial);
+            pane.terminal.lock().feed_recording_output(b"\r\n103");
+            let (observed, _, _) = pane.public_mcp_live_screen();
+            assert_eq!(
+                TerminalPane::public_mcp_screen_text(&observed),
+                "101\n102\n103"
+            );
+            assert_eq!(pane.visible_text_snapshot(), "100\n101\n102");
+            let rendered = pane.terminal.lock().snapshot_incremental(&pane.snapshot);
+            pane.snapshot = pane.stamp_snapshot(rendered);
+            assert_eq!(pane.visible_text_snapshot(), "101\n102\n103");
+
+            // Already at the bottom: the scroll action itself won't trigger full damage.
+            pane.terminal.lock().feed_recording_output(b"\r\n104");
+            pane.apply_scroll_action(TerminalScrollAction::Bottom, cx);
+            assert_eq!(pane.visible_text_snapshot(), "102\n103\n104");
+            let next = pane.terminal.lock().snapshot_incremental(&pane.snapshot);
+            assert_eq!(TerminalPane::public_mcp_screen_text(&next), "102\n103\n104");
+            assert!(Arc::ptr_eq(
+                &next.lines[0].cells,
+                &pane.snapshot.lines[0].cells
+            ));
         });
     }
 

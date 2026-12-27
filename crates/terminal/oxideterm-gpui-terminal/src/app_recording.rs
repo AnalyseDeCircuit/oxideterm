@@ -197,7 +197,7 @@ impl TerminalPane {
         let snapshot = {
             let mut terminal = self.terminal.lock();
             terminal.swap_playback_checkpoint(cols, rows, restore);
-            terminal.snapshot()
+            terminal.snapshot_consuming_damage()
         };
         self.snapshot = self.stamp_snapshot(snapshot);
         self.set_selection(None);
@@ -237,7 +237,7 @@ impl TerminalPane {
             applied += 1;
         }
         let _ = terminal.take_events();
-        let snapshot = resized.then(|| terminal.snapshot());
+        let snapshot = resized.then(|| terminal.snapshot_consuming_damage());
         drop(terminal);
         if let Some(snapshot) = snapshot {
             self.snapshot = self.stamp_snapshot(snapshot);
@@ -252,7 +252,7 @@ impl TerminalPane {
         let snapshot = {
             let mut terminal = self.terminal.lock();
             terminal.reset_recording_playback(cols, rows);
-            terminal.snapshot()
+            terminal.snapshot_consuming_damage()
         };
         self.snapshot = self.stamp_snapshot(snapshot);
         self.mark_terminal_content_changed(cx);
@@ -430,7 +430,7 @@ impl TerminalPane {
         let snapshot = {
             let mut terminal = self.terminal.lock();
             let _ = terminal.resize_with_cell_size(cols, rows, 0, 0);
-            terminal.snapshot()
+            terminal.snapshot_consuming_damage()
         };
         self.snapshot = self.stamp_snapshot(snapshot);
         self.mark_terminal_content_changed(cx);

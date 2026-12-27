@@ -4067,7 +4067,7 @@ impl TerminalPane {
                 this.selected_search_match = if matches.is_empty() {
                     None
                 } else if this.pending_search_reveal {
-                    let snapshot = this.terminal.lock().snapshot();
+                    let snapshot = this.terminal.lock().snapshot_consuming_damage();
                     this.snapshot = this.stamp_snapshot(snapshot);
                     this.nearest_search_match(&matches)
                 } else {
@@ -4708,7 +4708,7 @@ impl TerminalPane {
         let snapshot = {
             let mut terminal = self.terminal.lock();
             terminal.clear_buffer();
-            terminal.snapshot()
+            terminal.snapshot_consuming_damage()
         };
         self.clear_smooth_scroll_remainder();
         self.snapshot = self.stamp_snapshot(snapshot);
@@ -6113,7 +6113,7 @@ impl TerminalPane {
         let snapshot = {
             let mut terminal = self.terminal.lock();
             terminal.scroll_to_bottom();
-            terminal.snapshot()
+            terminal.snapshot_consuming_damage()
         };
         self.clear_smooth_scroll_remainder();
         self.snapshot = self.stamp_snapshot(snapshot);

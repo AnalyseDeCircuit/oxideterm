@@ -175,14 +175,7 @@ fn update_snapshot<T: EventListener>(
                 Some(previous),
             );
         }
-        FrameUpdate::ScrollUp { lines, mut rebuild } => {
-            // Cursor movement is conservative across multiple scrolls. Compare
-            // candidate rows against their original sources, not their old slots.
-            for (row, dirty) in rebuild[..size.rows - lines].iter_mut().enumerate() {
-                if *dirty && unchanged(term, row, row + lines) {
-                    *dirty = false;
-                }
-            }
+        FrameUpdate::ScrollUp { lines } => {
             return snapshot_from_term_after_scroll_up(
                 term,
                 size,
@@ -190,12 +183,15 @@ fn update_snapshot<T: EventListener>(
                 palette,
                 scrollback_lines,
                 lines,
-                rebuild,
                 previous,
+                |row, original| unchanged(term, row, original),
             );
         }
         FrameUpdate::Viewport(shift) => {
-            return viewport_snapshot(term, size, graphics, palette, previous, shift);
+            return viewport_snapshot(term, size, graphics, palette, previous, shift, |original| {
+                // Scrolling the viewport changes the visual index, not the grid line.
+                unchanged(term, original, original)
+            });
         }
         FrameUpdate::Rows(rows) => rows,
     };
@@ -428,14 +424,16 @@ fn snapshot_from_term_after_scroll_up<T: EventListener>(
     palette: &TerminalPalette,
     scrollback_lines: usize,
     scroll_up: usize,
-    rebuild_rows: Vec<bool>,
     previous: &TerminalSnapshot,
+    unchanged: impl Fn(usize, usize) -> bool,
 ) -> TerminalSnapshot {
     let mut lines = Vec::with_capacity(size.rows);
     let mut blank_cells = None;
-    for (row, rebuild) in rebuild_rows.into_iter().enumerate() {
+    for row in 0..size.rows {
         let previous_row = row + scroll_up;
-        if !rebuild {
+        // Even a clean row may belong to another line if the previous snapshot
+        // was taken between the scroll and the next damage acknowledgement.
+        if unchanged(row, previous_row) {
             let mut retained = previous.lines[previous_row].clone();
             retained.absolute_line = row as i64;
             lines.push(retained);
@@ -443,8 +441,11 @@ fn snapshot_from_term_after_scroll_up<T: EventListener>(
         }
 
         let mut next_row = snapshot_row_from_term(term, size, palette, 0, row, &mut blank_cells);
-        if previous_row < previous.lines.len() {
-            next_row.line_id = previous.lines[previous_row].line_id;
+        if let Some(old) = previous.lines.get(previous_row)
+            && old.source_id != 0
+            && old.source_id == next_row.source_id
+        {
+            next_row.line_id = old.line_id;
         }
         lines.push(next_row);
     }
@@ -482,6 +483,7 @@ fn viewport_snapshot<T: EventListener>(
     palette: &TerminalPalette,
     previous: &TerminalSnapshot,
     shift: ViewportShift,
+    unchanged: impl Fn(usize) -> bool,
 ) -> TerminalSnapshot {
     let scrollback_lines = term.grid().history_size();
     let display_offset = term.grid().display_offset().min(scrollback_lines);
@@ -490,6 +492,7 @@ fn viewport_snapshot<T: EventListener>(
         .map(|row| {
             shift
                 .reusable_source(row)
+                .filter(|&original| unchanged(original))
                 .and_then(|previous_row| previous.lines.get(previous_row))
                 .cloned()
                 .unwrap_or_else(|| {

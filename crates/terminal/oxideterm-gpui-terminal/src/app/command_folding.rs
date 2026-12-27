@@ -785,7 +785,7 @@ impl TerminalPane {
         let snapshot = {
             let mut terminal = self.terminal.lock();
             terminal.scroll_to_display_offset(offset);
-            terminal.snapshot()
+            terminal.snapshot_consuming_damage()
         };
         self.snapshot = self.stamp_snapshot(snapshot);
         self.refresh_command_folding();

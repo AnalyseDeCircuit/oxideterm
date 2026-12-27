@@ -310,9 +310,7 @@ fn stamped_snapshot_consumes_scroll_damage_for_next_incremental_render() {
     }
     let graphics = TerminalGraphicsState::default();
     let palette = TerminalPalette::default();
-    let stamped = snapshot_from_term_with_display_offset(
-        &term, size, &graphics, &palette, 0, size.rows, None,
-    );
+    let stamped = snapshot_consuming_damage(&mut term, size, &graphics, &palette);
     // Independent content expectations: the burst scrolled three rows into
     // scrollback, leaving the fill lines shifted up and the burst rows at
     // the bottom below the still-empty cursor line.
@@ -325,9 +323,36 @@ fn stamped_snapshot_consumes_scroll_damage_for_next_incremental_render() {
         rendered,
         vec!["row-3", "row-4", "row-5", "row-6", "row-7", ""]
     );
-    term.reset_damage();
     let rebuilt = incremental_snapshot_from_term(&mut term, size, &graphics, &palette, &stamped);
     assert_snapshot_content_eq(&rebuilt, &stamped);
+    assert!(Arc::ptr_eq(
+        &rebuilt.lines[0].cells,
+        &stamped.lines[0].cells
+    ));
+
+    // A reader can see the scroll before it is acknowledged. Even if that
+    // newer frame is supplied as the baseline, never shift its rows twice.
+    for (line, extra) in [(8, false), (9, true)] {
+        parser.advance(&mut term, format!("row-{line}\r\n").as_bytes());
+        let mut observed = snapshot_from_term(&term, size, &graphics, &palette);
+        for (index, row) in observed.lines.iter_mut().enumerate() {
+            row.line_id = index as u64 + 1;
+        }
+        if extra {
+            parser.advance(&mut term, b"row-10\r\n");
+        }
+        let frame = incremental_snapshot_from_term(&mut term, size, &graphics, &palette, &observed);
+        let full = snapshot_from_term(&term, size, &graphics, &palette);
+        assert_snapshot_content_eq(&frame, &full);
+        for row in &frame.lines {
+            if row.line_id != 0 {
+                assert_eq!(
+                    row.source_id,
+                    observed.lines[row.line_id as usize - 1].source_id
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -697,6 +722,15 @@ fn scroll_snapshot_reuses_overlapping_viewport_rows() {
 
     assert!(Arc::ptr_eq(&previous.lines[0].cells, &next.lines[1].cells));
     assert_snapshot_content_eq(&next, &full);
+
+    // Another frame has acknowledged an edit. The older viewport still has
+    // matching row identities, but cannot lend the previous revision's text.
+    let palette = TerminalPalette::default();
+    parser.advance(&mut term, b"\x1b[1;1HTWO\x1b[3;1H");
+    let _published = snapshot_consuming_damage(&mut term, size, &graphics, &palette);
+    let live = scroll_snapshot_from_term(&mut term, size, &graphics, &palette, -1, &next);
+    assert_eq!(live.lines[0].text().trim_end(), "TWO");
+    assert!(Arc::ptr_eq(&next.lines[2].cells, &live.lines[1].cells));
 
     // Compare the archived display against the original screen, not a
     // second call through the same packed-history conversion.

@@ -1308,14 +1308,9 @@ fn public_mcp_ssh_readiness_reports_refused_pty_and_shell() {
 fn observed_ssh_write_reports_partial_delivery_and_rejects_an_exhausted_window() {
     use oxideterm_ssh::SshTrackedWriteOutcome;
     // With a one-byte window russh's half-window threshold never grants more credit.
-    let mut peer = ssh_peer::SshPeer::with_server_config(
-        Duration::ZERO,
-        None,
-        server::Config {
-            window_size: 1,
-            ..Default::default()
-        },
-    );
+    let mut config = server::Config::default();
+    config.window_size = 1;
+    let mut peer = ssh_peer::SshPeer::with_server_config(Duration::ZERO, None, config);
     let client = oxideterm_ssh::SshTransportClient::new(peer.config.take().unwrap());
     let handle = peer
         .runtime
