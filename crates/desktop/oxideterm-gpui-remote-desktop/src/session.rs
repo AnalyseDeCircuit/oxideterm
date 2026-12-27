@@ -37,12 +37,13 @@ use std::{
     path::PathBuf,
     sync::{Arc, mpsc},
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use zeroize::Zeroizing;
 
 mod certificate;
 mod clipboard;
+mod compositor;
 mod gesture;
 mod input;
 mod interaction;
@@ -97,8 +98,6 @@ const REMOTE_DESKTOP_COMMON_RESOLUTIONS: [RemoteDesktopSize; 5] = [
 const REMOTE_DESKTOP_SCROLL_PIXEL_STEP: f32 = 120.0;
 const REMOTE_DESKTOP_DELIVERY_BUDGET: delivery::DeliveryBudget =
     delivery::DeliveryBudget::new(64, Duration::from_millis(4));
-const REMOTE_DESKTOP_FRAME_READY_DRAIN_LIMIT: usize = 32;
-const REMOTE_DESKTOP_FRAME_READY_DRAIN_BUDGET: Duration = Duration::from_millis(6);
 const REMOTE_DESKTOP_DIAGNOSTICS_ENV: &str = "OXIDETERM_REMOTE_DESKTOP_DIAGNOSTICS";
 const REMOTE_DESKTOP_AUTOMATIC_RECONNECT_DELAYS: [Duration; 4] = [
     Duration::from_secs(1),
@@ -372,6 +371,8 @@ pub struct RemoteDesktopSessionEntity {
     panel: Option<Entity<RemoteDesktopPanelView>>,
     geometry: SharedRemoteDesktopGeometry,
     frame_slot: RemoteDesktopFrameDeliverySlot,
+    compositor: Option<compositor::DesktopCompositor>,
+    presentation_window: Option<AnyWindowHandle>,
     ui_frame_visible: bool,
     public_mcp_frame_observers: usize,
     active_gesture: Option<Arc<()>>,
@@ -484,6 +485,8 @@ impl RemoteDesktopSessionEntity {
             panel: None,
             geometry: SharedRemoteDesktopGeometry::default(),
             frame_slot,
+            compositor: None,
+            presentation_window: None,
             ui_frame_visible: false,
             public_mcp_frame_observers: 0,
             active_gesture: None,
@@ -574,20 +577,6 @@ impl RemoteDesktopSessionEntity {
                     break;
                 }
             }
-        })
-        .detach();
-    }
-
-    fn schedule_frame_apply(&self, generation: u64, delay: Duration, cx: &mut Context<Self>) {
-        cx.spawn(async move |session, cx| {
-            if !delay.is_zero() {
-                Timer::after(delay).await;
-            }
-            let _ = session.update(cx, |current, cx| {
-                if current.worker_generation == generation {
-                    current.schedule_window_event(DesktopWindowDelivery::Frame(generation), cx);
-                }
-            });
         })
         .detach();
     }

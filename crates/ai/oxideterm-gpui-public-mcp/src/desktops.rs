@@ -54,12 +54,7 @@ impl LiveSessions<'_> {
                 }
             }
         } else {
-            gpui::Task::ready(
-                session
-                    .read(cx)
-                    .public_mcp_frame_snapshot()
-                    .ok_or_else(|| "The remote desktop has not produced a framebuffer".into()),
-            )
+            session.read(cx).request_public_mcp_frame(cx)
         };
         let background = self.public_mcp.background().clone();
         let audit = session.read(cx).audit_context();

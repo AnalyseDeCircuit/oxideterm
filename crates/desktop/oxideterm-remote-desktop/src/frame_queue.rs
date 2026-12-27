@@ -7,7 +7,6 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
-    time::{Duration, Instant},
 };
 
 use crate::{
@@ -24,7 +23,6 @@ const MAX_POOLED_BUFFERS: usize = 4;
 const MAX_BASE_FRAME_BYTES: usize = RemoteDesktopSize::MAX_DIMENSION as usize
     * RemoteDesktopSize::MAX_DIMENSION as usize
     * RemoteDesktopFrameFormat::Rgba8.bytes_per_pixel();
-const FRAME_PRESENTATION_INTERVAL: Duration = Duration::from_millis(16);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RemoteDesktopFrameQueuePush {
@@ -303,7 +301,6 @@ pub struct RemoteDesktopFrameDeliverySlot {
     queue: Arc<Mutex<RemoteDesktopFrameQueue>>,
     ready_queued: Arc<AtomicBool>,
     visible: Arc<AtomicBool>,
-    last_presented_at: Arc<Mutex<Option<Instant>>>,
     frame_buffer_pool: Arc<Mutex<Vec<Arc<Vec<u8>>>>>,
     shared_bytes: Arc<AtomicU64>,
 }
@@ -314,7 +311,6 @@ impl Default for RemoteDesktopFrameDeliverySlot {
             queue: Arc::new(Mutex::new(RemoteDesktopFrameQueue::default())),
             ready_queued: Arc::new(AtomicBool::new(false)),
             visible: Arc::new(AtomicBool::new(true)),
-            last_presented_at: Arc::new(Mutex::new(None)),
             frame_buffer_pool: Arc::default(),
             shared_bytes: Arc::default(),
         }
@@ -557,24 +553,6 @@ impl RemoteDesktopFrameDeliverySlot {
 
     pub fn mark_frame_ready_queued(&self) -> bool {
         !self.ready_queued.swap(true, Ordering::AcqRel)
-    }
-
-    pub fn mark_frame_presented(&self) {
-        if let Ok(mut last_presented_at) = self.last_presented_at.lock() {
-            *last_presented_at = Some(Instant::now());
-        }
-    }
-
-    pub fn next_frame_ready_delay(&self) -> Duration {
-        let now = Instant::now();
-        let Ok(last_presented_at) = self.last_presented_at.lock() else {
-            return Duration::ZERO;
-        };
-        let Some(previous_presented_at) = *last_presented_at else {
-            return Duration::ZERO;
-        };
-        FRAME_PRESENTATION_INTERVAL
-            .saturating_sub(now.saturating_duration_since(previous_presented_at))
     }
 }
 
@@ -871,16 +849,6 @@ mod tests {
             Some(RemoteDesktopHelperEvent::FrameStreamReset { graphics_epoch: 1 })
         );
         assert!(!slot.complete_delivery());
-    }
-
-    #[test]
-    fn slot_delays_ready_after_a_recent_presentation() {
-        let slot = RemoteDesktopFrameDeliverySlot::new();
-        slot.mark_frame_presented();
-
-        let delay = slot.next_frame_ready_delay();
-        assert!(delay > Duration::ZERO);
-        assert!(delay <= FRAME_PRESENTATION_INTERVAL);
     }
 
     #[test]

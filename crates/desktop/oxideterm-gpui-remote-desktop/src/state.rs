@@ -7,6 +7,9 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
+mod composition;
+pub(crate) use composition::FrameComposition;
+
 use gpui::{DevicePixels, DynamicTexture, RenderImage, size};
 use image::{Frame as ImageFrame, RgbaImage};
 use oxideterm_remote_desktop::graphics::Draw;
@@ -16,6 +19,7 @@ use oxideterm_remote_desktop::{
     RemoteDesktopFrameUpdate, RemoteDesktopHelperEvent, RemoteDesktopPointerMode,
     RemoteDesktopProtocol, RemoteDesktopRect, RemoteDesktopSessionStatus, RemoteDesktopSize,
 };
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const REMOTE_DESKTOP_MAX_TEXTURE_UPLOAD_RECTS: usize = 16;
 const REMOTE_DESKTOP_TEXTURE_REGION_SIMPLIFY_TRIGGER: usize =
@@ -126,11 +130,14 @@ struct CachedRemoteDesktopFrameImage {
     size: RemoteDesktopSize,
     generation: u64,
     bytes: Arc<Mutex<Arc<Vec<u8>>>>,
+    checkpoint: Arc<Mutex<Option<(u64, u64)>>>,
+    published: Option<(u64, u64)>,
     texture: Arc<DynamicTexture>,
     next_texture_update_sequence: u64,
     pending_texture_updates: Arc<Mutex<Vec<RemoteDesktopTextureUpdate>>>,
     prepared_texture_uploads: Arc<Mutex<Arc<Vec<RemoteDesktopTextureUpload>>>>,
     renderer_upload_state: Arc<Mutex<RemoteDesktopRendererUploadState>>,
+    checkpoint_requested: Arc<AtomicBool>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -166,9 +173,12 @@ pub(crate) struct RemoteDesktopFrameSurface {
     pub(crate) generation: u64,
     pub(crate) texture: Arc<DynamicTexture>,
     backing_bytes: Arc<Mutex<Arc<Vec<u8>>>>,
+    checkpoint: Arc<Mutex<Option<(u64, u64)>>>,
+    published: Option<(u64, u64)>,
     pub(crate) pending_texture_updates: Arc<Mutex<Vec<RemoteDesktopTextureUpdate>>>,
     prepared_texture_uploads: Arc<Mutex<Arc<Vec<RemoteDesktopTextureUpload>>>>,
     renderer_upload_state: Arc<Mutex<RemoteDesktopRendererUploadState>>,
+    checkpoint_requested: Arc<AtomicBool>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -249,6 +259,25 @@ impl RemoteDesktopFrameSurface {
             != Some(renderer_resource_generation);
         drop(renderer_upload_state);
         if renderer_resource_changed {
+            // A renderer reset may race the next CPU batch. Never wait in paint
+            // or upload a newer backing and then replay its scroll a second time.
+            let completed = self.checkpoint.try_lock();
+            if !matches!(&completed, Ok(version) if **version == self.published) {
+                // An immutable base plus its ordered tail is usable even while
+                // the next backing is being edited. Otherwise pin the next
+                // completed base once so a busy producer cannot starve recovery.
+                if let Ok(ready) = self.prepared_texture_uploads.lock()
+                    && ready
+                        .first()
+                        .is_some_and(|u| u.draw.is_none() && is_full_frame_rect(self.size, u.rect))
+                {
+                    let mut packet = ready.as_ref().clone();
+                    packet[0].renderer_resource_generation = Some(renderer_resource_generation);
+                    return Arc::new(packet);
+                }
+                self.checkpoint_requested.store(true, Ordering::Release);
+                return Arc::default();
+            }
             // Keep the framebuffer, pending queue, and prepared uploads under
             // one consistent lock order while selecting a refresh snapshot.
             let Ok(backing_bytes) = self.backing_bytes.lock() else {
@@ -344,6 +373,7 @@ impl RemoteDesktopFrameSurface {
             // boundary that makes this renderer generation safe to reuse.
             renderer_upload_state.confirmed_resource_generation =
                 Some(renderer_resource_generation);
+            self.checkpoint_requested.store(false, Ordering::Release);
         }
     }
 }
@@ -406,8 +436,11 @@ impl CachedRemoteDesktopFrameImage {
             size: frame_size,
             generation,
             bytes: Arc::new(Mutex::new(shared_bytes)),
+            checkpoint: Arc::default(),
+            published: None,
             texture,
             next_texture_update_sequence: 1,
+            checkpoint_requested: Arc::default(),
             pending_texture_updates,
             prepared_texture_uploads,
             renderer_upload_state,
@@ -539,14 +572,30 @@ impl CachedRemoteDesktopFrameImage {
         Some(())
     }
 
-    fn prepare_texture_uploads(&self, delivery: &mut FrameDelivery<'_>) {
+    fn prepare_texture_uploads(&self, delivery: &mut FrameDelivery<'_>, backlogged: bool) {
         let Ok(backing) = self.bytes.lock() else {
             return;
         };
         let Ok(mut pending) = self.pending_texture_updates.lock() else {
             return;
         };
-        simplify_pending_texture_regions(&mut pending, self.size);
+        // A small batch from the reader already owns tightly packed BGRA
+        // buffers. Keep those in paint order instead of constructing a union
+        // that may be superseded in the one-packet mailbox.
+        let originals = backlogged
+            && pending.len() <= REMOTE_DESKTOP_MAX_TEXTURE_UPLOAD_RECTS
+            && pending.len() == delivery.regions.len()
+            && pending
+                .iter()
+                .zip(&delivery.regions)
+                .all(|(update, (id, _))| {
+                    update.draw.is_none() && update.sequence_ids.as_slice() == [*id]
+                })
+            && pending_texture_stats(&pending).pending_texture_upload_bytes
+                < frame_size_pixels(self.size) as usize * 4;
+        if !originals {
+            simplify_pending_texture_regions(&mut pending, self.size);
+        }
         let ordered = pending.iter().any(|u| u.draw.is_some());
         let previous = ordered
             .then(|| self.prepared_texture_uploads.lock().ok().map(|p| p.clone()))
@@ -558,7 +607,7 @@ impl CachedRemoteDesktopFrameImage {
             let Some(&sequence) = update.sequence_ids.iter().max() else {
                 continue;
             };
-            if ordered {
+            if originals || ordered {
                 // A later copy may sample an earlier upload even if a subsequent
                 // fill overwrites it. Only immutable original pixels are safe.
                 if let Some(old) = previous
@@ -667,6 +716,9 @@ impl CachedRemoteDesktopFrameImage {
             generation: self.generation,
             texture: Arc::clone(&self.texture),
             backing_bytes: Arc::clone(&self.bytes),
+            checkpoint: self.checkpoint.clone(),
+            checkpoint_requested: self.checkpoint_requested.clone(),
+            published: self.published,
             pending_texture_updates: Arc::clone(&self.pending_texture_updates),
             prepared_texture_uploads: Arc::clone(&self.prepared_texture_uploads),
             renderer_upload_state: Arc::clone(&self.renderer_upload_state),
@@ -900,13 +952,14 @@ impl RemoteDesktopViewState {
         &mut self,
         events: impl IntoIterator<Item = RemoteDesktopHelperEvent>,
     ) -> RemoteDesktopFrameApplyStats {
-        self.apply_delivered_frames(events, None)
+        self.apply_delivered_frames(events, None, false)
     }
 
     pub(crate) fn apply_delivered_frames(
         &mut self,
         events: impl IntoIterator<Item = RemoteDesktopHelperEvent>,
         slot: Option<&oxideterm_remote_desktop::RemoteDesktopFrameDeliverySlot>,
+        backlogged: bool,
     ) -> RemoteDesktopFrameApplyStats {
         let mut delivery = FrameDelivery {
             slot,
@@ -957,7 +1010,7 @@ impl RemoteDesktopViewState {
         if delivery.dirty
             && let Some(frame_image) = self.frame_image.as_ref()
         {
-            frame_image.prepare_texture_uploads(&mut delivery);
+            frame_image.prepare_texture_uploads(&mut delivery, backlogged);
         }
         delivery.supersede();
         stats
@@ -1172,11 +1225,18 @@ impl RemoteDesktopViewState {
     pub fn frame_snapshot(&self) -> Option<RemoteDesktopFrameSnapshot> {
         let frame = self.frame_image.as_ref()?;
         let graphics_epoch = self.active_graphics_epoch?;
-        let bgra_bytes = (**frame.bytes.lock().ok()?).clone();
+        // Only explicit snapshots wait for a complete batch. Presentation uses
+        // the independent immutable upload packet, never this CPU-side lock.
+        let checkpoint = frame.checkpoint.lock().ok()?;
+        let (graphics_epoch, generation) =
+            checkpoint.unwrap_or((graphics_epoch, self.frame_generation));
+        let pixels = frame.bytes.lock().ok()?.clone();
+        drop(checkpoint);
+        let bgra_bytes = (*pixels).clone();
         Some(RemoteDesktopFrameSnapshot {
             size: frame.size,
             graphics_epoch,
-            generation: self.frame_generation,
+            generation,
             bgra_bytes,
         })
     }
@@ -2230,6 +2290,7 @@ mod tests {
                 ),
             }],
             Some(&slot),
+            false,
         );
         let dirty = surface.pending_texture_uploads(TEST_RENDERER_RESOURCE_GENERATION);
         assert_eq!(dirty[0].bytes.as_ptr(), payload);

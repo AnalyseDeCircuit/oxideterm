@@ -123,7 +123,7 @@ impl RemoteDesktopSessionEntity {
                     .map_err(|_| "Desktop session closed")??;
             }
             let baseline = session
-                .update(cx, |s, _| s.state.snapshot().frame_generation)
+                .update(cx, |s, _| s.latest_desktop_generation())
                 .map_err(|_| "Desktop session closed")?;
             // Static desktops may never repaint. Return their latest frame rather than timing out.
             let deadline = 8;
@@ -132,25 +132,32 @@ impl RemoteDesktopSessionEntity {
                     .timer(Duration::from_millis(50))
                     .await;
                 let frame = session
-                    .update(cx, |s, _| {
+                    .update(cx, |s, app| {
                         check_owner(s)?;
                         s.input_frame_size(epoch)
                             .inspect_err(|_| s.interrupt_gesture())?;
-                        if tick < deadline && s.state.snapshot().frame_generation == baseline {
+                        if tick < deadline && s.latest_desktop_generation() == baseline {
                             return Ok(None);
                         }
-                        s.active_gesture = None;
-                        let frame = s
-                            .public_mcp_frame_snapshot()
-                            .filter(|f| f.graphics_epoch == epoch)
-                            .ok_or_else(|| {
-                                "Desktop input sent, but no matching framebuffer is available"
-                                    .to_owned()
-                            })?;
-                        Ok::<_, String>(Some(frame))
+                        Ok::<_, String>(Some(s.request_public_mcp_frame(app)))
                     })
                     .map_err(|_| "Desktop session closed")??;
-                if let Some(frame) = frame {
+                if let Some(capture) = frame {
+                    let result = capture.await;
+                    session
+                        .update(cx, |s, _| {
+                            check_owner(s)?;
+                            s.active_gesture = None;
+                            s.input_frame_size(epoch)?;
+                            Ok::<_, String>(())
+                        })
+                        .map_err(|_| "Desktop session closed")??;
+                    let frame = result?;
+                    if frame.graphics_epoch != epoch {
+                        return Err(
+                            "Desktop input sent, but no matching framebuffer is available".into(),
+                        );
+                    }
                     return Ok(frame);
                 }
             }

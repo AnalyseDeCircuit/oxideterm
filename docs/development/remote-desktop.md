@@ -84,6 +84,26 @@ the requested area. The CPU mirror serves synchronous MCP snapshots and restores
 the final image after renderer loss or partial submission failure. No per-frame
 GPU readback is required. Paint diagnostics distinguish GPU draws from pixel uploads.
 
+## Background composition and presentation (P2.5)
+
+The [session compositor](../../crates/desktop/oxideterm-gpui-remote-desktop/src/session/compositor.rs)
+is a long-lived, event-driven task per helper generation. The worker bridge wakes
+it directly and requests a fresh base on broken delta chains. Each turn applies
+ordered CPU updates, prepares immutable uploads, then rearms the input slot
+without consulting the window. An idle or hidden, unobserved session parks.
+
+The panel reads one output slot without waiting at each scheduled GPUI frame
+callback. Normally the writer replaces unread packets, preserving dependent
+edits or requesting a full texture refresh if the backlog exceeds the budget.
+If a visible callback finds the notified packet being merged, the writer leaves
+the next packet in the slot and folds newer edits into one bounded batch.
+Consumption, hiding or window handoff releases that batch even if no more input
+arrives. A renderer reset never blocks paint on an in-progress CPU batch.
+
+Public MCP requests a snapshot between completed batches. A hidden observer
+can capture frames without a window refresh. Shutdown and reconnection cancel
+the old task and pending captures; a replacement starts with a fresh backing.
+
 ### Next implementation gates
 
 | Boundary | Required evidence before enabling |

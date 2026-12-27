@@ -159,6 +159,9 @@ fn saved_node_in_use_retains_its_current_authentication_owner() {
             .bind_connection(&node_id, handle.connection_id().to_string())
             .unwrap();
         let entered = SshConfig::password("target.example.com", 22, "ops", "entered-test-secret");
+        let mut agent = entered.clone();
+        agent.auth = AuthMethod::Agent;
+        assert!(!saved_node_route_matches_config(&router, &node_id, &agent));
         refresh_saved_node_for_connect(&router, &node_id, &entered).unwrap();
         assert_eq!(
             router.node_runtime_snapshot(&node_id).unwrap().config.auth,

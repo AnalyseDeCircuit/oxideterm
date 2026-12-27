@@ -45,6 +45,8 @@ pub struct RemoteDesktopWorkerWake {
     pending: Arc<AtomicBool>,
     stopped: Arc<AtomicBool>,
     notification: Arc<Notify>,
+    frame_input: Option<Arc<Notify>>,
+    recovery_tx: std::sync::Weak<mpsc::Sender<RemoteDesktopHelperRequest>>,
 }
 
 impl Default for RemoteDesktopWorkerWake {
@@ -53,11 +55,17 @@ impl Default for RemoteDesktopWorkerWake {
             pending: Arc::new(AtomicBool::new(false)),
             stopped: Arc::new(AtomicBool::new(false)),
             notification: Arc::new(Notify::new()),
+            frame_input: None,
+            recovery_tx: Default::default(),
         }
     }
 }
 
 impl RemoteDesktopWorkerWake {
+    pub(crate) fn route_frames(&mut self, input: Arc<Notify>) {
+        self.frame_input = Some(input);
+    }
+
     pub fn mark(&self) {
         // Worker threads cannot touch GPUI state directly. Notify stores one
         // permit when the foreground task has not started waiting yet.
@@ -71,6 +79,9 @@ impl RemoteDesktopWorkerWake {
 
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::Release);
+        if let Some(input) = &self.frame_input {
+            input.notify_one();
+        }
         self.notification.notify_one();
     }
 
@@ -83,11 +94,35 @@ impl RemoteDesktopWorkerWake {
     }
 }
 
-fn send_remote_desktop_worker_delivery(
+pub(crate) fn send_remote_desktop_worker_delivery(
     delivery_tx: &mpsc::Sender<RemoteDesktopWorkerDelivery>,
     worker_wake: &RemoteDesktopWorkerWake,
     delivery: RemoteDesktopWorkerDelivery,
 ) {
+    if matches!(delivery, RemoteDesktopWorkerDelivery::FrameReady { .. })
+        && let Some(input) = &worker_wake.frame_input
+    {
+        // The frame slot owns the pixels. Its wake goes straight to the
+        // compositor; only completed output crosses the window mailbox.
+        input.notify_one();
+        return;
+    }
+    if matches!(
+        delivery,
+        RemoteDesktopWorkerDelivery::FrameRecoveryRequired { .. }
+    ) {
+        // The queue already deduplicates broken chains. Route the request to
+        // this helper generation before notifying the UI for diagnostics.
+        let Some(requests) = worker_wake.recovery_tx.upgrade() else {
+            return;
+        };
+        if requests
+            .send(RemoteDesktopHelperRequest::RequestFrame)
+            .is_err()
+        {
+            return;
+        }
+    }
     // Publish before waking so the foreground task cannot observe an empty queue.
     if delivery_tx.send(delivery).is_ok() {
         worker_wake.mark();
@@ -95,7 +130,7 @@ fn send_remote_desktop_worker_delivery(
 }
 
 pub struct RemoteDesktopWorkerOwner {
-    request_tx: Option<mpsc::Sender<RemoteDesktopHelperRequest>>,
+    request_tx: Option<Arc<mpsc::Sender<RemoteDesktopHelperRequest>>>,
     worker_thread: Option<thread::JoinHandle<()>>,
 }
 
@@ -107,13 +142,16 @@ impl RemoteDesktopWorkerOwner {
         provider: RemoteDesktopProviderManifest,
         password_available: bool,
         frame_slot: RemoteDesktopFrameDeliverySlot,
-        worker_wake: RemoteDesktopWorkerWake,
+        mut worker_wake: RemoteDesktopWorkerWake,
         initial_size: RemoteDesktopSize,
         scale_factor: Option<u32>,
         monitor_layout: RemoteDesktopMonitorLayout,
         delivery_tx: mpsc::Sender<RemoteDesktopWorkerDelivery>,
     ) -> Self {
         let (request_tx, request_rx) = mpsc::channel();
+        let request_tx = Arc::new(request_tx);
+        // The bridge must never keep its own request receiver alive.
+        worker_wake.recovery_tx = Arc::downgrade(&request_tx);
         let ticket = oxideterm_workspace::shutdown::register();
         let worker_thread = thread::Builder::new()
             .name(format!("remote-desktop-{}", tab_id.0))
@@ -135,7 +173,10 @@ impl RemoteDesktopWorkerOwner {
                 );
             })
             .expect("failed to start remote desktop worker");
-        Self::new(request_tx, worker_thread)
+        Self {
+            request_tx: Some(request_tx),
+            worker_thread: Some(worker_thread),
+        }
     }
 
     pub fn new(
@@ -143,17 +184,17 @@ impl RemoteDesktopWorkerOwner {
         worker_thread: thread::JoinHandle<()>,
     ) -> Self {
         Self {
-            request_tx: Some(request_tx),
+            request_tx: Some(Arc::new(request_tx)),
             worker_thread: Some(worker_thread),
         }
     }
 
     pub fn request_sender(&self) -> Option<&mpsc::Sender<RemoteDesktopHelperRequest>> {
-        self.request_tx.as_ref()
+        self.request_tx.as_deref()
     }
 
     pub fn request_sender_cloned(&self) -> Option<mpsc::Sender<RemoteDesktopHelperRequest>> {
-        self.request_tx.clone()
+        self.request_tx.as_deref().cloned()
     }
 
     pub fn send(&self, request: RemoteDesktopHelperRequest) -> bool {
@@ -315,7 +356,7 @@ mod tests {
     #[test]
     fn worker_delivery_enqueues_before_marking_the_wake() {
         let (sender, receiver) = mpsc::channel();
-        let wake = RemoteDesktopWorkerWake::default();
+        let mut wake = RemoteDesktopWorkerWake::default();
         let tab_id = TabId(7);
 
         send_remote_desktop_worker_delivery(
@@ -334,6 +375,28 @@ mod tests {
                 tab_id: received_tab_id,
                 generation: 3,
             }) if received_tab_id == tab_id
+        ));
+
+        let (requests, input) = mpsc::channel();
+        let requests = Arc::new(requests);
+        wake.recovery_tx = Arc::downgrade(&requests);
+        send_remote_desktop_worker_delivery(
+            &sender,
+            &wake,
+            RemoteDesktopWorkerDelivery::FrameRecoveryRequired {
+                tab_id,
+                generation: 3,
+            },
+        );
+        // No UI delivery has been consumed since requesting recovery.
+        assert!(matches!(
+            input.try_recv(),
+            Ok(RemoteDesktopHelperRequest::RequestFrame)
+        ));
+        drop(requests);
+        assert!(matches!(
+            input.try_recv(),
+            Err(mpsc::TryRecvError::Disconnected)
         ));
     }
 }

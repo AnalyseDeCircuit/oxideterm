@@ -616,7 +616,7 @@ mod tests {
         let read_tree = || -> NodeTreePersistenceSnapshot {
             serde_json::from_slice(&std::fs::read(default_session_tree_path()).unwrap()).unwrap()
         };
-        let (closed, failed) = cx.update(|window, cx| {
+        let (closed, failed, owner) = cx.update(|window, cx| {
             ws.update(cx, |ws, cx| {
                 ws.edit_settings(
                     |s| {
@@ -636,16 +636,28 @@ mod tests {
                 let saved = read_tree();
                 assert_eq!(saved.root_ids, vec![closed.clone()]);
                 assert!(saved.nodes[0].generation > previous_generation);
+                // Only a saved reference can survive restart with a runtime-only ProxyCommand.
+                let mut profile =
+                    crate::workspace::session_manager::tests::saved_connection_fixture(
+                        oxideterm_connections::SavedAuth::Agent,
+                    );
+                profile.host = "failed.invalid".into();
+                profile.username = "test".into();
+                let owner = ws
+                    .connection_store
+                    .import_ssh_connection(profile)
+                    .unwrap()
+                    .id;
                 let failed = ws.materialize_ssh_root_node(
                     SshConfig {
                         proxy_command: Some(oxideterm_ssh::ProxyCommandConfig::Unavailable),
                         ..config("failed.invalid")
                     },
                     "Failed".into(),
-                    None,
+                    Some(owner.clone()),
                 );
                 assert!(ws.ensure_node_connection_started_without_ancestors(&failed, cx));
-                (closed, failed)
+                (closed, failed, owner)
             })
         });
         cx.condition(&ws, |ws, _| {
@@ -686,7 +698,15 @@ mod tests {
                 assert!(!ws.node_router.contains_node(&closed));
                 assert!(ws.node_router.contains_node(&fresh));
                 ws.disconnect_ssh_node(&fresh, window, cx);
-                assert_eq!(read_tree().root_ids, vec![failed.clone()]);
+                let persisted = read_tree();
+                assert_eq!(persisted.root_ids, vec![failed.clone()]);
+                let retained = persisted
+                    .nodes
+                    .iter()
+                    .find(|node| node.id == failed)
+                    .unwrap();
+                assert!(retained.config.is_none());
+                assert_eq!(retained.origin.saved_connection_id(), Some(owner.as_str()));
             })
         });
     }

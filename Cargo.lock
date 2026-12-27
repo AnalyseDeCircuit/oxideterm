@@ -8342,6 +8342,7 @@ dependencies = [
 name = "oxideterm-gpui-remote-desktop"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
  "chrono",
  "gpui",
  "image",
