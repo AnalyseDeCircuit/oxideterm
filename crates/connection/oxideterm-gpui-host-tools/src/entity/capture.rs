@@ -418,11 +418,12 @@ impl HostToolsEntity {
         request: HostScheduleActionRequest,
         timeout: Duration,
         max_output_size: usize,
+        node: Option<&NodeId>,
         runtime: HostToolsRuntime,
     ) -> bool {
-        let Some(target) = self.capture_target_for(
+        let Some(target) = self.action_capture_target(
+            node,
             &request.connection_id,
-            None,
             #[cfg(not(target_family = "wasm"))]
             Some(self.host_tool_audit(
                 AuditCaptureKind::Action,

@@ -784,18 +784,15 @@ fn quick_monitor_isolates_pooled_nodes_and_rejects_stale_schedule_actions(cx: &m
             "yes\tyes\t-\t-\t-\t-\tbackup.service\n",
             "===SCHEDULED_TASKS_END==="
         )));
-        let run = |host: &mut HostToolsEntity, cx: &mut Context<HostToolsEntity>| {
-            host.execute_ai_action(
-                &second,
-                id.into(),
-                "schedule",
-                "run",
-                "backup.timer",
-                None,
-                cx,
-            )
+        let run = |host: &mut HostToolsEntity, node: &NodeId, cx: &mut Context<HostToolsEntity>| {
+            host.execute_ai_action(node, id.into(), "schedule", "run", "backup.timer", None, cx)
         };
-        run(host, cx).unwrap();
+        assert_eq!(
+            run(host, &first, cx),
+            Err("Refresh scheduled tasks before controlling this task.".into())
+        );
+        assert!(host.host_schedules.action_running.is_none());
+        run(host, &second, cx).unwrap();
         assert_eq!(
             host.host_schedules.action_running.take().unwrap().unit,
             "backup.service"
@@ -810,7 +807,7 @@ fn quick_monitor_isolates_pooled_nodes_and_rejects_stale_schedule_actions(cx: &m
         );
         connect("replacement");
         assert_eq!(
-            run(host, cx),
+            run(host, &second, cx),
             Err("Refresh scheduled tasks before controlling this task.".into())
         );
         assert!(host.host_schedules.action_running.is_none());

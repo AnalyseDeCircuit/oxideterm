@@ -175,35 +175,14 @@ impl HostToolsEntity {
                 }
             }
             "schedule" => {
-                let task = self
-                    .host_schedules
-                    .snapshot
-                    .as_ref()
-                    .filter(|_| {
-                        if self.host_schedules.snapshot_connection_id.as_ref()
-                            != Some(&connection_id)
-                        {
-                            return false;
-                        }
-                        // Units and sources are valid only on the route that supplied them.
-                        #[cfg(not(target_family = "wasm"))]
-                        if let HostBackend::Desktop(host) = &self.backend
-                            && connection_id != LOCAL_HOST_CONNECTION_ID
-                        {
-                            return host
-                                .node_action_handle(node, &connection_id)
-                                .and_then(|handle| handle.transport_identity())
-                                .is_some_and(|transport| {
-                                    host.owns_page_snapshot(node, &connection_id, &transport)
-                                });
-                        }
-                        true
-                    })
-                    .and_then(|snapshot| snapshot.entries.iter().find(|task| task.id == entity_id))
-                    .cloned()
-                    .ok_or_else(|| {
-                        "Refresh scheduled tasks before controlling this task.".to_string()
-                    })?;
+                let task = match &self.backend {
+                    #[cfg(not(target_family = "wasm"))]
+                    HostBackend::Desktop(_) if connection_id != LOCAL_HOST_CONNECTION_ID => {
+                        self.node_schedule_task(node, &connection_id, entity_id)
+                    }
+                    _ => self.page_schedule_task(&connection_id, entity_id),
+                }
+                .ok_or("Refresh scheduled tasks before controlling this task.")?;
                 let scheduled_action = match action {
                     "run" => ScheduledTaskActionKind::RunNow {
                         id: task.id.clone(),
@@ -231,6 +210,7 @@ impl HostToolsEntity {
                         unit: task.unit,
                         action: scheduled_action,
                     },
+                    action_node,
                     runtime,
                     cx,
                 )
@@ -261,6 +241,17 @@ impl HostToolsEntity {
             return Err("The Host Tools connection is unavailable.".into());
         }
         Ok(())
+    }
+
+    fn page_schedule_task(&self, id: &str, task_id: &str) -> Option<ResourceScheduledTask> {
+        self.host_schedules
+            .snapshot
+            .as_ref()
+            .filter(|_| self.host_schedules.snapshot_connection_id.as_deref() == Some(id))?
+            .entries
+            .iter()
+            .find(|task| task.id == task_id)
+            .cloned()
     }
 
     pub fn ai_snapshot(&self, connection_id: &str, resource: &str) -> serde_json::Value {
