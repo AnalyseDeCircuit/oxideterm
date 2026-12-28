@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap},
     sync::Arc,
     time::Instant,
 };
@@ -12,16 +12,20 @@ use super::image_animation::{ImageClock, ImagePlayback};
 use crate::image_budget::{release_image_bytes, try_reserve_image_bytes};
 
 const DEFAULT_RENDER_IMAGE_CACHE_BYTES: usize = 64 * 1024 * 1024;
-const IMAGE_PREPARATION_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
 
 pub use oxideterm_gpui_terminal_view::TerminalRenderedImage;
 
 pub(crate) struct ImageRenderCache {
     entries: HashMap<ImageCacheKey, CachedRenderImage>,
-    pending: HashSet<ImageCacheKey>,
-    desired: HashSet<ImageCacheKey>,
+    pub(super) generation: u64,
+    idle: BTreeMap<u64, ImageCacheKey>,
+    previous_desired: HashMap<ImageCacheKey, u64>,
+    animate: bool,
+    pending: HashMap<ImageCacheKey, bool>,
+    desired: HashMap<ImageCacheKey, u64>,
     clocks: HashMap<TerminalImageId, ImageClock>,
-    retry_after: HashMap<ImageCacheKey, Instant>,
+    blocked: HashMap<ImageCacheKey, usize>,
+    pub(super) retry: Option<(usize, gpui::Task<()>)>,
     retired_images: Vec<Arc<RenderImage>>,
     bytes: usize,
     byte_limit: usize,
@@ -29,7 +33,7 @@ pub(crate) struct ImageRenderCache {
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-struct ImageCacheKey {
+pub(crate) struct ImageCacheKey {
     id: TerminalImageId,
     version: u64,
     source_x: u32,
@@ -38,7 +42,9 @@ struct ImageCacheKey {
     source_height: u32,
 }
 
-struct CachedRenderImage {
+pub(crate) struct CachedRenderImage {
+    version: u64,
+    fallback: bool,
     image: Arc<RenderImage>,
     bytes: usize,
     last_used: u64,
@@ -47,15 +53,21 @@ struct CachedRenderImage {
 
 #[derive(Clone)]
 pub(crate) struct ImagePreparation {
-    snapshot: TerminalImageSnapshot,
+    pub(crate) key: ImageCacheKey,
+    source: Arc<oxideterm_terminal::TerminalImageData>,
     previous: Option<Arc<RenderImage>>,
 }
 
-pub(crate) struct PreparedRenderImage {
-    key: ImageCacheKey,
-    image: Arc<RenderImage>,
-    source: Arc<oxideterm_terminal::TerminalImageData>,
-    bytes: usize,
+impl std::borrow::Borrow<ImageCacheKey> for ImagePreparation {
+    fn borrow(&self) -> &ImageCacheKey {
+        &self.key
+    }
+}
+
+pub(crate) enum PreparedRenderImage {
+    Ready(ImageCacheKey, CachedRenderImage),
+    Busy(ImageCacheKey, usize),
+    Invalid(ImageCacheKey),
 }
 
 struct ImageUploadReservation(usize);
@@ -70,10 +82,15 @@ impl Default for ImageRenderCache {
     fn default() -> Self {
         Self {
             entries: HashMap::new(),
-            pending: HashSet::new(),
-            desired: HashSet::new(),
+            generation: 0,
+            idle: BTreeMap::new(),
+            previous_desired: HashMap::new(),
+            animate: true,
+            pending: HashMap::new(),
+            desired: HashMap::new(),
             clocks: HashMap::new(),
-            retry_after: HashMap::new(),
+            blocked: HashMap::new(),
+            retry: None,
             retired_images: Vec::new(),
             bytes: 0,
             byte_limit: DEFAULT_RENDER_IMAGE_CACHE_BYTES,
@@ -84,14 +101,20 @@ impl Default for ImageRenderCache {
 
 impl ImageRenderCache {
     pub(crate) fn apply_limits(&mut self, limits: oxideterm_terminal::GraphicsLimits) {
-        self.desired.clear();
-        self.retry_after.clear();
+        self.release_visible();
+        self.cancel_pending();
         let bytes = (limits.storage_limit_mb as usize).saturating_mul(1024 * 1024);
         let obsolete: Vec<_> = self
             .entries
             .iter()
             .filter_map(|(&key, entry)| {
-                (entry.bytes > bytes || entry.source.rgba.len() / 4 > limits.pixel_limit as usize)
+                (entry
+                    .source
+                    .rgba
+                    .len()
+                    .saturating_mul(entry.source.frames.len().max(1))
+                    > bytes
+                    || entry.source.rgba.len() / 4 > limits.pixel_limit as usize)
                     .then_some(key)
             })
             .collect();
@@ -110,15 +133,42 @@ impl ImageRenderCache {
             self.retired_images.push(entry.image);
         }
         self.bytes = 0;
-        self.pending = HashSet::new();
-        self.desired = HashSet::new();
-        self.retry_after = HashMap::new();
+        self.idle.clear();
+        self.previous_desired.clear();
+        self.desired.clear();
+        self.cancel_pending();
         self.take_retired_images()
+    }
+
+    fn cancel_pending(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.pending.clear();
+        self.blocked.clear();
+        self.retry = None;
+    }
+
+    pub(super) fn reset_session(&mut self) {
+        self.retired_images = self.suspend();
+        self.clocks.clear();
+    }
+
+    pub(super) fn waiting_bytes(&self) -> Option<usize> {
+        self.blocked
+            .values()
+            .copied()
+            .filter(|&bytes| bytes != 0)
+            .min()
+    }
+
+    pub(super) fn retry_uploads(&mut self, available: usize) {
+        self.retry = None;
+        self.blocked
+            .retain(|_, bytes| *bytes == 0 || *bytes > available);
     }
 
     pub(crate) fn set_byte_limit(&mut self, byte_limit: usize) {
         self.byte_limit = byte_limit;
-        self.evict_over_budget(None);
+        self.evict_idle();
     }
 
     /// Source image payloads retained by live cache entries, for deduplicated
@@ -133,6 +183,16 @@ impl ImageRenderCache {
         std::mem::take(&mut self.retired_images)
     }
 
+    pub(crate) fn set_animation_enabled(&mut self, enabled: bool) {
+        if self.animate && !enabled {
+            let now = Instant::now();
+            for clock in self.clocks.values_mut() {
+                clock.suspend(now);
+            }
+        }
+        self.animate = enabled;
+    }
+
     pub(crate) fn cached_images(
         &mut self,
         images: &[TerminalImageSnapshot],
@@ -143,19 +203,23 @@ impl ImageRenderCache {
             .iter()
             .cloned()
             .map(|snapshot| {
-                let render_image = if decode_images {
-                    self.cached_image_for_snapshot(&snapshot)
+                let key = ImageCacheKey::from_snapshot(&snapshot);
+                let cached = if decode_images && snapshot.data.is_some() {
+                    self.entries
+                        .get_mut(&key.crop())
+                        .filter(|entry| entry.version == key.version || entry.fallback)
                 } else {
                     None
                 };
-                let playback = if decode_images && let Some(source) = &snapshot.data {
+                let render_image = cached.as_ref().map(|entry| entry.image.clone());
+                let playback = if let Some(source) = cached.map(|entry| &entry.source)
+                    && source.frames.len() > 1
+                {
                     let clock = self
                         .clocks
                         .entry(snapshot.id)
                         .or_insert_with(|| ImageClock::new(source.clone(), now));
-                    clock.update(source.clone(), now);
-                    clock.resume(now);
-                    clock.sample(now)
+                    clock.sample_visible(source, now, self.animate)
                 } else {
                     ImagePlayback::default()
                 };
@@ -173,201 +237,190 @@ impl ImageRenderCache {
         images: &[TerminalImageSnapshot],
         decode_images: bool,
     ) -> Vec<ImagePreparation> {
+        // The local budget is an idle-cache target. Visible uploads already
+        // hold global reservations and must not continually evict one another.
+        std::mem::swap(&mut self.desired, &mut self.previous_desired);
         self.desired.clear();
         if decode_images {
-            self.desired
-                .extend(images.iter().map(ImageCacheKey::from_snapshot));
-        }
-        self.retry_after.retain(|key, _| self.desired.contains(key));
-        if !self.clocks.is_empty() {
-            let clock_ids = self
-                .desired
-                .iter()
-                .chain(self.entries.keys())
-                .map(|key| key.id)
-                .collect::<HashSet<_>>();
-            self.clocks.retain(|id, _| clock_ids.contains(id));
-        }
-        if !decode_images {
-            return Vec::new();
-        }
-        let mut requests = Vec::new();
-        let mut obsolete = Vec::new();
-        for snapshot in images {
-            let Some(source) = snapshot.data.as_ref() else {
-                continue;
-            };
-            let key = ImageCacheKey::from_snapshot(snapshot);
-            if self.entries.contains_key(&key) || self.pending.contains(&key) {
-                continue;
+            for snapshot in images.iter().filter(|s| s.data.is_some()) {
+                let key = ImageCacheKey::from_snapshot(snapshot);
+                self.desired.insert(key.crop(), key.version);
             }
-            let mut previous = None;
-            let mut reusable = None;
-            for (old, entry) in &self.entries {
-                if old.id != key.id || old.version == key.version {
-                    continue;
+        }
+        for crop in self.previous_desired.keys() {
+            if !self.desired.contains_key(crop) {
+                if let Some(live) = self.pending.get_mut(crop) {
+                    *live = false;
                 }
-                // All crops of older revisions expire, but only the same crop
-                // can supply previous pixels or move to the new playback state.
-                if old.source_x == key.source_x
-                    && old.source_y == key.source_y
-                    && old.source_width == key.source_width
-                    && old.source_height == key.source_height
-                    && reusable.is_none()
-                {
-                    if same_render_frames(&entry.source, source) {
-                        reusable = Some(*old);
+                if let Some(entry) = self.entries.get_mut(crop) {
+                    entry.fallback = false;
+                    self.idle.insert(entry.last_used, *crop);
+                }
+            }
+        }
+        self.blocked
+            .retain(|key, _| self.desired.get(&key.crop()) == Some(&key.version));
+        self.clocks.retain(|_, clock| clock.has_source());
+        let mut requests = Vec::new();
+        if decode_images {
+            for snapshot in images {
+                let Some(source) = snapshot.data.as_ref() else {
+                    continue;
+                };
+                let key = ImageCacheKey::from_snapshot(snapshot);
+                let crop = key.crop();
+                let mut previous = None;
+                if let Some(entry) = self.entries.get_mut(&crop) {
+                    if !self.previous_desired.contains_key(&crop) {
+                        self.idle.remove(&entry.last_used);
+                    }
+                    self.usage_clock = self.usage_clock.wrapping_add(1);
+                    entry.last_used = self.usage_clock;
+                    if entry.version == key.version {
                         continue;
                     }
-                    previous.get_or_insert_with(|| entry.image.clone());
+                    if self.pending.contains_key(&crop) || self.blocked.contains_key(&key) {
+                        continue;
+                    }
+                    if same_render_frames(&entry.source, source) {
+                        entry.version = key.version;
+                        entry.source = source.clone();
+                        continue;
+                    }
+                    entry.fallback = self.previous_desired.contains_key(&crop);
+                    previous = Some(entry.image.clone());
                 }
-                obsolete.push(*old);
+                // Only one conversion per crop may be in flight. The next paint
+                // picks up the latest revision instead of queuing intermediate frames.
+                if self.blocked.contains_key(&key) || self.pending.contains_key(&crop) {
+                    continue;
+                }
+                self.pending.insert(crop, true);
+                requests.push(ImagePreparation {
+                    key,
+                    source: source.clone(),
+                    previous,
+                });
             }
-            for old in obsolete.drain(..) {
-                self.retire(old);
-            }
-            if let Some(old) = reusable {
-                let mut entry = self.entries.remove(&old).unwrap();
-                entry.source = source.clone();
-                self.entries.insert(key, entry);
-                continue;
-            }
-            if self
-                .retry_after
-                .get(&key)
-                .is_some_and(|retry_after| Instant::now() < *retry_after)
-            {
-                continue;
-            }
-            self.retry_after.remove(&key);
-            self.pending.insert(key);
-            requests.push(ImagePreparation {
-                snapshot: snapshot.clone(),
-                previous,
-            });
         }
+        self.previous_desired.clear();
+        self.evict_idle();
         requests
     }
 
     pub(crate) fn prepare_snapshot(request: ImagePreparation) -> Option<PreparedRenderImage> {
-        let snapshot = request.snapshot;
-        let key = ImageCacheKey::from_snapshot(&snapshot);
-        let source = snapshot.data.as_ref()?.clone();
-        let upload_bytes = (snapshot.source_width as usize)
-            .checked_mul(snapshot.source_height as usize)?
-            .checked_mul(4)?
-            .checked_mul(source.frames.len().max(1))?;
-        // Reserve the full animation or static conversion workspace before allocating. The lease follows
-        // the image through retirement and upload, not just the cache entry.
-        if !try_reserve_image_bytes(upload_bytes) {
-            return None;
-        }
-        let reservation = ImageUploadReservation(upload_bytes);
-        let image = render_image_for_snapshot(&source, &snapshot, request.previous.as_deref())?
-            .retaining(reservation)
-            .retaining(source.clone());
-        let bytes = if source.frames.is_empty() {
-            source.rgba.len()
-        } else {
-            source.frames.iter().map(|frame| frame.rgba.len()).sum()
-        };
-        Some(PreparedRenderImage {
+        let ImagePreparation {
             key,
-            image: Arc::new(image),
             source,
-            bytes,
-        })
+            previous,
+        } = request;
+        let Some(bytes) = (key.source_width as usize)
+            .checked_mul(key.source_height as usize)
+            .and_then(|n| n.checked_mul(4))
+            .and_then(|n| n.checked_mul(source.frames.len().max(1)))
+        else {
+            return Some(PreparedRenderImage::Invalid(key));
+        };
+        if !try_reserve_image_bytes(bytes) {
+            return Some(PreparedRenderImage::Busy(key, bytes));
+        }
+        let reservation = ImageUploadReservation(bytes);
+        let Some(image) = render_image_for_snapshot(&source, &key, previous.as_deref()) else {
+            return Some(PreparedRenderImage::Invalid(key));
+        };
+        let image = image.retaining(reservation).retaining(source.clone());
+        Some(PreparedRenderImage::Ready(
+            key,
+            CachedRenderImage {
+                version: key.version,
+                fallback: false,
+                image: Arc::new(image),
+                source,
+                bytes,
+                last_used: 0,
+            },
+        ))
     }
 
     pub(crate) fn finish_preparations(
         &mut self,
-        requested: &[ImagePreparation],
+        requested: &[impl std::borrow::Borrow<ImageCacheKey>],
         prepared: Vec<PreparedRenderImage>,
     ) {
-        let prepared_keys = prepared
-            .iter()
-            .map(|prepared| prepared.key)
-            .collect::<HashSet<_>>();
-        for request in requested {
-            let key = ImageCacheKey::from_snapshot(&request.snapshot);
-            self.pending.remove(&key);
-            if self.desired.contains(&key) && !prepared_keys.contains(&key) {
-                self.retry_after
-                    .insert(key, Instant::now() + IMAGE_PREPARATION_RETRY_DELAY);
-            }
-        }
-        for prepared in prepared {
-            if !self.desired.contains(&prepared.key) || self.entries.contains_key(&prepared.key) {
+        for result in prepared {
+            let (key, mut entry) = match result {
+                PreparedRenderImage::Ready(key, entry) => (key, entry),
+                PreparedRenderImage::Busy(key, _) | PreparedRenderImage::Invalid(key) => {
+                    let crop = key.crop();
+                    if self.desired.get(&crop) != Some(&key.version) {
+                        continue;
+                    }
+                    let bytes = if let PreparedRenderImage::Busy(_, bytes) = result {
+                        bytes
+                    } else {
+                        0
+                    };
+                    self.blocked.insert(key, bytes);
+                    // A previous revision can itself prevent admission of its successor.
+                    self.retire(crop);
+                    if bytes != 0 {
+                        let mut freed = 0;
+                        while freed < bytes {
+                            let Some((_, idle)) = self.idle.pop_first() else {
+                                break;
+                            };
+                            freed += self.entries[&idle].bytes;
+                            self.retire(idle);
+                        }
+                    }
+                    continue;
+                }
+            };
+            let crop = key.crop();
+            let Some(&desired) = self.desired.get(&crop) else {
+                continue;
+            };
+            if self.pending.get(&crop) != Some(&true) {
                 continue;
             }
-            self.evict_for_admission(prepared.bytes);
-            self.retry_after.remove(&prepared.key);
+            // Show the completed frame while a continuously updating producer
+            // is already ahead. A delete or visibility gap cancels that handoff.
+            entry.fallback = desired != key.version;
+            self.retire(crop);
             self.usage_clock = self.usage_clock.wrapping_add(1);
-            let render_image = prepared.image;
-            self.entries.insert(
-                prepared.key,
-                CachedRenderImage {
-                    image: render_image,
-                    bytes: prepared.bytes,
-                    last_used: self.usage_clock,
-                    source: prepared.source,
-                },
-            );
-            self.bytes += prepared.bytes;
-            self.evict_over_budget(Some(prepared.key));
+            entry.last_used = self.usage_clock;
+            self.bytes += entry.bytes;
+            self.entries.insert(crop, entry);
         }
+        for request in requested {
+            self.pending.remove(&request.borrow().crop());
+        }
+        self.evict_idle();
     }
 
-    fn cached_image_for_snapshot(
-        &mut self,
-        snapshot: &TerminalImageSnapshot,
-    ) -> Option<Arc<RenderImage>> {
-        let key = ImageCacheKey::from_snapshot(snapshot);
-        self.usage_clock = self.usage_clock.wrapping_add(1);
-        if let Some(cached) = self.entries.get_mut(&key) {
-            // Cache hits remain O(1); eviction scans only when admitting new pixel data.
-            cached.last_used = self.usage_clock;
-            return Some(cached.image.clone());
-        }
-
-        None
-    }
-
-    fn evict_for_admission(&mut self, bytes: usize) {
-        while self.bytes.saturating_add(bytes) > self.byte_limit && !self.entries.is_empty() {
-            if !self.evict_oldest(None) {
-                break;
+    fn release_visible(&mut self) {
+        for (crop, _) in self.desired.drain() {
+            if let Some(entry) = self.entries.get_mut(&crop) {
+                entry.fallback = false;
+                self.idle.insert(entry.last_used, crop);
             }
         }
     }
 
-    fn evict_over_budget(&mut self, protected: Option<ImageCacheKey>) {
-        // Keep one oversized image resident. Re-decoding it every frame is more expensive than
-        // temporarily exceeding the configured budget, while all competing entries are evicted.
-        while self.bytes > self.byte_limit && self.entries.len() > 1 {
-            if !self.evict_oldest(protected) {
+    fn evict_idle(&mut self) {
+        while self.bytes > self.byte_limit {
+            let Some((_, key)) = self.idle.pop_first() else {
                 break;
-            }
+            };
+            self.retire(key);
         }
-    }
-
-    fn evict_oldest(&mut self, protected: Option<ImageCacheKey>) -> bool {
-        let Some(key) = self
-            .entries
-            .iter()
-            .filter(|(key, _)| Some(**key) != protected)
-            .min_by_key(|(_, entry)| entry.last_used)
-            .map(|(key, _)| *key)
-        else {
-            return false;
-        };
-        self.retire(key)
     }
 
     fn retire(&mut self, key: ImageCacheKey) -> bool {
         let Some(entry) = self.entries.remove(&key) else {
             return false;
         };
+        self.idle.remove(&entry.last_used);
         self.bytes = self.bytes.saturating_sub(entry.bytes);
         self.retired_images.push(entry.image);
         true
@@ -406,6 +459,10 @@ fn same_render_frames(
 }
 
 impl ImageCacheKey {
+    fn crop(self) -> Self {
+        Self { version: 0, ..self }
+    }
+
     fn from_snapshot(snapshot: &TerminalImageSnapshot) -> Self {
         Self {
             id: snapshot.id,
@@ -420,7 +477,7 @@ impl ImageCacheKey {
 
 fn render_image_for_snapshot(
     data: &oxideterm_terminal::TerminalImageData,
-    snapshot: &TerminalImageSnapshot,
+    snapshot: &ImageCacheKey,
     previous: Option<&RenderImage>,
 ) -> Option<RenderImage> {
     let dimensions = gpui::size(data.width, data.height);

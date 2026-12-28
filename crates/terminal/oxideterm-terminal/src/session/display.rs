@@ -86,6 +86,11 @@ impl SessionDisplay<'_> {
             cell_height: resize.cell_height,
         };
         let manual = (!matches!(input, Input::Local(_))).then_some(self.manual);
+        engine.set_utf8_wire(
+            self.decoder
+                .as_ref()
+                .is_none_or(|(_, d)| d.encoding().is_utf8()),
+        );
         let mut local_decoder = None;
         if matches!(input, Input::Local(_)) {
             self.recording = None;

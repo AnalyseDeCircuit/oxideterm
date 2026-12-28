@@ -343,10 +343,11 @@ macro_rules! raw_stream_backend_methods {
         &self,
         request: crate::LogicalViewportRequest,
     ) -> Option<crate::LogicalViewport> {
-        Some(crate::capture_logical_viewport_from_term(
+        Some(oxideterm_terminal_emulator::logical_viewport::capture_logical_viewport_with_graphics(
             &self.term.lock(),
             &self.palette,
             request,
+            &self.graphics,
         ))
     }
 

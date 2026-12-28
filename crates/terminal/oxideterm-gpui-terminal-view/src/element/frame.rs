@@ -727,6 +727,29 @@ impl<H: 'static> TerminalElement<H> {
                 image.snapshot.pixel_width.hash(&mut hasher);
                 image.snapshot.pixel_height.hash(&mut hasher);
                 image.snapshot.placeholder.hash(&mut hasher);
+                if let Some(s) = &image.snapshot.sixel {
+                    (
+                        s.serial,
+                        s.page,
+                        s.fixed,
+                        s.clip_top,
+                        s.clip_bottom,
+                        s.clip_left,
+                        s.clip_right,
+                        s.column_offset,
+                        s.background_rgb(),
+                    )
+                        .hash(&mut hasher);
+                }
+                if let Some(k) = &image.snapshot.kitty {
+                    (
+                        k.page,
+                        k.clip_left,
+                        k.clip_right,
+                        k.unicode.as_ref().map(|r| (r.row, r.col, r.cols)),
+                    )
+                        .hash(&mut hasher);
+                }
                 image
                     .snapshot
                     .kitty

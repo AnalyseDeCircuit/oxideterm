@@ -7,7 +7,9 @@ use std::{
 pub(crate) use oxideterm_gpui_terminal_view::ImagePlayback;
 
 pub(super) struct ImageClock {
-    source: Arc<TerminalImageData>,
+    source: std::sync::Weak<TerminalImageData>,
+    animation: oxideterm_terminal::TerminalImageAnimationState,
+    frame_count: usize,
     ends: Vec<(u128, usize)>,
     position: u128,
     loops: u128,
@@ -15,24 +17,28 @@ pub(super) struct ImageClock {
     suspended: bool,
     finished: bool,
     held_frame: Option<usize>,
+    sampled: Option<(Instant, ImagePlayback)>,
 }
 
 impl ImageClock {
+    pub(super) fn has_source(&self) -> bool {
+        self.source.strong_count() != 0
+    }
+
     pub(super) fn within_limits(&self, limits: oxideterm_terminal::GraphicsLimits) -> bool {
-        let pixels = self.source.rgba.len() / 4;
-        pixels <= limits.pixel_limit as usize
-            && self
-                .source
-                .rgba
-                .len()
-                .saturating_mul(self.source.frames.len().max(1))
-                <= (limits.storage_limit_mb as usize).saturating_mul(1024 * 1024)
+        self.source.upgrade().is_some_and(|source| {
+            source.rgba.len() / 4 <= limits.pixel_limit as usize
+                && source.rgba.len().saturating_mul(self.frame_count.max(1))
+                    <= (limits.storage_limit_mb as usize).saturating_mul(1024 * 1024)
+        })
     }
 
     pub(super) fn new(source: Arc<TerminalImageData>, now: Instant) -> Self {
         let held_frame = (!source.animation.running).then_some(source.animation.current_frame);
         let mut clock = Self {
-            source,
+            source: Arc::downgrade(&source),
+            animation: source.animation.clone(),
+            frame_count: source.frames.len(),
             ends: Vec::new(),
             position: 0,
             loops: 0,
@@ -40,16 +46,17 @@ impl ImageClock {
             suspended: false,
             finished: false,
             held_frame,
+            sampled: None,
         };
-        clock.rebuild();
-        clock.position = clock.frame_start(clock.source.animation.current_frame);
+        clock.rebuild(&source);
+        clock.position = clock.frame_start(clock.animation.current_frame);
         clock
     }
 
-    fn rebuild(&mut self) {
+    fn rebuild(&mut self, source: &TerminalImageData) {
         self.ends.clear();
         let mut end = 0;
-        for (index, frame) in self.source.frames.iter().enumerate() {
+        for (index, frame) in source.frames.iter().enumerate() {
             let delay = if frame.gapless {
                 0
             } else {
@@ -79,16 +86,15 @@ impl ImageClock {
         let elapsed = now.saturating_duration_since(self.updated).as_nanos();
         self.updated = now;
         let total = self.total();
-        if self.suspended || !self.source.animation.running || self.finished || total == 0 {
+        if self.suspended || !self.animation.running || self.finished || total == 0 {
             return;
         }
-        if self.source.animation.loading {
+        if self.animation.loading {
             self.position = self.position.saturating_add(elapsed).min(total);
         } else {
             let position = self.position.saturating_add(elapsed);
             self.loops = self.loops.saturating_add(position / total);
             if self
-                .source
                 .animation
                 .loop_limit
                 .is_some_and(|limit| self.loops >= u128::from(limit))
@@ -103,23 +109,22 @@ impl ImageClock {
 
     fn current_frame(&self) -> usize {
         if let Some(frame) = self.held_frame {
-            return frame.min(self.source.frames.len().saturating_sub(1));
+            return frame.min(self.frame_count.saturating_sub(1));
         }
         let index = self.ends.partition_point(|(end, _)| *end <= self.position);
         self.ends.get(index).or_else(|| self.ends.last()).map_or(
-            self.source
-                .animation
+            self.animation
                 .current_frame
-                .min(self.source.frames.len().saturating_sub(1)),
+                .min(self.frame_count.saturating_sub(1)),
             |(_, frame)| *frame,
         )
     }
 
     pub(super) fn update(&mut self, source: Arc<TerminalImageData>, now: Instant) {
-        if Arc::ptr_eq(&source, &self.source) {
+        if Arc::as_ptr(&source) == self.source.as_ptr() {
             return;
         }
-        if source.frames.is_empty() && !self.source.frames.is_empty() {
+        if source.frames.is_empty() && self.frame_count != 0 {
             let suspended = self.suspended;
             *self = Self::new(source, now);
             self.suspended = suspended;
@@ -128,13 +133,16 @@ impl ImageClock {
         self.advance(now);
         let frame = self.current_frame();
         let offset = self.position.saturating_sub(self.frame_start(frame));
-        let waiting = self.source.animation.loading && self.position >= self.total();
+        let waiting = self.animation.loading && self.position >= self.total();
         let old_total = self.total();
-        let appended = source.frames.len() > self.source.frames.len();
-        let serial_changed =
-            source.animation.control_serial != self.source.animation.control_serial;
-        let was_running = self.source.animation.running;
-        let identity = self.source.frames.get(frame).map(|f| &f.rgba);
+        let appended = source.frames.len() > self.frame_count;
+        let serial_changed = source.animation.control_serial != self.animation.control_serial;
+        let was_running = self.animation.running;
+        let old = self.source.upgrade();
+        let identity = old
+            .as_ref()
+            .and_then(|s| s.frames.get(frame))
+            .map(|f| &f.rgba);
         let next_frame = identity
             .and_then(|pixels| {
                 if source
@@ -151,8 +159,10 @@ impl ImageClock {
                 }
             })
             .unwrap_or(frame.min(source.frames.len().saturating_sub(1)));
-        self.source = source;
-        self.rebuild();
+        self.source = Arc::downgrade(&source);
+        self.frame_count = source.frames.len();
+        self.animation = source.animation.clone();
+        self.rebuild(&source);
         self.position = if waiting && appended {
             old_total
         } else {
@@ -160,18 +170,18 @@ impl ImageClock {
                 .saturating_add(offset)
                 .min(self.total())
         };
-        self.held_frame = (!self.source.animation.running).then_some(next_frame);
+        self.held_frame = (!self.animation.running).then_some(next_frame);
         if serial_changed {
-            if self.source.animation.reset_loops {
+            if self.animation.reset_loops {
                 self.loops = 0;
                 self.finished = false;
             }
-            if let Some(seek) = self.source.animation.seek {
+            if let Some(seek) = self.animation.seek {
                 self.position = self.frame_start(seek);
                 self.finished = false;
-                self.held_frame = (!self.source.animation.running).then_some(seek);
+                self.held_frame = (!self.animation.running).then_some(seek);
             }
-            if !was_running && self.source.animation.running {
+            if !was_running && self.animation.running {
                 self.finished = false;
             }
         }
@@ -188,13 +198,37 @@ impl ImageClock {
         }
     }
 
+    pub(super) fn sample_visible(
+        &mut self,
+        source: &Arc<TerminalImageData>,
+        now: Instant,
+        animate: bool,
+    ) -> ImagePlayback {
+        if self.source.as_ptr() != Arc::as_ptr(source) {
+            self.update(source.clone(), now);
+        } else if let Some((time, sample)) = self.sampled
+            && time == now
+            && self.suspended != animate
+        {
+            return sample;
+        }
+        if animate {
+            self.resume(now);
+        } else {
+            self.suspend(now);
+        }
+        let sample = self.sample(now);
+        self.sampled = Some((now, sample));
+        sample
+    }
+
     pub(super) fn sample(&mut self, now: Instant) -> ImagePlayback {
         self.advance(now);
         let frame = self.current_frame();
         let index = self.ends.partition_point(|(end, _)| *end <= self.position);
         let next = if self.suspended
             || self.finished
-            || !self.source.animation.running
+            || !self.animation.running
             || self.ends.len() < 2
             || index == self.ends.len()
         {

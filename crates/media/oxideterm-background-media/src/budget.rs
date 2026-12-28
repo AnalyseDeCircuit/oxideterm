@@ -4,7 +4,9 @@ use std::sync::{
 };
 
 const PLAYER_BYTES: usize = 192 * 1024 * 1024;
-pub use oxideterm_image_decoder::{release_image_bytes, try_reserve_image_bytes};
+pub use oxideterm_image_decoder::{
+    release_image_bytes, try_reserve_image_bytes, wait_for_image_bytes,
+};
 
 fn reserve(counter: &AtomicUsize, bytes: usize, limit: usize) -> bool {
     counter

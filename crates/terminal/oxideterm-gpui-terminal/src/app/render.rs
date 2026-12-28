@@ -558,14 +558,17 @@ impl Render for TerminalPane {
             .render_policy
             .terminal_graphics
             .decode_images;
+        self.image_cache
+            .set_animation_enabled(self.preferences.render_policy.allow_animations);
         let image_requests = self
             .image_cache
             .take_preparation_requests(&snapshot.images, decode_images);
         if !image_requests.is_empty() {
-            let worker_requests = image_requests.clone();
+            let generation = self.image_cache.generation;
+            let keys: Vec<_> = image_requests.iter().map(|r| r.key).collect();
             let preparation_task = cx.background_executor().spawn(async move {
                 let started = Instant::now();
-                let prepared = worker_requests
+                let prepared = image_requests
                     .into_iter()
                     .filter_map(ImageRenderCache::prepare_snapshot)
                     .collect();
@@ -574,8 +577,10 @@ impl Render for TerminalPane {
             cx.spawn(async move |weak, cx| {
                 let (prepared, elapsed) = preparation_task.await;
                 let _ = weak.update(cx, |this, cx| {
-                    this.image_cache
-                        .finish_preparations(&image_requests, prepared);
+                    if generation != this.image_cache.generation {
+                        return;
+                    }
+                    this.image_cache.finish_preparations(&keys, prepared);
                     this.memory_stats_dirty = true;
                     this.render_stats.image_prepare_micros =
                         elapsed.as_micros().min(u128::from(u64::MAX)) as u64;
@@ -583,6 +588,24 @@ impl Render for TerminalPane {
                 });
             })
             .detach();
+        }
+        let waiting = self
+            .image_cache
+            .waiting_bytes()
+            .filter(|_| self.is_presented());
+        if self.image_cache.retry.as_ref().map(|(bytes, _)| *bytes) != waiting {
+            self.image_cache.retry = waiting.map(|bytes| {
+                let task = cx.spawn(async move |weak, cx| {
+                    oxideterm_background_media::wait_for_image_bytes(bytes).await;
+                    let _ = weak.update(cx, |this, cx| {
+                        this.image_cache.retry_uploads(bytes);
+                        if this.is_presented() {
+                            cx.notify();
+                        }
+                    });
+                });
+                (bytes, task)
+            });
         }
         let rendered_images = self
             .image_cache

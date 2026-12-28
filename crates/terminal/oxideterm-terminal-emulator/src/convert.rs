@@ -271,7 +271,12 @@ fn update_snapshot<T: EventListener>(
         snapshot.cursor_shape = cursor.shape.into();
         // Graphics can change independently of text, even if only an image
         // deletion was received.
-        snapshot.images = graphics.view().visible_images(display_offset, size.rows);
+        snapshot.images = graphics.view().visible_images_in(
+            display_offset,
+            size.rows,
+            size.cols,
+            term.visible_graphics_page(),
+        );
         resolve_sixel_backgrounds(&mut snapshot.images, palette, term.colors());
         return snapshot;
     }
@@ -404,7 +409,12 @@ fn update_snapshot<T: EventListener>(
             overrides: old.overrides,
         }));
         crate::logical_context::capture_edits(term, &mut snapshot, previous, &ranges);
-        snapshot.images = graphics.view().visible_images(display_offset, size.rows);
+        snapshot.images = graphics.view().visible_images_in(
+            display_offset,
+            size.rows,
+            size.cols,
+            term.visible_graphics_page(),
+        );
         resolve_sixel_backgrounds(&mut snapshot.images, palette, term.colors());
         if let Some(edit) = edit {
             snapshot
@@ -729,9 +739,12 @@ pub fn snapshot_fold_gaps<T: EventListener>(
         }
     }
     result.logical_context = contexts;
-    result.images = graphics
-        .view()
-        .visible_images(result.display_offset, end - origin);
+    result.images = graphics.view().visible_images_in(
+        result.display_offset,
+        end - origin,
+        size.cols,
+        term.visible_graphics_page(),
+    );
     resolve_sixel_backgrounds(&mut result.images, palette, term.colors());
     Some(result)
 }
@@ -1032,9 +1045,12 @@ fn refresh_snapshot_metadata<T: EventListener>(
     snapshot.cursor_col = cursor_col;
     snapshot.cursor_row = cursor_row;
     snapshot.cursor_shape = content.cursor.shape.into();
-    snapshot.images = graphics
-        .view()
-        .visible_images(display_offset, snapshot.lines.len());
+    snapshot.images = graphics.view().visible_images_in(
+        display_offset,
+        snapshot.lines.len(),
+        size.cols,
+        term.visible_graphics_page(),
+    );
     resolve_sixel_backgrounds(&mut snapshot.images, palette, term.colors());
     snapshot.row_reuse = Some(Arc::new(crate::snapshot::TerminalSnapshotRowReuse {
         grapheme_width: term

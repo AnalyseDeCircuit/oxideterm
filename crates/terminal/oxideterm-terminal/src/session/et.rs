@@ -520,10 +520,14 @@ macro_rules! stream_grid_methods {
             &self,
             request: crate::LogicalViewportRequest,
         ) -> Option<crate::LogicalViewport> {
-            Some(crate::capture_logical_viewport_from_term(
-                &self.parser_state.display_term().lock(),
+            if let Some(view) = self.parser_state.tmux_display.logical_viewport(request) {
+                return Some(view);
+            }
+            Some(oxideterm_terminal_emulator::logical_viewport::capture_logical_viewport_with_graphics(
+                &self.parser_state.term.lock(),
                 &self.parser_state.palette,
                 request,
+                &self.parser_state.graphics,
             ))
         }
 

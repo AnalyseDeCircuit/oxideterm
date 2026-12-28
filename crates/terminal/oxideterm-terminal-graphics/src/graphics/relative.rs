@@ -15,6 +15,7 @@ impl GraphicsIngress {
         image: TerminalImageId,
         placement: u32,
         params: &HashMap<String, String>,
+        replacing: bool,
     ) -> Result<Option<(TerminalImageId, u32, i32, i32)>, GraphicsError> {
         let Some(parent) = parse_u32(params.get("P")).filter(|p| *p != 0) else {
             return Ok(None);
@@ -31,8 +32,11 @@ impl GraphicsIngress {
         let mut next = Some((parent, parent_placement));
         let mut depth = 0;
         while let Some((id, p)) = next {
-            if placement != 0 && (id, p) == (image, placement) {
+            if (id, p) == (image, placement) {
                 return Err(GraphicsError::PlacementCycle);
+            }
+            if replacing && id == image {
+                return Err(GraphicsError::ParentNotFound);
             }
             depth += 1;
             if depth > 8 {
@@ -67,6 +71,9 @@ impl GraphicsIngress {
             return None;
         }
         let kitty = placement.kitty.as_ref()?;
+        if kitty.page != self.pages[placement.alternate_screen as usize] {
+            return None;
+        }
         if let Some((image, id, horizontal, vertical)) = kitty.parent {
             let parent = self.parent_placement(image, id)?;
             let (line, col) = self.relative_origin(parent, depth + 1)?;
@@ -75,7 +82,7 @@ impl GraphicsIngress {
                 col.saturating_add(i64::from(horizontal)),
             ))
         } else if kitty.virtual_placement {
-            self.placeholder_rendered.origin(placement.id, kitty.id)
+            self.placeholder_rendered.origin(placement.id, kitty.id, kitty.page)
         } else {
             Some((placement.line, placement.col as i64 + kitty.column_offset))
         }

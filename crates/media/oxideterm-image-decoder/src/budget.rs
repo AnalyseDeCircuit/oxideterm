@@ -1,6 +1,6 @@
 use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
+    Arc, Mutex,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 const CPU_IMAGE_BYTES: usize = 512 * 1024 * 1024;
@@ -39,7 +39,63 @@ pub fn try_reserve_image_bytes(bytes: usize) -> bool {
 }
 
 pub fn release_image_bytes(bytes: usize) {
-    IMAGES.used.fetch_sub(bytes, Ordering::AcqRel);
+    IMAGES.used.fetch_sub(bytes, Ordering::SeqCst);
+    if WAITING.load(Ordering::SeqCst) {
+        wake_uploads();
+    }
+}
+
+static WAITING: AtomicBool = AtomicBool::new(false);
+static WAITERS: Mutex<Vec<(usize, usize, std::task::Waker)>> = Mutex::new(Vec::new());
+
+struct Waiter(usize);
+
+impl Drop for Waiter {
+    fn drop(&mut self) {
+        let mut waiters = WAITERS.lock().unwrap_or_else(|p| p.into_inner());
+        waiters.retain(|(id, ..)| *id != self.0);
+        WAITING.store(!waiters.is_empty(), Ordering::SeqCst);
+    }
+}
+
+/// Wait without reserving. A competing uploader can still win admission.
+pub async fn wait_for_image_bytes(bytes: usize) {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let waiter = Waiter(NEXT.fetch_add(1, Ordering::Relaxed));
+    std::future::poll_fn(|cx| {
+        let mut waiters = WAITERS.lock().unwrap_or_else(|p| p.into_inner());
+        // Publish interest before checking capacity to cover concurrent releases.
+        WAITING.store(true, Ordering::SeqCst);
+        if bytes
+            <= IMAGES
+                .limit
+                .saturating_sub(IMAGES.used.load(Ordering::SeqCst))
+        {
+            return std::task::Poll::Ready(());
+        }
+        if let Some((_, _, waker)) = waiters.iter_mut().find(|(id, ..)| *id == waiter.0) {
+            waker.clone_from(cx.waker());
+        } else {
+            waiters.push((waiter.0, bytes, cx.waker().clone()));
+        }
+        std::task::Poll::Pending
+    })
+    .await
+}
+
+fn wake_uploads() {
+    let mut waiters = WAITERS.lock().unwrap_or_else(|p| p.into_inner());
+    let available = IMAGES
+        .limit
+        .saturating_sub(IMAGES.used.load(Ordering::Acquire));
+    let ready: Vec<_> = waiters
+        .extract_if(.., |(_, bytes, _)| *bytes <= available)
+        .collect();
+    WAITING.store(!waiters.is_empty(), Ordering::SeqCst);
+    drop(waiters);
+    for (_, _, waker) in ready {
+        waker.wake();
+    }
 }
 
 pub fn reserve_image_memory(bytes: usize) -> Option<ImageMemoryLease> {
@@ -57,7 +113,11 @@ struct Reservation {
 
 impl Drop for Reservation {
     fn drop(&mut self) {
-        self.budget.used.fetch_sub(self.bytes, Ordering::AcqRel);
+        if std::ptr::eq(self.budget, &IMAGES) {
+            release_image_bytes(self.bytes);
+        } else {
+            self.budget.used.fetch_sub(self.bytes, Ordering::AcqRel);
+        }
     }
 }
 

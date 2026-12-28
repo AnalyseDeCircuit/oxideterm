@@ -465,13 +465,18 @@ mod relative_tests {
     }
 }
 
-struct KittyCommand {
-    action: KittyAction,
-    params: HashMap<String, String>,
+const KITTY_HEADER_LIMIT: usize = 4096;
+
+fn restore_wire_id(params: &mut HashMap<String, String>, original: Option<String>, wire: Option<u32>) {
+    if let Some(id) = wire.map(|id| id.to_string()).or(original) {
+        *params.get_mut("i").unwrap() = id;
+    } else {
+        params.remove("i");
+    }
 }
 
-impl KittyCommand {
-    fn new(mut params: HashMap<String, String>) -> Result<Self, GraphicsError> {
+impl KittyAction {
+    fn parse(params: &mut HashMap<String, String>) -> Result<Self, GraphicsError> {
         let action = match params.get("a").map(String::as_str).unwrap_or("t") {
             "t" => KittyAction::Transmit,
             "T" => KittyAction::Display,
@@ -486,20 +491,20 @@ impl KittyCommand {
         if params.contains_key("i") && params.contains_key("I") {
             return Err(GraphicsError::InvalidCommand);
         }
-        for (key, value) in &mut params {
+        for (key, value) in params.iter_mut() {
             match key.as_str() {
                 "z" | "H" | "V" => {
-                    *value = value
-                        .parse::<i32>()
-                        .map_err(|_| GraphicsError::InvalidCommand)?
-                        .to_string();
+                    let n = value.parse::<i32>().map_err(|_| GraphicsError::InvalidCommand)?;
+                    if value.starts_with('+') || (value.len() > 1 && value.starts_with('0')) {
+                        *value = n.to_string();
+                    }
                 }
                 "i" | "I" | "p" | "s" | "v" | "x" | "y" | "w" | "h" | "X" | "Y" | "c" | "r"
                 | "C" | "U" | "P" | "Q" | "S" | "O" | "f" | "m" | "q" | "N" => {
-                    *value = value
-                        .parse::<u32>()
-                        .map_err(|_| GraphicsError::InvalidCommand)?
-                        .to_string();
+                    let n = value.parse::<u32>().map_err(|_| GraphicsError::InvalidCommand)?;
+                    if value.starts_with('+') || (value.len() > 1 && value.starts_with('0')) {
+                        *value = n.to_string();
+                    }
                 }
                 _ => {}
             }
@@ -511,7 +516,7 @@ impl KittyCommand {
         {
             return Err(GraphicsError::InvalidCommand);
         }
-        Ok(Self { action, params })
+        Ok(action)
     }
 }
 
@@ -564,8 +569,8 @@ impl GraphicsIngress {
         result: &mut GraphicsAdvance,
     ) {
         // Control headers are tiny; bound allocation independently of the pixel payload.
-        let end = memchr::memchr(b';', &data[..data.len().min(4097)]).unwrap_or(data.len());
-        if end > 4096 {
+        let end = memchr::memchr(b';', &data[..data.len().min(KITTY_HEADER_LIMIT + 1)]).unwrap_or(data.len());
+        if end > KITTY_HEADER_LIMIT {
             self.kitty_chunks = None;
             result.events.push(TerminalGraphicsEvent::Error(
                 GraphicsError::InvalidCommand.to_string(),
@@ -573,54 +578,96 @@ impl GraphicsIngress {
             return;
         }
         let header = &data[..end];
-        let mut params = parse_comma_params(header);
         let payload = data.get(end + 1..).unwrap_or_default();
-        if !header.is_empty()
-            && header.split(|byte| *byte == b',').any(|part| {
-                part.len() < 3
-                    || !part[0].is_ascii_alphabetic()
-                    || part[1] != b'='
+        let mut params = HashMap::new();
+        let mut more = None;
+        let mut quiet = None;
+        // Continuations normally contain only m and q. Borrow them until
+        // we know whether this is a new command or an existing assembly.
+        let frame = self.kitty_chunks.as_ref().is_some_and(|c| c.action == KittyAction::Frame);
+        if !header.is_empty() {
+            for part in header.split(|&byte| byte == b',') {
+                if part.len() < 3 || !part[0].is_ascii_alphabetic() || part[1] != b'='
                     || !part[2..].iter().all(u8::is_ascii_graphic)
-            })
-        {
-            self.kitty_chunks = None;
-            self.kitty_reply(&params, Err(&GraphicsError::InvalidCommand), result);
+                {
+                    self.kitty_chunks = None;
+                    self.kitty_reply(&params, Err(&GraphicsError::InvalidCommand), result);
+                    return;
+                }
+                let value = std::str::from_utf8(&part[2..]).unwrap();
+                match part[0] {
+                    b'm' => more = Some(value),
+                    b'q' => quiet = Some(value),
+                    b'a' if frame && value == "f" => (),
+                    key => { params.insert(char::from(key).to_string(), value.to_owned()); }
+                }
+            }
+        }
+        if !params.is_empty() || self.kitty_chunks.is_none() {
+            if let Some(v) = more { params.insert("m".into(), v.to_owned()); }
+            if let Some(v) = quiet { params.insert("q".into(), v.to_owned()); }
+        }
+        if let Some(feature) = params.get("e") {
+            if params.get("a").is_some_and(|a| a == "q") {
+                self.kitty_features(&params, feature, result);
+            } else {
+                self.kitty_reply(&params, Err(&GraphicsError::InvalidCommand), result);
+            }
             return;
         }
         let transmission = matches!(
             params.get("a").map(String::as_str).unwrap_or("t"),
             "t" | "T" | "q" | "f"
         );
-        let mut decoded = None;
-        if transmission {
-            let mut previous = self.kitty_chunks.take();
-            if let Some(previous) = &previous {
-                let frame = previous.params.get("a").is_some_and(|a| a == "f");
-                if params.keys().any(|key| {
-                    !matches!(key.as_str(), "m" | "q")
-                        && !(frame && key == "a" && params[key] == "f")
-                }) || params
-                    .get("m")
-                    .is_some_and(|m| m.parse::<u32>().map_or(true, |m| m > 1))
-                    || params
-                        .get("q")
-                        .is_some_and(|q| q.parse::<u32>().map_or(true, |q| q > 2))
-                {
-                    self.kitty_reply(
-                        &previous.params,
-                        Err(&GraphicsError::InvalidCommand),
-                        result,
-                    );
+        let mut previous = if transmission { self.kitty_chunks.take() } else { None };
+        let action = if let Some(chunk) = &previous {
+            chunk.action
+        } else {
+            match KittyAction::parse(&mut params) {
+                Ok(action) => action,
+                Err(error) => {
+                    self.kitty_reply(&params, Err(&error), result);
+                    result.events.push(TerminalGraphicsEvent::Error(error.to_string()));
                     return;
                 }
             }
-            let more = parse_u32(params.get("m")) == Some(1);
-            if let Some(assembly) = &mut previous
-                && let Some(quiet) = params.remove("q")
-            {
-                assembly.params.insert("q".into(), quiet);
+        };
+        let mut decoded = None;
+        if transmission {
+            let more = if let Some(chunk) = &mut previous {
+                if !params.is_empty()
+                    || more.is_some_and(|v| !v.parse::<u32>().is_ok_and(|m| m <= 1))
+                    || quiet.is_some_and(|v| !v.parse::<u32>().is_ok_and(|q| q <= 2))
+                {
+                    self.kitty_reply(&chunk.params, Err(&GraphicsError::InvalidCommand), result);
+                    return;
+                }
+                if let Some(value) = quiet && chunk.params.get("q").is_none_or(|q| q != value) {
+                    chunk.params.insert("q".into(), value.to_owned());
+                }
+                more.and_then(|v| v.parse::<u32>().ok()) == Some(1)
+            } else {
+                parse_u32(params.get("m")) == Some(1)
+            };
+            if previous.is_none() && more {
+                let valid = matches!(params.get("f").map(String::as_str), None | Some("24" | "32" | "100"))
+                    && matches!(params.get("o").map(String::as_str), None | Some("z"))
+                    && matches!(params.get("t").map(String::as_str), None | Some("d"));
+                if !valid {
+                    self.kitty_reply(&params, Err(&GraphicsError::InvalidCommand), result);
+                    return;
+                }
+                if self.options.storage_limit_mb != 0 && !params.get("f").is_some_and(|f| f == "100")
+                    && let Err(error) = raw_dimensions(&params).and_then(|(w, h)| {
+                        decoded_rgba_bytes(w, h, self.options.pixel_limit, self.options.storage_limit_mb)
+                    })
+                {
+                    self.kitty_reply(&params, Err(&error), result);
+                    return;
+                }
             }
             let mut first = KittyChunkAssembly {
+                action,
                 params,
                 encoded_len: 0,
                 tail: Zeroizing::new([0; 4]),
@@ -643,6 +690,7 @@ impl GraphicsIngress {
             }
             assembly.append(payload);
             if more {
+                self.upload_deadline = Some(web_time::Instant::now() + UPLOAD_TIMEOUT);
                 self.kitty_chunks = Some(previous.unwrap_or_else(|| Box::new(first)));
                 return;
             }
@@ -656,20 +704,7 @@ impl GraphicsIngress {
                 decoded = assembly.decoded;
             }
         }
-        let command = match KittyCommand::new(params.clone()) {
-            Ok(command) => command,
-            Err(error) => {
-                self.kitty_reply(&params, Err(&error), result);
-                result
-                    .events
-                    .push(TerminalGraphicsEvent::Error(match error {
-                        GraphicsError::Decode(_) => GraphicsError::InvalidCommand.to_string(),
-                        _ => error.to_string(),
-                    }));
-                return;
-            }
-        };
-        let outcome = self.execute_kitty(command, decoded, cursor, result);
+        let outcome = self.execute_kitty(action, &mut params, decoded, cursor, result);
         if std::mem::take(&mut self.kitty_placements.parent_replaced)
             || self.kitty_placements.removed
             || self.kitty_placements.virtual_changed
@@ -684,7 +719,7 @@ impl GraphicsIngress {
             self.refresh_relatives(&mut result.events);
         }
         match outcome {
-            Ok(reply_params) => self.kitty_reply(&reply_params, Ok(()), result),
+            Ok(()) => self.kitty_reply(&params, Ok(()), result),
             Err(error) => {
                 self.kitty_reply(&params, Err(&error), result);
                 result
@@ -695,6 +730,46 @@ impl GraphicsIngress {
                     }));
             }
         }
+    }
+
+    // Feature probes do not transmit pixels, consult file permissions or
+    // consume an in-progress upload. Never reflect arbitrary control values.
+    fn kitty_features(&self, params: &HashMap<String, String>, action: &str, result: &mut GraphicsAdvance) {
+        use std::fmt::Write;
+        let Some(id) = parse_u32(params.get("i")).filter(|v| *v != 0) else { return };
+        if parse_u32(params.get("q")).unwrap_or(0) != 0 { return; }
+        let mut reply = format!("\x1b_Gi={id}");
+        let keys = match action {
+            "T" => "CUXYcrxywhzpPQHVsfvtoSO",
+            "t" => "sfvtoSO",
+            "p" => "CUXYcrxywhzpPQHV",
+            "f" => "XYrcxyzsfvtoSO",
+            "a" => "scrzv",
+            "c" => "CXYrcxywh",
+            "d" => "dpxyzr",
+            _ => "",
+        };
+        if !keys.is_empty() {
+            let _ = write!(reply, ",e={action}");
+            for key in keys.as_bytes() {
+                let key = std::str::from_utf8(std::slice::from_ref(key)).unwrap();
+                let Some(v) = params.get(key) else { continue };
+                let supported = match key {
+                    "C" | "U" => v == "1",
+                    "X" if action == "f" => v == "1",
+                    "f" => matches!(v.as_str(), "24" | "100"),
+                    "t" => matches!(v.as_str(), "f" | "t" | "s"),
+                    "o" => v == "z",
+                    "d" => v.len() == 1 && "AiInNcCpPqQrRxXyYzZfF".contains(v.as_str()),
+                    "s" if action == "a" => matches!(v.as_str(), "1" | "2" | "3"),
+                    "z" | "H" | "V" => v.parse::<i32>().is_ok_and(|n| n != 0),
+                    _ => v.parse::<u32>().is_ok_and(|n| n != 0),
+                };
+                if supported { let _ = write!(reply, ",{key}={v}"); }
+            }
+        }
+        reply.push_str(";OK\x1b\\");
+        result.events.push(TerminalGraphicsEvent::Respond(reply.into_bytes()));
     }
 
     fn kitty_reply(
@@ -776,20 +851,20 @@ impl GraphicsIngress {
 
     fn execute_kitty(
         &mut self,
-        command: KittyCommand,
+        action: KittyAction,
+        params: &mut HashMap<String, String>,
         payload: Option<Zeroizing<Vec<u8>>>,
         cursor: GraphicsCursor,
         result: &mut GraphicsAdvance,
-    ) -> Result<HashMap<String, String>, GraphicsError> {
-        let KittyCommand { action, mut params } = command;
+    ) -> Result<(), GraphicsError> {
         match action {
             KittyAction::Delete => {
                 let wire = self
-                    .kitty_resource(&params)
+                    .kitty_resource(params)
                     .ok()
                     .and_then(|id| self.wire_by_image.get(&id).map(|entry| entry.1));
                 self.kitty_chunks = None;
-                self.delete_kitty(&params, cursor, result)?;
+                self.delete_kitty(params, cursor, result)?;
                 if let Some(wire) = wire {
                     params.insert("i".into(), wire.to_string());
                 }
@@ -798,36 +873,46 @@ impl GraphicsIngress {
             | KittyAction::Animate
             | KittyAction::Compose
             | KittyAction::Frame => {
-                let mut reply = params.clone();
-                let id = self.kitty_resource(&params)?;
-                if let Some(wire) = self.wire_by_image.get(&id).map(|entry| entry.1) {
-                    reply.insert("i".into(), wire.to_string());
-                }
-                params.insert("i".into(), id.0.to_string());
-                match action {
-                    KittyAction::Place => self.put_kitty(&params, cursor, result)?,
-                    KittyAction::Animate => result.events.push(
-                        TerminalGraphicsEvent::ImageUpdated(self.control_kitty_animation(&params)?),
-                    ),
-                    KittyAction::Compose => {
-                        result.events.push(TerminalGraphicsEvent::ImageUpdated(
-                            self.compose_kitty_animation_frame(&params)?,
-                        ))
+                let id = self.kitty_resource(params)?;
+                let wire = self.wire_by_image.get(&id).map(|entry| entry.1);
+                if action == KittyAction::Place {
+                    let image = self.kitty_images.get(&id).ok_or(GraphicsError::UnsupportedImage)?;
+                    let placement = self.prepare_kitty_placement(params, cursor, id,
+                        (image.width, image.height), wire.unwrap_or(0), false)?;
+                    self.put_kitty(placement, params, result);
+                    if let Some(wire) = wire && !params.contains_key("i") {
+                        params.insert("i".into(), wire.to_string());
                     }
-                    KittyAction::Frame => {
-                        let decoded = self.decode_kitty_pixels(&params, payload)?;
-                        result.events.push(TerminalGraphicsEvent::ImageUpdated(
-                            self.add_kitty_animation_frame(&params, decoded)?,
-                        ));
-                    }
-                    _ => unreachable!(),
+                    return Ok(());
                 }
-                return Ok(reply);
+                let original = params.insert("i".into(), id.0.to_string());
+                let outcome = (|| {
+                    match action {
+                        KittyAction::Animate => result.events.push(
+                            TerminalGraphicsEvent::ImageUpdated(self.control_kitty_animation(params)?),
+                        ),
+                        KittyAction::Compose => {
+                            result.events.push(TerminalGraphicsEvent::ImageUpdated(
+                                self.compose_kitty_animation_frame(params)?,
+                            ))
+                        }
+                        KittyAction::Frame => {
+                            let decoded = self.decode_kitty_pixels(params, payload)?;
+                            result.events.push(TerminalGraphicsEvent::ImageUpdated(
+                                self.add_kitty_animation_frame(params, decoded)?,
+                            ));
+                        }
+                        _ => unreachable!(),
+                    }
+                    Ok(())
+                })();
+                restore_wire_id(params, original, outcome.is_ok().then_some(wire).flatten());
+                return outcome;
             }
             KittyAction::Query | KittyAction::Transmit | KittyAction::Display => {
-                let decoded = self.decode_kitty_pixels(&params, payload)?;
+                let decoded = self.decode_kitty_pixels(params, payload)?;
                 if action == KittyAction::Query {
-                    return Ok(params);
+                    return Ok(());
                 }
                 let wire_id = if let Some(id) = parse_u32(params.get("i")).filter(|id| *id != 0) {
                     id
@@ -857,7 +942,16 @@ impl GraphicsIngress {
                 } else {
                     TerminalImageId(u64::from(wire_id))
                 };
+                // A combined upload must not invalidate a live image until its placement is valid.
+                let placement = if action == KittyAction::Display {
+                    Some(self.prepare_kitty_placement(params, cursor, id,
+                        (decoded.width, decoded.height), wire_id, true)?)
+                } else { None };
+                if wire_id == 0 && self.alternate_screen {
+                    self.alternate_anonymous.insert(id);
+                }
                 if wire_id != 0 {
+                    self.forget_number(id);
                     self.wire_by_image
                         .insert(id, (self.alternate_screen, wire_id));
                     self.kitty_wire_ids
@@ -890,14 +984,12 @@ impl GraphicsIngress {
                 self.kitty_images.insert(id, image.clone());
                 self.placeholder_rendered.forget_image(id);
                 result.events.push(TerminalGraphicsEvent::ImageReady(image));
-                if action == KittyAction::Display {
-                    let mut placement_params = params.clone();
-                    placement_params.insert("i".into(), id.0.to_string());
-                    self.put_kitty(&placement_params, cursor, result)?;
+                if let Some(placement) = placement {
+                    self.put_kitty(placement, params, result);
                 }
             }
         }
-        Ok(params)
+        Ok(())
     }
 
     fn decode_kitty_pixels(
@@ -940,26 +1032,68 @@ impl GraphicsIngress {
         }
     }
 
-    fn put_kitty(
-        &mut self,
+    fn prepare_kitty_placement(
+        &self,
         params: &HashMap<String, String>,
         cursor: GraphicsCursor,
-        result: &mut GraphicsAdvance,
-    ) -> Result<(), GraphicsError> {
-        let metadata = self
-            .kitty_placements
-            .len()
-            .saturating_add(1)
-            .saturating_mul(std::mem::size_of::<TerminalImagePlacement>() * 2);
-        enforce_storage_limit(metadata, MAX_GRAPHICS_METADATA_MB)?;
-        let (mut placement, _) = self.place_kitty_image(params, cursor)?;
-        let named_image = self.wire_by_image.contains_key(&placement.id);
-        let wire_id = if named_image {
+        id: TerminalImageId,
+        dimensions: (u32, u32),
+        image_id: u32,
+        replacing: bool,
+    ) -> Result<TerminalImagePlacement, GraphicsError> {
+        let wire_id = if image_id != 0 {
             parse_u32(params.get("p")).unwrap_or(0)
         } else {
             0
         };
-        let parent = self.kitty_parent(placement.id, wire_id, params)?;
+        let removed = if replacing {
+            self.kitty_placements.counts.get(&id).copied().unwrap_or(0)
+        } else {
+            usize::from(wire_id != 0 && self.kitty_placements.latest.contains_key(&(id, wire_id)))
+        };
+        let metadata = self
+            .kitty_placements
+            .len()
+            .saturating_sub(removed)
+            .saturating_add(1)
+            .saturating_mul(std::mem::size_of::<TerminalImagePlacement>() * 2);
+        enforce_storage_limit(metadata, MAX_GRAPHICS_METADATA_MB)?;
+        let mut placement = self.place_kitty_image(params, cursor, id, dimensions)?;
+        let parent = self.kitty_parent(id, wire_id, params, replacing)?;
+        let explicit_cols = parse_positive_usize(params.get("c")).is_some();
+        let explicit_rows = parse_positive_usize(params.get("r")).is_some();
+        placement.kitty = Some(KittyPlacement {
+            explicit_cols,
+            explicit_rows,
+            page: self.pages[self.alternate_screen as usize],
+            serial: self.next_placement_serial,
+            id: wire_id,
+            clip_left: 0,
+            clip_right: 0,
+            offset_x: parse_u32(params.get("X")).unwrap_or(0),
+            offset_y: parse_u32(params.get("Y")).unwrap_or(0),
+            scaled: explicit_cols || explicit_rows,
+            virtual_placement: params.get("U").is_some_and(|u| u == "1"),
+            parent,
+            clip_top: 0,
+            clip_bottom: 0,
+            image_id,
+            column_offset: 0,
+            hidden: false,
+            unicode: None,
+        });
+        Ok(placement)
+    }
+
+    fn put_kitty(
+        &mut self,
+        mut placement: TerminalImagePlacement,
+        params: &HashMap<String, String>,
+        result: &mut GraphicsAdvance,
+    ) {
+        let kitty = placement.kitty.as_ref().unwrap();
+        let wire_id = kitty.id;
+        let parent = kitty.parent;
         if wire_id != 0
             && let Some(&index) = self.kitty_placements.latest.get(&(placement.id, wire_id))
         {
@@ -970,25 +1104,6 @@ impl GraphicsIngress {
                 .events
                 .push(TerminalGraphicsEvent::DeletePlacement { serial });
         }
-        placement.kitty = Some(KittyPlacement {
-            serial: self.next_placement_serial,
-            id: wire_id,
-            offset_x: parse_u32(params.get("X")).unwrap_or(0),
-            offset_y: parse_u32(params.get("Y")).unwrap_or(0),
-            scaled: parse_positive_usize(params.get("c")).is_some()
-                || parse_positive_usize(params.get("r")).is_some(),
-            virtual_placement: params.get("U").is_some_and(|u| u == "1"),
-            parent,
-            clip_top: 0,
-            clip_bottom: 0,
-            image_id: self
-                .wire_by_image
-                .get(&placement.id)
-                .map_or(0, |entry| entry.1),
-            column_offset: 0,
-            hidden: false,
-            unicode: None,
-        });
         self.resolve_placement(&mut placement);
         self.next_placement_serial += 1;
         if self.placeholder_index_incomplete && params.get("U").is_some_and(|u| u == "1") {
@@ -1004,29 +1119,27 @@ impl GraphicsIngress {
                 .as_ref()
                 .is_some_and(|k| k.parent.is_none() && !k.virtual_placement)
         {
-            grid.set_anchor(
+            grid.set_placement_anchor(
                 self.alternate_screen,
                 self.next_placement_serial - 1,
-                Some(oxideterm_terminal_engine_core::index::Point::new(
+                oxideterm_terminal_engine_core::index::Point::new(
                     oxideterm_terminal_engine_core::index::Line(placement.line),
                     oxideterm_terminal_engine_core::index::Column(placement.col),
-                )),
+                ),
+                placement.cols,
+                placement.rows,
             );
         }
-        if !params.get("U").is_some_and(|u| u == "1") {
-            if parent.is_none() && !params.get("C").is_some_and(|c| c == "1") {
-                result
-                    .events
-                    .push(TerminalGraphicsEvent::Place(placement.clone()));
-                result.events.push(TerminalGraphicsEvent::MoveCursor {
-                    cols: placement.cols,
-                    rows: placement.rows,
-                });
-                return Ok(());
-            }
-        }
+        let advance = !placement.kitty.as_ref().unwrap().virtual_placement
+            && parent.is_none()
+            && !params.get("C").is_some_and(|c| c == "1");
+        let (cols, rows) = (placement.cols, placement.rows);
         result.events.push(TerminalGraphicsEvent::Place(placement));
-        Ok(())
+        if advance {
+            result
+                .events
+                .push(TerminalGraphicsEvent::MoveCursor { cols, rows });
+        }
     }
 
     fn delete_kitty(
@@ -1086,14 +1199,18 @@ impl GraphicsIngress {
                     && top <= y
                     && y < bottom
             };
-            let selected = if (kitty.virtual_placement
+            let selected = if (kitty.page != self.pages[self.alternate_screen as usize]
+                && !matches!(selector.as_str(), "i" | "n" | "r"))
+                || (kitty.virtual_placement
                 && !matches!(selector.as_str(), "i" | "n" | "r"))
                 || (kitty.hidden && !matches!(selector.as_str(), "i" | "n" | "r" | "z"))
             {
                 false
             } else {
                 match selector.as_str() {
-                    "a" => top < cursor.rows as i64 && bottom > 0,
+                    "a" => top < cursor.rows as i64 && bottom > 0
+                        && left + (kitty.clip_left as i64) < cursor.cols as i64
+                        && left + placement.cols.saturating_sub(kitty.clip_right) as i64 > 0,
                     "i" | "n" => {
                         image == Some(placement.id)
                             && parse_u32(params.get("p")).is_none_or(|p| p == 0 || p == kitty.id)

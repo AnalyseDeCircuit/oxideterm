@@ -1421,6 +1421,23 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
         let paint_started = self.performance_metrics_enabled.then(Instant::now);
         let visible = self.visible_rows_for_bounds(bounds);
         let overlay = self.cursor_overlay(visible.clone());
+        // Layouts can be reused while the remaining duration of a frame
+        // changes. Schedule one wakeup from the live playback samples.
+        if !self.rendered_images.is_empty()
+            && window.is_window_active()
+            && let Some(delay) = self
+                .rendered_images
+                .iter()
+                .filter(|i| {
+                    i.render_image.is_some()
+                        && i.snapshot.row < visible.end
+                        && i.snapshot.row.saturating_add(i.snapshot.rows) > visible.start
+                })
+                .filter_map(|i| i.playback.next)
+                .min()
+        {
+            window.request_animation_frame_after(delay, cx);
+        }
         // Never hold a RefCell borrow while painting or dispatching viewport callbacks.
         let mut layers = self
             .layout_cache
@@ -1618,6 +1635,19 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                 origin
             }
         };
+        let image_origin = |image: &TerminalImageLayout| {
+            if horizontal.is_none() {
+                return origin;
+            }
+            let s = &image.image.snapshot;
+            let top = s
+                .kitty
+                .as_ref()
+                .map(|k| k.clip_top)
+                .or_else(|| s.sixel.as_ref().map(|r| r.clip_top))
+                .unwrap_or(0);
+            row_origin((s.row + top).saturating_sub(s.clipped_rows))
+        };
         let grid_viewport_width = px((f32::from(bounds.size.width) - grid_gutter_width).max(0.0));
         let viewport_mask_bounds = Bounds::new(
             viewport_timestamp_origin,
@@ -1691,7 +1721,7 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                     .iter()
                     .filter(|image| image.image.snapshot.z_index < -1_073_741_824)
                 {
-                    paint_terminal_image(image, origin, &self.metrics, window, cx);
+                    paint_terminal_image(image, image_origin(image), &self.metrics, window);
                 }
                 let live_terminal_background = terminal_background(&self.theme);
                 let transition_colors = self.transition_colors.as_ref();
@@ -1746,7 +1776,7 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                     .iter()
                     .filter(|image| (-1_073_741_824..0).contains(&image.image.snapshot.z_index))
                 {
-                    paint_terminal_image(image, origin, &self.metrics, window, cx);
+                    paint_terminal_image(image, image_origin(image), &self.metrics, window);
                 }
                 for rect in &interaction.selection_matches {
                     paint_terminal_rect(rect, row_origin(rect.row), &self.metrics, window);
@@ -1868,7 +1898,7 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                     .iter()
                     .filter(|image| image.image.snapshot.z_index >= 0)
                 {
-                    paint_terminal_image(image, origin, &self.metrics, window, cx);
+                    paint_terminal_image(image, image_origin(image), &self.metrics, window);
                 }
                 for rect in &layout.highlight_underlines {
                     paint_terminal_underline(rect, row_origin(rect.row), &self.metrics, window);

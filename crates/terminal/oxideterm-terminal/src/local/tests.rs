@@ -2122,7 +2122,7 @@ wait"#;
                 }
                 assert_eq!(recorded, b"beforeafter\x1b]0;title\x07", "split {split}");
                 // Exercise the framed path too: graphics can lend a complete
-                // OSC, assemble a split one or normalize its terminator.
+                // OSC or assemble a split one with its original terminator.
                 let mut engine = TerminalEngine::new(GraphicsOptions::default());
                 let mut shell = crate::shell_integration::TerminalShellIntegration::default();
                 let mut framed = Vec::new();

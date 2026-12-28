@@ -1245,7 +1245,8 @@ impl LocalPtySession {
     }
 
     pub fn clear_buffer(&mut self) {
-        let term = self.display_term();
+        if self.tmux_display.clear_active_buffer() { return; }
+        let term = self.term.clone();
         let mut term = term.lock();
         crate::session::clear_terminal_buffer(&mut term);
         self.graphics.clear();
@@ -1342,10 +1343,14 @@ impl LocalPtySession {
         &self,
         request: crate::LogicalViewportRequest,
     ) -> Option<crate::LogicalViewport> {
-        Some(crate::capture_logical_viewport_from_term(
-            &self.display_term().lock(),
+        if let Some(view) = self.tmux_display.logical_viewport(request) {
+            return Some(view);
+        }
+        Some(oxideterm_terminal_emulator::logical_viewport::capture_logical_viewport_with_graphics(
+            &self.term.lock(),
             &self.palette,
             request,
+            &self.graphics,
         ))
     }
 

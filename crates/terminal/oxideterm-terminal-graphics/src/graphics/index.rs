@@ -77,25 +77,28 @@ impl KittyPlacements {
 #[derive(Default)]
 struct RenderedPlaceholders {
     runs: HashMap<u64, TerminalImagePlacement>,
-    lines: std::collections::BTreeSet<(u64, u32, i32, u64)>,
-    columns: std::collections::BTreeSet<(u64, u32, usize, u64)>,
+    lines: std::collections::BTreeSet<(u64, u32, usize, i32, u64)>,
+    columns: std::collections::BTreeSet<(u64, u32, usize, usize, u64)>,
 }
 
 impl RenderedPlaceholders {
-    fn origin(&self, image: TerminalImageId, id: u32) -> Option<(i32, i64)> {
-        let &(key, placement, line, _) = self.lines.range((image.0, id, i32::MIN, 0)..).next()?;
-        if (key, placement) != (image.0, id) {
+    fn origin(&self, image: TerminalImageId, id: u32, page: usize) -> Option<(i32, i64)> {
+        let &(key, placement, sheet, line, _) = self
+            .lines
+            .range((image.0, id, page, i32::MIN, 0)..)
+            .next()?;
+        if (key, placement, sheet) != (image.0, id, page) {
             return None;
         }
-        let col = self.columns.range((key, id, 0, 0)..).next()?.2;
+        let col = self.columns.range((key, id, page, 0, 0)..).next()?.3;
         Some((line, col as i64))
     }
 
     fn insert(&mut self, serial: u64, p: TerminalImagePlacement) {
         self.remove(serial);
-        let id = p.kitty.as_ref().unwrap().id;
-        self.lines.insert((p.id.0, id, p.line, serial));
-        self.columns.insert((p.id.0, id, p.col, serial));
+        let k = p.kitty.as_ref().unwrap();
+        self.lines.insert((p.id.0, k.id, k.page, p.line, serial));
+        self.columns.insert((p.id.0, k.id, k.page, p.col, serial));
         self.runs.insert(serial, p);
     }
 
@@ -103,15 +106,16 @@ impl RenderedPlaceholders {
         let Some(p) = self.runs.remove(&serial) else {
             return false;
         };
-        let id = p.kitty.as_ref().unwrap().id;
-        self.lines.remove(&(p.id.0, id, p.line, serial));
-        self.columns.remove(&(p.id.0, id, p.col, serial));
+        let k = p.kitty.as_ref().unwrap();
+        self.lines.remove(&(p.id.0, k.id, k.page, p.line, serial));
+        self.columns.remove(&(p.id.0, k.id, k.page, p.col, serial));
         true
     }
 
     fn forget_image(&mut self, image: TerminalImageId) {
-        let range = (image.0, 0, i32::MIN, 0)..=(image.0, u32::MAX, i32::MAX, u64::MAX);
-        while let Some(&(_, _, _, serial)) = self.lines.range(range.clone()).next() {
+        let range =
+            (image.0, 0, 0, i32::MIN, 0)..=(image.0, u32::MAX, usize::MAX, i32::MAX, u64::MAX);
+        while let Some(&(_, _, _, _, serial)) = self.lines.range(range.clone()).next() {
             self.remove(serial);
         }
     }

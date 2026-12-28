@@ -56,6 +56,8 @@ pub fn clear_terminal_buffer<T: EventListener>(term: &mut Term<T>) {
     let kept = kept_cursor_line(term);
     Handler::clear_screen(term, ansi::ClearMode::All);
     Handler::clear_screen(term, ansi::ClearMode::Saved);
+    // Host clear also releases the display's pixel store, unlike peer ED.
+    term.discard_graphics();
     let grid = term.grid_mut();
     // Host-side placement uses absolute coordinates even when the process enabled DECOM.
     grid.cursor.point = Point::default();

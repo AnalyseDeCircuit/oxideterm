@@ -26,8 +26,8 @@ use oxideterm_tmux::{
 
 use crate::{
     AlacEvent, LocalEventListener, LocalEventReceiver, TerminalEvent, TerminalGraphicsState,
-    TerminalImageId, TerminalPalette, TerminalSize, TerminalSnapshot, blank_snapshot_row,
-    default_terminal_cell, incremental_snapshot_from_term, interactive_terminal_config,
+    TerminalPalette, TerminalSize, TerminalSnapshot, blank_snapshot_row, default_terminal_cell,
+    incremental_snapshot_from_term, interactive_terminal_config,
     shell_integration::TerminalShellIntegration,
 };
 
@@ -388,6 +388,47 @@ impl TmuxDisplay {
 
     pub(crate) fn reset(&self) {
         self.leave();
+    }
+
+    pub(crate) fn clear_active_buffer(&self) -> bool {
+        if let Some((_, child)) = self.child() {
+            return child.clear_active_buffer();
+        }
+        let state = self.state.read().unwrap_or_else(|p| p.into_inner());
+        let Some(pane) = state.pane.and_then(|id| state.panes.get(&id)).cloned() else {
+            return false;
+        };
+        drop(state);
+        let mut term = pane.term.lock();
+        crate::session::clear_terminal_buffer(&mut term);
+        pane.graphics
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clear();
+        true
+    }
+
+    pub(crate) fn logical_viewport(
+        &self,
+        request: crate::LogicalViewportRequest,
+    ) -> Option<crate::LogicalViewport> {
+        if let Some((_, child)) = self.child() {
+            return child.logical_viewport(request);
+        }
+        let state = self.state.read().unwrap_or_else(|p| p.into_inner());
+        let pane = state.panes.get(&state.pane?)?.clone();
+        drop(state);
+        let palette = self.palette();
+        let term = pane.term.lock();
+        let mut graphics = pane.graphics.lock().unwrap_or_else(|p| p.into_inner());
+        let mut view =
+            oxideterm_terminal_emulator::logical_viewport::capture_logical_viewport_with_graphics(
+                &term, &palette, request, &graphics,
+            );
+        for image in &mut view.images {
+            image.id = graphics.composed_id(image.id);
+        }
+        Some(view)
     }
 
     fn child(&self) -> Option<(PaneId, Arc<TmuxDisplay>)> {
@@ -877,18 +918,18 @@ impl TmuxDisplay {
                 cell_width: size.cell_width,
                 cell_height: size.cell_height,
             };
-            let pane_snapshot = if let Some(nested) = state.presented_child(pane) {
+            let mut pane_snapshot = if let Some(nested) = state.presented_child(pane) {
                 let Some(frame) = nested.snapshot(pane_size, None) else {
                     continue;
                 };
                 frame
             } else {
                 let mut term = shared_pane.term.lock();
-                let graphics = shared_pane
+                let mut graphics = shared_pane
                     .graphics
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
-                if let Some(previous) = panes.get(&pane) {
+                let mut snapshot = if let Some(previous) = panes.get(&pane) {
                     incremental_snapshot_from_term(
                         &mut term, pane_size, &graphics, &palette, previous,
                     )
@@ -896,7 +937,12 @@ impl TmuxDisplay {
                     oxideterm_terminal_emulator::convert::snapshot_consuming_damage(
                         &mut term, pane_size, &graphics, &palette,
                     )
+                };
+                drop(term);
+                for image in &mut snapshot.images {
+                    image.id = graphics.composed_id(image.id);
                 }
+                snapshot
             };
             let active = state.pane == Some(pane);
             let previous = panes.get(&pane);
@@ -923,48 +969,10 @@ impl TmuxDisplay {
                 display_offset = pane_snapshot.display_offset;
                 scrollback_lines = pane_snapshot.scrollback_lines;
             }
-            for mut image in pane_snapshot.images.iter().cloned() {
-                if let Some(sixel) = &mut image.sixel {
-                    let left = image.col as i64 + sixel.column_offset;
-                    let top = image.row as i64 - image.clipped_rows as i64;
-                    sixel.clip_left = sixel.clip_left.max(left.saturating_neg().max(0) as usize);
-                    sixel.clip_top = sixel.clip_top.max(top.saturating_neg().max(0) as usize);
-                    sixel.clip_right = sixel
-                        .clip_right
-                        .max((left + image.cols as i64 - i64::from(cell.width)).max(0) as usize);
-                    sixel.clip_bottom = sixel
-                        .clip_bottom
-                        .max((top + image.rows as i64 - i64::from(cell.height)).max(0) as usize);
-                    if sixel.clip_left + sixel.clip_right >= image.cols
-                        || sixel.clip_top + sixel.clip_bottom >= image.rows
-                    {
-                        continue;
-                    }
-                    // Pane clipping changes only visibility; every fragment keeps the original texture.
-                    image.id = namespaced_image_id(pane, image.id);
-                    image.row += usize::from(cell.y);
-                    image.col += usize::from(cell.x);
-                    images.push(image);
+            for mut image in pane_snapshot.images.drain(..) {
+                if !image.clip_to_cells(0, usize::from(cell.height), usize::from(cell.width)) {
                     continue;
                 }
-                let available_cols = usize::from(cell.width).saturating_sub(image.col);
-                let available_rows = usize::from(cell.height).saturating_sub(image.row);
-                let visible_cols = image.cols.min(available_cols);
-                let visible_rows = image.rows.min(available_rows);
-                if visible_cols == 0 || visible_rows == 0 {
-                    continue;
-                }
-                if visible_cols < image.cols {
-                    image.source_width =
-                        proportional_image_extent(image.source_width, visible_cols, image.cols);
-                    image.cols = visible_cols;
-                }
-                if visible_rows < image.rows {
-                    image.source_height =
-                        proportional_image_extent(image.source_height, visible_rows, image.rows);
-                    image.rows = visible_rows;
-                }
-                image.id = namespaced_image_id(pane, image.id);
                 image.row = usize::from(cell.y).saturating_add(image.row);
                 image.col = usize::from(cell.x).saturating_add(image.col);
                 images.push(image);
@@ -1714,6 +1722,7 @@ impl TmuxController {
             child.set_encoding(encoding);
         }
         for pane in self.panes.values_mut() {
+            pane.engine.set_utf8_wire(encoding.is_utf8());
             pane.decoder.set_encoding(encoding);
             pane.decoder.reset();
         }
@@ -1731,13 +1740,19 @@ impl TmuxController {
         // each pane's own PTY, never through the currently focused pane.
         let panes: Vec<_> = self.panes.keys().copied().collect();
         for id in panes {
-            if let Some(pane) = self.panes.get(&id) {
+            if let Some(pane) = self.panes.get_mut(&id) {
                 let mut term = pane.term.lock();
                 let (cols, rows) = (term.columns(), term.screen_lines());
                 term.resize_with_area(
                     TerminalSize { cols, rows, ..size },
                     measured.and_then(|r| r.area_for(cols, rows)),
                 );
+                if let Some(changes) = pane.engine.grid_changes() {
+                    pane.graphics
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .handle_event(changes);
+                }
             }
             self.drain_pane_events(id, self.active_pane == Some(id), &mut outcome);
             if let Some(child) = self.children.get_mut(&id) {
@@ -2852,7 +2867,8 @@ impl TmuxController {
         let mut options = self.graphics_options.clone();
         options.kitty_file_transmission = crate::KittyFileTransmissionControl::new();
         options.kitty_file_transmission.close_session();
-        let engine = TerminalEngine::new(options);
+        let mut engine = TerminalEngine::new(options);
+        engine.set_utf8_wire(self.encoding.is_utf8());
         let state = TmuxPane {
             needs_capture: false,
             identity: term.history_identity(),
@@ -3442,21 +3458,6 @@ fn set_border_cell(
         ('│', '─') | ('─', '│') | ('┼', _) => '┼',
         _ => border,
     };
-}
-
-fn namespaced_image_id(pane: PaneId, image: TerminalImageId) -> TerminalImageId {
-    // Graphics protocols scope ids to one terminal. Mix the pane identity into
-    // the composite id so equal Kitty or iTerm ids cannot share a render cache entry.
-    let mut value = image.0 ^ pane.0.rotate_left(32) ^ 0x9e37_79b9_7f4a_7c15;
-    value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    TerminalImageId(value ^ (value >> 31))
-}
-
-fn proportional_image_extent(source_extent: u32, visible_cells: usize, total_cells: usize) -> u32 {
-    let numerator = u64::from(source_extent).saturating_mul(visible_cells as u64);
-    let denominator = total_cells.max(1) as u64;
-    numerator.div_ceil(denominator).min(u64::from(u32::MAX)) as u32
 }
 
 fn quote_tmux_argument(value: &str) -> Option<String> {

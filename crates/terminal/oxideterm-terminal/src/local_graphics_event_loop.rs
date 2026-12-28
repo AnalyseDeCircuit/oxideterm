@@ -240,6 +240,9 @@ where
         let mut delivery =
             crate::output::Delivery::new(state.trigger_stream.as_mut(), &mut publish);
         let output_decoder = &mut state.output_decoder;
+        state
+            .engine
+            .set_utf8_wire(output_decoder.encoding().is_utf8());
         // Only text that graphics ingress can pass through verbatim is decoded here.
         // Mixed graphics/text must keep their cursor and grid changes in wire order.
         let input = if expire_sync {

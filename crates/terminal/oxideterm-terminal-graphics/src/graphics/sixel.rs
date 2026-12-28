@@ -20,6 +20,7 @@ struct SixelScan {
     cursor_y: usize,
     aspect: [usize; 2],
     transparent: bool,
+    initial_canvas: [usize; 2],
     payload: usize,
     colors: [Option<[usize; 4]>; SIXEL_COLORS],
 }
@@ -64,6 +65,7 @@ fn scan_sixel(
         cursor_y: 0,
         payload,
         transparent: params[1] == 1,
+        initial_canvas: [0, 0],
         aspect: [
             match params[0] {
                 2 => 5,
@@ -118,7 +120,9 @@ fn scan_sixel(
             }
             b'"' => {
                 let mut values = [0usize; 4];
+                let initial = index == payload + 1;
                 sixel_parameters(sequence, &mut index, &mut values);
+                if initial { scan.initial_canvas = [values[2], values[3]]; }
                 scan.aspect = [values[0].max(1), values[1].max(1)];
                 width = width.max(values[2]);
                 height = height.max(values[3]);

@@ -707,20 +707,18 @@ impl TerminalPane {
                 fetched.as_ref()?
             };
             let lines = result.lines.get(before..before + count)?;
-            let segment_top = segment.scrollback_lines - segment.display_offset;
+            let skip = physical - (segment.scrollback_lines - segment.display_offset);
             for source in &segment.images {
-                let first = segment_top + source.row;
-                if !span.contains(&first) {
+                if source.row >= skip + count || source.row.saturating_add(source.rows) <= skip {
                     continue;
                 }
-                let next = map.ranges.partition_point(|fold| fold.lines.end <= first);
-                if map
-                    .ranges
-                    .get(next)
-                    .is_none_or(|fold| fold.lines.start >= first.saturating_add(source.rows))
-                {
-                    let mut image = source.clone();
-                    image.row = before + (first - physical);
+                let mut image = source.clone();
+                if image.clip_to_cells(skip, skip + count, result.cols) {
+                    // Each surviving physical interval paints only its own strip.
+                    let origin = image.row + before;
+                    let hidden = image.clipped_rows + skip;
+                    image.row = origin.saturating_sub(hidden);
+                    image.clipped_rows = hidden.saturating_sub(origin);
                     result.images.push(image);
                 }
             }

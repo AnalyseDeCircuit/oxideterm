@@ -2,6 +2,9 @@ use oxideterm_terminal_engine_core::screen::graphics::{GraphicsGridChange, Graph
 
 impl GraphicsIngress {
     pub fn attach_grid(&mut self, events: GraphicsGridEvents) {
+        if self.grid_events.as_ref().is_some_and(|old| old.same_grid(&events)) {
+            return;
+        }
         events.set_sixel_enabled(self.options.enabled && self.options.sixel);
         events.set_byte_limit(MAX_GRAPHICS_METADATA_MB as usize * 1024 * 1024);
         self.grid_events = Some(events);
@@ -40,6 +43,25 @@ impl GraphicsIngress {
                 other => other,
             };
             match change {
+                GraphicsGridChange::Geometry { cols, rows, cells: (cell_width, cell_height) } => {
+                    self.resize_images(GraphicsCursor { cols, rows, cell_width, cell_height, line: 0, row: 0, col: 0 }, &grid, &mut events);
+                }
+                GraphicsGridChange::TrimPages { last } => {
+                    for page in &mut self.pages {
+                        if *page > last { *page = 0; }
+                    }
+                    self.placeholder_rows.retain(|(_, page, _), _| *page <= last);
+                    self.placeholders_changed = true;
+                    self.kitty_placements.retain(|p| {
+                        let k = p.kitty.as_ref().unwrap();
+                        if k.page <= last { return true; }
+                        events.push(TerminalGraphicsEvent::DeletePlacement { serial: k.serial });
+                        false
+                    });
+                }
+                GraphicsGridChange::Page { alternate, page } => {
+                    self.pages[alternate as usize] = page;
+                }
                 GraphicsGridChange::ScrollRect { .. } => unreachable!(),
                 GraphicsGridChange::Erase { .. } | GraphicsGridChange::ShiftColumns { .. } => {}
                 GraphicsGridChange::SixelPaletteReset => {
@@ -53,11 +75,21 @@ impl GraphicsIngress {
                     runs,
                 } => self.update_placeholder_row(alternate, line, runs, &mut events),
                 GraphicsGridChange::DropImages { alternate } => {
-                    self.drop_kitty_resources(&mut events);
+                    self.placeholder_rows.clear();
+                    self.placeholder_index_incomplete = true;
+                    self.upload_deadline = None;
+                    self.kitty_chunks = None;
+                    self.iterm_parts = None;
+                    self.account_image_event(&TerminalGraphicsEvent::Delete { id: None });
+                    events.push(TerminalGraphicsEvent::Delete { id: None });
                     self.alternate_screen = alternate;
                     events.push(TerminalGraphicsEvent::Screen { alternate });
                 }
                 GraphicsGridChange::Reset => {
+                    self.kitty_chunks = None;
+                    self.iterm_parts = None;
+                    self.upload_deadline = None;
+                    self.pages = [0; 2];
                     self.sixel_state = None;
                     self.placeholder_rows.clear();
                     self.placeholder_rendered.clear();
@@ -73,8 +105,8 @@ impl GraphicsIngress {
                     events.push(TerminalGraphicsEvent::Screen { alternate: false });
                 }
                 GraphicsGridChange::TrimHistory { topmost } => {
-                    self.placeholder_rows.retain(|(screen, line), runs| {
-                        let keep = *screen || *line >= topmost;
+                    self.placeholder_rows.retain(|(screen, page, line), runs| {
+                        let keep = *screen || *page != 0 || *line >= topmost;
                         if !keep {
                             for run in runs {
                                 grid.set_anchor(*screen, run.serial, None);
@@ -84,7 +116,7 @@ impl GraphicsIngress {
                     });
                     self.placeholders_changed = true;
                     self.kitty_placements.retain_mut(|p| {
-                        if p.alternate_screen
+                        if p.alternate_screen || p.kitty.as_ref().unwrap().page != 0
                             || p.kitty
                                 .as_ref()
                                 .is_some_and(|k| k.virtual_placement || k.parent.is_some())
@@ -102,15 +134,16 @@ impl GraphicsIngress {
                             kitty.clip_top = kitty
                                 .clip_top
                                 .max(topmost.saturating_sub(p.line).max(0) as usize);
-                            grid.set_anchor(
+                            grid.set_placement_anchor(
                                 false,
                                 kitty.serial,
-                                Some(oxideterm_terminal_engine_core::index::Point::new(
+                                oxideterm_terminal_engine_core::index::Point::new(
                                     oxideterm_terminal_engine_core::index::Line(
                                         p.line.saturating_add(kitty.clip_top as i32),
                                     ),
                                     oxideterm_terminal_engine_core::index::Column(p.col),
-                                )),
+                                ),
+                                p.cols, p.rows.saturating_sub(kitty.clip_top + kitty.clip_bottom),
                             );
                             events.push(TerminalGraphicsEvent::Place(p.clone()));
                             true
@@ -120,7 +153,7 @@ impl GraphicsIngress {
                 GraphicsGridChange::Screen { alternate, clear_alternate } => {
                     self.alternate_screen = alternate;
                     if clear_alternate {
-                        self.placeholder_rows.retain(|(screen, _), runs| {
+                        self.placeholder_rows.retain(|(screen, _, _), runs| {
                             if *screen {
                                 for run in runs {
                                     grid.set_anchor(*screen, run.serial, None);
@@ -128,26 +161,24 @@ impl GraphicsIngress {
                             }
                             !screen
                         });
-                        let resources = self
-                            .kitty_wire_ids
-                            .iter()
-                            .filter_map(|((screen, _), id)| (*screen).then_some(*id))
-                            .collect::<Vec<_>>();
-                        for id in resources {
+                        // Grid screen switches already retired the alternate anchors.
+                        // Drop the placement index once, not once per image.
+                        self.kitty_placements.retain(|p| !p.alternate_screen);
+                        self.kitty_numbers.retain(|(alt, _), _| !alt);
+                        self.kitty_wire_ids.retain(|(alt, _), _| !alt);
+                        self.next_wire[1] = 1;
+                        let mut release = |id| {
                             self.kitty_images.remove(&id);
-                            self.account_image_event(&TerminalGraphicsEvent::Delete {
-                                id: Some(id),
-                            });
+                            self.storage_bytes -= self.image_order.remove(id);
+                            self.number_by_image.remove(&id);
+                            self.placeholder_rendered.forget_image(id);
                             events.push(TerminalGraphicsEvent::Delete { id: Some(id) });
-                        }
-                        self.kitty_placements.retain(|p| {
-                            if p.alternate_screen {
-                                events.push(TerminalGraphicsEvent::DeletePlacement {
-                                    serial: p.kitty.as_ref().unwrap().serial,
-                                });
-                            }
-                            !p.alternate_screen
+                        };
+                        self.wire_by_image.retain(|id, (alt, _)| {
+                            if *alt { release(*id); }
+                            !*alt
                         });
+                        for id in self.alternate_anonymous.drain() { release(id); }
                     }
                     events.push(TerminalGraphicsEvent::Screen { alternate });
                     self.placeholders_changed = true;
@@ -158,6 +189,7 @@ impl GraphicsIngress {
                         let visible =
                             p.line.saturating_add(p.rows.min(i32::MAX as usize) as i32) > 0;
                         let remove = p.alternate_screen == alternate
+                            && p.kitty.as_ref().unwrap().page == self.pages[alternate as usize]
                             && visible
                             && !p.kitty.as_ref().unwrap().virtual_placement;
                         if remove {
@@ -180,8 +212,8 @@ impl GraphicsIngress {
                         self.scroll_placeholders(alternate, start, end, delta, topmost, history);
                     }
                     self.kitty_placements.retain_mut(|p| {
-                        if p.alternate_screen != alternate
-                            || columns.as_ref().is_some_and(|cols| !cols.contains(&p.col))
+                        if p.alternate_screen != alternate || p.kitty.as_ref().unwrap().page != self.pages[alternate as usize]
+                            || columns.as_ref().is_some_and(|cols| p.col < cols.start || p.col.saturating_add(p.cols) > cols.end)
                             || p.kitty
                                 .as_ref()
                                 .is_some_and(|k| k.virtual_placement || k.parent.is_some())
@@ -220,15 +252,16 @@ impl GraphicsIngress {
                                 });
                                 return false;
                             }
-                            grid.set_anchor(
+                            grid.set_placement_anchor(
                                 alternate,
                                 kitty.serial,
-                                Some(oxideterm_terminal_engine_core::index::Point::new(
+                                oxideterm_terminal_engine_core::index::Point::new(
                                     oxideterm_terminal_engine_core::index::Line(
                                         p.line.saturating_add(kitty.clip_top as i32),
                                     ),
                                     oxideterm_terminal_engine_core::index::Column(p.col),
-                                )),
+                                ),
+                                p.cols, p.rows.saturating_sub(kitty.clip_top + kitty.clip_bottom),
                             );
                             events.push(TerminalGraphicsEvent::Place(p.clone()));
                         }
@@ -243,7 +276,7 @@ impl GraphicsIngress {
                     let anchors: HashMap<_, _> = anchors.into_iter().collect();
                     self.reflow_placeholders(alternate, &anchors, columns);
                     self.kitty_placements.retain_mut(|p| {
-                        if p.alternate_screen != alternate
+                        if p.alternate_screen != alternate || p.kitty.as_ref().unwrap().page != self.pages[alternate as usize]
                             || p.kitty
                                 .as_ref()
                                 .is_some_and(|k| k.virtual_placement || k.parent.is_some())
@@ -270,6 +303,88 @@ impl GraphicsIngress {
         self.cascade_missing_parents(&mut events);
         self.refresh_relatives(&mut events);
         events
+    }
+
+    fn resize_images(
+        &mut self,
+        cursor: GraphicsCursor,
+        grid: &GraphicsGridEvents,
+        events: &mut Vec<TerminalGraphicsEvent>,
+    ) {
+        for p in &mut self.kitty_placements.rows {
+            let k = p.kitty.as_ref().unwrap();
+            if k.explicit_cols && k.explicit_rows {
+                continue;
+            }
+            let (cols, rows) = complete_kitty_display_cells(
+                k.explicit_cols.then_some(p.cols),
+                k.explicit_rows.then_some(p.rows),
+                p.source_width,
+                p.source_height,
+                (k.offset_x, k.offset_y),
+                cursor,
+            );
+            if (p.cols, p.rows) == (cols, rows) || cols.max(rows) > u16::MAX as usize {
+                continue;
+            }
+            p.cols = cols;
+            p.rows = rows;
+            if k.virtual_placement {
+                self.placeholders_changed = true;
+            } else if k.parent.is_none() {
+                use oxideterm_terminal_engine_core::index::{Column, Line, Point};
+                grid.set_placement_anchor(
+                    p.alternate_screen,
+                    k.serial,
+                    Point::new(
+                        Line(p.line.saturating_add(k.clip_top as i32)),
+                        Column(p.col),
+                    ),
+                    cols,
+                    rows.saturating_sub(k.clip_top + k.clip_bottom),
+                );
+            }
+            events.push(TerminalGraphicsEvent::Place(p.clone()));
+        }
+        for p in &mut self.sixel_placements {
+            let s = p.sixel.as_mut().unwrap();
+            let (width, height) = if let Some(sizing) = s.sizing {
+                let Ok(size) = sizing.resolve(cursor, p.source_width, p.source_height) else {
+                    continue;
+                };
+                size
+            } else {
+                (p.pixel_width, p.pixel_height)
+            };
+            let (mut cols, mut rows) = if s.sizing.is_some() {
+                cursor.image_cells(width, height)
+            } else {
+                (
+                    (width as usize).div_ceil(usize::from(cursor.cell_width.max(1))),
+                    (height as usize).div_ceil(usize::from(cursor.cell_height.max(1))),
+                )
+            };
+            // Preserve interior cuts in cell coordinates. Expanding a fragment across
+            // an old cut would repaint text that has already replaced the raster.
+            if s.clip_right != 0 {
+                let edge = p.cols.saturating_sub(s.clip_right);
+                cols = cols.max(edge + 1);
+                s.clip_right = cols - edge;
+            }
+            if s.clip_bottom != 0 {
+                let edge = p.rows.saturating_sub(s.clip_bottom);
+                rows = rows.max(edge + 1);
+                s.clip_bottom = rows - edge;
+            }
+            if (cols, rows, width, height) == (p.cols, p.rows, p.pixel_width, p.pixel_height) {
+                continue;
+            }
+            p.cols = cols;
+            p.rows = rows;
+            p.pixel_width = width;
+            p.pixel_height = height;
+            events.push(TerminalGraphicsEvent::Place(p.clone()));
+        }
     }
 
     fn emit_grid_changes(&mut self, emit: &mut OrderedEmit<'_>) {

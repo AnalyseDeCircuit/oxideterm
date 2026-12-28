@@ -15,16 +15,13 @@ struct DecodedImageFrame {
     delay_ms_denominator: u32,
 }
 
-fn looks_like_sixel(data: &[u8]) -> bool {
-    let Some(final_byte) = data.iter().position(|byte| *byte == b'q') else {
-        return false;
-    };
+// Only the numeric parameter prefix belongs to Sixel. Use the same bound
+// for a borrowed frame as for a fragmented header.
+const SIXEL_HEADER_LIMIT: usize = 256;
 
-    // Sixel accepts only numeric Ps parameters before its `q` final byte. DCS queries such as
-    // DECRQSS (`$q`) and XTGETTCAP (`+q`) must continue to the terminal parser unchanged.
-    data[..final_byte]
-        .iter()
-        .all(|byte| byte.is_ascii_digit() || *byte == b';')
+fn looks_like_sixel(data: &[u8]) -> bool {
+    data.iter().take(SIXEL_HEADER_LIMIT)
+        .find(|&&byte| !(byte.is_ascii_digit() || byte == b';')) == Some(&b'q')
 }
 
 fn decode_image_bytes(

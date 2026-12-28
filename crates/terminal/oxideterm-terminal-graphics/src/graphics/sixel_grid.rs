@@ -84,6 +84,7 @@ impl GraphicsIngress {
                     | GraphicsGridChange::DropImages { .. }
                     | GraphicsGridChange::Screen { clear_alternate: true, .. }
                     | GraphicsGridChange::Clear { .. }
+                    | GraphicsGridChange::TrimPages { .. }
                     | GraphicsGridChange::TrimHistory { .. }
                     | GraphicsGridChange::Scroll { .. }
                     | GraphicsGridChange::Reflow { .. }
@@ -100,12 +101,20 @@ impl GraphicsIngress {
         let mut removed = std::collections::HashSet::new();
         let mut updated = std::mem::take(&mut self.sixel_spare);
         for mut p in self.sixel_placements.drain(..) {
-            let original = p.clone();
+            let page = p.sixel.as_ref().unwrap().page;
+            if page != self.pages[p.alternate_screen as usize]
+                && matches!(change, GraphicsGridChange::Clear { .. } | GraphicsGridChange::Scroll { .. } | GraphicsGridChange::Reflow { .. })
+            {
+                updated.push(p);
+                continue;
+            }
             let meta = p.sixel.as_mut().unwrap();
+            let original = (p.line, p.col, meta.column_offset, meta.clip_top, meta.clip_bottom);
             let serial = meta.serial;
             let mut remove = false;
             match change {
                 GraphicsGridChange::Reset | GraphicsGridChange::DropImages { .. } => remove = true,
+                GraphicsGridChange::TrimPages { last } => remove = page > *last,
                 GraphicsGridChange::Screen {
                     clear_alternate: true,
                     ..
@@ -118,7 +127,7 @@ impl GraphicsIngress {
                         > 0;
                 }
                 GraphicsGridChange::TrimHistory { topmost }
-                    if !p.alternate_screen && !meta.fixed =>
+                    if !p.alternate_screen && page == 0 && !meta.fixed =>
                 {
                     meta.clip_top = meta
                         .clip_top
@@ -150,7 +159,7 @@ impl GraphicsIngress {
                             if a >= b {
                                 continue;
                             }
-                            let mut fragment = original.clone();
+                            let mut fragment = p.clone();
                             let f = fragment.sixel.as_mut().unwrap();
                             f.serial = self.next_placement_serial;
                             self.next_placement_serial += 1;
@@ -164,6 +173,7 @@ impl GraphicsIngress {
                             events.push(TerminalGraphicsEvent::Place(fragment.clone()));
                             updated.push(fragment);
                         }
+                        let meta = p.sixel.as_mut().unwrap();
                         meta.clip_top = top.max(*start).saturating_sub(p.line).max(0) as usize;
                         meta.clip_bottom = p
                             .line
@@ -181,7 +191,8 @@ impl GraphicsIngress {
                                 .max(0) as usize,
                         );
                     }
-                    remove = meta.clip_top + meta.clip_bottom >= p.rows;
+                    let clip = p.sixel.as_ref().unwrap();
+                    remove = clip.clip_top + clip.clip_bottom >= p.rows;
                 }
                 GraphicsGridChange::Reflow { alternate, .. }
                     if p.alternate_screen == *alternate && !meta.fixed =>
@@ -201,7 +212,8 @@ impl GraphicsIngress {
                 grid.set_anchor(p.alternate_screen, serial, None);
                 events.push(TerminalGraphicsEvent::DeletePlacement { serial });
             } else {
-                if p != original {
+                let clip = p.sixel.as_ref().unwrap();
+                if (p.line, p.col, clip.column_offset, clip.clip_top, clip.clip_bottom) != original {
                     register_sixel_anchor(grid, &p);
                     events.push(TerminalGraphicsEvent::Place(p.clone()));
                 }
@@ -240,18 +252,19 @@ impl GraphicsIngress {
         grid: &GraphicsGridEvents,
         events: &mut Vec<TerminalGraphicsEvent>,
     ) {
-        if !self.sixel_placements.iter().any(|p| {
-            p.alternate_screen == alternate
+        let page = self.pages[alternate as usize];
+        let Some(first) = self.sixel_placements.iter().position(|p| {
+            let s = p.sixel.as_ref().unwrap();
+            p.alternate_screen == alternate && s.page == page && (delta.1 == 0 || !s.fixed)
                 && SixelCellRect::visible(p).intersection(area).is_some()
-        }) {
-            return;
-        }
+        }) else { return };
         let mut removed = std::collections::HashSet::new();
+        // Keep the untouched prefix in place, especially fragments in history.
         let mut updated = std::mem::take(&mut self.sixel_spare);
-        for p in self.sixel_placements.drain(..) {
+        for p in self.sixel_placements.drain(first..) {
             let visible = SixelCellRect::visible(&p);
             let overlap = visible.intersection(area);
-            if p.alternate_screen != alternate
+            if p.alternate_screen != alternate || p.sixel.as_ref().unwrap().page != self.pages[alternate as usize]
                 || overlap.is_none()
                 || (delta.1 != 0 && p.sixel.as_ref().is_some_and(|s| s.fixed))
             {
@@ -331,8 +344,45 @@ impl GraphicsIngress {
                 events.push(TerminalGraphicsEvent::DeletePlacement { serial });
             }
         }
-        self.sixel_spare = std::mem::replace(&mut self.sixel_placements, updated);
+        for piece in updated.drain(..) {
+            if let Some(last) = self.sixel_placements.last_mut()
+                && merge_raster(last, &piece)
+            {
+                let serial = piece.sixel.as_ref().unwrap().serial;
+                grid.set_anchor(piece.alternate_screen, serial, None);
+                register_sixel_anchor(grid, last);
+                events.push(TerminalGraphicsEvent::DeletePlacement { serial });
+                events.push(TerminalGraphicsEvent::Place(last.clone()));
+            } else {
+                self.sixel_placements.push(piece);
+            }
+        }
+        self.sixel_spare = updated;
         self.retire_sixel_images(removed, events);
+    }
+}
+
+// Only join rectangles with identical texture origins. A bounding box
+// across an erased gap would resurrect pixels under newly written text.
+fn merge_raster(a: &mut TerminalImagePlacement, b: &TerminalImagePlacement) -> bool {
+    if a.id != b.id || a.line != b.line { return false; }
+    let x = a.sixel.as_mut().unwrap();
+    let y = b.sixel.as_ref().unwrap();
+    if a.col as i64 + x.column_offset != b.col as i64 + y.column_offset { return false; }
+    if x.clip_top == y.clip_top && x.clip_bottom == y.clip_bottom
+        && (x.clip_left + y.clip_right == a.cols || y.clip_left + x.clip_right == a.cols)
+    {
+        x.clip_left = x.clip_left.min(y.clip_left);
+        x.clip_right = x.clip_right.min(y.clip_right);
+        true
+    } else if x.clip_left == y.clip_left && x.clip_right == y.clip_right
+        && (x.clip_top + y.clip_bottom == a.rows || y.clip_top + x.clip_bottom == a.rows)
+    {
+        x.clip_top = x.clip_top.min(y.clip_top);
+        x.clip_bottom = x.clip_bottom.min(y.clip_bottom);
+        true
+    } else {
+        false
     }
 }
 

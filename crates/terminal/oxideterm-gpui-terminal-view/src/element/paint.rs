@@ -511,7 +511,6 @@ pub(crate) fn paint_terminal_image(
     origin: gpui::Point<Pixels>,
     metrics: &TerminalMetrics,
     window: &mut Window,
-    cx: &mut App,
 ) {
     let mut bounds = Bounds::new(
         origin
@@ -530,6 +529,16 @@ pub(crate) fn paint_terminal_image(
 
     let mut clip = bounds;
     let scale_factor = window.scale_factor();
+    if image.image.snapshot.protocol == oxideterm_terminal_emulator::TerminalImageProtocol::Iterm2 {
+        // The reserved cells are rounded up; paint only the requested pixel extent.
+        bounds.size = native_image_size(
+            size(
+                image.image.snapshot.pixel_width,
+                image.image.snapshot.pixel_height,
+            ),
+            scale_factor,
+        );
+    }
     if let Some(sixel) = &image.image.snapshot.sixel {
         bounds.origin.x += px(sixel.column_offset as f32 * metrics.cell_width_f32());
         bounds.size = native_image_size(
@@ -549,10 +558,6 @@ pub(crate) fn paint_terminal_image(
     }
     if let Some(kitty) = &image.image.snapshot.kitty {
         if let Some(region) = &kitty.unicode {
-            clip.size = size(
-                px(region.cols as f32 * metrics.cell_width_f32()),
-                px(metrics.line_height_f32()),
-            );
             bounds.origin.x -= px(region.col as f32 * metrics.cell_width_f32());
             bounds.origin.y -= px(region.row as f32 * metrics.line_height_f32());
         }
@@ -567,27 +572,30 @@ pub(crate) fn paint_terminal_image(
             kitty.scaled,
             scale_factor,
         );
-        if kitty.unicode.is_none() {
-            clip.origin.y += px(kitty.clip_top as f32 * metrics.line_height_f32());
-            clip.size.height = px((image
-                .image
-                .snapshot
-                .rows
-                .saturating_sub(kitty.clip_top + kitty.clip_bottom))
-                as f32
-                * metrics.line_height_f32());
-        }
-    }
-    let Some(render_image) = &image.image.render_image else {
-        window.paint_quad(fill(bounds, rgba(0x528bff29)));
-        return;
-    };
-    let frame_index = image.image.playback.frame;
-    let next_frame = image.image.playback.next;
-    if let Some(delay) = next_frame.filter(|_| window.is_window_active()) {
-        window.request_animation_frame_after(delay, cx);
+        let (cols, rows) = kitty.unicode.as_ref().map_or(
+            (image.image.snapshot.cols, image.image.snapshot.rows),
+            |r| (r.cols, 1),
+        );
+        clip.origin.x +=
+            px((kitty.column_offset + kitty.clip_left as i64) as f32 * metrics.cell_width_f32());
+        clip.origin.y += px(kitty.clip_top as f32 * metrics.line_height_f32());
+        clip.size.width = px(
+            cols.saturating_sub(kitty.clip_left + kitty.clip_right) as f32
+                * metrics.cell_width_f32(),
+        );
+        clip.size.height = px(
+            rows.saturating_sub(kitty.clip_top + kitty.clip_bottom) as f32
+                * metrics.line_height_f32(),
+        );
     }
     window.with_content_mask(Some(gpui::ContentMask { bounds: clip }), |window| {
+        let Some(render_image) = &image.image.render_image else {
+            if image.image.snapshot.placeholder {
+                window.paint_quad(fill(bounds, rgba(0x528bff29)));
+            }
+            return;
+        };
+        let frame_index = image.image.playback.frame;
         if let Some(sixel) = &image.image.snapshot.sixel
             && let Some([r, g, b]) = sixel.background_rgb()
         {

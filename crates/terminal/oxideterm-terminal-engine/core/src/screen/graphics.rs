@@ -20,6 +20,9 @@ pub const SIXEL_MAX_DIMENSION: u32 = 1_000_000;
 
 #[derive(Clone, Debug)]
 pub enum GraphicsGridChange {
+    Geometry { cols: usize, rows: usize, cells: (u16, u16) },
+    Page { alternate: bool, page: usize },
+    TrimPages { last: usize },
     ScrollRect { alternate: bool, top: i32, bottom: i32, left: usize, right: usize, delta: i32 },
     Erase { alternate: bool, top: i32, bottom: i32, left: usize, right: usize },
     ShiftColumns { alternate: bool, line: i32, start: usize, end: usize, delta: i32 },
@@ -62,7 +65,8 @@ pub enum GraphicsGridChange {
 #[derive(Default)]
 struct State {
     changes: Vec<GraphicsGridChange>,
-    anchors: HashMap<(bool, u64), Point>,
+    anchors: HashMap<(bool, u64), (usize, Point, usize, i32)>,
+    pages: [usize; 2],
     dirty_rows: HashSet<(bool, i32)>,
     // Only live rows are writable. History moves with the scroll transform;
     // the newest retained row suffices to know when the last one expires.
@@ -96,6 +100,10 @@ struct Events {
 pub struct GraphicsGridEvents(Arc<Events>);
 
 impl GraphicsGridEvents {
+    pub fn same_grid(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     fn publish_rows(&self, state: &State) {
         // Collisions only cause a lookup, never a missed update.
         let mask = state.placeholder_rows[usize::from(state.alternate)].iter()
@@ -106,6 +114,12 @@ impl GraphicsGridEvents {
                 || state.placeholder_rows.iter().any(|rows| !rows.is_empty()),
             Ordering::Relaxed,
         );
+    }
+
+    pub fn note_raster(&self, alternate: bool, fixed: bool) {
+        let mask = 1 << usize::from(alternate);
+        self.0.sixel_screens.fetch_or(mask, Ordering::Relaxed);
+        if fixed { self.0.fixed_sixel_screens.fetch_or(mask, Ordering::Relaxed); }
     }
 
     pub fn set_sixel_screens(&self, active: [bool; 2], fixed: [bool; 2]) {
@@ -288,9 +302,44 @@ impl GraphicsGridEvents {
     }
 
     pub fn set_anchor(&self, alternate: bool, serial: u64, point: Option<Point>) {
+        self.update_anchor(alternate, serial, point, None);
+    }
+
+    pub fn set_placement_anchor(
+        &self,
+        alternate: bool,
+        serial: u64,
+        point: Point,
+        cols: usize,
+        rows: usize,
+    ) {
+        self.update_anchor(
+            alternate,
+            serial,
+            Some(point),
+            Some((cols, rows.min(i32::MAX as usize) as i32)),
+        );
+    }
+
+    fn update_anchor(
+        &self,
+        alternate: bool,
+        serial: u64,
+        point: Option<Point>,
+        extent: Option<(usize, i32)>,
+    ) {
         let mut state = self.0.state.lock();
         if let Some(point) = point {
-            state.anchors.insert((alternate, serial), point);
+            let page = state.pages[alternate as usize];
+            let anchor = state
+                .anchors
+                .entry((alternate, serial))
+                .or_insert((page, point, 1, 1));
+            anchor.1 = point;
+            if let Some((cols, rows)) = extent {
+                anchor.2 = cols;
+                anchor.3 = rows;
+            }
         } else {
             state.anchors.remove(&(alternate, serial));
         }
@@ -308,7 +357,21 @@ impl GraphicsGridEvents {
         }
         self.0.dirty_line.store(0, Ordering::Relaxed);
         let mut state = self.0.state.lock();
+        let pages = state.pages;
         match &change {
+            GraphicsGridChange::TrimPages { last } => {
+                state.anchors.retain(|_, (page, ..)| *page <= *last);
+                for page in &mut state.pages {
+                    if *page > *last { *page = 0; }
+                }
+            }
+            GraphicsGridChange::Page { alternate, page } => {
+                state.pages[*alternate as usize] = *page;
+                state.placeholder_rows[*alternate as usize].clear();
+                state.dirty_rows.retain(|(screen, _)| screen != alternate);
+                self.0.rescan.store(true, Ordering::Relaxed);
+                self.publish_rows(&state);
+            }
             GraphicsGridChange::Erase {
                 alternate,
                 top,
@@ -378,11 +441,11 @@ impl GraphicsGridEvents {
                     state.newest_history = newest;
                     self.publish_rows(&state);
                 }
-                state.anchors.retain(|(screen, _), point| {
-                    if screen != alternate {
+                state.anchors.retain(|(screen, _), (page, point, _, height)| {
+                    if *page != pages[*screen as usize] || screen != alternate {
                         return true;
                     }
-                    if (*history && *delta < 0) || (*start <= point.line.0 && point.line.0 < *end) {
+                    if (*history && *delta < 0) || (*start <= point.line.0 && point.line.0.saturating_add(*height) <= *end) {
                         point.line.0 = point.line.0.saturating_add(*delta);
                     }
                     point.line.0 >= *topmost
@@ -411,11 +474,15 @@ impl GraphicsGridEvents {
                 if self.has_placeholders() {
                     state.dirty_rows.extend((*top..*bottom).map(|line| (*alternate, line)));
                 }
-                state.anchors.retain(|(screen, _), point| {
-                    if screen != alternate || !(*top..*bottom).contains(&point.line.0)
-                        || !(*left..*right).contains(&point.column.0) { return true; }
+                state.anchors.retain(|(screen, _), (page, point, width, height)| {
+                    if *page != pages[*screen as usize] || screen != alternate
+                        || point.line.0 < *top || point.line.0.saturating_add(*height) > *bottom
+                        || point.column.0 < *left || point.column.0.saturating_add(*width) > *right { return true; }
                     point.line.0 = point.line.0.saturating_add(*delta);
-                    (*top..*bottom).contains(&point.line.0)
+                    if point.line.0 >= *bottom || point.line.0.saturating_add(*height) <= *top { return false; }
+                    *height = point.line.0.saturating_add(*height).min(*bottom) - point.line.0.max(*top);
+                    point.line.0 = point.line.0.max(*top);
+                    true
                 });
             }
             GraphicsGridChange::Screen { alternate, clear_alternate } => {
@@ -433,9 +500,16 @@ impl GraphicsGridEvents {
                     GraphicsGridChange::TrimHistory { topmost } => *topmost,
                     _ => 0,
                 };
-                state.anchors.retain(|(screen, _), point| *screen || point.line.0 >= top);
+                state.anchors.retain(|(screen, _), (page, point, ..)| *screen || *page != 0 || point.line.0 >= top);
                 state.newest_history = state.newest_history.filter(|&line| line >= top);
                 state.dirty_rows.retain(|(screen, line)| *screen || *line >= top);
+                self.publish_rows(&state);
+            }
+            GraphicsGridChange::DropImages { .. } => {
+                state.anchors.clear();
+                state.dirty_rows.clear();
+                state.placeholder_rows = Default::default();
+                state.newest_history = None;
                 self.publish_rows(&state);
             }
             GraphicsGridChange::Reset => {
@@ -447,6 +521,7 @@ impl GraphicsGridEvents {
                 state.sixel_size = None;
                 state.anchors.clear();
                 state.alternate = false;
+                state.pages = [0; 2];
                 state.dirty_rows.clear();
                 state.placeholder_rows = Default::default();
                 state.newest_history = None;
@@ -485,12 +560,12 @@ impl GraphicsGridEvents {
     }
 
     pub(super) fn anchors(&self, alternate: bool) -> Vec<(u64, Point)> {
-        self.0
-            .state
-            .lock()
-            .anchors
-            .iter()
-            .filter_map(|((screen, id), point)| (*screen == alternate).then_some((*id, *point)))
+        let state = self.0.state.lock();
+        let active = state.pages[alternate as usize];
+        state.anchors.iter()
+            .filter_map(|((screen, id), (page, point, ..))| {
+                (*screen == alternate && *page == active).then_some((*id, *point))
+            })
             .collect()
     }
 
@@ -565,7 +640,7 @@ impl<T> super::Term<T> {
         let Some(events) = &self.graphics_events else {
             return;
         };
-        if !events.has_placeholders() {
+        if !events.has_placeholders() && !events.0.rescan.load(Ordering::Relaxed) {
             return;
         }
         events.0.dirty_line.store(0, Ordering::Relaxed);

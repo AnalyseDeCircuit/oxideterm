@@ -287,6 +287,7 @@ impl TerminalPane {
         }
         self.long_line_view.anchor = view.anchor;
         self.long_line_view.snapshot = Some(view.to_terminal_snapshot(self.snapshot.generation));
+        view.images = Vec::new();
         // Selection-only captures keep the same physical-to-logical mapping.
         if self.long_line_view.clipped.is_some()
             && self.long_line_view.viewport.as_ref().is_none_or(|old| {

@@ -13,16 +13,17 @@ impl GraphicsIngress {
         runs: Vec<PlaceholderRun>,
         events: &mut Vec<TerminalGraphicsEvent>,
     ) {
+        let page = self.pages[alternate as usize];
         if self
             .placeholder_rows
-            .get(&(alternate, line))
+            .get(&(alternate, page, line))
             .is_some_and(|old| {
                 old.len() == runs.len() && old.iter().zip(&runs).all(|(a, b)| a.run == *b)
             })
         {
             return;
         }
-        if let Some(old) = self.placeholder_rows.remove(&(alternate, line)) {
+        if let Some(old) = self.placeholder_rows.remove(&(alternate, page, line)) {
             self.placeholder_count = self.placeholder_count.saturating_sub(old.len());
             for item in old {
                 if let Some(grid) = &self.grid_events {
@@ -55,15 +56,16 @@ impl GraphicsIngress {
                     IndexedPlaceholder { run, serial }
                 })
                 .collect();
-            self.placeholder_rows.insert((alternate, line), indexed);
+            self.placeholder_rows.insert((alternate, page, line), indexed);
         }
-        self.dirty_rows.insert((alternate, line));
+        self.dirty_rows.insert((alternate, page, line));
     }
 
     fn placeholder_placement(
         &self,
         alternate: bool,
         line: i32,
+        page: usize,
         item: &IndexedPlaceholder,
     ) -> Option<TerminalImagePlacement> {
         let id = *self.kitty_wire_ids.get(&(alternate, item.run.image))?;
@@ -71,7 +73,8 @@ impl GraphicsIngress {
             .kitty_placements
             .prototypes
             .get(&(id, item.run.placement))?];
-        if item.run.image_col >= prototype.cols || item.run.image_row >= prototype.rows {
+        if prototype.kitty.as_ref()?.page != page
+            || item.run.image_col >= prototype.cols || item.run.image_row >= prototype.rows {
             return None;
         }
         let mut placement = prototype.clone();
@@ -79,6 +82,7 @@ impl GraphicsIngress {
         placement.col = item.run.col;
         let kitty = placement.kitty.as_mut()?;
         kitty.serial = item.serial;
+        kitty.page = page;
         kitty.virtual_placement = false;
         kitty.hidden = false;
         kitty.unicode = Some(KittyPlaceholderRegion {
@@ -107,10 +111,10 @@ impl GraphicsIngress {
         }
         let mut retained = std::collections::HashSet::new();
         let changed = std::mem::take(&mut self.dirty_rows);
-        let mut update = |this: &mut Self, alternate: bool, line: i32| {
-            if let Some(runs) = this.placeholder_rows.get(&(alternate, line)) {
+        let mut update = |this: &mut Self, alternate: bool, page: usize, line: i32| {
+            if let Some(runs) = this.placeholder_rows.get(&(alternate, page, line)) {
                 for run in runs {
-                    if let Some(placement) = this.placeholder_placement(alternate, line, run) {
+                    if let Some(placement) = this.placeholder_placement(alternate, line, page, run) {
                         if full {
                             retained.insert(run.serial);
                         }
@@ -123,12 +127,12 @@ impl GraphicsIngress {
             }
         };
         if full {
-            for (screen, line) in self.placeholder_rows.keys().copied().collect::<Vec<_>>() {
-                update(self, screen, line);
+            for (screen, page, line) in self.placeholder_rows.keys().copied().collect::<Vec<_>>() {
+                update(self, screen, page, line);
             }
         } else {
-            for (screen, line) in changed {
-                update(self, screen, line);
+            for (screen, page, line) in changed {
+                update(self, screen, page, line);
             }
         }
         if full {
@@ -152,7 +156,7 @@ impl GraphicsIngress {
             events.push(TerminalGraphicsEvent::Delete { id: Some(id) });
         }
         if let Some(grid) = &self.grid_events {
-            for ((alternate, _), runs) in &self.placeholder_rows {
+            for ((alternate, _, _), runs) in &self.placeholder_rows {
                 for run in runs {
                     grid.set_anchor(*alternate, run.serial, None);
                 }
@@ -175,16 +179,16 @@ impl GraphicsIngress {
         history: bool,
     ) {
         let rows = std::mem::take(&mut self.placeholder_rows);
-        for ((screen, mut line), runs) in rows {
+        for ((screen, page, mut line), runs) in rows {
             let moved =
-                screen == alternate && ((history && delta < 0) || (start <= line && line < end));
+                screen == alternate && page == self.pages[alternate as usize] && ((history && delta < 0) || (start <= line && line < end));
             if moved {
                 line = line.saturating_add(delta);
             }
             let retained = !moved
                 || (line >= topmost && ((history && delta < 0) || line >= start && line < end));
             if retained {
-                self.placeholder_rows.insert((screen, line), runs);
+                self.placeholder_rows.insert((screen, page, line), runs);
             } else if let Some(grid) = &self.grid_events {
                 for run in runs {
                     grid.set_anchor(screen, run.serial, None);
@@ -201,9 +205,9 @@ impl GraphicsIngress {
         columns: usize,
     ) {
         let rows = std::mem::take(&mut self.placeholder_rows);
-        for ((screen, line), runs) in rows {
-            if screen != alternate {
-                self.placeholder_rows.insert((screen, line), runs);
+        for ((screen, page, line), runs) in rows {
+            if screen != alternate || page != self.pages[alternate as usize] {
+                self.placeholder_rows.insert((screen, page, line), runs);
                 continue;
             }
             for item in runs {
@@ -237,7 +241,7 @@ impl GraphicsIngress {
                         );
                     }
                     self.placeholder_rows
-                        .entry((alternate, row))
+                        .entry((alternate, page, row))
                         .or_default()
                         .push(IndexedPlaceholder { run, serial });
                     remaining -= count;

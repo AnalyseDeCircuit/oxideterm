@@ -35,6 +35,10 @@ impl<T> Term<T> {
             .max(1)
     }
 
+    pub fn visible_graphics_page(&self) -> usize {
+        self.dec.pages.visible
+    }
+
     pub(in crate::screen) fn visible_page(&self) -> &Grid<Cell> {
         let pages = &self.dec.pages;
         if pages.visible == pages.active {
@@ -66,16 +70,33 @@ impl<T> Term<T> {
 
     pub(in crate::screen) fn resize_pages(&mut self, rows: usize, cols: usize) {
         let last = (262_144 / rows.saturating_mul(cols).max(1)).min(5);
+        let alt = self.mode.contains(TermMode::ALT_SCREEN);
         if self.dec.pages.active > last || self.dec.inactive.active > last {
             self.restore_first_page();
+            self.record_graphics_change(graphics::GraphicsGridChange::TrimPages { last: 0 });
+        } else if last < 5 && [&self.dec.pages, &self.dec.inactive].iter()
+            .any(|p| p.stored.iter().any(|(id, _, _)| *id > last))
+        {
+            self.record_graphics_change(graphics::GraphicsGridChange::TrimPages { last });
         }
-        for pages in [&mut self.dec.pages, &mut self.dec.inactive] {
+        for (alternate, pages) in [(alt, &mut self.dec.pages), (!alt, &mut self.dec.inactive)] {
             pages.stored.retain(|(id, _, _)| *id <= last);
             if pages.visible > last {
                 pages.visible = pages.active;
             }
             for (id, grid, bottom) in &mut pages.stored {
-                grid.resize(*id == 0, rows, cols);
+                if let Some(events) = &self.graphics_events {
+                    // Inactive DEC pages resize independently of the two live grids.
+                    events.record(graphics::GraphicsGridChange::Page { alternate, page: *id });
+                    let points = events.anchors(alternate).into_iter()
+                        .map(|(serial, point)| (serial, grid.logical_position(point)))
+                        .collect::<Vec<_>>();
+                    grid.resize(*id == 0, rows, cols);
+                    if !points.is_empty() { events.reflow(alternate, grid, &points); }
+                    events.record(graphics::GraphicsGridChange::Page { alternate, page: pages.active });
+                } else {
+                    grid.resize(*id == 0, rows, cols);
+                }
                 *bottom = (*bottom).min(rows);
             }
         }
@@ -91,6 +112,10 @@ impl<T> Term<T> {
         if self.dec.pages.active == page {
             return;
         }
+        self.capture_graphics_placeholders();
+        self.record_graphics_change(graphics::GraphicsGridChange::Page {
+            alternate: self.mode.contains(TermMode::ALT_SCREEN), page,
+        });
         let rows = self.screen_lines();
         let cols = self.columns();
         let pages = &mut self.dec.pages;

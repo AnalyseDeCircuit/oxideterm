@@ -1390,7 +1390,10 @@ impl SshParser {
     }
 
     pub(super) fn clear_buffer(&mut self) {
-        let term = self.display_term();
+        if self.tmux_display.clear_active_buffer() {
+            return;
+        }
+        let term = self.term.clone();
         let mut term = term.lock();
         clear_terminal_buffer(&mut term);
         self.graphics.clear();

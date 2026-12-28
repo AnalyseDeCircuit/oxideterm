@@ -311,8 +311,64 @@ mod tests {
     }
 
     #[test]
+    fn osc1337_multipart_preserves_pixels_and_only_places_inline_files() {
+        let payload = BASE64.encode(one_pixel_png());
+        let mut ingress = GraphicsIngress::new(GraphicsOptions::default());
+        for flags in ["", "inline=0"] {
+            let packet = format!("\x1b]1337;File={flags}:{payload}\x07");
+            let result = ingress.advance(packet.as_bytes(), cursor());
+            assert!(result.events.is_empty() && result.terminal_bytes.is_empty());
+        }
+        let (a, b) = payload.split_at(7);
+        let packet = format!(
+            "\x1b]1337;MultipartFile=inline=1;width=2;height=3;doNotMoveCursor=1\x07\x1b]1337;FilePart={a}\x07\x1b]1337;FilePart={b}\x1b\\"
+        );
+        for byte in packet.as_bytes().chunks(1) {
+            assert!(ingress.advance(byte, cursor()).events.is_empty());
+        }
+        let result = ingress.advance(b"\x1b]1337;FileEnd\x07", cursor());
+        assert!(result.terminal_bytes.is_empty());
+        assert!(
+            result
+                .events
+                .iter()
+                .any(|e| matches!(e, TerminalGraphicsEvent::ImageReady(i)
+            if i.rgba.as_ref() == [255,0,0,255] && (i.width,i.height)==(1,1)))
+        );
+        assert!(
+            result
+                .events
+                .iter()
+                .any(|e| matches!(e,TerminalGraphicsEvent::Place(p)
+            if (p.cols,p.rows,p.pixel_width,p.pixel_height)==(2,1,20,20)))
+        );
+        ingress.advance(packet.as_bytes(), cursor());
+        ingress.reset_stream();
+        assert!(
+            ingress
+                .advance(b"\x1b]1337;FileEnd\x07", cursor())
+                .events
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn osc_payload_batches_preserve_opaque_bytes_and_split_terminators() {
-        let payload: Vec<_> = (0..=255).filter(|byte| !matches!(byte, 0x07 | 0x1b)).collect();
+        // CAN and SUB abort the frame instead of becoming title bytes.
+        for cancel in [0x18, 0x1a] {
+            let mut wire = b"before\x1b]2;cancel".to_vec();
+            wire.push(cancel);
+            wire.extend_from_slice(b"after\x1b]2;ok\x1b\\");
+            for split in 0..=wire.len() {
+                let mut ingress = GraphicsIngress::new(GraphicsOptions::default());
+                let mut output = ingress.advance(&wire[..split], cursor()).terminal_bytes;
+                output.extend(ingress.advance(&wire[split..], cursor()).terminal_bytes);
+                assert_eq!(output, b"beforeafter\x1b]2;ok\x1b\\", "cancel={cancel}, split={split}");
+            }
+        }
+        let payload: Vec<_> = (0..=255)
+            .filter(|byte| !matches!(byte, 0x07 | 0x18 | 0x1a | 0x1b))
+            .collect();
         for terminator in [b"\x07".as_slice(), b"\x1b\\"] {
             let mut input = b"before\x1b]2;".to_vec();
             input.extend_from_slice(&payload);
@@ -320,8 +376,8 @@ mod tests {
             input.extend_from_slice(b"after\x1b[31mred\x1b[0m");
             let mut expected = b"before\x1b]2;".to_vec();
             expected.extend_from_slice(&payload);
-            // The existing graphics ingress canonicalizes forwarded OSC endings to BEL.
-            expected.extend_from_slice(b"\x07after\x1b[31mred\x1b[0m");
+            expected.extend_from_slice(terminator);
+            expected.extend_from_slice(b"after\x1b[31mred\x1b[0m");
             for split in 0..=input.len() {
                 let mut ingress = GraphicsIngress::new(GraphicsOptions::default());
                 let mut terminal = Vec::new();

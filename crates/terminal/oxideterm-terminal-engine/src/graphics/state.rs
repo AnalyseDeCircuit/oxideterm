@@ -1,6 +1,12 @@
 //! Retained image data and screen-relative placements. Snapshot readers
 //! borrow a coherent view; only the ordered protocol owner can mutate it.
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 use oxideterm_terminal_graphics::{
     TerminalGraphicsEvent, TerminalImageData, TerminalImageId, TerminalImagePlacement,
@@ -53,6 +59,7 @@ impl GraphicsTarget<'_> {
 }
 
 pub struct GraphicsView<'a> {
+    spans: &'a OnceLock<Vec<(i64, i64)>>,
     pub images: &'a HashMap<TerminalImageId, Arc<TerminalImageData>>,
     pub placements: &'a [TerminalImagePlacement],
     pub alternate_screen: bool,
@@ -61,7 +68,8 @@ pub struct GraphicsView<'a> {
 pub struct TerminalGraphicsState {
     report_error: fn(&str),
     images: HashMap<TerminalImageId, Arc<TerminalImageData>>,
-    next_image_version: u64,
+    composed_ids: HashMap<TerminalImageId, TerminalImageId>,
+    spans: OnceLock<Vec<(i64, i64)>>,
     placements: Vec<TerminalImagePlacement>,
     newest_serial: u64,
     alternate_screen: bool,
@@ -72,7 +80,8 @@ impl Default for TerminalGraphicsState {
         Self {
             report_error: |_| {},
             images: HashMap::new(),
-            next_image_version: 1,
+            composed_ids: HashMap::new(),
+            spans: OnceLock::new(),
             placements: Vec::new(),
             newest_serial: 0,
             alternate_screen: false,
@@ -98,6 +107,7 @@ impl TerminalGraphicsState {
             | TerminalGraphicsEvent::SixelCursor { .. } => None,
             TerminalGraphicsEvent::ImageReady(mut image) => {
                 if self.images.contains_key(&image.id) {
+                    self.spans.take();
                     self.placements.retain(|placement| placement.id != image.id);
                 }
                 image.version = self.allocate_image_version();
@@ -110,6 +120,7 @@ impl TerminalGraphicsState {
                 None
             }
             TerminalGraphicsEvent::Place(placement) => {
+                self.spans.take();
                 let serial = placement_serial(&placement);
                 if serial.is_some_and(|s| s > self.newest_serial) {
                     self.newest_serial = serial.unwrap();
@@ -131,6 +142,7 @@ impl TerminalGraphicsState {
                 None
             }
             TerminalGraphicsEvent::DeletePlacement { serial } => {
+                self.spans.take();
                 self.placements.retain(|p| {
                     p.kitty.as_ref().is_none_or(|k| k.serial != serial)
                         && p.sixel.as_ref().is_none_or(|s| s.serial != serial)
@@ -138,6 +150,7 @@ impl TerminalGraphicsState {
                 None
             }
             TerminalGraphicsEvent::Delete { id } => {
+                self.spans.take();
                 if let Some(id) = id {
                     self.remove_image(id);
                     self.placements.retain(|placement| placement.id != id);
@@ -147,6 +160,7 @@ impl TerminalGraphicsState {
                 None
             }
             TerminalGraphicsEvent::DeletePlacements { id } => {
+                self.spans.take();
                 self.placements.retain(|placement| {
                     placement.protocol != TerminalImageProtocol::Kitty
                         || id.is_some_and(|id| placement.id != id)
@@ -190,6 +204,7 @@ impl TerminalGraphicsState {
         }
         // Replacing a placement moves it to the end. Only its last event in this
         // uninterrupted run matters, but keep the wire order of those last events.
+        self.spans.take();
         let mut last = HashMap::with_capacity(events.len());
         let mut existing = false;
         for (i, event) in events.iter().enumerate() {
@@ -217,6 +232,8 @@ impl TerminalGraphicsState {
     }
 
     pub fn clear(&mut self) {
+        self.spans.take();
+        self.composed_ids.clear();
         self.images.clear();
         self.placements.clear();
     }
@@ -227,8 +244,14 @@ impl TerminalGraphicsState {
         let map_overhead = self.images.capacity()
             * (std::mem::size_of::<TerminalImageId>()
                 + std::mem::size_of::<Arc<TerminalImageData>>());
-        let placement_bytes =
-            self.placements.capacity() * std::mem::size_of::<TerminalImagePlacement>();
+        let placement_bytes = self.placements.capacity()
+            * std::mem::size_of::<TerminalImagePlacement>()
+            + self
+                .spans
+                .get()
+                .map_or(0, |v| v.capacity() * std::mem::size_of::<(i64, i64)>())
+            + self.composed_ids.capacity()
+                * std::mem::size_of::<(TerminalImageId, TerminalImageId)>();
         let mut image_bytes = 0usize;
         for image in self.images.values() {
             image_bytes =
@@ -245,14 +268,23 @@ impl TerminalGraphicsState {
     }
 
     fn allocate_image_version(&mut self) -> u64 {
-        // A global content revision avoids retaining a tombstone for every image id ever seen.
-        let version = self.next_image_version;
-        self.next_image_version = self.next_image_version.wrapping_add(1).max(1);
-        version
+        // Replay seeks and PTY replacement may recreate the owner inside a live pane.
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// A pane-local wire id stays interned until deletion, not just until it scrolls off screen.
+    pub fn composed_id(&mut self, id: TerminalImageId) -> TerminalImageId {
+        static NEXT: AtomicU64 = AtomicU64::new(u64::MAX);
+        *self
+            .composed_ids
+            .entry(id)
+            .or_insert_with(|| TerminalImageId(NEXT.fetch_sub(1, Ordering::Relaxed)))
     }
 
     pub fn view(&self) -> GraphicsView<'_> {
         GraphicsView {
+            spans: &self.spans,
             images: &self.images,
             placements: &self.placements,
             alternate_screen: self.alternate_screen,
@@ -260,6 +292,7 @@ impl TerminalGraphicsState {
     }
 
     fn remove_image(&mut self, id: TerminalImageId) {
+        self.composed_ids.remove(&id);
         self.images.remove(&id);
     }
 }
@@ -271,34 +304,135 @@ fn placement_serial(p: &TerminalImagePlacement) -> Option<u64> {
         .or_else(|| p.sixel.as_ref().map(|s| s.serial))
 }
 
+impl TerminalImageSnapshot {
+    /// Clip in viewport cells without resampling pixels or changing the scale.
+    pub fn clip_to_cells(&mut self, top: usize, bottom: usize, width: usize) -> bool {
+        let y = self.row as i64 - self.clipped_rows as i64;
+        let (left, right, above, below, offset, cols, rows) = if let Some(s) = &mut self.sixel {
+            (
+                &mut s.clip_left,
+                &mut s.clip_right,
+                &mut s.clip_top,
+                &mut s.clip_bottom,
+                s.column_offset,
+                self.cols,
+                self.rows,
+            )
+        } else if let Some(k) = &mut self.kitty {
+            let (cols, rows) = k
+                .unicode
+                .as_ref()
+                .map_or((self.cols, self.rows), |r| (r.cols, 1));
+            (
+                &mut k.clip_left,
+                &mut k.clip_right,
+                &mut k.clip_top,
+                &mut k.clip_bottom,
+                k.column_offset,
+                cols,
+                rows,
+            )
+        } else {
+            return self.col < width && y < bottom as i64 && y + self.rows as i64 > top as i64;
+        };
+        let x = self.col as i64 + offset;
+        *left = (*left).max((-x).max(0) as usize);
+        *right = (*right).max((x + cols as i64 - width as i64).max(0) as usize);
+        *above = (*above).max((top as i64 - y).max(0) as usize);
+        *below = (*below).max((y + rows as i64 - bottom as i64).max(0) as usize);
+        *left + *right < cols && *above + *below < rows
+    }
+}
+
 impl GraphicsView<'_> {
     pub fn visible_images(&self, display_offset: usize, rows: usize) -> Vec<TerminalImageSnapshot> {
+        self.visible_images_in(display_offset, rows, usize::MAX, 0)
+    }
+
+    pub fn visible_images_in(
+        &self,
+        display_offset: usize,
+        rows: usize,
+        cols: usize,
+        page: usize,
+    ) -> Vec<TerminalImageSnapshot> {
+        self.images_from(-(display_offset as i64), rows, cols, page)
+    }
+
+    pub fn images_from(
+        &self,
+        first: i64,
+        rows: usize,
+        cols: usize,
+        page: usize,
+    ) -> Vec<TerminalImageSnapshot> {
+        const BLOCK: usize = 64;
+        if self.placements.is_empty() {
+            return Vec::new();
+        }
+        // Keep wire order and include tall images whose origins are outside the viewport.
+        let spans = (self.placements.len() > BLOCK).then(|| {
+            self.spans.get_or_init(|| {
+                self.placements
+                    .chunks(BLOCK)
+                    .map(|chunk| {
+                        chunk.iter().fold((i64::MAX, i64::MIN), |(lo, hi), p| {
+                            let y = i64::from(p.line);
+                            (lo.min(y), hi.max(y + p.rows as i64))
+                        })
+                    })
+                    .collect()
+            })
+        });
         self.placements
-            .iter()
+            .chunks(BLOCK)
+            .enumerate()
+            .filter(|(i, _)| spans.is_none_or(|s| s[*i].0 < first + rows as i64 && s[*i].1 > first))
+            .flat_map(|(_, chunk)| chunk)
             .filter_map(|placement| {
                 if placement.alternate_screen != self.alternate_screen {
                     return None;
                 }
-                if placement
-                    .kitty
-                    .as_ref()
-                    .is_some_and(|k| k.virtual_placement || k.hidden)
-                {
-                    return None;
-                }
-                let signed_row =
-                    i64::from(placement.line) + display_offset.min(i64::MAX as usize) as i64;
-                let visible_rows = if placement
-                    .kitty
-                    .as_ref()
-                    .is_some_and(|k| k.unicode.is_some())
-                {
-                    1
-                } else {
-                    placement.rows
-                };
-                if signed_row >= rows as i64
-                    || signed_row.saturating_add(visible_rows.min(i64::MAX as usize) as i64) <= 0
+                let signed_row = i64::from(placement.line) - first;
+                let (left, right, top, bottom, offset, width, height) =
+                    if let Some(k) = &placement.kitty {
+                        if k.virtual_placement || k.hidden || k.page != page {
+                            return None;
+                        }
+                        let (w, h) = k
+                            .unicode
+                            .as_ref()
+                            .map_or((placement.cols, placement.rows), |r| (r.cols, 1));
+                        (
+                            k.clip_left,
+                            k.clip_right,
+                            k.clip_top,
+                            k.clip_bottom,
+                            k.column_offset,
+                            w,
+                            h,
+                        )
+                    } else if let Some(s) = &placement.sixel {
+                        if s.page != page {
+                            return None;
+                        }
+                        (
+                            s.clip_left,
+                            s.clip_right,
+                            s.clip_top,
+                            s.clip_bottom,
+                            s.column_offset,
+                            placement.cols,
+                            placement.rows,
+                        )
+                    } else {
+                        (0, 0, 0, 0, 0, placement.cols, placement.rows)
+                    };
+                let x = placement.col as i64 + offset;
+                if signed_row + top as i64 >= rows as i64
+                    || signed_row + height.saturating_sub(bottom) as i64 <= 0
+                    || x + left as i64 >= cols.min(i64::MAX as usize) as i64
+                    || x + width.saturating_sub(right) as i64 <= 0
                 {
                     return None;
                 }

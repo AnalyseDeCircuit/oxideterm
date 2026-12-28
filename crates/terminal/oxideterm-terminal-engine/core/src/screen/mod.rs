@@ -457,13 +457,41 @@ impl<T> Term<T> {
     where
         T: EventListener,
     {
-        for _ in 0..rows {
-            self.linefeed();
+        if rows != 0 && !self.dec.writing_status {
+            self.flush_pending_grapheme_prepend();
+            self.clear_grapheme_state();
+            let line = self.grid.cursor.point.line;
+            let margin = self.scroll_region.end;
+            let bottom = if line < margin { margin.0 as usize } else { self.page_lines() };
+            let distance = bottom.saturating_sub(line.0 as usize + 1);
+            self.damage_cursor();
+            self.grid.cursor.point.line += rows.min(distance);
+            if line < margin && self.horizontal.contains(&self.grid.cursor.point.column.0) {
+                let height = ((margin - self.scroll_region.start).0 as usize).max(1);
+                // Cursor motion beyond the scrolling area is implementation-defined.
+                // Bound work even for a one-line margin and an extremely tall raster.
+                let mut scroll = rows.saturating_sub(distance).min(height.saturating_mul(64));
+                while scroll != 0 {
+                    let n = scroll.min(height);
+                    self.scroll_up(n);
+                    scroll -= n;
+                }
+            }
         }
         self.damage_cursor();
         self.grid.cursor.point.column = Column(column.min(self.columns().saturating_sub(1)));
         self.grid.cursor.input_needs_wrap = false;
         self.damage_cursor();
+    }
+
+    pub fn graphics_position(&self) -> Point {
+        self.grid.cursor.point
+    }
+
+    pub(crate) fn discard_graphics(&self) {
+        self.record_graphics_change(graphics::GraphicsGridChange::DropImages {
+            alternate: self.mode.contains(TermMode::ALT_SCREEN),
+        });
     }
 
     pub fn capture_sixel_background(&self) {
@@ -1029,6 +1057,11 @@ impl<T> Term<T> {
             self.clear_grapheme_state();
         }
         let old_pixels = mem::replace(&mut self.cell_pixels, size.cell_pixels());
+        if old_pixels != self.cell_pixels || old_cols != num_cols || old_lines != num_lines {
+            self.record_graphics_change(graphics::GraphicsGridChange::Geometry {
+                cols: num_cols, rows: num_lines, cells: self.cell_pixels,
+            });
+        }
         if old_cols == num_cols && old_lines == num_lines {
             if old_pixels != self.cell_pixels || old_area != self.area_pixels {
                 self.report_geometry();

@@ -254,36 +254,141 @@ impl PartialEq for TerminalImageData {
 }
 impl Eq for TerminalImageData {}
 
-/// Metadata-only updates can share the frame table with prior snapshots.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct TerminalImageFrames(Arc<Vec<TerminalImageFrame>>);
-impl std::ops::Deref for TerminalImageFrames {
-    type Target = Vec<TerminalImageFrame>;
-    fn deref(&self) -> &Self::Target {
-        &self.0
+/// Completed blocks are immutable across snapshots. Appending a frame only
+/// copies the right spine and the last small block, never the full animation.
+#[derive(Clone, Debug, Default)]
+pub struct TerminalImageFrames {
+    root: Option<Arc<FrameBlock>>,
+    len: usize,
+}
+
+#[derive(Clone, Debug)]
+enum FrameBlock {
+    Leaf(Vec<TerminalImageFrame>),
+    Branch(TerminalImageFrames, TerminalImageFrames),
+}
+
+impl TerminalImageFrames {
+    pub fn len(&self) -> usize { self.len }
+    pub fn is_empty(&self) -> bool { self.len == 0 }
+
+    pub fn capacity(&self) -> usize {
+        match self.root.as_deref() {
+            None => 0,
+            Some(FrameBlock::Leaf(v)) => v.capacity(),
+            Some(FrameBlock::Branch(left, right)) => left.capacity() + right.capacity(),
+        }
+    }
+
+    pub fn push(&mut self, frame: TerminalImageFrame) {
+        const BLOCK: usize = 32;
+        if self.len >= BLOCK && self.len.is_power_of_two() {
+            let full = std::mem::take(self);
+            self.len = full.len;
+            self.root = Some(Arc::new(FrameBlock::Branch(full, Self::default())));
+        }
+        let root = self.root.get_or_insert_with(|| Arc::new(FrameBlock::Leaf(Vec::new())));
+        match Arc::make_mut(root) {
+            FrameBlock::Leaf(v) => v.push(frame),
+            FrameBlock::Branch(_, right) => right.push(frame),
+        }
+        self.len += 1;
+    }
+
+    fn slice_at(&self, i: usize) -> &[TerminalImageFrame] {
+        if i >= self.len { return &[]; }
+        match self.root.as_deref().unwrap() {
+            FrameBlock::Leaf(v) => &v[i..],
+            FrameBlock::Branch(left, right) => {
+                if i < left.len { left.slice_at(i) } else { right.slice_at(i - left.len) }
+            }
+        }
+    }
+
+    pub fn get(&self, i: usize) -> Option<&TerminalImageFrame> {
+        self.slice_at(i).first()
+    }
+
+    pub fn get_mut(&mut self, i: usize) -> Option<&mut TerminalImageFrame> {
+        if i >= self.len { return None; }
+        match Arc::make_mut(self.root.as_mut()?) {
+            FrameBlock::Leaf(v) => v.get_mut(i),
+            FrameBlock::Branch(left, right) => {
+                if i < left.len { left.get_mut(i) } else { right.get_mut(i - left.len) }
+            }
+        }
+    }
+
+    pub fn remove(&mut self, i: usize) -> TerminalImageFrame {
+        // Deletion renumbers subsequent frames. Keep earlier snapshots intact.
+        let mut frames: Vec<_> = self.iter().cloned().collect();
+        let removed = frames.remove(i);
+        *self = frames.into();
+        removed
+    }
+
+    pub fn iter(&self) -> TerminalFrameIter<'_> {
+        TerminalFrameIter { frames: self, next: 0, tail: &[] }
     }
 }
-impl std::ops::DerefMut for TerminalImageFrames {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        Arc::make_mut(&mut self.0)
+
+impl PartialEq for TerminalImageFrames {
+    fn eq(&self, other: &Self) -> bool {
+        self.len == other.len && self.iter().eq(other.iter())
     }
+}
+impl Eq for TerminalImageFrames {}
+
+impl std::ops::Index<usize> for TerminalImageFrames {
+    type Output = TerminalImageFrame;
+    fn index(&self, i: usize) -> &Self::Output { self.get(i).unwrap() }
+}
+impl std::ops::IndexMut<usize> for TerminalImageFrames {
+    fn index_mut(&mut self, i: usize) -> &mut Self::Output { self.get_mut(i).unwrap() }
 }
 impl From<Vec<TerminalImageFrame>> for TerminalImageFrames {
     fn from(v: Vec<TerminalImageFrame>) -> Self {
-        Self(Arc::new(v))
+        if v.len() <= 32 {
+            Self { len: v.len(), root: (!v.is_empty()).then(|| Arc::new(FrameBlock::Leaf(v))) }
+        } else {
+            v.into_iter().collect()
+        }
     }
 }
 impl FromIterator<TerminalImageFrame> for TerminalImageFrames {
     fn from_iter<I: IntoIterator<Item = TerminalImageFrame>>(it: I) -> Self {
-        Vec::from_iter(it).into()
+        let mut frames = Self::default();
+        for frame in it { frames.push(frame); }
+        frames
     }
 }
+
+pub struct TerminalFrameIter<'a> {
+    frames: &'a TerminalImageFrames,
+    next: usize,
+    tail: &'a [TerminalImageFrame],
+}
+
+impl<'a> Iterator for TerminalFrameIter<'a> {
+    type Item = &'a TerminalImageFrame;
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.tail.is_empty() { self.tail = self.frames.slice_at(self.next); }
+        let (frame, tail) = self.tail.split_first()?;
+        self.tail = tail;
+        self.next += 1;
+        Some(frame)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let remaining = self.frames.len - self.next;
+        (remaining, Some(remaining))
+    }
+}
+impl ExactSizeIterator for TerminalFrameIter<'_> {}
 impl<'a> IntoIterator for &'a TerminalImageFrames {
     type Item = &'a TerminalImageFrame;
-    type IntoIter = std::slice::Iter<'a, TerminalImageFrame>;
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter()
-    }
+    type IntoIter = TerminalFrameIter<'a>;
+    fn into_iter(self) -> Self::IntoIter { self.iter() }
 }
 
 #[derive(Clone, Debug)]
@@ -340,6 +445,9 @@ pub struct TerminalImagePlacement {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SixelPlacement {
+    sizing: Option<ItermSizing>,
+    // Sixel and inline iTerm images share cell-aligned raster damage and anchors.
+    pub page: usize,
     pub serial: u64,
     pub fixed: bool,
     pub clip_top: usize,
@@ -363,10 +471,15 @@ impl SixelPlacement {
 /// Protocol placement identity is independent of the shared pixel resource.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct KittyPlacement {
+    explicit_cols: bool,
+    explicit_rows: bool,
+    pub page: usize,
     pub serial: u64,
     pub id: u32,
     pub offset_x: u32,
     pub offset_y: u32,
+    pub clip_left: usize,
+    pub clip_right: usize,
     pub scaled: bool,
     pub virtual_placement: bool,
     pub parent: Option<(TerminalImageId, u32, i32, i32)>,
@@ -466,6 +579,9 @@ pub enum GraphicsError {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum ParserState {
+    DcsHeader(Vec<u8>),
+    Forward(u8),
+    ForwardEsc,
     Ground,
     Esc,
     SyncStart(usize),
@@ -475,10 +591,28 @@ enum ParserState {
     DcsEsc(Vec<u8>),
     Apc(Vec<u8>),
     ApcEsc(Vec<u8>),
-    DiscardString { osc: bool, escape: bool },
+    DiscardString { osc: bool, pending: u8 },
+    DiscardEsc,
+}
+
+/// Sampled after the preceding terminal span has updated DEC modes.
+#[derive(Clone, Copy)]
+pub struct GraphicsContext {
+    pub cursor: GraphicsCursor,
+    pub c1: bool,
+    pub vt52: bool,
+    pub substitute: bool,
+}
+
+impl From<GraphicsCursor> for GraphicsContext {
+    fn from(cursor: GraphicsCursor) -> Self {
+        // Standalone graphics consumers have no display to render SUB.
+        Self { cursor, c1: true, vt52: false, substitute: false }
+    }
 }
 
 pub struct GraphicsIngress {
+    utf8_wire: bool,
     options: GraphicsOptions,
     state: ParserState,
     utf8_remaining: u8,
@@ -486,22 +620,26 @@ pub struct GraphicsIngress {
     next_image_id: u64,
     // Continuations have no stream ID; only one transfer can be pending.
     kitty_chunks: Option<Box<KittyChunkAssembly>>,
+    // iTerm2 parts have no transaction ID and are local to this stream.
+    iterm_parts: Option<(Zeroizing<Vec<u8>>, web_time::Instant)>,
     kitty_images: HashMap<TerminalImageId, TerminalImageData>,
     kitty_numbers: HashMap<(bool, u32), Vec<TerminalImageId>>,
     kitty_wire_ids: HashMap<(bool, u32), TerminalImageId>,
     kitty_placements: KittyPlacements,
+    alternate_anonymous: std::collections::HashSet<TerminalImageId>,
     wire_by_image: HashMap<TerminalImageId, (bool, u32)>,
     next_wire: [u32; 2],
     number_by_image: HashMap<TerminalImageId, (bool, u32)>,
     placeholder_count: usize,
-    dirty_rows: std::collections::HashSet<(bool, i32)>,
+    dirty_rows: std::collections::HashSet<(bool, usize, i32)>,
     sixel_spare: Vec<TerminalImagePlacement>,
     sixel_placements: Vec<TerminalImagePlacement>,
     sixel_state: Option<Box<SixelState>>,
     next_placement_serial: u64,
     grid_events: Option<oxideterm_terminal_engine_core::screen::graphics::GraphicsGridEvents>,
     alternate_screen: bool,
-    placeholder_rows: HashMap<(bool, i32), Vec<IndexedPlaceholder>>,
+    pages: [usize; 2],
+    placeholder_rows: HashMap<(bool, usize, i32), Vec<IndexedPlaceholder>>,
     placeholder_rendered: RenderedPlaceholders,
     placeholders_changed: bool,
     placeholder_index_incomplete: bool,
@@ -509,9 +647,11 @@ pub struct GraphicsIngress {
     storage_bytes: usize,
     sync_buffer: Option<Zeroizing<Vec<u8>>>,
     sync_deadline: Option<web_time::Instant>,
+    upload_deadline: Option<web_time::Instant>,
 }
 
 struct KittyChunkAssembly {
+    action: KittyAction,
     params: HashMap<String, String>,
     encoded_len: usize,
     tail: Zeroizing<[u8; 4]>,

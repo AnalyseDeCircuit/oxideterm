@@ -4,6 +4,8 @@ use oxideterm_terminal_engine_core::ansi::synchronized::{
 
 use oxideterm_terminal_engine_core::stream::Verbatim;
 
+const UPLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
 // Sync replay and reconstructed controls can borrow local storage for one
 // callback. The proof, when present, describes that exact terminal segment.
 type OrderedEmit<'cb> =
@@ -37,9 +39,13 @@ fn sync_marker(buffer: &[u8], bytes: &[u8]) -> Option<(usize, bool)> {
 
 /// Leave ordinary CSI in the borrowed text span. Partial prefixes must
 /// reach the state machine so the next packet can complete a sync marker.
-fn terminal_span(bytes: &[u8], pending: u8) -> usize {
+fn terminal_span(bytes: &[u8], pending: u8, utf8: bool) -> usize {
     let mut i = 0;
-    while let Some(offset) = memchr::memchr3(0x1b, 0x90, 0x9f, &bytes[i..]) {
+    while let Some(offset) = if utf8 {
+        memchr::memchr3(0x1b, 0x90, 0x9f, &bytes[i..])
+    } else {
+        memchr::memchr(0x1b, &bytes[i..])
+    } {
         i += offset;
         if bytes[i] != 0x1b {
             if utf8_tail_pending(&bytes[..i], pending) == 0 {
@@ -60,10 +66,10 @@ fn terminal_span(bytes: &[u8], pending: u8) -> usize {
                 if matched == SYNC_BEGIN.len() || matched == suffix.len() {
                     return i;
                 }
-                i += matched + 1;
+                i += matched;
             }
             None | Some(b']' | b'P' | b'_') => return i,
-            _ => i += 2,
+            _ => i += 1,
         }
     }
     bytes.len()
@@ -88,7 +94,6 @@ fn complete_graphics_string(bytes: &[u8]) -> Option<&[u8]> {
 }
 
 struct PlacementOptions {
-    move_cursor: bool,
     cols: Option<usize>,
     rows: Option<usize>,
     source_x: u32,
@@ -154,6 +159,8 @@ impl GraphicsIngress {
         self.state = ParserState::Ground;
         self.utf8_remaining = 0;
         self.kitty_chunks = None;
+        self.iterm_parts = None;
+        self.upload_deadline = None;
         self.sync_buffer = None;
         self.sync_deadline = None;
     }
@@ -161,15 +168,18 @@ impl GraphicsIngress {
     pub fn new(options: GraphicsOptions) -> Self {
         Self {
             options,
+            utf8_wire: true,
             state: ParserState::Ground,
             utf8_remaining: 0,
             opaque_osc: false,
             next_image_id: u64::from(u32::MAX) + 1,
             kitty_chunks: None,
+            iterm_parts: None,
             kitty_images: HashMap::new(),
             kitty_numbers: HashMap::new(),
             kitty_wire_ids: HashMap::new(),
             kitty_placements: Default::default(),
+            alternate_anonymous: Default::default(),
             wire_by_image: HashMap::new(),
             next_wire: [1; 2],
             number_by_image: HashMap::new(),
@@ -181,6 +191,7 @@ impl GraphicsIngress {
             next_placement_serial: 1,
             grid_events: None,
             alternate_screen: false,
+            pages: [0; 2],
             placeholder_rows: HashMap::new(),
             placeholder_rendered: RenderedPlaceholders::default(),
             placeholders_changed: false,
@@ -189,6 +200,7 @@ impl GraphicsIngress {
             storage_bytes: 0,
             sync_buffer: None,
             sync_deadline: None,
+            upload_deadline: None,
         }
     }
 
@@ -265,24 +277,30 @@ impl GraphicsIngress {
         F: FnMut(TerminalGraphicsSegment<'_>),
         C: FnMut() -> GraphicsCursor,
     {
-        self.advance_ordered_inner(bytes, &mut |segment, _| emit(segment), &mut cursor, false);
+        self.advance_ordered_inner(bytes, &mut |segment, _| emit(segment), &mut || cursor().into(), false, false);
     }
 
     /// Local echo shares placements but must never complete a peer escape or
     /// become part of a delayed peer frame subsequently sent to a recorder.
-    pub fn advance_local(
-        &mut self, bytes: &[u8], emit: &mut OrderedEmit<'_>, mut cursor: impl FnMut() -> GraphicsCursor,
+    pub fn advance_local<C: Into<GraphicsContext>>(
+        &mut self, bytes: &[u8], emit: &mut OrderedEmit<'_>, mut cursor: impl FnMut() -> C,
     ) {
         let state = std::mem::replace(&mut self.state, ParserState::Ground);
         let remaining = std::mem::take(&mut self.utf8_remaining);
-        let chunks = std::mem::take(&mut self.kitty_chunks);
+        let chunks = self.kitty_chunks.take();
+        let iterm = self.iterm_parts.take();
+        let opaque = std::mem::take(&mut self.opaque_osc);
+        let upload = self.upload_deadline.take();
         let frame = self.sync_buffer.take();
         let deadline = self.sync_deadline.take();
-        self.advance_ordered_inner(bytes, emit, &mut cursor, false);
+        self.advance_ordered_inner(bytes, emit, &mut || cursor().into(), false, false);
         self.commit_synchronized(emit, &mut cursor);
         self.state = state;
         self.utf8_remaining = remaining;
         self.kitty_chunks = chunks;
+        self.iterm_parts = iterm;
+        self.opaque_osc = opaque;
+        self.upload_deadline = upload;
         self.sync_buffer = frame;
         self.sync_deadline = deadline;
     }
@@ -306,7 +324,7 @@ impl GraphicsIngress {
                 return false;
             }
             if bytes[i] != 0x1b {
-                return utf8_tail_pending(&bytes[..i], self.utf8_remaining) == 0;
+                return self.utf8_wire && utf8_tail_pending(&bytes[..i], self.utf8_remaining) == 0;
             }
             let suffix = &bytes[i..];
             match suffix.get(1) {
@@ -329,21 +347,22 @@ impl GraphicsIngress {
 
     /// A failed preflight left the stream untouched; resume ordered parsing
     /// directly rather than running the same probe again under the grid lock.
-    pub fn advance_after_probe(
+    pub fn advance_after_probe<C: Into<GraphicsContext>>(
         &mut self,
         bytes: &[u8],
         emit: &mut OrderedEmit<'_>,
-        mut cursor: impl FnMut() -> GraphicsCursor,
+        mut cursor: impl FnMut() -> C,
     ) {
-        self.advance_ordered_inner(bytes, emit, &mut cursor, true);
+        self.advance_ordered_inner(bytes, emit, &mut || cursor().into(), true, false);
     }
 
     fn advance_ordered_inner(
         &mut self,
         bytes: &[u8],
         emit: &mut OrderedEmit<'_>,
-        mut cursor: &mut dyn FnMut() -> GraphicsCursor,
+        cursor: &mut dyn FnMut() -> GraphicsContext,
         probed: bool,
+        replaying: bool,
     ) {
         self.emit_grid_changes(emit);
         if !self.options.enabled {
@@ -351,6 +370,7 @@ impl GraphicsIngress {
             return;
         }
 
+        self.expire_upload();
         if self.sync_deadline.is_some_and(|deadline| deadline <= web_time::Instant::now()) {
             self.commit_synchronized(emit, cursor);
         }
@@ -373,17 +393,21 @@ impl GraphicsIngress {
                 let available = (SYNC_LIMIT - buffer.len()).min(bytes.len() - index);
                 let chunk = &bytes[index..index + available];
                 if let Some((through, begin)) = sync_marker(buffer, chunk) {
-                    if through >= SYNC_BEGIN.len() {
+                    if begin {
+                        // Keep the ESC boundary: on replay it cancels any partial string.
+                        buffer.extend_from_slice(&chunk[..through]);
+                    } else if through >= SYNC_BEGIN.len() {
                         buffer.extend_from_slice(&chunk[..through - SYNC_BEGIN.len()]);
                     } else {
                         let retained = buffer.len() - (SYNC_BEGIN.len() - through);
                         buffer.truncate(retained);
                     }
                     index += through;
-                    if begin {
+                    if begin && buffer.len() < SYNC_LIMIT {
                         self.sync_deadline = Some(web_time::Instant::now() + SYNC_TIMEOUT);
                     } else {
                         self.commit_synchronized(emit, cursor);
+                        self.cancel_partial(emit);
                     }
                 } else {
                     buffer.extend_from_slice(chunk);
@@ -394,31 +418,76 @@ impl GraphicsIngress {
                 }
                 continue;
             }
-            // Leave the first control and the byte that crosses the admission
-            // limit to advance_byte. Each string kind has its own stop set.
-            if matches!(self.state, ParserState::Osc(_) | ParserState::Apc(_) | ParserState::Dcs(_)) {
+            // A non-graphic string streams into the core; a rejected string
+            // uses the same framing without retaining or delivering its data.
+            if let ParserState::Forward(pending) | ParserState::DiscardString { pending, .. } = self.state {
+                let forward = matches!(self.state, ParserState::Forward(_));
+                let osc = matches!(self.state, ParserState::DiscardString { osc: true, .. });
+                let tail = &bytes[index..];
+                let mut end = memchr::memchr3(0x18, 0x1a, 0x1b, tail).unwrap_or(tail.len());
+                if osc {
+                    end = memchr::memchr(7, &tail[..end]).unwrap_or(end);
+                }
+                if self.utf8_wire && cursor().c1 {
+                    end = raw_st(&tail[..end], pending).unwrap_or(end);
+                }
+                let escape = tail.get(end) == Some(&0x1b);
+                let len = end + usize::from(end < tail.len() && !escape);
+                if forward && len > 0 {
+                    emit(TerminalGraphicsSegment::Terminal(tail[..len].into()), None);
+                } else if !forward && tail.get(end) == Some(&0x1a) && cursor().substitute {
+                    emit(TerminalGraphicsSegment::Terminal(tail[end..=end].into()), None);
+                }
+                self.state = if escape {
+                    if forward { ParserState::ForwardEsc } else { ParserState::DiscardEsc }
+                } else if end == tail.len() {
+                    let pending = utf8_tail_pending(tail, pending);
+                    if forward { ParserState::Forward(pending) } else { ParserState::DiscardString { osc, pending } }
+                } else {
+                    ParserState::Ground
+                };
+                index += len + usize::from(escape);
+                continue;
+            }
+            if matches!(self.state, ParserState::Osc(_) | ParserState::Dcs(_))
+                || matches!(&self.state, ParserState::Apc(data) if !data.is_empty())
+            {
                 let remaining = encoded_storage_limit()
-                    .saturating_sub(1)
+                    .saturating_sub(2)
                     .saturating_sub(parser_state_len(&self.state));
                 let run = &bytes[index..index + remaining.min(bytes.len() - index)];
                 let osc = matches!(self.state, ParserState::Osc(_));
-                let (data, stop): (&mut Vec<u8>, _) = match &mut self.state {
-                    ParserState::Osc(data) => (data, memchr::memchr2(7, 0x1b, run)),
-                    ParserState::Apc(data) => (data, memchr::memchr3(0x18, 0x1a, 0x1b, run)),
-                    ParserState::Dcs(data) => {
-                        let esc = memchr::memchr(0x1b, run);
-                        let before = &run[..esc.unwrap_or(run.len())];
-                        (data, memchr::memchr3(0x18, 0x1a, 0x9c, before).or(esc))
-                    }
+                let data = match &mut self.state {
+                    ParserState::Osc(data) => &mut **data,
+                    ParserState::Apc(data) | ParserState::Dcs(data) => data,
                     _ => unreachable!(),
                 };
-                let end = stop.unwrap_or(run.len());
-                let len = if osc && self.opaque_osc {
-                    end
-                } else {
+                let mut end = memchr::memchr3(0x18, 0x1a, 0x1b, run).unwrap_or(run.len());
+                if osc {
+                    end = memchr::memchr(7, &run[..end]).unwrap_or(end);
+                }
+                let len = if self.utf8_wire && cursor().c1 && !(osc && self.opaque_osc) {
                     raw_st(&run[..end], utf8_tail_pending(data, 0)).unwrap_or(end)
-                };
+                } else { end };
                 if len != 0 {
+                    // Check the header once, before a malformed command can
+                    // allocate an image-sized buffer. The leading G is not a field.
+                    if !osc && data.first() == Some(&b'G')
+                        && data.len() <= KITTY_HEADER_LIMIT + 1
+                        && data.len() + len > KITTY_HEADER_LIMIT + 1
+                        && !data.contains(&b';')
+                        && !run[..KITTY_HEADER_LIMIT + 2 - data.len()].contains(&b';')
+                    {
+                        self.kitty_chunks = None;
+                        self.state = ParserState::DiscardString {
+                            osc: false, pending: utf8_tail_pending(&run[..len], 0),
+                        };
+                        index += len;
+                        emit(TerminalGraphicsSegment::Event(TerminalGraphicsEvent::Error(
+                            GraphicsError::InvalidCommand.to_string(),
+                        )), None);
+                        continue;
+                    }
                     data.extend_from_slice(&run[..len]);
                     index += len;
                     continue;
@@ -426,7 +495,7 @@ impl GraphicsIngress {
             }
             if matches!(self.state, ParserState::Ground) {
                 let remaining = &bytes[index..];
-                let len = terminal_span(remaining, self.utf8_remaining);
+                let len = terminal_span(remaining, self.utf8_remaining, self.utf8_wire);
                 if len != 0 {
                     emit(TerminalGraphicsSegment::Terminal(remaining[..len].into()), None);
                     index += len;
@@ -437,13 +506,26 @@ impl GraphicsIngress {
                 }
                 self.utf8_remaining = 0;
                 let tail = &bytes[index..];
+                // Without a live DEC mode, a trailing ESC needs no cursor
+                // sample until we know that the next packet contains an image.
+                if tail == [0x1b] && self.grid_events.is_none() {
+                    self.state = ParserState::Esc;
+                    break;
+                }
+                let context = cursor();
+                if context.vt52 || (tail[0] != 0x1b && !context.c1) {
+                    let n = if tail[0] == 0x1b { tail.len().min(2) } else { 1 };
+                    emit(TerminalGraphicsSegment::Terminal(tail[..n].into()), None);
+                    index += n;
+                    continue;
+                }
                 if let Some(wire) = complete_graphics_string(tail) {
                     self.emit_grid_changes(emit);
                     let data = &wire[2..wire.len() - 2];
                     if wire[1] == b'P' && self.options.sixel && looks_like_sixel(data) {
-                        self.emit_sixel(wire, cursor(), &mut result);
+                        self.emit_sixel(wire, context.cursor, &mut result);
                     } else if wire[1] == b'_' && self.options.kitty && data.starts_with(b"G") {
-                        self.dispatch_kitty(&data[1..], cursor(), &mut result);
+                        self.dispatch_kitty(&data[1..], context.cursor, &mut result);
                     } else {
                         emit(TerminalGraphicsSegment::Terminal(wire.into()), None);
                     }
@@ -476,9 +558,15 @@ impl GraphicsIngress {
                 let _ = cursor();
                 self.emit_grid_changes(emit);
             }
-            self.advance_byte(bytes[index], &mut cursor, &mut result, emit);
+            self.advance_byte(bytes[index], cursor, &mut result, emit, replaying);
             self.emit_result(&mut result, emit);
             index += 1;
+        }
+
+        if !bytes.is_empty() && matches!(self.state, ParserState::Apc(_) | ParserState::ApcEsc(_)) {
+            self.upload_deadline = Some(web_time::Instant::now() + UPLOAD_TIMEOUT);
+        } else if self.kitty_chunks.is_none() && !matches!(self.state, ParserState::Apc(_) | ParserState::ApcEsc(_)) {
+            self.upload_deadline = None;
         }
 
         if self.grid_events.is_some() {
@@ -520,6 +608,9 @@ impl GraphicsIngress {
         let shrink_pixels = limits.pixel_limit < self.options.pixel_limit;
         let shrink_storage = limits.storage_limit_mb < self.options.storage_limit_mb;
         self.options.set_limits(limits);
+        if shrink_storage || shrink_pixels {
+            self.iterm_parts = None;
+        }
         if !shrink_pixels && !shrink_storage {
             return Vec::new();
         }
@@ -553,8 +644,33 @@ impl GraphicsIngress {
         events
     }
 
+    pub fn set_utf8_wire(&mut self, utf8: bool) {
+        self.utf8_wire = utf8;
+    }
+
     pub fn sync_deadline(&self) -> Option<web_time::Instant> {
-        self.sync_deadline
+        self.sync_deadline.into_iter().chain(self.upload_deadline)
+            .chain(self.iterm_parts.as_ref().map(|(_, deadline)| *deadline)).min()
+    }
+
+    pub fn expire_upload(&mut self) -> bool {
+        if self.upload_deadline.is_none() && self.iterm_parts.is_none() { return false; }
+        let now = web_time::Instant::now();
+        let retired = self.iterm_parts.take_if(|(_, deadline)| *deadline <= now).is_some();
+        if !self.upload_deadline.is_some_and(|d| d <= now) {
+            return retired;
+        }
+        self.upload_deadline = None;
+        self.kitty_chunks = None;
+        // Do not expose the remainder of a timed-out payload as shell input.
+        match &self.state {
+            ParserState::Apc(data) => {
+                self.state = ParserState::DiscardString { osc: false, pending: utf8_tail_pending(data, 0) };
+            }
+            ParserState::ApcEsc(_) => self.state = ParserState::DiscardEsc,
+            _ => (),
+        }
+        true
     }
 
     fn account_image_event(&mut self, event: &TerminalGraphicsEvent) {
@@ -606,6 +722,7 @@ impl GraphicsIngress {
 
     fn clear_image_indexes(&mut self) {
         self.next_wire = [1; 2];
+        self.alternate_anonymous.clear();
         self.number_by_image.clear();
         self.wire_by_image.clear();
         self.placeholder_rendered.clear();
@@ -619,6 +736,12 @@ impl GraphicsIngress {
             let next = &mut self.next_wire[screen as usize];
             *next = (*next).min(wire);
         }
+        self.alternate_anonymous.remove(&id);
+        self.forget_number(id);
+        self.forget_placements(id);
+    }
+
+    fn forget_number(&mut self, id: TerminalImageId) {
         if let Some(number) = self.number_by_image.remove(&id)
             && let Some(ids) = self.kitty_numbers.get_mut(&number)
         {
@@ -627,6 +750,9 @@ impl GraphicsIngress {
                 self.kitty_numbers.remove(&number);
             }
         }
+    }
+
+    fn forget_placements(&mut self, id: TerminalImageId) {
         if self.kitty_placements.counts.contains_key(&id) {
             self.kitty_placements.retain(|p| {
                 if p.id == id
@@ -692,40 +818,73 @@ impl GraphicsIngress {
     }
 
     /// Commit a pending frame in wire order when the stream ends or its deadline expires.
-    pub fn commit_synchronized(
+    pub fn commit_synchronized<C: Into<GraphicsContext>>(
         &mut self,
         emit: &mut OrderedEmit<'_>,
-        cursor: &mut dyn FnMut() -> GraphicsCursor,
+        cursor: &mut dyn FnMut() -> C,
     ) {
         self.sync_deadline = None;
         if let Some(buffer) = self.sync_buffer.take() {
             // The scoped callback cannot retain a reference beyond this replay.
-            self.advance_ordered_inner(&buffer, emit, cursor, false);
+            self.advance_ordered_inner(&buffer, emit, &mut || cursor().into(), false, true);
         }
     }
 
-    fn advance_byte<C>(
-        &mut self, byte: u8, cursor: &mut C, result: &mut GraphicsAdvance, emit: &mut OrderedEmit<'_>,
-    )
-    where
-        C: FnMut() -> GraphicsCursor,
-    {
+    fn cancel_partial(&mut self, emit: &mut OrderedEmit<'_>) {
+        match std::mem::replace(&mut self.state, ParserState::Ground) {
+            ParserState::Apc(_) | ParserState::ApcEsc(_) => {
+                self.kitty_chunks = None;
+                self.upload_deadline = None;
+            }
+            ParserState::Osc(_) | ParserState::OscEsc(_) => self.iterm_parts = None,
+            ParserState::Forward(_) | ParserState::ForwardEsc => {
+                emit(TerminalGraphicsSegment::Terminal(b"\x18".as_slice().into()), None);
+            }
+            _ => (),
+        }
+        self.utf8_remaining = 0;
+    }
+
+    fn advance_byte(
+        &mut self, byte: u8, cursor: &mut dyn FnMut() -> GraphicsContext,
+        result: &mut GraphicsAdvance, emit: &mut OrderedEmit<'_>, replaying: bool,
+    ) {
         let state = std::mem::replace(&mut self.state, ParserState::Ground);
-        // Reject before a full buffer's next push doubles its allocation.
-        if parser_state_len(&state) > encoded_storage_limit().saturating_sub(2) {
-            self.state = ParserState::DiscardString {
-                osc: matches!(state, ParserState::Osc(_) | ParserState::OscEsc(_)),
-                escape: byte == 0x1b,
-            };
-            result.events.push(TerminalGraphicsEvent::Error(
-                GraphicsError::StorageLimitExceeded.to_string(),
-            ));
-            return;
+        let c1_st = byte == 0x9c && self.utf8_wire && cursor().c1 && match &state {
+            ParserState::Osc(data) => {
+                if !self.opaque_osc { self.opaque_osc = std::str::from_utf8(data).is_err(); }
+                !self.opaque_osc
+            }
+            ParserState::Dcs(data) | ParserState::Apc(data) => utf8_tail_pending(data, 0) == 0,
+            _ => true,
+        };
+        let osc = matches!(state, ParserState::Osc(_));
+        if matches!(state, ParserState::Dcs(_) | ParserState::Apc(_) | ParserState::DcsHeader(_) | ParserState::Osc(_)) {
+            if matches!(byte, 0x18 | 0x1a) {
+                if matches!(state, ParserState::Apc(_)) { self.kitty_chunks = None; }
+                if osc { self.iterm_parts = None; }
+                if byte == 0x1a && cursor().substitute { result.terminal_bytes.push(byte); }
+                return;
+            }
+            // At the limit the next byte can still be a legal terminator.
+            if parser_state_len(&state) >= encoded_storage_limit().saturating_sub(2)
+                && byte != 0x1b && !c1_st && !(osc && byte == 7)
+            {
+                if matches!(state, ParserState::Apc(_)) { self.kitty_chunks = None; }
+                if osc { self.iterm_parts = None; }
+                self.state = ParserState::DiscardString {
+                    osc, pending: utf8_tail_pending(&[byte], 0),
+                };
+                result.events.push(TerminalGraphicsEvent::Error(
+                    GraphicsError::StorageLimitExceeded.to_string(),
+                ));
+                return;
+            }
         }
         match state {
             ParserState::Ground => match byte {
                 0x1b => self.state = ParserState::Esc,
-                0x90 => self.state = ParserState::Dcs(Vec::new()),
+                0x90 => self.state = ParserState::DcsHeader(b"\x1bP".to_vec()),
                 0x9f => self.state = ParserState::Apc(Vec::new()),
                 _ => result.terminal_bytes.push(byte),
             },
@@ -735,109 +894,91 @@ impl GraphicsIngress {
                     self.opaque_osc = false;
                     self.state = ParserState::Osc(Zeroizing::new(b"\x1b]".to_vec()));
                 }
-                b'P' => self.state = ParserState::Dcs(Vec::new()),
+                b'P' => self.state = ParserState::DcsHeader(b"\x1bP".to_vec()),
                 b'_' => self.state = ParserState::Apc(Vec::new()),
-                _ => {
-                    result.terminal_bytes.push(0x1b);
-                    result.terminal_bytes.push(byte);
-                }
+                0x1b => self.state = ParserState::Esc,
+                _ => emit(TerminalGraphicsSegment::Terminal([0x1b, byte].as_slice().into()), None),
             },
             ParserState::SyncStart(matched) => {
                 if byte != SYNC_BEGIN[matched] {
-                    let mut prefix = [0; SYNC_BEGIN.len()];
-                    prefix[..matched].copy_from_slice(&SYNC_BEGIN[..matched]);
-                    prefix[matched] = byte;
-                    emit(TerminalGraphicsSegment::Terminal(prefix[..=matched].into()), None);
+                    if byte == 0x1b {
+                        self.state = ParserState::Esc;
+                    } else {
+                        let mut prefix = [0; SYNC_BEGIN.len()];
+                        prefix[..matched].copy_from_slice(&SYNC_BEGIN[..matched]);
+                        prefix[matched] = byte;
+                        emit(TerminalGraphicsSegment::Terminal(prefix[..=matched].into()), None);
+                    }
                 } else if matched + 1 == SYNC_BEGIN.len() {
-                    self.sync_buffer = Some(Zeroizing::new(Vec::new()));
-                    self.sync_deadline = Some(web_time::Instant::now() + SYNC_TIMEOUT);
+                    if !replaying {
+                        self.sync_buffer = Some(Zeroizing::new(Vec::new()));
+                        self.sync_deadline = Some(web_time::Instant::now() + SYNC_TIMEOUT);
+                    }
                 } else {
                     self.state = ParserState::SyncStart(matched + 1);
                 }
             }
             ParserState::Osc(mut data) => match byte {
-                // Binary OSC owners retain their original framing. Classify
-                // once, even when the payload contains thousands of C1 bytes.
-                0x9c if std::str::from_utf8(&data).is_err() => {
-                    self.opaque_osc = true;
-                    data.push(byte);
-                    self.state = self.parser_state_or_size_error(ParserState::Osc(data), result);
+                0x07 => self.finish_osc(data, b"\x07", emit, cursor, result),
+                0x9c if c1_st => {
+                    self.finish_osc(data, b"\x1b\\", emit, cursor, result);
                 }
-                0x07 | 0x9c => self.finish_osc(data, emit, cursor, result),
                 0x1b => self.state = ParserState::OscEsc(data),
                 _ => {
                     data.push(byte);
-                    self.state = self.parser_state_or_size_error(ParserState::Osc(data), result);
+                    self.state = ParserState::Osc(data);
                 }
             },
-            ParserState::OscEsc(mut data) => match byte {
-                b'\\' => self.finish_osc(data, emit, cursor, result),
-                _ => {
-                    data.extend_from_slice(&[0x1b, byte]);
-                    emit(TerminalGraphicsSegment::Terminal(data.as_slice().into()), None);
+            ParserState::DcsHeader(mut data) => {
+                if byte == 0x1b {
+                    self.state = ParserState::Esc;
+                } else if !c1_st {
+                    data.push(byte);
+                    if self.options.sixel && byte == b'q' {
+                        self.state = ParserState::Dcs(data);
+                    } else if self.options.sixel && (byte.is_ascii_digit() || byte == b';') && data.len() < SIXEL_HEADER_LIMIT + 2 {
+                        self.state = ParserState::DcsHeader(data);
+                    } else {
+                        emit(TerminalGraphicsSegment::Terminal(data.as_slice().into()), None);
+                        self.state = ParserState::Forward(utf8_tail_pending(&data, 0));
+                    }
                 }
-            },
+            }
             ParserState::Dcs(mut data) => match byte {
-                0x18 | 0x1a => {}
-                0x9c => self.dispatch_dcs(data, cursor(), result),
+                0x9c if c1_st => self.dispatch_dcs(data, cursor().cursor, result),
                 0x1b => self.state = ParserState::DcsEsc(data),
                 _ => {
                     data.push(byte);
-                    self.state = self.parser_state_or_size_error(ParserState::Dcs(data), result);
-                }
-            },
-            ParserState::DcsEsc(data) => match byte {
-                b'\\' => self.dispatch_dcs(data, cursor(), result),
-                _ => {
-                    // ESC starts a new control sequence when it is not the string terminator.
-                    self.state = ParserState::Esc;
-                    self.advance_byte(byte, cursor, result, emit);
+                    self.state = ParserState::Dcs(data);
                 }
             },
             ParserState::Apc(mut data) => match byte {
-                0x9c => self.dispatch_apc(data, cursor(), result),
-                0x18 | 0x1a => {}
+                0x9c if c1_st => self.dispatch_apc(data, cursor().cursor, result),
                 0x1b => self.state = ParserState::ApcEsc(data),
+                _ if data.is_empty() && (!self.options.kitty || byte != b'G') => {
+                    emit(TerminalGraphicsSegment::Terminal([0x1b, b'_', byte].as_slice().into()), None);
+                    self.state = ParserState::Forward(utf8_tail_pending(&[byte], 0));
+                }
                 _ => {
                     data.push(byte);
-                    self.state = self.parser_state_or_size_error(ParserState::Apc(data), result);
+                    self.state = ParserState::Apc(data);
                 }
             },
-            ParserState::ApcEsc(data) => match byte {
-                b'\\' => self.dispatch_apc(data, cursor(), result),
-                _ => {
-                    // A new escape cancels the partial command, just as in
-                    // the byte parser. Never feed its suffix to Kitty.
-                    self.state = ParserState::Esc;
-                    self.advance_byte(byte, cursor, result, emit);
-                }
-            },
-            ParserState::DiscardString { osc, escape } => {
-                if !matches!(byte, 0x18 | 0x1a | 0x9c)
-                    && !(osc && byte == 0x07)
-                    && !(escape && byte == b'\\')
-                {
-                    self.state = ParserState::DiscardString {
-                        osc,
-                        escape: byte == 0x1b,
-                    };
-                }
+            ParserState::Forward(_) | ParserState::DiscardString { .. } => unreachable!(),
+            ParserState::OscEsc(data) if byte == b'\\' => self.finish_osc(data, b"\x1b\\", emit, cursor, result),
+            ParserState::DcsEsc(data) if byte == b'\\' => self.dispatch_dcs(data, cursor().cursor, result),
+            ParserState::ApcEsc(data) if byte == b'\\' => self.dispatch_apc(data, cursor().cursor, result),
+            ParserState::ForwardEsc if byte == b'\\' => {
+                emit(TerminalGraphicsSegment::Terminal(b"\x1b\\".as_slice().into()), None);
             }
-        }
-    }
-
-    fn parser_state_or_size_error(
-        &self,
-        state: ParserState,
-        result: &mut GraphicsAdvance,
-    ) -> ParserState {
-        if parser_state_len(&state) <= encoded_storage_limit() {
-            state
-        } else {
-            result.events.push(TerminalGraphicsEvent::Error(
-                GraphicsError::StorageLimitExceeded.to_string(),
-            ));
-            ParserState::Ground
+            ParserState::DiscardEsc if byte == b'\\' => (),
+            ParserState::OscEsc(_) | ParserState::DcsEsc(_) | ParserState::ApcEsc(_)
+            | ParserState::ForwardEsc | ParserState::DiscardEsc => {
+                self.state = state;
+                self.cancel_partial(emit);
+                self.state = ParserState::Esc;
+                self.advance_byte(byte, cursor, result, emit, replaying);
+            }
         }
     }
 
@@ -850,13 +991,15 @@ impl GraphicsIngress {
     fn finish_osc(
         &mut self,
         mut data: Zeroizing<Vec<u8>>,
+        terminator: &[u8],
         emit: &mut OrderedEmit<'_>,
-        cursor: &mut dyn FnMut() -> GraphicsCursor,
+        cursor: &mut dyn FnMut() -> GraphicsContext,
         result: &mut GraphicsAdvance,
     ) {
-        data.push(7);
+        let end = data.len();
+        data.extend_from_slice(terminator);
         if let Some(frame) = Verbatim::scan_osc(&data) {
-            self.dispatch_osc(frame, &data[2..data.len() - 1], emit, cursor, result);
+            self.dispatch_osc(frame, &data[2..end], emit, cursor, result);
         } else {
             emit(TerminalGraphicsSegment::Terminal(data.as_slice().into()), None);
         }
@@ -867,30 +1010,77 @@ impl GraphicsIngress {
         frame: Verbatim<'_>,
         data: &[u8],
         emit: &mut OrderedEmit<'_>,
-        cursor: &mut dyn FnMut() -> GraphicsCursor,
+        cursor: &mut dyn FnMut() -> GraphicsContext,
         result: &mut GraphicsAdvance,
     ) {
-        if !self.options.iterm2_inline || !data.starts_with(b"1337;File=") {
-            if frame.bytes().ends_with(b"\x07") {
-                emit(TerminalGraphicsSegment::Terminal(frame.bytes().into()), Some(frame));
-            } else {
-                // Forwarding through graphics historically normalizes ST to BEL.
-                let mut wire = Zeroizing::new(Vec::with_capacity(data.len() + 3));
-                wire.extend_from_slice(&frame.bytes()[..data.len() + 2]);
-                wire.push(7);
-                emit(TerminalGraphicsSegment::Terminal(wire.as_slice().into()), Verbatim::scan_osc(&wire));
+        if !self.options.iterm2_inline || !data.starts_with(b"1337;") {
+            emit(
+                TerminalGraphicsSegment::Terminal(frame.bytes().into()),
+                Some(frame),
+            );
+            return;
+        }
+        let data = &data[5..];
+        let completed;
+        let file = if let Some(file) = data.strip_prefix(b"File=") {
+            self.iterm_parts = None;
+            file
+        } else if let Some(header) = data.strip_prefix(b"MultipartFile=") {
+            self.iterm_parts = None;
+            if self.options.storage_limit_mb != 0 && inline_header(header) {
+                let mut parts = Zeroizing::new(header.to_vec());
+                parts.push(b':');
+                self.iterm_parts = Some((parts, web_time::Instant::now() + UPLOAD_TIMEOUT));
             }
             return;
-        }
-
-        if self.options.storage_limit_mb == 0 {
+        } else if let Some(part) = data.strip_prefix(b"FilePart=") {
+            if let Some((parts, deadline)) = &mut self.iterm_parts {
+                let limit = encoded_storage_limit()
+                    .min((self.options.storage_limit_mb as usize).saturating_mul(2 * 1024 * 1024));
+                if parts.len().saturating_add(part.len()) > limit {
+                    self.iterm_parts = None;
+                    result.events.push(TerminalGraphicsEvent::Error(
+                        GraphicsError::StorageLimitExceeded.to_string(),
+                    ));
+                } else {
+                    parts.extend_from_slice(part);
+                    *deadline = web_time::Instant::now() + UPLOAD_TIMEOUT;
+                }
+            }
+            return;
+        } else if data == b"FileEnd" {
+            let Some((parts, _)) = self.iterm_parts.take() else {
+                return;
+            };
+            completed = parts;
+            &completed[..]
+        } else {
+            emit(
+                TerminalGraphicsSegment::Terminal(frame.bytes().into()),
+                Some(frame),
+            );
+            return;
+        };
+        // A missing inline flag requests a download, never an automatic write.
+        if self.options.storage_limit_mb == 0
+            || !memchr::memchr(b':', file).is_some_and(|end| inline_header(&file[..end]))
+        {
             return;
         }
-        match self.decode_iterm2(&data[b"1337;File=".len()..], cursor()) {
-            Ok((image, placement, advance)) => {
+        match self.decode_iterm2(file, cursor().cursor) {
+            Ok((image, placement, move_cursor)) => {
+                let (cols, rows) = (placement.cols, placement.rows);
                 result.events.push(TerminalGraphicsEvent::ImageReady(image));
                 result.events.push(TerminalGraphicsEvent::Place(placement));
-                result.terminal_bytes.extend(advance);
+                if move_cursor {
+                    if self.grid_events.is_some() {
+                        result.events.push(TerminalGraphicsEvent::MoveCursor { cols, rows: rows - 1 });
+                    } else {
+                        // Byte-only consumers have no grid on which to apply movement.
+                        let pos = cursor().cursor;
+                        result.terminal_bytes.extend(advance_bytes(pos.col, cols, rows, pos.cols));
+                    }
+                }
             }
             Err(error) => result
                 .events
@@ -898,25 +1088,9 @@ impl GraphicsIngress {
         }
     }
 
-    fn dispatch_dcs(
-        &mut self,
-        data: Vec<u8>,
-        cursor: GraphicsCursor,
-        result: &mut GraphicsAdvance,
-    ) {
-        if !self.options.sixel || !looks_like_sixel(&data) {
-            result.terminal_bytes.extend_from_slice(b"\x1bP");
-            result.terminal_bytes.extend_from_slice(&data);
-            result.terminal_bytes.extend_from_slice(b"\x1b\\");
-            return;
-        }
-
-        let mut sequence = Vec::with_capacity(data.len() + 4);
-        sequence.extend_from_slice(b"\x1bP");
-        sequence.extend_from_slice(&data);
-        sequence.extend_from_slice(b"\x1b\\");
-
-        self.emit_sixel(&sequence, cursor, result);
+    fn dispatch_dcs(&mut self, mut wire: Vec<u8>, cursor: GraphicsCursor, result: &mut GraphicsAdvance) {
+        wire.extend_from_slice(b"\x1b\\");
+        self.emit_sixel(&wire, cursor, result);
     }
 
     fn emit_sixel(&mut self, sequence: &[u8], cursor: GraphicsCursor, result: &mut GraphicsAdvance) {
@@ -956,7 +1130,7 @@ impl GraphicsIngress {
         &mut self,
         data: &[u8],
         cursor: GraphicsCursor,
-    ) -> Result<(TerminalImageData, TerminalImagePlacement, Vec<u8>), GraphicsError> {
+    ) -> Result<(TerminalImageData, TerminalImagePlacement, bool), GraphicsError> {
         let Some(separator) = memchr::memchr(b':', data) else {
             return Err(GraphicsError::UnsupportedImage);
         };
@@ -974,33 +1148,27 @@ impl GraphicsIngress {
             self.options.pixel_limit,
             self.options.storage_limit_mb,
         )?;
-        let width = params
-            .get("width")
-            .and_then(|value| parse_pixel_size(value, decoded.width));
-        let height = params
-            .get("height")
-            .and_then(|value| parse_pixel_size(value, decoded.height));
-        let mut image = terminal_image_data_from_decoded(
+        let sizing = ItermSizing::parse(&params)?;
+        let (width, height) = sizing.resolve(cursor, decoded.width, decoded.height)?;
+        let image = terminal_image_data_from_decoded(
             self.next_id(),
             TerminalImageProtocol::Iterm2,
             decoded,
             name,
         );
-        image.width = width.unwrap_or(image.width);
-        image.height = height.unwrap_or(image.height);
+        let (cols, rows) = cursor.image_cells(width, height);
         let do_not_move = params
             .get("doNotMoveCursor")
             .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"));
-        let (placement, advance) = self.placement_for_image(
+        let mut placement = self.placement_for_image(
             image.id,
             image.protocol,
-            image.width,
-            image.height,
+            width,
+            height,
             cursor,
             PlacementOptions {
-                move_cursor: !do_not_move,
-                cols: None,
-                rows: None,
+                cols: Some(cols),
+                rows: Some(rows),
                 source_x: 0,
                 source_y: 0,
                 source_width: image.width,
@@ -1008,7 +1176,29 @@ impl GraphicsIngress {
                 z_index: 0,
             },
         );
-        Ok((image, placement, advance))
+        placement.sixel = Some(SixelPlacement {
+            page: self.pages[self.alternate_screen as usize],
+            serial: self.next_placement_serial,
+            fixed: false, clip_top: 0, clip_bottom: 0, clip_left: 0, clip_right: 0,
+            column_offset: 0, background: None, sizing: Some(sizing),
+        });
+        self.register_raster(&placement)?;
+        Ok((image, placement, !do_not_move))
+    }
+
+    fn register_raster(&mut self, placement: &TerminalImagePlacement) -> Result<(), GraphicsError> {
+        enforce_storage_limit(
+            (self.sixel_placements.len() + 1)
+                .saturating_mul(std::mem::size_of::<TerminalImagePlacement>() * 2),
+            MAX_GRAPHICS_METADATA_MB,
+        )?;
+        self.next_placement_serial += 1;
+        if let Some(grid) = &self.grid_events {
+            register_sixel_anchor(grid, placement);
+            grid.note_raster(placement.alternate_screen, placement.sixel.as_ref().unwrap().fixed);
+        }
+        self.sixel_placements.push(placement.clone());
+        Ok(())
     }
 
     fn decode_sixel(
@@ -1047,31 +1237,33 @@ impl GraphicsIngress {
             self.options.storage_limit_mb,
         )?;
         let memory = reserve_pixels(bytes)?;
-        // Preallocate the validated canvas once. The dependency otherwise reallocates
-        // and copies the entire canvas on every horizontal or vertical expansion.
-        let _workspace = reserve_decode_workspace(
-            bytes
-                .saturating_add(sequence.len())
-                .saturating_add(16 * 1024),
-        )?;
-        let private = self
-            .grid_events
-            .as_ref()
-            .and_then(|g| g.sixel_mode(1070))
-            .unwrap_or(true);
-        let mut prepared = String::from("\x1bP9;1q");
-        if !private {
-            for (index, color) in state.colors.iter().enumerate() {
-                if let Some([space, a, b, c]) = color {
-                    let _ = write!(prepared, "#{index};{space};{a};{b};{c}");
+        let private = self.grid_events.as_ref().and_then(|g| g.sixel_mode(1070)).unwrap_or(true);
+        let payload = &sequence[scan.payload..sequence.len() - 2];
+        // Keep the validated canvas prefix for streams that would otherwise
+        // grow and recopy their pixel buffer on every width/height increase.
+        let direct = private && scan.initial_canvas == [scan.width as usize, scan.height as usize];
+        let extra = if direct { 0 } else { payload.len() + 16 * 1024 };
+        let _workspace = reserve_decode_workspace(bytes.saturating_add(extra))?;
+        let mut prepared;
+        let body = if direct {
+            payload
+        } else {
+            let mut header = String::with_capacity(extra);
+            if !private {
+                for (index, color) in state.colors.iter().enumerate() {
+                    if let Some([space, a, b, c]) = color {
+                        let _ = write!(header, "#{index};{space};{a};{b};{c}");
+                    }
                 }
             }
-        }
-        let _ = write!(prepared, "#0\"1;1;{};{}", scan.width, scan.height);
-        let mut prepared = prepared.into_bytes();
-        prepared.extend_from_slice(&sequence[scan.payload..]);
-        let decoded = icy_sixel::SixelImage::decode(&prepared)
-            .map_err(|error| GraphicsError::Decode(error.to_string()))?;
+            let _ = write!(header, "#0\"1;1;{};{}", scan.width, scan.height);
+            prepared = header.into_bytes();
+            prepared.extend_from_slice(payload);
+            prepared.as_slice()
+        };
+        let decoded = icy_sixel::SixelImage::decode_from_dcs(
+            body, icy_sixel::DcsSettings::new(Some(9), Some(1), None),
+        ).map_err(|error| GraphicsError::Decode(error.to_string()))?;
         let width = decoded.width as u32;
         let height = decoded.height as u32;
         if !private {
@@ -1121,14 +1313,13 @@ impl GraphicsIngress {
             animation: TerminalImageAnimationState::default(),
             name: None,
         };
-        let (mut placement, _) = self.placement_for_image(
+        let mut placement = self.placement_for_image(
             image.id,
             image.protocol,
             width,
             display_height,
             image_cursor,
             PlacementOptions {
-                move_cursor: false,
                 cols: None,
                 rows: None,
                 source_x: 0,
@@ -1141,8 +1332,10 @@ impl GraphicsIngress {
         placement.cols = (width as usize).div_ceil(usize::from(cursor.cell_width.max(1)));
         placement.rows = (display_height as usize).div_ceil(usize::from(cursor.cell_height.max(1)));
         placement.sixel = Some(SixelPlacement {
+            page: self.pages[self.alternate_screen as usize],
             serial: self.next_placement_serial,
             fixed,
+            sizing: None,
             clip_top: 0,
             clip_bottom: 0,
             clip_left: 0,
@@ -1157,26 +1350,7 @@ impl GraphicsIngress {
                     ))
             }),
         });
-        self.next_placement_serial += 1;
-        enforce_storage_limit(
-            (self.sixel_placements.len() + 1)
-                .saturating_mul(std::mem::size_of::<TerminalImagePlacement>() * 2),
-            MAX_GRAPHICS_METADATA_MB,
-        )?;
-        if let Some(grid) = &self.grid_events
-            && !fixed
-        {
-            grid.set_anchor(
-                self.alternate_screen,
-                placement.sixel.as_ref().unwrap().serial,
-                Some(oxideterm_terminal_engine_core::index::Point::new(
-                    oxideterm_terminal_engine_core::index::Line(placement.line),
-                    oxideterm_terminal_engine_core::index::Column(placement.col),
-                )),
-            );
-        }
-        self.sixel_placements.push(placement.clone());
-        self.track_sixel_screens();
+        self.register_raster(&placement)?;
         let advance = (!fixed).then_some(TerminalGraphicsEvent::SixelCursor {
             rows: cursor_y.max(display_height as usize - 1)
                 / usize::from(cursor.cell_height.max(1)),
@@ -1415,31 +1589,31 @@ impl GraphicsIngress {
         &self,
         params: &HashMap<String, String>,
         cursor: GraphicsCursor,
-    ) -> Result<(TerminalImagePlacement, Vec<u8>), GraphicsError> {
-        let image_id = params
-            .get("i")
-            .and_then(|value| value.parse::<u64>().ok())
-            .map(TerminalImageId)
-            .ok_or(GraphicsError::UnsupportedImage)?;
-        let image = self
-            .kitty_images
-            .get(&image_id)
-            .ok_or(GraphicsError::UnsupportedImage)?;
+        image_id: TerminalImageId,
+        (width, height): (u32, u32),
+    ) -> Result<TerminalImagePlacement, GraphicsError> {
         if parse_u32(params.get("X")).unwrap_or(0) >= u32::from(cursor.cell_width.max(1))
             || parse_u32(params.get("Y")).unwrap_or(0) >= u32::from(cursor.cell_height.max(1))
-            || parse_u32(params.get("x")).unwrap_or(0) >= image.width
-            || parse_u32(params.get("y")).unwrap_or(0) >= image.height
+            || parse_u32(params.get("x")).unwrap_or(0) >= width
+            || parse_u32(params.get("y")).unwrap_or(0) >= height
         {
             return Err(GraphicsError::InvalidCommand);
         }
-        let mut placement_options =
-            kitty_placement_options(params, image.width, image.height, cursor);
-        placement_options.move_cursor = false;
+        let placement_options =
+            kitty_placement_options(params, width, height, cursor);
+        // Screen placement is independent of decoded pixel admission. Bound
+        // explicit geometry before it can drive scrolling or layout arithmetic.
+        let limit = usize::from(u16::MAX);
+        if placement_options.cols.is_some_and(|n| n > limit)
+            || placement_options.rows.is_some_and(|n| n > limit)
+        {
+            return Err(GraphicsError::InvalidCommand);
+        }
         Ok(self.placement_for_image(
             image_id,
             TerminalImageProtocol::Kitty,
-            image.width,
-            image.height,
+            width,
+            height,
             cursor,
             placement_options,
         ))
@@ -1453,7 +1627,7 @@ impl GraphicsIngress {
         pixel_height: u32,
         cursor: GraphicsCursor,
         options: PlacementOptions,
-    ) -> (TerminalImagePlacement, Vec<u8>) {
+    ) -> TerminalImagePlacement {
         let (cols, rows) = if protocol == TerminalImageProtocol::Kitty {
             (
                 options
@@ -1489,7 +1663,7 @@ impl GraphicsIngress {
                     .clamp(1, cursor.rows.max(1)),
             )
         };
-        let placement = TerminalImagePlacement {
+        TerminalImagePlacement {
             id,
             protocol,
             line: cursor.line,
@@ -1508,13 +1682,7 @@ impl GraphicsIngress {
             kitty: None,
             sixel: None,
             alternate_screen: self.alternate_screen,
-        };
-        let advance = if options.move_cursor {
-            advance_bytes(cursor.col, cols, rows, cursor.cols)
-        } else {
-            Vec::new()
-        };
-        (placement, advance)
+        }
     }
 }
 
@@ -1527,11 +1695,11 @@ fn kitty_placement_options(
     let source = kitty_source_rect(params, image_width, image_height);
     let cols = parse_positive_usize(params.get("c"));
     let rows = parse_positive_usize(params.get("r"));
-    let (cols, rows) = complete_kitty_display_cells(cols, rows, source.2, source.3, cursor);
+    let offsets = (parse_u32(params.get("X")).unwrap_or(0), parse_u32(params.get("Y")).unwrap_or(0));
+    let (cols, rows) = complete_kitty_display_cells(cols, rows, source.2, source.3, offsets, cursor);
     PlacementOptions {
-        move_cursor: !params.get("C").is_some_and(|value| value == "1"),
-        cols,
-        rows,
+        cols: Some(cols),
+        rows: Some(rows),
         source_x: source.0,
         source_y: source.1,
         source_width: source.2,
@@ -1574,28 +1742,35 @@ fn complete_kitty_display_cells(
     rows: Option<usize>,
     source_width: u32,
     source_height: u32,
+    (x, y): (u32, u32),
     cursor: GraphicsCursor,
-) -> (Option<usize>, Option<usize>) {
+) -> (usize, usize) {
+    let cw = u64::from(cursor.cell_width.max(1));
+    let ch = u64::from(cursor.cell_height.max(1));
+    let w = u64::from(source_width.max(1));
+    let h = u64::from(source_height.max(1));
+    let x = u64::from(x);
+    let y = u64::from(y);
+    let cells = |n: u64, d: u64| n.div_ceil(d).clamp(1, u64::from(u16::MAX) + 1) as usize;
+    // Explicit bounds include the cell offset. Round an inferred dimension
+    // only once, after converting the full source ratio into cells.
     match (cols, rows) {
         (Some(cols), None) => {
-            let pixel_width = cols as u64 * u64::from(cursor.cell_width.max(1));
-            let pixel_height = pixel_width.saturating_mul(u64::from(source_height))
-                / u64::from(source_width.max(1));
-            let rows = pixel_height
-                .div_ceil(u64::from(cursor.cell_height.max(1)))
-                .max(1) as usize;
-            (Some(cols), Some(rows))
+            let width = (cols as u64 * cw).saturating_sub(x);
+            (
+                cols,
+                cells(width.saturating_mul(h).saturating_add(y * w), w * ch),
+            )
         }
         (None, Some(rows)) => {
-            let pixel_height = rows as u64 * u64::from(cursor.cell_height.max(1));
-            let pixel_width = pixel_height.saturating_mul(u64::from(source_width))
-                / u64::from(source_height.max(1));
-            let cols = pixel_width
-                .div_ceil(u64::from(cursor.cell_width.max(1)))
-                .max(1) as usize;
-            (Some(cols), Some(rows))
+            let height = (rows as u64 * ch).saturating_sub(y);
+            (
+                cells(height.saturating_mul(w).saturating_add(x * h), h * cw),
+                rows,
+            )
         }
-        both => both,
+        (Some(cols), Some(rows)) => (cols, rows),
+        (None, None) => (cells(w + x, cw), cells(h + y, ch)),
     }
 }
 
@@ -1748,17 +1923,16 @@ fn alpha_blend_protocol_rgba(dest: &mut [u8], source: &[u8]) {
     }
     let dest_alpha = u32::from(dest[3]);
     let inverse_source_alpha = 255 - source_alpha;
-    let out_alpha = source_alpha + dest_alpha * inverse_source_alpha / 255;
-    if out_alpha == 0 {
-        dest.copy_from_slice(&[0, 0, 0, 0]);
-        return;
-    }
+    // Keep alpha in 1/255² units until the final division. Rounding the
+    // denominator first can turn a white channel into 256 before narrowing.
+    let src_weight = source_alpha * 255;
+    let dst_weight = dest_alpha * inverse_source_alpha;
+    let alpha = src_weight + dst_weight;
     for channel in 0..3 {
-        let source_premultiplied = u32::from(source[channel]) * source_alpha;
-        let dest_premultiplied = u32::from(dest[channel]) * dest_alpha * inverse_source_alpha / 255;
-        dest[channel] = ((source_premultiplied + dest_premultiplied) / out_alpha) as u8;
+        let color = u32::from(source[channel]) * src_weight + u32::from(dest[channel]) * dst_weight;
+        dest[channel] = ((color + alpha / 2) / alpha) as u8;
     }
-    dest[3] = out_alpha as u8;
+    dest[3] = ((alpha + 127) / 255) as u8;
 }
 
 fn rects_overlap(ax: u32, ay: u32, bx: u32, by: u32, width: u32, height: u32) -> bool {

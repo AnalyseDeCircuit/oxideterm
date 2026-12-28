@@ -13,7 +13,7 @@ pub fn apply_graphics_terminal_event<T: EventListener>(
     event: &TerminalGraphicsEvent,
 ) {
     if let TerminalGraphicsEvent::MoveCursor { cols, rows } = event {
-        let column = term.grid().cursor.point.column.0.saturating_add(*cols);
+        let column = term.graphics_position().column.0.saturating_add(*cols);
         term.advance_graphics_cursor(*rows, column);
     } else if let TerminalGraphicsEvent::SixelCursor { rows, column } = event {
         term.advance_graphics_cursor(*rows, *column);
@@ -26,12 +26,12 @@ pub fn graphics_cursor_from_term<T: EventListener>(
 ) -> GraphicsCursor {
     term.capture_graphics_placeholders();
     term.capture_sixel_background();
-    let content = term.renderable_content();
-    let line = content.cursor.point.line.0;
+    let point = term.graphics_position();
+    let line = point.line.0;
     GraphicsCursor {
         line,
-        row: viewport_row_for_grid_line(line, content.display_offset).unwrap_or_default(),
-        col: content.cursor.point.column.0,
+        row: viewport_row_for_grid_line(line, term.grid().display_offset()).unwrap_or_default(),
+        col: point.column.0,
         cols: size.cols,
         rows: size.rows,
         cell_width: size.cell_width,

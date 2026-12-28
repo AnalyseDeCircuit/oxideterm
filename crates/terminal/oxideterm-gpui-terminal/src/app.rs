@@ -3389,6 +3389,12 @@ impl TerminalPane {
         self.command_fact_ledger.interrupt_audit_commands();
         self.reset_command_marks_for_terminal_reset();
         self.terminal = next.clone();
+        self.image_cache.reset_session();
+        self.snapshot.images.clear();
+        self.smooth_scroll_snapshot_cache = None;
+        self.command_folding.release_snapshot();
+        self.long_line_view.snapshot = None;
+        self.layout_cache.borrow_mut().clear();
         self.render_transport = Default::default();
         self.ssh_reconnect_generation = self.ssh_reconnect_generation.wrapping_add(1);
         self.sync_terminal_output_events_enabled();
