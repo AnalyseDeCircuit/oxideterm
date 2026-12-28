@@ -64,6 +64,7 @@ pub enum ControlStreamMode {
 #[non_exhaustive]
 pub enum StreamEvent<'a> {
     TerminalOutput(Cow<'a, [u8]>),
+    Passthrough(&'a [u8]),
     ControlModeEntered,
     Control(ControlEvent<'a>),
     ControlModeExited,
@@ -94,6 +95,12 @@ impl Error for ControlStreamError {}
 pub struct ControlStream {
     mode: ControlStreamMode,
     enter_match_bytes: usize,
+    wrapping: bool,
+    string: u8,
+    escaped: bool,
+    pane_stream: bool,
+    envelope: Option<Zeroizing<Vec<u8>>>,
+    discarded: bool,
     entry_probe: Option<Zeroizing<Vec<u8>>>,
     entry_guard: Option<CommandGuard>,
     entry_line_start: usize,
@@ -121,6 +128,12 @@ impl ControlStream {
         Self {
             mode: ControlStreamMode::Terminal,
             enter_match_bytes: 0,
+            wrapping: false,
+            string: 0,
+            escaped: false,
+            pane_stream: false,
+            envelope: None,
+            discarded: false,
             entry_probe: None,
             entry_guard: None,
             entry_line_start: 0,
@@ -134,6 +147,13 @@ impl ControlStream {
         }
     }
 
+    pub fn pane() -> Self {
+        Self {
+            pane_stream: true,
+            ..Self::default()
+        }
+    }
+
     pub fn mode(&self) -> ControlStreamMode {
         self.mode
     }
@@ -142,11 +162,16 @@ impl ControlStream {
     pub fn at_terminal_boundary(&self) -> bool {
         self.mode == ControlStreamMode::Terminal
             && self.enter_match_bytes == 0
+            && self.string == 0
+            && self.envelope.is_none()
             && self.entry_probe.is_none()
     }
 
     /// Release tentative ordinary output only when no further bytes can arrive.
     pub fn finish_terminal(&mut self, mut emit: impl FnMut(&[u8])) -> bool {
+        self.string = 0;
+        self.envelope = None;
+        self.escaped = false;
         if let Some(probe) = self.entry_probe.take() {
             emit(CONTROL_MODE_ENTER);
             emit(&probe);
@@ -155,7 +180,12 @@ impl ControlStream {
             self.parser.reset();
             true
         } else if self.enter_match_bytes != 0 {
-            emit(&CONTROL_MODE_ENTER[..std::mem::take(&mut self.enter_match_bytes)]);
+            let marker = if self.wrapping {
+                WRAPPER
+            } else {
+                CONTROL_MODE_ENTER
+            };
+            emit(&marker[..std::mem::take(&mut self.enter_match_bytes)]);
             true
         } else {
             false
@@ -206,7 +236,7 @@ impl ControlStream {
     }
 
     fn start_probe(&mut self) {
-        self.entry_probe = Some(Zeroizing::new(Vec::new()));
+        self.entry_probe = Some(Zeroizing::new(Vec::with_capacity(64)));
         self.entry_guard = None;
         self.entry_line_start = 0;
         self.parser.reset();
@@ -223,58 +253,163 @@ impl ControlStream {
                 self.advance_entry_probe(input, cursor, emit)?;
                 continue;
             }
+            if self.envelope.is_some() {
+                self.advance_envelope(input, cursor, emit);
+                continue;
+            }
             if self.enter_match_bytes != 0 {
-                let candidate_start = self.enter_match_bytes;
-                let available = input.len() - *cursor;
-                let compare_len = available.min(CONTROL_MODE_ENTER.len() - candidate_start);
-                let continuation =
-                    &CONTROL_MODE_ENTER[candidate_start..candidate_start + compare_len];
-                let input_prefix = &input[*cursor..*cursor + compare_len];
-                let matched = continuation
-                    .iter()
-                    .zip(input_prefix)
-                    .take_while(|(expected, actual)| expected == actual)
-                    .count();
-                self.enter_match_bytes += matched;
-                *cursor += matched;
-
-                if self.enter_match_bytes == CONTROL_MODE_ENTER.len() {
-                    self.enter_match_bytes = 0;
-                    self.start_probe();
-                } else if matched < compare_len {
-                    // The marker is static and no prefix allocation is needed
-                    // when an ANSI escape merely resembles the tmux marker.
+                if self.enter_match_bytes == 2 {
+                    self.wrapping = input[*cursor] == b't';
+                }
+                let marker = if self.wrapping {
+                    WRAPPER
+                } else {
+                    CONTROL_MODE_ENTER
+                };
+                if marker[self.enter_match_bytes] == input[*cursor] {
+                    *cursor += 1;
+                    self.enter_match_bytes += 1;
+                    if self.enter_match_bytes == marker.len() {
+                        self.enter_match_bytes = 0;
+                        if self.string != 0 {
+                            // A complete marker inside an opaque string is payload.
+                            emit(StreamEvent::TerminalOutput(Cow::Borrowed(marker)));
+                        } else if self.wrapping {
+                            self.envelope = Some(Zeroizing::new(Vec::new()));
+                            self.discarded = !self.pane_stream;
+                            self.escaped = false;
+                        } else {
+                            self.start_probe();
+                        }
+                    }
+                } else {
+                    let length = std::mem::take(&mut self.enter_match_bytes);
+                    if self.string == 0 {
+                        if length >= 2 {
+                            self.string = b'P';
+                        } else if matches!(input[*cursor], b']' | b'_' | b'X' | b'^') {
+                            self.string = input[*cursor];
+                        }
+                    }
                     emit(StreamEvent::TerminalOutput(Cow::Borrowed(
-                        &CONTROL_MODE_ENTER[..self.enter_match_bytes],
+                        &marker[..length],
                     )));
-                    self.enter_match_bytes = 0;
                 }
                 continue;
             }
-
-            let remaining = &input[*cursor..];
-            if let Some(marker_offset) = memchr::memmem::find(remaining, CONTROL_MODE_ENTER) {
-                if marker_offset != 0 {
-                    emit(StreamEvent::TerminalOutput(Cow::Borrowed(
-                        &remaining[..marker_offset],
-                    )));
+            // Search only at ground level. Keep ordinary runs borrowed, including
+            // CSI sequences, and remember string boundaries across transport reads.
+            let start = *cursor;
+            while *cursor < input.len() {
+                let tail = &input[*cursor..];
+                if self.string != 0 {
+                    if self.escaped {
+                        self.escaped = false;
+                        if tail[0] == b'\\' {
+                            self.string = 0;
+                        }
+                        *cursor += 1;
+                        continue;
+                    }
+                    let stop = if self.string == b']' {
+                        memchr::memchr3(0x1b, 7, 0x18, tail)
+                    } else {
+                        memchr::memchr3(0x1b, 0x18, 0x1a, tail)
+                    };
+                    let Some(stop) = stop else {
+                        *cursor = input.len();
+                        break;
+                    };
+                    // Preserve the same partial-prefix/EOF contract inside a rejected DCS,
+                    // without allowing its contents to start a control session.
+                    if tail[stop] == 0x1b && tail.get(stop + 1) == Some(&b'P') {
+                        *cursor += stop;
+                        break;
+                    }
+                    *cursor += stop + 1;
+                    if tail[stop] == 0x1b {
+                        self.escaped = true;
+                    } else {
+                        self.string = 0;
+                    }
+                } else if let Some(offset) = memchr::memchr(0x1b, tail) {
+                    *cursor += offset;
+                    match input.get(*cursor + 1) {
+                        Some(b'P') | None => break,
+                        Some(c @ (b']' | b'_' | b'X' | b'^')) => {
+                            self.string = *c;
+                            *cursor += 2;
+                        }
+                        _ => *cursor += 1,
+                    }
+                } else {
+                    *cursor = input.len();
                 }
-                *cursor += marker_offset + CONTROL_MODE_ENTER.len();
-                self.start_probe();
-                continue;
             }
-
-            let partial_len = trailing_entry_prefix_len(remaining);
-            let terminal_len = remaining.len() - partial_len;
-            if terminal_len != 0 {
+            if *cursor > start {
                 emit(StreamEvent::TerminalOutput(Cow::Borrowed(
-                    &remaining[..terminal_len],
+                    &input[start..*cursor],
                 )));
             }
-            self.enter_match_bytes = partial_len;
-            *cursor = input.len();
+            if *cursor < input.len() {
+                self.enter_match_bytes = 1;
+                self.wrapping = false;
+                *cursor += 1;
+            }
         }
         Ok(())
+    }
+
+    fn advance_envelope(
+        &mut self,
+        input: &[u8],
+        cursor: &mut usize,
+        emit: &mut impl FnMut(StreamEvent<'_>),
+    ) {
+        let payload = self.envelope.as_mut().unwrap();
+        while *cursor < input.len() {
+            if !self.escaped {
+                let rest = &input[*cursor..];
+                let n = memchr::memchr3(0x1b, 0x18, 0x1a, rest).unwrap_or(rest.len());
+                if n > 0 {
+                    self.discarded |= n > self.maximum_line_bytes.saturating_sub(payload.len());
+                    if !self.discarded {
+                        payload.extend_from_slice(&rest[..n]);
+                    }
+                    *cursor += n;
+                    if n == rest.len() {
+                        break;
+                    }
+                }
+            }
+            let byte = input[*cursor];
+            *cursor += 1;
+            if self.escaped {
+                self.escaped = false;
+                if byte == b'\\' {
+                    if !self.discarded {
+                        emit(StreamEvent::Passthrough(payload));
+                    }
+                    self.envelope = None;
+                    return;
+                }
+                if byte != 0x1b {
+                    self.discarded = true;
+                }
+            } else if byte == 0x1b {
+                self.escaped = true;
+                continue;
+            } else if matches!(byte, 0x18 | 0x1a) {
+                self.envelope = None;
+                return;
+            }
+            if payload.len() >= self.maximum_line_bytes {
+                self.discarded = true;
+            }
+            if !self.discarded {
+                payload.push(byte);
+            }
+        }
     }
 
     fn advance_entry_probe(
@@ -294,10 +429,10 @@ impl ControlStream {
             if matched < prefix_remaining.min(span.len()) {
                 matched + 1
             } else {
-                memchr::memchr(b'\n', span).map_or(span.len(), |i| i + 1)
+                memchr::memchr2(b'\n', 0x1b, span).map_or(span.len(), |i| i + 1)
             }
         } else {
-            memchr::memchr(b'\n', span).map_or(span.len(), |i| i + 1)
+            memchr::memchr2(b'\n', 0x1b, span).map_or(span.len(), |i| i + 1)
         };
         probe.extend_from_slice(&span[..take]);
         *cursor += take;
@@ -305,7 +440,7 @@ impl ControlStream {
         let overflow = probe.len() > limit;
         let prefix_mismatch = self.entry_guard.is_none()
             && !b"%begin ".starts_with(&probe[..probe.len().min(b"%begin ".len())]);
-        if byte != b'\n' && !overflow && !prefix_mismatch {
+        if byte != b'\n' && byte != 0x1b && !overflow && !prefix_mismatch {
             return Ok(());
         }
         let line = trim_carriage_return(
@@ -317,7 +452,8 @@ impl ControlStream {
             matches!(event, ControlEvent::End(guard) if Some(guard) == self.entry_guard);
         let invalid_end =
             (line.starts_with(b"%end ") && !confirmed) || line.starts_with(b"%error ");
-        let rejected = overflow
+        let rejected = byte == 0x1b
+            || overflow
             || prefix_mismatch
             || invalid_end
             || match event {
@@ -334,7 +470,7 @@ impl ControlStream {
             let probe = self.entry_probe.take().expect("entry probe is active");
             self.entry_line_start = 0;
             self.parser.reset();
-            if confirmed && !overflow {
+            if confirmed && !rejected {
                 // A DCS marker is ordinary program output until a complete,
                 // matching tmux startup reply arrives. No bootstrap commands
                 // may be written while the probe is pending.
@@ -515,13 +651,7 @@ fn trim_carriage_return(line: &[u8]) -> &[u8] {
     line.strip_suffix(b"\r").unwrap_or(line)
 }
 
-fn trailing_entry_prefix_len(bytes: &[u8]) -> usize {
-    let maximum = bytes.len().min(CONTROL_MODE_ENTER.len() - 1);
-    (1..=maximum)
-        .rev()
-        .find(|length| bytes.ends_with(&CONTROL_MODE_ENTER[..*length]))
-        .unwrap_or(0)
-}
+const WRAPPER: &[u8] = b"\x1bPtmux;";
 
 #[cfg(test)]
 mod tests {
