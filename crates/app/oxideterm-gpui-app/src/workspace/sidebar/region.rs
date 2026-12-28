@@ -422,7 +422,7 @@ impl WorkspaceApp {
             _ => None,
         };
         if let Some(navigator) = navigator {
-            if self.embedded_sftp_node_id.is_none() {
+            if !self.embedded_sftp.is_open() {
                 return navigator;
             }
             let sftp = self.render_sftp_sidebar_surface(window, cx);

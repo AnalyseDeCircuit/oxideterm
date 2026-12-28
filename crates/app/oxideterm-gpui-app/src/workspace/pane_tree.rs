@@ -562,7 +562,7 @@ impl WorkspaceApp {
                     .last_ssh_terminal_panes
                     .values()
                     .any(|pane| *pane == pane_id)
-                    && (!self.sftp_pages.is_empty() || self.embedded_sftp_node_id.is_some())
+                    && (!self.sftp_pages.is_empty() || self.embedded_sftp.bound_node().is_some())
                 {
                     cx.notify();
                 }

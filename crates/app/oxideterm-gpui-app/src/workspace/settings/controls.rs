@@ -244,11 +244,7 @@ impl SelectHost for WorkspaceApp {
                 oxideterm_gpui_settings_view::proxy_page::ProxyRequest::Auth(mode),
                 cx,
             ),
-            SelectEffect::CloseSftp => {
-                if let Some(id) = self.embedded_sftp_node_id.clone() {
-                    self.close_embedded_sftp_for_node(&id, cx);
-                }
-            }
+            SelectEffect::CloseSftp => self.close_embedded_sftp(cx),
         }
     }
 }

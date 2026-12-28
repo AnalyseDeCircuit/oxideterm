@@ -65,7 +65,7 @@ impl WorkspaceApp {
             ) => self.open_standalone_sftp_tab_surface(endpoint, title, None, cx),
             Some(SftpRemoteId::Node(node_id)) => {
                 if self.ssh_nodes.contains_key(&node_id) {
-                    if self.embedded_sftp_node_id.as_ref() == Some(&node_id) {
+                    if self.embedded_sftp.bound_node() == Some(&node_id) {
                         self.open_sftp_sidebar_surface(node_id, None, cx);
                     } else {
                         self.open_sftp_tab_surface(node_id, None, cx);

@@ -67,7 +67,7 @@ const SFTP_CONTEXT_MENU_ITEM_HEIGHT: f32 = 30.0; // Tauri px-3 py-1.5 text-xs
 
 pub enum SftpBrowserRequest {
     Focus,
-    CloseSidebar(NodeId),
+    CloseSidebar(Option<NodeId>),
     OpenTab(NodeId, String),
     TogglePin,
     BrowseUploads,

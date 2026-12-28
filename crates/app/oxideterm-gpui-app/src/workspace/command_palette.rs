@@ -491,8 +491,9 @@ impl WorkspaceApp {
             PaletteAction::OpenSerialTerminal => self.open_serial_connection_form(window, cx),
             PaletteAction::DeployPublicKey => {
                 if let Some(node_id) = self
-                    .embedded_sftp_node_id
-                    .clone()
+                    .embedded_sftp
+                    .bound_node()
+                    .cloned()
                     .or_else(|| self.active_ssh_node_id.clone())
                     .filter(|id| {
                         self.node_router
@@ -519,8 +520,9 @@ impl WorkspaceApp {
                 // SFTP follows the configured presentation preference; it is
                 // no longer represented by an independent sidebar section.
                 if let Some(node_id) = self
-                    .embedded_sftp_node_id
-                    .clone()
+                    .embedded_sftp
+                    .bound_node()
+                    .cloned()
                     .or_else(|| self.active_ssh_node_id.clone())
                 {
                     self.open_sftp_tab(node_id, window, cx);
@@ -533,8 +535,9 @@ impl WorkspaceApp {
                     return;
                 }
                 if let Some(node_id) = self
-                    .embedded_sftp_node_id
-                    .clone()
+                    .embedded_sftp
+                    .bound_node()
+                    .cloned()
                     .or_else(|| self.active_ssh_node_id.clone())
                 {
                     self.open_sftp_console_for_node(node_id, None, window, cx);
@@ -1040,8 +1043,8 @@ impl WorkspaceApp {
             auto_load_hosts: settings.ssh_config.auto_load_hosts,
             sftp_disabled: commands
                 && self
-                    .embedded_sftp_node_id
-                    .as_ref()
+                    .embedded_sftp
+                    .bound_node()
                     .or(self.active_ssh_node_id.as_ref())
                     .is_some_and(|node| !self.node_allows_sftp(node)),
             kermit_available: commands

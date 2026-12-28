@@ -147,11 +147,11 @@ impl WorkspaceApp {
                 0.0
             },
             sidebar_target: target,
-            sidebar_open: self.embedded_sftp_node_id.clone(),
+            sidebar_open: self.embedded_sftp.bound_node().cloned(),
             active_sftp_tab: self
                 .active_tab(cx)
                 .is_some_and(|tab| tab.kind == TabKind::Sftp),
-            embedded_sftp_pinned: self.embedded_sftp_pinned,
+            embedded_sftp_pinned: self.embedded_sftp.is_pinned(),
             remote_title,
             pair_primary_title,
             terminal_directory: self.sftp_terminal_directory(cx),
@@ -223,13 +223,15 @@ impl WorkspaceApp {
         match request {
             SftpBrowserRequest::Focus => self.focus_sftp_surface(surface, cx),
             SftpBrowserRequest::CloseSidebar(node) => {
-                self.close_embedded_sftp_for_node(&node, cx);
+                if self.embedded_sftp.bound_node() == node.as_ref() {
+                    self.close_embedded_sftp(cx);
+                }
             }
             SftpBrowserRequest::OpenTab(node, path) => {
                 self.open_sftp_tab_surface(node, Some(path), cx)
             }
             SftpBrowserRequest::TogglePin => {
-                self.embedded_sftp_pinned = !self.embedded_sftp_pinned;
+                self.embedded_sftp.toggle_pin();
                 self.activate_embedded_sftp_sidebar_if_visible(cx);
                 cx.notify();
             }

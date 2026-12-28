@@ -225,8 +225,7 @@ mod terminal_search_tests {
                 ws.set_sidebar_section(SidebarSection::Sessions, cx);
                 ws.node_router
                     .upsert_node(node.clone(), SshConfig::default());
-                ws.embedded_sftp_node_id = Some(node.clone());
-                ws.embedded_sftp_pinned = true;
+                ws.embedded_sftp = oxideterm_gpui_sftp::EmbeddedSftpSidebar::Pinned(node.clone());
                 ws.sftp_view.update(cx, |sftp, cx| {
                     sftp.current_surface_id = Some(SftpSurfaceId::Sidebar);
                     sftp.current_remote_id = Some(SftpRemoteId::Node(node));

@@ -92,6 +92,11 @@ impl WorkspaceRuntimeEntity {
         self.sessions_by_node.contains_key(node_id)
     }
 
+    // Explicit disconnect starts before terminal removal; tab close runs after it.
+    pub fn has_ssh_terminal_outside_node(&self, node_id: &NodeId) -> bool {
+        self.sessions_by_node.len() > usize::from(self.has_ssh_terminal_for_node(node_id))
+    }
+
     pub fn ssh_terminal_session_ids_for_node(&self, node_id: &NodeId) -> Vec<TerminalSessionId> {
         self.session_ids_for_node(node_id).collect()
     }

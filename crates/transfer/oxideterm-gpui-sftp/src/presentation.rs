@@ -5,6 +5,7 @@ use gpui::{AnyElement, App, MouseButton, div, prelude::*, px, relative, rgb};
 use oxideterm_gpui_ui::icons::LucideIcon;
 use oxideterm_i18n::I18n;
 use oxideterm_settings::SftpPresentationPreference;
+use oxideterm_sftp::NodeId;
 use oxideterm_theme::ThemeTokens;
 use std::rc::Rc;
 
@@ -21,6 +22,75 @@ pub fn sftp_open_presentation(
         oxideterm_settings::SftpPresentationPreference::Tab
     } else {
         preferred
+    }
+}
+
+/// Focus can be between panes while a tab is being removed. An open
+/// follower can therefore have no bound browser or SSH lease.
+#[derive(Default)]
+pub enum EmbeddedSftpSidebar {
+    #[default]
+    Closed,
+    FollowFocus(Option<NodeId>),
+    Pinned(NodeId),
+}
+
+impl EmbeddedSftpSidebar {
+    pub fn is_open(&self) -> bool {
+        !matches!(self, Self::Closed)
+    }
+
+    pub fn is_pinned(&self) -> bool {
+        matches!(self, Self::Pinned(_))
+    }
+
+    pub fn bound_node(&self) -> Option<&NodeId> {
+        match self {
+            Self::Closed => None,
+            Self::FollowFocus(node) => node.as_ref(),
+            Self::Pinned(node) => Some(node),
+        }
+    }
+
+    pub fn target(&self, focused: impl FnOnce() -> Option<NodeId>) -> Option<NodeId> {
+        match self {
+            Self::Closed => None,
+            Self::FollowFocus(_) => focused(),
+            Self::Pinned(node) => Some(node.clone()),
+        }
+    }
+
+    pub fn follow(&mut self, target: Option<&NodeId>) {
+        if let Self::FollowFocus(bound) = self
+            && bound.as_ref() != target
+        {
+            *bound = target.cloned();
+        }
+    }
+
+    pub fn toggle_pin(&mut self) {
+        *self = match std::mem::take(self) {
+            Self::FollowFocus(Some(node)) => Self::Pinned(node),
+            Self::Pinned(node) => Self::FollowFocus(Some(node)),
+            other => other,
+        };
+    }
+
+    pub fn release_node(&mut self, node: &NodeId, other_terminals: bool) -> bool {
+        let affected = match self {
+            Self::Closed => false,
+            Self::FollowFocus(None) => !other_terminals,
+            Self::FollowFocus(Some(bound)) | Self::Pinned(bound) => bound == node,
+        };
+        if !affected {
+            return false;
+        }
+        *self = if other_terminals && !self.is_pinned() {
+            Self::FollowFocus(None)
+        } else {
+            Self::Closed
+        };
+        true
     }
 }
 
@@ -69,6 +139,28 @@ mod tests {
         assert_eq!(sidebar_sftp_target(Some(&a), false, None), None);
         assert_eq!(sidebar_sftp_target(Some(&a), true, None), Some(a));
         assert_eq!(sidebar_sftp_target(None, false, Some(b)), None);
+
+        let a = NodeId::new("a");
+        let b = NodeId::new("b");
+        let mut sidebar = EmbeddedSftpSidebar::FollowFocus(Some(a.clone()));
+        sidebar.follow(Some(&b));
+        assert!(!sidebar.release_node(&a, true));
+        assert_eq!(sidebar.bound_node(), Some(&b));
+        assert!(sidebar.release_node(&b, true));
+        assert_eq!(sidebar.bound_node(), None);
+        assert_eq!(sidebar.target(|| Some(a.clone())), Some(a.clone()));
+        sidebar.follow(Some(&a));
+        sidebar.follow(None);
+        assert!(sidebar.is_open());
+        assert_eq!(sidebar.bound_node(), None);
+        assert!(sidebar.release_node(&a, false));
+        assert_eq!(sidebar.target(|| Some(b.clone())), None);
+
+        let mut pinned = EmbeddedSftpSidebar::FollowFocus(Some(a.clone()));
+        pinned.toggle_pin();
+        assert_eq!(pinned.target(|| Some(b.clone())), Some(a.clone()));
+        assert!(pinned.release_node(&a, true));
+        assert_eq!(pinned.target(|| Some(b)), None);
     }
 }
 

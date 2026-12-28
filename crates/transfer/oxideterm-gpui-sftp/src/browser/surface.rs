@@ -45,9 +45,11 @@ impl SftpBrowserView {
                     LucideIcon::X,
                     self.i18n.t("sftp.preview.close"),
                     cx.listener(|this, _event, _window, cx| {
-                        if let Some(node) = this.sidebar_open.clone() {
-                            this.send(SftpBrowserRequest::CloseSidebar(node), None, cx);
-                        }
+                        this.send(
+                            SftpBrowserRequest::CloseSidebar(this.sidebar_open.clone()),
+                            None,
+                            cx,
+                        );
                         cx.stop_propagation();
                     }),
                     cx.entity(),
@@ -147,7 +149,9 @@ impl SftpBrowserView {
                                 self.i18n.t("sftp.preview.close"),
                                 cx.listener(move |this, _event, _window, cx| {
                                     this.send(
-                                        SftpBrowserRequest::CloseSidebar(close_node_id.clone()),
+                                        SftpBrowserRequest::CloseSidebar(Some(
+                                            close_node_id.clone(),
+                                        )),
                                         None,
                                         cx,
                                     );

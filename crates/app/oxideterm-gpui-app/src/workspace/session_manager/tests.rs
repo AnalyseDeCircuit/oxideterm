@@ -800,7 +800,8 @@ fn sftp_dialog_below_the_session_manager_is_visible_and_owns_escape(cx: &mut Tes
             workspace.update(cx, |workspace, cx| {
                 workspace.set_sidebar_section(SidebarSection::Connections, cx);
                 let node = NodeId::new("sidebar-sftp-fixture");
-                workspace.embedded_sftp_node_id = Some(node.clone());
+                workspace.embedded_sftp =
+                    oxideterm_gpui_sftp::EmbeddedSftpSidebar::FollowFocus(Some(node.clone()));
                 workspace.sftp_view.update(cx, |sftp, _| {
                     sftp.activate_view(SftpSurfaceId::Sidebar, SftpRemoteId::Node(node));
                     sftp.set_dialog(SftpDialog::Delete {
