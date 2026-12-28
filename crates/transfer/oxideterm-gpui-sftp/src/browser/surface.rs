@@ -314,6 +314,11 @@ impl SftpBrowserView {
                         ),
                 );
         } else {
+            let display_path = if oxideterm_gpui_ui::privacy_mask_sftp_files() {
+                oxideterm_gpui_ui::mask_path(path)
+            } else {
+                path.to_string()
+            };
             path_bar = path_bar
                 .cursor(CursorStyle::IBeam)
                 .child(
@@ -322,7 +327,7 @@ impl SftpBrowserView {
                         .truncate()
                         .text_size(px(ui.text_small))
                         .text_color(rgb(theme.text_muted))
-                        .child(path.to_string()),
+                        .child(display_path),
                 )
                 .on_mouse_down(
                     MouseButton::Left,
@@ -1125,7 +1130,14 @@ impl SftpBrowserView {
                             "sftp-breadcrumb-cell",
                             ("name", pane as u64, segment.full_path.as_str()),
                             0,
-                            segment.name,
+                            if oxideterm_gpui_ui::privacy_mask_sftp_files() {
+                                oxideterm_gpui_ui::mask_path_segment(
+                                    &segment.name,
+                                    index == 0 && segment.name == "/",
+                                )
+                            } else {
+                                segment.name
+                            },
                             segment_text_color,
                             None,
                             cx,

@@ -9,7 +9,8 @@
       "git": "Git status",
       "project": "Project tasks",
       "latency": "SSH latency",
-      "search": "Search"
+      "search": "Search",
+      "hide_bar": "Hide Terminal Bottom Bar"
     },
     "function_key_confirm": "Send the program’s definition for this function key? It may run commands immediately.",
     "function_key_send": "Send once",
@@ -254,7 +255,8 @@
       "commands_submenu": "Command blocks",
       "session_view_submenu": "Session & view",
       "encoding_submenu": "Encoding",
-      "copy_redacted": "Copy Redacted"
+      "copy_redacted": "Copy Redacted",
+      "toggle_command_bar": "Terminal bottom bar"
     },
     "modem": {
       "timeout": "The peer did not respond in time. Start its transfer program, then retry.",

@@ -236,7 +236,8 @@
     "cmd_kermit_upload": "Терминал: загрузка через Kermit",
     "cmd_kermit_receive": "Терминал: приём через Kermit",
     "cmd_privacy_curtain": "Переключить шторку приватности",
-    "cmd_screen_capture_protection": "Переключить защиту от захвата экрана"
+    "cmd_screen_capture_protection": "Переключить защиту от захвата экрана",
+    "cmd_toggle_terminal_command_bar": "Переключить нижнюю панель терминала"
   },
   "shortcuts_modal": {
     "title": "Горячие клавиши",

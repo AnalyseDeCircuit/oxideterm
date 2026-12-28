@@ -906,6 +906,7 @@ pub enum TerminalContextAction {
     FillCommandBarFromSelection,
     OpenSearch,
     OpenSessionTriggers,
+    ToggleCommandBar,
     SaveOutputToFile,
     PreviewArchiveCommand,
 }
@@ -5729,13 +5730,7 @@ impl TerminalPane {
                 {
                     return TerminalEventEffect::default();
                 }
-                let duration_ms = match style {
-                    TerminalBellStyle::Off => 0,
-                    TerminalBellStyle::SoftFlash => 220,
-                    TerminalBellStyle::EdgeGlow => 260,
-                    TerminalBellStyle::CursorPulse => 320,
-                    TerminalBellStyle::HeaderStrip => 280,
-                };
+                let duration_ms = render::terminal_visual_bell_duration_ms(style);
                 self.bell_flash_started_at = Some(Instant::now());
                 self.bell_flash_generation = self.bell_flash_generation.wrapping_add(1);
                 let generation = self.bell_flash_generation;

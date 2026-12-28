@@ -231,7 +231,7 @@ impl WorkspaceApp {
         );
         let quick_monitor = buttons
             .shows(BarButton::QuickMonitor)
-            .then(|| self.terminal_quick_monitor(cx))
+            .then(|| self.terminal_quick_monitor(latency, target_label, cx))
             .flatten();
         TerminalBar {
             tokens: self.tokens,
@@ -256,8 +256,6 @@ impl WorkspaceApp {
                 }),
                 git: git_snapshot,
                 project: project_snapshot,
-                target_label,
-                latency,
                 split: split_controls_visible.then_some(can_split),
                 quick,
                 search: self.search_visible(cx),

@@ -230,7 +230,8 @@
     "cmd_kermit_upload": "終端：Kermit 上傳",
     "cmd_kermit_receive": "終端：Kermit 接收",
     "cmd_privacy_curtain": "切換隱私霧面遮罩",
-    "cmd_screen_capture_protection": "切換防截圖保護"
+    "cmd_screen_capture_protection": "切換防截圖保護",
+    "cmd_toggle_terminal_command_bar": "切換終端機底部列"
   },
   "common": {
     "enabled": "已啟用",

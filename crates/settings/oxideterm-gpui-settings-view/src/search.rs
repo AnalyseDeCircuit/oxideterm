@@ -139,6 +139,9 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
                 "settings_view.general.privacy_blur_inactive_panes",
                 "settings_view.general.privacy_redact_terminal_secrets",
                 "settings_view.general.privacy_redact_terminal_endpoints",
+                "settings_view.general.privacy_mask_dashboard_names",
+                "settings_view.general.privacy_mask_sftp_files",
+                "settings_view.general.privacy_mask_local_files",
             ],
         ),
         settings_search_entry(

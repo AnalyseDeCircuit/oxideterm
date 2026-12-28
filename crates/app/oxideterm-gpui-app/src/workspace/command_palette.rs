@@ -597,6 +597,9 @@ impl WorkspaceApp {
             PaletteAction::ToggleScreenCaptureProtection => {
                 self.toggle_screen_capture_protection(cx);
             }
+            PaletteAction::ToggleTerminalCommandBar => {
+                self.toggle_terminal_command_bar(cx);
+            }
             PaletteAction::RuntimePluginCommand { plugin_id, command } => {
                 self.dispatch_native_plugin_command(plugin_id, command, cx);
             }

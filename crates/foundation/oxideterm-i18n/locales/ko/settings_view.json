@@ -362,7 +362,10 @@
       "privacy_screen_capture_protection_hint": "OS 화면 공유 및 스크린샷에서 OxideTerm 창을 숨깁니다.",
       "privacy_blur_inactive_panes": "프라이버시 모드에서 비활성 창 흐리게 표시",
       "privacy_redact_terminal_secrets": "터미널 출력의 비밀 값 가리기",
-      "privacy_redact_terminal_endpoints": "터미널 출력의 IP 및 이메일 가리기"
+      "privacy_redact_terminal_endpoints": "터미널 출력의 IP 및 이메일 가리기",
+      "privacy_mask_dashboard_names": "대시보드의 호스트 이름 가리기",
+      "privacy_mask_sftp_files": "SFTP의 파일 이름과 경로 가리기",
+      "privacy_mask_local_files": "로컬 파일 관리자의 파일 이름과 경로 가리기"
     },
     "terminal": {
       "timestamp_hover": "마우스를 올리면 현지 시간 표시",

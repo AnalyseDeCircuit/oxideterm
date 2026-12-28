@@ -18,7 +18,7 @@ use oxideterm_gpui_command_sender::{
     },
 };
 use oxideterm_gpui_ui::{
-    ContextChipOptions, StatusTone,
+    ContextChipOptions,
     button::ButtonRadius,
     context_chip,
     icons::LucideIcon,
@@ -50,9 +50,7 @@ pub struct BarContent {
     pub directory: Option<(Option<CurrentDirectorySnapshot>, Option<String>, bool)>,
     pub git: Option<std::sync::Arc<GitRepositorySnapshot>>,
     pub project: Option<std::sync::Arc<ProjectSnapshot>>,
-    pub target_label: String,
     pub quick_monitor: Option<AnyElement>,
-    pub latency: Option<oxideterm_ssh::SshLatencySnapshot>,
     pub split: Option<bool>,
     pub quick: Option<bool>,
     pub search: bool,
@@ -169,9 +167,7 @@ impl BarView {
             directory,
             git,
             project,
-            target_label,
             quick_monitor,
-            latency,
             split,
             quick,
             search,
@@ -205,11 +201,6 @@ impl BarView {
         let project = project
             .filter(|_| buttons.shows(BarButton::Project))
             .map(|snapshot| self.render_terminal_project_chip(&snapshot, cx));
-        let latency_indicator = self.render_terminal_latency_indicator(
-            target_label,
-            latency.filter(|_| buttons.shows(BarButton::Latency)),
-            cx,
-        );
         let recording_active = recording.is_some();
         let recording_open = recording_menu.is_some();
         let broadcast = (broadcast_enabled || buttons.shows(BarButton::Broadcast)).then(|| {
@@ -315,7 +306,6 @@ impl BarView {
             git,
             project,
             quick_monitor,
-            latency: latency_indicator,
             split,
             quick,
             broadcast,

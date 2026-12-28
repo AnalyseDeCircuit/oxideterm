@@ -184,36 +184,79 @@ pub(crate) fn paint_command_mark_overlay(
     origin: gpui::Point<Pixels>,
     viewport_width: Pixels,
     metrics: &TerminalMetrics,
+    theme: &TerminalUiTheme,
     decorations: bool,
     window: &mut Window,
 ) {
-    let x = 0.0;
+    if !decorations {
+        return;
+    }
+    let Some(fill_color) = command_mark_fill(overlay, theme) else {
+        return;
+    };
+    let inset_x = 2.0_f32;
+    let width_f = (f32::from(viewport_width) - inset_x * 2.0).max(0.0);
+    if width_f <= 1.0 {
+        return;
+    }
     let y = overlay.start_row as f32 * metrics.line_height_f32();
-    // Command decorations fill the viewport, including the fractional trailing cell.
-    let width = viewport_width;
     let height =
         (overlay.end_row.saturating_sub(overlay.start_row) + 1) as f32 * metrics.line_height_f32();
-    let accent = command_mark_accent(overlay);
-    let bounds = Bounds::new(origin + point(px(x), px(y)), size(width, px(height)));
+    let bounds = Bounds::new(
+        origin + point(px(inset_x), px(y)),
+        size(px(width_f), px(height)),
+    );
+    let radius = if theme.tokens.is_modern_shell() {
+        7.0
+    } else {
+        5.0
+    };
+    let top_r = if overlay.has_top { px(radius) } else { px(0.0) };
+    let bottom_r = if overlay.has_bottom {
+        px(radius)
+    } else {
+        px(0.0)
+    };
+    let corners = Corners {
+        top_left: top_r,
+        top_right: top_r,
+        bottom_right: bottom_r,
+        bottom_left: bottom_r,
+    };
 
-    if decorations && let Some(fill_color) = command_mark_fill(overlay) {
-        window.paint_quad(fill(bounds, fill_color));
-    }
-
-    if decorations && overlay.selected && overlay.has_top {
-        window.paint_quad(fill(
-            Bounds::new(origin + point(px(x), px(y)), size(width, px(1.0))),
-            accent,
+    if overlay.selected {
+        let border_widths = gpui::Edges {
+            top: if overlay.has_top { px(1.0) } else { px(0.0) },
+            right: px(1.0),
+            bottom: if overlay.has_bottom { px(1.0) } else { px(0.0) },
+            left: px(1.0),
+        };
+        window.paint_quad(gpui::quad(
+            bounds,
+            corners,
+            fill_color,
+            border_widths,
+            command_mark_border(overlay, theme),
+            gpui::BorderStyle::Solid,
         ));
-    }
-    if decorations && overlay.selected && overlay.has_bottom {
-        window.paint_quad(fill(
-            Bounds::new(
-                origin + point(px(x), px((y + height - 1.0).max(y))),
-                size(width, px(1.0)),
-            ),
-            accent,
-        ));
+        // Paint a calm rounded left accent bar anchored inside the block frame
+        // instead of harsh full-width neon horizontal lines.
+        let bar_top = y + if overlay.has_top { 3.0 } else { 0.0 };
+        let bar_bottom = y + height - if overlay.has_bottom { 3.0 } else { 0.0 };
+        let bar_height = (bar_bottom - bar_top).max(2.0);
+        let bar_w = 2.5_f32;
+        window.paint_quad(
+            fill(
+                Bounds::new(
+                    origin + point(px(inset_x + 1.0), px(bar_top)),
+                    size(px(bar_w), px(bar_height)),
+                ),
+                command_mark_accent(overlay, theme),
+            )
+            .corner_radii(Corners::all(px(bar_w / 2.0))),
+        );
+    } else {
+        window.paint_quad(fill(bounds, fill_color).corner_radii(corners));
     }
 }
 
@@ -463,46 +506,72 @@ pub(super) fn paint_command_gutter(
     }
 }
 
-fn command_mark_accent(overlay: &TerminalCommandMarkOverlay) -> Rgba {
+fn command_mark_base_color(overlay: &TerminalCommandMarkOverlay, theme: &TerminalUiTheme) -> u32 {
     if overlay.stale {
-        return rgba(0x94a3b8a8);
+        return theme.tokens.ui.text_muted;
     }
     if overlay.running {
-        return rgba(0x38bdf8d8);
+        return theme.tokens.ui.accent;
     }
     match overlay.exit_code {
-        Some(0) => rgba(0x22c55ed8),
-        Some(_) => rgba(0xef4444e0),
-        None => rgba(0xf59e0bd8),
+        Some(0) => theme.tokens.ui.success,
+        Some(_) => theme.tokens.ui.error,
+        None => theme.tokens.ui.warning,
     }
 }
 
-fn command_mark_fill(overlay: &TerminalCommandMarkOverlay) -> Option<Rgba> {
+fn command_mark_accent(overlay: &TerminalCommandMarkOverlay, theme: &TerminalUiTheme) -> Rgba {
+    let base = command_mark_base_color(overlay, theme);
+    let light = theme.tokens.ui.is_light();
+    let alpha = if overlay.stale {
+        if light { 0x70 } else { 0x80 }
+    } else if light {
+        0xcc
+    } else {
+        0xd8
+    };
+    rgba((base << 8) | alpha)
+}
+
+fn command_mark_border(overlay: &TerminalCommandMarkOverlay, theme: &TerminalUiTheme) -> Rgba {
+    let base = command_mark_base_color(overlay, theme);
+    let light = theme.tokens.ui.is_light();
+    let alpha = if overlay.stale {
+        if light { 0x30 } else { 0x38 }
+    } else if light {
+        0x44
+    } else {
+        0x52
+    };
+    rgba((base << 8) | alpha)
+}
+
+fn command_mark_fill(
+    overlay: &TerminalCommandMarkOverlay,
+    theme: &TerminalUiTheme,
+) -> Option<Rgba> {
+    let base = command_mark_base_color(overlay, theme);
+    let light = theme.tokens.ui.is_light();
     if overlay.selected {
-        return Some(if overlay.stale {
-            rgba(0x94a3b812)
-        } else if overlay.running {
-            rgba(0x38bdf814)
+        let alpha = if overlay.stale {
+            if light { 0x0d } else { 0x12 }
+        } else if light {
+            0x11
         } else {
-            match overlay.exit_code {
-                Some(0) => rgba(0x22c55e10),
-                Some(_) => rgba(0xef444414),
-                None => rgba(0xf59e0b12),
-            }
-        });
+            0x18
+        };
+        return Some(rgba((base << 8) | alpha));
     }
 
     overlay.hovered.then(|| {
-        if overlay.stale {
-            rgba(0x94a3b80a)
+        let alpha = if overlay.stale {
+            if light { 0x07 } else { 0x0a }
+        } else if light {
+            0x09
         } else {
-            match overlay.exit_code {
-                Some(0) => rgba(0x22c55e08),
-                Some(_) => rgba(0xef44440a),
-                _ if overlay.running => rgba(0x38bdf80a),
-                None => rgba(0xf59e0b08),
-            }
-        }
+            0x0f
+        };
+        rgba((base << 8) | alpha)
     })
 }
 

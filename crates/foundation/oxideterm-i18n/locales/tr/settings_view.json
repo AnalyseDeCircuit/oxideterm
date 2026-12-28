@@ -362,7 +362,10 @@
       "privacy_screen_capture_protection_hint": "OxideTerm pencerelerini sistem ekran paylaşımı ve ekran görüntülerinden gizler.",
       "privacy_blur_inactive_panes": "Gizlilik Modunda etkin olmayan bölmeleri bulanıklaştır",
       "privacy_redact_terminal_secrets": "Terminal çıktısındaki gizli bilgileri maskele",
-      "privacy_redact_terminal_endpoints": "Terminal çıktısındaki IP ve e-postaları maskele"
+      "privacy_redact_terminal_endpoints": "Terminal çıktısındaki IP ve e-postaları maskele",
+      "privacy_mask_dashboard_names": "Panodaki ana bilgisayar adlarını maskele",
+      "privacy_mask_sftp_files": "SFTP'de dosya adlarını ve yolları maskele",
+      "privacy_mask_local_files": "Yerel Dosya Yöneticisi'nde dosya adlarını ve yolları maskele"
     },
     "terminal": {
       "timestamp_hover": "Üzerine Gelince Yerel Saati Göster",

@@ -233,7 +233,8 @@
     "cmd_kermit_upload": "Terminal: Kermit Upload",
     "cmd_kermit_receive": "Terminal: Kermit Receive",
     "cmd_privacy_curtain": "Toggle Privacy Curtain",
-    "cmd_screen_capture_protection": "Toggle Screen Capture Protection"
+    "cmd_screen_capture_protection": "Toggle Screen Capture Protection",
+    "cmd_toggle_terminal_command_bar": "Toggle Terminal Bottom Bar"
   },
   "shortcuts_modal": {
     "title": "Keyboard Shortcuts",

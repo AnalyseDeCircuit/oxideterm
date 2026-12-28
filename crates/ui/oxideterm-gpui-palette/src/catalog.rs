@@ -908,6 +908,7 @@ fn desktop_command(command: palette_catalog::Command) -> Option<PaletteAction> {
         C::ScreenCaptureProtection if cfg!(any(target_os = "macos", target_os = "windows")) => {
             PaletteAction::ToggleScreenCaptureProtection
         }
+        C::ToggleTerminalCommandBar => PaletteAction::ToggleTerminalCommandBar,
         _ => return None,
     })
 }

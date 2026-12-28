@@ -233,7 +233,8 @@
     "cmd_kermit_upload": "Terminal: Subir con Kermit",
     "cmd_kermit_receive": "Terminal: Recibir con Kermit",
     "cmd_privacy_curtain": "Alternar cortina de privacidad",
-    "cmd_screen_capture_protection": "Alternar protección contra capturas"
+    "cmd_screen_capture_protection": "Alternar protección contra capturas",
+    "cmd_toggle_terminal_command_bar": "Alternar barra inferior del terminal"
   },
   "common": {
     "enabled": "Activado",

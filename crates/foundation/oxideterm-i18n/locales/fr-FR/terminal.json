@@ -9,7 +9,8 @@
       "git": "État Git",
       "project": "Tâches du projet",
       "latency": "Latence SSH",
-      "search": "Recherche"
+      "search": "Recherche",
+      "hide_bar": "Masquer la barre inférieure du terminal"
     },
     "function_key_confirm": "Envoyer la séquence définie par le programme pour cette touche de fonction ? Des commandes peuvent s’exécuter immédiatement.",
     "function_key_send": "Envoyer une fois",
@@ -163,7 +164,8 @@
       "commands_submenu": "Blocs de commande",
       "session_view_submenu": "Session et affichage",
       "encoding_submenu": "Encodage",
-      "copy_redacted": "Copier en masquant"
+      "copy_redacted": "Copier en masquant",
+      "toggle_command_bar": "Barre inférieure du terminal"
     },
     "modem": {
       "timeout": "Le correspondant n’a pas répondu à temps. Lancez son programme de transfert, puis réessayez.",

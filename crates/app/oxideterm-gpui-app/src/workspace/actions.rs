@@ -1269,6 +1269,11 @@ impl WorkspaceApp {
             privacy.redact_terminal_secrets,
             privacy.redact_terminal_endpoints,
         );
+        oxideterm_gpui_ui::set_privacy_surface_options(
+            privacy.mask_dashboard_names,
+            privacy.mask_sftp_files,
+            privacy.mask_local_files,
+        );
         self.command_palette
             .update(cx, |model, cx| model.invalidate_display(cx));
         self.connections
@@ -1293,6 +1298,18 @@ impl WorkspaceApp {
             |settings| {
                 settings.privacy.screen_capture_protection =
                     !settings.privacy.screen_capture_protection;
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn toggle_terminal_command_bar(&mut self, cx: &mut Context<Self>) {
+        if self.onboarding_disclaimer_locked() {
+            return;
+        }
+        self.edit_settings(
+            |settings| {
+                settings.terminal.command_bar.enabled = !settings.terminal.command_bar.enabled;
             },
             cx,
         );

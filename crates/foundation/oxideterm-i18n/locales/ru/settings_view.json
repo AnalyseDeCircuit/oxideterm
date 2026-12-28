@@ -364,7 +364,10 @@
       "privacy_screen_capture_protection_hint": "Скрывать окна OxideTerm при демонстрации экрана и создании скриншотов.",
       "privacy_blur_inactive_panes": "Размывать неактивные панели в режиме приватности",
       "privacy_redact_terminal_secrets": "Скрывать секреты в выводе терминала",
-      "privacy_redact_terminal_endpoints": "Скрывать IP и email в выводе терминала"
+      "privacy_redact_terminal_endpoints": "Скрывать IP и email в выводе терминала",
+      "privacy_mask_dashboard_names": "Скрывать имена хостов на панели обзора",
+      "privacy_mask_sftp_files": "Скрывать имена файлов и пути в SFTP",
+      "privacy_mask_local_files": "Скрывать имена файлов и пути в локальном файловом менеджере"
     },
     "terminal": {
       "timestamp_hover": "Показывать локальное время при наведении",

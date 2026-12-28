@@ -236,7 +236,8 @@
     "cmd_kermit_upload": "Terminal: Prześlij przez Kermit",
     "cmd_kermit_receive": "Terminal: Odbierz przez Kermit",
     "cmd_privacy_curtain": "Przełącz kurtynę prywatności",
-    "cmd_screen_capture_protection": "Przełącz ochronę przed przechwytywaniem ekranu"
+    "cmd_screen_capture_protection": "Przełącz ochronę przed przechwytywaniem ekranu",
+    "cmd_toggle_terminal_command_bar": "Przełącz dolny pasek terminala"
   },
   "shortcuts_modal": {
     "title": "Skróty klawiszowe",

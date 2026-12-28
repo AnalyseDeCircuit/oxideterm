@@ -233,7 +233,8 @@
     "cmd_kermit_upload": "Terminal : Envoi Kermit",
     "cmd_kermit_receive": "Terminal : Réception Kermit",
     "cmd_privacy_curtain": "Basculer le rideau de confidentialité",
-    "cmd_screen_capture_protection": "Basculer la protection contre la capture d'écran"
+    "cmd_screen_capture_protection": "Basculer la protection contre la capture d'écran",
+    "cmd_toggle_terminal_command_bar": "Basculer la barre inférieure du terminal"
   },
   "common": {
     "enabled": "Activé",

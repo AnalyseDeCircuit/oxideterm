@@ -933,6 +933,18 @@ pub struct PrivacySettings {
     /// rows at render time while Privacy Mode is active.
     #[serde(default)]
     pub redact_terminal_endpoints: bool,
+    /// Masks all connection/host names (including custom aliases) in the
+    /// Dashboard and Welcome views while Privacy Mode is active.
+    #[serde(default)]
+    pub mask_dashboard_names: bool,
+    /// Masks all filenames and breadcrumb paths in SFTP panes while Privacy
+    /// Mode is active.
+    #[serde(default)]
+    pub mask_sftp_files: bool,
+    /// Masks all filenames and breadcrumb paths in the Local File Manager while
+    /// Privacy Mode is active.
+    #[serde(default)]
+    pub mask_local_files: bool,
 }
 
 fn default_privacy_blur_inactive_panes() -> bool {
@@ -950,6 +962,9 @@ impl Default for PrivacySettings {
             blur_inactive_panes: default_privacy_blur_inactive_panes(),
             redact_terminal_secrets: default_privacy_redact_terminal_secrets(),
             redact_terminal_endpoints: false,
+            mask_dashboard_names: false,
+            mask_sftp_files: false,
+            mask_local_files: false,
         }
     }
 }

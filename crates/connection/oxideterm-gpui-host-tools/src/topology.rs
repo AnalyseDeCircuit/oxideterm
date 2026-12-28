@@ -511,12 +511,24 @@ impl HostToolsEntity {
             }
         });
 
+        let masked_name = if oxideterm_gpui_ui::privacy_mask_dashboard_names() {
+            oxideterm_gpui_ui::MASKED_PLACEHOLDER.to_string()
+        } else if oxideterm_gpui_ui::privacy_mode_enabled() {
+            oxideterm_gpui_ui::mask_display_name(
+                &host.display_name,
+                (!host.host.is_empty()).then_some(host.host.as_str()),
+            )
+        } else {
+            host.display_name.clone()
+        };
+        let masked_host = oxideterm_gpui_ui::mask_if_privacy_endpoint(&host_label);
+
         self.topology_menu = Some(TopologyNodeMenuState {
             canvas_mount: Some(mount),
             node_id: host.node_id.clone().map(NodeId::new),
             non_ssh_id: host.non_ssh_id.clone(),
-            name: host.display_name.clone(),
-            host: host_label,
+            name: masked_name,
+            host: masked_host,
             view_status: host.view_status,
             x,
             y,

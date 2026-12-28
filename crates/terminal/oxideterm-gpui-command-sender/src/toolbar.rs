@@ -107,7 +107,6 @@ pub enum BarButton {
     Git,
     Project,
     QuickMonitor,
-    Latency,
     Horizontal,
     Vertical,
     Expand,
@@ -119,13 +118,12 @@ pub enum BarButton {
 }
 
 impl BarButton {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 13] = [
         Self::Sender,
         Self::Directory,
         Self::Git,
         Self::Project,
         Self::QuickMonitor,
-        Self::Latency,
         Self::Horizontal,
         Self::Vertical,
         Self::Expand,
@@ -143,7 +141,6 @@ impl BarButton {
             Self::Git => "git",
             Self::Project => "project",
             Self::QuickMonitor => "quick_monitor",
-            Self::Latency => "latency",
             Self::Horizontal => "split_horizontal",
             Self::Vertical => "split_vertical",
             Self::Expand => "expand",
@@ -162,7 +159,6 @@ impl BarButton {
             Self::Git => "terminal.toolbar_customize.git",
             Self::Project => "terminal.toolbar_customize.project",
             Self::QuickMonitor => "settings_view.connections.host_tools.quick_monitor",
-            Self::Latency => "terminal.toolbar_customize.latency",
             Self::Horizontal => "command_palette.cmd_split_horizontal",
             Self::Vertical => "command_palette.cmd_split_vertical",
             Self::Expand => "terminal.toolbar_customize.sender_expand",
@@ -182,7 +178,6 @@ impl BarButton {
             Self::Project,
             #[cfg(not(target_family = "wasm"))]
             Self::QuickMonitor,
-            Self::Latency,
         ],
         &[Self::Sender, Self::Expand, Self::Horizontal, Self::Vertical],
         &[
@@ -225,7 +220,6 @@ pub struct Toolbar<'a> {
     pub git: Option<AnyElement>,
     pub project: Option<AnyElement>,
     pub quick_monitor: Option<AnyElement>,
-    pub latency: Option<AnyElement>,
     pub split: Option<bool>,
     pub quick: Option<bool>,
     pub broadcast: Option<AnyElement>,
@@ -279,7 +273,7 @@ impl Toolbar<'_> {
         let has_actions = show_expand || show_quick || self.broadcast.is_some() || show_search;
         let has_split = self.split.is_some()
             && (buttons.shows(BarButton::Horizontal) || buttons.shows(BarButton::Vertical));
-        let has_left_group = self.latency.is_some() || has_split;
+        let has_left_group = has_split;
         let button = |icon, color, disabled, background, id, title, action| {
             action_button(
                 self.tokens,
@@ -361,7 +355,6 @@ impl Toolbar<'_> {
             .flex_none()
             .items_center()
             .gap(px(4.0))
-            .children(self.latency)
             .when_some(self.split.filter(|_| has_split), |actions, can_split| {
                 // Transport readiness controls the disabled state; keeping SSH
                 // actions visible makes their placement match local terminals.

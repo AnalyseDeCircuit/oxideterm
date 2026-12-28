@@ -9,7 +9,8 @@
       "git": "Git ステータス",
       "project": "プロジェクトタスク",
       "latency": "SSH レイテンシ",
-      "search": "検索"
+      "search": "検索",
+      "hide_bar": "ターミナル下部バーを隠す"
     },
     "function_key_confirm": "このファンクションキーにプログラムが設定した内容を送信しますか？ コマンドが直ちに実行される可能性があります。",
     "function_key_send": "今回のみ送信",
@@ -161,7 +162,8 @@
       "commands_submenu": "コマンドブロック",
       "session_view_submenu": "セッションと表示",
       "encoding_submenu": "文字コード",
-      "copy_redacted": "マスクしてコピー"
+      "copy_redacted": "マスクしてコピー",
+      "toggle_command_bar": "ターミナル下部バー"
     },
     "modem": {
       "timeout": "相手側からの応答がタイムアウトしました。相手側の転送プログラムを起動してから再試行してください。",

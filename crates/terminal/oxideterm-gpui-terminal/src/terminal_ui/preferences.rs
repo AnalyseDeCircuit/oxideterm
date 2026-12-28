@@ -391,6 +391,7 @@ impl TerminalUiPreferences {
                 }
             },
             current_directory_awareness_enabled: terminal.command_bar.current_directory_awareness,
+            command_bar_enabled: terminal.command_bar.enabled,
             command_marks_enabled: terminal.command_marks.enabled,
             command_folding_enabled: terminal.command_marks.folding_enabled,
             command_marks_user_input_observed: terminal.command_marks.user_input_observed,
@@ -443,6 +444,7 @@ impl TerminalUiPreferences {
                 clear_screen: i18n.t("terminal.command_selection.clear_screen"),
                 clear_screen_shortcut,
                 long_line_view: i18n.t("terminal.long_line_view.menu"),
+                toggle_command_bar: i18n.t("terminal.command_selection.toggle_command_bar"),
                 save_output_to_file: i18n.t("terminal.session_log.save_output_to_file"),
                 copy_edit_submenu: i18n.t("terminal.command_selection.copy_edit_submenu"),
                 commands_submenu: i18n.t("terminal.command_selection.commands_submenu"),

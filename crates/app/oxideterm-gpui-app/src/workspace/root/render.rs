@@ -404,6 +404,11 @@ impl WorkspaceApp {
             privacy.redact_terminal_secrets,
             privacy.redact_terminal_endpoints,
         );
+        oxideterm_gpui_ui::set_privacy_surface_options(
+            privacy.mask_dashboard_names,
+            privacy.mask_sftp_files,
+            privacy.mask_local_files,
+        );
         if self.needs_active_pane_focus
             && !window.has_active_prompt()
             && active_tab_projection.as_ref().is_some_and(|(_, kind, _)| {

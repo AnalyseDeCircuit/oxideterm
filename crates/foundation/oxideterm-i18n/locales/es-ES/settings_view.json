@@ -363,7 +363,10 @@
       "privacy_screen_capture_protection_hint": "Oculta las ventanas de OxideTerm en capturas y pantalla compartida del sistema.",
       "privacy_blur_inactive_panes": "Difuminar paneles inactivos en modo privacidad",
       "privacy_redact_terminal_secrets": "Ocultar secretos en la salida del terminal",
-      "privacy_redact_terminal_endpoints": "Ocultar IP y correos en la salida del terminal"
+      "privacy_redact_terminal_endpoints": "Ocultar IP y correos en la salida del terminal",
+      "privacy_mask_dashboard_names": "Ocultar nombres de hosts en el panel",
+      "privacy_mask_sftp_files": "Ocultar nombres de archivos y rutas en SFTP",
+      "privacy_mask_local_files": "Ocultar nombres de archivos y rutas en el gestor local"
     },
     "terminal": {
       "timestamp_hover": "Mostrar la hora local al pasar el cursor",

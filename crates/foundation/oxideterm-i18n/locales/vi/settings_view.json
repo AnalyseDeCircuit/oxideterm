@@ -362,7 +362,10 @@
       "privacy_screen_capture_protection_hint": "Ẩn cửa sổ OxideTerm khỏi chia sẻ màn hình và ảnh chụp hệ thống.",
       "privacy_blur_inactive_panes": "Làm mờ khung không hoạt động ở Chế độ riêng tư",
       "privacy_redact_terminal_secrets": "Che bí mật trong đầu ra terminal",
-      "privacy_redact_terminal_endpoints": "Che IP và email trong đầu ra terminal"
+      "privacy_redact_terminal_endpoints": "Che IP và email trong đầu ra terminal",
+      "privacy_mask_dashboard_names": "Che tên máy chủ trên Bảng điều khiển",
+      "privacy_mask_sftp_files": "Che tên tệp và đường dẫn trong SFTP",
+      "privacy_mask_local_files": "Che tên tệp và đường dẫn trong Trình quản lý tệp cục bộ"
     },
     "terminal": {
       "timestamp_hover": "Hiển thị giờ địa phương khi di chuột",

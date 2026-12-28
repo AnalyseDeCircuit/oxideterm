@@ -830,7 +830,14 @@ impl FileManagerView {
                             "file-manager-breadcrumb-cell",
                             ("name", segment.full_path.as_str()),
                             0,
-                            segment.name,
+                            if oxideterm_gpui_ui::privacy_mask_local_files() {
+                                oxideterm_gpui_ui::mask_path_segment(
+                                    &segment.name,
+                                    index == 0 && !segment.root_is_drive && segment.name == "/",
+                                )
+                            } else {
+                                segment.name
+                            },
                             segment_text_color,
                             None,
                             cx,
@@ -1301,9 +1308,17 @@ impl FileManagerView {
                                             .child(row.icon.render(FILE_MANAGER_ICON_MD, &tokens))
                                             // Tauri marks file rows as `select-none`. Plain text keeps
                                             // virtual-list scrolling free of per-cell anchor probes.
-                                            .child(
-                                                div().truncate().child(row.display_name.clone()),
-                                            ),
+                                            .child(div().truncate().child(
+                                                if oxideterm_gpui_ui::privacy_mask_local_files() {
+                                                    gpui::SharedString::from(
+                                                        oxideterm_gpui_ui::mask_filename(
+                                                            &row.display_name,
+                                                        ),
+                                                    )
+                                                } else {
+                                                    row.display_name.clone()
+                                                },
+                                            )),
                                     )
                                     .child(
                                         div()

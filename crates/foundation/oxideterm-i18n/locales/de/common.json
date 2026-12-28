@@ -233,7 +233,8 @@
     "cmd_kermit_upload": "Terminal: Kermit hochladen",
     "cmd_kermit_receive": "Terminal: Kermit empfangen",
     "cmd_privacy_curtain": "Datenschutz-Vorhang umschalten",
-    "cmd_screen_capture_protection": "Bildschirmaufnahmeschutz umschalten"
+    "cmd_screen_capture_protection": "Bildschirmaufnahmeschutz umschalten",
+    "cmd_toggle_terminal_command_bar": "Untere Terminalleiste umschalten"
   },
   "common": {
     "enabled": "Aktiviert",

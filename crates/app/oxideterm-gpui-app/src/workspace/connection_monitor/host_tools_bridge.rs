@@ -156,6 +156,8 @@ impl WorkspaceApp {
 
     pub(in crate::workspace) fn terminal_quick_monitor(
         &self,
+        latency: Option<oxideterm_ssh::SshLatencySnapshot>,
+        target_label: String,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         use oxideterm_settings::HostToolId;
@@ -178,6 +180,8 @@ impl WorkspaceApp {
                 i18n: self.i18n.clone(),
                 mono_font: settings_mono_font_family(self.settings_store.settings()),
                 defaults: self.settings_store.settings().host_tools.clone(),
+                latency,
+                target_label,
                 dispatch: Box::new(move |profile, action, cx| {
                     let _ = owner.update(cx, |app, cx| {
                         if app.app_lock.locked

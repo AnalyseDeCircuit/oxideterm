@@ -9,7 +9,8 @@
       "git": "Git 상태",
       "project": "프로젝트 작업",
       "latency": "SSH 지연 시간",
-      "search": "검색"
+      "search": "검색",
+      "hide_bar": "터미널 하단 바 숨기기"
     },
     "function_key_confirm": "프로그램에서 이 기능 키에 지정한 내용을 보낼까요? 명령이 즉시 실행될 수 있습니다.",
     "function_key_send": "한 번만 보내기",
@@ -161,7 +162,8 @@
       "commands_submenu": "명령 블록",
       "session_view_submenu": "세션 및 보기",
       "encoding_submenu": "인코딩",
-      "copy_redacted": "민감 정보 가리고 복사"
+      "copy_redacted": "민감 정보 가리고 복사",
+      "toggle_command_bar": "터미널 하단 바"
     },
     "modem": {
       "timeout": "상대 측의 응답 시간이 초과되었습니다. 상대 측 전송 프로그램을 실행한 뒤 다시 시도하세요.",

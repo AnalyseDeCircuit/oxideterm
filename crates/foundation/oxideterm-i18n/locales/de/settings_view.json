@@ -363,7 +363,10 @@
       "privacy_screen_capture_protection_hint": "OxideTerm-Fenster vor OS-Bildschirmfreigabe und Screenshots verbergen.",
       "privacy_blur_inactive_panes": "Inaktive Bereiche im Privatmodus weichzeichnen",
       "privacy_redact_terminal_secrets": "Geheimnisse in der Terminalausgabe schwärzen",
-      "privacy_redact_terminal_endpoints": "IPs und E-Mails in der Terminalausgabe schwärzen"
+      "privacy_redact_terminal_endpoints": "IPs und E-Mails in der Terminalausgabe schwärzen",
+      "privacy_mask_dashboard_names": "Hostnamen im Dashboard schwärzen",
+      "privacy_mask_sftp_files": "Dateinamen und Pfade in SFTP schwärzen",
+      "privacy_mask_local_files": "Dateinamen und Pfade im lokalen Dateimanager schwärzen"
     },
     "terminal": {
       "timestamp_hover": "Ortszeit beim Darüberfahren anzeigen",

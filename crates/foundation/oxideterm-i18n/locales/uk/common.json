@@ -236,7 +236,8 @@
     "cmd_kermit_upload": "Термінал: вивантаження Kermit",
     "cmd_kermit_receive": "Термінал: отримання Kermit",
     "cmd_privacy_curtain": "Перемкнути шторку приватності",
-    "cmd_screen_capture_protection": "Перемкнути захист від захоплення екрана"
+    "cmd_screen_capture_protection": "Перемкнути захист від захоплення екрана",
+    "cmd_toggle_terminal_command_bar": "Перемкнути нижню панель термінала"
   },
   "shortcuts_modal": {
     "title": "Комбінації клавіш",

@@ -372,6 +372,27 @@ impl SettingsControls<'_> {
                     |settings, enabled| settings.privacy.redact_terminal_endpoints = enabled,
                     cx,
                 ));
+                rows.push(self.bool_row(
+                    "settings_view.general.privacy_mask_dashboard_names",
+                    "",
+                    settings.privacy.mask_dashboard_names,
+                    |settings, enabled| settings.privacy.mask_dashboard_names = enabled,
+                    cx,
+                ));
+                rows.push(self.bool_row(
+                    "settings_view.general.privacy_mask_sftp_files",
+                    "",
+                    settings.privacy.mask_sftp_files,
+                    |settings, enabled| settings.privacy.mask_sftp_files = enabled,
+                    cx,
+                ));
+                rows.push(self.bool_row(
+                    "settings_view.general.privacy_mask_local_files",
+                    "",
+                    settings.privacy.mask_local_files,
+                    |settings, enabled| settings.privacy.mask_local_files = enabled,
+                    cx,
+                ));
                 self.settings_card(
                     "settings_view.general.privacy_title",
                     "",

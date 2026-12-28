@@ -731,6 +731,17 @@ pub fn render_host_matrix_card(
         },
     ));
 
+    let display_name = if oxideterm_gpui_ui::privacy_mask_dashboard_names() {
+        oxideterm_gpui_ui::MASKED_PLACEHOLDER.to_string()
+    } else if oxideterm_gpui_ui::privacy_mode_enabled() {
+        oxideterm_gpui_ui::mask_display_name(
+            &host.display_name,
+            (!host.host.is_empty()).then_some(host.host.as_str()),
+        )
+    } else {
+        host.display_name.clone()
+    };
+    let display_host_addr = oxideterm_gpui_ui::mask_if_privacy_endpoint(&host_addr);
     let show_subtitle = !host_addr.is_empty() && host_addr != host.display_name;
     let status_bar_h = 2.0_f32;
     let header = div()
@@ -801,7 +812,7 @@ pub fn render_host_matrix_card(
                                                     HostToolsTextRole::NonSelectable,
                                                     "runtime-canvas-host-title",
                                                     conn_id.clone(),
-                                                    host.display_name.clone(),
+                                                    display_name,
                                                     theme.text_heading,
                                                     cx,
                                                 )),
@@ -854,7 +865,7 @@ pub fn render_host_matrix_card(
                                                 HostToolsTextRole::NonSelectable,
                                                 "runtime-canvas-host-addr",
                                                 conn_id.clone(),
-                                                host_addr,
+                                                display_host_addr,
                                                 theme.text_muted,
                                                 cx,
                                             )),

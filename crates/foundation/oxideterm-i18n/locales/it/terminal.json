@@ -9,7 +9,8 @@
       "git": "Stato Git",
       "project": "Attività progetto",
       "latency": "Latenza SSH",
-      "search": "Cerca"
+      "search": "Cerca",
+      "hide_bar": "Nascondi barra inferiore del terminale"
     },
     "function_key_confirm": "Inviare la sequenza definita dal programma per questo tasto funzione? Potrebbe eseguire subito dei comandi.",
     "function_key_send": "Invia una volta",
@@ -163,7 +164,8 @@
       "commands_submenu": "Blocchi di comando",
       "session_view_submenu": "Sessione e vista",
       "encoding_submenu": "Codifica",
-      "copy_redacted": "Copia oscurato"
+      "copy_redacted": "Copia oscurato",
+      "toggle_command_bar": "Barra inferiore del terminale"
     },
     "modem": {
       "timeout": "Il dispositivo remoto non ha risposto in tempo. Avvia il suo programma di trasferimento e riprova.",

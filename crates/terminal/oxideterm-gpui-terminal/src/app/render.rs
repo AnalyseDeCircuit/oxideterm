@@ -215,8 +215,6 @@ fn external_paths_for_local_terminal(paths: &[PathBuf]) -> Option<String> {
     Some(input)
 }
 
-const TERMINAL_VISUAL_BELL_MAX_SOFT_ALPHA: f32 = 46.0;
-
 fn terminal_pane_base_is_transparent(has_window_background: bool) -> bool {
     // Content-scoped images paint inside the pane above its fallback color.
     // A window-scoped image always needs a transparent pane base, including
@@ -224,24 +222,35 @@ fn terminal_pane_base_is_transparent(has_window_background: bool) -> bool {
     has_window_background
 }
 
-fn terminal_visual_bell_duration_ms(style: TerminalBellStyle) -> u64 {
+pub(super) fn terminal_visual_bell_duration_ms(style: TerminalBellStyle) -> u64 {
     match style {
         TerminalBellStyle::Off => 0,
-        TerminalBellStyle::SoftFlash => 220,
-        TerminalBellStyle::EdgeGlow => 260,
-        TerminalBellStyle::CursorPulse => 320,
-        TerminalBellStyle::HeaderStrip => 280,
+        TerminalBellStyle::SoftFlash => 260,
+        TerminalBellStyle::EdgeGlow => 320,
+        TerminalBellStyle::CursorPulse => 360,
+        TerminalBellStyle::HeaderStrip => 320,
     }
 }
 
-fn terminal_visual_bell_soft_flash_color(bell_accent: u32, progress: f32) -> u32 {
-    // Use immediate attack with smooth decay so BEL is visible on the first frame
-    // while keeping text legible across both light and dark themes.
-    let fade = (1.0 - progress.clamp(0.0, 1.0)).powf(1.6);
-    let alpha = (fade * TERMINAL_VISUAL_BELL_MAX_SOFT_ALPHA)
-        .round()
-        .clamp(0.0, 255.0) as u8;
+fn terminal_visual_bell_soft_flash_color(bell_accent: u32, progress: f32, is_light: bool) -> u32 {
+    // Immediate attack with smooth exponential-like decay so BEL registers on
+    // frame 1 without flooding the canvas or washing out terminal text.
+    let fade = (1.0 - progress.clamp(0.0, 1.0)).powf(1.8);
+    let max_alpha = if is_light { 24.0 } else { 30.0 };
+    let alpha = (fade * max_alpha).round().clamp(0.0, 255.0) as u8;
     serial_color_alpha(bell_accent, alpha)
+}
+
+fn terminal_visual_bell_core_hex(bell_accent: u32, is_light: bool) -> u32 {
+    if is_light {
+        bell_accent
+    } else {
+        // Lift the beam core gently toward white on dark surfaces for a crisp specular glint.
+        let r = (((bell_accent >> 16) & 0xff) + 0xff) / 2;
+        let g = (((bell_accent >> 8) & 0xff) + 0xff) / 2;
+        let b = ((bell_accent & 0xff) + 0xff) / 2;
+        (r << 16) | (g << 8) | b
+    }
 }
 
 fn terminal_cursor_shape_for_render(
@@ -701,72 +710,154 @@ impl Render for TerminalPane {
         });
         let bell_style = self.preferences.effective_bell_style();
         let bell_accent = self.theme.tokens.ui.accent;
+        let bell_light = self.theme.tokens.ui.is_light();
+        let bell_modern = self.theme.tokens.is_modern_shell();
         let bell_overlay_layer = bell_progress.and_then(|progress| match bell_style {
-            TerminalBellStyle::SoftFlash => Some(
-                // Paint above the terminal element so opaque terminal backgrounds and
-                // full-screen TUI cell fills cannot hide the soft flash.
-                div()
-                    .absolute()
-                    .top_0()
-                    .right_0()
-                    .bottom_0()
-                    .left_0()
-                    .bg(rgba(terminal_visual_bell_soft_flash_color(
-                        bell_accent,
-                        progress,
-                    ))),
-            ),
+            TerminalBellStyle::SoftFlash => {
+                let ease_out = 1.0 - (1.0 - progress).powi(3);
+                let fade = (1.0 - progress).powf(1.8);
+                let halo_alpha = (fade * if bell_light { 72.0 } else { 96.0 })
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                let rim_alpha = (fade * if bell_light { 58.0 } else { 78.0 })
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                Some(
+                    // Paint a soft ambient breath + diffused inner vignette halo
+                    // instead of a harsh flat full-screen rectangle.
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .bg(rgba(terminal_visual_bell_soft_flash_color(
+                            bell_accent,
+                            progress,
+                            bell_light,
+                        )))
+                        .shadow(vec![BoxShadow {
+                            color: rgba(serial_color_alpha(bell_accent, halo_alpha)).into(),
+                            offset: point(px(0.0), px(0.0)),
+                            blur_radius: px(32.0 + 24.0 * ease_out),
+                            spread_radius: px(4.0),
+                            inset: true,
+                        }])
+                        .child(
+                            div()
+                                .absolute()
+                                .top(px(terminal_top))
+                                .left_0()
+                                .right_0()
+                                .h(px(1.0))
+                                .bg(rgba(serial_color_alpha(bell_accent, rim_alpha))),
+                        ),
+                )
+            }
             TerminalBellStyle::EdgeGlow => {
-                let decay = (1.0 - progress).powi(2);
-                let border_alpha = (decay * 210.0).round().clamp(0.0, 255.0) as u8;
-                let glow_alpha = (decay * 130.0).round().clamp(0.0, 255.0) as u8;
+                let ease_out = 1.0 - (1.0 - progress).powi(3);
+                let decay = (1.0 - progress).powf(1.7);
+                let border_alpha = (decay * if bell_light { 165.0 } else { 190.0 })
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                let inner_rim_alpha = (decay * if bell_light { 96.0 } else { 126.0 })
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                let outer_bloom_alpha = (decay * if bell_light { 54.0 } else { 76.0 })
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                let edge_radius = if bell_modern {
+                    oxideterm_gpui_ui::surface::modern_workspace_sheet_radius(&self.theme.tokens)
+                        .min(12.0)
+                } else {
+                    0.0
+                };
                 Some(
                     div()
                         .absolute()
-                        .top_0()
-                        .right_0()
-                        .bottom_0()
-                        .left_0()
-                        .border_2()
+                        .inset_0()
+                        .when(edge_radius > 0.0, |el| el.rounded(px(edge_radius)))
+                        .border_1()
                         .border_color(rgba(serial_color_alpha(bell_accent, border_alpha)))
-                        .shadow(vec![BoxShadow {
-                            color: rgba(serial_color_alpha(bell_accent, glow_alpha)).into(),
-                            offset: point(px(0.0), px(0.0)),
-                            blur_radius: px(22.0),
-                            spread_radius: px(4.0),
-                            inset: true,
-                        }]),
+                        .shadow(vec![
+                            BoxShadow {
+                                color: rgba(serial_color_alpha(bell_accent, inner_rim_alpha))
+                                    .into(),
+                                offset: point(px(0.0), px(0.0)),
+                                blur_radius: px(10.0 + 10.0 * ease_out),
+                                spread_radius: px(1.0),
+                                inset: true,
+                            },
+                            BoxShadow {
+                                color: rgba(serial_color_alpha(bell_accent, outer_bloom_alpha))
+                                    .into(),
+                                offset: point(px(0.0), px(0.0)),
+                                blur_radius: px(28.0 + 20.0 * ease_out),
+                                spread_radius: px(4.0),
+                                inset: true,
+                            },
+                        ]),
                 )
             }
             TerminalBellStyle::HeaderStrip => {
                 let ease_out = 1.0 - (1.0 - progress).powi(3);
-                let span = (0.16 + 0.84 * ease_out).min(1.0);
-                let fade = (1.0 - progress).powf(1.4);
-                let bar_alpha = (fade * 240.0).round().clamp(0.0, 255.0) as u8;
-                let glow_alpha = (fade * 150.0).round().clamp(0.0, 255.0) as u8;
+                let span = (0.14 + 0.86 * ease_out).min(1.0);
+                let core_span = (span * 0.42).min(0.46);
+                let fade = (1.0 - progress).powf(1.55);
+                let bar_alpha = (fade * if bell_light { 215.0 } else { 235.0 })
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                let core_alpha = (fade * if bell_light { 190.0 } else { 245.0 })
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                let glow_alpha = (fade * if bell_light { 96.0 } else { 136.0 })
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                let core_hex = terminal_visual_bell_core_hex(bell_accent, bell_light);
                 Some(
                     div()
                         .absolute()
                         .top(px(terminal_top))
                         .left_0()
                         .right_0()
-                        .h(px(3.0))
+                        .h(px(16.0))
                         .child(
                             div()
                                 .absolute()
                                 .top_0()
                                 .left(relative((0.5 - span * 0.5).max(0.0)))
                                 .w(relative(span))
-                                .h(px(2.5))
+                                .h(px(2.0))
                                 .rounded_full()
                                 .bg(rgba(serial_color_alpha(bell_accent, bar_alpha)))
-                                .shadow(vec![BoxShadow {
-                                    color: rgba(serial_color_alpha(bell_accent, glow_alpha)).into(),
-                                    offset: point(px(0.0), px(2.0)),
-                                    blur_radius: px(12.0),
-                                    spread_radius: px(1.0),
-                                    inset: false,
-                                }]),
+                                .shadow(vec![
+                                    BoxShadow {
+                                        color: rgba(serial_color_alpha(bell_accent, glow_alpha))
+                                            .into(),
+                                        offset: point(px(0.0), px(2.0)),
+                                        blur_radius: px(10.0),
+                                        spread_radius: px(1.0),
+                                        inset: false,
+                                    },
+                                    BoxShadow {
+                                        color: rgba(serial_color_alpha(
+                                            bell_accent,
+                                            glow_alpha / 2,
+                                        ))
+                                        .into(),
+                                        offset: point(px(0.0), px(5.0)),
+                                        blur_radius: px(20.0),
+                                        spread_radius: px(2.0),
+                                        inset: false,
+                                    },
+                                ]),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left(relative((0.5 - core_span * 0.5).max(0.0)))
+                                .w(relative(core_span))
+                                .h(px(1.5))
+                                .rounded_full()
+                                .bg(rgba(serial_color_alpha(core_hex, core_alpha))),
                         ),
                 )
             }
@@ -793,12 +884,29 @@ impl Render for TerminalPane {
         let cursor_bell_layer = bell_progress.and_then(|progress| {
             (bell_style == TerminalBellStyle::CursorPulse).then(|| {
                 let ease_out = 1.0 - (1.0 - progress).powi(3);
-                let diameter = 18.0 + 102.0 * ease_out;
-                let radius = diameter * 0.5;
-                let fade = (1.0 - progress).powi(2);
-                let ring_alpha = (fade * 230.0).round().clamp(0.0, 255.0) as u8;
-                let fill_alpha = (fade * 48.0).round().clamp(0.0, 255.0) as u8;
-                let glow_alpha = (fade * 140.0).round().clamp(0.0, 255.0) as u8;
+                let primary_d = 14.0 + 52.0 * ease_out;
+                let primary_r = primary_d * 0.5;
+                let primary_fade = (1.0 - progress).powf(1.85);
+                let ring_alpha = (primary_fade * if bell_light { 195.0 } else { 220.0 })
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                let glow_alpha = (primary_fade * if bell_light { 88.0 } else { 128.0 })
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                let core_fade = (1.0 - (progress * 2.1).min(1.0)).powi(2);
+                let core_alpha = (core_fade * if bell_light { 115.0 } else { 150.0 })
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                let echo = (progress > 0.18).then(|| {
+                    let echo_p = ((progress - 0.18) / 0.82).clamp(0.0, 1.0);
+                    let echo_ease = 1.0 - (1.0 - echo_p).powi(3);
+                    let echo_d = 10.0 + 38.0 * echo_ease;
+                    let echo_fade = (1.0 - echo_p).powf(1.8);
+                    let echo_alpha = (echo_fade * if bell_light { 130.0 } else { 155.0 })
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
+                    (echo_d, echo_alpha)
+                });
                 let (center_x, center_y) = if snapshot.display_offset == 0
                     && snapshot.cursor_row < viewport_rows
                     && snapshot.cursor_shape != TerminalCursorShape::Hidden
@@ -824,20 +932,57 @@ impl Render for TerminalPane {
                 };
                 div()
                     .absolute()
-                    .left(px(center_x - radius))
-                    .top(px(center_y - radius))
-                    .size(px(diameter))
-                    .rounded_full()
-                    .border_2()
-                    .border_color(rgba(serial_color_alpha(bell_accent, ring_alpha)))
-                    .bg(rgba(serial_color_alpha(bell_accent, fill_alpha)))
-                    .shadow(vec![BoxShadow {
-                        color: rgba(serial_color_alpha(bell_accent, glow_alpha)).into(),
-                        offset: point(px(0.0), px(0.0)),
-                        blur_radius: px(16.0),
-                        spread_radius: px(2.0),
-                        inset: false,
-                    }])
+                    .inset_0()
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(center_x - primary_r))
+                            .top(px(center_y - primary_r))
+                            .size(px(primary_d))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(rgba(serial_color_alpha(bell_accent, ring_alpha)))
+                            .shadow(vec![BoxShadow {
+                                color: rgba(serial_color_alpha(bell_accent, glow_alpha)).into(),
+                                offset: point(px(0.0), px(0.0)),
+                                blur_radius: px(12.0),
+                                spread_radius: px(1.0),
+                                inset: false,
+                            }]),
+                    )
+                    .when_some(echo, |layer, (echo_d, echo_alpha)| {
+                        let echo_r = echo_d * 0.5;
+                        layer.child(
+                            div()
+                                .absolute()
+                                .left(px(center_x - echo_r))
+                                .top(px(center_y - echo_r))
+                                .size(px(echo_d))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(rgba(serial_color_alpha(bell_accent, echo_alpha))),
+                        )
+                    })
+                    .when(core_alpha > 0, |layer| {
+                        let core_d = 10.0;
+                        let core_r = core_d * 0.5;
+                        layer.child(
+                            div()
+                                .absolute()
+                                .left(px(center_x - core_r))
+                                .top(px(center_y - core_r))
+                                .size(px(core_d))
+                                .rounded_full()
+                                .bg(rgba(serial_color_alpha(bell_accent, core_alpha)))
+                                .shadow(vec![BoxShadow {
+                                    color: rgba(serial_color_alpha(bell_accent, core_alpha)).into(),
+                                    offset: point(px(0.0), px(0.0)),
+                                    blur_radius: px(10.0),
+                                    spread_radius: px(1.0),
+                                    inset: false,
+                                }]),
+                        )
+                    })
             })
         });
         let command_mark_ui_visible =
@@ -3333,6 +3478,11 @@ impl TerminalPane {
                         (w, row_count, 1usize, el)
                     }
                     TerminalContextSubmenu::SessionView => {
+                        let toggle_command_bar_label = self
+                            .preferences
+                            .command_selection_labels
+                            .toggle_command_bar
+                            .clone();
                         let save_output_label = self
                             .preferences
                             .command_selection_labels
@@ -3340,10 +3490,11 @@ impl TerminalPane {
                             .clone();
                         let mut sub_labels: Vec<String> = vec![
                             long_line_label.clone(),
+                            toggle_command_bar_label.clone(),
                             save_output_label.clone(),
                             manage_triggers_label.clone(),
                         ];
-                        let mut row_count = 3usize;
+                        let mut row_count = 4usize;
                         let mut sep_count = 0usize;
                         if can_open_shell_ide {
                             sub_labels
@@ -3402,6 +3553,23 @@ impl TerminalPane {
                                 |this, _, _, cx| {
                                     this.toggle_long_line_view(cx);
                                     this.dismiss_terminal_context_menu(cx);
+                                },
+                                cx,
+                            ))
+                            .child(self.render_terminal_context_menu_item(
+                                if self.preferences.command_bar_enabled {
+                                    "lucide/check.svg"
+                                } else {
+                                    "lucide/layout-list.svg"
+                                },
+                                toggle_command_bar_label,
+                                false,
+                                |this, _event, _window, cx| {
+                                    this.request_context_action(
+                                        TerminalContextAction::ToggleCommandBar,
+                                        false,
+                                        cx,
+                                    );
                                 },
                                 cx,
                             ))
@@ -4783,22 +4951,54 @@ edit:Some(self.render_terminal_context_submenu_trigger(
         let fold_action = self
             .command_fold_action(&mark.command_id)
             .map(|label| (mark.command_id.clone(), label));
+        let tokens = &self.theme.tokens;
+        let theme = tokens.ui;
+        let modern = tokens.is_modern_shell();
+        let pill_radius = if modern {
+            tokens.radii.modern_capsule(26.0)
+        } else {
+            tokens.radii.md
+        };
+        let border_color = if modern {
+            oxideterm_gpui_ui::modern_popover_border_color(tokens)
+        } else {
+            rgba((theme.border_strong << 8) | if theme.is_light() { 0xb8 } else { 0xd8 })
+        };
+        let divider_color = oxideterm_gpui_ui::hairline_divider_color(tokens, false);
+        let bg = rgba((theme.bg_elevated << 8) | if theme.is_light() { 0xf2 } else { 0xeb });
 
         div()
             .absolute()
             .top(px(action_top))
             .right(px(10.0))
+            .h(px(26.0))
+            .p(px(2.0))
             .flex()
-            .gap(px(4.0))
+            .items_center()
+            .gap(px(2.0))
+            .rounded(px(pill_radius))
+            .border_1()
+            .border_color(border_color)
+            .bg(bg)
+            .when(oxideterm_gpui_ui::modal::backdrop_blur_allowed(), |bar| {
+                bar.backdrop_blur(px(10.0))
+            })
+            .shadow(oxideterm_gpui_ui::theme_overlay_shadow(tokens))
             .when_some(fold_action, |actions, (id, label)| {
-                actions.child(self.render_command_mark_button(label).on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, window, cx| {
-                        window.prevent_default();
-                        cx.stop_propagation();
-                        this.toggle_command_fold(&id, cx);
-                    }),
-                ))
+                let collapsed = label == self.preferences.command_selection_labels.expand_output;
+                actions
+                    .child(
+                        self.render_command_mark_button(label, collapsed)
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, window, cx| {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                    this.toggle_command_fold(&id, cx);
+                                }),
+                            ),
+                    )
+                    .child(div().w(px(1.0)).h(px(12.0)).mx(px(1.0)).bg(divider_color))
             })
             .child(self.render_command_copy_button(mark, cx))
             .into_any_element()
@@ -4811,20 +5011,44 @@ edit:Some(self.render_terminal_context_submenu_trigger(
     ) -> gpui::Div {
         let labels = &self.preferences.command_selection_labels;
         let tokens = &self.theme.tokens;
+        let theme = tokens.ui;
+        let modern = tokens.is_modern_shell();
+        let inner_radius = if modern {
+            tokens.radii.modern_capsule(20.0)
+        } else {
+            tokens.radii.sm
+        };
         let output_id = mark.command_id.clone();
         let menu_id = mark.command_id.clone();
-        let hover = rgb(tokens.ui.bg_hover);
+        let hover = if modern {
+            oxideterm_gpui_ui::control_soft_hover_color(tokens)
+        } else {
+            rgb(theme.bg_hover)
+        };
+        let divider_color = oxideterm_gpui_ui::hairline_divider_color(tokens, false);
         let copy = div()
             .debug_selector(|| "command-copy-output".into())
             .id("command-copy-output")
             .role(gpui::Role::Button)
             .aria_label(labels.copy_title.clone())
             .h_full()
-            .px(px(6.))
+            .px(px(7.0))
+            .rounded_l(px(inner_radius))
             .flex()
             .items_center()
+            .gap(px(4.5))
+            .cursor_pointer()
             .whitespace_nowrap()
+            .text_size(px(11.0))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(rgb(theme.text))
             .hover(move |button| button.bg(hover))
+            .child(
+                gpui::svg()
+                    .path("lucide/copy.svg")
+                    .size(px(11.5))
+                    .text_color(rgb(theme.text_muted)),
+            )
             .child(labels.copy.clone())
             .on_mouse_down(
                 MouseButton::Left,
@@ -4845,18 +5069,20 @@ edit:Some(self.render_terminal_context_submenu_trigger(
                     .is_some_and(|menu| menu.command_copy),
             )
             .h_full()
-            .w(px(20.))
+            .w(px(20.0))
+            .rounded_r(px(inner_radius))
             .flex()
             .items_center()
             .justify_center()
+            .cursor_pointer()
             .hover(move |button| button.bg(hover))
             .border_l_1()
-            .border_color(rgba((tokens.ui.border << 8) | 0x66))
+            .border_color(divider_color)
             .child(
                 gpui::svg()
                     .path("lucide/chevron-down.svg")
-                    .size(px(12.))
-                    .text_color(rgb(tokens.ui.text_muted)),
+                    .size(px(11.5))
+                    .text_color(rgb(theme.text_muted)),
             )
             .on_mouse_down(
                 MouseButton::Left,
@@ -4873,16 +5099,12 @@ edit:Some(self.render_terminal_context_submenu_trigger(
                     }
                 }),
             );
-        context_chip(
-            tokens,
-            ContextChipOptions::new()
-                .padding_x(0.)
-                .gap(0.)
-                .hover_background_color(rgba(0)),
-            None,
-            copy.into_any_element(),
-            vec![options.into_any_element()],
-        )
+        div()
+            .h_full()
+            .flex()
+            .items_center()
+            .child(copy)
+            .child(options)
     }
 
     fn render_command_copy_menu(&self, id: Option<&str>, cx: &mut Context<Self>) -> gpui::Div {
@@ -4935,14 +5157,44 @@ edit:Some(self.render_terminal_context_submenu_trigger(
         ))
     }
 
-    fn render_command_mark_button(&self, label: String) -> gpui::Div {
-        context_chip(
-            &self.theme.tokens,
-            ContextChipOptions::new().radius(ButtonRadius::Md),
-            None,
-            div().whitespace_nowrap().child(label).into_any_element(),
-            Vec::new(),
-        )
+    fn render_command_mark_button(&self, label: String, collapsed: bool) -> gpui::Div {
+        let tokens = &self.theme.tokens;
+        let theme = tokens.ui;
+        let modern = tokens.is_modern_shell();
+        let inner_radius = if modern {
+            tokens.radii.modern_capsule(20.0)
+        } else {
+            tokens.radii.sm
+        };
+        let hover = if modern {
+            oxideterm_gpui_ui::control_soft_hover_color(tokens)
+        } else {
+            rgb(theme.bg_hover)
+        };
+        div()
+            .h_full()
+            .px(px(7.0))
+            .rounded(px(inner_radius))
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .cursor_pointer()
+            .whitespace_nowrap()
+            .text_size(px(11.0))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(rgb(theme.text))
+            .hover(move |button| button.bg(hover))
+            .child(
+                gpui::svg()
+                    .path(if collapsed {
+                        "lucide/chevron-down.svg"
+                    } else {
+                        "lucide/chevron-up.svg"
+                    })
+                    .size(px(11.5))
+                    .text_color(rgb(theme.text_muted)),
+            )
+            .child(label)
     }
 
     fn command_mark_action_top(&self, mark: &TerminalCommandMark) -> f32 {

@@ -25,6 +25,7 @@ pub enum Area {
 pub enum Choice {
     Dismiss,
     SwapSides,
+    HideBar,
     Toggle(usize),
     Reset,
 }
@@ -37,6 +38,7 @@ struct MenuItem {
 
 pub struct ToolbarMenu {
     pub allow_swap: bool,
+    pub allow_hide: bool,
     area: Area,
     position: Point<Pixels>,
     items: Vec<MenuItem>,
@@ -49,6 +51,7 @@ impl ToolbarMenu {
     pub fn new(area: Area, position: Point<Pixels>) -> Self {
         Self {
             allow_swap: false,
+            allow_hide: false,
             area,
             position,
             items: Vec::new(),
@@ -103,7 +106,8 @@ impl ToolbarMenu {
     }
 
     pub fn key(&mut self, key: &str) -> Option<Choice> {
-        let len = self.items.len() + 1 + usize::from(self.allow_swap);
+        let extras = usize::from(self.allow_swap) + usize::from(self.allow_hide);
+        let len = self.items.len() + 1 + extras;
         let current = self.selected.unwrap_or(if matches!(key, "up" | "arrowup") {
             0
         } else {
@@ -122,9 +126,20 @@ impl ToolbarMenu {
     }
 
     fn choice(&self, index: usize) -> Choice {
-        if self.allow_swap && index == self.items.len() {
-            Choice::SwapSides
-        } else if index >= self.items.len() {
+        let mut cursor = self.items.len();
+        if self.allow_swap {
+            if index == cursor {
+                return Choice::SwapSides;
+            }
+            cursor += 1;
+        }
+        if self.allow_hide {
+            if index == cursor {
+                return Choice::HideBar;
+            }
+            cursor += 1;
+        }
+        if index >= cursor {
             Choice::Reset
         } else {
             Choice::Toggle(index)
@@ -138,7 +153,7 @@ impl ToolbarMenu {
             Area::Terminal => &mut sidebar.hidden_toolbar_items.terminal,
         };
         match choice {
-            Choice::Dismiss | Choice::SwapSides => {}
+            Choice::Dismiss | Choice::SwapSides | Choice::HideBar => {}
             Choice::Reset => {
                 hidden.clear();
                 if self.area == Area::Tools && self.items.iter().any(|item| item.id == "app_lock") {
@@ -178,6 +193,9 @@ impl ToolbarMenu {
         let swap = self
             .allow_swap
             .then(|| i18n.t("sidebar.actions.swap_sides"));
+        let hide = self
+            .allow_hide
+            .then(|| i18n.t("terminal.toolbar_customize.hide_bar"));
         let viewport = window.viewport_size();
         let width = estimate_menu_width(
             tokens,
@@ -188,6 +206,7 @@ impl ToolbarMenu {
                 .iter()
                 .map(|item| item.label.as_str())
                 .chain(swap.as_deref())
+                .chain(hide.as_deref())
                 .chain([reset.as_str()]),
         )
         .min((f32::from(viewport.width) - 16.).max(1.));
@@ -203,7 +222,13 @@ impl ToolbarMenu {
                 cx.stop_propagation();
             })
         };
-        for index in 0..=self.items.len() + usize::from(self.allow_swap) {
+        let swap_index = self.allow_swap.then_some(self.items.len());
+        let hide_index = self
+            .allow_hide
+            .then_some(self.items.len() + usize::from(self.allow_swap));
+        let total_rows =
+            self.items.len() + usize::from(self.allow_swap) + usize::from(self.allow_hide) + 1;
+        for index in 0..total_rows {
             let mut locked = false;
             let row = if let Some(item) = self.items.get(index) {
                 locked = item.locked;
@@ -221,10 +246,22 @@ impl ToolbarMenu {
                     false,
                     item.locked,
                 )
-            } else if let Some(label) = swap.as_ref().filter(|_| index == self.items.len()) {
+            } else if swap_index == Some(index)
+                && let Some(label) = swap.as_ref()
+            {
                 context_menu_item_with_icon(
                     tokens,
                     "lucide/arrow-left-right.svg",
+                    label.clone(),
+                    false,
+                    false,
+                )
+            } else if hide_index == Some(index)
+                && let Some(label) = hide.as_ref()
+            {
+                context_menu_item_with_icon(
+                    tokens,
+                    "lucide/eye-off.svg",
                     label.clone(),
                     false,
                     false,

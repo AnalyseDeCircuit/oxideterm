@@ -217,16 +217,8 @@ impl HelpPresentation<'_> {
             cx,
         );
 
-        let mut rows = vec![
-            self.setting_row("settings_view.help.log_level", "", log_level_control, cx),
-            self.bool_row(
-                "settings_view.terminal.show_performance_overlay",
-                "",
-                self.settings.terminal.show_fps_overlay,
-                set_show_terminal_performance_overlay,
-                cx,
-            ),
-        ];
+        let mut rows =
+            vec![self.setting_row("settings_view.help.log_level", "", log_level_control, cx)];
         if open_logs {
             rows.push(self.help_action_row(
                 "settings_view.help.open_logs",
@@ -237,6 +229,13 @@ impl HelpPresentation<'_> {
                 cx,
             ));
         }
+        rows.push(self.bool_row(
+            "settings_view.terminal.show_performance_overlay",
+            "",
+            self.settings.terminal.show_fps_overlay,
+            set_show_terminal_performance_overlay,
+            cx,
+        ));
         self.settings_card(
             "settings_view.help.diagnostics",
             "",

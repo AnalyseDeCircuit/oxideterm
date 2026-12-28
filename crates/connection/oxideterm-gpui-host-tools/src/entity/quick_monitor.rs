@@ -75,6 +75,8 @@ pub struct QuickMonitorBar {
     pub i18n: I18n,
     pub mono_font: SharedString,
     pub defaults: HostToolsSettings,
+    pub latency: Option<oxideterm_ssh::SshLatencySnapshot>,
+    pub target_label: String,
     pub dispatch: Box<dyn Fn(Option<&str>, QuickMonitorAction, &mut App)>,
 }
 
@@ -327,6 +329,8 @@ fn quick_monitor_blocks_edits_when_detection_is_disabled(cx: &mut gpui::TestAppC
                 i18n: I18n::default(),
                 mono_font: "monospace".into(),
                 defaults: Default::default(),
+                latency: None,
+                target_label: String::new(),
                 dispatch: Box::new(|_, _, _| panic!("disabled controls must not submit changes")),
             }),
             w,

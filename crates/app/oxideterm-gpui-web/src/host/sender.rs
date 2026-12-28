@@ -472,7 +472,6 @@ impl Render for WebSender {
             },
             git: None,
             project: None,
-            latency: None,
             split: session
                 .filter(|s| !s.is_ble())
                 .map(|_| h.split_target().is_some()),

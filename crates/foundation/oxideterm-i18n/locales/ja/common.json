@@ -230,7 +230,8 @@
     "cmd_kermit_upload": "ターミナル: Kermit アップロード",
     "cmd_kermit_receive": "ターミナル: Kermit 受信",
     "cmd_privacy_curtain": "プライバシーカーテンを切り替え",
-    "cmd_screen_capture_protection": "画面キャプチャ保護を切り替え"
+    "cmd_screen_capture_protection": "画面キャプチャ保護を切り替え",
+    "cmd_toggle_terminal_command_bar": "ターミナル下部バーを切り替え"
   },
   "common": {
     "enabled": "有効",

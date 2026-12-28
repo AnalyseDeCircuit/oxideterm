@@ -301,6 +301,10 @@ impl WorkspaceApp {
                 self.open_terminal_trigger_settings_for_pane(pane_id, window, cx);
                 true
             }
+            TerminalContextAction::ToggleCommandBar => {
+                self.toggle_terminal_command_bar(cx);
+                true
+            }
             TerminalContextAction::SaveOutputToFile => {
                 self.save_terminal_output_for_pane(pane_id, source_pane, cx);
                 true

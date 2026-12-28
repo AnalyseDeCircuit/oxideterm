@@ -9,7 +9,8 @@
       "git": "Git 状态",
       "project": "项目任务",
       "latency": "SSH 延迟",
-      "search": "搜索"
+      "search": "搜索",
+      "hide_bar": "隐藏终端底部栏"
     },
     "function_key_confirm": "发送程序为此功能键定义的内容？其中可能包含会立即执行的命令。",
     "function_key_send": "仅发送一次",
@@ -252,7 +253,8 @@
       "commands_submenu": "命令块",
       "session_view_submenu": "会话与视图",
       "encoding_submenu": "编码",
-      "copy_redacted": "脱敏复制"
+      "copy_redacted": "脱敏复制",
+      "toggle_command_bar": "终端底部栏"
     },
     "modem": {
       "timeout": "等待对端响应超时。请启动对端的传输程序后重试。",

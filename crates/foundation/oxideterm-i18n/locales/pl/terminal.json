@@ -9,7 +9,8 @@
       "git": "Status Git",
       "project": "Zadania projektu",
       "latency": "Opóźnienie SSH",
-      "search": "Szukaj"
+      "search": "Szukaj",
+      "hide_bar": "Ukryj dolny pasek terminala"
     },
     "function_key_confirm": "Wysłać definicję programu dla tego klawisza funkcyjnego? Może to natychmiast uruchomić polecenia.",
     "function_key_send": "Wyślij raz",
@@ -256,7 +257,8 @@
       "commands_submenu": "Bloki poleceń",
       "session_view_submenu": "Sesja i widok",
       "encoding_submenu": "Kodowanie",
-      "copy_redacted": "Kopiuj z maskowaniem"
+      "copy_redacted": "Kopiuj z maskowaniem",
+      "toggle_command_bar": "Dolny pasek terminala"
     },
     "modem": {
       "timeout": "Druga strona nie odpowiedziała na czas. Uruchom tam program transferu, a następnie ponów próbę.",

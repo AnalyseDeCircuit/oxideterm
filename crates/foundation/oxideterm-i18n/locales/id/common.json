@@ -230,7 +230,8 @@
     "cmd_kermit_upload": "Terminal: Unggah Kermit",
     "cmd_kermit_receive": "Terminal: Terima Kermit",
     "cmd_privacy_curtain": "Alihkan Tirai Privasi",
-    "cmd_screen_capture_protection": "Alihkan Perlindungan Tangkapan Layar"
+    "cmd_screen_capture_protection": "Alihkan Perlindungan Tangkapan Layar",
+    "cmd_toggle_terminal_command_bar": "Alihkan Bilah Bawah Terminal"
   },
   "shortcuts_modal": {
     "title": "Pintasan Keyboard",

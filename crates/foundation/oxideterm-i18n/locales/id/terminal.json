@@ -9,7 +9,8 @@
       "git": "Status Git",
       "project": "Tugas proyek",
       "latency": "Latensi SSH",
-      "search": "Cari"
+      "search": "Cari",
+      "hide_bar": "Sembunyikan Bilah Bawah Terminal"
     },
     "function_key_confirm": "Kirim definisi program untuk tombol fungsi ini? Tindakan ini dapat langsung menjalankan perintah.",
     "function_key_send": "Kirim sekali",
@@ -252,7 +253,8 @@
       "commands_submenu": "Blok perintah",
       "session_view_submenu": "Sesi & tampilan",
       "encoding_submenu": "Pengodean",
-      "copy_redacted": "Salin Tersamar"
+      "copy_redacted": "Salin Tersamar",
+      "toggle_command_bar": "Bilah bawah terminal"
     },
     "modem": {
       "timeout": "Rekan tidak merespons tepat waktu. Mulai program transfernya, lalu coba lagi.",

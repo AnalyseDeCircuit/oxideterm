@@ -9,7 +9,8 @@
       "git": "Git-Status",
       "project": "Projektaufgaben",
       "latency": "SSH-Latenz",
-      "search": "Suche"
+      "search": "Suche",
+      "hide_bar": "Untere Terminalleiste ausblenden"
     },
     "function_key_confirm": "Die vom Programm für diese Funktionstaste festgelegte Eingabe senden? Befehle können sofort ausgeführt werden.",
     "function_key_send": "Einmal senden",
@@ -163,7 +164,8 @@
       "commands_submenu": "Befehlsblöcke",
       "session_view_submenu": "Sitzung & Ansicht",
       "encoding_submenu": "Kodierung",
-      "copy_redacted": "Geschwärzt kopieren"
+      "copy_redacted": "Geschwärzt kopieren",
+      "toggle_command_bar": "Untere Terminalleiste"
     },
     "modem": {
       "timeout": "Die Gegenstelle hat nicht rechtzeitig geantwortet. Starten Sie dort das Übertragungsprogramm und versuchen Sie es erneut.",

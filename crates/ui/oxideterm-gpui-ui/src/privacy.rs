@@ -11,6 +11,9 @@ pub const MASKED_ENDPOINT: &str = "•••@••••••";
 static PRIVACY_MODE_ENABLED: AtomicBool = AtomicBool::new(false);
 static PRIVACY_REDACT_TERMINAL_SECRETS: AtomicBool = AtomicBool::new(true);
 static PRIVACY_REDACT_TERMINAL_ENDPOINTS: AtomicBool = AtomicBool::new(false);
+static PRIVACY_MASK_DASHBOARD_NAMES: AtomicBool = AtomicBool::new(false);
+static PRIVACY_MASK_SFTP_FILES: AtomicBool = AtomicBool::new(false);
+static PRIVACY_MASK_LOCAL_FILES: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct TerminalRedactionConfig {
@@ -52,6 +55,80 @@ pub fn privacy_terminal_redaction() -> TerminalRedactionConfig {
     TerminalRedactionConfig {
         redact_secrets: PRIVACY_REDACT_TERMINAL_SECRETS.load(Ordering::Relaxed),
         redact_endpoints: PRIVACY_REDACT_TERMINAL_ENDPOINTS.load(Ordering::Relaxed),
+    }
+}
+
+/// Updates runtime surface-masking options (Dashboard names, SFTP files/paths,
+/// and Local File Manager files/paths) from persisted settings.
+pub fn set_privacy_surface_options(
+    mask_dashboard_names: bool,
+    mask_sftp_files: bool,
+    mask_local_files: bool,
+) {
+    PRIVACY_MASK_DASHBOARD_NAMES.store(mask_dashboard_names, Ordering::Relaxed);
+    PRIVACY_MASK_SFTP_FILES.store(mask_sftp_files, Ordering::Relaxed);
+    PRIVACY_MASK_LOCAL_FILES.store(mask_local_files, Ordering::Relaxed);
+}
+
+pub fn privacy_mask_dashboard_names() -> bool {
+    privacy_mode_enabled() && PRIVACY_MASK_DASHBOARD_NAMES.load(Ordering::Relaxed)
+}
+
+pub fn privacy_mask_sftp_files() -> bool {
+    privacy_mode_enabled() && PRIVACY_MASK_SFTP_FILES.load(Ordering::Relaxed)
+}
+
+pub fn privacy_mask_local_files() -> bool {
+    privacy_mode_enabled() && PRIVACY_MASK_LOCAL_FILES.load(Ordering::Relaxed)
+}
+
+/// Masks a file or folder entry name while preserving navigational dots.
+pub fn mask_filename(name: &str) -> String {
+    let trimmed = name.trim();
+    if trimmed.is_empty() || matches!(trimmed, "." | ".." | "/") {
+        return name.to_string();
+    }
+    MASKED_PLACEHOLDER.to_string()
+}
+
+/// Masks a single breadcrumb path segment while preserving bare root `/`.
+pub fn mask_path_segment(segment: &str, is_root: bool) -> String {
+    if is_root && segment == "/" {
+        "/".to_string()
+    } else if segment.is_empty() {
+        String::new()
+    } else {
+        MASKED_PLACEHOLDER.to_string()
+    }
+}
+
+/// Masks every non-root segment in a POSIX or Windows path for compact inputs.
+pub fn mask_path(path: &str) -> String {
+    let trimmed = path.trim();
+    if trimmed.is_empty() || trimmed == "/" {
+        return trimmed.to_string();
+    }
+    let sep = if trimmed.contains('\\') && !trimmed.contains('/') {
+        '\\'
+    } else {
+        '/'
+    };
+    let leading_sep = trimmed.starts_with(sep);
+    let mut parts: Vec<&str> = trimmed
+        .split(sep)
+        .filter(|segment| !segment.is_empty())
+        .collect();
+    if parts.is_empty() {
+        return sep.to_string();
+    }
+    for part in &mut parts {
+        *part = MASKED_PLACEHOLDER;
+    }
+    let joined = parts.join(&sep.to_string());
+    if leading_sep {
+        format!("{sep}{joined}")
+    } else {
+        joined
     }
 }
 

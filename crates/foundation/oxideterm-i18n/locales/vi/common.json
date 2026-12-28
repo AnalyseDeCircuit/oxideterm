@@ -230,7 +230,8 @@
     "cmd_kermit_upload": "Terminal: Tải lên Kermit",
     "cmd_kermit_receive": "Terminal: Nhận qua Kermit",
     "cmd_privacy_curtain": "Bật/tắt rèm riêng tư",
-    "cmd_screen_capture_protection": "Bật/tắt chống chụp màn hình"
+    "cmd_screen_capture_protection": "Bật/tắt chống chụp màn hình",
+    "cmd_toggle_terminal_command_bar": "Bật/tắt thanh dưới terminal"
   },
   "common": {
     "enabled": "Đã bật",

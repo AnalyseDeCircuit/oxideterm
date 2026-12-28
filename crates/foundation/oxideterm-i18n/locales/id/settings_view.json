@@ -362,7 +362,10 @@
       "privacy_screen_capture_protection_hint": "Sembunyikan jendela OxideTerm dari berbagi layar dan tangkapan layar OS.",
       "privacy_blur_inactive_panes": "Buramkan panel tidak aktif di Mode Privasi",
       "privacy_redact_terminal_secrets": "Samarkan rahasia pada output terminal",
-      "privacy_redact_terminal_endpoints": "Samarkan IP dan email pada output terminal"
+      "privacy_redact_terminal_endpoints": "Samarkan IP dan email pada output terminal",
+      "privacy_mask_dashboard_names": "Samarkan nama host di Dasbor",
+      "privacy_mask_sftp_files": "Samarkan nama file dan jalur di SFTP",
+      "privacy_mask_local_files": "Samarkan nama file dan jalur di Pengelola File Lokal"
     },
     "terminal": {
       "timestamp_hover": "Tampilkan Waktu Lokal saat Hover",

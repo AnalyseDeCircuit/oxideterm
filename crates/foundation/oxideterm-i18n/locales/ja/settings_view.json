@@ -362,7 +362,10 @@
       "privacy_screen_capture_protection_hint": "OSの画面共有やスクリーンショットから OxideTerm ウィンドウを隠します。",
       "privacy_blur_inactive_panes": "プライバシーモードで非アクティブペインをぼかす",
       "privacy_redact_terminal_secrets": "ターミナル出力のシークレットをマスク",
-      "privacy_redact_terminal_endpoints": "ターミナル出力のIPとメールアドレスをマスク"
+      "privacy_redact_terminal_endpoints": "ターミナル出力のIPとメールアドレスをマスク",
+      "privacy_mask_dashboard_names": "ダッシュボードのホスト名をマスク",
+      "privacy_mask_sftp_files": "SFTP のファイル名とパスをマスク",
+      "privacy_mask_local_files": "ローカルファイルマネージャーのファイル名とパスをマスク"
     },
     "terminal": {
       "timestamp_hover": "ホバーで現地時刻を表示",

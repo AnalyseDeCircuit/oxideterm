@@ -1808,6 +1808,7 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                         viewport_origin + point(px(0.0), scroll_y_offset),
                         grid_viewport_width,
                         &self.metrics,
+                        &self.theme,
                         self.command_mark_decorations,
                         window,
                     );

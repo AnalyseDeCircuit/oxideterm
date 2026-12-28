@@ -27,6 +27,7 @@ pub enum Command {
     ScreenCaptureProtection,
     ToggleAiSidebar,
     TogglePanel,
+    ToggleTerminalCommandBar,
     OpenTelnetTerminal,
     OpenSerialTerminal,
     DeployPublicKey,
@@ -213,6 +214,13 @@ const MAIN: &[Entry] = &[
         "command_palette.cmd_toggle_panel",
         LucideIcon::LayoutList,
         Some("palette.eventLog"),
+    ),
+    (
+        ToggleTerminalCommandBar,
+        "cmd:toggle_terminal_command_bar",
+        "command_palette.cmd_toggle_terminal_command_bar",
+        LucideIcon::LayoutList,
+        None,
     ),
     (
         OpenTelnetTerminal,

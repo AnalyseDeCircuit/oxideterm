@@ -362,7 +362,10 @@
       "privacy_screen_capture_protection_hint": "在系統錄影、截圖與螢幕分享中隱藏 OxideTerm 視窗。",
       "privacy_blur_inactive_panes": "隱私模式下模糊非使用中窗格",
       "privacy_redact_terminal_secrets": "終端機輸出即時遮罩金鑰與權杖",
-      "privacy_redact_terminal_endpoints": "終端機輸出即時遮罩 IP 與電子郵件"
+      "privacy_redact_terminal_endpoints": "終端機輸出即時遮罩 IP 與電子郵件",
+      "privacy_mask_dashboard_names": "隱私模式下遮罩 Dashboard 中的名稱",
+      "privacy_mask_sftp_files": "隱私模式下遮罩 SFTP 的檔案名稱與路徑",
+      "privacy_mask_local_files": "隱私模式下遮罩本機檔案管理員的檔案名稱與路徑"
     },
     "terminal": {
       "timestamp_hover": "懸停顯示本地時間",

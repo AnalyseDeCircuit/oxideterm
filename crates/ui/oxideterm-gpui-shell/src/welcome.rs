@@ -509,7 +509,11 @@ impl<H: WelcomeHost> WelcomePage<'_, H> {
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(rgb(theme.text))
                             .child(if self.privacy_mode {
-                                oxideterm_gpui_ui::mask_display_name(&connection.name, None)
+                                if oxideterm_gpui_ui::privacy_mask_dashboard_names() {
+                                    oxideterm_gpui_ui::MASKED_PLACEHOLDER.to_string()
+                                } else {
+                                    oxideterm_gpui_ui::mask_display_name(&connection.name, None)
+                                }
                             } else {
                                 connection.name
                             }),
