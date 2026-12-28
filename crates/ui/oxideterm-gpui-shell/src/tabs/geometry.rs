@@ -278,7 +278,7 @@ pub struct TabStripState {
     pub scroll_handle: ScrollHandle,
     pub(super) pending_close_anchor_tab: Option<TabId>,
     pub(super) close_button_width_anchor: Option<(TabId, f32)>,
-    text_widths: RefCell<HashMap<(String, u32, String), f32>>,
+    text_widths: RefCell<HashMap<(String, u32, u32, String), f32>>,
 }
 
 impl Default for TabStripState {
@@ -376,25 +376,39 @@ impl TabStripState {
         font_family: SharedString,
         window: &Window,
     ) -> f32 {
+        self.text_width_weighted(text, size, gpui::FontWeight::NORMAL, font_family, window)
+    }
+
+    pub fn text_width_weighted(
+        &self,
+        text: &str,
+        size: f32,
+        weight: gpui::FontWeight,
+        font_family: SharedString,
+        window: &Window,
+    ) -> f32 {
         let key = (
             text.to_string(),
             size.to_bits(),
+            weight.0.to_bits(),
             font_family.as_ref().to_string(),
         );
         if let Some(width) = self.text_widths.borrow().get(&key).copied() {
             return width;
         }
         let text = SharedString::from(text.to_string());
+        let mut shaped_font = font(font_family);
+        shaped_font.weight = weight;
         let run = TextRun {
             len: text.len(),
-            font: font(font_family),
+            font: shaped_font,
             color: rgb(0).into(),
             background_color: None,
             underline: None,
             strikethrough: None,
             letter_spacing: None,
         };
-        // Use the same shaper and font as the label, including fallback glyphs.
+        // Use the same shaper, font, and weight as the label, including fallback glyphs.
         let width = f32::from(
             window
                 .text_system()
@@ -419,21 +433,29 @@ impl TabStripState {
     ) -> f32 {
         let metrics = tokens.metrics;
         let modern = tokens.is_modern_shell();
+        // Shape with the active tab's heavier font weight (SEMIBOLD in Modern,
+        // MEDIUM in Classic) so selecting a tab never clips its trailing glyphs
+        // and tab widths stay stable across selection changes.
+        let active_weight = if modern {
+            gpui::FontWeight::SEMIBOLD
+        } else {
+            gpui::FontWeight::MEDIUM
+        };
         // Match the exact Modern tab box model: asymmetric pl(9)/pr(5) (since the
         // 16px close hit-target already carries inner visual margin), 4px inner gap,
-        // 2px slot margins (px(1)), and 2px active semibold glyph advance. The
-        // active backdrop border is positioned absolutely and consumes no layout width.
-        let (horizontal_padding, gap, modern_extra) = if modern {
-            (9.0 + 5.0, 4.0, 4.0)
+        // and 2px slot margins (px(1)). The active backdrop border is positioned
+        // absolutely and consumes no layout width.
+        let (horizontal_padding, gap, slot_extra) = if modern {
+            (9.0 + 5.0, 4.0, 2.0)
         } else {
             (metrics.tab_padding_x * 2.0, metrics.tab_gap, 0.0)
         };
-        (self.text_width(title, metrics.tab_font_size, font, window)
+        (self.text_width_weighted(title, metrics.tab_font_size, active_weight, font, window)
             + horizontal_padding
             + metrics.tab_icon_size
             + gap * 2.0
             + controls
-            + modern_extra
+            + slot_extra
             + 1.0)
             .ceil()
     }
