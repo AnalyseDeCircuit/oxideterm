@@ -210,7 +210,6 @@ pub(crate) struct TerminalShellIntegration {
     capture_buffer: Vec<u8>,
     state: ShellIntegrationState,
     marks: Vec<TerminalCommandMark>,
-    next_command_sequence: u64,
     reflow: reflow::ShellReflow,
 }
 
@@ -771,10 +770,12 @@ impl TerminalShellIntegration {
         command_line: usize,
         output_start: TerminalCommandPosition,
     ) -> TerminalCommandMark {
-        self.next_command_sequence = self.next_command_sequence.saturating_add(1);
+        // Several panes may start commands in the same millisecond.
+        static NEXT_COMMAND: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let sequence = NEXT_COMMAND.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let now = now_millis();
         let mark = TerminalCommandMark {
-            command_id: format!("term-cmd-{}-{}", now, self.next_command_sequence),
+            command_id: format!("term-cmd-{now}-{sequence}"),
             command,
             start_line,
             command_line: command_line.max(start_line),

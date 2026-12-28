@@ -1320,6 +1320,7 @@ struct PaneInfo {
 
 struct TmuxPane {
     needs_capture: bool,
+    identity: u64,
     stream: Option<Box<ControlStream>>,
     passthrough: u8,
     clipboard: bool,
@@ -1413,6 +1414,8 @@ pub(crate) struct TmuxController {
     mode_capture: bool,
     depth: u8,
     foreground: bool,
+    focus: u64,
+    retired: Vec<u64>,
     active_session: Option<SessionId>,
     active_window: Option<WindowId>,
     active_pane: Option<PaneId>,
@@ -1478,6 +1481,8 @@ impl TmuxController {
             mode_capture: false,
             depth: 0,
             foreground: true,
+            focus: 0,
+            retired: Vec::new(),
             active_session: None,
             active_window: None,
             active_pane: None,
@@ -1561,6 +1566,37 @@ impl TmuxController {
         outcome
     }
 
+    fn focus_id(&self) -> u64 {
+        let Some(pane) = self.display.pane() else {
+            return 0;
+        };
+        if let Some(child) = self.children.get(&pane) && !self.in_mode(pane) {
+            return child.focus_id();
+        }
+        self.panes.get(&pane).map_or(0, |p| p.identity)
+    }
+
+    fn publish_focus(&mut self, emit: &mut dyn FnMut(TerminalEvent)) {
+        let focus = self.focus_id();
+        if focus != self.focus {
+            self.focus = focus;
+            emit(TerminalEvent::TmuxFocus(focus));
+        }
+        for id in self.retired.drain(..) {
+            emit(TerminalEvent::TmuxRetired(id));
+        }
+    }
+
+    fn retire_all(&mut self) {
+        self.retired.extend(self.panes.values().map(|p| p.identity));
+        for child in self.children.values_mut() {
+            child.retire_all();
+            self.retired.append(&mut child.retired);
+        }
+        self.panes.clear();
+        self.children.clear();
+    }
+
     pub(crate) fn advance(
         &mut self,
         bytes: &[u8],
@@ -1579,6 +1615,7 @@ impl TmuxController {
             }
             StreamEvent::ControlModeExited => {
                 self.leave(&mut outcome);
+                self.publish_focus(&mut emit);
             }
             _ => {}
         });
@@ -1588,6 +1625,7 @@ impl TmuxController {
                 self.leave(&mut outcome);
                 // Suppress input while the transport requests a detach.
                 self.display.enter();
+                self.publish_focus(&mut emit);
                 return Err(error);
             }
             // The same read already contained the exit. Never send a detach
@@ -1595,6 +1633,9 @@ impl TmuxController {
             tracing::warn!(%error, "tmux control stream ended after a rejected record");
         }
         self.publish_metadata();
+        if outcome.changed || !self.retired.is_empty() {
+            self.publish_focus(&mut emit);
+        }
         Ok(outcome)
     }
 
@@ -1669,8 +1710,7 @@ impl TmuxController {
     }
 
     fn enter(&mut self, outcome: &mut TmuxAdvance) {
-        self.panes.clear();
-        self.children.clear();
+        self.retire_all();
         self.cold.clear();
         self.visible_panes.clear();
         self.active_session = None;
@@ -1710,8 +1750,7 @@ impl TmuxController {
         outcome.discard_commands();
         outcome.entered = false;
         self.active_reply = None;
-        self.panes.clear();
-        self.children.clear();
+        self.retire_all();
         self.cold.clear();
         self.visible_panes.clear();
         self.active_session = None;
@@ -2300,6 +2339,7 @@ impl TmuxController {
                 child_changed = true;
                 if let Some(mut child) = self.children.remove(&pane) {
                     child.leave(&mut nested);
+                    self.retired.append(&mut child.retired);
                 }
                 self.display
                     .state
@@ -2322,6 +2362,7 @@ impl TmuxController {
         }
         if let Some(child) = self.children.get_mut(&pane) {
             child.publish_metadata();
+            self.retired.append(&mut child.retired);
             outcome.absorb(pane, &child.display, nested);
         }
         if let Some(state) = self.panes.get_mut(&pane) {
@@ -2452,9 +2493,7 @@ impl TmuxController {
                             None,
                             active && record_output.printable,
                             &mut crate::output::Delivery::new(None, &mut |event| {
-                                if active {
-                                    emit(event)
-                                }
+                                route_shell(pane_state.identity, active, event, emit)
                             }),
                         );
                         decoder.recycle(decoded);
@@ -2490,9 +2529,7 @@ impl TmuxController {
                             None,
                             active && record_output.printable,
                             &mut crate::output::Delivery::new(None, &mut |event| {
-                                if active {
-                                    emit(event)
-                                }
+                                route_shell(pane_state.identity, active, event, emit)
                             }),
                         );
                     }
@@ -2654,8 +2691,7 @@ impl TmuxController {
     }
 
     fn begin_session_sync(&mut self, outcome: &mut TmuxAdvance) {
-        self.panes.clear();
-        self.children.clear();
+        self.retire_all();
         self.cold.clear();
         self.visible_panes.clear();
         self.active_window = None;
@@ -2680,6 +2716,7 @@ impl TmuxController {
         let mut removed = HashSet::new();
         self.panes.retain(|id, pane| {
             if pane.window == Some(window) && retire(id) {
+                self.retired.push(pane.identity);
                 removed.insert(*id);
                 if let Some(at) = pane.engine.sync_deadline() {
                     self.deadlines.remove(&(at, *id));
@@ -2701,7 +2738,12 @@ impl TmuxController {
         }
         self.cold
             .retain(|id, info| info.window != window || !retire(id));
-        self.children.retain(|id, _| !removed.contains(id));
+        for id in &removed {
+            if let Some(mut child) = self.children.remove(id) {
+                child.retire_all();
+                self.retired.append(&mut child.retired);
+            }
+        }
         self.display.remove_panes(&removed);
     }
 
@@ -2769,6 +2811,7 @@ impl TmuxController {
         let engine = TerminalEngine::new(options);
         let state = TmuxPane {
             needs_capture: false,
+            identity: term.history_identity(),
             stream: None,
             passthrough: 0,
             clipboard: false,
@@ -3147,6 +3190,24 @@ fn pane_modes(flags: &[u8]) -> Option<TermMode> {
         }
     }
     Some(modes)
+}
+
+fn route_shell(
+    identity: u64,
+    active: bool,
+    event: TerminalEvent,
+    emit: &mut dyn FnMut(TerminalEvent),
+) {
+    match event {
+        TerminalEvent::CommandMark(_)
+        | TerminalEvent::ShellIntegration(_)
+        | TerminalEvent::CwdChanged { .. } => {
+            emit(TerminalEvent::TmuxShell(identity, active, Box::new(event)))
+        }
+        TerminalEvent::EditorIntegration(_) | TerminalEvent::EditorClipboard(_) => {}
+        _ if active => emit(event),
+        _ => {}
+    }
 }
 
 fn tunnel(

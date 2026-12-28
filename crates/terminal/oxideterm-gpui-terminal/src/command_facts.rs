@@ -422,7 +422,14 @@ struct StoredCommandFact {
 }
 
 #[derive(Default)]
+pub(crate) struct PaneFacts {
+    latest: Option<usize>,
+    highlight: Option<TransientCommandHighlight>,
+}
+
+#[derive(Default)]
 pub(crate) struct CommandFactLedger {
+    latest: Option<usize>,
     audit: Option<oxideterm_audit::AuditContext>,
     audit_commands: HashMap<String, oxideterm_audit::AuditOperation>,
     // Preserve submission order even when the shell closes an earlier ID late.
@@ -434,6 +441,21 @@ pub(crate) struct CommandFactLedger {
 }
 
 impl CommandFactLedger {
+    // Keep the chronological ledger shared; only the live range is pane-local.
+    pub(crate) fn swap_pane(&mut self, state: &mut PaneFacts) {
+        std::mem::swap(&mut self.latest, &mut state.latest);
+        std::mem::swap(&mut self.transient_command_highlight, &mut state.highlight);
+    }
+
+    pub(crate) fn retire_pane(&mut self, state: &mut PaneFacts) {
+        self.swap_pane(state);
+        self.invalidate_open(TerminalCommandMarkClosedBy::SessionLost);
+        if let Some((id, _)) = self.latest.and_then(|index| self.facts.get_index(index)) {
+            self.audit_commands.remove(id.as_ref());
+        }
+        self.swap_pane(state);
+    }
+
     pub(crate) fn set_audit_context(&mut self, context: Option<oxideterm_audit::AuditContext>) {
         // In-flight guards retain their original connection snapshot.
         self.audit = context;
@@ -511,6 +533,19 @@ impl CommandFactLedger {
 
     pub(crate) fn interrupt_audit_commands(&mut self) {
         self.audit_commands.clear();
+    }
+
+    pub(crate) fn invalidate_open(&mut self, reason: TerminalCommandMarkClosedBy) {
+        self.transient_command_highlight = None;
+        if let Some((_, fact)) = self
+            .latest
+            .and_then(|index| self.facts.get_index_mut(index))
+            && fact.status == TerminalCommandFactStatus::Open
+        {
+            fact.status = TerminalCommandFactStatus::Stale;
+            fact.closed_by = Some(reason);
+            fact.closed_at = Some(now_millis());
+        }
     }
 
     pub(crate) fn facts(&self) -> Vec<TerminalCommandFact> {
@@ -684,13 +719,16 @@ impl CommandFactLedger {
         };
         Self::record_ai_command_if_eligible(&mut self.ai_records, mark, &fact);
         self.fact_text_bytes += mark.command_id.len() + fact.command.as_deref().map_or(0, str::len);
+        self.latest = Some(self.facts.len());
         self.facts.insert(Box::from(mark.command_id.as_str()), fact);
     }
 
     pub(crate) fn trim_history(&mut self, lines: usize) {
         // Closed facts are historical metadata, not live grid annotations. Only
         // the latest open fact needs rebasing before its closing boundary arrives.
-        if let Some((_, fact)) = self.facts.last_mut()
+        if let Some((_, fact)) = self
+            .latest
+            .and_then(|index| self.facts.get_index_mut(index))
             && fact.status == TerminalCommandFactStatus::Open
         {
             fact.start_global_line = fact.start_global_line.saturating_sub(lines);
@@ -715,7 +753,9 @@ impl CommandFactLedger {
     }
 
     pub(crate) fn reflow_visual_ranges(&mut self, marks: &[TerminalCommandMark]) {
-        if let Some((id, fact)) = self.facts.last_mut()
+        if let Some((id, fact)) = self
+            .latest
+            .and_then(|index| self.facts.get_index_mut(index))
             && fact.status == TerminalCommandFactStatus::Open
             && let Some(mark) = marks.iter().find(|mark| mark.command_id == id.as_ref())
         {
@@ -790,7 +830,9 @@ impl CommandFactLedger {
     }
 
     fn close_previous_open(&mut self, next_start_line: usize) {
-        for (_, operation) in self.audit_commands.drain() {
+        if let Some((id, _)) = self.latest.and_then(|index| self.facts.get_index(index))
+            && let Some(operation) = self.audit_commands.remove(id.as_ref())
+        {
             operation.finish(
                 oxideterm_audit::AuditOutcome::Unknown,
                 oxideterm_audit::AuditEvidence::InputInference,
@@ -799,7 +841,9 @@ impl CommandFactLedger {
             );
         }
         // Each insertion closes its predecessor before appending the new open fact.
-        if let Some((_, fact)) = self.facts.last_mut()
+        if let Some((_, fact)) = self
+            .latest
+            .and_then(|index| self.facts.get_index_mut(index))
             && fact.status == TerminalCommandFactStatus::Open
         {
             fact.status = TerminalCommandFactStatus::Closed;

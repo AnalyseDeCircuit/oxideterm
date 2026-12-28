@@ -84,8 +84,17 @@ impl ManualCapture {
 
 // Only adjacent trims commute. Never move one past a created mark,
 // a prompt or any other event with a position in terminal history.
-pub(crate) fn merge_trim(last: Option<&mut TerminalEvent>, next: &TerminalEvent) -> bool {
+pub(crate) fn merge_trim(mut last: Option<&mut TerminalEvent>, next: &TerminalEvent) -> bool {
     use crate::TerminalCommandMarkEvent::HistoryTrimmed;
+    if let (
+        Some(TerminalEvent::TmuxShell(id, active, a)),
+        TerminalEvent::TmuxShell(other, foreground, b),
+    ) = (&mut last.as_deref_mut(), next)
+        && id == other
+        && active == foreground
+    {
+        return merge_trim(Some(a), b);
+    }
     if let (
         Some(TerminalEvent::CommandMark(HistoryTrimmed { lines })),
         TerminalEvent::CommandMark(HistoryTrimmed { lines: additional }),

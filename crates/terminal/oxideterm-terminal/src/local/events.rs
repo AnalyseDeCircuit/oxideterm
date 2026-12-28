@@ -124,6 +124,9 @@ pub enum TerminalEvent {
     SaveResume(Arc<crate::resume::Update>),
     MimeClipboard(Arc<crate::mime_clipboard::Request>),
     Activity(crate::signals::Signals),
+    TmuxFocus(u64),
+    TmuxRetired(u64),
+    TmuxShell(u64, bool, Box<TerminalEvent>),
     Output(Vec<u8>),
     /// Classified text only, never used for raw recording or replay.
     PrintableOutput(Vec<u8>),

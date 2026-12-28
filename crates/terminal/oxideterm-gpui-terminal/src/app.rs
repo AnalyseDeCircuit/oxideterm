@@ -540,7 +540,30 @@ enum LeftMouseGesture {
     LocalSelection,
 }
 
+#[derive(Default)]
+struct PaneShell {
+    facts: crate::command_facts::PaneFacts,
+    command_marks: Vec<TerminalCommandMark>,
+    command_mark_id_aliases: HashMap<String, String>,
+    command_folding: command_folding::CommandFolding,
+    command_reflow_pending: bool,
+    selected_command_mark_id: Option<String>,
+    hovered_command_mark_id: Option<String>,
+    ai_command_prompt: Option<AiCommandPrompt>,
+    cwd: Option<String>,
+    cwd_host: Option<String>,
+    cwd_source: Option<TerminalWorkingDirectorySource>,
+    pending_cwd: Option<PendingTerminalCwd>,
+    input_tracker: TerminalInputTracker,
+    autosuggest_prompt_active: bool,
+    autosuggest_input_start: Option<oxideterm_terminal::TerminalCommandPosition>,
+    status: Option<ShellIntegrationStatus>,
+    cwd_status: Option<TerminalCwdShellIntegrationStatus>,
+}
+
 pub struct TerminalPane {
+    mux_focus: u64,
+    mux_shells: HashMap<u64, PaneShell>,
     terminal: Arc<Mutex<TerminalSession>>,
     // The backend kind is immutable for the pane's full lifetime.
     session_kind: TerminalSessionKind,
@@ -1827,6 +1850,8 @@ impl TerminalPane {
             command_marks_render_cache: Arc::from([]),
             command_marks_render_cache_dirty: false,
             selected_command_mark_id: None,
+            mux_focus: 0,
+            mux_shells: HashMap::new(),
             command_mark_id_aliases: HashMap::new(),
             input_tracker: TerminalInputTracker::default(),
             command_history: preferences.command_history.clone(),
@@ -4893,6 +4918,9 @@ impl TerminalPane {
         let mut event_effect = TerminalEventEffect::default();
         let mut command_completed = false;
         for event in events {
+            command_completed |= matches!(&event,TerminalEvent::TmuxShell(_,true,inner)
+                if matches!(inner.as_ref(),TerminalEvent::ShellIntegration(shell)
+                    if shell.kind == oxideterm_terminal::ShellIntegrationEventKind::CommandEnd));
             command_completed |= matches!(&event, TerminalEvent::ShellIntegration(shell)
                 if shell.kind == oxideterm_terminal::ShellIntegrationEventKind::CommandEnd);
             event_effect.combine(self.handle_terminal_event(event, cx));
@@ -5327,13 +5355,136 @@ impl TerminalPane {
         *stats != previous_stats
     }
 
+    fn swap_shell(&mut self, pane: &mut PaneShell) {
+        self.command_fact_ledger.swap_pane(&mut pane.facts);
+        std::mem::swap(&mut self.command_marks, &mut pane.command_marks);
+        std::mem::swap(
+            &mut self.command_mark_id_aliases,
+            &mut pane.command_mark_id_aliases,
+        );
+        std::mem::swap(&mut self.command_folding, &mut pane.command_folding);
+        std::mem::swap(
+            &mut self.command_reflow_pending,
+            &mut pane.command_reflow_pending,
+        );
+        std::mem::swap(
+            &mut self.selected_command_mark_id,
+            &mut pane.selected_command_mark_id,
+        );
+        std::mem::swap(
+            &mut self.hovered_command_mark_id,
+            &mut pane.hovered_command_mark_id,
+        );
+        std::mem::swap(&mut self.ai_command_prompt, &mut pane.ai_command_prompt);
+        std::mem::swap(&mut self.cwd, &mut pane.cwd);
+        std::mem::swap(&mut self.cwd_host, &mut pane.cwd_host);
+        std::mem::swap(&mut self.cwd_source, &mut pane.cwd_source);
+        std::mem::swap(&mut self.pending_cwd, &mut pane.pending_cwd);
+        std::mem::swap(&mut self.input_tracker, &mut pane.input_tracker);
+        std::mem::swap(
+            &mut self.autosuggest_prompt_active,
+            &mut pane.autosuggest_prompt_active,
+        );
+        std::mem::swap(
+            &mut self.autosuggest_input_start,
+            &mut pane.autosuggest_input_start,
+        );
+        let next = pane.status.take().unwrap_or(ShellIntegrationStatus {
+            detected: false,
+            state: ShellIntegrationLifecycleState::Idle,
+            integration_source: None,
+            last_seen_at: None,
+        });
+        pane.status = Some(std::mem::replace(&mut self.shell_integration_status, next));
+        let cwd = pane
+            .cwd_status
+            .take()
+            .unwrap_or(TerminalCwdShellIntegrationStatus::NotAttempted);
+        pane.cwd_status = Some(std::mem::replace(
+            &mut self.cwd_shell_integration_status,
+            cwd,
+        ));
+    }
+
+    fn focus_shell(&mut self, id: u64, cx: &mut Context<Self>) {
+        if id == self.mux_focus {
+            return;
+        }
+        let mut previous = PaneShell::default();
+        self.swap_shell(&mut previous);
+        self.mux_shells.insert(self.mux_focus, previous);
+        if let Some(mut next) = self.mux_shells.remove(&id) {
+            self.swap_shell(&mut next);
+        }
+        self.mux_focus = id;
+        self.mime_grant = None;
+        self.editor_integration = None;
+        self.pending_editor_clipboard = None;
+        self.command_marks_changed();
+        self.command_marks_render_cache = Arc::from([]);
+        self.close_suggestion_popup();
+        cx.emit(TerminalPaneEvent::CurrentDirectoryChanged);
+    }
+
     fn handle_terminal_event(
         &mut self,
         event: TerminalEvent,
         cx: &mut Context<Self>,
     ) -> TerminalEventEffect {
+        if matches!(
+            &event,
+            TerminalEvent::SessionRestarted | TerminalEvent::ChildExited(_)
+        ) {
+            self.focus_shell(0, cx);
+            for (_, mut pane) in self.mux_shells.drain() {
+                self.command_fact_ledger.retire_pane(&mut pane.facts);
+            }
+        }
+        match event {
+            TerminalEvent::TmuxFocus(id) => {
+                self.focus_shell(id, cx);
+                TerminalEventEffect::notify()
+            }
+            TerminalEvent::TmuxRetired(id) => {
+                if id == self.mux_focus {
+                    self.focus_shell(0, cx);
+                }
+                if let Some(mut pane) = self.mux_shells.remove(&id) {
+                    self.command_fact_ledger.retire_pane(&mut pane.facts);
+                }
+                TerminalEventEffect::default()
+            }
+            TerminalEvent::TmuxShell(id, active, event) => {
+                if active {
+                    self.focus_shell(id, cx);
+                }
+                if id == self.mux_focus {
+                    return self.apply_terminal_event(*event, cx, active);
+                }
+                // Keep background closures and audit facts paired without changing
+                // foreground cwd, privilege prompts or command annotations.
+                let mut pane = self.mux_shells.remove(&id).unwrap_or_default();
+                self.swap_shell(&mut pane);
+                self.apply_terminal_event(*event, cx, false);
+                self.swap_shell(&mut pane);
+                self.mux_shells.insert(id, pane);
+                TerminalEventEffect::default()
+            }
+            event => self.apply_terminal_event(event, cx, true),
+        }
+    }
+
+    fn apply_terminal_event(
+        &mut self,
+        event: TerminalEvent,
+        cx: &mut Context<Self>,
+        foreground: bool,
+    ) -> TerminalEventEffect {
         let raw = matches!(&event, TerminalEvent::Output(_));
         match event {
+            TerminalEvent::TmuxShell(..)
+            | TerminalEvent::TmuxFocus(_)
+            | TerminalEvent::TmuxRetired(_) => TerminalEventEffect::default(),
             TerminalEvent::Output(bytes) | TerminalEvent::PrintableOutput(bytes) => {
                 let session_log_failed = self
                     .session_log
@@ -5722,7 +5873,7 @@ impl TerminalPane {
                 TerminalEventEffect::notify()
             }
             TerminalEvent::CommandMark(event) => {
-                if let TerminalCommandMarkEvent::Closed(mark) = &event {
+                if foreground && let TerminalCommandMarkEvent::Closed(mark) = &event {
                     self.observe_terminal_cwd_action_from_closed_command_mark(mark, cx);
                 }
                 // Command boundaries drive AI ownership even when their visual marks are hidden.
@@ -5741,7 +5892,7 @@ impl TerminalPane {
                             self.command_mark_id_aliases
                                 .insert(shell_command_id, frontend_command_id);
                         }
-                        if let Some(command) = mark.command.as_deref() {
+                        if foreground && let Some(command) = mark.command.as_deref() {
                             // Shell integration is the terminal-owned
                             // submitted-command source. Feed it to the
                             // privilege tracker so bare sudo prompts do not
@@ -5843,7 +5994,7 @@ impl TerminalPane {
                 self.cwd_shell_integration_status = TerminalCwdShellIntegrationStatus::Active;
                 self.pending_cwd = None;
                 self.cwd_host = host;
-                if changed {
+                if foreground && changed {
                     cx.emit(TerminalPaneEvent::CurrentDirectoryChanged);
                 }
                 TerminalEventEffect::notify()
