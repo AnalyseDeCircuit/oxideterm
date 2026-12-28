@@ -389,6 +389,26 @@ fn activity_packets_coalesce_without_losing_prompt_and_context_boundaries() {
     );
     parser.advance(&mut term,b"\x1b]7501;id=old:state=error\x07\x1b]7501;id=next:state=working:progress=23\x07");
     assert_eq!(handle.take_snapshot().primary().unwrap().progress,Some(23));
+
+    use crate::signals::State;
+    parser.advance(&mut term, b"\x1bc\x1b]133;D;0\x07\x1b]133;B\x07");
+    assert!(handle.take_snapshot().primary().is_none());
+    parser.advance(&mut term, b"\x1b]133;C\x07\x1b]7501;?\x07");
+    assert!(handle.take_snapshot().primary().unwrap().state == State::Working);
+    parser.advance(&mut term, b"\x1b]9;4;1;49\x07");
+    assert_eq!(handle.take_snapshot().primary().unwrap().progress, Some(49));
+    parser.advance(&mut term, b"\x1b]9;4;0\x07\x1b]133;D;1\x07\x1b]133;A\x07");
+    assert!(handle.take_snapshot().primary().unwrap().state == State::Error);
+    parser.advance(&mut term, b"\x1b]633;C\x07\x1b]7501;app=pi:state=blocked:kind=permission\x07");
+    assert!(handle.take_snapshot().primary().unwrap().need == Some(crate::signals::Need::Permission));
+    parser.advance(&mut term, b"\x1b]7501;app=pi:state=error\x07\x1b]633;D;0\x07\x1b]633;A\x07");
+    let activity = handle.take_snapshot();
+    assert!(activity.primary().unwrap().state == State::Error);
+    assert_eq!(activity.application(activity.primary().unwrap()), Some("pi"));
+    parser.advance(&mut term, b"\x1b]633;C\x07\x1b]633;D;0\x07\x1b]633;A\x07");
+    assert!(handle.take_snapshot().primary().unwrap().state == State::Done);
+    parser.advance(&mut term, b"\x1b]7501;state=clear\x07\x1b]133;C\x07\x1b]133;A\x07");
+    assert!(handle.take_snapshot().primary().is_none());
 }
 
 #[test]

@@ -1391,7 +1391,7 @@ impl<T: EventListener> Handler for Term<T> {
         self.dec = dec::State::default();
         self.sized_bottom = [0; 2];
         self.mime = None;
-        if let Some(signals) = &self.signals {
+        if let Some(signals) = self.signals.get() {
             signals.reset(&self.event_proxy, false);
         }
         self.pending_notifications.clear();
@@ -1499,17 +1499,27 @@ impl<T: EventListener> Handler for Term<T> {
                 self.carriage_return();
                 self.linefeed();
             }
-            if matches!(fields.get(1).copied(), Some(b"A" | b"N" | b"P"))
-                && !fields
-                    .iter()
-                    .any(|field| matches!(*field, b"k=s" | b"k=r" | b"k=c"))
-                && let Some(signals) = &self.signals
-            {
-                signals.prompt(&self.event_proxy);
+            // A shell observer consumes C/D after checking the producer. Raw
+            // engine consumers reach this handler directly instead.
+            match (fields[0], fields.get(1).copied()) {
+                (_, Some(b"C")) => self.shell_command_started(),
+                (_, Some(b"D")) => {
+                    let code = fields.get(2)
+                        .and_then(|v| std::str::from_utf8(v).ok()?.trim_ascii().parse().ok());
+                    self.shell_command_finished(code);
+                }
+                (_, Some(b"A")) | (b"133", Some(b"N" | b"P"))
+                    if !fields.iter().any(|field| matches!(*field, b"k=s" | b"k=r" | b"k=c")) =>
+                {
+                    if let Some(signals) = self.signals.get() {
+                        signals.prompt(&self.event_proxy);
+                    }
+                }
+                _ => (),
             }
             return;
         }
-        crate::signals::update(&mut self.signals, &self.event_proxy, fields);
+        crate::signals::update(&self.signals, &self.event_proxy, fields);
     }
 
     fn set_mouse_cursor_icon(&mut self, icon: crate::ansi::CursorIcon) {

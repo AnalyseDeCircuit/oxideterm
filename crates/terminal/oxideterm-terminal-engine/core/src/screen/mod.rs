@@ -198,7 +198,7 @@ pub struct Term<T> {
     sized_bottom: [usize; 2],
     // An off-screen block can return to the viewport on vertical growth.
     sized_used: bool,
-    signals: Option<crate::signals::Signals>,
+    signals: std::sync::OnceLock<crate::signals::Signals>,
     mime: Option<Box<crate::clipboard::Transfer>>,
     #[cfg(feature = "bench")]
     pub batch_stats: BatchStats,
@@ -590,7 +590,7 @@ impl<T> Term<T> {
             terminal_name:None,
             sized_bottom: [0; 2],
             sized_used: false,
-            signals: None,
+            signals: Default::default(),
             mime: None,
             last_notification: None,
             pending_notifications: Vec::new(),
@@ -975,13 +975,25 @@ impl<T> Term<T> {
     pub fn finish_peer(&mut self) {
         self.clear_downloads();
         self.mime = None;
-        self.signals = None;
+        self.signals.take();
         self.mode
             .remove(TermMode::IN_BAND_RESIZE | TermMode::MIME_PASTE | TermMode::PIXEL_MOUSE);
     }
 
     pub fn resize_generation(&self) -> u64 {
         self.resize_generation
+    }
+
+    /// The shell observer has a read-only grid and has already selected the
+    /// authoritative prompt producer. No command text crosses this boundary.
+    pub fn shell_command_started(&self) where T: EventListener {
+        self.signals.get_or_init(Default::default).command_started(&self.event_proxy);
+    }
+
+    pub fn shell_command_finished(&self, code: Option<i32>) where T: EventListener {
+        if let Some(signals) = self.signals.get() {
+            signals.command_finished(&self.event_proxy, code);
+        }
     }
 
     /// Alternate-screen scrolling must not move primary-screen annotations.

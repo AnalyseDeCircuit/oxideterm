@@ -113,6 +113,9 @@ impl Activity {
 #[derive(Default)]
 struct Data {
     value: Activity,
+    // Shell boundaries are a fallback for one command, never an OSC 7501
+    // producer. Keep prior native records intact for child updates and clears.
+    shell: Option<State>,
     native: bool,
     queued: bool,
 }
@@ -123,6 +126,14 @@ impl Signals {
     pub fn take_snapshot(&self) -> Activity {
         let mut data = self.0.lock();
         data.queued = false;
+        if let Some(state) = data.shell
+            && (data.native || data.value.records.is_empty())
+        {
+            return Activity {
+                records: if state == State::Idle { Vec::new() } else { vec![Record::new("", state)] },
+                contexts: data.value.contexts.clone(),
+            };
+        }
         data.value.clone()
     }
     fn change(&self, listener: &impl EventListener, f: impl FnOnce(&mut Data) -> bool) {
@@ -132,10 +143,45 @@ impl Signals {
             listener.send_event(Event::Activity(self.clone()));
         }
     }
+    pub(crate) fn command_started(&self, listener: &impl EventListener) {
+        self.change(listener, |d| {
+            if d.shell == Some(State::Working)
+                || d.value.records.iter().any(|r| {
+                    matches!(r.state, State::Working | State::Blocked | State::Warning)
+                })
+            {
+                return false;
+            }
+            if !d.native {
+                d.value.records.clear();
+            }
+            d.shell = Some(State::Working);
+            true
+        });
+    }
+    pub(crate) fn command_finished(&self, listener: &impl EventListener, code: Option<i32>) {
+        self.change(listener, |d| {
+            // An unmatched D (e.g. an empty prompt) has no exit status to display.
+            if d.shell != Some(State::Working) {
+                return false;
+            }
+            // Don't resurrect a previous agent's result on Ctrl+C or missing status.
+            d.shell = Some(match code {
+                None | Some(130) => State::Idle,
+                Some(0) => State::Done,
+                Some(_) => State::Error,
+            });
+            true
+        });
+    }
     pub(crate) fn prompt(&self, listener: &impl EventListener) {
         self.change(listener, |d| {
             let n = d.value.records.len();
             d.value.prompt();
+            if d.shell == Some(State::Working) {
+                d.shell = Some(State::Idle);
+                return true;
+            }
             n != d.value.records.len()
         });
     }
@@ -145,6 +191,7 @@ impl Signals {
                 d.value.contexts.clear();
             }
             d.native = false;
+            d.shell = None;
             d.value.records.clear();
             true
         });
@@ -259,14 +306,15 @@ fn context_text(value: &str) -> Option<Text> {
     ))
 }
 
-pub(crate) fn update(slot: &mut Option<Signals>, listener: &impl EventListener, params: &[&[u8]]) {
+pub(crate) fn update(slot: &std::sync::OnceLock<Signals>, listener: &impl EventListener, params: &[&[u8]]) {
     match params {
         [b"7501", b"?"] => listener.send_event(Event::PtyWrite("\x1b]7501;?\x1b\\".into())),
         [b"7501", payload] => {
             let Some((record, clear)) = report(payload) else {
                 return;
             };
-            slot.get_or_insert_default().change(listener, |d| {
+            slot.get_or_init(Signals::default).change(listener, |d| {
+                d.shell = None;
                 if !d.native {
                     d.value.records.clear();
                 }
@@ -305,7 +353,7 @@ pub(crate) fn update(slot: &mut Option<Signals>, listener: &impl EventListener, 
             if params[2] == b"1" && progress.is_none() {
                 return;
             }
-            slot.get_or_insert_default().change(listener, |d| {
+            slot.get_or_init(Signals::default).change(listener, |d| {
                 if d.native {
                     return false;
                 }
@@ -359,7 +407,7 @@ pub(crate) fn update(slot: &mut Option<Signals>, listener: &impl EventListener, 
                     _ => (),
                 }
             }
-            slot.get_or_insert_default().change(listener, |d| {
+            slot.get_or_init(Signals::default).change(listener, |d| {
                 let stack = &mut d.value.contexts;
                 if let Some(index) = stack.iter().position(|c| c.id == ctx.id) {
                     stack.truncate(index);

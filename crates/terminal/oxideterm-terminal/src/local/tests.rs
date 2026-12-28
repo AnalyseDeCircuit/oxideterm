@@ -1544,7 +1544,8 @@ wait"#;
                 cell_width: 8,
                 cell_height: 17,
             };
-            let mut term = Term::new(Config::default(), &size, VoidListener);
+            let (listener, events) = local_event_channel();
+            let mut term = Term::new(Config::default(), &size, listener);
             let mut parser = TerminalParser::new();
             let mut integration = crate::shell_integration::TerminalShellIntegration::default();
             let bytes = format!(
@@ -1559,6 +1560,11 @@ wait"#;
             for byte in bytes.as_bytes().chunks(1) {
                 integration.advance(&mut parser, &mut term, byte, |_| {});
             }
+            let activity = events.rx.try_iter().find_map(|event| match event {
+                AlacEvent::Activity(signals) => Some(signals.take_snapshot()),
+                _ => None,
+            }).expect("the accepted command must publish activity");
+            assert!(activity.primary().unwrap().state == crate::signals::State::Done, "{protocol}");
             let marks = integration.command_marks();
             assert_eq!(marks.len(), 1, "{protocol}");
             assert_eq!(marks[0].command.as_deref(), Some("echo hi"), "{protocol}");

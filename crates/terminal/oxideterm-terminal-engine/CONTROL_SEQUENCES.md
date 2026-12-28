@@ -134,7 +134,9 @@ Kitty 和 iTerm2 的分片上传各自空闲 60 秒后释放未完成数据。�
 
 OSC 99 只处理标题、正文和完成标志，最多暂存 16 个分片标识，不保存正文。按请求检查焦点和可见性；OSC 9;4 只更新进度，不触发提醒。每个终端五秒内最多转交一次提醒请求。锁定、隐私模式、勿扰、插件发现终端、录制回放和浏览器宿主不发系统通知。
 
-程序状态与上下文由远端自行报告。提示“等待授权”不代表宿主收到授权请求，也不能批准操作。OSC 7577 在本地 PTY 创建时分配独立令牌，验证签名、时间和参数后使用系统钥匙串；远程终端和录制回放不得登记恢复请求。主动关闭窗格会撤销对应记录，退出应用时保留。恢复时按本地终端启动环境的 PATH 解析命令名，确认后使用绝对路径和原始参数启动。
+程序状态与上下文由程序自行报告。未上报状态的命令复用 OSC 133/633 的 C、D 边界：C 开始运行，D 退出码 0 为完成，130 或缺失时清除运行提示，其他非零值为失败。单独的 D 不生成结果。该推断不发送 OSC 7501，不影响 OSC 9;4。收到有效的 OSC 7501 后，本次命令的 D 不覆盖程序状态；单纯的能力查询不会接管状态。提示“等待授权”不代表宿主收到授权请求，也不能批准操作。
+
+OSC 7577 在本地 PTY 创建时分配独立令牌，验证签名、时间和参数后使用系统钥匙串；远程终端和录制回放不得登记恢复请求。主动关闭窗格会撤销对应记录，退出应用时保留。恢复时按本地终端启动环境的 PATH 解析命令名，确认后使用绝对路径和原始参数启动。
 
 协议参考：[程序状态](https://www.superlogical.com/rex/docs/build/program-status) · [进度条](https://learn.microsoft.com/en-us/windows/terminal/tutorials/progress-bar-sequences) · [上下文](https://uapi-group.org/specifications/specs/osc_context/) · [尺寸通知](https://gist.github.com/rockorager/e695fb2924d36b2bcf1fff4a3704bd83) · [文字尺寸](https://sw.kovidgoyal.net/kitty/text-sizing-protocol/) · [剪贴板](https://sw.kovidgoyal.net/kitty/clipboard/) · [程序恢复](https://www.superlogical.com/rex/docs/build/program-resume)。
 
