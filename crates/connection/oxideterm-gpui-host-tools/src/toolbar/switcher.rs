@@ -57,8 +57,10 @@ impl HostToolsToolbar {
         div()
             .id("host-tools-group-switcher-trigger")
             .h(px(24.0))
-            .min_w(px(0.0))
+            .flex_initial()
+            .min_w_0()
             .max_w_full()
+            .overflow_hidden()
             .px(px(if modern { 8.0 } else { 6.0 }))
             .rounded(px(radius))
             .bg(bg)
@@ -79,9 +81,9 @@ impl HostToolsToolbar {
             )))
             .child(
                 div()
-                    .min_w(px(0.0))
+                    .flex_initial()
+                    .min_w_0()
                     .truncate()
-                    .whitespace_nowrap()
                     .text_size(px(tokens.metrics.titlebar_label_font_size))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(rgb(if open {
@@ -106,15 +108,16 @@ impl HostToolsToolbar {
             )
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _event, _window, cx| {
-                    this.tool_switcher_open = !this.tool_switcher_open;
-                    if this.tool_switcher_open {
+                cx.listener(move |this, _event, _window, cx| {
+                    // Outside-down capture already closed an open popup on this click.
+                    if !open {
+                        this.tool_switcher_open = true;
                         this.menu = None;
                         this.host
                             .update(cx, |host, cx| host.close_selector(false, cx));
+                        App::notify(cx, this.host.entity_id());
+                        cx.notify();
                     }
-                    App::notify(cx, this.host.entity_id());
-                    cx.notify();
                     cx.stop_propagation();
                 }),
             )

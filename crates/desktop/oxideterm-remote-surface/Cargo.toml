@@ -24,7 +24,7 @@ rustix = { version = "1", features = ["fs", "net", "shm"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 uuid.workspace = true
-mach2 = "0.6"
+mach2.workspace = true
 objc2-core-foundation = "0.3.2"
 objc2-core-video = { version = "0.3.2", features = ["objc2-io-surface"] }
 objc2-io-surface = "0.3.2"

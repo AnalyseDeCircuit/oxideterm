@@ -16,7 +16,7 @@ oxideterm-editor-core = { workspace = true, optional = true }
 zeroize = { workspace = true, optional = true }
 oxideterm-editor-syntax = { workspace = true, optional = true }
 regex.workspace = true
-roxmltree = "0.20"
+roxmltree = "0.21"
 serde.workspace = true
 serde_json.workspace = true
 

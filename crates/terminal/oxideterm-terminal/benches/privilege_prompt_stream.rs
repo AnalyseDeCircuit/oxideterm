@@ -1,10 +1,8 @@
-use criterion::{
-    BatchSize, BenchmarkId, Criterion, Throughput, black_box, criterion_group, criterion_main,
-};
+use criterion::{BatchSize, BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use oxideterm_terminal_encoding::{
     EncodingMismatchDetector, TerminalEncoding, TerminalOutputDecoder,
 };
-use std::time::Duration;
+use std::{hint::black_box, time::Duration};
 
 // Include the private scanner directly without expanding the production API.
 #[allow(unused_imports)]

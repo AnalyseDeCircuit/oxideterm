@@ -12,7 +12,7 @@ playback = ["dep:crossbeam-queue", "dep:cpal", "dep:objc2-core-audio"]
 
 [dependencies]
 crossbeam-queue = { version = "0.3", optional = true }
-cpal = { version = "0.16", optional = true }
+cpal = { version = "0.18.2", optional = true }
 tracing.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]

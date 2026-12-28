@@ -39,10 +39,12 @@ pub fn panel(
     let title = if toolbar.is_some() {
         div()
             .h_full()
+            .flex_initial()
             .flex()
             .items_center()
             .min_w_0()
             .max_w(relative(0.48))
+            .overflow_hidden()
             .child(title)
             .into_any_element()
     } else {

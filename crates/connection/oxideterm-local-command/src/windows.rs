@@ -91,7 +91,7 @@ impl RunningCommand {
         let mut system_dir = [0; 260];
         let len = unsafe { GetSystemDirectoryW(Some(&mut system_dir)) } as usize;
         if len == 0 || len >= system_dir.len() {
-            return Err(windows::core::Error::from_win32());
+            return Err(windows::core::Error::from_thread());
         }
         let mut application = system_dir[..len].to_vec();
         application.extend("\\cmd.exe\0".encode_utf16());

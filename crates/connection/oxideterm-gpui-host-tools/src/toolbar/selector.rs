@@ -168,8 +168,10 @@ impl HostToolsToolbar {
                 "trigger",
             ))
             .debug_selector(|| "host-tools-connection".into())
-            .max_w_full()
+            .flex_initial()
             .min_w_0()
+            .max_w_full()
+            .overflow_hidden()
             .h(px(24.))
             .px(px(if modern { 7.0 } else { 5.0 }))
             .flex()
@@ -194,9 +196,9 @@ impl HostToolsToolbar {
             )))
             .child(
                 div()
+                    .flex_initial()
                     .min_w_0()
                     .truncate()
-                    .whitespace_nowrap()
                     .child(label.clone()),
             )
             .when(can_open, |trigger| {

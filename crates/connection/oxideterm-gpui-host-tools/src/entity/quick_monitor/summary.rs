@@ -107,8 +107,12 @@ impl QuickMonitor {
             .flex_initial()
             .min_w_0()
             .h(px(24.))
-            .px(px(6.))
-            .rounded(px(tokens.radii.sm))
+            .px(px(if modern { 8. } else { 6. }))
+            .rounded(px(if modern {
+                tokens.radii.modern_capsule(24.)
+            } else {
+                tokens.radii.sm
+            }))
             .overflow_hidden()
             .justify_end()
             .gap(px(10.))

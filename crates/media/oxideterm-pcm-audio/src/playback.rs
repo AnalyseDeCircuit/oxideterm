@@ -840,18 +840,17 @@ fn compatible_output_config(
     sample_rate: u32,
     channels: u16,
 ) -> Result<(StreamConfig, SampleFormat), String> {
-    let requested_sample_rate = cpal::SampleRate(sample_rate);
     if let Ok(configs) = device.supported_output_configs()
         && let Some(supported) = configs
             .filter(|format| {
                 format.channels() == channels
-                    && format.min_sample_rate() <= requested_sample_rate
-                    && requested_sample_rate <= format.max_sample_rate()
+                    && format.min_sample_rate() <= sample_rate
+                    && sample_rate <= format.max_sample_rate()
             })
             .min_by_key(|format| sample_format_priority(format.sample_format()))
     {
         let sample_format = supported.sample_format();
-        let config = supported.with_sample_rate(requested_sample_rate).config();
+        let config = supported.with_sample_rate(sample_rate).config();
         return Ok((config, sample_format));
     }
 
@@ -995,18 +994,18 @@ where
     T: Sample + SizedSample + FromSample<i16>,
 {
     let needs_resample =
-        config.sample_rate.0 != input_sample_rate || config.channels != input_channels;
+        config.sample_rate != input_sample_rate || config.channels != input_channels;
     let mut cursor = PcmCursor::default();
     let mut resampler = needs_resample.then(|| {
         PcmResampler::new(
             input_sample_rate,
-            config.sample_rate.0,
+            config.sample_rate,
             usize::from(config.channels),
         )
     });
     device
         .build_output_stream::<T, _, _>(
-            config,
+            *config,
             move |output, _| {
                 if let Some(resampler) = resampler.as_mut() {
                     queue.fill_resampled(output, resampler);

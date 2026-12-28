@@ -9,7 +9,7 @@ version = "0.1.0"
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-md5 = "0.7"
+md5.workspace = true
 sha2.workspace = true
 web-time.workspace = true
 zeroize.workspace = true

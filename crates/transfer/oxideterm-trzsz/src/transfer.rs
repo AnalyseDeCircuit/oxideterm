@@ -665,7 +665,7 @@ impl TrzszTransfer {
             }
         }
 
-        Ok(context.compute().0)
+        Ok(context.finalize().0)
     }
 
     fn send_file_md5(
@@ -766,7 +766,7 @@ impl TrzszTransfer {
             self.send_integer("SUCC", data.len() as u64);
             context.consume(&data);
         }
-        Ok(context.compute().0)
+        Ok(context.finalize().0)
     }
 
     fn recv_file_md5(

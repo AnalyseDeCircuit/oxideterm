@@ -21,7 +21,7 @@ zeroize.workspace = true
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 memmap2.workspace = true
 serde_json.workspace = true
-rodio = { version = "0.21.1", default-features = true }
+rodio = { version = "0.23", default-features = false, features = ["playback", "flac", "mp3", "mp4", "vorbis", "wav"] }
 tokio.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]

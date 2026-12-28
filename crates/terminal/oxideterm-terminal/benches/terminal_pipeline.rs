@@ -1,12 +1,11 @@
 use std::{
     collections::hash_map::DefaultHasher,
     hash::{BuildHasher, Hash, Hasher},
+    hint::black_box,
     time::{Duration, Instant},
 };
 
-use criterion::{
-    BatchSize, BenchmarkId, Criterion, Throughput, black_box, criterion_group, criterion_main,
-};
+use criterion::{BatchSize, BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use oxideterm_terminal::{GraphicsOptions, TerminalSession};
 use oxideterm_terminal_engine::{
     TerminalParser,

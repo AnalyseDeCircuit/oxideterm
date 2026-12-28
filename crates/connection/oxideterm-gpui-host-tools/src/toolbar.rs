@@ -765,6 +765,7 @@ impl Render for HostToolsToolbar {
                 div()
                     .flex_1()
                     .min_w(px(44.))
+                    .overflow_hidden()
                     .flex()
                     .items_center()
                     .child(selector),

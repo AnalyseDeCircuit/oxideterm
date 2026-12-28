@@ -24,7 +24,7 @@ impl FileChecksums {
 
     pub fn finish(self) -> LocalChecksumResult {
         LocalChecksumResult {
-            md5: format!("{:x}", self.md5.compute()),
+            md5: format!("{:x}", self.md5.finalize()),
             sha256: format!("{:x}", self.sha256.finalize()),
         }
     }

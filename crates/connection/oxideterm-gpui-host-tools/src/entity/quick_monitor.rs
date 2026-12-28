@@ -85,6 +85,7 @@ struct QuickMonitor {
     _subscriptions: [gpui::Subscription; 3],
     _delivery: Task<()>,
     samples: sampling::Samples,
+    last_summary: Option<(Option<Arc<ResourceMetrics>>, ProfilerState)>,
     updates: tokio::sync::mpsc::Sender<()>,
     menu: Option<menu::Menu>,
     profile: Option<String>,
@@ -102,6 +103,7 @@ impl RenderOnce for QuickMonitorBar {
             if view.frame.node != frame.node || view.frame.connection_id != frame.connection_id {
                 view.close_menu(window, cx);
                 view.samples.pause();
+                view.last_summary = None;
             }
             view.frame = frame;
         });
@@ -142,6 +144,7 @@ impl QuickMonitor {
             _subscriptions: [host, visibility, activation],
             _delivery: delivery,
             samples: Default::default(),
+            last_summary: None,
             updates,
             menu: None,
             profile: None,
@@ -197,13 +200,9 @@ impl Render for QuickMonitor {
             .unwrap_or(frame.defaults.monitor_sampling_interval_secs);
         let tokens = frame.tokens;
         let i18n = &frame.i18n;
-        let mut row = div()
-            .flex()
-            .flex_initial()
-            .min_w_0()
-            .items_center()
-            .gap(px(4.));
-        if enabled && window.is_visible() && !window.is_minimized() {
+        let mut row = div().flex().flex_initial().min_w_0().items_center();
+        let show_summary = enabled && window.is_visible() && !window.is_minimized();
+        if show_summary {
             let (sample, state) = self.samples.current(
                 host,
                 id,
@@ -212,10 +211,26 @@ impl Render for QuickMonitor {
                 &self.updates,
                 window.is_window_active(),
             );
-            row = row.child(self.summary(sample.as_deref(), state, cx));
+            self.last_summary = Some((sample, state));
         } else {
             self.samples.pause();
         }
+        let summary_content = self.last_summary.as_ref().map(|(sample, state)| {
+            div()
+                .pr(px(4.))
+                .flex()
+                .items_center()
+                .child(self.summary(sample.as_deref(), *state, cx))
+                .into_any_element()
+        });
+        row = row.child(div().flex_initial().min_w_0().overflow_hidden().child(
+            oxideterm_gpui_ui::motion::inline_presence(
+                &tokens,
+                SharedString::from(format!("terminal-quick-monitor-presence-{}", frame.node.0)),
+                show_summary,
+                summary_content,
+            ),
+        ));
         let label = i18n.t(HostToolId::QuickMonitor.panel_label_key());
         let title = if ready {
             let state = i18n.t(if enabled {

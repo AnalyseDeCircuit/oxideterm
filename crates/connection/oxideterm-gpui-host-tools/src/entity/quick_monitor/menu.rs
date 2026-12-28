@@ -166,7 +166,13 @@ impl QuickMonitor {
                 anchored()
                     .anchor(Corner::BottomRight)
                     .snap_to_window_with_margin(px(8.))
-                    .child(popup),
+                    .child(oxideterm_gpui_ui::motion::popover_zoom_enter(
+                        tokens,
+                        "terminal-quick-monitor-menu-motion",
+                        div().child(popup),
+                        6.0,
+                        gpui::point(1.0, 1.0),
+                    )),
             ))
             .into_any_element()
     }

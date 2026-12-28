@@ -55,7 +55,7 @@ zeroize.workspace = true
 russh.workspace = true
 tokio.workspace = true
 crossbeam-channel.workspace = true
-criterion = { version = "0.8.2", features = ["html_reports"] }
+criterion.workspace = true
 gpui = { workspace = true, features = ["bench", "test-support"] }
 gpui_platform = { workspace = true, features = ["font-kit", "bench-support"] }
 

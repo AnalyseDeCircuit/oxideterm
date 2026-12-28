@@ -27,4 +27,4 @@ objc2-foundation = { workspace = true }
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { workspace = true }
 windows-core.workspace = true
-windows-future = "0.2"
+windows-future = "0.3"

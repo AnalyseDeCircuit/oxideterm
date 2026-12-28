@@ -6,7 +6,7 @@ use std::fs::File;
 use std::{path::Path, time::Duration};
 
 #[cfg(not(target_family = "wasm"))]
-use rodio::{Decoder, OutputStream, OutputStreamBuilder, Sink, Source};
+use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AudioPreviewSnapshot {
@@ -108,7 +108,7 @@ impl RodioAudioPreviewBackend {
                         break;
                     };
                     acknowledged = true;
-                    if player.sink.as_ref().is_some_and(Sink::empty) {
+                    if player.sink.as_ref().is_some_and(Player::empty) {
                         if let Err(err) = player.load(asset.path()) {
                             result = Err(err);
                             continue;
@@ -170,8 +170,8 @@ impl AudioPreviewBackend for RodioAudioPreviewBackend {
 #[cfg(not(target_family = "wasm"))]
 #[derive(Default)]
 struct AudioPlayer {
-    stream: Option<OutputStream>,
-    sink: Option<Sink>,
+    stream: Option<MixerDeviceSink>,
+    sink: Option<Player>,
     duration: Option<Duration>,
     last_error: Option<String>,
 }
@@ -257,10 +257,10 @@ impl AudioPreviewBackend for AudioPlayer {
 #[cfg(not(target_family = "wasm"))]
 impl AudioPlayer {
     fn load_inner(&mut self, path: &Path) -> Result<(), String> {
-        let mut stream = OutputStreamBuilder::open_default_stream()
+        let mut stream = DeviceSinkBuilder::open_default_sink()
             .map_err(|error| format!("failed to open default audio output: {error}"))?;
         stream.log_on_drop(false);
-        let sink = Sink::connect_new(stream.mixer());
+        let sink = Player::connect_new(stream.mixer());
         let file = File::open(path)
             .map_err(|error| format!("failed to open audio preview file: {error}"))?;
         let source = Decoder::try_from(file)

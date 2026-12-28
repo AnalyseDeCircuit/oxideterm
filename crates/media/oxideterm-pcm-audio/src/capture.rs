@@ -157,14 +157,13 @@ fn compatible_input_config(
     sample_rate: u32,
     channels: u16,
 ) -> Result<(StreamConfig, SampleFormat), String> {
-    let requested_rate = cpal::SampleRate(sample_rate);
     let supported = device
         .supported_input_configs()
         .map_err(|error| format!("query input formats: {error}"))?
         .filter(|config| {
             config.channels() == channels
-                && config.min_sample_rate() <= requested_rate
-                && requested_rate <= config.max_sample_rate()
+                && config.min_sample_rate() <= sample_rate
+                && sample_rate <= config.max_sample_rate()
         })
         .min_by_key(|config| sample_format_priority(config.sample_format()))
         .ok_or_else(|| {
@@ -174,7 +173,7 @@ fn compatible_input_config(
         })?;
     let sample_format = supported.sample_format();
     Ok((
-        supported.with_sample_rate(requested_rate).config(),
+        supported.with_sample_rate(sample_rate).config(),
         sample_format,
     ))
 }
@@ -259,7 +258,7 @@ where
     let mut pending = Vec::with_capacity(packet_bytes);
     device
         .build_input_stream::<T, _, _>(
-            config,
+            *config,
             move |input, _| {
                 for sample in input {
                     pending.extend_from_slice(&i16::from_sample(*sample).to_le_bytes());

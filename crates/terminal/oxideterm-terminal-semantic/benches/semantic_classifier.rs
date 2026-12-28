@@ -1,9 +1,9 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::time::Duration;
+use std::{hint::black_box, time::Duration};
 
-use criterion::{Criterion, Throughput, black_box, criterion_group, criterion_main};
+use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use oxideterm_terminal_semantic::{
     SemanticLineRole, classify_line, semantic_output_role_for_command,
 };
