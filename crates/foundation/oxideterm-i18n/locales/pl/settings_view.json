@@ -358,7 +358,13 @@
       "wrap_tab_switching": "Zawijaj przełączanie kart",
       "wrap_tab_switching_hint": "Gdy opcja jest wyłączona, Następna karta i Poprzednia karta zatrzymują się na pierwszej i ostatniej karcie.",
       "keep_running_on_close": "Pozostaw OxideTerm uruchomiony po zamknięciu okna",
-      "keep_running_on_close_hint": "Zamknięcie okna pozostawia OxideTerm działający w tle."
+      "keep_running_on_close_hint": "Zamknięcie okna pozostawia OxideTerm działający w tle.",
+      "privacy_title": "Prywatność",
+      "privacy_screen_capture_protection": "Blokuj przechwytywanie ekranu",
+      "privacy_screen_capture_protection_hint": "Ukrywa okna OxideTerm przed udostępnianiem ekranu i zrzutami systemu.",
+      "privacy_blur_inactive_panes": "Rozmywaj nieaktywne panele w trybie prywatności",
+      "privacy_redact_terminal_secrets": "Ukrywaj sekrety w wyjściu terminala",
+      "privacy_redact_terminal_endpoints": "Ukrywaj adresy IP i e-mail w wyjściu terminala"
     },
     "terminal": {
       "timestamp_hover": "Pokazuj czas lokalny po najechaniu",

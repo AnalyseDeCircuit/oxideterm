@@ -176,15 +176,25 @@ pub fn toast(tokens: &ThemeTokens, view: ToastView) -> AnyElement {
                 .text_color(rgb(accent)),
         );
 
+    let title_text = crate::privacy::mask_if_privacy_text(&view.title);
+    let description_text = view
+        .description
+        .as_deref()
+        .map(crate::privacy::mask_if_privacy_text);
+    let status_text = view
+        .status_text
+        .as_deref()
+        .map(crate::privacy::mask_if_privacy_text);
+
     let toast_role = match view.variant {
         ToastVariant::Error | ToastVariant::Warning => gpui::Role::Alert,
         ToastVariant::Default | ToastVariant::Success => gpui::Role::Status,
     };
-    let toast_aria_label = match &view.description {
+    let toast_aria_label = match &description_text {
         Some(description) if !description.trim().is_empty() => {
-            format!("{} — {}", view.title, description)
+            format!("{title_text} — {description}")
         }
-        _ => view.title.clone(),
+        _ => title_text.clone(),
     };
     let toast = surface
         .id(gpui::ElementId::Name(format!("toast-{}", view.id).into()))
@@ -229,12 +239,12 @@ pub fn toast(tokens: &ThemeTokens, view: ToastView) -> AnyElement {
                         metrics.content_width,
                         title_size,
                         title_size + 5.0,
-                        view.title,
+                        title_text,
                     )
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(tokens.ui.text_heading)),
                 )
-                .when_some(view.description, |content, description| {
+                .when_some(description_text, |content, description| {
                     content.child(
                         toast_text(
                             metrics.content_width,
@@ -245,7 +255,7 @@ pub fn toast(tokens: &ThemeTokens, view: ToastView) -> AnyElement {
                         .text_color(rgb(tokens.ui.text_secondary)),
                     )
                 })
-                .when_some(view.status_text, |content, status_text| {
+                .when_some(status_text, |content, status_text| {
                     content.child(
                         toast_text(
                             metrics.content_width,

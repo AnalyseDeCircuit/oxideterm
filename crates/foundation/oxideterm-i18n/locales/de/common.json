@@ -231,7 +231,9 @@
     "cmd_deploy_public_key": "SSH-Schlüssel auf aktivem Host bereitstellen",
     "cmd_toggle_long_line_view": "Terminal: Langzeilenansicht umschalten (ohne Umbruch)",
     "cmd_kermit_upload": "Terminal: Kermit hochladen",
-    "cmd_kermit_receive": "Terminal: Kermit empfangen"
+    "cmd_kermit_receive": "Terminal: Kermit empfangen",
+    "cmd_privacy_curtain": "Datenschutz-Vorhang umschalten",
+    "cmd_screen_capture_protection": "Bildschirmaufnahmeschutz umschalten"
   },
   "common": {
     "enabled": "Aktiviert",
@@ -1764,5 +1766,13 @@
     "shell_unavailable": "Die gespeicherte Shell ist auf diesem Gerät nicht verfügbar. Bearbeiten Sie die Sitzung und wählen Sie eine installierte Shell.",
     "directory_unavailable": "Das Startverzeichnis ist nicht verfügbar. Wählen Sie in der Sitzung ein vorhandenes Verzeichnis.",
     "name_required": "Geben Sie einen Namen zum Speichern der lokalen Sitzung ein."
+  },
+  "privacy": {
+    "badge": {
+      "privacy": "Privat",
+      "curtain": "Vorhang",
+      "capture_protected": "Aufnahmeschutz",
+      "tooltip": "Datenschutz aktiv (Klick zum Umschalten, Rechtsklick für Vorhang)"
+    }
   }
 }

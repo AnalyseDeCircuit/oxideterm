@@ -797,10 +797,12 @@ impl DesktopChrome<'_> {
         } else {
             None
         };
-        let label = format!(
-            "{} · {}:{}",
-            session.provider.name, session.profile.endpoint.host, session.profile.endpoint.port
+        let endpoint_text = format!(
+            "{}:{}",
+            session.profile.endpoint.host, session.profile.endpoint.port
         );
+        let endpoint_text = oxideterm_gpui_ui::mask_if_privacy_endpoint(&endpoint_text);
+        let label = format!("{} · {endpoint_text}", session.provider.name);
 
         let bar_on_top = self.bar_on_top();
         div()

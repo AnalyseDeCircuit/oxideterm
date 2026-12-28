@@ -160,7 +160,8 @@
       "copy_edit_submenu": "コピーと編集",
       "commands_submenu": "コマンドブロック",
       "session_view_submenu": "セッションと表示",
-      "encoding_submenu": "文字コード"
+      "encoding_submenu": "文字コード",
+      "copy_redacted": "マスクしてコピー"
     },
     "modem": {
       "timeout": "相手側からの応答がタイムアウトしました。相手側の転送プログラムを起動してから再試行してください。",

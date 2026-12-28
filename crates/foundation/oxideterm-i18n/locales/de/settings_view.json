@@ -357,7 +357,13 @@
       "wrap_tab_switching": "Zyklisch zwischen Tabs wechseln",
       "wrap_tab_switching_hint": "Wenn deaktiviert, stoppt das Umschalten beim ersten und letzten Tab.",
       "keep_running_on_close": "OxideTerm nach dem Schließen des Fensters weiter ausführen",
-      "keep_running_on_close_hint": "Nach dem Schließen des Fensters wird OxideTerm im Hintergrund weiter ausgeführt."
+      "keep_running_on_close_hint": "Nach dem Schließen des Fensters wird OxideTerm im Hintergrund weiter ausgeführt.",
+      "privacy_title": "Datenschutz",
+      "privacy_screen_capture_protection": "Bildschirmaufnahme verhindern",
+      "privacy_screen_capture_protection_hint": "OxideTerm-Fenster vor OS-Bildschirmfreigabe und Screenshots verbergen.",
+      "privacy_blur_inactive_panes": "Inaktive Bereiche im Privatmodus weichzeichnen",
+      "privacy_redact_terminal_secrets": "Geheimnisse in der Terminalausgabe schwärzen",
+      "privacy_redact_terminal_endpoints": "IPs und E-Mails in der Terminalausgabe schwärzen"
     },
     "terminal": {
       "timestamp_hover": "Ortszeit beim Darüberfahren anzeigen",

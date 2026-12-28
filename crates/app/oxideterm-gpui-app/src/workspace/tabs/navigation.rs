@@ -1768,7 +1768,7 @@ impl WorkspaceApp {
             TabTitleSource::I18nKey(key) => self.i18n.t(key),
         }
         .replace(['\r', '\n'], " ");
-        if self.privacy_mode && matches!(tab.title_source, TabTitleSource::Static) {
+        if self.privacy_mode {
             title = oxideterm_gpui_ui::mask_text_endpoints(&title);
         }
         if is_terminal_tab_kind(&tab.kind) {

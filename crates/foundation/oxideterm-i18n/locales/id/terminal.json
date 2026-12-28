@@ -251,7 +251,8 @@
       "copy_edit_submenu": "Salin & ubah",
       "commands_submenu": "Blok perintah",
       "session_view_submenu": "Sesi & tampilan",
-      "encoding_submenu": "Pengodean"
+      "encoding_submenu": "Pengodean",
+      "copy_redacted": "Salin Tersamar"
     },
     "modem": {
       "timeout": "Rekan tidak merespons tepat waktu. Mulai program transfernya, lalu coba lagi.",

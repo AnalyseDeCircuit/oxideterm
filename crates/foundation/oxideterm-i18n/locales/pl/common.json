@@ -234,7 +234,9 @@
     "cmd_deploy_public_key": "Wdróż klucz publiczny SSH na aktywnym hoście",
     "cmd_toggle_long_line_view": "Terminal: Przełącz widok długich wierszy (bez zawijania)",
     "cmd_kermit_upload": "Terminal: Prześlij przez Kermit",
-    "cmd_kermit_receive": "Terminal: Odbierz przez Kermit"
+    "cmd_kermit_receive": "Terminal: Odbierz przez Kermit",
+    "cmd_privacy_curtain": "Przełącz kurtynę prywatności",
+    "cmd_screen_capture_protection": "Przełącz ochronę przed przechwytywaniem ekranu"
   },
   "shortcuts_modal": {
     "title": "Skróty klawiszowe",
@@ -1783,5 +1785,13 @@
     "shell_unavailable": "Zapisana powłoka jest niedostępna na tym urządzeniu. Edytuj sesję, aby wybrać zainstalowaną powłokę.",
     "directory_unavailable": "Katalog startowy jest niedostępny. Edytuj sesję, aby wybrać istniejący katalog.",
     "name_required": "Wprowadź nazwę, aby zapisać tę sesję lokalną."
+  },
+  "privacy": {
+    "badge": {
+      "privacy": "Prywatność",
+      "curtain": "Kurtyna",
+      "capture_protected": "Ochrona ekranu",
+      "tooltip": "Ochrona prywatności aktywna (kliknij, aby przełączyć; PPM dla kurtyny)"
+    }
   }
 }

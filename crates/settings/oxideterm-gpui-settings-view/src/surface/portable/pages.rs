@@ -117,6 +117,7 @@ pub(super) fn render_section(
     }
     match section {
         GeneralLanguage
+        | GeneralPrivacy
         | GeneralWindowBehavior
         | GeneralOfflineMode
         | GeneralExternalConnectionUris => {

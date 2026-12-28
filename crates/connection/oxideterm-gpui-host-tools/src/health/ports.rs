@@ -1119,7 +1119,11 @@ impl HostToolsEntity {
 }
 
 fn host_port_endpoint_label(address: &str, port: &str) -> String {
-    host_port_blank_dash(&port_endpoint(address, port))
+    let endpoint = host_port_blank_dash(&port_endpoint(address, port));
+    if endpoint == "—" || !oxideterm_gpui_ui::privacy_mode_enabled() {
+        return endpoint;
+    }
+    oxideterm_gpui_ui::mask_endpoint(&endpoint)
 }
 
 fn host_port_blank_dash(value: &str) -> String {

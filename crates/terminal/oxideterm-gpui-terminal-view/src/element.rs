@@ -164,6 +164,7 @@ pub struct TerminalElement<H> {
     semantic_classification_signature: u64,
     semantic_style_signature: u64,
     hovered_link: Option<TerminalLinkRange>,
+    privacy_peek_cell: Option<(usize, usize)>,
     detect_file_paths_as_links: bool,
     bidi_enabled: bool,
     input: Option<TerminalElementInput<H>>,
@@ -1026,6 +1027,7 @@ impl<H: 'static> TerminalElement<H> {
             semantic_classification_signature: 0,
             semantic_style_signature: 0,
             hovered_link,
+            privacy_peek_cell: None,
             detect_file_paths_as_links: true,
             bidi_enabled,
             input,
@@ -1060,6 +1062,11 @@ impl<H: 'static> TerminalElement<H> {
 
     pub fn dilation_settle_row(mut self, row: Option<usize>) -> Self {
         self.dilation_settle_row = row;
+        self
+    }
+
+    pub fn privacy_peek_cell(mut self, cell: Option<(usize, usize)>) -> Self {
+        self.privacy_peek_cell = cell;
         self
     }
 

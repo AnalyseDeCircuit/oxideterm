@@ -251,7 +251,8 @@
       "copy_edit_submenu": "Kopyala ve düzenle",
       "commands_submenu": "Komut blokları",
       "session_view_submenu": "Oturum ve görünüm",
-      "encoding_submenu": "Kodlama"
+      "encoding_submenu": "Kodlama",
+      "copy_redacted": "Maskeleyerek Kopyala"
     },
     "modem": {
       "timeout": "Karşı taraf zamanında yanıt vermedi. Aktarım programını başlatıp tekrar deneyin.",

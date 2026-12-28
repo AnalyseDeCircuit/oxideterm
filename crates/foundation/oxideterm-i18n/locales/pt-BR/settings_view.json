@@ -357,7 +357,13 @@
       "wrap_tab_switching": "Alternar abas em ciclo",
       "wrap_tab_switching_hint": "Quando desativado, a alternância para na primeira e na última aba.",
       "keep_running_on_close": "Manter o OxideTerm em execução após fechar a janela",
-      "keep_running_on_close_hint": "Ao fechar a janela, o OxideTerm continuará em execução em segundo plano."
+      "keep_running_on_close_hint": "Ao fechar a janela, o OxideTerm continuará em execução em segundo plano.",
+      "privacy_title": "Privacidade",
+      "privacy_screen_capture_protection": "Impedir captura de tela",
+      "privacy_screen_capture_protection_hint": "Oculta as janelas do OxideTerm do compartilhamento de tela e capturas do sistema.",
+      "privacy_blur_inactive_panes": "Desfocar painéis inativos no modo de privacidade",
+      "privacy_redact_terminal_secrets": "Ocultar segredos na saída do terminal",
+      "privacy_redact_terminal_endpoints": "Ocultar IPs e e-mails na saída do terminal"
     },
     "terminal": {
       "timestamp_hover": "Mostrar hora local ao passar o cursor",

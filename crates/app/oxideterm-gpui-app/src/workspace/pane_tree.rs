@@ -1538,12 +1538,14 @@ impl WorkspaceApp {
             PaneSheetEdges::default()
         };
         let i18n = self.i18n.clone();
+        let settings = self.settings_store.settings();
         PaneTree {
             tab,
             active: self.tab_by_id(tab, cx).and_then(|t| t.active_pane_id),
             zoomed: self.tab_host.read(cx).zoomed_pane(tab),
             drag: self.split_drag.clone(),
-            dim_inactive_panes: self.settings_store.settings().appearance.dim_inactive_panes,
+            dim_inactive_panes: settings.appearance.dim_inactive_panes,
+            blur_inactive_panes: self.privacy_mode && settings.privacy.blur_inactive_panes,
             sheet_edges,
             tokens: self.tokens,
             i18n: &i18n,

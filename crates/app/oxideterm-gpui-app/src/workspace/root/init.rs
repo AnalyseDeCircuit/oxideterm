@@ -1285,6 +1285,7 @@ impl WorkspaceApp {
             session_search_open: false,
             session_search_query: String::new(),
             privacy_mode: false,
+            privacy_curtain: false,
             session_manager_handoff_to_sidebar: false,
             open_settings_select: None,
             open_settings_select_owner_window_id: None,

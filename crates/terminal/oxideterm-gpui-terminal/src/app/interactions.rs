@@ -1656,6 +1656,22 @@ impl TerminalPane {
         true
     }
 
+    pub(super) fn copy_redacted_selection_to_clipboard_if_present(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(text) = self.selected_text().filter(|text| !text.is_empty()) else {
+            return false;
+        };
+        let redacted = oxideterm_gpui_ui::redact_sensitive_text(&text, true, true);
+        cx.write_to_clipboard(ClipboardItem::new_string(redacted));
+        if !self.settings.keep_selection_on_copy {
+            self.set_selection(None);
+            cx.notify();
+        }
+        true
+    }
+
     pub(super) fn terminal_point_for_position(
         &self,
         position: gpui::Point<Pixels>,
@@ -1827,6 +1843,7 @@ impl TerminalPane {
             self.scrollbar_hide_task = None;
             self.clear_terminal_hover(cx);
             self.hovered_link = None;
+            self.hovered_privacy_cell = None;
             self.hovered_command_mark_id = None;
             cx.notify();
         } else {
@@ -2728,7 +2745,19 @@ impl TerminalPane {
         if mark_changed {
             self.hovered_command_mark_id = hovered_command_mark_id.map(str::to_owned);
         }
-        if mark_changed || hovered_link != self.hovered_link {
+        let hovered_privacy_cell = if can_hover_terminal_content
+            && oxideterm_gpui_ui::privacy_terminal_redaction().is_active()
+        {
+            let point = self.terminal_point_for_position(event.position);
+            Some((point.row, point.col))
+        } else {
+            None
+        };
+        let privacy_peek_changed = hovered_privacy_cell != self.hovered_privacy_cell;
+        if privacy_peek_changed {
+            self.hovered_privacy_cell = hovered_privacy_cell;
+        }
+        if mark_changed || hovered_link != self.hovered_link || privacy_peek_changed {
             self.hovered_link = hovered_link;
             cx.notify();
         }

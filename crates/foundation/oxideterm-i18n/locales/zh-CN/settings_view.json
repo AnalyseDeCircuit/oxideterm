@@ -356,7 +356,13 @@
       "wrap_tab_switching": "循环切换标签页",
       "wrap_tab_switching_hint": "关闭后，切换到第一个或最后一个标签页时不再循环。",
       "keep_running_on_close": "关闭窗口后继续运行 OxideTerm",
-      "keep_running_on_close_hint": "关闭窗口后，OxideTerm 将继续在后台运行。"
+      "keep_running_on_close_hint": "关闭窗口后，OxideTerm 将继续在后台运行。",
+      "privacy_title": "隐私",
+      "privacy_screen_capture_protection": "防止截屏与共享",
+      "privacy_screen_capture_protection_hint": "在系统录屏、截屏与屏幕共享中隐藏 OxideTerm 窗口。",
+      "privacy_blur_inactive_panes": "隐私模式下模糊非活动窗格",
+      "privacy_redact_terminal_secrets": "终端输出实时遮罩密钥与令牌",
+      "privacy_redact_terminal_endpoints": "终端输出实时遮罩 IP 与邮箱"
     },
     "terminal": {
       "timestamp_hover": "悬停显示本地时间",

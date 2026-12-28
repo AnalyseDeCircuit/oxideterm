@@ -142,6 +142,7 @@ impl NotificationFrame {
         let has_background = self.has_background;
         let page_padding = self.tokens.metrics.settings_content_padding;
         let page_gap = self.tokens.metrics.settings_page_gap;
+        let content_max_width = self.tokens.metrics.settings_content_max_width;
         let modern = self.tokens.is_modern_shell();
         div()
             .relative()
@@ -149,43 +150,54 @@ impl NotificationFrame {
             .overflow_hidden()
             .flex()
             .flex_col()
-            .gap(px(page_gap))
             .p(px(page_padding))
             .bg(if has_background {
                 rgba(0x00000000)
             } else {
                 rgb(theme.bg)
             })
-            .child(oxideterm_gpui_ui::page_header(
-                &self.tokens,
-                self.i18n.t("event_log.audit.center_title"),
-                Some(self.i18n.t("event_log.center_description")),
-                audit
-                    .is_some()
-                    .then(|| self.render_notification_center_tab_bar(has_background)),
-            ))
-            .child(div().w_full().h(px(1.0)).bg(if modern {
-                oxideterm_gpui_ui::hairline_divider_color(&self.tokens, has_background)
-            } else {
-                rgb(theme.border)
-            }))
-            .child(match self.active_view {
-                ActivityView::EventLog => audit.unwrap_or_else(|| div().into_any_element()),
-                ActivityView::Notifications => semantic_surface(
-                    &self.tokens,
-                    SurfaceOptions::new(SurfaceKind::Inspector)
-                        .padding(SurfacePadding::None)
-                        .has_background_image(has_background),
-                )
-                .w_full()
-                .flex_1()
-                .min_h(px(0.0))
-                .flex()
-                .flex_col()
-                .overflow_hidden()
-                .child(list)
-                .into_any_element(),
-            })
+            .child(
+                // Match the shared settings reading measure (1280px) on wide viewports.
+                div()
+                    .w_full()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .max_w(px(content_max_width))
+                    .mx_auto()
+                    .flex()
+                    .flex_col()
+                    .gap(px(page_gap))
+                    .child(oxideterm_gpui_ui::page_header(
+                        &self.tokens,
+                        self.i18n.t("event_log.audit.center_title"),
+                        Some(self.i18n.t("event_log.center_description")),
+                        audit
+                            .is_some()
+                            .then(|| self.render_notification_center_tab_bar(has_background)),
+                    ))
+                    .child(div().w_full().h(px(1.0)).bg(if modern {
+                        oxideterm_gpui_ui::hairline_divider_color(&self.tokens, has_background)
+                    } else {
+                        rgb(theme.border)
+                    }))
+                    .child(match self.active_view {
+                        ActivityView::EventLog => audit.unwrap_or_else(|| div().into_any_element()),
+                        ActivityView::Notifications => semantic_surface(
+                            &self.tokens,
+                            SurfaceOptions::new(SurfaceKind::Inspector)
+                                .padding(SurfacePadding::None)
+                                .has_background_image(has_background),
+                        )
+                        .w_full()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .flex()
+                        .flex_col()
+                        .overflow_hidden()
+                        .child(list)
+                        .into_any_element(),
+                    }),
+            )
             .into_any_element()
     }
 
@@ -848,7 +860,9 @@ impl NotificationFrame {
                                                 gpui::FontWeight::MEDIUM
                                             })
                                             .text_color(rgb(theme.text_heading))
-                                            .child(entry.title.clone()),
+                                            .child(oxideterm_gpui_ui::mask_if_privacy_text(
+                                                &entry.title,
+                                            )),
                                     )
                                     .when(
                                         status_unread && !self.notifications.dnd_enabled,
@@ -863,14 +877,14 @@ impl NotificationFrame {
                                         },
                                     ),
                             )
-                            .when_some(entry.body.clone(), |body, detail| {
+                            .when_some(entry.body.as_deref(), |body, detail| {
                                 body.child(
                                     div()
                                         .mt_1()
                                         .text_size(px(self.tokens.metrics.ui_text_xs))
                                         .line_height(px(17.0))
                                         .text_color(rgb(theme.text_muted))
-                                        .child(detail),
+                                        .child(oxideterm_gpui_ui::mask_if_privacy_text(detail)),
                                 )
                             })
                             .child(

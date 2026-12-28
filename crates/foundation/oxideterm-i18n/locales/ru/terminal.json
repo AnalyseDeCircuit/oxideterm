@@ -255,7 +255,8 @@
       "copy_edit_submenu": "Копирование и правка",
       "commands_submenu": "Блоки команд",
       "session_view_submenu": "Сессия и вид",
-      "encoding_submenu": "Кодировка"
+      "encoding_submenu": "Кодировка",
+      "copy_redacted": "Копировать со скрытием"
     },
     "modem": {
       "timeout": "Удалённая сторона не ответила вовремя. Запустите программу передачи и повторите.",

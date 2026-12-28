@@ -124,6 +124,7 @@ use oxideterm_forwarding::{
 };
 use oxideterm_gpui_platform::{
     rendering::detect_graphics,
+    screen_capture::apply_screen_capture_protection,
     vibrancy::{NativeVibrancyMode, VibrancySupport, apply_window_vibrancy},
     window_opacity::{apply_window_opacity, normalized_window_opacity},
 };
@@ -476,6 +477,8 @@ pub(crate) struct WorkspaceApp {
     session_search_query: String,
     // Session-only presentation toggle; resets to false on restart.
     privacy_mode: bool,
+    // On-demand privacy blur curtain covering the active workbench; hover reveals.
+    privacy_curtain: bool,
     // Session manager sidebar search disclosure and sort menu open state.
     // These are sidebar-only flags so the tab's toolbar menus don't conflict.
     // Set only across the tabbar's "show in sidebar" handoff: it closes the

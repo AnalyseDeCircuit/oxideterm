@@ -160,7 +160,8 @@
       "copy_edit_submenu": "複製與編輯",
       "commands_submenu": "命令區塊",
       "session_view_submenu": "工作階段與檢視",
-      "encoding_submenu": "編碼"
+      "encoding_submenu": "編碼",
+      "copy_redacted": "去敏複製"
     },
     "modem": {
       "timeout": "等待對端回應逾時。請啟動對端的傳輸程式後重試。",

@@ -284,7 +284,9 @@ fn target_display_label(i18n: &I18n, target: &KnowledgeRunTarget) -> String {
     match target {
         KnowledgeRunTarget::LocalShell => i18n.t("ai.knowledge.runbook.local_shell"),
         KnowledgeRunTarget::ConnectedSsh { label, .. }
-        | KnowledgeRunTarget::SavedSsh { label, .. } => label.clone(),
+        | KnowledgeRunTarget::SavedSsh { label, .. } => {
+            oxideterm_gpui_ui::mask_if_privacy_display_name(label, None)
+        }
     }
 }
 

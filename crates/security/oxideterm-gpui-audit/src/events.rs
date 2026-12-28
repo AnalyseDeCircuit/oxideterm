@@ -352,9 +352,11 @@ impl AuditView {
                                                             .truncate()
                                                             .font_weight(gpui::FontWeight::MEDIUM)
                                                             .text_color(rgb(theme.text_heading))
-                                                            .child(audit_text(
-                                                                &this.i18n,
-                                                                &record.details.title,
+                                                            .child(oxideterm_gpui_ui::mask_if_privacy_text(
+                                                                &audit_text(
+                                                                    &this.i18n,
+                                                                    &record.details.title,
+                                                                ),
                                                             )),
                                                     )
                                                     .child(
@@ -404,7 +406,11 @@ impl AuditView {
                                                         .details
                                                         .target
                                                         .as_ref()
-                                                        .map(|v| v.to_string())
+                                                        .map(|v| {
+                                                            oxideterm_gpui_ui::mask_if_privacy_endpoint(
+                                                                v,
+                                                            )
+                                                        })
                                                         .unwrap_or_else(|| {
                                                             this.i18n
                                                                 .t("event_log.audit.unknown_target")
@@ -718,7 +724,14 @@ impl AuditView {
                 fields.push(("event_log.audit.actor", record.details.actor.to_string()));
                 fields.push(("event_log.audit.device", record.details.device.to_string()));
                 if let Some(account) = record.details.remote_account.as_ref() {
-                    fields.push(("event_log.audit.remote_account", account.to_string()));
+                    fields.push((
+                        "event_log.audit.remote_account",
+                        if oxideterm_gpui_ui::privacy_mode_enabled() {
+                            oxideterm_gpui_ui::MASKED_PLACEHOLDER.to_string()
+                        } else {
+                            account.to_string()
+                        },
+                    ));
                 }
                 fields.push((
                     "event_log.audit.source",
@@ -760,9 +773,16 @@ impl AuditView {
                     .stop_scroll_propagation()
                     .child(grid)
                     .when_some(record.details.target.as_ref(), |view, target| {
-                        view.child(self.audit_detail_cell("event_log.audit.target", target))
+                        let masked = oxideterm_gpui_ui::mask_if_privacy_endpoint(target);
+                        view.child(self.audit_detail_cell("event_log.audit.target", &masked))
                     })
                     .when_some(record.details.detail.as_ref(), |view, detail| {
+                        let detail_text = audit_detail(&self.i18n, record, detail);
+                        let detail_text = if oxideterm_gpui_ui::privacy_mode_enabled() {
+                            oxideterm_gpui_ui::redact_sensitive_text(&detail_text, true, true)
+                        } else {
+                            detail_text
+                        };
                         view.child(
                             div()
                                 .w_full()
@@ -784,7 +804,7 @@ impl AuditView {
                                 .text_size(px(self.tokens.metrics.ui_text_xs))
                                 .line_height(px(18.0))
                                 .text_color(rgb(theme.text))
-                                .child(audit_detail(&self.i18n, record, detail)),
+                                .child(detail_text),
                         )
                     })
                     .child(

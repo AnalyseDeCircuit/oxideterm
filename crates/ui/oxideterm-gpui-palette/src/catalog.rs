@@ -904,6 +904,10 @@ fn desktop_command(command: palette_catalog::Command) -> Option<PaletteAction> {
         C::ShowWelcome => PaletteAction::ShowWelcome,
         C::ShowVersionMigration => PaletteAction::ShowVersionMigration,
         C::ShowUiStylePrompt => PaletteAction::ShowUiStylePrompt,
+        C::PrivacyCurtain => PaletteAction::TogglePrivacyCurtain,
+        C::ScreenCaptureProtection if cfg!(any(target_os = "macos", target_os = "windows")) => {
+            PaletteAction::ToggleScreenCaptureProtection
+        }
         _ => return None,
     })
 }

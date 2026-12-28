@@ -340,6 +340,44 @@ impl SettingsControls<'_> {
                     self.separated_settings_rows(rows),
                 )
             }
+            SettingsSectionId::GeneralPrivacy => {
+                let mut rows = Vec::new();
+                if cfg!(any(target_os = "macos", target_os = "windows")) {
+                    rows.push(self.bool_row(
+                        "settings_view.general.privacy_screen_capture_protection",
+                        "settings_view.general.privacy_screen_capture_protection_hint",
+                        settings.privacy.screen_capture_protection,
+                        |settings, enabled| settings.privacy.screen_capture_protection = enabled,
+                        cx,
+                    ));
+                }
+                rows.push(self.bool_row(
+                    "settings_view.general.privacy_blur_inactive_panes",
+                    "",
+                    settings.privacy.blur_inactive_panes,
+                    |settings, enabled| settings.privacy.blur_inactive_panes = enabled,
+                    cx,
+                ));
+                rows.push(self.bool_row(
+                    "settings_view.general.privacy_redact_terminal_secrets",
+                    "",
+                    settings.privacy.redact_terminal_secrets,
+                    |settings, enabled| settings.privacy.redact_terminal_secrets = enabled,
+                    cx,
+                ));
+                rows.push(self.bool_row(
+                    "settings_view.general.privacy_redact_terminal_endpoints",
+                    "",
+                    settings.privacy.redact_terminal_endpoints,
+                    |settings, enabled| settings.privacy.redact_terminal_endpoints = enabled,
+                    cx,
+                ));
+                self.settings_card(
+                    "settings_view.general.privacy_title",
+                    "",
+                    self.separated_settings_rows(rows),
+                )
+            }
             _ => div().into_any_element(),
         }
     }

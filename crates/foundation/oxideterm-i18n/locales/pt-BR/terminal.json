@@ -162,7 +162,8 @@
       "copy_edit_submenu": "Copiar e editar",
       "commands_submenu": "Blocos de comando",
       "session_view_submenu": "Sessão e visualização",
-      "encoding_submenu": "Codificação"
+      "encoding_submenu": "Codificação",
+      "copy_redacted": "Copiar ocultando dados"
     },
     "modem": {
       "timeout": "O outro dispositivo não respondeu a tempo. Inicie o programa de transferência nele e tente novamente.",

@@ -356,7 +356,13 @@
       "wrap_tab_switching": "Chuyển tab theo vòng lặp",
       "wrap_tab_switching_hint": "Khi tắt, việc chuyển tab sẽ dừng ở tab đầu tiên và tab cuối cùng.",
       "keep_running_on_close": "Tiếp tục chạy OxideTerm sau khi đóng cửa sổ",
-      "keep_running_on_close_hint": "Sau khi đóng cửa sổ, OxideTerm sẽ tiếp tục chạy trong nền."
+      "keep_running_on_close_hint": "Sau khi đóng cửa sổ, OxideTerm sẽ tiếp tục chạy trong nền.",
+      "privacy_title": "Quyền riêng tư",
+      "privacy_screen_capture_protection": "Ngăn chụp và chia sẻ màn hình",
+      "privacy_screen_capture_protection_hint": "Ẩn cửa sổ OxideTerm khỏi chia sẻ màn hình và ảnh chụp hệ thống.",
+      "privacy_blur_inactive_panes": "Làm mờ khung không hoạt động ở Chế độ riêng tư",
+      "privacy_redact_terminal_secrets": "Che bí mật trong đầu ra terminal",
+      "privacy_redact_terminal_endpoints": "Che IP và email trong đầu ra terminal"
     },
     "terminal": {
       "timestamp_hover": "Hiển thị giờ địa phương khi di chuột",

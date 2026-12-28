@@ -231,7 +231,9 @@
     "cmd_deploy_public_key": "Deploy SSH Public Key to Active Host",
     "cmd_toggle_long_line_view": "Terminal: Toggle Long-Line View (No Wrap)",
     "cmd_kermit_upload": "Terminal: Kermit Upload",
-    "cmd_kermit_receive": "Terminal: Kermit Receive"
+    "cmd_kermit_receive": "Terminal: Kermit Receive",
+    "cmd_privacy_curtain": "Toggle Privacy Curtain",
+    "cmd_screen_capture_protection": "Toggle Screen Capture Protection"
   },
   "shortcuts_modal": {
     "title": "Keyboard Shortcuts",
@@ -1764,5 +1766,13 @@
     "shell_unavailable": "The saved shell is unavailable on this device. Edit the session to choose an installed shell.",
     "directory_unavailable": "The startup directory is unavailable. Edit the session to choose an existing directory.",
     "name_required": "Enter a name to save this local session."
+  },
+  "privacy": {
+    "badge": {
+      "privacy": "Privacy",
+      "curtain": "Curtain",
+      "capture_protected": "Capture Protected",
+      "tooltip": "Privacy protections active (click to toggle, right-click for curtain)"
+    }
   }
 }

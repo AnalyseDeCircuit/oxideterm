@@ -228,7 +228,9 @@
     "cmd_deploy_public_key": "部署 SSH 公鑰至目前主機",
     "cmd_toggle_long_line_view": "終端：切換長行檢視模式（關閉自動換行）",
     "cmd_kermit_upload": "終端：Kermit 上傳",
-    "cmd_kermit_receive": "終端：Kermit 接收"
+    "cmd_kermit_receive": "終端：Kermit 接收",
+    "cmd_privacy_curtain": "切換隱私霧面遮罩",
+    "cmd_screen_capture_protection": "切換防截圖保護"
   },
   "common": {
     "enabled": "已啟用",
@@ -1745,5 +1747,13 @@
     "shell_unavailable": "此裝置沒有此工作階段儲存的 Shell，請編輯並選擇已安裝的 Shell。",
     "directory_unavailable": "啟動目錄不存在，請編輯工作階段並選擇有效目錄。",
     "name_required": "請輸入名稱以儲存本機工作階段。"
+  },
+  "privacy": {
+    "badge": {
+      "privacy": "隱私模式",
+      "curtain": "隱私遮罩",
+      "capture_protected": "防截圖",
+      "tooltip": "隱私保護已開啟（左鍵切換，右鍵開關霧面遮罩）"
+    }
   }
 }

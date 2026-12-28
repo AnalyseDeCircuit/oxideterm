@@ -387,6 +387,7 @@ impl WorkspaceApp {
         let disclaimer_locked = self.onboarding_disclaimer_locked();
         let background_count = self.background_task_count(cx);
         let tasks = self.titlebar_background_tasks(style, background_count, disclaimer_locked, cx);
+        let privacy_indicator = self.titlebar_privacy_indicator(style, disclaimer_locked, cx);
         let center_tabs_leading_align = (center_tabs.is_some()
             && !env.swap_sidebars
             && !env.zen_mode
@@ -414,6 +415,7 @@ impl WorkspaceApp {
             center_tabs,
             center_tabs_leading_align,
             background_tasks: Some((background_count, tasks)),
+            privacy_indicator,
             floating_toggle: Some(self.rails.titlebar_floating_button(style, env, cx)),
             sidebar_toggles: self.rails.titlebar_toggles(style, env, cx),
         };
@@ -499,6 +501,120 @@ impl WorkspaceApp {
                 cx.entity(),
             ))
             .into_any_element()
+    }
+
+    fn titlebar_privacy_indicator(
+        &self,
+        style: TitlebarStyle,
+        disclaimer_locked: bool,
+        cx: &Context<Self>,
+    ) -> Option<(f32, AnyElement)> {
+        let capture_protected = self
+            .settings_store
+            .settings()
+            .privacy
+            .screen_capture_protection;
+        if !self.privacy_mode && !self.privacy_curtain && !capture_protected {
+            return None;
+        }
+        let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
+        let (icon, label_key) = if self.privacy_curtain {
+            (LucideIcon::EyeOff, "privacy.badge.curtain")
+        } else if self.privacy_mode {
+            (LucideIcon::EyeOff, "privacy.badge.privacy")
+        } else {
+            (LucideIcon::Shield, "privacy.badge.capture_protected")
+        };
+        let label = self.i18n.t(label_key);
+        let tooltip = self.i18n.t("privacy.badge.tooltip");
+        let tone_color = if self.privacy_curtain || capture_protected {
+            theme.warning
+        } else {
+            theme.accent
+        };
+        let pill_bg = rgba((tone_color << 8) | if theme.is_light() { 0x1c } else { 0x26 });
+        let pill_hover = rgba((tone_color << 8) | if theme.is_light() { 0x2a } else { 0x38 });
+        let pill_border = rgba((tone_color << 8) | if theme.is_light() { 0x48 } else { 0x5c });
+        let estimated_width = (label.chars().count() as f32 * 6.8 + 34.0).clamp(64.0, 150.0);
+        let workspace = cx.entity();
+        let hover_tooltip = tooltip.clone();
+        let click_tooltip = tooltip.clone();
+        let element = div()
+            .id("titlebar-privacy-indicator")
+            .flex_none()
+            .flex()
+            .items_center()
+            .px(px(style.button_padding))
+            .child(
+                div()
+                    .id("titlebar-privacy-pill")
+                    .h(px(22.0))
+                    .px(px(8.0))
+                    .when_else(
+                        modern,
+                        |pill| pill.rounded_full(),
+                        |pill| pill.rounded(px(self.tokens.radii.sm)),
+                    )
+                    .border_1()
+                    .border_color(pill_border)
+                    .bg(pill_bg)
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0))
+                    .text_size(px(11.0))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(rgb(tone_color))
+                    .when(!disclaimer_locked, |pill| {
+                        pill.cursor_pointer().hover(move |s| s.bg(pill_hover))
+                    })
+                    .when(disclaimer_locked, |pill| pill.opacity(0.42))
+                    .role(gpui::Role::Button)
+                    .aria_label(label.clone())
+                    .on_hover(move |hovered, window, cx| {
+                        let text = hover_tooltip.clone();
+                        let pos = window.mouse_position();
+                        workspace.update(cx, |this, cx| {
+                            if *hovered {
+                                this.queue_workspace_tooltip(
+                                    "titlebar-privacy-indicator",
+                                    text,
+                                    f32::from(pos.x),
+                                    f32::from(pos.y),
+                                    cx,
+                                );
+                            } else {
+                                this.clear_workspace_tooltip("titlebar-privacy-indicator", cx);
+                            }
+                        });
+                    })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _window, cx| {
+                            this.clear_workspace_tooltip("titlebar-privacy-indicator", cx);
+                            let _ = &click_tooltip;
+                            if this.privacy_mode {
+                                this.toggle_privacy_mode(cx);
+                            } else if this.privacy_curtain {
+                                this.toggle_privacy_curtain(cx);
+                            } else {
+                                this.toggle_screen_capture_protection(cx);
+                            }
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, _, _window, cx| {
+                            this.toggle_privacy_curtain(cx);
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .child(Self::render_lucide_icon(icon, 12.0, rgb(tone_color)))
+                    .child(label),
+            )
+            .into_any_element();
+        Some((estimated_width + style.button_padding * 2.0, element))
     }
 
     fn titlebar_background_tasks(

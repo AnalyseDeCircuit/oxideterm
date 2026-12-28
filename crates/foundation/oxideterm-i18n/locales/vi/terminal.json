@@ -160,7 +160,8 @@
       "copy_edit_submenu": "Sao chép & chỉnh sửa",
       "commands_submenu": "Khối lệnh",
       "session_view_submenu": "Phiên & hiển thị",
-      "encoding_submenu": "Mã hóa"
+      "encoding_submenu": "Mã hóa",
+      "copy_redacted": "Sao chép đã ẩn danh"
     },
     "modem": {
       "timeout": "Thiết bị bên kia không phản hồi kịp thời. Hãy khởi động chương trình truyền tệp trên thiết bị đó rồi thử lại.",

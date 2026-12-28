@@ -358,7 +358,13 @@
       "wrap_tab_switching": "Циклическое переключение вкладок",
       "wrap_tab_switching_hint": "Если отключено, переключение останавливается на первой и последней вкладке.",
       "keep_running_on_close": "Оставлять OxideTerm работать после закрытия окна",
-      "keep_running_on_close_hint": "После закрытия окна OxideTerm продолжает работу в фоне."
+      "keep_running_on_close_hint": "После закрытия окна OxideTerm продолжает работу в фоне.",
+      "privacy_title": "Приватность",
+      "privacy_screen_capture_protection": "Запретить захват экрана",
+      "privacy_screen_capture_protection_hint": "Скрывать окна OxideTerm при демонстрации экрана и создании скриншотов.",
+      "privacy_blur_inactive_panes": "Размывать неактивные панели в режиме приватности",
+      "privacy_redact_terminal_secrets": "Скрывать секреты в выводе терминала",
+      "privacy_redact_terminal_endpoints": "Скрывать IP и email в выводе терминала"
     },
     "terminal": {
       "timestamp_hover": "Показывать локальное время при наведении",

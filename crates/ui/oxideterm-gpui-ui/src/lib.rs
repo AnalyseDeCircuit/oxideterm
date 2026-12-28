@@ -82,8 +82,11 @@ pub use modal::{
     set_in_app_frosted_glass_state,
 };
 pub use privacy::{
-    MASKED_ENDPOINT, MASKED_PLACEHOLDER, looks_like_endpoint_or_host, mask_display_name,
-    mask_endpoint, mask_text_endpoints, privacy_mode_enabled, set_privacy_mode,
+    MASKED_ENDPOINT, MASKED_PLACEHOLDER, TerminalRedactionConfig, find_sensitive_spans,
+    looks_like_endpoint_or_host, mask_display_name, mask_endpoint, mask_if_privacy_display_name,
+    mask_if_privacy_endpoint, mask_if_privacy_text, mask_text_endpoints, privacy_mode_enabled,
+    privacy_terminal_redaction, redact_sensitive_text, set_privacy_mode,
+    set_privacy_terminal_redaction,
 };
 pub use scroll::{Scrollable, ScrollableElement, Scrollbar, ScrollbarAxis};
 pub use section::{SectionHeaderOptions, page_header, section_header};

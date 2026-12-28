@@ -231,7 +231,9 @@
     "cmd_deploy_public_key": "Implantar chave pública SSH no host ativo",
     "cmd_toggle_long_line_view": "Terminal: Alternar modo linha longa (sem quebra)",
     "cmd_kermit_upload": "Terminal: Enviar via Kermit",
-    "cmd_kermit_receive": "Terminal: Receber via Kermit"
+    "cmd_kermit_receive": "Terminal: Receber via Kermit",
+    "cmd_privacy_curtain": "Alternar cortina de privacidade",
+    "cmd_screen_capture_protection": "Alternar proteção contra captura de tela"
   },
   "common": {
     "enabled": "Ativado",
@@ -1764,5 +1766,13 @@
     "shell_unavailable": "O shell salvo não está disponível neste dispositivo. Edite a sessão para escolher um shell instalado.",
     "directory_unavailable": "O diretório inicial não está disponível. Edite a sessão para escolher um diretório existente.",
     "name_required": "Digite um nome para salvar esta sessão local."
+  },
+  "privacy": {
+    "badge": {
+      "privacy": "Privacidade",
+      "curtain": "Cortina",
+      "capture_protected": "Anticaptura",
+      "tooltip": "Proteções de privacidade ativas (clique para alternar, botão direito para cortina)"
+    }
   }
 }

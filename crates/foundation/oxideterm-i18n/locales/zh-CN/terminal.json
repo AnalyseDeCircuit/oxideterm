@@ -251,7 +251,8 @@
       "copy_edit_submenu": "复制与编辑",
       "commands_submenu": "命令块",
       "session_view_submenu": "会话与视图",
-      "encoding_submenu": "编码"
+      "encoding_submenu": "编码",
+      "copy_redacted": "脱敏复制"
     },
     "modem": {
       "timeout": "等待对端响应超时。请启动对端的传输程序后重试。",

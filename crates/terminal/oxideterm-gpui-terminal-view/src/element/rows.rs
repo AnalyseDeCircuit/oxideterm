@@ -1,6 +1,7 @@
 use super::*;
 
 impl<H: 'static> TerminalElement<H> {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn row_layout(
         &self,
         row_index: usize,
@@ -11,7 +12,27 @@ impl<H: 'static> TerminalElement<H> {
         terminal_background: Hsla,
         previous: Option<&TerminalRowLayout>,
         cold: bool,
+        privacy_peek_col: Option<usize>,
     ) -> TerminalRowLayout {
+        let redacted_spans = redacted_col_ranges_for_row(
+            row,
+            oxideterm_gpui_ui::privacy_terminal_redaction(),
+            privacy_peek_col,
+        );
+        let redacted_fg = if redacted_spans.is_empty() {
+            Hsla::default()
+        } else {
+            let mut fg = Hsla::from(rgb(self.theme.foreground));
+            fg.a = (fg.a * 0.6).max(0.35);
+            fg
+        };
+        let redacted_bg = if redacted_spans.is_empty() {
+            Hsla::default()
+        } else {
+            let mut bg = Hsla::from(rgb(self.theme.foreground));
+            bg.a = 0.14;
+            bg
+        };
         // Visible link ranges are ordered by row. Restrict cell styling to this row so output in
         // other rows cannot multiply every character lookup in a link-dense terminal.
         let row_links_start = link_ranges.partition_point(|range| range.row < row_index);
@@ -38,6 +59,7 @@ impl<H: 'static> TerminalElement<H> {
         let mut current_run: Option<PendingTerminalRowTextRun> = None;
         let mut current_run_is_drawing = false;
         let mut current_run_ascii = false;
+        let mut current_run_redacted = false;
         let mut current_run_style_key: Option<CellTextRunStyleKey> = None;
         let visual_line = visual_line_for_row_with_bidi(row, self.bidi_enabled);
         let transition_colors = self.transition_colors.as_ref();
@@ -57,6 +79,13 @@ impl<H: 'static> TerminalElement<H> {
             let (bg, bg_key) =
                 resolve_cell_background(cell, &self.theme, terminal_background, transition_colors);
             let cell_width = if cell.wide { 2 } else { 1 } * factor;
+            let cell_redacted =
+                !redacted_spans.is_empty() && is_col_redacted(&redacted_spans, col_index);
+            let (bg, bg_key) = if cell_redacted {
+                (redacted_bg, TerminalTransitionColorKey::Static)
+            } else {
+                (bg, bg_key)
+            };
 
             let foreground = highlight_layout.foreground_for_cell(row_index, col_index);
             let cutout = powerline_background_cutout(
@@ -64,9 +93,10 @@ impl<H: 'static> TerminalElement<H> {
                 self.transparent_background,
                 foreground.is_some(),
             );
-            let emits_background_rect = bg_key != TerminalTransitionColorKey::TerminalBackground
-                && (bg != terminal_background
-                    || matches!(bg_key, TerminalTransitionColorKey::PaletteColor(_)));
+            let emits_background_rect = cell_redacted
+                || (bg_key != TerminalTransitionColorKey::TerminalBackground
+                    && (bg != terminal_background
+                        || matches!(bg_key, TerminalTransitionColorKey::PaletteColor(_))));
 
             if let Some(ch) = cutout {
                 if let Some(rect) = current_background.take() {
@@ -193,10 +223,15 @@ impl<H: 'static> TerminalElement<H> {
                 || !cell.zerowidth().is_empty()
                 || cell.style_origin.effects() & 12 != 0
             {
-                let (fg, fg_key) = resolve_cell_foreground(cell, foreground, transition_colors);
+                let (fg, fg_key) = if cell_redacted {
+                    (redacted_fg, TerminalTransitionColorKey::Static)
+                } else {
+                    resolve_cell_foreground(cell, foreground, transition_colors)
+                };
                 // Cached ranges are non-overlapping and ordered by logical column.
                 // Pointer-only overrides in standalone layouts keep explicit-link precedence.
-                let link = (cell.hyperlink().is_some() || is_link_stylable_cell(cell))
+                let link = !cell_redacted
+                    && (cell.hyperlink().is_some() || is_link_stylable_cell(cell))
                     && if inline_hover.is_some() {
                         link_should_be_styled(link_ranges, inline_hover, row_index, col_index)
                     } else {
@@ -211,10 +246,18 @@ impl<H: 'static> TerminalElement<H> {
                         })
                     };
                 let style_key = CellTextRunStyleKey::for_cell(cell, fg, link, &self.metrics.font);
-                let custom_underline = custom_underline_for_cell(cell, fg, link);
-                let is_drawing =
-                    cell.zerowidth().is_empty() && cell_drawing::is_cell_drawing(cell.ch);
-                if cell.zerowidth().is_empty() && powerline_separator(cell.ch).is_some() {
+                let custom_underline = if cell_redacted {
+                    None
+                } else {
+                    custom_underline_for_cell(cell, fg, link)
+                };
+                let is_drawing = !cell_redacted
+                    && cell.zerowidth().is_empty()
+                    && cell_drawing::is_cell_drawing(cell.ch);
+                if !cell_redacted
+                    && cell.zerowidth().is_empty()
+                    && powerline_separator(cell.ch).is_some()
+                {
                     if let Some(run) = current_run.take() {
                         emit_run(run, &mut spare);
                     }
@@ -238,7 +281,7 @@ impl<H: 'static> TerminalElement<H> {
                     );
                     continue;
                 }
-                let simple_han = is_simple_han(cell);
+                let simple_han = !cell_redacted && is_simple_han(cell);
                 if let Some(run) = &mut current_run
                     && run.effects == cell.style_origin.effects()
                     && run.simple_han == simple_han
@@ -246,8 +289,10 @@ impl<H: 'static> TerminalElement<H> {
                     && run.custom_underline == custom_underline
                     && run.transition_key == fg_key
                     && current_run_is_drawing == is_drawing
+                    && current_run_redacted == cell_redacted
                     && (run.col + run.cells == col_index
-                        || (current_run_ascii
+                        || (!cell_redacted
+                            && current_run_ascii
                             && can_bridge_spaces(
                                 &row.cells,
                                 run.col + run.cells,
@@ -264,12 +309,20 @@ impl<H: 'static> TerminalElement<H> {
                         run.cells += gap;
                         run.style.len += gap;
                     }
-                    current_run_ascii &= plain_ascii(cell);
-                    // Append directly to the existing run so ordinary rows do not
-                    // allocate a temporary String or clone Font/Fallbacks per cell.
-                    push_cell_text(&mut run.text, cell);
-                    run.cells += cell_width;
-                    run.style.len += cell_text_len(cell);
+                    if cell_redacted {
+                        for _ in 0..cell_width {
+                            run.text.push('•');
+                        }
+                        run.cells += cell_width;
+                        run.style.len += '•'.len_utf8() * cell_width;
+                    } else {
+                        current_run_ascii &= plain_ascii(cell);
+                        // Append directly to the existing run so ordinary rows do not
+                        // allocate a temporary String or clone Font/Fallbacks per cell.
+                        push_cell_text(&mut run.text, cell);
+                        run.cells += cell_width;
+                        run.style.len += cell_text_len(cell);
+                    }
                     continue;
                 }
 
@@ -277,9 +330,11 @@ impl<H: 'static> TerminalElement<H> {
                     emit_run(run, &mut spare);
                 }
                 current_run_is_drawing = is_drawing;
+                current_run_redacted = cell_redacted;
                 // The editing row reuses unchanged word caches on each keystroke.
                 // Decorations must not extend across previously unpainted blanks.
-                current_run_ascii = !row.active_input
+                current_run_ascii = !cell_redacted
+                    && !row.active_input
                     && !is_drawing
                     && !link
                     && plain_ascii(cell)
@@ -287,15 +342,22 @@ impl<H: 'static> TerminalElement<H> {
                     && !cell.attrs.strikeout()
                     && cell.style_origin.effects() == 0;
                 current_run_style_key = Some(style_key);
+                let (text, text_len) = if cell_redacted {
+                    let masked = "•".repeat(cell_width);
+                    let len = masked.len();
+                    (masked, len)
+                } else {
+                    (cell_text(cell, &mut spare), cell_text_len(cell))
+                };
                 current_run = Some(PendingTerminalRowTextRun {
                     sized: None,
                     effects: cell.style_origin.effects(),
                     col: col_index,
                     simple_han,
-                    text: cell_text(cell, &mut spare),
+                    text,
                     cells: cell_width,
                     style: style_key.into_text_run(
-                        cell_text_len(cell),
+                        text_len,
                         &self.metrics.font,
                         self.metrics.letter_spacing,
                     ),
@@ -320,6 +382,8 @@ impl<H: 'static> TerminalElement<H> {
                 transition_colors,
                 self.transparent_background,
                 highlight_layout,
+                &redacted_spans,
+                redacted_fg,
                 &mut |run| emit_run(run, &mut spare),
             );
         }
@@ -366,6 +430,12 @@ impl<H: 'static> TerminalElement<H> {
         self.transparent_background.hash(&mut hasher);
         self.bidi_enabled.hash(&mut hasher);
         self.highlight_rules_signature.hash(&mut hasher);
+        let redaction = oxideterm_gpui_ui::privacy_terminal_redaction();
+        redaction.is_active().hash(&mut hasher);
+        if redaction.is_active() {
+            redaction.redact_secrets.hash(&mut hasher);
+            redaction.redact_endpoints.hash(&mut hasher);
+        }
         hasher
     }
 
@@ -382,6 +452,12 @@ impl<H: 'static> TerminalElement<H> {
         (row_index - logical_line.range.start).hash(&mut hasher);
         logical_line.signature.hash(&mut hasher);
         self.hash_semantic_layout(logical_line.range.clone(), semantic_role, &mut hasher);
+        if oxideterm_gpui_ui::privacy_terminal_redaction().is_active() {
+            let peek_col = self
+                .privacy_peek_cell
+                .and_then(|(peek_row, col)| (peek_row == row_index).then_some(col));
+            peek_col.hash(&mut hasher);
+        }
         TerminalRowLayoutCacheKey {
             signature: hasher.finish(),
         }
@@ -670,13 +746,14 @@ fn push_visual_text_runs(
     transition_colors: Option<&TerminalTransitionColors>,
     transparent_background: bool,
     highlight_layout: &TerminalHighlightLayout,
+    redacted_spans: &[Range<usize>],
+    redacted_fg: Hsla,
     emit_run: &mut impl FnMut(PendingTerminalRowTextRun),
 ) {
     let mut current_run: Option<PendingTerminalRowTextRun> = None;
     let mut current_run_is_drawing = false;
     let mut current_run_style_key: Option<CellTextRunStyleKey> = None;
     for cluster in visual_line.clusters {
-        let bytes = cluster.text.len();
         let Some(cell) = row.cells.get(cluster.logical_col) else {
             continue;
         };
@@ -692,6 +769,14 @@ fn push_visual_text_runs(
             continue;
         }
 
+        let cell_redacted =
+            !redacted_spans.is_empty() && is_col_redacted(redacted_spans, cluster.logical_col);
+        let text = if cell_redacted {
+            "•".repeat(cluster.cells.max(1))
+        } else {
+            cluster.text
+        };
+        let bytes = text.len();
         let foreground =
             highlight_layout.foreground_for_cell(source_row_index, cluster.logical_col);
         if powerline_background_cutout(cell, transparent_background, foreground.is_some()).is_some()
@@ -701,8 +786,13 @@ fn push_visual_text_runs(
             }
             continue;
         }
-        let (fg, fg_key) = resolve_cell_foreground(cell, foreground, transition_colors);
-        let link = (cell.hyperlink().is_some() || is_link_stylable_cell(cell))
+        let (fg, fg_key) = if cell_redacted {
+            (redacted_fg, TerminalTransitionColorKey::Static)
+        } else {
+            resolve_cell_foreground(cell, foreground, transition_colors)
+        };
+        let link = !cell_redacted
+            && (cell.hyperlink().is_some() || is_link_stylable_cell(cell))
             && if hovered_link.is_none() {
                 // Visual order need not be logical order for bidi clusters.
                 let at = link_ranges.partition_point(|l| l.end_col <= cluster.logical_col);
@@ -718,9 +808,14 @@ fn push_visual_text_runs(
                 )
             };
         let style_key = CellTextRunStyleKey::for_cell(cell, fg, link, &metrics.font);
-        let custom_underline = custom_underline_for_cell(cell, fg, link);
-        let is_drawing = cell.zerowidth().is_empty() && cell_drawing::is_cell_drawing(cell.ch);
-        if cell.zerowidth().is_empty() && powerline_separator(cell.ch).is_some() {
+        let custom_underline = if cell_redacted {
+            None
+        } else {
+            custom_underline_for_cell(cell, fg, link)
+        };
+        let is_drawing =
+            !cell_redacted && cell.zerowidth().is_empty() && cell_drawing::is_cell_drawing(cell.ch);
+        if !cell_redacted && cell.zerowidth().is_empty() && powerline_separator(cell.ch).is_some() {
             if let Some(run) = current_run.take() {
                 emit_run(run);
             }
@@ -729,7 +824,7 @@ fn push_visual_text_runs(
                 effects: cell.style_origin.effects(),
                 col: cluster.visual_col,
                 simple_han: false,
-                text: cluster.text,
+                text,
                 cells: cluster.cells,
                 style: style_key.into_text_run(bytes, &metrics.font, metrics.letter_spacing),
                 custom_underline,
@@ -739,10 +834,11 @@ fn push_visual_text_runs(
         }
 
         let wide = cluster.cells > 1;
-        let simple_han = cluster.cells == 2
+        let simple_han = !cell_redacted
+            && cluster.cells == 2
             && !cluster.rtl
             && is_simple_han(cell)
-            && cluster.text.len() == cell.ch.len_utf8();
+            && text.len() == cell.ch.len_utf8();
         if (!wide || simple_han)
             && let Some(run) = &mut current_run
             && run.effects == cell.style_origin.effects()
@@ -753,9 +849,9 @@ fn push_visual_text_runs(
             && run.transition_key == fg_key
             && current_run_is_drawing == is_drawing
         {
-            run.text.push_str(&cluster.text);
+            run.text.push_str(&text);
             run.cells += cluster.cells;
-            run.style.len += cluster.text.len();
+            run.style.len += text.len();
             continue;
         }
 
@@ -767,7 +863,7 @@ fn push_visual_text_runs(
             effects: cell.style_origin.effects(),
             col: cluster.visual_col,
             simple_han,
-            text: cluster.text,
+            text,
             cells: cluster.cells,
             style: style_key.into_text_run(bytes, &metrics.font, metrics.letter_spacing),
             custom_underline,
@@ -785,6 +881,57 @@ fn push_visual_text_runs(
     if let Some(run) = current_run.take() {
         emit_run(run);
     }
+}
+
+fn redacted_col_ranges_for_row(
+    row: &oxideterm_terminal_emulator::TerminalRow,
+    config: oxideterm_gpui_ui::TerminalRedactionConfig,
+    peek_col: Option<usize>,
+) -> Vec<Range<usize>> {
+    if !config.is_active() {
+        return Vec::new();
+    }
+    let mut row_text = String::with_capacity(row.cells.len());
+    let mut cell_spans: Vec<(usize, usize, usize)> = Vec::with_capacity(row.cells.len());
+    for (col_idx, cell) in row.cells.iter().enumerate() {
+        if cell.ch == '\u{10eeee}' || cell.ch == '\0' {
+            continue;
+        }
+        let width = if cell.wide { 2 } else { 1 };
+        cell_spans.push((row_text.len(), col_idx, width));
+        row_text.push(cell.ch);
+    }
+    if row_text.trim().is_empty() {
+        return Vec::new();
+    }
+    let byte_spans = oxideterm_gpui_ui::find_sensitive_spans(
+        &row_text,
+        config.redact_secrets,
+        config.redact_endpoints,
+    );
+    if byte_spans.is_empty() {
+        return Vec::new();
+    }
+    let mut col_spans = Vec::with_capacity(byte_spans.len());
+    for span in byte_spans {
+        let start_idx = cell_spans.partition_point(|&(byte_off, _, _)| byte_off < span.start);
+        let end_idx = cell_spans.partition_point(|&(byte_off, _, _)| byte_off < span.end);
+        if start_idx >= end_idx || start_idx >= cell_spans.len() {
+            continue;
+        }
+        let start_col = cell_spans[start_idx].1;
+        let (_, last_col, last_width) = cell_spans[end_idx - 1];
+        let end_col = last_col + last_width;
+        if peek_col.is_some_and(|col| (start_col..end_col).contains(&col)) {
+            continue;
+        }
+        col_spans.push(start_col..end_col);
+    }
+    col_spans
+}
+
+fn is_col_redacted(spans: &[Range<usize>], col: usize) -> bool {
+    spans.iter().any(|range| range.contains(&col))
 }
 
 pub(super) fn map_rects_to_visual(

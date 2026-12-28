@@ -228,7 +228,9 @@
     "cmd_deploy_public_key": "部署 SSH 公钥到当前主机",
     "cmd_toggle_long_line_view": "终端：切换长行查看模式（关闭自动换行）",
     "cmd_kermit_upload": "终端：Kermit 上传",
-    "cmd_kermit_receive": "终端：Kermit 接收"
+    "cmd_kermit_receive": "终端：Kermit 接收",
+    "cmd_privacy_curtain": "切换隐私磨砂幕布",
+    "cmd_screen_capture_protection": "切换防截屏保护"
   },
   "shortcuts_modal": {
     "title": "键盘快捷键",
@@ -1745,5 +1747,13 @@
     "shell_unavailable": "本机没有此会话保存的 Shell，请编辑会话并选择已安装的 Shell。",
     "directory_unavailable": "启动目录不存在，请编辑会话并选择有效目录。",
     "name_required": "请输入名称以保存本地会话。"
+  },
+  "privacy": {
+    "badge": {
+      "privacy": "隐私模式",
+      "curtain": "隐私幕布",
+      "capture_protected": "防截屏",
+      "tooltip": "隐私保护已开启（左键切换，右键开关磨砂幕布）"
+    }
   }
 }

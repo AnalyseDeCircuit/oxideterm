@@ -255,7 +255,8 @@
       "copy_edit_submenu": "Kopiowanie i edycja",
       "commands_submenu": "Bloki poleceń",
       "session_view_submenu": "Sesja i widok",
-      "encoding_submenu": "Kodowanie"
+      "encoding_submenu": "Kodowanie",
+      "copy_redacted": "Kopiuj z maskowaniem"
     },
     "modem": {
       "timeout": "Druga strona nie odpowiedziała na czas. Uruchom tam program transferu, a następnie ponów próbę.",

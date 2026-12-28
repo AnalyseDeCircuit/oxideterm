@@ -914,6 +914,48 @@ pub struct WindowGeometry {
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PrivacySettings {
+    /// Excludes OxideTerm windows from OS screen capture and screen sharing
+    /// (`NSWindowSharingType::None` on macOS, `WDA_EXCLUDEFROMCAPTURE` on Windows).
+    /// Intentionally independent of Privacy Mode so users can still record
+    /// tutorials with text masking when desired.
+    #[serde(default)]
+    pub screen_capture_protection: bool,
+    /// Applies a hover-to-peek frosted blur curtain over inactive split panes
+    /// and unfocused tab groups while Privacy Mode is active.
+    #[serde(default = "default_privacy_blur_inactive_panes")]
+    pub blur_inactive_panes: bool,
+    /// Masks detected tokens, JWTs, URI passwords, and secret assignments in
+    /// visible terminal rows at render time while Privacy Mode is active.
+    #[serde(default = "default_privacy_redact_terminal_secrets")]
+    pub redact_terminal_secrets: bool,
+    /// Also masks IPv4/IPv6 addresses, domains, and emails in visible terminal
+    /// rows at render time while Privacy Mode is active.
+    #[serde(default)]
+    pub redact_terminal_endpoints: bool,
+}
+
+fn default_privacy_blur_inactive_panes() -> bool {
+    true
+}
+
+fn default_privacy_redact_terminal_secrets() -> bool {
+    true
+}
+
+impl Default for PrivacySettings {
+    fn default() -> Self {
+        Self {
+            screen_capture_protection: false,
+            blur_inactive_panes: default_privacy_blur_inactive_panes(),
+            redact_terminal_secrets: default_privacy_redact_terminal_secrets(),
+            redact_terminal_endpoints: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PersistedSettings {
     pub version: u32,
     pub general: GeneralSettings,
@@ -966,6 +1008,8 @@ pub struct PersistedSettings {
     pub diagnostics: DiagnosticsSettings,
     #[serde(default)]
     pub host_tools: HostToolsSettings,
+    #[serde(default)]
+    pub privacy: PrivacySettings,
     // Device-only preferences must stay outside the synchronised hostTools defaults.
     #[serde(default, skip_serializing_if = "crate::HostToolOverrides::is_empty")]
     pub local_host_tools: crate::HostToolOverrides,
@@ -1007,6 +1051,7 @@ impl Default for PersistedSettings {
             discovery_sources: Vec::new(),
             diagnostics: DiagnosticsSettings::default(),
             host_tools: HostToolsSettings::default(),
+            privacy: PrivacySettings::default(),
             local_host_tools: crate::HostToolOverrides::default(),
             extra: ExtraFields::new(),
         }

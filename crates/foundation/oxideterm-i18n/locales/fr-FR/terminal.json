@@ -162,7 +162,8 @@
       "copy_edit_submenu": "Copier et modifier",
       "commands_submenu": "Blocs de commande",
       "session_view_submenu": "Session et affichage",
-      "encoding_submenu": "Encodage"
+      "encoding_submenu": "Encodage",
+      "copy_redacted": "Copier en masquant"
     },
     "modem": {
       "timeout": "Le correspondant n’a pas répondu à temps. Lancez son programme de transfert, puis réessayez.",

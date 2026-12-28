@@ -464,6 +464,7 @@ pub(in crate::workspace) struct WorkspaceWindowNativeStyle {
     applied_window_opacity: Option<f32>,
     applied_window_decorations: Option<gpui::WindowDecorations>,
     applied_traffic_light_position: Option<(f32, f32)>,
+    applied_screen_capture_protection: Option<bool>,
 }
 
 fn next_linux_window_decoration_request(
@@ -500,6 +501,7 @@ impl WorkspaceWindowNativeStyle {
             applied_window_opacity: None,
             applied_window_decorations: None,
             applied_traffic_light_position: None,
+            applied_screen_capture_protection: None,
         }
     }
 
@@ -522,20 +524,27 @@ impl WorkspaceWindowNativeStyle {
                     window.refresh();
                 }));
         }
-        let (vibrancy_mode, window_opacity, corner_style, use_system_titlebar, traffic_light_pos) =
-            session.read_with(cx, |session, _cx| {
-                let settings = session.settings_store.settings();
+        let (
+            vibrancy_mode,
+            window_opacity,
+            corner_style,
+            use_system_titlebar,
+            traffic_light_pos,
+            screen_capture_protection,
+        ) = session.read_with(cx, |session, _cx| {
+            let settings = session.settings_store.settings();
+            (
+                effective_vibrancy_mode(settings, &session.render_policy),
+                normalized_window_opacity(settings.appearance.window_opacity),
+                settings.appearance.corner_style,
+                settings.appearance.use_system_titlebar,
                 (
-                    effective_vibrancy_mode(settings, &session.render_policy),
-                    normalized_window_opacity(settings.appearance.window_opacity),
-                    settings.appearance.corner_style,
-                    settings.appearance.use_system_titlebar,
-                    (
-                        session.tokens.metrics.traffic_light_x,
-                        session.tokens.metrics.traffic_light_y,
-                    ),
-                )
-            });
+                    session.tokens.metrics.traffic_light_x,
+                    session.tokens.metrics.traffic_light_y,
+                ),
+                settings.privacy.screen_capture_protection,
+            )
+        });
         #[cfg(target_os = "macos")]
         if self.applied_traffic_light_position != Some(traffic_light_pos) {
             window.set_traffic_light_position(gpui::point(
@@ -564,6 +573,10 @@ impl WorkspaceWindowNativeStyle {
         if self.applied_window_opacity != Some(window_opacity) {
             let _ = apply_window_opacity(window, window_opacity as f64);
             self.applied_window_opacity = Some(window_opacity);
+        }
+        if self.applied_screen_capture_protection != Some(screen_capture_protection) {
+            let _ = apply_screen_capture_protection(window, screen_capture_protection);
+            self.applied_screen_capture_protection = Some(screen_capture_protection);
         }
         // A Wayland compositor can override the requested decorations asynchronously.
         let client_frame = cfg!(target_os = "linux")

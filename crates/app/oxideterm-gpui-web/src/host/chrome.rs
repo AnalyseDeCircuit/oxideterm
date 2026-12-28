@@ -146,6 +146,7 @@ impl Workspace {
             center_tabs,
             center_tabs_leading_align,
             background_tasks: None,
+            privacy_indicator: None,
             floating_toggle: Some(self.rails.titlebar_floating_button(
                 TitlebarStyle::new(t),
                 env,

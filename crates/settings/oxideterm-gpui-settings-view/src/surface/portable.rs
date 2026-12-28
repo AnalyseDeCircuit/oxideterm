@@ -140,6 +140,7 @@ fn supported(tab: SettingsTab, section: SettingsSectionId) -> bool {
         SettingsTab::General => matches!(
             section,
             GeneralLanguage
+                | GeneralPrivacy
                 | GeneralOfflineMode
                 | GeneralExternalConnectionUris
                 | GeneralWindowBehavior

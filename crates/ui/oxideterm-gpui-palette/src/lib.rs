@@ -94,6 +94,8 @@ pub enum PaletteAction {
     ShowWelcome,
     ShowVersionMigration,
     ShowUiStylePrompt,
+    TogglePrivacyCurtain,
+    ToggleScreenCaptureProtection,
     RuntimePluginCommand {
         plugin_id: String,
         command: String,

@@ -399,6 +399,11 @@ impl WorkspaceApp {
             appearance.in_app_frosted_glass_blur_strength as f32,
         );
         oxideterm_gpui_ui::set_privacy_mode(self.privacy_mode);
+        let privacy = &self.settings_store.settings().privacy;
+        oxideterm_gpui_ui::set_privacy_terminal_redaction(
+            privacy.redact_terminal_secrets,
+            privacy.redact_terminal_endpoints,
+        );
         if self.needs_active_pane_focus
             && !window.has_active_prompt()
             && active_tab_projection.as_ref().is_some_and(|(_, kind, _)| {
@@ -495,6 +500,19 @@ impl WorkspaceApp {
             window,
             cx,
         );
+        let content = if self.privacy_curtain {
+            div()
+                .size_full()
+                .relative()
+                .child(content)
+                .child(oxideterm_gpui_shell::panes::privacy_blur_curtain(
+                    &self.tokens,
+                    self.render_policy.allow_background_blur,
+                ))
+                .into_any_element()
+        } else {
+            content
+        };
         let active_tab_window_modals = active_tab_projection
             .as_ref()
             .map(|(tab_id, kind, _)| self.render_tab_window_modals(*tab_id, kind, window, cx))

@@ -162,7 +162,8 @@
       "copy_edit_submenu": "Copiar y editar",
       "commands_submenu": "Bloques de comandos",
       "session_view_submenu": "Sesión y vista",
-      "encoding_submenu": "Codificación"
+      "encoding_submenu": "Codificación",
+      "copy_redacted": "Copiar censurado"
     },
     "modem": {
       "timeout": "El equipo remoto no respondió a tiempo. Inicie su programa de transferencia y vuelva a intentarlo.",

@@ -788,6 +788,21 @@ impl Render for FloatingApprovalOverlay {
             }
         };
 
+        let (primary_badge, secondary_target, preview_text, detail_lines) =
+            if oxideterm_gpui_ui::privacy_mode_enabled() {
+                (
+                    oxideterm_gpui_ui::mask_text_endpoints(&primary_badge),
+                    secondary_target.map(|t| oxideterm_gpui_ui::mask_text_endpoints(&t)),
+                    oxideterm_gpui_ui::redact_sensitive_text(&preview_text, true, true),
+                    detail_lines
+                        .into_iter()
+                        .map(|line| oxideterm_gpui_ui::redact_sensitive_text(&line, true, true))
+                        .collect(),
+                )
+            } else {
+                (primary_badge, secondary_target, preview_text, detail_lines)
+            };
+
         let mut footer = div().flex().flex_wrap().items_center().gap(px(6.0)).child(
             action(inspect_label, ButtonVariant::Ghost)
                 .id("ai-approval-inspect")

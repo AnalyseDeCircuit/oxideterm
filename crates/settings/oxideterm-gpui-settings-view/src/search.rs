@@ -132,6 +132,17 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
         ),
         settings_search_entry(
             SettingsTab::General,
+            SettingsSectionId::GeneralPrivacy,
+            "settings_view.general.privacy_title",
+            &[
+                "settings_view.general.privacy_screen_capture_protection",
+                "settings_view.general.privacy_blur_inactive_panes",
+                "settings_view.general.privacy_redact_terminal_secrets",
+                "settings_view.general.privacy_redact_terminal_endpoints",
+            ],
+        ),
+        settings_search_entry(
+            SettingsTab::General,
             SettingsSectionId::GeneralOfflineMode,
             "settings_view.general.offline_mode",
             &[

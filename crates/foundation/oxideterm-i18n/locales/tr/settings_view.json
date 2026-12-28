@@ -356,7 +356,13 @@
       "wrap_tab_switching": "Sekme Değiştirirken Başa Dön",
       "wrap_tab_switching_hint": "Kapalıyken Sonraki Sekme ve Önceki Sekme ilk ve son sekmede durur.",
       "keep_running_on_close": "Pencere kapatıldıktan sonra OxideTerm'i çalışır durumda tut",
-      "keep_running_on_close_hint": "Pencereyi kapatmak OxideTerm'i arka planda çalışır durumda bırakır."
+      "keep_running_on_close_hint": "Pencereyi kapatmak OxideTerm'i arka planda çalışır durumda bırakır.",
+      "privacy_title": "Gizlilik",
+      "privacy_screen_capture_protection": "Ekran yakalamayı engelle",
+      "privacy_screen_capture_protection_hint": "OxideTerm pencerelerini sistem ekran paylaşımı ve ekran görüntülerinden gizler.",
+      "privacy_blur_inactive_panes": "Gizlilik Modunda etkin olmayan bölmeleri bulanıklaştır",
+      "privacy_redact_terminal_secrets": "Terminal çıktısındaki gizli bilgileri maskele",
+      "privacy_redact_terminal_endpoints": "Terminal çıktısındaki IP ve e-postaları maskele"
     },
     "terminal": {
       "timestamp_hover": "Üzerine Gelince Yerel Saati Göster",

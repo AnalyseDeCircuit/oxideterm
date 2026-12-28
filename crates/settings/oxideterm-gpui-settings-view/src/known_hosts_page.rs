@@ -263,6 +263,7 @@ impl SettingsControls<'_> {
                 Some(22) | None => entry.host.clone(),
                 Some(port) => format!("[{}]:{port}", entry.host),
             };
+            let display_endpoint = oxideterm_gpui_ui::mask_if_privacy_endpoint(&endpoint);
             let fingerprint = entry.fingerprint.clone();
             let mut key = format!("{} · {}", entry.key_type, fingerprint);
             if let Some(line) = entry.line_number {
@@ -282,7 +283,7 @@ impl SettingsControls<'_> {
                         .min_w_0()
                         .text_size(px(tokens.metrics.ui_text_sm))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(endpoint),
+                        .child(display_endpoint),
                 )
                 .child(
                     div()

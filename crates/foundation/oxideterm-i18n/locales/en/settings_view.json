@@ -357,7 +357,13 @@
       "wrap_tab_switching": "Wrap Around When Switching Tabs",
       "wrap_tab_switching_hint": "When off, Next Tab and Previous Tab stop at the first and last tab.",
       "keep_running_on_close": "Keep OxideTerm running after closing the window",
-      "keep_running_on_close_hint": "Closing the window keeps OxideTerm running in the background."
+      "keep_running_on_close_hint": "Closing the window keeps OxideTerm running in the background.",
+      "privacy_title": "Privacy",
+      "privacy_screen_capture_protection": "Prevent screen capture",
+      "privacy_screen_capture_protection_hint": "Hide OxideTerm windows from OS screen sharing and screenshots.",
+      "privacy_blur_inactive_panes": "Blur inactive panes in Privacy Mode",
+      "privacy_redact_terminal_secrets": "Redact secrets in terminal output",
+      "privacy_redact_terminal_endpoints": "Redact IPs and emails in terminal output"
     },
     "terminal": {
       "timestamp_hover": "Show Local Time on Hover",

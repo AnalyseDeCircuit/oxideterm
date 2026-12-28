@@ -149,6 +149,7 @@ pub struct PaneTree<'a> {
     pub zoomed: Option<PaneId>,
     pub drag: Option<SplitDrag>,
     pub dim_inactive_panes: bool,
+    pub blur_inactive_panes: bool,
     pub sheet_edges: PaneSheetEdges,
     pub supports_detach: bool,
     pub drop_regions: Option<Rc<RefCell<Vec<SplitDropRegion>>>>,
@@ -196,6 +197,20 @@ pub fn inactive_pane_dim_scrim(tokens: &ThemeTokens) -> gpui::Div {
     } else {
         0x00000022
     }))
+}
+
+/// Privacy blur curtain rendered over inactive panes or the active viewport
+/// when Privacy Curtain is enabled. Hovering temporarily reveals the underlying
+/// content without mutating focus or blocking clicks.
+pub fn privacy_blur_curtain(tokens: &ThemeTokens, blur_allowed: bool) -> gpui::Div {
+    let veil_alpha: u32 = if blur_allowed { 0x88 } else { 0xe6 };
+    let veil = rgba((tokens.ui.bg_panel << 8) | veil_alpha);
+    div()
+        .absolute()
+        .inset_0()
+        .when(blur_allowed, |el| el.backdrop_blur(px(14.0)))
+        .bg(veil)
+        .hover(|style| style.opacity(0.0))
 }
 
 impl PaneTree<'_> {
@@ -255,10 +270,10 @@ impl PaneTree<'_> {
             }
             host.pane_request(ShellPaneRequest::Focus(tab, pane, content), window, cx);
         });
-        let dim_inactive = split
-            && self.dim_inactive_panes
-            && self.zoomed.is_none()
-            && self.active.is_some_and(|active| active != pane);
+        let inactive_split =
+            split && self.zoomed.is_none() && self.active.is_some_and(|active| active != pane);
+        let blur_inactive = inactive_split && self.blur_inactive_panes;
+        let dim_inactive = inactive_split && !blur_inactive && self.dim_inactive_panes;
         let header = split.then(|| self.header(pane, content, mount.title, cx));
         let frame = div()
             .id((id, pane.0))
@@ -278,6 +293,12 @@ impl PaneTree<'_> {
                         .min_h_0()
                         .relative()
                         .child(mount.body)
+                        .when(blur_inactive, |body| {
+                            body.child(privacy_blur_curtain(
+                                &self.tokens,
+                                oxideterm_gpui_ui::modal::backdrop_blur_allowed(),
+                            ))
+                        })
                         .when(dim_inactive, |body| {
                             body.child(inactive_pane_dim_scrim(&self.tokens))
                         }),
@@ -323,6 +344,12 @@ impl PaneTree<'_> {
                         .right_0()
                         .bottom_0()
                         .child(mount.body)
+                        .when(blur_inactive, |body| {
+                            body.child(privacy_blur_curtain(
+                                &self.tokens,
+                                oxideterm_gpui_ui::modal::backdrop_blur_allowed(),
+                            ))
+                        })
                         .when(dim_inactive, |body| {
                             body.child(inactive_pane_dim_scrim(&self.tokens))
                         }),

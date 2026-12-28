@@ -356,7 +356,13 @@
       "wrap_tab_switching": "Putar Ulang Saat Berpindah Tab",
       "wrap_tab_switching_hint": "Saat nonaktif, Tab Berikutnya dan Tab Sebelumnya berhenti di tab pertama dan terakhir.",
       "keep_running_on_close": "Biarkan OxideTerm tetap berjalan setelah menutup jendela",
-      "keep_running_on_close_hint": "Menutup jendela membuat OxideTerm tetap berjalan di latar belakang."
+      "keep_running_on_close_hint": "Menutup jendela membuat OxideTerm tetap berjalan di latar belakang.",
+      "privacy_title": "Privasi",
+      "privacy_screen_capture_protection": "Cegah tangkapan layar",
+      "privacy_screen_capture_protection_hint": "Sembunyikan jendela OxideTerm dari berbagi layar dan tangkapan layar OS.",
+      "privacy_blur_inactive_panes": "Buramkan panel tidak aktif di Mode Privasi",
+      "privacy_redact_terminal_secrets": "Samarkan rahasia pada output terminal",
+      "privacy_redact_terminal_endpoints": "Samarkan IP dan email pada output terminal"
     },
     "terminal": {
       "timestamp_hover": "Tampilkan Waktu Lokal saat Hover",

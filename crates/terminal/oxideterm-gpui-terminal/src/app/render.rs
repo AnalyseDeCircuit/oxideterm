@@ -941,6 +941,7 @@ impl Render for TerminalPane {
         .marked_text_caret(self.marked_text_caret_utf16)
         .theme_transition_colors(theme_transition_colors)
         .dilation_settle_row(dilation_settle_row)
+        .privacy_peek_cell(self.hovered_privacy_cell)
         .detect_file_paths_as_links(self.settings.detect_file_paths_as_links)
         .precomputed_search_matches()
         .selection_highlight_query(selection_highlight_query)
@@ -2979,6 +2980,11 @@ impl TerminalPane {
         let position = origin + point(px(menu.x), px(menu.y));
         let open_link_label = self.preferences.command_selection_labels.open_link.clone();
         let copy_label = self.preferences.command_selection_labels.copy.clone();
+        let copy_redacted_label = self
+            .preferences
+            .command_selection_labels
+            .copy_redacted
+            .clone();
         let copy_command_label = self
             .preferences
             .command_selection_labels
@@ -3155,6 +3161,7 @@ impl TerminalPane {
                 let (sub_width, sub_row_count, sub_sep_count, sub_content) = match kind {
                     TerminalContextSubmenu::CopyEdit => {
                         let sub_labels: Vec<(&str, Option<&str>)> = vec![
+                            (copy_redacted_label.as_str(), None),
                             (&labels.copy_all, labels.copy_all_shortcut.as_deref()),
                             (copy_command_label.as_str(), None),
                             (self.preferences.paste_labels.edit_title.as_str(), None),
@@ -3168,6 +3175,16 @@ impl TerminalPane {
                         .min((vw - 2.0 * margin).max(1.0));
                         let el = context_menu_sub_content(tokens)
                             .w(px(w))
+                            .child(self.render_terminal_context_menu_item(
+                                "lucide/shield.svg",
+                                copy_redacted_label.clone(),
+                                !menu.has_selection,
+                                |this, _, _, cx| {
+                                    this.dismiss_terminal_context_menu(cx);
+                                    this.copy_redacted_selection_to_clipboard_if_present(cx);
+                                },
+                                cx,
+                            ))
                             .child(self.render_terminal_context_menu_item_with_shortcut(
                                 "lucide/copy.svg",
                                 labels.copy_all.clone(),
@@ -3241,7 +3258,7 @@ impl TerminalPane {
                                 },
                                 cx,
                             ));
-                        (w, 6usize, 1usize, el)
+                        (w, 7usize, 1usize, el)
                     }
                     TerminalContextSubmenu::Commands => {
                         let mut sub_labels: Vec<(&str, Option<&str>)> = vec![

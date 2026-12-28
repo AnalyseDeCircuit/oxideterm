@@ -98,7 +98,9 @@ impl DesktopChrome<'_> {
         let reject_challenge_id = challenge_id.clone();
         let accept_challenge_id = challenge_id;
         let accept_fingerprint = fingerprint.clone();
-        let endpoint = challenge.certificate.endpoint.format_authority();
+        let endpoint = oxideterm_gpui_ui::mask_if_privacy_endpoint(
+            &challenge.certificate.endpoint.format_authority(),
+        );
         let endpoint_label = self
             .i18n
             .t("remote_desktop.certificate_endpoint")
@@ -225,7 +227,9 @@ impl DesktopChrome<'_> {
                 unreachable!("persistent identities use the fingerprint trust dialog")
             }
         };
-        let endpoint = challenge.certificate.endpoint.format_authority();
+        let endpoint = oxideterm_gpui_ui::mask_if_privacy_endpoint(
+            &challenge.certificate.endpoint.format_authority(),
+        );
         let endpoint_label = self
             .i18n
             .t("remote_desktop.certificate_endpoint")

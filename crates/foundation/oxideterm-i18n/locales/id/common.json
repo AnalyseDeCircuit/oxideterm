@@ -228,7 +228,9 @@
     "cmd_deploy_public_key": "Terapkan Kunci Publik SSH ke Host Aktif",
     "cmd_toggle_long_line_view": "Terminal: Alihkan Tampilan Baris Panjang (Tanpa Bungkus)",
     "cmd_kermit_upload": "Terminal: Unggah Kermit",
-    "cmd_kermit_receive": "Terminal: Terima Kermit"
+    "cmd_kermit_receive": "Terminal: Terima Kermit",
+    "cmd_privacy_curtain": "Alihkan Tirai Privasi",
+    "cmd_screen_capture_protection": "Alihkan Perlindungan Tangkapan Layar"
   },
   "shortcuts_modal": {
     "title": "Pintasan Keyboard",
@@ -1745,5 +1747,13 @@
     "shell_unavailable": "Shell yang tersimpan tidak tersedia di perangkat ini. Edit sesi untuk memilih shell yang terpasang.",
     "directory_unavailable": "Direktori awal tidak tersedia. Edit sesi untuk memilih direktori yang ada.",
     "name_required": "Masukkan nama untuk menyimpan sesi lokal ini."
+  },
+  "privacy": {
+    "badge": {
+      "privacy": "Privasi",
+      "curtain": "Tirai",
+      "capture_protected": "Anti-Tangkap",
+      "tooltip": "Perlindungan privasi aktif (klik untuk beralih, klik kanan untuk tirai)"
+    }
   }
 }

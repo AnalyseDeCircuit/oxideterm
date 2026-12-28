@@ -358,7 +358,13 @@
       "wrap_tab_switching": "Циклічне перемикання вкладок",
       "wrap_tab_switching_hint": "Якщо вимкнено, перехід до наступної та попередньої вкладки зупиняється на першій і останній вкладках.",
       "keep_running_on_close": "Залишати OxideTerm працювати після закриття вікна",
-      "keep_running_on_close_hint": "Після закриття вікна OxideTerm продовжить роботу у фоновому режимі."
+      "keep_running_on_close_hint": "Після закриття вікна OxideTerm продовжить роботу у фоновому режимі.",
+      "privacy_title": "Приватність",
+      "privacy_screen_capture_protection": "Заборонити захоплення екрана",
+      "privacy_screen_capture_protection_hint": "Приховувати вікна OxideTerm під час демонстрації екрана та знімків системи.",
+      "privacy_blur_inactive_panes": "Розмивати неактивні панелі в режимі приватності",
+      "privacy_redact_terminal_secrets": "Приховувати секрети у виводі термінала",
+      "privacy_redact_terminal_endpoints": "Приховувати IP та email у виводі термінала"
     },
     "terminal": {
       "timestamp_hover": "Показувати локальний час при наведенні",

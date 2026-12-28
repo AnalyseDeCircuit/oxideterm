@@ -356,7 +356,13 @@
       "wrap_tab_switching": "탭 순환 전환",
       "wrap_tab_switching_hint": "끄면 첫 번째 탭과 마지막 탭에서 더 이상 전환되지 않습니다.",
       "keep_running_on_close": "창을 닫은 후에도 OxideTerm 계속 실행",
-      "keep_running_on_close_hint": "창을 닫아도 OxideTerm은 백그라운드에서 계속 실행됩니다."
+      "keep_running_on_close_hint": "창을 닫아도 OxideTerm은 백그라운드에서 계속 실행됩니다.",
+      "privacy_title": "프라이버시",
+      "privacy_screen_capture_protection": "화면 캡처 방지",
+      "privacy_screen_capture_protection_hint": "OS 화면 공유 및 스크린샷에서 OxideTerm 창을 숨깁니다.",
+      "privacy_blur_inactive_panes": "프라이버시 모드에서 비활성 창 흐리게 표시",
+      "privacy_redact_terminal_secrets": "터미널 출력의 비밀 값 가리기",
+      "privacy_redact_terminal_endpoints": "터미널 출력의 IP 및 이메일 가리기"
     },
     "terminal": {
       "timestamp_hover": "마우스를 올리면 현지 시간 표시",

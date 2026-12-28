@@ -228,7 +228,9 @@
     "cmd_deploy_public_key": "SSH Genel Anahtarını Aktif Sunucuya Dağıt",
     "cmd_toggle_long_line_view": "Terminal: Uzun Satır Görünümünü Aç/Kapat (Sarmasız)",
     "cmd_kermit_upload": "Terminal: Kermit Yükleme",
-    "cmd_kermit_receive": "Terminal: Kermit Alma"
+    "cmd_kermit_receive": "Terminal: Kermit Alma",
+    "cmd_privacy_curtain": "Gizlilik Perdesini Aç/Kapat",
+    "cmd_screen_capture_protection": "Ekran Yakalama Korumasını Aç/Kapat"
   },
   "shortcuts_modal": {
     "title": "Klavye Kısayolları",
@@ -1745,5 +1747,13 @@
     "shell_unavailable": "Kayıtlı kabuk bu cihazda kullanılamıyor. Kurulu bir kabuk seçmek için oturumu düzenleyin.",
     "directory_unavailable": "Başlangıç dizini kullanılamıyor. Mevcut bir dizin seçmek için oturumu düzenleyin.",
     "name_required": "Bu yerel oturumu kaydetmek için bir ad girin."
+  },
+  "privacy": {
+    "badge": {
+      "privacy": "Gizlilik",
+      "curtain": "Perde",
+      "capture_protected": "Yakalama Korumalı",
+      "tooltip": "Gizlilik koruması etkin (geçiş için tıklayın, perde için sağ tıklayın)"
+    }
   }
 }

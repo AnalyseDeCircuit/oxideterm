@@ -414,6 +414,7 @@ impl TerminalUiPreferences {
                 actions: i18n.t("terminal.command_selection.actions"),
                 open_link: i18n.t("terminal.command_selection.open_link"),
                 copy: i18n.t("terminal.command_selection.copy"),
+                copy_redacted: i18n.t("terminal.command_selection.copy_redacted"),
                 select_all: i18n.t("settings_view.keybindings.actions.terminal.selectAll"),
                 select_all_shortcut,
                 copy_all: i18n.t("settings_view.keybindings.actions.terminal.copyAll"),

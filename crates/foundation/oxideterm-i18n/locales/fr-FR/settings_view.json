@@ -357,7 +357,13 @@
       "wrap_tab_switching": "Alterner les onglets en boucle",
       "wrap_tab_switching_hint": "Lorsque désactivé, le changement s'arrête au premier et au dernier onglet.",
       "keep_running_on_close": "Continuer à exécuter OxideTerm après la fermeture de la fenêtre",
-      "keep_running_on_close_hint": "Après la fermeture de la fenêtre, OxideTerm continue de s’exécuter en arrière-plan."
+      "keep_running_on_close_hint": "Après la fermeture de la fenêtre, OxideTerm continue de s’exécuter en arrière-plan.",
+      "privacy_title": "Confidentialité",
+      "privacy_screen_capture_protection": "Empêcher la capture d'écran",
+      "privacy_screen_capture_protection_hint": "Masque les fenêtres OxideTerm lors du partage d'écran et des captures système.",
+      "privacy_blur_inactive_panes": "Flouter les volets inactifs en mode confidentialité",
+      "privacy_redact_terminal_secrets": "Masquer les secrets dans la sortie du terminal",
+      "privacy_redact_terminal_endpoints": "Masquer les IP et e-mails dans la sortie du terminal"
     },
     "terminal": {
       "timestamp_hover": "Afficher l’heure locale au survol",

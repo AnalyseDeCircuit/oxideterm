@@ -470,6 +470,9 @@ impl<H: 'static> TerminalElement<H> {
                         let highlights = cached_highlights
                             .get(line_index)
                             .map_or(&highlight_layout, |(_, cached)| cached.as_ref());
+                        let peek_col = self
+                            .privacy_peek_cell
+                            .and_then(|(peek_row, col)| (peek_row == row_index).then_some(col));
                         self.row_layout(
                             row_index - start,
                             row,
@@ -479,6 +482,7 @@ impl<H: 'static> TerminalElement<H> {
                             row_terminal_background,
                             previous,
                             cold,
+                            peek_col,
                         )
                     },
                 );
@@ -495,6 +499,9 @@ impl<H: 'static> TerminalElement<H> {
                     layout: row_layout,
                 });
             } else {
+                let peek_col = self
+                    .privacy_peek_cell
+                    .and_then(|(peek_row, col)| (peek_row == row_index).then_some(col));
                 let row_layout = self.row_layout(
                     row_index,
                     row,
@@ -504,6 +511,7 @@ impl<H: 'static> TerminalElement<H> {
                     row_terminal_background,
                     None,
                     false,
+                    peek_col,
                 );
                 append_cached_row_layout(
                     row_index,

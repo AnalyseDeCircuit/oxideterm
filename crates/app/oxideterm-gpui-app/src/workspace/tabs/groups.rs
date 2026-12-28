@@ -122,7 +122,9 @@ impl WorkspaceApp {
             .group_selection(!right)
             .and_then(|id| host.tab_by_id(id))
             .cloned();
-        let dim_inactive_groups = self.settings_store.settings().appearance.dim_inactive_panes;
+        let settings = self.settings_store.settings();
+        let blur_inactive_groups = self.privacy_mode && settings.privacy.blur_inactive_panes;
+        let dim_inactive_groups = !blur_inactive_groups && settings.appearance.dim_inactive_panes;
         let other_body = if let Some(tab) = other {
             let id = tab.id;
             let body =
@@ -135,6 +137,12 @@ impl WorkspaceApp {
                     this.set_active_tab(id, window, cx);
                 }))
                 .child(body)
+                .when(blur_inactive_groups, |panel| {
+                    panel.child(oxideterm_gpui_shell::panes::privacy_blur_curtain(
+                        &self.tokens,
+                        self.render_policy.allow_background_blur,
+                    ))
+                })
                 .when(dim_inactive_groups, |panel| {
                     panel.child(oxideterm_gpui_shell::panes::inactive_pane_dim_scrim(
                         &self.tokens,

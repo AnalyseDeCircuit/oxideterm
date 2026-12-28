@@ -253,7 +253,8 @@
       "copy_edit_submenu": "Copy & edit",
       "commands_submenu": "Command blocks",
       "session_view_submenu": "Session & view",
-      "encoding_submenu": "Encoding"
+      "encoding_submenu": "Encoding",
+      "copy_redacted": "Copy Redacted"
     },
     "modem": {
       "timeout": "The peer did not respond in time. Start its transfer program, then retry.",

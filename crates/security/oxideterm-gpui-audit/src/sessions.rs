@@ -143,7 +143,7 @@ impl AuditView {
                                             .truncate()
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(rgb(theme.text_heading))
-                                            .child(session.target.as_ref().map(|v| v.to_string()).unwrap_or_else(|| this.i18n.t("event_log.audit.unknown_target"))),
+                                            .child(session.target.as_ref().map(|v| oxideterm_gpui_ui::mask_if_privacy_endpoint(v)).unwrap_or_else(|| this.i18n.t("event_log.audit.unknown_target"))),
                                     )
                                     .child(oxideterm_gpui_ui::status_pill(
                                         &this.tokens,

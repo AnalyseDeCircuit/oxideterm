@@ -220,17 +220,27 @@ fn connection_label_with_conflicts(
     connection: &MonitorConnectionOption,
     conflict: impl Fn(&str, Option<&str>) -> bool,
 ) -> String {
-    let label = monitor_connection_label(connection);
-    if connection.label.is_none() || !has_connection_endpoint(connection) || !conflict(&label, None)
-    {
-        return label;
+    let raw = {
+        let label = monitor_connection_label(connection);
+        if connection.label.is_none()
+            || !has_connection_endpoint(connection)
+            || !conflict(&label, None)
+        {
+            label
+        } else if conflict(&label, Some(&connection.host))
+            && let Some(endpoint) = monitor_connection_endpoint(connection)
+        {
+            format!("{label} ({endpoint})")
+        } else {
+            format!("{label} ({})", connection.host)
+        }
+    };
+    if oxideterm_gpui_ui::privacy_mode_enabled() {
+        let host = (!connection.host.trim().is_empty()).then_some(connection.host.as_str());
+        oxideterm_gpui_ui::mask_display_name(&raw, host)
+    } else {
+        raw
     }
-    if conflict(&label, Some(&connection.host))
-        && let Some(endpoint) = monitor_connection_endpoint(connection)
-    {
-        return format!("{label} ({endpoint})");
-    }
-    format!("{label} ({})", connection.host)
 }
 
 pub(crate) fn host_process_table_uses_separate_user_column(sidebar_width: f32) -> bool {

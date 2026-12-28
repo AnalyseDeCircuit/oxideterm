@@ -1217,6 +1217,7 @@ impl Workspace {
                     zoomed: self.layout.zoomed_pane(tab.id),
                     drag: self.drag.clone(),
                     dim_inactive_panes,
+                    blur_inactive_panes: false,
                     sheet_edges,
                     supports_detach: false,
                     drop_regions: Some(self.tab_drop.regions.clone()),

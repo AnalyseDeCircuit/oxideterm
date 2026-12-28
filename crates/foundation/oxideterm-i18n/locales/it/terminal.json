@@ -162,7 +162,8 @@
       "copy_edit_submenu": "Copia e modifica",
       "commands_submenu": "Blocchi di comando",
       "session_view_submenu": "Sessione e vista",
-      "encoding_submenu": "Codifica"
+      "encoding_submenu": "Codifica",
+      "copy_redacted": "Copia oscurato"
     },
     "modem": {
       "timeout": "Il dispositivo remoto non ha risposto in tempo. Avvia il suo programma di trasferimento e riprova.",

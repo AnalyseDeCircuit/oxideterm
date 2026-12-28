@@ -593,6 +593,10 @@ impl WorkspaceApp {
             PaletteAction::ShowWelcome => self.open_onboarding_from_palette(Some(window), cx),
             PaletteAction::ShowVersionMigration => self.open_version_migration_from_palette(cx),
             PaletteAction::ShowUiStylePrompt => self.open_modern_ui_prompt_from_palette(cx),
+            PaletteAction::TogglePrivacyCurtain => self.toggle_privacy_curtain(cx),
+            PaletteAction::ToggleScreenCaptureProtection => {
+                self.toggle_screen_capture_protection(cx);
+            }
             PaletteAction::RuntimePluginCommand { plugin_id, command } => {
                 self.dispatch_native_plugin_command(plugin_id, command, cx);
             }

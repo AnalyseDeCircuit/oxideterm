@@ -160,7 +160,8 @@
       "copy_edit_submenu": "복사 및 편집",
       "commands_submenu": "명령 블록",
       "session_view_submenu": "세션 및 보기",
-      "encoding_submenu": "인코딩"
+      "encoding_submenu": "인코딩",
+      "copy_redacted": "민감 정보 가리고 복사"
     },
     "modem": {
       "timeout": "상대 측의 응답 시간이 초과되었습니다. 상대 측 전송 프로그램을 실행한 뒤 다시 시도하세요.",

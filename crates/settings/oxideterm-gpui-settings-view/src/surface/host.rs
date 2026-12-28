@@ -248,6 +248,7 @@ impl<'a> SettingsPageFrame<'a> {
             }
             GeneralStartup
             | GeneralWindowBehavior
+            | GeneralPrivacy
             | GeneralLanguage
             | GeneralOfflineMode
             | GeneralExternalConnectionUris

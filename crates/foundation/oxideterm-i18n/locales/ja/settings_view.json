@@ -356,7 +356,13 @@
       "wrap_tab_switching": "タブを循環して切り替える",
       "wrap_tab_switching_hint": "オフにすると、最初と最後のタブで切り替えが停止します。",
       "keep_running_on_close": "ウィンドウを閉じた後も OxideTerm を実行し続ける",
-      "keep_running_on_close_hint": "ウィンドウを閉じても、OxideTerm はバックグラウンドで実行し続けます。"
+      "keep_running_on_close_hint": "ウィンドウを閉じても、OxideTerm はバックグラウンドで実行し続けます。",
+      "privacy_title": "プライバシー",
+      "privacy_screen_capture_protection": "画面キャプチャを防止",
+      "privacy_screen_capture_protection_hint": "OSの画面共有やスクリーンショットから OxideTerm ウィンドウを隠します。",
+      "privacy_blur_inactive_panes": "プライバシーモードで非アクティブペインをぼかす",
+      "privacy_redact_terminal_secrets": "ターミナル出力のシークレットをマスク",
+      "privacy_redact_terminal_endpoints": "ターミナル出力のIPとメールアドレスをマスク"
     },
     "terminal": {
       "timestamp_hover": "ホバーで現地時刻を表示",

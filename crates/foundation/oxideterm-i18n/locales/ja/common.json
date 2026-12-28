@@ -228,7 +228,9 @@
     "cmd_deploy_public_key": "アクティブホストへ SSH 公開鍵を配備",
     "cmd_toggle_long_line_view": "ターミナル: 長い行表示を切り替え（折り返し無効）",
     "cmd_kermit_upload": "ターミナル: Kermit アップロード",
-    "cmd_kermit_receive": "ターミナル: Kermit 受信"
+    "cmd_kermit_receive": "ターミナル: Kermit 受信",
+    "cmd_privacy_curtain": "プライバシーカーテンを切り替え",
+    "cmd_screen_capture_protection": "画面キャプチャ保護を切り替え"
   },
   "common": {
     "enabled": "有効",
@@ -1745,5 +1747,13 @@
     "shell_unavailable": "保存されたシェルはこのデバイスで利用できません。セッションを編集してインストール済みのシェルを選択してください。",
     "directory_unavailable": "開始ディレクトリがありません。セッションを編集して既存のディレクトリを選択してください。",
     "name_required": "ローカルセッションを保存する名前を入力してください。"
+  },
+  "privacy": {
+    "badge": {
+      "privacy": "プライバシー",
+      "curtain": "カーテン",
+      "capture_protected": "キャプチャ保護",
+      "tooltip": "プライバシー保護が有効です（クリックで切り替え、右クリックでカーテン）"
+    }
   }
 }

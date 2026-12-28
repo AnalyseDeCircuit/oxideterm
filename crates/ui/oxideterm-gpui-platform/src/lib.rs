@@ -7,6 +7,7 @@ pub mod http_client {
 }
 pub mod network_monitor;
 pub mod rendering;
+pub mod screen_capture;
 pub mod vibrancy;
 pub mod window_opacity;
 

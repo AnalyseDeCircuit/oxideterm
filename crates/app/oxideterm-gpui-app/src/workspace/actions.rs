@@ -1264,12 +1264,38 @@ impl WorkspaceApp {
         }
         self.privacy_mode = !self.privacy_mode;
         oxideterm_gpui_ui::set_privacy_mode(self.privacy_mode);
+        let privacy = &self.settings_store.settings().privacy;
+        oxideterm_gpui_ui::set_privacy_terminal_redaction(
+            privacy.redact_terminal_secrets,
+            privacy.redact_terminal_endpoints,
+        );
         self.command_palette
             .update(cx, |model, cx| model.invalidate_display(cx));
         self.connections
             .session_manager
             .update(cx, |_, cx| cx.notify());
         cx.notify();
+    }
+
+    pub(super) fn toggle_privacy_curtain(&mut self, cx: &mut Context<Self>) {
+        if self.onboarding_disclaimer_locked() {
+            return;
+        }
+        self.privacy_curtain = !self.privacy_curtain;
+        cx.notify();
+    }
+
+    pub(super) fn toggle_screen_capture_protection(&mut self, cx: &mut Context<Self>) {
+        if self.onboarding_disclaimer_locked() {
+            return;
+        }
+        self.edit_settings(
+            |settings| {
+                settings.privacy.screen_capture_protection =
+                    !settings.privacy.screen_capture_protection;
+            },
+            cx,
+        );
     }
 
     pub(super) fn toggle_zen_mode(&mut self, cx: &mut Context<Self>) {

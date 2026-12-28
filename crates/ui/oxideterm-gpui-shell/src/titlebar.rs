@@ -64,6 +64,9 @@ pub struct WorkspaceTitlebar {
     pub center_tabs_leading_align: Option<f32>,
     /// Keep the host's exit animation mounted even when the count reaches zero.
     pub background_tasks: Option<(usize, AnyElement)>,
+    /// Compact privacy status indicator rendered only while Privacy Mode,
+    /// Privacy Curtain, or screen-capture protection is active.
+    pub privacy_indicator: Option<(f32, AnyElement)>,
     /// Single toolbar button toggling floating sidebar mode for both sides.
     pub floating_toggle: Option<(f32, AnyElement)>,
     /// Physical [left, right] sidebar toggles shown on their matching edges
@@ -177,6 +180,7 @@ impl WorkspaceTitlebar {
             }
             _ => 0.0,
         };
+        let privacy_indicator_width = self.privacy_indicator.as_ref().map_or(0.0, |(w, _)| *w);
         let aligned_leading_width = self.aligned_leading_width(tokens, viewport_width);
         let actions_on_left = self.actions_on_left;
         // Align the outermost action with the activity rail unless caption controls intervene.
@@ -237,6 +241,7 @@ impl WorkspaceTitlebar {
             + left_toggle_width
             + if actions_on_left { actions_width } else { 0.0 };
         let right_min_width = right_controls_width
+            + privacy_indicator_width
             + background_width
             + right_toggle_width
             + if actions_on_left { 0.0 } else { actions_width };
@@ -442,6 +447,7 @@ impl WorkspaceTitlebar {
                         .h_full()
                         .flex()
                         .items_center()
+                        .children(self.privacy_indicator.map(|(_, badge)| badge))
                         .children(self.background_tasks.map(|(_, tasks)| tasks))
                         .children(right_actions)
                         .children(right_toggle_slot)
@@ -484,6 +490,7 @@ impl WorkspaceTitlebar {
                     .flex()
                     .items_center()
                     .child(self.right_fill)
+                    .children(self.privacy_indicator.map(|(_, badge)| badge))
                     .children(self.background_tasks.map(|(_, tasks)| tasks))
                     .children(right_actions)
                     .children(right_toggle_slot)

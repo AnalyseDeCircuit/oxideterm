@@ -162,7 +162,8 @@
       "copy_edit_submenu": "Kopieren & Bearbeiten",
       "commands_submenu": "Befehlsblöcke",
       "session_view_submenu": "Sitzung & Ansicht",
-      "encoding_submenu": "Kodierung"
+      "encoding_submenu": "Kodierung",
+      "copy_redacted": "Geschwärzt kopieren"
     },
     "modem": {
       "timeout": "Die Gegenstelle hat nicht rechtzeitig geantwortet. Starten Sie dort das Übertragungsprogramm und versuchen Sie es erneut.",

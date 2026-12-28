@@ -357,7 +357,13 @@
       "wrap_tab_switching": "Cambiar de pestaña en bucle",
       "wrap_tab_switching_hint": "Cuando está desactivado, el cambio se detiene en la primera y la última pestaña.",
       "keep_running_on_close": "Mantener OxideTerm en ejecución tras cerrar la ventana",
-      "keep_running_on_close_hint": "Al cerrar la ventana, OxideTerm seguirá ejecutándose en segundo plano."
+      "keep_running_on_close_hint": "Al cerrar la ventana, OxideTerm seguirá ejecutándose en segundo plano.",
+      "privacy_title": "Privacidad",
+      "privacy_screen_capture_protection": "Impedir captura de pantalla",
+      "privacy_screen_capture_protection_hint": "Oculta las ventanas de OxideTerm en capturas y pantalla compartida del sistema.",
+      "privacy_blur_inactive_panes": "Difuminar paneles inactivos en modo privacidad",
+      "privacy_redact_terminal_secrets": "Ocultar secretos en la salida del terminal",
+      "privacy_redact_terminal_endpoints": "Ocultar IP y correos en la salida del terminal"
     },
     "terminal": {
       "timestamp_hover": "Mostrar la hora local al pasar el cursor",

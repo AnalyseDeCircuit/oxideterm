@@ -356,7 +356,13 @@
       "wrap_tab_switching": "循環切換分頁",
       "wrap_tab_switching_hint": "關閉後，切換到第一個或最後一個分頁時不再循環。",
       "keep_running_on_close": "關閉視窗後繼續執行 OxideTerm",
-      "keep_running_on_close_hint": "關閉視窗後，OxideTerm 將繼續在背景執行。"
+      "keep_running_on_close_hint": "關閉視窗後，OxideTerm 將繼續在背景執行。",
+      "privacy_title": "隱私",
+      "privacy_screen_capture_protection": "防止截圖與螢幕分享",
+      "privacy_screen_capture_protection_hint": "在系統錄影、截圖與螢幕分享中隱藏 OxideTerm 視窗。",
+      "privacy_blur_inactive_panes": "隱私模式下模糊非使用中窗格",
+      "privacy_redact_terminal_secrets": "終端機輸出即時遮罩金鑰與權杖",
+      "privacy_redact_terminal_endpoints": "終端機輸出即時遮罩 IP 與電子郵件"
     },
     "terminal": {
       "timestamp_hover": "懸停顯示本地時間",
