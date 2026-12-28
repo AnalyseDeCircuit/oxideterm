@@ -21,6 +21,18 @@ struct ScanPosition {
     resume: usize,
     pending_end: bool,
 }
+#[derive(Clone, Default)]
+pub struct MatchValidity {
+    stream: Option<std::sync::Weak<()>>,
+    command: Option<std::sync::Weak<()>>,
+}
+impl MatchValidity {
+    pub fn is_current(&self) -> bool {
+        [&self.stream, &self.command]
+            .into_iter()
+            .all(|ticket| ticket.as_ref().is_none_or(|weak| weak.strong_count() > 0))
+    }
+}
 /// A compact semantic match event. Output-derived values are redacted and zeroized.
 #[derive(Clone)]
 pub struct TriggerMatched {
@@ -28,6 +40,9 @@ pub struct TriggerMatched {
     generation: u64,
     delay_ms: u64,
     full_match: Zeroizing<String>,
+    compact: bool,
+    previous: crate::previous::PreviousValues,
+    pub validity: MatchValidity,
     source_index: usize,
     names: Arc<[(usize, String)]>,
     captures: Vec<Option<std::ops::Range<usize>>>,
@@ -38,6 +53,13 @@ impl TriggerMatched {
     pub fn retained_bytes(&self) -> usize {
         self.trigger_id.capacity()
             + self.full_match.capacity()
+            + self
+                .previous
+                .iter()
+                .map(|(k, v)| {
+                    k.capacity() + v.capacity() + std::mem::size_of::<(String, Zeroizing<String>)>()
+                })
+                .sum::<usize>()
             + self.captures.capacity() * std::mem::size_of::<Option<std::ops::Range<usize>>>()
     }
     pub fn source_index(&self) -> usize {
@@ -51,7 +73,7 @@ impl TriggerMatched {
         range: std::ops::Range<usize>,
     ) -> Self {
         // Captures are slices of group zero, including nested and optional groups.
-        let captures = if rule.capture_names.is_empty() {
+        let mut captures: Vec<Option<std::ops::Range<usize>>> = if rule.capture_names.is_empty() {
             Vec::new()
         } else {
             let groups = rule.matcher.captures_at(text, range.start);
@@ -65,6 +87,18 @@ impl TriggerMatched {
                 })
                 .collect()
         };
+        let full_match = if rule.compact {
+            let bytes = captures.iter().flatten().map(|r| r.len()).sum::<usize>();
+            let mut retained = Zeroizing::new(String::with_capacity(bytes));
+            for r in captures.iter_mut().flatten() {
+                let start = retained.len();
+                retained.push_str(&text[range.start + r.start..range.start + r.end]);
+                *r = start..retained.len();
+            }
+            retained
+        } else {
+            Zeroizing::new(text[range].to_owned())
+        };
         Self {
             trigger_id: rule.id.clone(),
             generation,
@@ -74,7 +108,10 @@ impl TriggerMatched {
             } else {
                 rule.delay_ms
             },
-            full_match: Zeroizing::new(text[range].to_owned()),
+            previous: Vec::new(),
+            validity: Default::default(),
+            full_match,
+            compact: rule.compact,
             names: rule.capture_names.clone(),
             captures,
         }
@@ -91,9 +128,19 @@ impl TriggerMatched {
         self.delay_ms
     }
 
+    pub fn is_output(&self) -> bool {
+        self.validity.stream.is_some()
+    }
     pub fn capture(&self, name: &str) -> Option<&str> {
         if name == "match" {
-            return Some(self.full_match.as_str());
+            return (!self.compact).then_some(self.full_match.as_str());
+        }
+        if name.starts_with("prev.") {
+            return self
+                .previous
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.as_str());
         }
         let index = self.names.iter().position(|(_, key)| key == name)?;
         Some(
@@ -121,6 +168,9 @@ impl std::fmt::Debug for TriggerMatched {
 pub struct TerminalTriggerStream {
     rules: Arc<CompiledTriggerSet>,
     current_line: Zeroizing<String>,
+    history: Option<crate::OutputHistory>,
+    truncated: bool,
+    stream: Arc<()>,
     // Standalone raw API only. Live sessions borrow the display parser.
     standalone: Option<Box<TextStream>>,
     positions: Vec<ScanPosition>,
@@ -139,7 +189,16 @@ impl TerminalTriggerStream {
 
     pub fn new(rules: Arc<CompiledTriggerSet>) -> Self {
         let trigger_count = rules.len();
+        let lines = rules
+            .triggers
+            .iter()
+            .map(|r| r.output.lines())
+            .max()
+            .unwrap_or_default();
         Self {
+            history: (lines > 0).then(|| crate::OutputHistory::new(lines)),
+            truncated: false,
+            stream: Arc::new(()),
             rules,
             current_line: Zeroizing::new(String::new()),
             standalone: None,
@@ -290,6 +349,12 @@ impl TerminalTriggerStream {
         if character == '\n' {
             self.scan_current_line(now, true, sink);
             self.release_pending_matches(sink);
+            if !self.truncated
+                && let Some(history) = &mut self.history
+            {
+                history.push(&self.current_line);
+            }
+            self.truncated = false;
             self.reset_line();
             self.pending_carriage_return = false;
             return;
@@ -307,7 +372,7 @@ impl TerminalTriggerStream {
             }
             return;
         }
-        if character.is_control() {
+        if character.is_control() && !(character == '\t' && self.history.is_some()) {
             return;
         }
 
@@ -399,7 +464,37 @@ impl TerminalTriggerStream {
             // Every match in this scan shares one timestamp and cooldowns are positive.
             // A later word at the open edge may become eligible after cooldown.
             position.pending_end = rule.whole_word && !line_terminated;
-            let event = TriggerMatched::from_range(rule, self.rules.generation, text, range);
+            let mut event = TriggerMatched::from_range(rule, self.rules.generation, text, range);
+            if let Some(history) = &self.history {
+                let Ok(Some(values)) = rule.output.extract(history) else {
+                    continue;
+                };
+                event.previous = values;
+            }
+            let limit = if rule.command_id.is_some() {
+                crate::compiler::MAX_ACTION_FIELD_BYTES
+            } else {
+                crate::template::MAX_EXPANDED_ACTION_BYTES
+            };
+            // Reject unsafe input before consuming the rule's cooldown or
+            // scheduling delayed work. Process argv retains its own boundaries.
+            if !rule.output.accepts(
+                |key| {
+                    event.capture(key).filter(|value| {
+                        !rule.terminal_input || !value.chars().any(char::is_control)
+                    })
+                },
+                limit,
+            ) {
+                continue;
+            }
+            event.validity.stream = Some(Arc::downgrade(&self.stream));
+            if let (Some(id), Some(commands)) = (&rule.command_id, &self.rules.commands) {
+                let Some(version) = commands.ticket(id) else {
+                    continue;
+                };
+                event.validity.command = Some(version);
+            }
             self.last_triggered_at[index] = Some(now);
             if delayed {
                 self.pending_rules |= 1 << index;
@@ -418,6 +513,10 @@ impl TerminalTriggerStream {
     }
 
     fn bound_current_line(&mut self) {
+        self.truncated = true;
+        if let Some(history) = &mut self.history {
+            history.clear();
+        }
         let mut retained_start = self.current_line.len() - RETAINED_LOGICAL_LINE_BYTES;
         while !self.current_line.is_char_boundary(retained_start) {
             retained_start += 1;
@@ -536,7 +635,7 @@ impl CompiledTriggerSet {
     }
 }
 
-fn whole_word_matches(
+pub(crate) fn whole_word_matches(
     line: &str,
     start: usize,
     end: usize,
@@ -582,6 +681,7 @@ mod tests {
             name: id.to_string(),
             description: None,
             enabled: true,
+            previous: None,
             matcher: TerminalTriggerMatch {
                 pattern: pattern.to_string(),
                 mode,
@@ -831,6 +931,16 @@ mod tests {
         assert!(observe_at(&mut stream, "ready", now).is_empty());
         let events = observe_at(&mut stream, "\n", now);
         assert_eq!(events.len(), 1);
+        let mut short = rule("short", r"^id=(\d+) .+$", TerminalTriggerMatchMode::Regex);
+        short.timing.delay_ms = 250;
+        short.action = TerminalTriggerAction::SendText {
+            text: "${1}".into(),
+            append_enter: false,
+        };
+        let mut stream = make_stream(vec![short]);
+        let short = observe_at(&mut stream, &format!("id=17 {}\n", "x".repeat(12000)), now);
+        assert_eq!(short[0].capture("1"), Some("17"));
+        assert!(short[0].retained_bytes() < 1024);
         assert_eq!(events[0].delay_ms(), 250);
         assert_eq!(events[0].generation(), 11);
     }
@@ -915,6 +1025,136 @@ mod tests {
         );
     }
 
+    fn previous_regex(pattern: &str, lines: u8) -> crate::PreviousMatch {
+        crate::PreviousMatch {
+            lines,
+            matcher: rule("previous", pattern, TerminalTriggerMatchMode::Regex).matcher,
+        }
+    }
+
+    #[test]
+    fn previous_window_uses_first_match_and_limits_each_rule_to_completed_lines() {
+        let mut rules = Vec::new();
+        for (id, pattern, lines) in [
+            ("first", r"(?s)^ID=(?P<id>[0-9]+).*?ready\z", 3),
+            ("adjacent", r"^ID=(?P<id>[0-9]+)\nready\z", 3),
+            ("last", r"(?ms)\A.*^ID=(?P<id>[0-9]+)$.*?^ready\z", 3),
+            ("outside", r"ID=(?P<id>[0-9]+)", 1),
+            ("current", r"ID=(?P<id>44)", 3),
+        ] {
+            let mut t = rule(
+                id,
+                r"ID=(?P<match>[0-9]+)>",
+                TerminalTriggerMatchMode::Regex,
+            );
+            t.previous = Some(previous_regex(pattern, lines));
+            t.action = TerminalTriggerAction::SendText {
+                text: "${prev.id}/${prev.1}/${1}/${match}".into(),
+                append_enter: false,
+            };
+            rules.push(t);
+        }
+        let mut stream = make_stream(rules.clone());
+        let now = Instant::now();
+        assert!(observe_at(&mut stream, "ID=99\r\n\x1b[32mID=2\x1b[0m\r", now).is_empty());
+        let events = observe_at(
+            &mut stream,
+            "\nID=12\nold\rreade\x08y\nID=44>\nID=55\n",
+            now,
+        );
+        let expanded = events
+            .iter()
+            .map(|event| {
+                let action = &rules[event.source_index()].action;
+                let ExpandedTriggerAction::SendText { text, .. } = action.expand(event).unwrap()
+                else {
+                    unreachable!()
+                };
+                (event.trigger_id(), text.to_string())
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            expanded,
+            [
+                ("first", "2/2/44/ID=44>".into()),
+                ("adjacent", "12/12/44/ID=44>".into()),
+                ("last", "12/12/44/ID=44>".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn failed_conditions_do_not_consume_cooldown_or_bridge_truncated_lines() {
+        let mut filtered = rule("condition", "Choose>", TerminalTriggerMatchMode::Literal);
+        filtered.previous = Some(previous_regex(r"\Aend\z", 4));
+        let mut bound = filtered.clone();
+        bound.id = "bound".into();
+        bound.previous = Some(previous_regex(r"^row(?:=(\d+))?$", 3));
+        bound.action = TerminalTriggerAction::SendText {
+            text: "pick ${prev.1}".into(),
+            append_enter: true,
+        };
+        let mut stream = make_stream(vec![filtered, bound]);
+        let now = Instant::now();
+        assert!(observe_at(&mut stream, "row\nrow=8\nChoose>\n", now).is_empty());
+        let events = observe_at(&mut stream, "row=9\nChoose>\n", now);
+        assert_eq!(events[0].capture("prev.1"), Some("8"));
+        let input = format!(
+            "start\n{}\r\nend\nChoose>",
+            "x".repeat(MAX_LOGICAL_LINE_BYTES + 1)
+        );
+        let events = observe_at(&mut stream, &input, now);
+        assert_eq!(
+            events
+                .iter()
+                .map(TriggerMatched::trigger_id)
+                .collect::<Vec<_>>(),
+            ["condition"]
+        );
+        assert_eq!(events[0].capture("prev.match"), None);
+        stream.reset_stream();
+        assert!(!events[0].validity.is_current());
+        assert!(observe_at(&mut stream, "Choose>", now).is_empty());
+    }
+
+    #[test]
+    fn delayed_command_bindings_pin_captures_and_command_version_before_newline() {
+        let mut t = rule("quick", "status=(failed)", TerminalTriggerMatchMode::Regex);
+        t.previous = Some(previous_regex(r"^Service: (\w+)", 1));
+        t.timing.dispatch = TerminalTriggerDispatch::AfterNextLineBreak;
+        t.action = TerminalTriggerAction::RunQuickCommand {
+            quick_command_id: "show".into(),
+            bindings: [("service".into(), "${prev.1} ${1}".into())].into(),
+        };
+        let snapshot = Arc::new(TerminalTriggersSnapshot {
+            version: TERMINAL_TRIGGERS_SCHEMA_VERSION,
+            triggers: vec![t],
+            updated_at: 1,
+        });
+        let versions = crate::CommandVersions::default();
+        versions.publish([("show", false)].into_iter());
+        let mut cache = crate::TriggerRuleCache::default();
+        cache.command_versions = Some(versions.clone());
+        let mut stream =
+            TerminalTriggerStream::new(cache.rules_for(&snapshot, 5, |_| true).unwrap().unwrap());
+        let now = Instant::now();
+        for (i, changed) in [false, true].into_iter().enumerate() {
+            let at = now + Duration::from_secs(i as u64);
+            let input = format!("Service: nginx{}\nstatus=failed", " ".repeat(12_000));
+            assert!(observe_at(&mut stream, &input, at).is_empty());
+            versions.publish([("show", !changed)].into_iter());
+            let events = observe_at(&mut stream, "\nService: newer\n", at);
+            assert_eq!(events[0].validity.is_current(), !changed);
+            assert!(events[0].retained_bytes() < 1024);
+            let ExpandedTriggerAction::RunQuickCommand { bindings, .. } =
+                snapshot.triggers[0].action.expand(&events[0]).unwrap()
+            else {
+                unreachable!()
+            };
+            assert_eq!(bindings["service"].as_str(), "nginx failed");
+        }
+    }
+
     #[test]
     fn expands_capture_into_one_direct_process_argument() {
         let mut process_rule = rule(
@@ -922,16 +1162,25 @@ mod tests {
             r"value=(?P<value>[^\r\n]+)",
             TerminalTriggerMatchMode::Regex,
         );
+        process_rule.previous = Some(previous_regex(r"first line\n\nsecond line", 3));
         process_rule.action = TerminalTriggerAction::LaunchLocalProcess {
             process: LocalProcessSpec::DirectProgram {
                 executable: "/usr/bin/printf".to_string(),
-                arguments: vec!["%s".to_string(), "${value}".to_string()],
+                arguments: vec![
+                    "%s".to_string(),
+                    "${value}".to_string(),
+                    "${prev.match}".into(),
+                ],
                 working_directory: None,
             },
         };
         let action = process_rule.action.clone();
         let mut stream = make_stream(vec![process_rule]);
-        let events = observe_at(&mut stream, "value=hello; rm -rf ignored\n", Instant::now());
+        let events = observe_at(
+            &mut stream,
+            "first line\r\n\nsecond line\nvalue=hello; rm -rf ignored\n",
+            Instant::now(),
+        );
 
         let ExpandedTriggerAction::LaunchLocalProcess { process } =
             action.expand(&events[0]).unwrap()
@@ -941,7 +1190,40 @@ mod tests {
         let ExpandedLocalProcessSpec::DirectProgram { arguments, .. } = process else {
             unreachable!();
         };
-        assert_eq!(arguments.len(), 2);
+        assert_eq!(arguments.len(), 3);
+        assert_eq!(arguments[2].as_str(), "first line\n\nsecond line");
         assert_eq!(arguments[1].as_str(), "hello; rm -rf ignored");
+        // The same data is not safe as keystrokes, even without a final Enter.
+        for action in [
+            TerminalTriggerAction::SendText {
+                text: "${prev.match}".into(),
+                append_enter: false,
+            },
+            TerminalTriggerAction::RunQuickCommand {
+                quick_command_id: "show".into(),
+                bindings: [("message".into(), "${prev.match}".into())].into(),
+            },
+        ] {
+            assert!(matches!(
+                action.expand(&events[0]),
+                Err(crate::TerminalTriggerError::InvalidTemplate)
+            ));
+        }
+        let mut input = rule("input", "Choose>", TerminalTriggerMatchMode::Literal);
+        input.previous = Some(previous_regex(r"(?s)ID=(.+)\z", 2));
+        input.action = TerminalTriggerAction::SendText {
+            text: "selected:\n${prev.1}".into(),
+            append_enter: false,
+        };
+        let mut stream = make_stream(vec![input.clone()]);
+        let now = Instant::now();
+        assert!(observe_at(&mut stream, "ID=2\n3\nChoose>\n", now).is_empty());
+        let clean = observe_at(&mut stream, "ID=12\nChoose>", now);
+        let ExpandedTriggerAction::SendText { text, append_enter } =
+            input.action.expand(&clean[0]).unwrap()
+        else {
+            unreachable!()
+        };
+        assert_eq!((text.as_str(), append_enter), ("selected:\n12", false));
     }
 }

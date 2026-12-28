@@ -462,6 +462,18 @@ impl WorkspaceApp {
                 cx.stop_propagation();
                 cx.notify();
             }
+            ConnectionsWindowRequest::InsertLoginVariable(value) => {
+                let field = NewConnectionField::LoginText;
+                let target = WorkspaceImeTarget::NewConnection(field);
+                if self.active_ime_target(cx) != Some(target) {
+                    self.connections
+                        .flow
+                        .update(cx, |flow, cx| flow.focus_form_input(field, cx));
+                    self.clear_ime_selection();
+                }
+                self.replace_platform_ime_text(target, None, &value, cx);
+                window.focus(&self.focus_handle, cx);
+            }
             ConnectionsWindowRequest::FocusForm => window.focus(&self.focus_handle, cx),
             ConnectionsWindowRequest::FocusSessionInput(input, event) => {
                 self.connections.session_manager.update(cx, |manager, cx| {

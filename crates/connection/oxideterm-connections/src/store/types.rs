@@ -509,7 +509,7 @@ impl ConnectionSshTools {
     }
 }
 
-#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct LoginActions {
     pub enabled: bool,
     pub timeout_secs: u64,
@@ -520,9 +520,58 @@ pub struct LoginActions {
 pub struct LoginStep {
     pub expect: String,
     pub regex: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous: Option<oxideterm_terminal_triggers::PreviousMatch>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub template: bool,
     pub text: String,
     pub credential_id: Option<String>,
     pub enter: bool,
+}
+
+// Older readers must see a disabled, empty plan, even when only one step needs new semantics.
+impl Serialize for LoginActions {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let guarded = self
+            .steps
+            .iter()
+            .any(|step| step.template || step.previous.is_some());
+        let mut wire = serializer.serialize_struct("LoginActions", if guarded { 4 } else { 3 })?;
+        wire.serialize_field("enabled", &(self.enabled && !guarded))?;
+        wire.serialize_field("timeout_secs", &self.timeout_secs)?;
+        wire.serialize_field(
+            "steps",
+            if guarded {
+                &[] as &[LoginStep]
+            } else {
+                &self.steps
+            },
+        )?;
+        if guarded {
+            wire.serialize_field("guarded", &(self.enabled, &self.steps))?;
+        }
+        wire.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for LoginActions {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Wire {
+            enabled: bool,
+            timeout_secs: u64,
+            steps: Vec<LoginStep>,
+            guarded: Option<(bool, Vec<LoginStep>)>,
+        }
+        let wire = Wire::deserialize(deserializer)?;
+        let (enabled, steps) = wire.guarded.unwrap_or((wire.enabled, wire.steps));
+        Ok(Self {
+            enabled,
+            timeout_secs: wire.timeout_secs,
+            steps,
+        })
+    }
 }
 
 impl std::fmt::Debug for LoginActions {

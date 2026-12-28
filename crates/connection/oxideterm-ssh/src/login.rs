@@ -7,9 +7,10 @@ use crate::{
     ProbeCapture, RemoteEnvFailure, RemoteEnvStage, SshConnectionHandle, SshTransportError,
 };
 use oxideterm_terminal_encoding::{TerminalEncoding, TerminalInputEncoder, TerminalOutputDecoder};
-use oxideterm_terminal_engine_core::stream::PrintableTextFilter;
+use oxideterm_terminal_engine_core::stream::{TextObserver, TextStream};
+use oxideterm_terminal_triggers::{LoginPattern, OutputHistory, PreviousMatch};
 use oxideterm_terminal_triggers::{
-    MAX_LOGICAL_LINE_BYTES, TerminalTriggerMatch, TerminalTriggerMatchMode, compile_output_pattern,
+    MAX_LOGICAL_LINE_BYTES, TerminalTriggerMatch, TerminalTriggerMatchMode, compile_login_prompt,
 };
 use russh::{Channel, ChannelMsg, client};
 use sha2::{Digest, Sha256};
@@ -57,10 +58,26 @@ impl ShellLogin {
         field(&timeout.as_secs().to_be_bytes());
         for step in steps.iter().flatten() {
             field(step.pattern.matcher.as_str().as_bytes());
-            field(&[step.enter as u8]);
+            field(&[
+                step.enter as u8,
+                step.pattern.regex as u8,
+                step.output.lines(),
+            ]);
+            if let Some(p) = &step.previous {
+                field(&[
+                    p.matcher.mode as u8,
+                    p.matcher.case_sensitive as u8,
+                    p.matcher.whole_word as u8,
+                ]);
+                field(p.matcher.pattern.as_bytes());
+            }
             match &step.reply {
                 Reply::Text(text) => {
                     field(b"text");
+                    field(text.as_bytes());
+                }
+                Reply::Template(text) => {
+                    field(b"template");
                     field(text.as_bytes());
                 }
                 Reply::Credential(reference) => {
@@ -85,6 +102,12 @@ impl ShellLogin {
         &self.pool_suffix
     }
 
+    pub(crate) fn dynamic_replies(&self) -> bool {
+        self.steps
+            .iter()
+            .flatten()
+            .any(|s| matches!(s.reply, Reply::Template(_)))
+    }
     pub(crate) fn text_replies(&self) -> impl Iterator<Item = &str> {
         self.steps
             .iter()
@@ -106,6 +129,7 @@ pub struct Credential {
 
 pub enum Reply {
     Text(Zeroizing<String>),
+    Template(Zeroizing<String>),
     Credential(Credential),
 }
 
@@ -113,6 +137,8 @@ struct PromptPattern {
     source: String,
     regex: bool,
     matcher: regex::Regex,
+    max_bytes: Option<usize>,
+    suffix: Option<u8>,
 }
 
 impl PromptPattern {
@@ -141,11 +167,13 @@ impl PromptPattern {
             case_sensitive: true,
             whole_word: false,
         };
-        let matcher = compile_output_pattern(&rule).ok()?;
+        let (matcher, max_bytes, suffix) = compile_login_prompt(&rule).ok()?;
         let result = Arc::new(Self {
             source: rule.pattern,
             regex,
             matcher,
+            max_bytes,
+            suffix,
         });
         let mut recent = RECENT.lock();
         recent.retain(|entry| entry.strong_count() != 0);
@@ -161,11 +189,23 @@ pub struct Step {
     pattern: std::sync::Arc<PromptPattern>,
     reply: Reply,
     enter: bool,
+    output: LoginPattern,
+    previous: Option<PreviousMatch>,
+    credential_prompt: Option<fn(&str) -> bool>,
 }
 
 impl Step {
     pub fn new(expect: &str, regex: bool, reply: Reply, enter: bool) -> Option<Self> {
-        if let Reply::Text(text) = &reply
+        Self::with_previous(expect, regex, reply, enter, None)
+    }
+    pub fn with_previous(
+        expect: &str,
+        regex: bool,
+        reply: Reply,
+        enter: bool,
+        previous: Option<&PreviousMatch>,
+    ) -> Option<Self> {
+        if let Reply::Text(text) | Reply::Template(text) = &reply
             && (text.len() > 4096
                 || text.chars().any(char::is_control)
                 || (!enter && text.is_empty()))
@@ -173,11 +213,35 @@ impl Step {
             return None;
         }
         let pattern = PromptPattern::compile(expect, regex)?;
+        let template = match &reply {
+            Reply::Template(text) if text.is_empty() => return None,
+            Reply::Template(text) => Some(text.as_str()),
+            _ => None,
+        };
+        let output = LoginPattern::new(&pattern.matcher, previous, template).ok()?;
         Some(Self {
             pattern,
+            output,
+            previous: previous.cloned(),
+            credential_prompt: None,
             reply,
             enter,
         })
+    }
+
+    /// The terminal owns the password prompt classifier. Apply it to the actual line
+    /// as well as the saved expression, including in a separate command shell.
+    pub fn guard_credential_prompt(mut self, detect: fn(&str) -> bool) -> Self {
+        self.credential_prompt = Some(detect);
+        self
+    }
+
+    pub fn literal_variables(&self) -> impl Iterator<Item = &str> {
+        let text = match &self.reply {
+            Reply::Template(text) => text.as_str(),
+            _ => "",
+        };
+        self.output.literal_variables(text)
     }
 
     pub fn reply(&self) -> &Reply {
@@ -199,46 +263,187 @@ impl Step {
 #[derive(Default)]
 pub struct PromptMatcher {
     line: Zeroizing<String>,
+    history: Option<OutputHistory>,
+    carriage: bool,
+    last_match: Option<std::ops::Range<usize>>,
+    // Retain the last prompt's start even while it is being corrected.
+    // A backspace must not revive a previous match on the same line.
+    prompt_start: Option<usize>,
+    after_prompt: bool,
 }
 
 pub enum PromptMatch {
     Waiting,
-    Matched,
+    Replaced(Option<Zeroizing<String>>),
     Overflow,
+    Invalid,
 }
 
 impl PromptMatcher {
-    // A prompt can be split between reads and need not end with a line break.
     pub fn observe(&mut self, step: &Step, text: &str) -> PromptMatch {
-        for segment in text.split_inclusive(['\r', '\n']) {
-            let line = segment.trim_end_matches(['\r', '\n']);
-            if self.line.len().saturating_add(line.len()) > MAX_LOGICAL_LINE_BYTES {
-                return PromptMatch::Overflow;
+        let mut latest = PromptMatch::Waiting;
+        for segment in text.split_inclusive(|c: char| c.is_control() && c != '\t') {
+            let body = segment.trim_end_matches(|c: char| c.is_control() && c != '\t');
+            let control = segment[body.len()..].chars().next();
+            let backspace = control == Some('\x08');
+            if !body.is_empty() || backspace {
+                if self.carriage {
+                    self.end_line(step, false);
+                }
+                // A prompt may end with CRLF. Only a subsequent visible edit
+                // supersedes the reply; a split CRLF alone must not revoke it.
+                if std::mem::take(&mut self.after_prompt) {
+                    latest = PromptMatch::Replaced(None);
+                }
+                let before = self.line.len();
+                if before.saturating_add(body.len()) > MAX_LOGICAL_LINE_BYTES {
+                    return PromptMatch::Overflow;
+                }
+                self.line.push_str(body);
+                // Remember a prompt erased inside this same packet as a menu
+                // boundary, just as when its backspace arrives separately.
+                if backspace && !body.is_empty() {
+                    match self.scan(step, before, false) {
+                        PromptMatch::Waiting => {}
+                        matched @ PromptMatch::Replaced(_) => latest = matched,
+                        error => return error,
+                    }
+                }
+                if backspace && let Some((at, _)) = self.line.char_indices().next_back() {
+                    self.line.as_mut_str()[at..].zeroize();
+                    self.line.truncate(at);
+                }
+                match self.scan(
+                    step,
+                    if backspace { self.line.len() } else { before },
+                    backspace,
+                ) {
+                    PromptMatch::Waiting => {}
+                    matched @ PromptMatch::Replaced(_) => latest = matched,
+                    error => return error,
+                }
             }
-            self.line.push_str(line);
-            if step
-                .pattern
-                .matcher
-                .find(&self.line)
-                .is_some_and(|m| !m.is_empty())
-            {
-                self.line.zeroize();
-                return PromptMatch::Matched;
-            }
-            if line.len() != segment.len() {
-                self.line.zeroize();
+            match control {
+                Some('\n') => self.end_line(step, true),
+                Some('\r') => self.carriage = true,
+                _ => {}
             }
         }
-        PromptMatch::Waiting
+        latest
+    }
+
+    fn end_line(&mut self, step: &Step, completed: bool) {
+        if self.prompt_start.take().is_some() {
+            // A new menu must never see rows preceding an earlier prompt,
+            // even when that prompt failed its previous-output condition.
+            if let Some(history) = &mut self.history {
+                history.clear();
+            }
+            self.after_prompt = true;
+        } else if completed && step.output.lines() != 0 {
+            self.history
+                .get_or_insert_with(|| OutputHistory::new(step.output.lines()))
+                .push(&self.line);
+        }
+        self.line.zeroize();
+        self.carriage = false;
+        self.last_match = None;
+    }
+
+    fn scan(&mut self, step: &Step, before: usize, edited: bool) -> PromptMatch {
+        let pattern = &step.pattern;
+        let line = self.line.as_str();
+        let edge = before.min(line.len());
+        // Include matches ending exactly at the old edge: a word boundary,
+        // end anchor or greedy capture may have changed. Keep the original
+        // haystack so ^ and word boundaries still see the real prefix.
+        let overlap = pattern
+            .max_bytes
+            .map_or(0, |n| line.floor_char_boundary(edge.saturating_sub(n)));
+        let old = self.last_match.clone();
+        let mut start = overlap.max(self.prompt_start.unwrap_or(0).min(edge));
+        let mut found = None;
+        if let Some(previous) = &old {
+            if previous.start < overlap {
+                start = start.max(previous.end);
+                found = old.clone();
+            }
+        }
+        let guard = step
+            .credential_prompt
+            .filter(|_| !matches!(step.reply, Reply::Credential(_)));
+        if !edited
+            && let Some(byte) = pattern.suffix
+            && !line.as_bytes()[edge.saturating_sub(1)..].contains(&byte)
+        {
+            return if old.is_some() && guard.is_some_and(|detect| detect(line)) {
+                PromptMatch::Invalid
+            } else {
+                PromptMatch::Waiting
+            };
+        }
+        while let Some(m) = pattern.matcher.find_at(line, start) {
+            if guard.is_some_and(|detect| detect(m.as_str())) {
+                return PromptMatch::Invalid;
+            }
+            start = m.end();
+            found = Some(m.range());
+        }
+        if found.is_some() && guard.is_some_and(|detect| detect(line)) {
+            return PromptMatch::Invalid;
+        }
+        if found == old && !edited {
+            return PromptMatch::Waiting;
+        }
+        self.last_match = found;
+        let Some(range) = &self.last_match else {
+            return if old.is_some() {
+                PromptMatch::Replaced(None)
+            } else {
+                PromptMatch::Waiting
+            };
+        };
+        self.prompt_start = Some(range.start);
+        if step.previous.is_none() && !matches!(step.reply, Reply::Template(_)) {
+            return PromptMatch::Replaced(Some(Zeroizing::default()));
+        }
+        let Some(captures) = pattern.matcher.captures_at(line, range.start) else {
+            return PromptMatch::Invalid;
+        };
+        let template = match &step.reply {
+            Reply::Template(t) => Some(t.as_str()),
+            _ => None,
+        };
+        let history = self
+            .history
+            .get_or_insert_with(|| OutputHistory::new(step.output.lines()));
+        match step.output.reply(history, &captures, template) {
+            Ok(Some(value)) if value.len() > 4096 || value.chars().any(char::is_control) => {
+                PromptMatch::Invalid
+            }
+            Ok(value) => PromptMatch::Replaced(value),
+            Err(_) => PromptMatch::Invalid,
+        }
     }
 }
 
 #[derive(Default)]
 struct LoginOutput {
-    filter: PrintableTextFilter,
+    filter: TextStream,
     matcher: PromptMatcher,
 }
 
+struct LoginText(Zeroizing<String>);
+impl TextObserver for LoginText {
+    fn text(&mut self, text: &str, _: bool) {
+        self.0.push_str(text)
+    }
+    fn control(&mut self, byte: u8) {
+        if matches!(byte, b'\n' | b'\r' | b'\t' | 8) {
+            self.0.push(byte as char)
+        }
+    }
+}
 impl LoginOutput {
     fn observe(
         &mut self,
@@ -246,11 +451,14 @@ impl LoginOutput {
         step: &Step,
         data: &[u8],
     ) -> PromptMatch {
-        let text = Zeroizing::new(match decoder.decode_to_utf8_bytes(data) {
-            std::borrow::Cow::Borrowed(bytes) => self.filter.filter(bytes),
-            std::borrow::Cow::Owned(bytes) => self.filter.filter(&Zeroizing::new(bytes)),
-        });
-        self.matcher.observe(step, &text)
+        let mut text = LoginText(Zeroizing::default());
+        match decoder.decode_to_utf8_bytes(data) {
+            std::borrow::Cow::Borrowed(bytes) => self.filter.advance(bytes, &mut text),
+            std::borrow::Cow::Owned(bytes) => {
+                self.filter.advance(&Zeroizing::new(bytes), &mut text)
+            }
+        }
+        self.matcher.observe(step, &text.0)
     }
 }
 
@@ -296,7 +504,7 @@ impl SshConnectionHandle {
             if let Some(report) = probe.as_deref_mut() {
                 report.stage = RemoteEnvStage::LoginAction(index + 1);
             }
-            let Reply::Text(text) = &step.reply else {
+            if matches!(step.reply, Reply::Credential(_)) {
                 return Err(SshTransportError::LoginAction(Failure::CredentialRequired));
             };
             let deadline = tokio::time::Instant::now() + plan.timeout;
@@ -304,14 +512,14 @@ impl SshConnectionHandle {
                 use futures_util::FutureExt;
                 let mut out = LoginOutput::default();
                 let mut err = LoginOutput::default();
-                let mut matched = false;
+                let mut matched = None;
                 loop {
                     if tokio::time::Instant::now() >= deadline {
                         return Err(Failure::Timeout);
                     }
                     // Drain already queued output before writing. A following step
                     // must not match a prompt that predates this reply.
-                    let message = if matched {
+                    let message = if matched.is_some() {
                         let Some(message) = channel.wait().now_or_never() else {
                             break;
                         };
@@ -329,22 +537,29 @@ impl SshConnectionHandle {
                             return Err(Failure::Exit(exit_status));
                         }
                         ChannelMsg::Eof | ChannelMsg::Close => return Err(Failure::Channel),
-                        ChannelMsg::Data { data } if !matched => {
-                            out.observe(&mut stdout, step, &data)
-                        }
-                        ChannelMsg::ExtendedData { data, ext: 1 } if !matched => {
+                        ChannelMsg::Data { data } => out.observe(&mut stdout, step, &data),
+                        ChannelMsg::ExtendedData { data, ext: 1 } => {
                             err.observe(&mut stderr, step, &data)
                         }
                         _ => continue,
                     };
                     match observed {
-                        PromptMatch::Matched => matched = true,
+                        PromptMatch::Replaced(value) => matched = value,
+                        PromptMatch::Invalid => return Err(Failure::InvalidLogin),
                         PromptMatch::Overflow => return Err(Failure::OutputLimit),
                         PromptMatch::Waiting => {}
                     }
                 }
+                let value = matched.ok_or(Failure::InvalidLogin)?;
+                let text = match &step.reply {
+                    Reply::Text(text) => text,
+                    _ => &value,
+                };
                 let bytes = step.encode(encoder, text);
                 if let Some(report) = probe.as_deref_mut() {
+                    if matches!(step.reply, Reply::Template(_)) {
+                        report.template_replies.get_or_insert_default().push(value);
+                    }
                     report.finish_prompt();
                 }
                 channel
@@ -357,5 +572,169 @@ impl SshConnectionHandle {
             result.map_err(SshTransportError::LoginAction)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shell_login_replaces_only_independent_prompts_and_rejects_unsafe_replies() {
+        let mut previous = PreviousMatch::default();
+        previous.matcher.pattern = r"^ID=(?P<id>[0-9]+)\nready\z".into();
+        previous.matcher.mode = TerminalTriggerMatchMode::Regex;
+        let step = |template: &str| {
+            Step::with_previous(
+                r"Pick (\d+)>",
+                true,
+                Reply::Template(Zeroizing::new(template.to_owned())),
+                true,
+                Some(&previous),
+            )
+            .unwrap()
+        };
+        let action = step("${prev.id}/${1}");
+        let mut m = PromptMatcher::default();
+        assert!(matches!(m.observe(&action, "ID=2\r"), PromptMatch::Waiting));
+        assert!(matches!(
+            m.observe(&action, "\nready\nPi"),
+            PromptMatch::Waiting
+        ));
+        assert!(
+            matches!(m.observe(&action,"ck 3> Pick 4>"),PromptMatch::Replaced(Some(v)) if v.as_str()=="2/4")
+        );
+        assert!(matches!(m.observe(&action, "   "), PromptMatch::Waiting));
+        assert!(matches!(
+            m.observe(&action, "\x08\x08\x08\x08\x08"),
+            PromptMatch::Replaced(None)
+        ));
+        assert!(
+            matches!(m.observe(&action, "8>"), PromptMatch::Replaced(Some(v)) if v.as_str() == "2/8")
+        );
+        assert!(matches!(
+            m.observe(&action, "\nno match\nPick 5>"),
+            PromptMatch::Replaced(None)
+        ));
+        assert!(
+            matches!(m.observe(&action,"\nID=12\nready\nPick 6>"),PromptMatch::Replaced(Some(v)) if v.as_str()=="12/6")
+        );
+        let mut other = PromptMatcher::default();
+        assert!(matches!(
+            other.observe(&action, "Pick 7>"),
+            PromptMatch::Replaced(None)
+        ));
+        let mut split = LoginOutput::default();
+        let mut decoder = TerminalOutputDecoder::new(TerminalEncoding::Utf8);
+        let _ = split.observe(&mut decoder, &action, b"ID=8\nready\n");
+        let mut stderr = LoginOutput::default();
+        assert!(matches!(
+            stderr.observe(&mut decoder, &action, b"Pick 9>"),
+            PromptMatch::Replaced(None)
+        ));
+        assert!(
+            matches!(split.observe(&mut decoder,&action,b"Pick 9>"),PromptMatch::Replaced(Some(v)) if v.as_str()=="8/9")
+        );
+        let mixed = step("${HOME}:${prev.id}/${1}/${prev.1}/${2}/${match}/${HOME:-none}/${");
+        assert_eq!(
+            mixed.literal_variables().collect::<Vec<_>>(),
+            ["${HOME}", "${2}"]
+        );
+        assert!(matches!(
+            PromptMatcher::default().observe(&mixed, "ID=8\nready\nPick 9>"),
+            PromptMatch::Replaced(Some(v)) if v.as_str()=="${HOME}:8/9/8/${2}/Pick 9>/${HOME:-none}/${"
+        ));
+        let optional = Step::new(
+            r"Pick(?: (?P<id>\d*))?>",
+            true,
+            Reply::Template(Zeroizing::new("${HOME} ${id}".into())),
+            true,
+        )
+        .unwrap();
+        let mut matcher = PromptMatcher::default();
+        for prompt in ["Pick>", "\nPick >"] {
+            assert!(matches!(
+                matcher.observe(&optional, prompt),
+                PromptMatch::Replaced(None)
+            ));
+        }
+        assert!(
+            matches!(matcher.observe(&optional, "\nPick 5>"), PromptMatch::Replaced(Some(v)) if v.as_str() == "${HOME} 5")
+        );
+        for (template, input) in [
+            ("${prev.match}", "ID=2\nready\nPick 1>".into()),
+            ("${1}", format!("ID=2\nready\nPick {}>", "2".repeat(4097))),
+        ] {
+            let mut m = PromptMatcher::default();
+            assert!(matches!(
+                m.observe(&step(template), &input),
+                PromptMatch::Invalid
+            ));
+        }
+
+        let mut menu = previous.clone();
+        menu.lines = 3;
+        menu.matcher.pattern = r"^(?P<id>[0-9]+)\. work-api$".into();
+        let select = Step::with_previous(
+            "Select>",
+            false,
+            Reply::Template(Zeroizing::new("${prev.id}".into())),
+            true,
+            Some(&menu),
+        )
+        .unwrap()
+        .guard_credential_prompt(|line| line.ends_with("Password:"));
+        for split in 0..="Select>".len() {
+            let mut matcher = PromptMatcher::default();
+            let (a, b) = "Select>".split_at(split);
+            let input = format!("5. work-api\nSelect>\n12. work-api\n{a}");
+            let first = matcher.observe(&select, &input);
+            let result = if b.is_empty() {
+                first
+            } else {
+                assert!(matches!(first, PromptMatch::Replaced(None)));
+                matcher.observe(&select, b)
+            };
+            assert!(matches!(result, PromptMatch::Replaced(Some(id)) if id.as_str() == "12"));
+            assert!(matches!(
+                matcher.observe(&select, " Password:"),
+                PromptMatch::Invalid
+            ));
+        }
+        let mut matcher = PromptMatcher::default();
+        assert!(
+            matches!(matcher.observe(&select, "5. work-api\nSelect>\r"), PromptMatch::Replaced(Some(id)) if id.as_str() == "5")
+        );
+        assert!(matches!(
+            matcher.observe(&select, "9. staging\nSelect>"),
+            PromptMatch::Replaced(None)
+        ));
+        let anchored = Step::new(
+            r"^ID=(\d{1,3})$",
+            true,
+            Reply::Template(Zeroizing::new("${1}".into())),
+            true,
+        )
+        .unwrap();
+        let mut matcher = PromptMatcher::default();
+        assert!(
+            matches!(matcher.observe(&anchored, "ID=4"), PromptMatch::Replaced(Some(id)) if id.as_str() == "4")
+        );
+        assert!(
+            matches!(matcher.observe(&anchored, "2"), PromptMatch::Replaced(Some(id)) if id.as_str() == "42")
+        );
+        assert!(matches!(
+            matcher.observe(&anchored, "x"),
+            PromptMatch::Replaced(None)
+        ));
+        let mut matcher = PromptMatcher::default();
+        assert!(matches!(
+            matcher.observe(&anchored, "前置文本ID="),
+            PromptMatch::Waiting
+        ));
+        assert!(matches!(
+            matcher.observe(&anchored, "8"),
+            PromptMatch::Waiting
+        ));
     }
 }

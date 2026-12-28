@@ -22,6 +22,8 @@ pub enum TerminalTriggerError {
     EmptyRegexMatch,
     #[error("terminal trigger template is invalid")]
     InvalidTemplate,
+    #[error("invalid previous output condition")]
+    InvalidHistory,
     #[error("terminal trigger template references unknown capture {0}")]
     UnknownCapture(String),
     #[error("terminal trigger delay exceeds limit")]

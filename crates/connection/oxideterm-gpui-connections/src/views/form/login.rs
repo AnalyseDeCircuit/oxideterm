@@ -18,9 +18,8 @@ impl ConnectionFormView {
         cx.listener(move |this, _, _, cx| {
             this.update_connection_form_state(cx, |state| {
                 if let Some(form) = state.form.as_mut() {
+                    form.blur_login_input();
                     change(&mut form.login_editor);
-                    form.field_focused = false;
-                    clear_connection_selection(form);
                     form.error = None;
                 }
             });
@@ -71,6 +70,9 @@ impl ConnectionFormView {
     #[cfg(not(target_family = "wasm"))]
     pub(super) fn render_login_actions(&self, cx: &mut Context<Self>) -> AnyElement {
         use NewConnectionField::{LoginExpect, LoginText, LoginTimeout};
+        use oxideterm_gpui_settings_view::terminal_triggers::{
+            uses_regex, variable_input_field, variable_options,
+        };
         let Some(editor) = self
             .connection_form_state(cx)
             .form
@@ -103,8 +105,7 @@ impl ConnectionFormView {
                     false,
                     |form| {
                         form.login_editor.enabled = !form.login_editor.enabled;
-                        form.field_focused = false;
-                        clear_connection_selection(form);
+                        form.blur_login_input();
                     },
                     cx,
                 ))
@@ -430,19 +431,14 @@ impl ConnectionFormView {
                     .child(row_actions)
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.update_connection_form_state(cx, |state| {
-                                if let Some(form) = state.form.as_mut()
-                                    && index < form.login_editor.steps.len()
-                                {
-                                    form.login_editor.selected = index;
-                                    form.field_focused = false;
-                                    clear_connection_selection(form);
+                        self.mutate_login_editor(
+                            move |editor| {
+                                if index < editor.steps.len() {
+                                    editor.selected = index;
                                 }
-                            });
-                            cx.stop_propagation();
-                            cx.notify();
-                        }),
+                            },
+                            cx,
+                        ),
                     ),
             );
         }
@@ -462,6 +458,31 @@ impl ConnectionFormView {
             .child(step_rows);
 
         let step = editor.current();
+        use oxideterm_terminal_triggers::{
+            TerminalTriggerMatch, TerminalTriggerMatchMode as Mode, compile_output_pattern,
+        };
+        let show_errors = editor.variable_menu
+            || self
+                .connection_form_state(cx)
+                .form
+                .as_ref()
+                .is_some_and(|f| f.error.is_some());
+        let current = TerminalTriggerMatch {
+            pattern: step.expect.clone(),
+            mode: if step.regex {
+                Mode::Regex
+            } else {
+                Mode::Literal
+            },
+            case_sensitive: true,
+            whole_word: false,
+        };
+        let error_hint = |key: &'static str| {
+            div()
+                .text_size(px(self.tokens.metrics.ui_text_xs))
+                .text_color(rgb(theme.error))
+                .child(self.i18n.t(key))
+        };
         let step_progress = self
             .i18n
             .t("ssh.login_actions.progress")
@@ -491,12 +512,7 @@ impl ConnectionFormView {
                 .text_size(px(self.tokens.metrics.ui_text_xs))
                 .on_mouse_down(
                     MouseButton::Left,
-                    self.mutate_login_editor(
-                        |e| {
-                            e.current_mut().credential_id = None;
-                        },
-                        cx,
-                    ),
+                    self.mutate_login_editor(|e| e.current_mut().credential_id = None, cx),
                 )
                 .into_any_element(),
                 oxideterm_gpui_ui::tabs::spring_tabs_trigger(
@@ -578,6 +594,7 @@ impl ConnectionFormView {
                         |f| {
                             let step = f.login_editor.current_mut();
                             step.regex = !step.regex;
+                            f.login_editor.variable_menu = false;
                         },
                         cx,
                     ))
@@ -593,6 +610,84 @@ impl ConnectionFormView {
                     )),
             );
 
+        if show_errors && compile_output_pattern(&current).is_err() {
+            editor_card = editor_card.child(error_hint(
+                "settings_view.terminal.triggers.invalid_pattern",
+            ));
+        }
+        editor_card = editor_card.child(self.render_connection_checkbox(
+            "login-previous",
+            self.i18n.t("settings_view.terminal.triggers.also_previous"),
+            step.check_history,
+            |f| {
+                f.blur_login_input();
+                let s = f.login_editor.current_mut();
+                s.check_history = !s.check_history;
+            },
+            cx,
+        ));
+        if step.check_history {
+            editor_card = editor_card
+                .child(
+                    div()
+                        .flex()
+                        .items_end()
+                        .gap(px(10.))
+                        .child(div().w(px(146.)).child(self.render_connection_field(
+                            self.i18n.t("settings_view.terminal.triggers.lookback"),
+                            &step.lookback,
+                            String::new(),
+                            NewConnectionField::LoginPreviousLines,
+                            false,
+                            cx,
+                        )))
+                        .child(
+                            div().flex_1().min_w_0().child(
+                                self.render_connection_field(
+                                    self.i18n
+                                        .t("settings_view.terminal.triggers.previous_pattern"),
+                                    &step.history.matcher.pattern,
+                                    String::new(),
+                                    NewConnectionField::LoginPreviousPattern,
+                                    false,
+                                    cx,
+                                ),
+                            ),
+                        ),
+                )
+                .child(self.render_connection_checkbox(
+                    "login-previous-regex",
+                    self.i18n.t("ssh.login_actions.regex"),
+                    step.history.matcher.mode == Mode::Regex,
+                    |f| {
+                        f.login_editor.variable_menu = false;
+                        let p = &mut f.login_editor.current_mut().history.matcher;
+                        p.mode = if p.mode == Mode::Regex {
+                            Mode::Literal
+                        } else {
+                            Mode::Regex
+                        };
+                    },
+                    cx,
+                ));
+        }
+
+        if step.check_history && show_errors {
+            if !step
+                .lookback
+                .parse::<u8>()
+                .is_ok_and(|n| (1..=oxideterm_terminal_triggers::MAX_HISTORY_LINES).contains(&n))
+            {
+                editor_card =
+                    editor_card.child(error_hint("settings_view.terminal.triggers.lookback"));
+            }
+            if compile_output_pattern(&step.history.matcher).is_err() {
+                editor_card = editor_card.child(error_hint(
+                    "settings_view.terminal.triggers.invalid_pattern",
+                ));
+            }
+        }
+        let send_label = self.i18n.t("ssh.login_actions.send");
         if let Some(selected_cred_id) = &step.credential_id {
             let mut cred_section = div()
                 .w_full()
@@ -605,7 +700,7 @@ impl ConnectionFormView {
                         .text_size(px(self.tokens.metrics.ui_text_xs))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(rgb(theme.text_secondary))
-                        .child(self.i18n.t("ssh.login_actions.send")),
+                        .child(send_label),
                 );
             if !editor.credentials.is_empty() {
                 let mut cred_list = div().w_full().flex().flex_wrap().gap(px(6.0));
@@ -681,16 +776,60 @@ impl ConnectionFormView {
             );
             editor_card = editor_card.child(cred_section);
         } else {
-            editor_card = editor_card.child(self.render_connection_field(
-                self.i18n.t("ssh.login_actions.send"),
+            let control = self.render_connection_input(
                 &step.text,
                 self.i18n.t("ssh.login_actions.plain"),
                 LoginText,
                 false,
                 cx,
-            ));
+            );
+            let previous = step.check_history.then_some(&step.history);
+            if uses_regex(&current, previous) {
+                let mut field = variable_input_field(
+                    &self.tokens,
+                    &self.i18n,
+                    send_label,
+                    control,
+                    Some(cx.listener(|this, _, _, cx| {
+                        this.update_connection_form_state(cx, |state| {
+                            if let Some(form) = state.form.as_mut() {
+                                form.toggle_login_variables();
+                            }
+                        });
+                        cx.stop_propagation();
+                        cx.notify();
+                    })),
+                );
+                if editor.variable_menu {
+                    let view = cx.weak_entity();
+                    field = field.child(variable_options(
+                        &self.tokens,
+                        &self.i18n,
+                        &current,
+                        previous,
+                        &[],
+                        move |value, window, cx| {
+                            let _ = view.update(cx, |this, cx| {
+                                this.update_connection_form_state(cx, |state| {
+                                    if let Some(f) = state.form.as_mut() {
+                                        f.login_editor.variable_menu = false;
+                                    }
+                                });
+                                this.request(
+                                    FormAction::InsertLoginVariable(value),
+                                    Some(window),
+                                    cx,
+                                );
+                                cx.notify();
+                            });
+                        },
+                    ));
+                }
+                editor_card = editor_card.child(field);
+            } else {
+                editor_card = editor_card.child(form_field(&self.tokens, send_label, control));
+            }
         }
-
         body.child(steps_card).child(editor_card).into_any_element()
     }
 }

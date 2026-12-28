@@ -6,12 +6,18 @@
 mod compiler;
 mod error;
 mod model;
+mod previous;
+pub use previous::{
+    DEFAULT_HISTORY_LINES, LoginPattern, MAX_HISTORY_LINES, OutputHistory, OutputPattern,
+    PreviousMatch, variable_names,
+};
 mod scanner;
 mod store;
 mod template;
 
 pub use compiler::{
-    CompiledTriggerSet, TriggerRuleCache, compile_active, compile_output_pattern, validate_snapshot,
+    CommandVersions, CompiledTriggerSet, TriggerRuleCache, compile_active, compile_login_prompt,
+    compile_output_pattern, validate_snapshot,
 };
 pub use error::TerminalTriggerError;
 pub use model::{
@@ -20,8 +26,12 @@ pub use model::{
     TerminalTriggerMatchMode, TerminalTriggerMenuItem, TerminalTriggerScope, TerminalTriggerTiming,
     TerminalTriggersSnapshot,
 };
-pub use scanner::{InteractionLine, MAX_LOGICAL_LINE_BYTES, TerminalTriggerStream, TriggerMatched};
+pub use scanner::{
+    InteractionLine, MAX_LOGICAL_LINE_BYTES, MatchValidity, TerminalTriggerStream, TriggerMatched,
+};
 pub use store::{
     default_snapshot, load_snapshot, new_trigger_id, now_ms, save_snapshot, terminal_triggers_path,
 };
-pub use template::{ExpandedLocalProcessSpec, ExpandedTriggerAction, expand_template};
+pub use template::{
+    ExpandedLocalProcessSpec, ExpandedTriggerAction, expand_command_body, expand_template,
+};

@@ -143,7 +143,9 @@ impl TriggerScheduler {
         session_id: TerminalSessionId,
         is_local: bool,
         saved: Option<&SavedConnectionRef>,
+        versions: oxideterm_terminal_triggers::CommandVersions,
     ) -> Result<Option<Arc<CompiledTriggerSet>>, TerminalTriggerError> {
+        self.rules.command_versions = Some(versions);
         let overrides = self.session_overrides.get(&session_id);
         self.rules.rules_for(snapshot, self.generation, |trigger| {
             overrides

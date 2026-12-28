@@ -140,9 +140,10 @@ impl TerminalTriggerPage<'_> {
             .max_h(relative(0.86))
             .flex()
             .flex_col()
-            .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
-                cx.stop_propagation();
-            })
+            .on_mouse_down(
+                MouseButton::Left,
+                self.trigger_listener(|| TerminalTriggerRequest::BlurInput, true),
+            )
             .child(
                 dialog_header(&self.tokens)
                     .child(dialog_title(&self.tokens, modal_title))
@@ -677,7 +678,7 @@ impl TerminalTriggerPage<'_> {
                 cx,
             ));
 
-        let matcher_group = self
+        let mut matcher_group = self
             .terminal_trigger_section_group()
             .child(self.terminal_trigger_labeled_input(
                 "settings_view.terminal.triggers.pattern",
@@ -751,6 +752,9 @@ impl TerminalTriggerPage<'_> {
                     ),
             );
 
+        if !trigger.action.is_interactive() {
+            matcher_group = matcher_group.child(self.previous_options(trigger, cx));
+        }
         let mut action_header = div().w_full().grid().grid_cols(2).gap(px(12.0)).child(
             self.terminal_trigger_select_field(
                 self.i18n.t("settings_view.terminal.triggers.action"),
@@ -906,6 +910,42 @@ impl TerminalTriggerPage<'_> {
                     ),
             };
 
+        if let TerminalTriggerAction::RunQuickCommand { bindings, .. } = &trigger.action {
+            for (index, p) in self.terminal_triggers.parameters.iter().enumerate() {
+                use oxideterm_quick_commands::QuickCommandParameterKind as Kind;
+                if p.kind == Kind::Secret {
+                    continue;
+                }
+                let input = SettingsInput::TerminalTriggerBinding(index);
+                let label = if p.label.is_empty() {
+                    p.name.clone()
+                } else {
+                    format!("{} · {}", p.label, p.name)
+                };
+                let value = bindings.get(&p.name).cloned().unwrap_or_default();
+                let placeholder = p.default_value.clone().unwrap_or_else(|| {
+                    if p.required {
+                        self.i18n
+                            .t("settings_view.terminal.triggers.required_binding")
+                    } else {
+                        self.i18n.t("settings_view.terminal.triggers.unbound")
+                    }
+                });
+                let choices = (p.kind == Kind::Choice).then_some(p.choices.as_slice());
+                let control = if p.kind == Kind::Choice {
+                    self.terminal_trigger_button(
+                        if value.is_empty() { placeholder } else { value },
+                        ButtonVariant::Outline,
+                        self.variable_toggle(input),
+                    )
+                    .into_any_element()
+                } else {
+                    self.settings_text_input_control_fill(input, value, placeholder, cx)
+                };
+                action_group = action_group
+                    .child(self.variable_field(trigger, label, input, control, choices));
+            }
+        }
         let mut delivery_group = self.terminal_trigger_section_group();
         if !trigger.action.is_interactive() {
             delivery_group = delivery_group
@@ -980,6 +1020,170 @@ impl TerminalTriggerPage<'_> {
             .into_any_element()
     }
 
+    fn previous_options(&self, trigger: &TerminalTrigger, cx: &App) -> Div {
+        let change = |toggle: fn(&mut oxideterm_terminal_triggers::PreviousMatch)| {
+            self.trigger_listener(
+                move || TerminalTriggerRequest::EditDraft {
+                    clear_input: false,
+                    edit: Box::new(move |state| {
+                        if let Some(p) = state.editor.as_mut().and_then(|t| t.previous.as_mut()) {
+                            toggle(p);
+                            state.variable_menu = None;
+                        }
+                    }),
+                },
+                true,
+            )
+        };
+        let mut group = div().flex().flex_col().gap(px(10.));
+        group = group.child(self.terminal_trigger_bool_option(
+            "settings_view.terminal.triggers.also_previous",
+            trigger.previous.is_some(),
+            self.trigger_listener(
+                || TerminalTriggerRequest::EditDraft {
+                    clear_input: true,
+                    edit: Box::new(|state| {
+                        if let Some(t) = state.editor.as_mut() {
+                            state.variable_menu = None;
+                            t.previous = if t.previous.is_some() {
+                                None
+                            } else {
+                                Some(Default::default())
+                            };
+                        }
+                    }),
+                },
+                true,
+            ),
+        ));
+        if let Some(p) = &trigger.previous {
+            group = group
+                .child(
+                    div()
+                        .flex()
+                        .items_end()
+                        .gap(px(12.))
+                        .child(div().w(px(164.)).child(self.terminal_trigger_labeled_input(
+                            "settings_view.terminal.triggers.lookback",
+                            SettingsInput::TerminalTriggerPreviousLines,
+                            p.lines.to_string(),
+                            cx,
+                        )))
+                        .child(div().flex_1().min_w(px(0.)).child(
+                            self.terminal_trigger_labeled_input(
+                                "settings_view.terminal.triggers.previous_pattern",
+                                SettingsInput::TerminalTriggerPreviousPattern,
+                                p.matcher.pattern.clone(),
+                                cx,
+                            ),
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(16.))
+                        .child(self.terminal_trigger_bool_option(
+                            "settings_view.terminal.triggers.regex",
+                            p.matcher.mode == TerminalTriggerMatchMode::Regex,
+                            change(|p| {
+                                p.matcher.mode = match p.matcher.mode {
+                                    TerminalTriggerMatchMode::Regex => {
+                                        TerminalTriggerMatchMode::Literal
+                                    }
+                                    _ => TerminalTriggerMatchMode::Regex,
+                                }
+                            }),
+                        ))
+                        .child(self.terminal_trigger_bool_option(
+                            "settings_view.terminal.triggers.previous_case",
+                            p.matcher.case_sensitive,
+                            change(|p| p.matcher.case_sensitive = !p.matcher.case_sensitive),
+                        ))
+                        .child(self.terminal_trigger_bool_option(
+                            "settings_view.terminal.triggers.previous_word",
+                            p.matcher.whole_word,
+                            change(|p| p.matcher.whole_word = !p.matcher.whole_word),
+                        )),
+                );
+            if !(1..=oxideterm_terminal_triggers::MAX_HISTORY_LINES).contains(&p.lines) {
+                group = group.child(
+                    self.terminal_trigger_error_banner("settings_view.terminal.triggers.lookback"),
+                );
+            }
+        }
+        group
+    }
+
+    fn variable_toggle(
+        &self,
+        input: SettingsInput,
+    ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+        self.trigger_listener(move || TerminalTriggerRequest::ToggleVariables(input), true)
+    }
+
+    fn variable_field(
+        &self,
+        trigger: &TerminalTrigger,
+        label: String,
+        input: SettingsInput,
+        control: AnyElement,
+        choices: Option<&[String]>,
+    ) -> AnyElement {
+        let show_variables = uses_regex(&trigger.matcher, trigger.previous.as_ref());
+        let mut field = variable_input_field(
+            self.tokens,
+            self.i18n,
+            label,
+            control,
+            show_variables.then(|| self.variable_toggle(input)),
+        );
+        if self.terminal_triggers.error_key.is_some()
+            && let Some(value) = self.terminal_triggers.editor_input_value(input)
+            && let Ok(regex) = oxideterm_terminal_triggers::compile_output_pattern(&trigger.matcher)
+            && oxideterm_terminal_triggers::OutputPattern::new(
+                &regex,
+                trigger.previous.as_ref(),
+                value.lines(),
+                true,
+            )
+            .is_err_and(|e| {
+                matches!(
+                    e,
+                    oxideterm_terminal_triggers::TerminalTriggerError::UnknownCapture(_)
+                        | oxideterm_terminal_triggers::TerminalTriggerError::InvalidTemplate
+                )
+            })
+        {
+            field =
+                field.child(self.terminal_trigger_error_banner(
+                    "settings_view.terminal.triggers.invalid_variable",
+                ));
+        }
+        if (show_variables || choices.is_some_and(|values| !values.is_empty()))
+            && self.terminal_triggers.variable_menu == Some(input)
+        {
+            let dispatch = self.dispatch_trigger.clone();
+            let choice = choices.is_some();
+            field = field.child(variable_options(
+                &self.tokens,
+                &self.i18n,
+                &trigger.matcher,
+                trigger.previous.as_ref(),
+                choices.unwrap_or_default(),
+                move |value, w, cx| {
+                    let request = if choice {
+                        TerminalTriggerRequest::SelectBinding(input, value)
+                    } else {
+                        TerminalTriggerRequest::InsertVariable(input, value)
+                    };
+                    dispatch(request, w, cx)
+                },
+            ));
+        }
+        field.into_any_element()
+    }
+
     fn terminal_trigger_labeled_input(
         &self,
         label_key: &'static str,
@@ -987,6 +1191,35 @@ impl TerminalTriggerPage<'_> {
         value: String,
         cx: &App,
     ) -> AnyElement {
+        if let Some(trigger) = &self.terminal_triggers.editor
+            && !trigger.action.is_interactive()
+            && matches!(
+                input,
+                SettingsInput::TerminalTriggerActionValue | SettingsInput::TerminalTriggerArguments
+            )
+        {
+            let label = self.i18n.t(label_key);
+            let control = self.settings_text_input_control_fill(input, value, label.clone(), cx);
+            return self.variable_field(trigger, label, input, control, None);
+        }
+        let invalid_pattern = (self.terminal_triggers.error_key.is_some()
+            || self.terminal_triggers.variable_menu.is_some())
+            && self
+                .terminal_triggers
+                .editor
+                .as_ref()
+                .is_some_and(|trigger| {
+                    let matcher = match input {
+                        SettingsInput::TerminalTriggerPattern => Some(&trigger.matcher),
+                        SettingsInput::TerminalTriggerPreviousPattern => {
+                            trigger.previous.as_ref().map(|p| &p.matcher)
+                        }
+                        _ => None,
+                    };
+                    matcher.is_some_and(|m| {
+                        oxideterm_terminal_triggers::compile_output_pattern(m).is_err()
+                    })
+                });
         div()
             .w_full()
             .min_w(px(0.0))
@@ -1001,6 +1234,11 @@ impl TerminalTriggerPage<'_> {
                     .child(self.i18n.t(label_key)),
             )
             .child(self.settings_text_input_control_fill(input, value, self.i18n.t(label_key), cx))
+            .when(invalid_pattern, |field| {
+                field.child(self.terminal_trigger_error_banner(
+                    "settings_view.terminal.triggers.invalid_pattern",
+                ))
+            })
             .into_any_element()
     }
 
@@ -1230,9 +1468,9 @@ impl TerminalTriggerPage<'_> {
             .as_ref()
             .and_then(|trigger| {
                 match editable_trigger_action(&trigger.action, self.terminal_triggers.menu_item) {
-                    TerminalTriggerAction::RunQuickCommand { quick_command_id } => {
-                        Some(quick_command_id.as_str())
-                    }
+                    TerminalTriggerAction::RunQuickCommand {
+                        quick_command_id, ..
+                    } => Some(quick_command_id.as_str()),
                     _ => None,
                 }
             })
@@ -1296,7 +1534,7 @@ impl TerminalTriggerPage<'_> {
                     },
                     self.trigger_listener(
                         move || TerminalTriggerRequest::EditDraft {
-                            clear_input: false,
+                            clear_input: true,
                             edit: Box::new(|state| {
                                 state.scope_picker_open = true;
                                 state.scope_picker_query.clear();

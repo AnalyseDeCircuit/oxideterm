@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const TERMINAL_TRIGGERS_SCHEMA_VERSION: u32 = 1;
+pub const TERMINAL_TRIGGERS_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,6 +23,8 @@ pub struct TerminalTrigger {
     pub enabled: bool,
     #[serde(rename = "match")]
     pub matcher: TerminalTriggerMatch,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous: Option<crate::PreviousMatch>,
     pub action: TerminalTriggerAction,
     pub timing: TerminalTriggerTiming,
     pub scope: TerminalTriggerScope,
@@ -108,13 +110,30 @@ pub enum SavedConnectionKind {
 #[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TerminalTriggerAction {
-    SendText { text: String, append_enter: bool },
-    RunQuickCommand { quick_command_id: String },
-    LaunchLocalProcess { process: LocalProcessSpec },
-    OpenUrl { url: String },
-    CustomLink { action: Box<TerminalTriggerAction> },
-    CustomMenu { items: Vec<TerminalTriggerMenuItem> },
-    ShowTooltip { text: String },
+    SendText {
+        text: String,
+        append_enter: bool,
+    },
+    RunQuickCommand {
+        quick_command_id: String,
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        bindings: std::collections::BTreeMap<String, String>,
+    },
+    LaunchLocalProcess {
+        process: LocalProcessSpec,
+    },
+    OpenUrl {
+        url: String,
+    },
+    CustomLink {
+        action: Box<TerminalTriggerAction>,
+    },
+    CustomMenu {
+        items: Vec<TerminalTriggerMenuItem>,
+    },
+    ShowTooltip {
+        text: String,
+    },
 }
 
 #[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]

@@ -109,7 +109,10 @@ impl SettingsSelectMenu<'_> {
                                 },
                                 1 => {
                                     let quick_command_id = first_command.clone();
-                                    TerminalTriggerAction::RunQuickCommand { quick_command_id }
+                                    TerminalTriggerAction::RunQuickCommand {
+                                        quick_command_id,
+                                        bindings: Default::default(),
+                                    }
                                 }
                                 2 => TerminalTriggerAction::LaunchLocalProcess {
                                     process: LocalProcessSpec::DirectProgram {
@@ -218,9 +221,9 @@ impl SettingsSelectMenu<'_> {
                     .terminal_triggers
                     .terminal_trigger_draft_action()?
                 {
-                    TerminalTriggerAction::RunQuickCommand { quick_command_id } => {
-                        quick_command_id.clone()
-                    }
+                    TerminalTriggerAction::RunQuickCommand {
+                        quick_command_id, ..
+                    } => quick_command_id.clone(),
                     _ => String::new(),
                 };
                 let mut popup = select_panel_overlay_popup_with_max_height(
@@ -239,7 +242,7 @@ impl SettingsSelectMenu<'_> {
                             let id = id.clone();
                             this.send(
                                 SelectMenuRequest::Trigger(
-                                    false,
+                                    true,
                                     Box::new(move |state| {
                                         state.select_terminal_trigger_quick_command(id)
                                     }),

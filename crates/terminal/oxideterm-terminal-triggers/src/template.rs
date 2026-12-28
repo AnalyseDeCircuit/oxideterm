@@ -8,7 +8,7 @@ use crate::{
     compiler::MAX_ACTION_FIELD_BYTES,
 };
 
-const MAX_EXPANDED_ACTION_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_EXPANDED_ACTION_BYTES: usize = 64 * 1024;
 
 /// An expanded action whose output-derived fields are zeroized on drop.
 pub enum ExpandedTriggerAction {
@@ -21,6 +21,7 @@ pub enum ExpandedTriggerAction {
     },
     RunQuickCommand {
         quick_command_id: String,
+        bindings: std::collections::BTreeMap<String, Zeroizing<String>>,
     },
     LaunchLocalProcess {
         process: ExpandedLocalProcessSpec,
@@ -54,14 +55,25 @@ impl TerminalTriggerAction {
                 Err(TerminalTriggerError::InvalidTemplate)
             }
             Self::SendText { text, append_enter } => Ok(ExpandedTriggerAction::SendText {
-                text: expand_template(text, matched)?,
+                text: expand_terminal_text(text, matched)?,
                 append_enter: *append_enter,
             }),
-            Self::RunQuickCommand { quick_command_id } => {
-                Ok(ExpandedTriggerAction::RunQuickCommand {
-                    quick_command_id: quick_command_id.clone(),
-                })
-            }
+            Self::RunQuickCommand {
+                quick_command_id,
+                bindings,
+            } => Ok(ExpandedTriggerAction::RunQuickCommand {
+                quick_command_id: quick_command_id.clone(),
+                bindings: bindings
+                    .iter()
+                    .map(|(k, v)| {
+                        let value = expand_terminal_text(v, matched)?;
+                        if value.is_empty() || value.len() > MAX_ACTION_FIELD_BYTES {
+                            return Err(TerminalTriggerError::InvalidTemplate);
+                        }
+                        Ok((k.clone(), value))
+                    })
+                    .collect::<Result<_, _>>()?,
+            }),
             Self::LaunchLocalProcess { process } => Ok(ExpandedTriggerAction::LaunchLocalProcess {
                 process: expand_process(process, matched)?,
             }),
@@ -109,9 +121,37 @@ fn clone_optional(value: Option<&str>) -> Option<Zeroizing<String>> {
     value.map(|value| Zeroizing::new(value.to_owned()))
 }
 
+pub fn expand_command_body(
+    template: &str,
+    matched: &TriggerMatched,
+) -> Result<Zeroizing<String>, TerminalTriggerError> {
+    expand_with(template, true, |name| {
+        if valid_variable_name(name) {
+            matched.capture(name)
+        } else {
+            None
+        }
+    })
+}
+
 pub fn expand_template(
     template: &str,
     matched: &TriggerMatched,
+) -> Result<Zeroizing<String>, TerminalTriggerError> {
+    expand_with(template, false, |name| matched.capture(name))
+}
+
+fn expand_terminal_text(
+    template: &str,
+    matched: &TriggerMatched,
+) -> Result<Zeroizing<String>, TerminalTriggerError> {
+    expand_with(template, true, |name| matched.capture(name))
+}
+
+fn expand_with<'a>(
+    template: &str,
+    terminal_input: bool,
+    capture: impl Fn(&str) -> Option<&'a str>,
 ) -> Result<Zeroizing<String>, TerminalTriggerError> {
     let mut expanded = Zeroizing::new(String::with_capacity(template.len()));
     let mut cursor = 0;
@@ -124,13 +164,18 @@ pub fn expand_template(
         };
         let end = name_start + relative_end;
         let name = &template[name_start..end];
-        let Some(value) = matched.capture(name) else {
+        let Some(value) = capture(name) else {
             return Err(TerminalTriggerError::UnknownCapture(name.to_string()));
         };
-        expanded.push_str(value);
-        if expanded.len() > MAX_EXPANDED_ACTION_BYTES {
+        // Only the user's template may supply keystrokes. A multiline
+        // capture can still be passed as one opaque process argument.
+        if terminal_input && value.chars().any(char::is_control) {
+            return Err(TerminalTriggerError::InvalidTemplate);
+        }
+        if expanded.len().saturating_add(value.len()) > MAX_EXPANDED_ACTION_BYTES {
             return Err(TerminalTriggerError::ExpandedActionTooLarge);
         }
+        expanded.push_str(value);
         cursor = end + 1;
     }
     expanded.push_str(&template[cursor..]);
@@ -156,7 +201,7 @@ pub(crate) fn template_variables(template: &str) -> Result<Vec<&str>, TerminalTr
         };
         let end = name_start + relative_end;
         let name = &template[name_start..end];
-        if !valid_variable_name(name) {
+        if !valid_capture_reference(name) {
             return Err(TerminalTriggerError::InvalidTemplate);
         }
         variables.push(name);
@@ -165,7 +210,14 @@ pub(crate) fn template_variables(template: &str) -> Result<Vec<&str>, TerminalTr
     Ok(variables)
 }
 
-fn valid_variable_name(name: &str) -> bool {
+pub(crate) fn valid_capture_reference(name: &str) -> bool {
+    let key = name.strip_prefix("prev.").unwrap_or(name);
+    valid_variable_name(key)
+        || (matches!(key.as_bytes().first(), Some(b'1'..=b'9'))
+            && key.bytes().all(|c| c.is_ascii_digit()))
+}
+
+pub(crate) fn valid_variable_name(name: &str) -> bool {
     let mut characters = name.chars();
     let Some(first) = characters.next() else {
         return false;

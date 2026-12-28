@@ -598,6 +598,8 @@ impl ConnectionFormView {
                 || ftp_mode
                 || local_terminal_mode);
         let show_general_page = !uses_summary_navigation || form.active_drawer.is_none();
+        let login_page =
+            form.active_drawer == Some(crate::form_state::ConnectionFormDrawer::LoginActions);
         let subpage_header = (uses_summary_navigation && form.active_drawer.is_some()).then(|| {
             use crate::form_state::ConnectionFormDrawer;
             let active_drawer = form.active_drawer.unwrap();
@@ -764,6 +766,17 @@ impl ConnectionFormView {
                                 .min_w(px(0.0))
                                 .flex()
                                 .flex_col()
+                                .when(login_page, |pane| {
+                                    pane.on_mouse_down(MouseButton::Left, cx.listener(|_this, _, _, cx| {
+                                        #[cfg(not(target_family = "wasm"))]
+                                        _this.update_connection_form_state(cx, |state| {
+                                            if let Some(form) = state.form.as_mut() {
+                                                form.blur_login_input();
+                                            }
+                                        });
+                                        cx.stop_propagation();
+                                    }))
+                                })
                                 .when_some(subpage_header, |pane, header| pane.child(header))
                                 .child(
                                     div()

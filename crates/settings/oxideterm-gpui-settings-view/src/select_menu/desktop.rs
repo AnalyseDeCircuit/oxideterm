@@ -115,9 +115,21 @@ impl<'a> SettingsSelectMenu<'a> {
             Vec::new()
         };
         let trigger_commands = if open_select == SettingsSelect::TerminalTriggerQuickCommand {
+            let automatic = settings_workspace
+                .read(cx)
+                .terminal_triggers
+                .terminal_trigger_draft()
+                .is_some_and(|t| !t.action.is_interactive());
             commands
                 .iter()
                 .filter(|command| {
+                    if automatic {
+                        return !command.parameters.iter().any(|p| {
+                            p.required
+                                && p.kind
+                                    == oxideterm_quick_commands::QuickCommandParameterKind::Secret
+                        });
+                    }
                     oxideterm_quick_commands::quick_command_can_run_non_interactively(command)
                 })
                 .map(|command| (command.id.clone(), command.name.clone()))

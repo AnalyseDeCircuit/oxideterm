@@ -14,6 +14,7 @@ oxideterm-gpui-editor.workspace = true
 oxideterm-gpui-ui.workspace = true
 oxideterm-i18n.workspace = true
 oxideterm-quick-commands.workspace = true
+oxideterm-terminal-triggers.workspace = true
 oxideterm-theme.workspace = true
 zeroize.workspace = true
 

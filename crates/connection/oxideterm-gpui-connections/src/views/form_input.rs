@@ -18,6 +18,8 @@ pub enum ConnectionsInput {
 
 pub(super) enum FormAction {
     FocusForm,
+    #[cfg(not(target_family = "wasm"))]
+    InsertLoginVariable(String),
     FocusFormSelect,
     FocusInput(ConnectionsInput, MouseDownEvent),
     DragInputSelection(MouseMoveEvent),

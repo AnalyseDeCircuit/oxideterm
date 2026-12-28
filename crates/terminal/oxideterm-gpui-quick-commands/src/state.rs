@@ -126,6 +126,7 @@ pub(crate) fn quick_command_icon_source_id(icon: QuickCommandIcon) -> &'static s
 
 #[derive(Clone)]
 pub struct QuickCommandsState {
+    pub command_versions: oxideterm_terminal_triggers::CommandVersions,
     pub(crate) settings_path: PathBuf,
     pub(crate) data: Arc<QuickCommandsSnapshot>,
     pub(crate) lists: RefCell<crate::lists::CommandLists>,

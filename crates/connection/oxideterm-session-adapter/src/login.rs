@@ -85,7 +85,7 @@ pub fn compile_steps(
     for (i, step) in actions.steps.iter().enumerate() {
         let invalid = || LoginError::InvalidStep(i + 1);
         let reply = match &step.credential_id {
-            Some(id) if step.text.is_empty() => Reply::Credential(
+            Some(id) if !step.template && step.text.is_empty() => Reply::Credential(
                 credentials
                     .iter()
                     .find(|c| c.id == *id)
@@ -98,10 +98,22 @@ pub fn compile_steps(
             {
                 return Err(LoginError::CredentialRequired);
             }
+            None if step.template => Reply::Template(Zeroizing::new(step.text.clone())),
             None => Reply::Text(Zeroizing::new(step.text.clone())),
         };
-        steps
-            .push_back(Step::new(&step.expect, step.regex, reply, step.enter).ok_or_else(invalid)?);
+        steps.push_back(
+            Step::with_previous(
+                &step.expect,
+                step.regex,
+                reply,
+                step.enter,
+                step.previous.as_ref(),
+            )
+            .ok_or_else(invalid)?
+            .guard_credential_prompt(|text| {
+                oxideterm_terminal::detect_terminal_privilege_prompt(text).is_some()
+            }),
+        );
     }
     Ok(steps)
 }

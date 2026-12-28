@@ -27,9 +27,37 @@ pub const MIN_COOLDOWN_MS: u64 = 100;
 pub const MAX_COOLDOWN_MS: u64 = 24 * 60 * 60 * 1_000;
 const MAX_COMPILED_REGEX_BYTES: usize = 2 * 1024 * 1024;
 
+/// Only weak version tickets cross the parser boundary. No command text is shared.
+#[derive(Clone, Default)]
+pub struct CommandVersions(Arc<std::sync::RwLock<HashMap<String, Arc<()>>>>);
+
+impl CommandVersions {
+    pub fn publish<'a>(&self, commands: impl Iterator<Item = (&'a str, bool)>) {
+        let mut current = self.0.write().unwrap();
+        let next = commands
+            .map(|(id, unchanged)| {
+                let version = if unchanged {
+                    current.remove(id).unwrap_or_default()
+                } else {
+                    Arc::new(())
+                };
+                (id.to_owned(), version)
+            })
+            .collect();
+        *current = next;
+    }
+    pub(crate) fn ticket(&self, id: &str) -> Option<Weak<()>> {
+        self.0.read().unwrap().get(id).map(Arc::downgrade)
+    }
+}
+
 pub(crate) struct CompiledTrigger {
+    pub(crate) terminal_input: bool,
+    pub(crate) command_id: Option<String>,
     pub(crate) id: String,
     pub(crate) matcher: Regex,
+    pub(crate) output: crate::OutputPattern,
+    pub(crate) compact: bool,
     pub(crate) capture_names: Arc<[(usize, String)]>,
     pub(crate) source_index: usize,
     pub(crate) max_bytes: Option<usize>,
@@ -43,6 +71,7 @@ pub(crate) struct CompiledTrigger {
 /// An immutable, generation-tagged set that is safe to share across sessions.
 pub struct CompiledTriggerSet {
     pub(crate) generation: u64,
+    pub(crate) commands: Option<CommandVersions>,
     pub(crate) candidates: RegexSet,
     pub(crate) triggers: Vec<CompiledTrigger>,
     pub(crate) interactive_candidates: RegexSet,
@@ -69,18 +98,44 @@ impl CompiledTriggerSet {
         visit_validated(
             snapshot,
             selected,
-            |source_index, trigger, matcher, candidate_pattern, max_bytes| {
+            |source_index, trigger, matcher, candidate_pattern, max_bytes, output| {
                 if !trigger.enabled {
                     return;
                 }
+                let deferred = trigger.timing.delay_ms > 0
+                    || trigger.timing.dispatch
+                        == crate::TerminalTriggerDispatch::AfterNextLineBreak;
+                // Legacy quick-command bodies can still read any named group at execution.
+                let compact = deferred
+                    && matches!(
+                        trigger.action,
+                        TerminalTriggerAction::SendText { .. }
+                            | TerminalTriggerAction::LaunchLocalProcess { .. }
+                    )
+                    && !output.variables().any(|key| key == "match");
                 let capture_names = matcher
                     .capture_names()
                     .enumerate()
                     .filter_map(|(i, name)| name.map(|name| (i, name.to_owned())))
+                    .chain(output.numeric.iter().cloned())
+                    .filter(|(_, name)| !compact || output.variables().any(|key| key == name))
                     .collect();
                 let compiled = CompiledTrigger {
+                    terminal_input: matches!(
+                        trigger.action,
+                        TerminalTriggerAction::SendText { .. }
+                            | TerminalTriggerAction::RunQuickCommand { .. }
+                    ),
+                    command_id: match &trigger.action {
+                        TerminalTriggerAction::RunQuickCommand {
+                            quick_command_id, ..
+                        } => Some(quick_command_id.clone()),
+                        _ => None,
+                    },
                     id: trigger.id.clone(),
                     matcher,
+                    output,
+                    compact,
                     capture_names,
                     source_index,
                     max_bytes,
@@ -112,6 +167,7 @@ impl CompiledTriggerSet {
             .map_err(|_| TerminalTriggerError::InvalidRegex)?;
         Ok(Self {
             generation,
+            commands: None,
             candidates,
             triggers,
             interactive_candidates,
@@ -152,6 +208,7 @@ pub fn compile_active(
 /// Rules are immutable. Streams, input buffers and cooldowns always belong to one session.
 #[derive(Default)]
 pub struct TriggerRuleCache {
+    pub command_versions: Option<CommandVersions>,
     snapshot: Weak<TerminalTriggersSnapshot>,
     generation: u64,
     sets: HashMap<u128, Weak<CompiledTriggerSet>>,
@@ -184,11 +241,11 @@ impl TriggerRuleCache {
         if let Some(rules) = self.sets.get(&mask).and_then(Weak::upgrade) {
             return Ok(Some(rules));
         }
-        let compiled = Arc::new(CompiledTriggerSet::compile_selected(
-            snapshot,
-            generation,
-            |index| mask & (1u128 << index) != 0,
-        )?);
+        let mut compiled = CompiledTriggerSet::compile_selected(snapshot, generation, |index| {
+            mask & (1u128 << index) != 0
+        })?;
+        compiled.commands = self.command_versions.clone();
+        let compiled = Arc::new(compiled);
         // A closed session must not keep compiled regexes resident.
         self.sets.retain(|_, set| set.strong_count() != 0);
         self.sets.insert(mask, Arc::downgrade(&compiled));
@@ -197,13 +254,13 @@ impl TriggerRuleCache {
 }
 
 pub fn validate_snapshot(snapshot: &TerminalTriggersSnapshot) -> Result<(), TerminalTriggerError> {
-    visit_validated(snapshot, |_| true, |_, _, _, _, _| {})
+    visit_validated(snapshot, |_| true, |_, _, _, _, _, _| {})
 }
 
 fn visit_validated(
     snapshot: &TerminalTriggersSnapshot,
     selected: impl Fn(usize) -> bool,
-    mut visit: impl FnMut(usize, &TerminalTrigger, Regex, String, Option<usize>),
+    mut visit: impl FnMut(usize, &TerminalTrigger, Regex, String, Option<usize>, crate::OutputPattern),
 ) -> Result<(), TerminalTriggerError> {
     if snapshot.version != TERMINAL_TRIGGERS_SCHEMA_VERSION {
         return Err(TerminalTriggerError::UnsupportedSchema(snapshot.version));
@@ -214,29 +271,24 @@ fn visit_validated(
         if !selected(index) {
             continue;
         }
-        let (matcher, pattern, max_bytes) = validate_trigger(trigger)?;
+        let (matcher, pattern, max_bytes, output) = validate_trigger(trigger)?;
         if !trigger_ids.insert(trigger.id.as_str()) {
             return Err(TerminalTriggerError::DuplicateId);
         }
-        visit(index, trigger, matcher, pattern, max_bytes);
+        visit(index, trigger, matcher, pattern, max_bytes, output);
     }
     Ok(())
 }
 
 fn validate_trigger(
     trigger: &TerminalTrigger,
-) -> Result<(Regex, String, Option<usize>), TerminalTriggerError> {
+) -> Result<(Regex, String, Option<usize>, crate::OutputPattern), TerminalTriggerError> {
     ensure_required("trigger.id", &trigger.id, MAX_TRIGGER_ID_BYTES)?;
     ensure_required("trigger.name", &trigger.name, MAX_TRIGGER_NAME_BYTES)?;
     ensure_optional(
         "trigger.description",
         trigger.description.as_deref(),
         MAX_TRIGGER_DESCRIPTION_BYTES,
-    )?;
-    ensure_required(
-        "trigger.match.pattern",
-        &trigger.matcher.pattern,
-        MAX_PATTERN_BYTES,
     )?;
     if trigger.timing.delay_ms > MAX_DELAY_MS {
         return Err(TerminalTriggerError::DelayTooLong);
@@ -245,38 +297,88 @@ fn validate_trigger(
         return Err(TerminalTriggerError::InvalidCooldown);
     }
 
-    let (matcher, pattern, max_bytes) = compile_matcher(&trigger.matcher)?;
+    let (matcher, pattern, hir) = compile_pattern(&trigger.matcher, false)?;
+    let max_bytes = hir.properties().maximum_len();
     let mut captures = matcher
         .capture_names()
         .flatten()
         .map(str::to_owned)
         .collect::<HashSet<_>>();
     captures.insert("match".to_string());
+    captures.retain(|name| crate::template::valid_variable_name(name));
+    if trigger.action.is_interactive() && trigger.previous.is_some() {
+        return Err(TerminalTriggerError::InvalidHistory);
+    }
+    let mut strict = false;
+    let templates: Vec<&str> = match &trigger.action {
+        TerminalTriggerAction::SendText { text, .. } => vec![text],
+        TerminalTriggerAction::RunQuickCommand { bindings, .. } => {
+            strict = true;
+            bindings.values().map(String::as_str).collect()
+        }
+        TerminalTriggerAction::LaunchLocalProcess {
+            process:
+                LocalProcessSpec::DirectProgram { arguments, .. }
+                | LocalProcessSpec::ExplicitShell { arguments, .. },
+        } => arguments.iter().map(String::as_str).collect(),
+        _ => Vec::new(),
+    };
+    let output = crate::OutputPattern::new(&matcher, trigger.previous.as_ref(), templates, strict)?;
+    captures.extend(output.variables().map(str::to_owned));
     validate_action(&trigger.action, &captures)?;
     validate_scope(&trigger.scope)?;
-    Ok((matcher, pattern, max_bytes))
+    Ok((matcher, pattern, max_bytes, output))
 }
 
 pub fn compile_output_pattern(
     pattern: &crate::TerminalTriggerMatch,
 ) -> Result<Regex, TerminalTriggerError> {
-    ensure_required("trigger.match.pattern", &pattern.pattern, MAX_PATTERN_BYTES)?;
-    compile_matcher(pattern).map(|(matcher, _, _)| matcher)
+    compile_pattern(pattern, false).map(|(matcher, _, _)| matcher)
 }
 
-fn compile_matcher(
+/// A bounded match only needs its overlap with the appended bytes. For
+/// unbounded prompts, a mandatory final byte can rule out entire fragments.
+pub fn compile_login_prompt(
     rule: &crate::TerminalTriggerMatch,
-) -> Result<(Regex, String, Option<usize>), TerminalTriggerError> {
+) -> Result<(Regex, Option<usize>, Option<u8>), TerminalTriggerError> {
+    use regex_syntax::hir::literal::{ExtractKind, Extractor};
+    let (matcher, _, hir) = compile_pattern(rule, false)?;
+    let width = hir.properties().maximum_len();
+    let suffix = if width.is_none() {
+        Extractor::new()
+            .kind(ExtractKind::Suffix)
+            .extract(&hir)
+            .longest_common_suffix()
+            .and_then(|suffix| suffix.last().copied())
+    } else {
+        None
+    };
+    Ok((matcher, width, suffix))
+}
+
+pub(crate) fn compile_pattern(
+    rule: &crate::TerminalTriggerMatch,
+    multiline: bool,
+) -> Result<(Regex, String, regex_syntax::hir::Hir), TerminalTriggerError> {
+    ensure_required("trigger.match.pattern", &rule.pattern, MAX_PATTERN_BYTES)?;
+    if multiline
+        && rule.mode == TerminalTriggerMatchMode::Literal
+        && rule.pattern.contains(['\r', '\n'])
+    {
+        return Err(TerminalTriggerError::InvalidHistory);
+    }
     let pattern = match rule.mode {
         TerminalTriggerMatchMode::Literal => regex::escape(&rule.pattern),
         TerminalTriggerMatchMode::Regex => rule.pattern.clone(),
     };
     let matcher = RegexBuilder::new(&pattern)
+        .multi_line(multiline)
         .case_insensitive(!rule.case_sensitive)
         .size_limit(MAX_COMPILED_REGEX_BYTES)
         .build()
         .map_err(|_| TerminalTriggerError::InvalidRegex)?;
     let hir = regex_syntax::ParserBuilder::new()
+        .multi_line(multiline)
         .case_insensitive(!rule.case_sensitive)
         .build()
         .parse(&pattern)
@@ -289,7 +391,7 @@ fn compile_matcher(
     } else {
         format!("(?i:{pattern})")
     };
-    Ok((matcher, candidate_pattern, hir.properties().maximum_len()))
+    Ok((matcher, candidate_pattern, hir))
 }
 
 fn validate_action(
@@ -300,11 +402,22 @@ fn validate_action(
         TerminalTriggerAction::SendText { text, .. } => {
             validate_template_field("action.text", text, captures)
         }
-        TerminalTriggerAction::RunQuickCommand { quick_command_id } => ensure_required(
-            "action.quickCommandId",
+        TerminalTriggerAction::RunQuickCommand {
             quick_command_id,
-            MAX_TRIGGER_ID_BYTES,
-        ),
+            bindings,
+        } => {
+            ensure_required(
+                "action.quickCommandId",
+                quick_command_id,
+                MAX_TRIGGER_ID_BYTES,
+            )?;
+            ensure_collection_len("action.bindings", bindings.len(), MAX_PROCESS_ARGUMENTS)?;
+            for (key, value) in bindings {
+                ensure_required("action.binding.name", key, MAX_TRIGGER_ID_BYTES)?;
+                validate_template_field("action.binding", value, captures)?;
+            }
+            Ok(())
+        }
         TerminalTriggerAction::LaunchLocalProcess { process } => {
             validate_process(process, captures)
         }
@@ -335,7 +448,9 @@ fn validate_click_action(
     action: &TerminalTriggerAction,
     captures: &HashSet<String>,
 ) -> Result<(), TerminalTriggerError> {
-    if action.is_interactive() {
+    if action.is_interactive()
+        || matches!(action,TerminalTriggerAction::RunQuickCommand{bindings,..} if !bindings.is_empty())
+    {
         return Err(TerminalTriggerError::InvalidTemplate);
     }
     validate_action(action, captures)
@@ -491,6 +606,7 @@ mod tests {
             name: "Test".to_string(),
             description: None,
             enabled: true,
+            previous: None,
             matcher: TerminalTriggerMatch {
                 pattern: pattern.to_string(),
                 mode,
@@ -531,6 +647,28 @@ mod tests {
         let error = validate_snapshot(&snapshot(rule)).unwrap_err();
         assert!(matches!(error, TerminalTriggerError::UnknownCapture(_)));
 
+        let mut rule = trigger(
+            "(?P<match>[0-9]+)(?:x)(?P<name>y)(z)",
+            TerminalTriggerMatchMode::Regex,
+        );
+        assert_eq!(
+            crate::variable_names(&rule.matcher).unwrap(),
+            ["match", "1", "name", "3"]
+        );
+        for text in ["${0}", "${4}", "${prev.match}"] {
+            rule.action = TerminalTriggerAction::SendText {
+                text: text.into(),
+                append_enter: false,
+            };
+            assert!(validate_snapshot(&snapshot(rule.clone())).is_err());
+        }
+        rule.action = TerminalTriggerAction::ShowTooltip {
+            text: "${1}".into(),
+        };
+        assert!(matches!(
+            validate_snapshot(&snapshot(rule)),
+            Err(TerminalTriggerError::UnknownCapture(_))
+        ));
         let invalid = trigger("(?P<secret>", TerminalTriggerMatchMode::Regex);
         let message = validate_snapshot(&snapshot(invalid))
             .unwrap_err()
@@ -550,6 +688,17 @@ mod tests {
         }
 
         let rule = trigger("ready", TerminalTriggerMatchMode::Literal);
+        for lines in [0, 101] {
+            let mut invalid = rule.clone();
+            invalid.previous = Some(crate::PreviousMatch {
+                lines,
+                matcher: rule.matcher.clone(),
+            });
+            assert!(matches!(
+                validate_snapshot(&snapshot(invalid)),
+                Err(TerminalTriggerError::InvalidHistory)
+            ));
+        }
         let duplicate = TerminalTriggersSnapshot {
             version: TERMINAL_TRIGGERS_SCHEMA_VERSION,
             triggers: vec![rule.clone(), rule],

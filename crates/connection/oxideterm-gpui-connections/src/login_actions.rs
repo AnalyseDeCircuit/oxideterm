@@ -1,5 +1,9 @@
 //! Login actions belong to a saved SSH profile, never to an SSH node or login credential.
 
+use crate::form_state::{
+    ConnectionFormDrawer, NewConnectionField, NewConnectionForm, NewConnectionTransport,
+    clear_connection_selection,
+};
 use oxideterm_connections::{ConnectionStore, LoginActions, LoginStep, SavedConnection};
 use oxideterm_i18n::I18n;
 use oxideterm_session_adapter::login::{LoginError, compile_steps, credentials};
@@ -7,22 +11,60 @@ use oxideterm_terminal::{
     SshSessionConfig,
     login::{Credential, Plan},
 };
+use oxideterm_terminal_triggers::LoginPattern;
 use zeroize::Zeroizing;
 
 #[derive(Clone)]
 pub struct LoginEditor {
     pub enabled: bool,
     pub timeout: String,
-    pub steps: Vec<LoginStep>,
+    pub steps: Vec<LoginDraft>,
+    pub variable_menu: bool,
     pub selected: usize,
     pub credentials: Vec<Credential>,
 }
 
-pub fn empty_step() -> LoginStep {
+#[derive(Clone)]
+pub struct LoginDraft {
+    step: LoginStep,
+    original_literal: Option<std::sync::Arc<Zeroizing<String>>>,
+    pub lookback: String,
+    pub history: oxideterm_terminal_triggers::PreviousMatch,
+    pub check_history: bool,
+}
+
+impl From<LoginStep> for LoginDraft {
+    fn from(mut step: LoginStep) -> Self {
+        let check_history = step.previous.is_some();
+        let history = step.previous.take().unwrap_or_default();
+        Self {
+            // Editing the host or reordering steps must not reinterpret a saved literal reply.
+            original_literal: (!step.template && LoginPattern::has_variables(&step.text))
+                .then(|| std::sync::Arc::new(Zeroizing::new(step.text.clone()))),
+            lookback: history.lines.to_string(),
+            history,
+            check_history,
+            step,
+        }
+    }
+}
+impl std::ops::Deref for LoginDraft {
+    type Target = LoginStep;
+    fn deref(&self) -> &LoginStep {
+        &self.step
+    }
+}
+impl std::ops::DerefMut for LoginDraft {
+    fn deref_mut(&mut self) -> &mut LoginStep {
+        &mut self.step
+    }
+}
+pub fn empty_step() -> LoginDraft {
     LoginStep {
         enter: true,
         ..Default::default()
     }
+    .into()
 }
 
 impl Default for LoginEditor {
@@ -32,7 +74,54 @@ impl Default for LoginEditor {
             timeout: "30".into(),
             steps: vec![empty_step()],
             selected: 0,
+            variable_menu: false,
             credentials: Vec::new(),
+        }
+    }
+}
+
+impl NewConnectionForm {
+    pub(crate) fn login_actions_open(&self) -> bool {
+        self.transport == NewConnectionTransport::Ssh
+            && self.active_drawer == Some(ConnectionFormDrawer::LoginActions)
+    }
+
+    pub(crate) fn blur_login_input(&mut self) {
+        self.login_editor.variable_menu = false;
+        self.field_focused = false;
+        // Returning to the main form must not reactivate an invisible step on Tab.
+        self.focused_field = NewConnectionField::Name;
+        clear_connection_selection(self);
+    }
+
+    pub(crate) fn toggle_login_variables(&mut self) {
+        let open = !self.login_editor.variable_menu;
+        if !self.field_focused || self.focused_field != NewConnectionField::LoginText {
+            self.blur_login_input();
+        }
+        self.login_editor.variable_menu = open;
+    }
+
+    pub(crate) fn cycle_login_input(&mut self, forward: bool) {
+        use NewConnectionField::*;
+        let current = self.field_focused.then_some(self.focused_field);
+        self.blur_login_input();
+        if !self.login_editor.enabled {
+            return;
+        }
+        let mut fields = vec![LoginTimeout, LoginExpect];
+        let step = self.login_editor.current();
+        if step.check_history {
+            fields.extend([LoginPreviousLines, LoginPreviousPattern]);
+        }
+        if step.credential_id.is_none() {
+            fields.push(LoginText);
+        }
+        if let Some(next) =
+            oxideterm_gpui_ui::confirm::FocusCycle::new(&fields).next(current, forward)
+        {
+            self.focused_field = next;
+            self.field_focused = true;
         }
     }
 }
@@ -47,20 +136,25 @@ impl LoginEditor {
             editor.enabled = actions.enabled;
             editor.timeout = actions.timeout_secs.to_string();
             if !actions.steps.is_empty() {
-                editor.steps.clone_from(&actions.steps);
+                editor.steps = actions
+                    .steps
+                    .iter()
+                    .cloned()
+                    .map(LoginDraft::from)
+                    .collect();
             }
         }
         editor
     }
 
-    pub fn current(&self) -> &LoginStep {
+    pub fn current(&self) -> &LoginDraft {
         &self.steps[self.selected]
     }
-    pub fn current_mut(&mut self) -> &mut LoginStep {
+    pub fn current_mut(&mut self) -> &mut LoginDraft {
         &mut self.steps[self.selected]
     }
 
-    pub fn save(&self, i18n: &I18n) -> Result<LoginActions, String> {
+    pub fn save(&self, i18n: &I18n) -> Result<(LoginActions, Option<String>), String> {
         // The text field is for menu choices, never a password store. Also
         // validate disabled drafts so toggling off cannot persist a password.
         if self.steps.iter().any(|s| {
@@ -72,10 +166,11 @@ impl LoginEditor {
         }
         if !self.enabled
             && self.steps.len() == 1
+            && !self.current().check_history
             && self.current().expect.is_empty()
             && self.current().text.is_empty()
         {
-            return Ok(LoginActions::default());
+            return Ok((LoginActions::default(), None));
         }
         let timeout_secs = self
             .timeout
@@ -87,12 +182,50 @@ impl LoginEditor {
         let actions = LoginActions {
             enabled: self.enabled,
             timeout_secs,
-            steps: self.steps.clone(),
+            steps: self
+                .steps
+                .iter()
+                .map(|draft| {
+                    let mut step = draft.step.clone();
+                    step.template = step.credential_id.is_none()
+                        && LoginPattern::has_variables(&step.text)
+                        && !draft
+                            .original_literal
+                            .as_ref()
+                            .is_some_and(|s| s.as_str() == step.text);
+                    if draft.check_history {
+                        let mut previous = draft.history.clone();
+                        previous.lines = draft.lookback.parse().unwrap_or_default();
+                        step.previous = Some(previous);
+                    }
+                    step
+                })
+                .collect(),
         };
-        if actions.enabled {
-            compile(&actions, &self.credentials, i18n)?;
+        let mut warning = None;
+        if actions.enabled
+            || actions
+                .steps
+                .iter()
+                .any(|s| s.template || s.previous.is_some())
+        {
+            let plan = compile(&actions, &self.credentials, i18n)?;
+            let literals = plan
+                .steps
+                .iter()
+                .flat_map(|step| step.literal_variables())
+                .collect::<std::collections::BTreeSet<_>>();
+            if !literals.is_empty() {
+                warning = Some(
+                    i18n.t("settings_view.terminal.triggers.literal_variables")
+                        .replace(
+                            "{{variables}}",
+                            &literals.into_iter().collect::<Vec<_>>().join(", "),
+                        ),
+                );
+            }
         }
-        Ok(actions)
+        Ok((actions, warning))
     }
 }
 

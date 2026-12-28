@@ -41,7 +41,7 @@ pub use template::{
     MAX_QUICK_COMMAND_ARGUMENTS, MAX_QUICK_COMMAND_EXPANDED_BYTES, PreparedQuickCommand,
     PreparedQuickCommandTarget, QuickCommandContextNeeds, QuickCommandContextValues,
     QuickCommandTargetContext, QuickCommandTemplateError, prepare_quick_command,
-    prepare_quick_command_draft, quick_command_can_run_non_interactively,
-    quick_command_has_runtime_substitutions, quick_command_target_match_fields,
-    validate_quick_command_template,
+    prepare_quick_command_draft, prepare_trigger_quick_command,
+    quick_command_can_run_non_interactively, quick_command_has_runtime_substitutions,
+    quick_command_target_match_fields, validate_quick_command_template,
 };

@@ -1311,6 +1311,13 @@ impl WorkspaceApp {
                 // receives committed text through the platform input pipeline.
                 return false;
             }
+            // Let a live composition finish first, then dismiss the variable menu before
+            // a multiline trigger field can accept Enter as a newline.
+            if owner == ActiveWindowModalOwner::TerminalTriggerEditor
+                && self.handle_trigger_navigation(&event.keystroke, cx)
+            {
+                return true;
+            }
             if self.handle_active_text_input_edit_shortcut(&event.keystroke, cx)
                 || self.handle_active_text_input_delete_selection(&event.keystroke, cx)
                 || self.handle_active_text_input_newline(&event.keystroke, cx)

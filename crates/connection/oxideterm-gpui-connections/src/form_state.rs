@@ -245,6 +245,10 @@ pub enum NewConnectionField {
     #[cfg(not(target_family = "wasm"))]
     LoginExpect,
     #[cfg(not(target_family = "wasm"))]
+    LoginPreviousPattern,
+    #[cfg(not(target_family = "wasm"))]
+    LoginPreviousLines,
+    #[cfg(not(target_family = "wasm"))]
     LoginText,
     #[cfg(not(target_family = "wasm"))]
     LoginTimeout,

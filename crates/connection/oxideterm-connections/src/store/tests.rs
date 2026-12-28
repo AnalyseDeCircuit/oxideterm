@@ -4535,6 +4535,16 @@ mod tests {
                 },
             ],
         };
+        let mut guarded = login.clone();
+        guarded.steps[0].template = true;
+        guarded.steps[0].text = "${match}".into();
+        let wire = serde_json::to_value(&guarded).unwrap();
+        assert_eq!(wire["enabled"], false);
+        assert_eq!(wire["steps"], serde_json::json!([]));
+        assert_eq!(
+            serde_json::from_value::<LoginActions>(wire).unwrap(),
+            guarded
+        );
         store
             .upsert_profile_with_login_actions(ssh, None, Some(login.clone()))
             .unwrap();

@@ -8,6 +8,7 @@ use oxideterm_ssh::NodeId;
 
 pub struct ConnectionSubmission {
     pub persisted: bool,
+    pub warning: Option<String>,
     pub effect: Option<ConnectionSubmissionEffect>,
 }
 
@@ -62,6 +63,7 @@ impl<T> ProfileSubmission<T> {
     ) -> ConnectionSubmission {
         ConnectionSubmission {
             persisted: self.persisted,
+            warning: None,
             effect: self.open.map(make_effect),
         }
     }
@@ -70,6 +72,7 @@ impl<T> ProfileSubmission<T> {
 fn effect(effect: ConnectionSubmissionEffect) -> ConnectionSubmission {
     ConnectionSubmission {
         persisted: false,
+        warning: None,
         effect: Some(effect),
     }
 }
@@ -295,6 +298,7 @@ impl ConnectionFlowEntity {
                 };
                 ConnectionSubmission {
                     persisted: true,
+                    warning: edit.warning,
                     effect: Some(SavedEdit { id: edit.id, next }),
                 }
             }
@@ -302,6 +306,7 @@ impl ConnectionFlowEntity {
                 self.submit_ssh_edit(store, i18n, true, cx)?;
                 ConnectionSubmission {
                     persisted: true,
+                    warning: None,
                     effect: Some(Duplicate {
                         status: i18n.t("sessionManager.toast.connection_duplicated"),
                     }),
@@ -318,7 +323,9 @@ impl ConnectionFlowEntity {
                     Some(node) => parent_prefix(node),
                     None => Ok(Vec::new()),
                 };
-                let handoff = self.persist_ssh(store, &router.runtime_store(), prefix, i18n, cx)?;
+                let mut handoff =
+                    self.persist_ssh(store, &router.runtime_store(), prefix, i18n, cx)?;
+                let warning = handoff.warning.take();
                 let next = if connect {
                     // Read the live route again at launch; the persisted prefix isn't a runtime lease.
                     let route = parent
@@ -335,6 +342,7 @@ impl ConnectionFlowEntity {
                 };
                 ConnectionSubmission {
                     persisted: true,
+                    warning,
                     effect: Some(next),
                 }
             }
