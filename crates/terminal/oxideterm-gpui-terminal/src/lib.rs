@@ -15,13 +15,13 @@ mod trzsz_worker;
 #[cfg(feature = "bench")]
 pub use app::TerminalPlaybackUpdateTimings;
 pub use app::{
-    BroadcastKey, LinePasteBroadcast, LinePasteBroadcastFactory, RoutedInputBroadcaster,
-    SharedTerminalSession, TerminalBroadcastInputKind, TerminalClipboardImage,
-    TerminalContextAction, TerminalCursorAnchor, TerminalCwdShellIntegrationStatus,
-    TerminalInputBroadcaster, TerminalInputInterceptor, TerminalInputInterceptorResult,
-    TerminalKeybindings, TerminalPane, TerminalPaneEvent, TerminalPluginTextAction,
-    TerminalSearchStatus, TerminalSerialAction, TerminalSerialStatus, TerminalShortcut,
-    TerminalTelnetAction, TerminalWorkingDirectorySource,
+    BroadcastKey, DirectorySyncStatus, LinePasteBroadcast, LinePasteBroadcastFactory,
+    RoutedInputBroadcaster, SharedTerminalSession, TerminalBroadcastInputKind,
+    TerminalClipboardImage, TerminalContextAction, TerminalCursorAnchor,
+    TerminalCwdShellIntegrationStatus, TerminalInputBroadcaster, TerminalInputInterceptor,
+    TerminalInputInterceptorResult, TerminalKeybindings, TerminalPane, TerminalPaneEvent,
+    TerminalPluginTextAction, TerminalSearchStatus, TerminalSerialAction, TerminalSerialStatus,
+    TerminalShortcut, TerminalTelnetAction, TerminalWorkingDirectorySource,
 };
 pub use app::{TerminalRenderedImage, TerminalRowTimestamp, TerminalRowTimestampStore};
 pub use background_cache::{

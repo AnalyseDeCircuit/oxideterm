@@ -599,9 +599,10 @@ pub fn terminal_cwd_snapshot_from_pane(
             Some(TerminalWorkingDirectorySource::ShellIntegration) => {
                 CurrentDirectorySource::ShellIntegration
             }
-            Some(TerminalWorkingDirectorySource::VisibleCommand) => {
-                CurrentDirectorySource::UserAction
-            }
+            Some(
+                TerminalWorkingDirectorySource::VisibleCommand
+                | TerminalWorkingDirectorySource::ConfirmedCommand,
+            ) => CurrentDirectorySource::UserAction,
             Some(TerminalWorkingDirectorySource::SessionDefault) => {
                 CurrentDirectorySource::SessionDefault
             }
@@ -622,9 +623,10 @@ pub fn terminal_cwd_snapshot_from_pane(
     }
     if let Some(cwd) = current_cwd {
         let source = match current_source {
-            Some(TerminalWorkingDirectorySource::VisibleCommand) => {
-                CurrentDirectorySource::UserAction
-            }
+            Some(
+                TerminalWorkingDirectorySource::VisibleCommand
+                | TerminalWorkingDirectorySource::ConfirmedCommand,
+            ) => CurrentDirectorySource::UserAction,
             Some(TerminalWorkingDirectorySource::SessionDefault) => {
                 CurrentDirectorySource::SessionDefault
             }

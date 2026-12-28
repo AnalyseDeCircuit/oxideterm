@@ -61,6 +61,7 @@ fn archive_cwd(pane: &TerminalPane, local_process: bool) -> Option<String> {
         pane.current_working_directory_source(),
         Some(
             TerminalWorkingDirectorySource::ShellIntegration
+                | TerminalWorkingDirectorySource::ConfirmedCommand
                 | TerminalWorkingDirectorySource::VisibleCommand
         )
     )

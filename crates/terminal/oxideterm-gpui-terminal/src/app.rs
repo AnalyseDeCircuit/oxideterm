@@ -235,6 +235,14 @@ pub enum TerminalWorkingDirectorySource {
     ShellIntegration,
     SessionDefault,
     VisibleCommand,
+    ConfirmedCommand,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DirectorySyncStatus {
+    Ready,
+    Busy,
+    PromptUnknown,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2365,6 +2373,15 @@ impl TerminalPane {
         cwd: String,
         cx: &mut Context<Self>,
     ) {
+        self.set_command_directory(cwd, TerminalWorkingDirectorySource::VisibleCommand, cx);
+    }
+
+    fn set_command_directory(
+        &mut self,
+        cwd: String,
+        source: TerminalWorkingDirectorySource,
+        cx: &mut Context<Self>,
+    ) {
         let cwd = cwd.trim();
         if cwd.is_empty() || cwd.chars().any(char::is_control) {
             return;
@@ -2372,7 +2389,7 @@ impl TerminalPane {
         // Workspace-owned directory actions only call this after selecting a
         // path that was already resolved by the active pane's directory scope.
         self.cwd = Some(cwd.to_string());
-        self.cwd_source = Some(TerminalWorkingDirectorySource::VisibleCommand);
+        self.cwd_source = Some(source);
         self.pending_cwd = None;
         cx.emit(TerminalPaneEvent::CurrentDirectoryChanged);
         cx.notify();
@@ -2440,18 +2457,60 @@ impl TerminalPane {
     }
 
     pub fn can_sync_working_directory(&self) -> bool {
-        // SFTP can target an unfocused pane. Only submit to a recognized empty
-        // shell prompt, never append to a draft or feed a foreground program.
-        let mode = self.terminal.lock().mode();
-        self.terminal_accepts_input()
-            && self.autosuggest_prompt_active
-            && self.history_input_available(mode)
-            && !self.input_tracker.untracked
-            && !self.input_tracker.recovered_from_screen
-            && self.input_tracker.value.is_empty()
-            && self.marked_text.is_none()
-            && self.paste_editor.is_none()
-            && self.tmux_prompt.is_none()
+        self.directory_sync_status() == DirectorySyncStatus::Ready
+    }
+
+    pub fn directory_sync_status(&self) -> DirectorySyncStatus {
+        use DirectorySyncStatus::*;
+        if self.input_tracker.untracked
+            || self.input_tracker.recovered_from_screen
+            || !self.input_tracker.value.is_empty()
+            || self.marked_text.is_some()
+            || self.paste_editor.is_some()
+            || self.tmux_prompt.is_some()
+            || self.line_paste_task.is_some()
+            || self
+                .login_notice
+                .as_ref()
+                .is_some_and(|notice| notice.active())
+            || self.ssh_reconnect_pending()
+        {
+            return Busy;
+        }
+        let ssh = self.session_kind == TerminalSessionKind::SshPty;
+        let terminal = self.terminal.lock();
+        let mode = terminal.mode();
+        if !self.terminal_accepts_input_with_interactive_state(terminal.is_interactive())
+            || terminal.shell_channel_owned()
+            || (ssh && !terminal.ssh_shell_started())
+            || !self.shell_input_safe(mode)
+        {
+            return Busy;
+        }
+        if self.autosuggest_prompt_active {
+            return Ready;
+        }
+        // A submitted command owns the channel until the shell returns it.
+        // Never override a known lifecycle with a line printed by a program.
+        if self.shell_integration_status.detected || self.pending_cwd.is_some() {
+            return Busy;
+        }
+        if !ssh
+            || !mode.contains(TermMode::BRACKETED_PASTE | TermMode::SHOW_CURSOR)
+            || self.last_terminal_activity.elapsed() < AI_PROMPT_QUIET
+            || self.last_terminal_activity <= self.last_terminal_input
+        {
+            return PromptUnknown;
+        }
+        // A hidden pane's last painted snapshot can predate its current input.
+        let snapshot =
+            terminal.snapshot_with_display_offset(0, self.snapshot.rows, Some(&self.snapshot));
+        drop(terminal);
+        if empty_ssh_directory_prompt(&snapshot) {
+            Ready
+        } else {
+            PromptUnknown
+        }
     }
 
     pub fn command_marks(&self) -> Vec<TerminalCommandMark> {
@@ -2564,8 +2623,11 @@ impl TerminalPane {
                 self.autosuggest_prompt_active || self.ssh_client_side_history_fallback_active()
             }
         };
-        prompt_available
-            && shell_history_input_mode(mode)
+        prompt_available && self.shell_input_safe(mode)
+    }
+
+    fn shell_input_safe(&self, mode: TermMode) -> bool {
+        shell_history_input_mode(mode)
             && !self.modem_prompt_active
             && self.modem_transfer.is_none()
             && !self.trzsz_prompt_active
@@ -5733,6 +5795,17 @@ impl TerminalPane {
                 self.cwd_source = None;
                 self.cwd_host = None;
                 self.pending_cwd = None;
+                // A replacement SSH shell must establish its own prompt before
+                // a directory action can use it, even if the old grid is retained.
+                self.reset_history_input();
+                self.autosuggest_input_start = None;
+                self.autosuggest_prompt_active = false;
+                self.shell_integration_status = ShellIntegrationStatus {
+                    detected: false,
+                    state: ShellIntegrationLifecycleState::Idle,
+                    integration_source: None,
+                    last_seen_at: None,
+                };
                 cx.emit(TerminalPaneEvent::CurrentDirectoryChanged);
                 self.title = String::new().into();
                 self.last_pty_resize = None;
@@ -8898,6 +8971,38 @@ mod tests {
         pane.update(cx, |pane, cx| {
             pane.test_accepts_input = true;
             assert!(!pane.can_sync_working_directory(), "unknown prompt");
+            assert_eq!(
+                pane.directory_sync_status(),
+                DirectorySyncStatus::PromptUnknown
+            );
+            pane.settings.command_marks_enabled = true;
+            for (exit, confirmed) in [(None, None), (Some(1), None), (Some(0), Some("/work"))] {
+                pane.set_pending_current_working_directory_from_terminal_action(
+                    "/work".into(),
+                    "cd /work".into(),
+                    cx,
+                );
+                assert_eq!(pane.confirmed_working_directory(), None);
+                pane.begin_command_mark(
+                    "cd /work",
+                    TerminalCommandMarkDetectionSource::CommandBar,
+                    cx,
+                )
+                .unwrap();
+                let mut mark = pane.command_marks.last().unwrap().clone();
+                mark.is_closed = true;
+                mark.closed_by = Some(TerminalCommandMarkClosedBy::ShellIntegration);
+                mark.exit_code = exit;
+                pane.handle_terminal_event(
+                    TerminalEvent::CommandMark(TerminalCommandMarkEvent::Closed(mark)),
+                    cx,
+                );
+                assert_eq!(
+                    pane.confirmed_working_directory(),
+                    confirmed,
+                    "exit: {exit:?}"
+                );
+            }
             pane.handle_terminal_event(
                 TerminalEvent::CwdChanged {
                     cwd: "/work".into(),
@@ -8922,6 +9027,7 @@ mod tests {
             }
             pane.observe_autosuggest_input_bytes(b"cat > output", cx);
             assert!(!pane.can_sync_working_directory(), "unfinished command");
+            assert_eq!(pane.directory_sync_status(), DirectorySyncStatus::Busy);
             pane.observe_autosuggest_input_bytes(b"\r", cx);
             assert!(
                 !pane.can_sync_working_directory(),

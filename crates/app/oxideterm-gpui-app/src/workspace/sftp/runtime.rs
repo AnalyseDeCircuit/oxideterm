@@ -1,5 +1,6 @@
 use super::*;
 use oxideterm_environment::CurrentDirectoryScope;
+use oxideterm_gpui_terminal::DirectorySyncStatus;
 
 use oxideterm_gpui_sftp::{sftp_open_presentation, sidebar_sftp_target};
 
@@ -228,14 +229,26 @@ impl WorkspaceApp {
         let Some(pane) = self.tab_host.read(cx).panes().get(&pane_id).cloned() else {
             return;
         };
-        if !pane.read(cx).can_sync_working_directory() {
-            self.push_sftp_toast(
-                self.i18n.t("sftp.toast.sync_terminal_busy"),
-                None,
-                TerminalNoticeVariant::Error,
-                cx,
-            );
-            return;
+        match pane.read(cx).directory_sync_status() {
+            DirectorySyncStatus::Ready => {}
+            DirectorySyncStatus::Busy => {
+                self.push_sftp_toast(
+                    self.i18n.t("sftp.toast.sync_terminal_busy"),
+                    None,
+                    TerminalNoticeVariant::Error,
+                    cx,
+                );
+                return;
+            }
+            DirectorySyncStatus::PromptUnknown => {
+                self.push_sftp_toast(
+                    self.i18n.t("sftp.toast.sync_prompt_unknown"),
+                    None,
+                    TerminalNoticeVariant::Warning,
+                    cx,
+                );
+                return;
+            }
         }
         // The SFTP path bar may still look focused after the terminal takes over.
         self.sftp_view().update(cx, |sftp, cx| {
@@ -294,10 +307,7 @@ impl WorkspaceApp {
             .settings()
             .sftp
             .follow_terminal_directory;
-        if !enabled
-            || !self.terminal_current_directory_awareness_enabled()
-            || !self.embedded_sftp_sidebar_is_visible(cx)
-        {
+        if !enabled || !self.embedded_sftp_sidebar_is_visible(cx) {
             return;
         }
         let _scope = self.enter_sftp_surface(SftpSurfaceId::Sidebar);
@@ -311,7 +321,26 @@ impl WorkspaceApp {
             self.embedded_sftp_target(cx).as_ref(),
             triggering_pane,
             || self.sftp_terminal_target_pane(cx),
-            |scope, pane| self.terminal_cwd_snapshot_for_pane(scope, pane, cx),
+            |pane_id| {
+                let pane = self.tab_host.read(cx).panes().get(&pane_id)?.read(cx);
+                let directory = pane
+                    .confirmed_working_directory()
+                    .filter(|_| self.terminal_current_directory_awareness_enabled());
+                // Only explicit opt-in warrants a hint, never a background
+                // directory event, a pending command or a focus transition.
+                if triggering_pane.is_none()
+                    && directory.is_none()
+                    && !pane.current_working_directory_is_pending()
+                {
+                    self.push_sftp_toast(
+                        self.i18n.t("sftp.toolbar.follow_terminal_directory_hint"),
+                        None,
+                        TerminalNoticeVariant::Default,
+                        cx,
+                    );
+                }
+                directory
+            },
         ) {
             self.set_sftp_path(SftpPane::Remote, path, cx);
         }

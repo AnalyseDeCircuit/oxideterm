@@ -228,7 +228,44 @@ impl TerminalPane {
         let Some(cwd) = cwd_after_simple_cd_command(command, self.cwd.as_deref()) else {
             return;
         };
-        self.set_current_working_directory_from_terminal_action(cwd, cx);
+        let source = self.command_directory_source(mark, &cwd);
+        self.set_command_directory(cwd, source, cx);
+    }
+
+    fn command_directory_source(
+        &self,
+        mark: &TerminalCommandMark,
+        path: &str,
+    ) -> TerminalWorkingDirectorySource {
+        // A selected path or a command closed without a status is a UI hint,
+        // not authority to navigate a remote browser. Resolve relative paths
+        // only against a directory already confirmed by this shell.
+        if mark.is_closed
+            && !mark.stale
+            && mark.closed_by == Some(TerminalCommandMarkClosedBy::ShellIntegration)
+            && mark.exit_code == Some(0)
+            && let Some(command) = mark.command.as_deref()
+            && cwd_after_simple_cd_command(command, self.confirmed_directory_base()).as_deref()
+                == Some(path)
+        {
+            return TerminalWorkingDirectorySource::ConfirmedCommand;
+        }
+        TerminalWorkingDirectorySource::VisibleCommand
+    }
+
+    fn confirmed_directory_base(&self) -> Option<&str> {
+        match self.cwd_source? {
+            TerminalWorkingDirectorySource::ShellIntegration
+            | TerminalWorkingDirectorySource::ConfirmedCommand => self.cwd.as_deref(),
+            _ => None,
+        }
+    }
+
+    pub fn confirmed_working_directory(&self) -> Option<&str> {
+        if self.pending_cwd.is_some() || self.terminal_exited || self.ssh_reconnect_pending() {
+            return None;
+        }
+        self.confirmed_directory_base()
     }
 
     fn apply_pending_cwd_from_closed_command_mark(
@@ -236,22 +273,22 @@ impl TerminalPane {
         mark: &TerminalCommandMark,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(pending) = self.pending_cwd.as_ref() else {
-            return false;
-        };
         let Some(command) = mark.command.as_deref().map(str::trim) else {
             return false;
         };
-        if command != pending.command {
+        let Some(pending) = self
+            .pending_cwd
+            .take_if(|pending| command == pending.command)
+        else {
             return false;
-        }
+        };
 
         if command_mark_allows_cwd_fallback(mark.exit_code) {
-            self.cwd = Some(pending.path.clone());
-            self.cwd_source = Some(TerminalWorkingDirectorySource::VisibleCommand);
+            let source = self.command_directory_source(mark, &pending.path);
+            self.set_command_directory(pending.path, source, cx);
+        } else {
+            cx.notify();
         }
-        self.pending_cwd = None;
-        cx.notify();
         true
     }
 
@@ -1639,6 +1676,51 @@ fn ai_idle_prompt(snapshot: &TerminalSnapshot) -> Option<zeroize::Zeroizing<Stri
     checked_ai_prompt(text)
 }
 
+fn empty_ssh_directory_prompt(snapshot: &TerminalSnapshot) -> bool {
+    let Some(prompt) = ai_idle_prompt(snapshot) else {
+        return false;
+    };
+    let Some(PromptIdentity::UserHost { host, suffix }) = prompt_identity(&prompt) else {
+        return false;
+    };
+    // Unlike read-only prompt observation, injecting a command must reject
+    // a wrapped draft, a right-hand edit and input ending in another '$'.
+    let row = &snapshot.lines[snapshot.cursor_row];
+    if row.wrapped
+        || snapshot.cursor_col > row.cells.len()
+        || (snapshot.cursor_col >= 2 && row.cells[snapshot.cursor_col - 2].ch.is_whitespace())
+        || (snapshot.cursor_row > 0 && snapshot.lines[snapshot.cursor_row - 1].wrapped)
+        || row
+            .cells
+            .iter()
+            .skip(snapshot.cursor_col)
+            .any(|cell| cell.ch != ' ' || !cell.zerowidth().is_empty())
+        || ssh_history_secret_prompt(&prompt)
+    {
+        return false;
+    }
+    let Some((user, machine)) = host.split_once('@') else {
+        return false;
+    };
+    if user.is_empty() || machine.is_empty() || machine.contains('@') {
+        return false;
+    }
+    let body = strip_leading_prompt_prefixes(&prompt);
+    let Some(prefix) = body.strip_suffix(suffix) else {
+        return false;
+    };
+    if prefix.contains(['$', '#', '%', '>', '<', ';', '|', '&']) {
+        return false;
+    }
+    if prefix.starts_with('[') {
+        return prefix.ends_with(']');
+    }
+    prefix
+        .strip_prefix(host)
+        .and_then(|s| s.strip_prefix(':'))
+        .is_some_and(|path| path.starts_with(['/', '~']))
+}
+
 fn checked_ai_prompt(mut text: zeroize::Zeroizing<String>) -> Option<zeroize::Zeroizing<String>> {
     let len = text.trim_end().len();
     text.truncate(len);
@@ -1814,5 +1896,20 @@ mod ai_prompt_return_tests {
         assert!(!unknown_start.returned(&python_repl, 2, Duration::from_secs(1), false));
         let menu_question = snapshot_with_row("Enter choice > ", 15, 14);
         assert!(!unknown_start.returned(&menu_question, 2, Duration::from_secs(1), false));
+        assert!(empty_ssh_directory_prompt(&conda_start));
+        assert!(empty_ssh_directory_prompt(&rhel_end));
+        assert!(!empty_ssh_directory_prompt(&menu_question));
+        assert!(!empty_ssh_directory_prompt(&python_repl));
+        let draft = "dev@host:~$ echo $";
+        assert!(!empty_ssh_directory_prompt(&snapshot_with_row(
+            draft,
+            draft.len(),
+            0
+        )));
+        assert!(!empty_ssh_directory_prompt(&snapshot_with_row(
+            "dev@host:~$   echo",
+            12,
+            0
+        )));
     }
 }

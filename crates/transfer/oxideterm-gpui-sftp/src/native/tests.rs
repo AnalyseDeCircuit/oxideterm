@@ -676,6 +676,24 @@ mod tests {
     #[test]
     fn terminal_directory_target_stays_on_the_file_browsers_server() {
         let node = NodeId::new("server-a");
+        let mut sidebar = SftpWorkspaceEntity::default();
+        sidebar.activate_view(SftpSurfaceId::Sidebar, SftpRemoteId::Node(node.clone()));
+        let follow = |trigger, directory| {
+            sidebar.follow_directory(
+                true,
+                &node,
+                Some(&node),
+                Some(trigger),
+                || Some(PaneId(3)),
+                |_| directory,
+            )
+        };
+        assert_eq!(follow(PaneId(4), Some("/wrong-pane")), None);
+        assert_eq!(follow(PaneId(3), None), None);
+        assert_eq!(
+            follow(PaneId(3), Some("/srv/logs")).as_deref(),
+            Some("/srv/logs")
+        );
         let recent = HashMap::from([
             (node.clone(), PaneId(1)),
             (NodeId::new("server-b"), PaneId(2)),

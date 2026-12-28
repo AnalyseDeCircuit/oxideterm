@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use oxideterm_environment::{CurrentDirectorySnapshot, CurrentDirectorySource};
 use oxideterm_ssh::SshConnectionRegistry;
 
 /// Borrow live endpoint maps only while resolving a request. Workers retain their own leases.
@@ -608,14 +607,14 @@ impl SftpWorkers<'_> {
     }
 }
 impl SftpWorkspaceEntity {
-    pub fn follow_directory(
+    pub fn follow_directory<'a>(
         &self,
         enabled: bool,
         node: &NodeId,
         target: Option<&NodeId>,
         trigger: Option<PaneId>,
         pane: impl FnOnce() -> Option<PaneId>,
-        snapshot: impl FnOnce(CurrentDirectoryScope, PaneId) -> Option<CurrentDirectorySnapshot>,
+        confirmed_directory: impl FnOnce(PaneId) -> Option<&'a str>,
     ) -> Option<String> {
         if target != Some(node) {
             return None;
@@ -624,11 +623,11 @@ impl SftpWorkspaceEntity {
         if trigger.is_some_and(|id| id != pane) {
             return None;
         }
-        let snapshot = snapshot(CurrentDirectoryScope::ssh_node(node.0.clone()), pane)?;
-        if snapshot.source() != CurrentDirectorySource::ShellIntegration {
+        let path = confirmed_directory(pane)?;
+        if path.trim().is_empty() || path.chars().any(char::is_control) {
             return None;
         }
-        self.auto_follow_path(enabled, node, snapshot.path())
+        self.auto_follow_path(enabled, node, path)
             .map(str::to_owned)
     }
     pub fn retire_sidebar(&mut self, target: Option<&NodeId>, cx: &mut Context<Self>) -> bool {
