@@ -126,7 +126,7 @@ pub use redis::{
     redis_value_text,
 };
 #[cfg(not(target_family = "wasm"))]
-pub use sampling::{SamplingStatus, SamplingTarget};
+pub use sampling::{MonitorDemand, SamplingSessions, SamplingStatus, SamplingTarget};
 pub use scheduled_task::{
     ResourceScheduledTask, ResourceScheduledTaskSnapshot, ResourceScheduledTaskStatus,
     ScheduledTaskActionAvailability, ScheduledTaskActionCommand, ScheduledTaskActionKind,

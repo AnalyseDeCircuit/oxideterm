@@ -386,7 +386,7 @@ impl HostToolsEntity {
         if !self.begin_tmux_confirm_exit(delay, cx) {
             return Vec::new();
         }
-        self.start_tmux_action(request, runtime, cx)
+        self.start_tmux_action(request, None, runtime, cx)
     }
 
     pub fn confirm_tmux_action_from_view(&mut self, delay: Duration, cx: &mut Context<Self>) {
@@ -404,6 +404,7 @@ impl HostToolsEntity {
     pub(crate) fn start_tmux_action(
         &mut self,
         request: HostTmuxActionRequest,
+        route: Option<&HostCaptureTarget>,
         runtime: HostToolsRuntime,
         cx: &mut Context<Self>,
     ) -> Vec<HostToolsNotice> {
@@ -436,13 +437,14 @@ impl HostToolsEntity {
             session_name,
             target_label,
         };
-        self.start_tmux_action_command(command, request, runtime, cx)
+        self.start_tmux_action_command(command, request, route, runtime, cx)
     }
 
     pub(crate) fn start_tmux_action_command(
         &mut self,
         command: zeroize::Zeroizing<String>,
         request: HostTmuxActionRun,
+        route: Option<&HostCaptureTarget>,
         runtime: HostToolsRuntime,
         cx: &mut Context<Self>,
     ) -> Vec<HostToolsNotice> {
@@ -452,6 +454,7 @@ impl HostToolsEntity {
             request,
             HOST_TMUX_ACTION_TIMEOUT,
             HOST_TMUX_ACTION_MAX_OUTPUT_SIZE,
+            route,
             runtime,
         );
         if !spawned {
@@ -575,7 +578,7 @@ impl HostToolsEntity {
             session_name: dialog.session_name,
             target_label: dialog.target_label,
         };
-        self.start_tmux_action_command(command, request, runtime, cx)
+        self.start_tmux_action_command(command, request, None, runtime, cx)
     }
 
     pub fn submit_tmux_input_from_view(&mut self, cx: &mut Context<Self>) {

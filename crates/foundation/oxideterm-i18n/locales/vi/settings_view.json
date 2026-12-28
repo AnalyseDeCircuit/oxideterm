@@ -1472,6 +1472,8 @@
         "description": "Chọn công cụ bật mặc định và chu kỳ làm mới. Bạn có thể điều chỉnh cho từng máy chủ ở thanh bên.",
         "monitor_interval": "Giám sát hệ thống",
         "monitor_interval_hint": "Chu kỳ lấy mẫu cho CPU, bộ nhớ, mạng và mức sử dụng ổ đĩa.",
+        "quick_monitor": "Giám sát nhanh",
+        "quick_monitor_hint": "Hiển thị mức sử dụng tài nguyên của máy SSH đang hoạt động trên thanh thiết bị đầu cuối. Nhấp chuột phải vào biểu tượng nhịp tim để điều chỉnh chu kỳ dùng chung với trình giám sát hệ thống.",
         "gpu_interval": "Giám sát GPU / NPU",
         "gpu_interval_hint": "Chu kỳ lấy mẫu cho các chỉ số GPU và NPU trực tiếp.",
         "processes_interval": "Tiến trình",

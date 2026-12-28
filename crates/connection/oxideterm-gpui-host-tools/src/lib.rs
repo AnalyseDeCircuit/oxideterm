@@ -117,6 +117,8 @@ use web_time::Instant;
 use window_text::render_lucide_icon;
 
 pub use entity::HostToolsEntity;
+#[cfg(not(target_family = "wasm"))]
+pub use entity::quick_monitor::{QuickMonitorAction, QuickMonitorBar};
 pub use events::{
     HostToolRefreshState, HostToolsEvent, HostToolsNotice, HostToolsWindowIntent,
     HostToolsWindowRequest, ScheduleActionNoticeKind,

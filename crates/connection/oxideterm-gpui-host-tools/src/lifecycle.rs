@@ -302,6 +302,8 @@ impl HostToolsEntity {
             // Runtime tabs only need pool and topology snapshots. Resource
             // samplers belong to the mounted Host Tools sidebar.
             if was_visible {
+                // Other views may need to resume their own sampling after the page releases it.
+                cx.notify();
                 let tool = self.active_tool();
                 if !self.resumed_read
                     && self.poll_in_flight(tool)
@@ -321,7 +323,7 @@ impl HostToolsEntity {
         }
 
         let connections = self.monitor_connection_ids();
-        let first = !self.selection_initialized();
+        let first = self.prepare_page_selection(cx);
         self.sync_live_connections(connections, sampling_config, runtime, cx);
         let resume = self.resume_read.take().is_some_and(|(id, tool)| {
             Some(id.as_str()) == self.selected_connection_id()

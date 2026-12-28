@@ -150,6 +150,7 @@ impl WorkspaceApp {
         let command = ai_host_tool_control(arguments)?;
         self.host_tools.update(cx, |host_tools, cx| {
             host_tools.execute_ai_action(
+                &node_id,
                 connection_id,
                 command.resource,
                 command.action,

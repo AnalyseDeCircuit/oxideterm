@@ -1472,6 +1472,8 @@
         "description": "设置各工具的默认启用状态和采集间隔。可在侧栏为单台主机单独调整。",
         "monitor_interval": "系统监控",
         "monitor_interval_hint": "CPU、内存、网络与磁盘指标的采样间隔。",
+        "quick_monitor": "快捷监控",
+        "quick_monitor_hint": "在终端底栏显示当前 SSH 主机的资源用量，沿用系统监控的采样间隔。右键心电图可单独调整。",
         "gpu_interval": "GPU / NPU 监控",
         "gpu_interval_hint": "实时 GPU 与 NPU 指标的采样间隔。",
         "processes_interval": "进程列表",

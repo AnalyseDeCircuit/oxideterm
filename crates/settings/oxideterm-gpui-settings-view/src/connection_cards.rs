@@ -132,6 +132,12 @@ impl SettingsControls<'_> {
                         |settings, enabled| settings.host_tools.monitor_enabled = enabled,
                     ),
                     row(
+                        "settings_view.connections.host_tools.quick_monitor",
+                        None,
+                        host_tools.quick_monitor_enabled,
+                        |settings, enabled| settings.host_tools.quick_monitor_enabled = enabled,
+                    ),
+                    row(
                         "settings_view.connections.host_tools.gpu_interval",
                         Some((
                             SettingsSelect::GpuSamplingInterval,

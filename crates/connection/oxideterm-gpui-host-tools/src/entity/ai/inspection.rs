@@ -62,6 +62,43 @@ impl HostToolsEntity {
         }
     }
 
+    fn ai_read_index(
+        &self,
+        node: &NodeId,
+        id: &str,
+        transport: &SshTransportIdentity,
+        resource: &str,
+    ) -> Option<usize> {
+        self.ai_reads.iter().position(|read| {
+            read.owner.node == *node
+                && read.owner.resource == resource
+                && read.owner.connection == id
+                && read.owner.transport == *transport
+        })
+    }
+
+    pub(super) fn node_schedule_task(
+        &self,
+        node: &NodeId,
+        id: &str,
+        transport: &SshTransportIdentity,
+        task_id: &str,
+    ) -> Option<ResourceScheduledTask> {
+        let HostBackend::Desktop(host) = &self.backend else {
+            return None;
+        };
+        if let Some(i) = self.ai_read_index(node, id, transport, "schedules") {
+            // Never substitute older panel metadata for a pending refresh or a removed task.
+            let snapshot: ResourceScheduledTaskSnapshot =
+                serde_json::from_slice(self.ai_reads[i].reply.get()?).ok()?;
+            return snapshot.entries.into_iter().find(|task| task.id == task_id);
+        }
+        if !host.owns_page_snapshot(node, id, transport) {
+            return None;
+        }
+        self.page_schedule_task(id, task_id)
+    }
+
     /// Return the last snapshot synchronously. An accepted refresh supplies a
     /// subsequent inspection, including when the user is looking at another host.
     pub fn inspect_ai_node(
@@ -89,24 +126,13 @@ impl HostToolsEntity {
             .handle
             .transport_identity()
             .ok_or("The selected SSH transport is unavailable.")?;
-        let index = self.ai_reads.iter().position(|read| {
-            read.owner.node == *node
-                && read.owner.resource == resource
-                && read.owner.connection == id
-                && read.owner.transport == transport
-        });
+        let index = self.ai_read_index(node, &id, &transport, resource);
         let cached = index
             .and_then(|i| self.ai_reads[i].reply.get())
             .and_then(|bytes| serde_json::from_slice(bytes).ok());
         let snapshot = cached.unwrap_or_else(|| {
             // Only consult panel data owned by this exact route and policy.
-            if host
-                .page_transport
-                .as_ref()
-                .is_some_and(|(owner, t)| owner == &id && t == &transport)
-                && router.node_id_for_connection(&id).as_ref() == Some(node)
-                && settings == self.monitoring
-            {
+            if host.owns_page_snapshot(node, &id, &transport) && settings == self.monitoring {
                 self.ai_snapshot(&id, resource)
             } else {
                 Value::Null
@@ -311,6 +337,98 @@ fn parse(resource: &str, output: &str, gpu: bool) -> Option<Value> {
         *message = Value::String("<redacted>".into());
     }
     Some(value)
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn schedule_action_uses_the_requesting_nodes_refresh(cx: &mut gpui::TestAppContext) {
+    use oxideterm_ssh::{ConnectionConsumer, ConnectionState, RemoteEnvInfo, SshConfig};
+    // Park the executor so the test can deliver an inspection without running SSH commands.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let registry = SshConnectionRegistry::default();
+    let router = NodeRouter::new(registry.clone());
+    let node = NodeId::new("requester");
+    let page = NodeId::new("sidebar");
+    let handle = registry.acquire(
+        SshConfig::default(),
+        ConnectionConsumer::NodeRouter(node.0.clone()),
+    );
+    let id = handle.connection_id();
+    handle.set_physical(Arc::new("original"));
+    handle.set_remote_env(RemoteEnvInfo {
+        os_type: "Linux".into(),
+        ..RemoteEnvInfo::unknown()
+    });
+    registry.mark_state(id, ConnectionState::Active).unwrap();
+    for owner in [&node, &page] {
+        router.upsert_node(owner.clone(), SshConfig::default());
+        router.bind_connection(owner, id).unwrap();
+    }
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    let host = cx.new(|cx| HostToolsEntity::new(tx, rx, registry, cx));
+    host.update(cx, |host, cx| {
+        host.set_ssh_consumer_context(router, Arc::new(crate::entity::tests::NoPrompts));
+        host.lifecycle_runtime = Some(runtime.handle().clone());
+        host.select_connection(id.into(), None, cx);
+        host.sync_page_transport(cx);
+        assert_eq!(host.node_for_connection(id).as_ref(), Some(&page));
+        let (_, accepted) = host
+            .inspect_ai_node(&node, "schedules", true, runtime.handle())
+            .unwrap();
+        assert!(accepted);
+        let snapshot = parse(
+            "schedules",
+            concat!(
+                "===SCHEDULED_TASKS===\n__OXIDE_SCHEDULE_CAPABILITY__\tfull\tlinux_systemd\n",
+                "ROW\tbackup.timer\tBackup\tsystemd\tdaily\t-\troot\t",
+                "yes\tyes\t-\t-\t-\t-\trequester.service\n",
+                "ROW\tweekly\tWeekly\tcron\tweekly\t-\tuser\tyes\tyes\t-\t-\t-\t-\t-\n",
+                "===SCHEDULED_TASKS_END==="
+            ),
+            false,
+        )
+        .unwrap();
+        let bytes = Zeroizing::new(serde_json::to_vec(&snapshot).unwrap());
+        assert!(host.ai_reads[0].reply.set(bytes).is_ok());
+        host.execute_ai_action(
+            &node,
+            id.into(),
+            "schedule",
+            "run",
+            "backup.timer",
+            None,
+            cx,
+        )
+        .unwrap();
+        assert_eq!(
+            host.host_schedules.action_running.take().unwrap().unit,
+            "requester.service"
+        );
+        assert_eq!(
+            host.execute_ai_action(&node, id.into(), "schedule", "enable", "weekly", None, cx),
+            Err("The scheduled task action is unsupported or invalid.".into())
+        );
+        assert!(host.host_schedules.action_running.is_none());
+        handle.set_physical(Arc::new("replacement"));
+        handle.set_remote_env(RemoteEnvInfo {
+            os_type: "Linux".into(),
+            ..RemoteEnvInfo::unknown()
+        });
+        assert_eq!(
+            host.execute_ai_action(
+                &node,
+                id.into(),
+                "schedule",
+                "run",
+                "backup.timer",
+                None,
+                cx
+            ),
+            Err("Refresh scheduled tasks before controlling this task.".into())
+        );
+    });
 }
 
 #[test]

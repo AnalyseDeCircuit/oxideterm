@@ -1472,6 +1472,8 @@
         "description": "Varsayılan olarak hangi araçların etkin olacağını ve yenileme sıklığını seçin. Bu ayarları kenar çubuğundan sunucu bazında geçersiz kılabilirsiniz.",
         "monitor_interval": "Sistem İzleyici",
         "monitor_interval_hint": "CPU, bellek, ağ ve disk kullanımı için örnekleme aralığı.",
+        "quick_monitor": "Hızlı izleme",
+        "quick_monitor_hint": "Etkin SSH sunucusunun kaynak kullanımını terminal çubuğunda gösterir. Sistem izleyicisiyle ortak örnekleme aralığını değiştirmek için nabız simgesine sağ tıklayın.",
         "gpu_interval": "GPU / NPU İzleyici",
         "gpu_interval_hint": "Canlı GPU ve NPU ölçümleri için örnekleme aralığı.",
         "processes_interval": "İşlemler",

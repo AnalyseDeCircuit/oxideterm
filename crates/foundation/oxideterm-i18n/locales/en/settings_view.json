@@ -1487,6 +1487,8 @@
         "description": "Choose which tools are enabled by default and how often they refresh. Override these settings per host in the sidebar.",
         "monitor_interval": "System Monitor",
         "monitor_interval_hint": "Sampling interval for CPU, memory, network, and disk usage.",
+        "quick_monitor": "Quick monitor",
+        "quick_monitor_hint": "Show resource usage for the active SSH host in the terminal bar. Right-click the pulse icon to adjust the interval shared with System Monitor.",
         "gpu_interval": "GPU / NPU Monitor",
         "gpu_interval_hint": "Sampling interval for live GPU and NPU metrics.",
         "processes_interval": "Processes",

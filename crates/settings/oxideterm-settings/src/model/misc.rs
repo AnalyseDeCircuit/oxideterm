@@ -679,6 +679,8 @@ impl<'de> Deserialize<'de> for DiagnosticsSettings {
 pub struct HostToolsSettings {
     #[serde(default = "default_host_tool_enabled")]
     pub monitor_enabled: bool,
+    #[serde(default)]
+    pub quick_monitor_enabled: bool,
     #[serde(default = "default_host_tool_enabled")]
     pub gpu_enabled: bool,
     #[serde(default = "default_host_tool_enabled")]
@@ -752,6 +754,7 @@ impl Default for HostToolsSettings {
         Self {
             // Existing installations keep their current behavior until the user opts out.
             monitor_enabled: true,
+            quick_monitor_enabled: false,
             gpu_enabled: true,
             processes_enabled: true,
             services_enabled: true,
@@ -1223,7 +1226,7 @@ mod misc_tests {
     }
 
     #[test]
-    fn absent_host_tool_settings_enable_tools_without_overriding_explicit_flags() {
+    fn host_tool_defaults_respect_explicit_flags_and_keep_quick_monitor_opt_in() {
         for monitor_enabled in [None, Some(false)] {
             let mut value = PersistedSettings::default().to_value();
             value.as_object_mut().unwrap().remove("hostTools");
@@ -1233,6 +1236,7 @@ mod misc_tests {
             let restored: PersistedSettings = serde_json::from_value(value).unwrap();
             let tools = restored.host_tools;
             assert_eq!(tools.monitor_enabled, monitor_enabled.unwrap_or(true));
+            assert!(!tools.quick_monitor_enabled);
             assert_eq!(
                 [
                     tools.gpu_enabled,
@@ -1249,6 +1253,17 @@ mod misc_tests {
                 [true; 10]
             );
         }
+        let mut defaults: HostToolsSettings =
+            serde_json::from_str(r#"{"quickMonitorEnabled":true,"monitorEnabled":false}"#).unwrap();
+        assert!(defaults.quick_monitor_enabled);
+        let overrides: crate::HostToolOverrides = serde_json::from_str(
+            r#"{"quick_monitor":{"enabled":false},"monitor":{"interval_secs":5}}"#,
+        )
+        .unwrap();
+        overrides.apply_to(&mut defaults);
+        assert!(!defaults.quick_monitor_enabled);
+        assert!(!defaults.monitor_enabled);
+        assert_eq!(defaults.monitor_sampling_interval_secs, 5);
     }
 
     #[test]

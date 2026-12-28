@@ -1487,6 +1487,8 @@
         "description": "Escolha quais ferramentas ficam ativas por padrão e seus intervalos de atualização. Ajuste cada host na barra lateral.",
         "monitor_interval": "Monitor do sistema",
         "monitor_interval_hint": "Intervalo de coleta para CPU, memória, rede e uso de disco.",
+        "quick_monitor": "Monitor rápido",
+        "quick_monitor_hint": "Mostra o uso de recursos do host SSH ativo na barra do terminal. Clique com o botão direito no ícone de pulso para ajustar o intervalo compartilhado com o monitor do sistema.",
         "gpu_interval": "Monitor de GPU / NPU",
         "gpu_interval_hint": "Intervalo de coleta para métricas de GPU e NPU em tempo real.",
         "processes_interval": "Processos",

@@ -1487,6 +1487,8 @@
         "description": "Choisissez les outils activés par défaut et leur fréquence d’actualisation. Ajustez ces réglages pour chaque hôte dans la barre latérale.",
         "monitor_interval": "Moniteur système",
         "monitor_interval_hint": "Intervalle d'échantillonnage pour le CPU, la mémoire, le réseau et les disques.",
+        "quick_monitor": "Suivi rapide",
+        "quick_monitor_hint": "Affiche les ressources de l’hôte SSH actif dans la barre du terminal. Un clic droit sur le tracé permet de régler l’intervalle commun avec le moniteur système.",
         "gpu_interval": "Moniteur GPU / NPU",
         "gpu_interval_hint": "Intervalle d'échantillonnage pour les métriques GPU et NPU en direct.",
         "processes_interval": "Processus",

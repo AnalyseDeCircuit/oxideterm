@@ -420,12 +420,13 @@ impl HostToolsEntity {
         if !self.begin_schedule_confirm_exit(delay, cx) {
             return Vec::new();
         }
-        self.start_schedule_action(request, runtime, cx)
+        self.start_schedule_action(request, None, runtime, cx)
     }
 
     pub(crate) fn start_schedule_action(
         &mut self,
         request: HostScheduleActionRequest,
+        route: Option<&HostCaptureTarget>,
         runtime: HostToolsRuntime,
         cx: &mut Context<Self>,
     ) -> Vec<HostToolsNotice> {
@@ -442,6 +443,7 @@ impl HostToolsEntity {
             request,
             HOST_SCHEDULE_ACTION_TIMEOUT,
             HOST_SCHEDULE_ACTION_MAX_OUTPUT_SIZE,
+            route,
             runtime,
         );
         if !spawned {

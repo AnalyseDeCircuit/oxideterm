@@ -1472,6 +1472,8 @@
         "description": "Pilih alat yang diaktifkan secara bawaan beserta frekuensi pembaruannya. Pengaturan ini dapat ditimpa per host di bilah samping.",
         "monitor_interval": "Monitor Sistem",
         "monitor_interval_hint": "Interval pengambilan sampel untuk penggunaan CPU, memori, jaringan, dan disk.",
+        "quick_monitor": "Monitor cepat",
+        "quick_monitor_hint": "Tampilkan penggunaan sumber daya host SSH aktif di bilah terminal. Klik kanan ikon denyut untuk mengatur interval yang juga digunakan oleh monitor sistem.",
         "gpu_interval": "Monitor GPU / NPU",
         "gpu_interval_hint": "Interval pengambilan sampel untuk metrik GPU dan NPU secara langsung.",
         "processes_interval": "Proses",

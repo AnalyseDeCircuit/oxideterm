@@ -39,6 +39,7 @@ pub fn local_host_os_type() -> &'static str {
 /// Where one Host Tools capture or action runs.
 pub enum HostCommandTarget {
     Ssh(SshConnectionHandle),
+    SshAction(SshConnectionHandle, oxideterm_ssh::SshTransportIdentity),
     SshSnapshot(SshConnectionHandle, Arc<oxideterm_ssh::SshSnapshotShell>),
     Local,
 }
@@ -71,15 +72,16 @@ impl HostCommandTarget {
         max_output_size: usize,
         report: &mut oxideterm_ssh::SshSnapshotDiagnostics,
     ) -> Result<SshCommandOutput, HostCaptureFailure> {
-        let (handle, shell) = match self {
-            Self::Ssh(handle) => (handle, None),
-            Self::SshSnapshot(handle, shell) => (handle, Some(shell.as_ref())),
+        let (handle, shell, expected) = match self {
+            Self::Ssh(handle) => (handle, None, None),
+            Self::SshAction(handle, transport) => (handle, None, Some(transport)),
+            Self::SshSnapshot(handle, shell) => (handle, Some(shell.as_ref()), None),
             Self::Local => {
                 return run_local_command_capture(command, timeout, max_output_size).await;
             }
         };
         handle
-            .capture_snapshot_observed(shell, command, timeout, max_output_size, report)
+            .capture_command_observed(shell, expected, command, timeout, max_output_size, report)
             .await
             .map_err(Into::into)
     }
@@ -113,6 +115,7 @@ impl HostCommandTarget {
     ) -> Result<SshSecretCommandOutput, HostCaptureFailure> {
         let handle = match self {
             Self::Ssh(handle) | Self::SshSnapshot(handle, _) => handle,
+            Self::SshAction(..) => return Err(HostCaptureFailure::NotSubmitted),
             Self::Local => {
                 return run_local_secret_capture_with_stdin(
                     command,

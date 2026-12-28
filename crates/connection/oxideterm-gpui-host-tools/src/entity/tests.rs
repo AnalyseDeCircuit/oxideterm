@@ -384,7 +384,8 @@ fn filesystem_panel_routes_search_edits_only_while_focused(cx: &mut TestAppConte
     });
 }
 
-struct VisibilityCountingSampler {
+#[derive(Default)]
+pub(super) struct VisibilityCountingSampler {
     shell_open_count: Arc<AtomicUsize>,
     shell_close_count: Arc<AtomicUsize>,
 }
@@ -683,6 +684,174 @@ fn visibility_preserves_only_monitor_metrics_across_window_occlusion(cx: &mut Te
     });
 }
 
+pub(super) struct NoPrompts;
+impl SshPromptHandler for NoPrompts {
+    fn keyboard_interactive(
+        &self,
+        _: oxideterm_ssh::KeyboardInteractivePromptRequest,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<
+                    Output = Result<
+                        oxideterm_ssh::KeyboardInteractiveResponses,
+                        oxideterm_ssh::SshPromptError,
+                    >,
+                > + Send
+                + '_,
+        >,
+    > {
+        unreachable!("sampling must not prompt")
+    }
+}
+
+#[gpui::test]
+fn quick_monitor_isolates_pooled_nodes_and_rejects_stale_schedule_actions(cx: &mut TestAppContext) {
+    use oxideterm_connection_monitor::{ProfilerUpdate, parse_scheduled_task_snapshot};
+    use oxideterm_settings::{HostToolChange, HostToolId};
+
+    // Keep commands parked so the assertions inspect admission without executing them.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let registry = SshConnectionRegistry::default();
+    let router = NodeRouter::new(registry.clone());
+    let first = NodeId::new("first");
+    let second = NodeId::new("second");
+    let handle = registry.acquire(
+        SshConfig::default(),
+        ConnectionConsumer::NodeRouter(first.0.clone()),
+    );
+    let id = handle.connection_id();
+    let connect = |name: &'static str| {
+        handle.set_physical(Arc::new(name));
+        handle.set_remote_env(RemoteEnvInfo {
+            os_type: "Linux".into(),
+            ..RemoteEnvInfo::unknown()
+        });
+    };
+    connect("original");
+    registry
+        .mark_state(id, oxideterm_ssh::ConnectionState::Active)
+        .unwrap();
+    let bind = |node: &NodeId| {
+        router.upsert_node(node.clone(), SshConfig::default());
+        router.bind_connection(node, id).unwrap();
+    };
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    let host = cx.new(|cx| HostToolsEntity::new(tx, rx, registry, cx));
+    host.update(cx, |host, cx| {
+        host.set_ssh_consumer_context(router.clone(), Arc::new(NoPrompts));
+        host.select_connection(id.into(), None, cx);
+        host.update_lifecycle(
+            HostToolsVisibility::VisibleSidebar,
+            Default::default(),
+            Default::default(),
+            runtime.handle().clone(),
+            true,
+            cx,
+        );
+        let record = |host: &HostToolsEntity, timestamp, cpu| {
+            let mut metrics = ResourceMetrics::empty(timestamp, MetricsSource::Full);
+            metrics.cpu_percent = Some(cpu);
+            assert!(host.profiler_registry.record_metrics(ProfilerUpdate {
+                connection_id: id.into(),
+                metrics
+            }));
+        };
+        record(host, 1000, 12.);
+        bind(&first);
+        host.refresh_lifecycle_tick(cx);
+        assert_eq!(host.profiler_registry.latest(id), None);
+        record(host, 2000, 43.);
+        bind(&second);
+        assert_eq!(router.node_id_for_connection(id).as_ref(), Some(&second));
+        let inspect = |host: &mut HostToolsEntity, node| {
+            host.inspect_ai_node(node, "overview", false, runtime.handle())
+                .unwrap()
+                .0
+        };
+        assert_eq!(inspect(host, &first)["cpuPercent"], 43.);
+        assert_eq!(inspect(host, &second), serde_json::Value::Null);
+        assert!(host.select_terminal_monitor(&second, id, cx));
+        host.sync_selected_sampling(cx);
+        assert_eq!(inspect(host, &second), serde_json::Value::Null);
+
+        // The action must remain tied to the transport that supplied its service unit.
+        host.host_schedules.snapshot_connection_id = Some(id.into());
+        host.host_schedules.snapshot = Some(parse_scheduled_task_snapshot(concat!(
+            "===SCHEDULED_TASKS===\n__OXIDE_SCHEDULE_CAPABILITY__\tfull\tlinux_systemd\n",
+            "ROW\tbackup.timer\tBackup\tsystemd\tdaily\t-\troot\t",
+            "yes\tyes\t-\t-\t-\t-\tbackup.service\n",
+            "===SCHEDULED_TASKS_END==="
+        )));
+        let run = |host: &mut HostToolsEntity, node: &NodeId, cx: &mut Context<HostToolsEntity>| {
+            host.execute_ai_action(node, id.into(), "schedule", "run", "backup.timer", None, cx)
+        };
+        assert_eq!(
+            run(host, &first, cx),
+            Err("Refresh scheduled tasks before controlling this task.".into())
+        );
+        assert!(host.host_schedules.action_running.is_none());
+        run(host, &second, cx).unwrap();
+        assert_eq!(
+            host.host_schedules.action_running.take().unwrap().unit,
+            "backup.service"
+        );
+        host.update_lifecycle(
+            HostToolsVisibility::Hidden,
+            Default::default(),
+            Default::default(),
+            runtime.handle().clone(),
+            false,
+            cx,
+        );
+        connect("replacement");
+        assert_eq!(
+            run(host, &second, cx),
+            Err("Refresh scheduled tasks before controlling this task.".into())
+        );
+        assert!(host.host_schedules.action_running.is_none());
+
+        // The same PID could identify a different process after reconnect.
+        let signal = |host: &mut HostToolsEntity, cx: &mut Context<HostToolsEntity>| {
+            host.execute_ai_action(&second, id.into(), "process", "signal", "42", None, cx)
+        };
+        assert_eq!(
+            signal(host, cx),
+            Err("The Host Tools connection is unavailable.".into())
+        );
+        assert!(host.host_process_actions.running.is_none());
+        host.sync_page_transport(cx);
+        signal(host, cx).unwrap();
+        assert_eq!(
+            host.host_process_actions.running.as_ref().unwrap().pid,
+            "42"
+        );
+
+        router
+            .runtime_store()
+            .update_temporary_host_tool(
+                &first,
+                id,
+                HostToolId::Container,
+                HostToolChange::Enabled(Some(false)),
+            )
+            .unwrap();
+        assert_eq!(
+            host.execute_ai_action(
+                &first,
+                id.into(),
+                "docker",
+                "restart",
+                "abc123def456",
+                None,
+                cx
+            ),
+            Err("The requested Host Tool is disabled".into())
+        );
+    });
+}
+
 #[gpui::test]
 fn visibility_stops_page_samplers_but_keeps_reliable_actions_and_node_owner(
     cx: &mut TestAppContext,
@@ -761,25 +930,6 @@ fn visibility_stops_page_samplers_but_keeps_reliable_actions_and_node_owner(
         entity.refresh_lifecycle_tick(cx);
         assert!(entity.last_pool_refresh.is_some());
         assert!(entity.lifecycle_refresh_task.is_some());
-        struct NoPrompts;
-        impl SshPromptHandler for NoPrompts {
-            fn keyboard_interactive(
-                &self,
-                _: oxideterm_ssh::KeyboardInteractivePromptRequest,
-            ) -> std::pin::Pin<
-                Box<
-                    dyn std::future::Future<
-                            Output = Result<
-                                oxideterm_ssh::KeyboardInteractiveResponses,
-                                oxideterm_ssh::SshPromptError,
-                            >,
-                        > + Send
-                        + '_,
-                >,
-            > {
-                unreachable!("sampling must not prompt")
-            }
-        }
         entity.set_ssh_consumer_context(router.clone(), Arc::new(NoPrompts));
         // An explicit request is not a page refresh. Neither the hidden sidebar
         // nor a different selected host/provider may redirect it.
@@ -1111,6 +1261,7 @@ fn docker_actions_reject_missing_hosts_and_ignore_superseded_results(cx: &mut Te
         assert!(
             entity
                 .execute_ai_action(
+                    &NodeId::new("missing"),
                     "missing".into(),
                     "docker",
                     "restart",
@@ -1125,7 +1276,7 @@ fn docker_actions_reject_missing_hosts_and_ignore_superseded_results(cx: &mut Te
         entity.host_docker_operations.action_running = Some(old.clone());
         // The guard also covers AI-triggered actions, which never open a dialog.
         assert_eq!(
-            entity.start_docker_action(action_request.clone(), runtime.handle().clone(), cx),
+            entity.start_docker_action(action_request.clone(), None, runtime.handle().clone(), cx),
             vec![HostToolsNotice::DockerActionAlreadyRunning]
         );
         entity.select_connection("other".into(), None, cx);

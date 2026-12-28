@@ -1487,6 +1487,8 @@
         "description": "Elige qué herramientas se activan de forma predeterminada y su frecuencia de actualización. Puedes ajustar cada host en la barra lateral.",
         "monitor_interval": "Monitor del sistema",
         "monitor_interval_hint": "Intervalo de muestreo para CPU, memoria, red y uso de disco.",
+        "quick_monitor": "Monitor rápido",
+        "quick_monitor_hint": "Muestra el uso de recursos del host SSH activo en la barra del terminal. Haz clic derecho en el icono de pulso para ajustar el intervalo compartido con el monitor del sistema.",
         "gpu_interval": "Monitor de GPU / NPU",
         "gpu_interval_hint": "Intervalo de muestreo para métricas de GPU y NPU en tiempo real.",
         "processes_interval": "Procesos",

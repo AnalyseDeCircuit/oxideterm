@@ -1487,6 +1487,8 @@
         "description": "Legen Sie die standardmäßig aktiven Werkzeuge und ihre Intervalle fest. In der Seitenleiste können Sie die Werte pro Host ändern.",
         "monitor_interval": "Systemmonitor",
         "monitor_interval_hint": "Abfrageintervall für CPU-, Speicher-, Netzwerk- und Datenträgerauslastung.",
+        "quick_monitor": "Schnellmonitor",
+        "quick_monitor_hint": "Zeigt die Auslastung des aktiven SSH-Hosts in der Terminalleiste. Das gemeinsame Intervall mit dem Systemmonitor lässt sich per Rechtsklick auf das Pulssymbol ändern.",
         "gpu_interval": "GPU- / NPU-Monitor",
         "gpu_interval_hint": "Abfrageintervall für Live-GPU- und NPU-Metriken.",
         "processes_interval": "Prozesse",

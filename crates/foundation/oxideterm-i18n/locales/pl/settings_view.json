@@ -1502,6 +1502,8 @@
         "description": "Wybierz, które narzędzia są domyślnie włączone i jak często się odświeżają. Ustawienia można nadpisać dla każdego hosta na pasku bocznym.",
         "monitor_interval": "Monitor systemu",
         "monitor_interval_hint": "Interwał próbkowania użycia CPU, pamięci, sieci i dysku.",
+        "quick_monitor": "Szybki podgląd",
+        "quick_monitor_hint": "Pokazuje zużycie zasobów aktywnego hosta SSH na pasku terminala. Kliknij prawym przyciskiem ikonę pulsu, aby ustawić wspólny interwał z monitorem systemu.",
         "gpu_interval": "Monitor GPU / NPU",
         "gpu_interval_hint": "Interwał próbkowania metryk GPU i NPU na żywo.",
         "processes_interval": "Procesy",

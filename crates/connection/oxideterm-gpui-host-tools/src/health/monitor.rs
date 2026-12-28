@@ -11,9 +11,10 @@ use oxideterm_connection_monitor::{
 };
 
 mod charts;
+pub(crate) use charts::usage_value_color;
 use charts::{
     hero_value_color, render_cpu_core_cell, render_cpu_hero_sparkline, render_network_area_chart,
-    render_stacked_memory_bar, render_usage_bar, usage_value_color,
+    render_stacked_memory_bar, render_usage_bar,
 };
 
 const MONITOR_DUAL_HERO_MIN_WIDTH: f32 = 250.0;
@@ -160,43 +161,16 @@ impl HostToolsEntity {
         render: &MonitorRenderContext,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        use oxideterm_ssh::{CommandChannelState::*, RemoteEnvFailure};
-
         let id = self.selected_connection_id()?;
         let state = self.tool_channel_state(id);
         // The channel gates the power control. OS detection only gates an enabled tool.
-        if state == Available
+        if state == oxideterm_ssh::CommandChannelState::Available
             && (!self.active_tool().monitoring_enabled(&self.monitoring) || !self.commands_paused())
         {
             return None;
         }
         let handle = self.page_command_handle();
-        let diagnostics = handle
-            .as_ref()
-            .is_some_and(|h| h.remote_env_diagnostics().is_some());
-        let (reason, failed) = match state {
-            Disabled => ("profiler.probe.disabled", false),
-            Probing => ("profiler.probe.probing", false),
-            Unknown if !diagnostics => ("profiler.probe.channel_pending", false),
-            Available if !diagnostics => ("profiler.panel.detecting_system", false),
-            Available => ("profiler.panel.system_unavailable", true),
-            NeedsConfirmation => ("profiler.probe.credential_required", true),
-            _ => {
-                let invalid_login = handle.as_ref().is_some_and(|h| {
-                    h.command_channel_failures()
-                        .last()
-                        .is_some_and(|(_, p)| p.failure == RemoteEnvFailure::InvalidLogin)
-                });
-                (
-                    if invalid_login {
-                        "profiler.probe.invalid_login"
-                    } else {
-                        "terminal.shell_ide.ssh_probe_failed"
-                    },
-                    true,
-                )
-            }
-        };
+        let (reason, failed) = Self::probe_reason(state, handle.as_ref());
         let message = host_tools_center_message(
             if failed {
                 "lucide/alert-triangle.svg"
@@ -218,6 +192,32 @@ impl HostToolsEntity {
             render,
             cx,
         ))
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn probe_reason(
+        state: oxideterm_ssh::CommandChannelState,
+        handle: Option<&oxideterm_ssh::SshConnectionHandle>,
+    ) -> (&'static str, bool) {
+        use oxideterm_ssh::{CommandChannelState::*, RemoteEnvFailure};
+        let diagnostics = handle.is_some_and(|h| h.remote_env_diagnostics().is_some());
+        match state {
+            Disabled => ("profiler.probe.disabled", false),
+            Probing => ("profiler.probe.probing", false),
+            Unknown if !diagnostics => ("profiler.probe.channel_pending", false),
+            Available if !diagnostics => ("profiler.panel.detecting_system", false),
+            Available => ("profiler.panel.system_unavailable", true),
+            NeedsConfirmation => ("profiler.probe.credential_required", true),
+            _ if handle.is_some_and(|h| {
+                h.command_channel_failures()
+                    .last()
+                    .is_some_and(|(_, p)| p.failure == RemoteEnvFailure::InvalidLogin)
+            }) =>
+            {
+                ("profiler.probe.invalid_login", true)
+            }
+            _ => ("terminal.shell_ide.ssh_probe_failed", true),
+        }
     }
 
     #[cfg(not(target_family = "wasm"))]

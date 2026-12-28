@@ -418,9 +418,11 @@ impl HostToolsEntity {
         request: HostScheduleActionRequest,
         timeout: Duration,
         max_output_size: usize,
+        route: Option<&HostCaptureTarget>,
         runtime: HostToolsRuntime,
     ) -> bool {
-        let Some(target) = self.capture_target(
+        let Some(target) = self.action_capture_target(
+            route,
             &request.connection_id,
             #[cfg(not(target_family = "wasm"))]
             Some(self.host_tool_audit(
@@ -456,9 +458,11 @@ impl HostToolsEntity {
         request: HostProcessActionRun,
         timeout: Duration,
         max_output_size: usize,
+        route: Option<&HostCaptureTarget>,
         runtime: HostToolsRuntime,
     ) -> bool {
-        let Some(target) = self.capture_target(
+        let Some(target) = self.action_capture_target(
+            route,
             &request.connection_id,
             #[cfg(not(target_family = "wasm"))]
             Some(self.host_tool_audit(
@@ -491,9 +495,11 @@ impl HostToolsEntity {
         request: Arc<HostDockerActionRequest>,
         timeout: Duration,
         max_output_size: usize,
+        route: Option<&HostCaptureTarget>,
         runtime: HostToolsRuntime,
     ) -> Option<HostCaptureTask> {
-        let target = self.capture_target(
+        let target = self.action_capture_target(
+            route,
             &request.connection_id,
             #[cfg(not(target_family = "wasm"))]
             Some(self.host_tool_audit(
@@ -559,9 +565,11 @@ impl HostToolsEntity {
         request: HostServiceActionRequest,
         timeout: Duration,
         max_output_size: usize,
+        route: Option<&HostCaptureTarget>,
         runtime: HostToolsRuntime,
     ) -> bool {
-        let Some(target) = self.capture_target(
+        let Some(target) = self.action_capture_target(
+            route,
             &request.connection_id,
             #[cfg(not(target_family = "wasm"))]
             Some(self.host_tool_audit(
@@ -734,7 +742,8 @@ impl HostToolsEntity {
             "manage_multiplexer",
             Some(provider.name()),
         );
-        let Some(target) = self.capture_target(
+        let Some(target) = self.action_capture_target(
+            None,
             &request.connection_id,
             #[cfg(not(target_family = "wasm"))]
             None,
@@ -866,9 +875,11 @@ impl HostToolsEntity {
         request: HostTmuxActionRun,
         timeout: Duration,
         max_output_size: usize,
+        route: Option<&HostCaptureTarget>,
         runtime: HostToolsRuntime,
     ) -> bool {
-        let Some(target) = self.capture_target(
+        let Some(target) = self.action_capture_target(
+            route,
             &request.connection_id,
             #[cfg(not(target_family = "wasm"))]
             Some(self.host_tool_audit(

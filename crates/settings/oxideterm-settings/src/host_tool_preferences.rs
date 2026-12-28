@@ -12,6 +12,7 @@ use crate::{
 #[serde(rename_all = "snake_case")]
 pub enum HostToolId {
     Monitor,
+    QuickMonitor,
     Processes,
     Gpu,
     Container,
@@ -29,6 +30,7 @@ impl HostToolId {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Monitor => "monitor",
+            Self::QuickMonitor => "quick_monitor",
             Self::Processes => "processes",
             Self::Gpu => "gpu",
             Self::Container => "container",
@@ -46,6 +48,7 @@ impl HostToolId {
     pub fn panel_label_key(self) -> &'static str {
         match self {
             Self::Monitor => "sidebar.panels.host_monitor",
+            Self::QuickMonitor => "settings_view.connections.host_tools.quick_monitor",
             Self::Gpu => "sidebar.panels.gpu",
             Self::Processes => "sidebar.panels.processes",
             Self::Services => "sidebar.panels.services",
@@ -68,12 +71,15 @@ impl HostToolId {
             Self::Services | Self::Logs | Self::Ports | Self::Filesystems => {
                 Some(&SNAPSHOT_SAMPLING_INTERVAL_PRESETS)
             }
-            Self::Tmux | Self::Schedules | Self::Packages | Self::Redis => None,
+            Self::QuickMonitor | Self::Tmux | Self::Schedules | Self::Packages | Self::Redis => {
+                None
+            }
         }
     }
 
     fn fields(self, settings: &mut HostToolsSettings) -> (&mut bool, Option<&mut u64>) {
         match self {
+            Self::QuickMonitor => (&mut settings.quick_monitor_enabled, None),
             Self::Monitor => (
                 &mut settings.monitor_enabled,
                 Some(&mut settings.monitor_sampling_interval_secs),

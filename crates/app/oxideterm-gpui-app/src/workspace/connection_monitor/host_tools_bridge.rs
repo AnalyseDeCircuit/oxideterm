@@ -39,13 +39,15 @@ impl WorkspaceApp {
         self.host_tool_dialogs.clone()
     }
 
-    fn host_tools_terminal_available(&self, connection_id: &str) -> bool {
-        // NodeRouter owns the connection; an open pane is not a prerequisite.
-        connection_id == LOCAL_HOST_CONNECTION_ID
-            || self
-                .node_router
-                .node_id_for_connection(connection_id)
-                .is_some_and(|node_id| self.ssh_nodes.contains_key(&node_id))
+    pub(in crate::workspace) fn host_tools_terminal_node(
+        &self,
+        connection_id: &str,
+        cx: &App,
+    ) -> Option<NodeId> {
+        self.host_tools
+            .read(cx)
+            .node_for_connection(connection_id)
+            .filter(|node| self.ssh_nodes.contains_key(node) && self.node_allows_host_tools(node))
     }
 
     pub(in crate::workspace) fn update_host_tool_preference(
@@ -95,26 +97,10 @@ impl WorkspaceApp {
                 settings.acknowledge_external_store_state()
             });
         } else {
-            let Some(node) = self.node_router.node_id_for_connection(id) else {
+            let Some(node) = host.node_for_connection(id) else {
                 return Ok(());
             };
-            let runtime = self.node_router.runtime_store();
-            if !self.node_allows_host_tools(&node)
-                || runtime
-                    .host_tool_preferences(&node)
-                    .is_none_or(|(owner, _)| owner.as_deref() != profile)
-            {
-                return Ok(());
-            }
-            if let Some(profile) = profile {
-                let changed =
-                    self.connection_store
-                        .set_host_tool_override(profile, tool.into(), change)?;
-                self.sync_saved_ssh_tools(cx);
-                if changed {
-                    self.queue_cloud_sync_dirty_refresh(cx);
-                }
-            } else if !runtime.update_temporary_host_tool(&node, id, tool.into(), change)? {
+            if !self.save_remote_tool_preference(&node, id, profile, tool.into(), change, cx)? {
                 return Ok(());
             }
         }
@@ -134,6 +120,112 @@ impl WorkspaceApp {
             self.clear_host_tools_composition(cx);
         }
         Ok(())
+    }
+
+    fn save_remote_tool_preference(
+        &mut self,
+        node: &NodeId,
+        id: &str,
+        profile: Option<&str>,
+        tool: oxideterm_settings::HostToolId,
+        change: oxideterm_settings::HostToolChange,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<bool> {
+        let runtime = self.node_router.runtime_store();
+        if runtime.connection_id_for_node(node).as_deref() != Some(id)
+            || !self.node_allows_host_tools(node)
+            || runtime
+                .host_tool_preferences(node)
+                .is_none_or(|(owner, _)| owner.as_deref() != profile)
+        {
+            return Ok(false);
+        }
+        if let Some(profile) = profile {
+            let changed = self
+                .connection_store
+                .set_host_tool_override(profile, tool, change)?;
+            self.sync_saved_ssh_tools(cx);
+            if changed {
+                self.queue_cloud_sync_dirty_refresh(cx);
+            }
+            Ok(true)
+        } else {
+            runtime.update_temporary_host_tool(node, id, tool, change)
+        }
+    }
+
+    pub(in crate::workspace) fn terminal_quick_monitor(
+        &self,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        use oxideterm_settings::HostToolId;
+        let node = self.active_ssh_terminal_node_id(cx)?;
+        if self.app_lock.locked || !self.node_allows_host_tools(&node) {
+            return None;
+        }
+        let id = self.node_router.connection_id_for_node(&node)?;
+        if !self.host_tools.read(cx).shows_quick_monitor_entry(&id) {
+            return None;
+        }
+        let owner = cx.weak_entity();
+        Some(
+            QuickMonitorBar {
+                host: self.host_tools.clone(),
+                node: node.clone(),
+                connection_id: id.clone(),
+                runtime: self.forwarding_runtime.handle().clone(),
+                tokens: self.tokens,
+                i18n: self.i18n.clone(),
+                mono_font: settings_mono_font_family(self.settings_store.settings()),
+                defaults: self.settings_store.settings().host_tools.clone(),
+                dispatch: Box::new(move |profile, action, cx| {
+                    let _ = owner.update(cx, |app, cx| {
+                        if app.app_lock.locked
+                            || app.active_ssh_terminal_node_id(cx).as_ref() != Some(&node)
+                            || app.node_router.connection_id_for_node(&node).as_ref() != Some(&id)
+                            || !app.node_allows_host_tools(&node)
+                        {
+                            return;
+                        }
+                        let (tool, change) = match action {
+                            QuickMonitorAction::Open => {
+                                if app.host_tools.update(cx, |host, cx| {
+                                    host.select_terminal_monitor(&node, &id, cx)
+                                }) {
+                                    app.open_context_sidebar_panel(
+                                        ContextSidebarPanel::HostTools,
+                                        cx,
+                                    );
+                                }
+                                return;
+                            }
+                            QuickMonitorAction::Enabled(value) => (
+                                HostToolId::QuickMonitor,
+                                oxideterm_settings::HostToolChange::Enabled(value),
+                            ),
+                            QuickMonitorAction::Interval(value) => (
+                                HostToolId::Monitor,
+                                oxideterm_settings::HostToolChange::IntervalSecs(value),
+                            ),
+                        };
+                        match app.save_remote_tool_preference(&node, &id, profile, tool, change, cx)
+                        {
+                            Ok(true) if profile.is_none() => {
+                                app.apply_host_tool_monitoring_settings(cx)
+                            }
+                            Ok(_) => {}
+                            Err(_) => app.push_host_tools_window_notice(
+                                app.i18n.t("sidebar.host_tools_polling.save_failed"),
+                                TerminalNoticeVariant::Error,
+                                cx,
+                            ),
+                        }
+                        cx.notify();
+                    });
+                }),
+            }
+            .into_any_element(),
+        )
     }
 
     pub(in crate::workspace) fn handle_host_tools_key(
@@ -222,9 +314,13 @@ impl HostToolsWindow {
     }
 
     fn terminal_available(&self, connection_id: &str, cx: &App) -> bool {
-        self.0
-            .upgrade()
-            .is_some_and(|owner| owner.read(cx).host_tools_terminal_available(connection_id))
+        self.0.upgrade().is_some_and(|owner| {
+            connection_id == LOCAL_HOST_CONNECTION_ID
+                || owner
+                    .read(cx)
+                    .host_tools_terminal_node(connection_id, cx)
+                    .is_some()
+        })
     }
 
     fn wire_input<E: InteractiveElement>(

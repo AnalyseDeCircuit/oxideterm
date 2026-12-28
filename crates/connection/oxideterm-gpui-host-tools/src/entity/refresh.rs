@@ -61,13 +61,9 @@ impl HostToolsEntity {
 
     #[cfg(not(target_family = "wasm"))]
     pub fn command_channels_changed(&mut self, id: &str, cx: &mut Context<Self>) {
-        if !self.visibility.sidebar_is_visible() {
-            return;
-        }
-        if self.selected_connection_id() != Some(id) {
-            if self.selector_open() {
-                cx.notify();
-            }
+        // The terminal monitor can target a different host from the selected sidebar page.
+        if !self.visibility.sidebar_is_visible() || self.selected_connection_id() != Some(id) {
+            cx.notify();
             return;
         }
         self.sync_snapshot_polling(cx);
