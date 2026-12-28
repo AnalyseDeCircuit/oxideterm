@@ -4,6 +4,118 @@ Keep the newest beta release entry first. The native package workflow extracts
 the section whose heading matches the release version, so older beta entries can
 remain in this file.
 
+## 2.7.0-beta.2
+
+### 中文
+
+2.7.0 的第二个 Beta 在 `v2.7.0-beta.1` 的基础上，新增 SSH 终端底栏快捷监控、远程桌面原生 GPU 表面与软硬件视频解码策略切换，全面加固终端引擎（输入法/按键协议、Unicode、终端图形与 tmux 集成），并对云同步、通知与审计、知识库 Runbook、锁定页与便携启动页做了系统性界面打磨。
+
+#### ✨ 本版必看亮点
+
+- **SSH 底栏快捷监控**：无需打开侧栏即可在终端底栏实时查看当前 SSH 主机的 CPU、内存、磁盘与网络速率，点击直达完整监控面板（PR [#1040](https://github.com/AnalyseDeCircuit/oxideterm/pull/1040)）。
+- **远程桌面 GPU 原生表面与软/硬解策略**：支持跨 helper 进程协商原生 GPU 帧缓冲与视频解码模式（自动 / 优先硬解 / 仅用软解），可在全局、单连接和实时会话中灵活切换。
+- **终端引擎与 tmux 深度加固**：重构 Kitty / CSI-u / Win32 键盘路由、Unicode 宽字符与双向文本映射、终端内联图片裁切与 tmux 控制模式分屏/录屏体验。
+- **核心界面体系统一升级**：重设计云同步、通知与审计以及知识库代码块内联 Runbook，修复锁屏与便携启动页的圆角裁切和长路径截断问题，并打通 Beta 通道 GitHub 与 AtomGit 双源更新清单。
+
+#### 📊 终端底栏快捷监控与主机工具
+
+- 在 SSH 终端底栏延迟图标旁新增默认关闭的**快捷监控（Quick Monitor）**入口，按主机记住开关状态与采集间隔；与侧栏系统监控同连接时共享采集结果与重试上限，并收紧共享 SSH 传输下多配置的主机工具鉴权隔离（PR [#1040](https://github.com/AnalyseDeCircuit/oxideterm/pull/1040)）。
+- 同步优化快捷监控的 Modern 模式浮层材质、菜单分组分隔与 AI 进程控制同步失败时的错误回传。
+- 修复主机工具监控面板在探测失败时错误信息与重试按钮可能被挤出可视区域的问题。
+
+#### 🎞️ 远程桌面硬件解码与原生 GPU 呈现
+
+- 支持与远程桌面 helper 进程协商原生 GPU 表面及无镜像 BGRA 帧槽位，降低高分辨率远程桌面画面传输与合成开销。
+- 新增视频解码策略配置（自动 / 优先硬解 / 仅用软解），覆盖全局默认设置、单连接覆盖与会话底部显示菜单的动态切换，并在显示菜单内展示带状态的当前解码后端与帧数/回退诊断。
+- 序列化远程桌面 helper 恢复流程并规范化 RDP 视口尺寸请求，提升断连重建和窗口缩放时的稳定性。
+
+#### 🖥️ 终端引擎、输入与 tmux
+
+- 使用原生 GPUI 按键身份统一路由 Kitty 键盘协议、CSI-u 与 Win32 键盘事件，改善组合键与修饰键兼容性。
+- 扩展 DEC 字符集、REP、呈现与查询序列支持，保持 OSC 帧边界、调色板状态、超链接和 Shell 集成元数据准确不串扰。
+- 优化 Unicode 选区、链接、搜索、双向文本与宽字符在编辑、折行和回滚重排时的对齐表现，输入法自由键入直接跟随回显列宽并复用测量结果。
+- 修正终端图形（Kitty / Sixel）跨分屏的贴图位置、裁切边界与上传生命周期；保持折叠输出、命令标记与复制范围一致。
+- 增强 tmux 控制模式：隔离各窗格 Shell 上下文与命令生命周期，支持嵌套客户端路由、copy mode 恢复、隐藏窗格延迟抓取、passthrough 封包保护，以及终端录屏中增量记录 tmux 窗格布局与图形。
+- 修复 Unix 本地 PTY 子进程退出前可能截断尾部输出，以及 Windows ConPTY 视口放大时丢失提示行的问题。
+
+#### 🎨 界面与工作区打磨
+
+- **知识库内联 Runbook**：移除横跨编辑与预览底部的全局抽屉，改为直接在点击的代码块底部展开紧凑执行栏、目标主机选择与可折叠输出卡片。
+- **云同步与通知/审计重设计**：按 Classic 与 Modern 双风格重构云同步配置/历史/差异视图；统一通知工具栏筛选与审计页右侧详情面板、合并导出菜单并对齐 Modern 页面标题加粗样式。
+- **锁定与便携启动页修复**：修复 GPUI 圆角卡片内子面板直角溢出的裁切问题与 Modern 模式表单控件比例，锁定页「解锁」与「生物识别」合并单行排布，便携启动页放宽卡片并支持完整换行显示数据目录与密钥库路径。
+- **细节与一致性清理**：修复标签页选中加粗时尾部文字被裁断的问题；精简设置页冗余二级提示文案；统一快捷键优先级与远程桌面按键映射的分段控件；优化 AI 审批提示卡片、空 IDE 标签页滚动条以及知识库源码编辑器切换主题后的即时刷新。
+
+#### ⚡ 性能、可靠性与更新分发
+
+- 优化共享 SIMD 像素变换、音频播放分批与活跃检测、以及远程桌面与文件传输路径上的冗余快照拷贝。
+- Beta 通道发布流程现已同步生成并发布更新清单至 GitHub 与 AtomGit，方便国内用户直接获取 Beta 增量更新。
+- 修复 GitHub 仓库 Contributing 标签页中的文档链接（PR [#1038](https://github.com/AnalyseDeCircuit/oxideterm/pull/1038)）。
+
+#### 👥 贡献者
+
+感谢以下外部贡献者参与本次更新：
+
+- @jim139129：为 SSH 终端底栏新增按主机记录偏好的快捷监控功能（PR [#1040](https://github.com/AnalyseDeCircuit/oxideterm/pull/1040)），并修复 Contributing 页面文档链接（PR [#1038](https://github.com/AnalyseDeCircuit/oxideterm/pull/1038)）。
+
+#### 升级与验证
+
+此 Beta 会替换已有的 OxideTerm 安装；macOS 安装包已完成 Developer ID 签名与 Apple 公证，更新清单已同步发布到 GitHub 与 AtomGit。升级后建议重点验证 SSH 底栏快捷监控与右键间隔设置、远程桌面硬解/软解切换与断线恢复、tmux 多窗格与终端图片/IME 输入、知识库代码块内联 Runbook、云同步/通知审计页面以及锁屏和便携启动页表现。
+
+### English
+
+The second 2.7.0 beta builds on `v2.7.0-beta.1` with an opt-in SSH toolbar Quick Monitor, negotiated native GPU surfaces and hardware/software video decoding controls for remote desktop, major terminal engine and tmux hardening, and cohesive UI refinements across Cloud Sync, Notifications & Audit, Knowledge Runbook, Lock Screen, and Portable Bootstrap.
+
+#### ✨ Key Highlights
+
+- **SSH toolbar Quick Monitor**: Watch live CPU, memory, disk, and network rates for the active SSH host directly in the terminal bar without keeping Host Tools open, and click readings to jump straight to System Monitor (PR [#1040](https://github.com/AnalyseDeCircuit/oxideterm/pull/1040)).
+- **Remote desktop native GPU surfaces & decode policy**: Negotiate native GPU frame surfaces across helper processes and choose Automatic, Prefer hardware, or Software only decoding globally, per connection, or live inside a session.
+- **Terminal engine & tmux hardening**: Upgraded Kitty/CSI-u/Win32 keyboard routing, Unicode wide-cell and bidi mapping, inline image clipping, and tmux control-mode pane isolation and recording.
+- **Workspace UI polish & dual-mirror beta updates**: Redesigned Cloud Sync, Notifications & Audit, and inline code-block Runbooks; fixed rounded corner clipping on Lock and Portable Bootstrap screens; and published beta updater manifests to both GitHub and AtomGit.
+
+#### 📊 SSH Toolbar Quick Monitor & Host Tools
+
+- Added an opt-in **Quick Monitor** entry beside SSH latency in the terminal bar with per-host enablement and sampling interval overrides, sharing samples and retry limits with the sidebar System Monitor on the same transport while isolating pooled-profile host-tool authorization per node (PR [#1040](https://github.com/AnalyseDeCircuit/oxideterm/pull/1040)).
+- Polished Quick Monitor Modern popup chrome, menu grouping, and error reporting when AI process actions are synchronously rejected.
+- Kept Host Tools failure details and retry controls visible instead of clipping them out of view.
+
+#### 🎞️ Remote Desktop Hardware Decoding & Native GPU Presentation
+
+- Negotiated native GPU surfaces and mirrorless BGRA frame slots across remote desktop helper processes to reduce high-resolution frame transfer and composition overhead.
+- Added video decoding preferences (Automatic / Prefer hardware / Software only) across global defaults, per-connection overrides, and the in-session Display menu, complete with a structured backend/codec/frame-counter diagnostic block.
+- Serialized helper recovery and normalized RDP viewport resize requests for steadier reconnection and window resizing.
+
+#### 🖥️ Terminal Engine, Input & tmux
+
+- Routed Kitty keyboard protocol, CSI-u, and Win32 keyboard events with native GPUI key identity for more accurate modifier and shortcut handling.
+- Expanded DEC charset, REP, presentation, and query support while preserving OSC framing, palette state, hyperlinks, and shell integration metadata boundaries.
+- Improved Unicode selection, links, search, bidi alignment, grapheme preservation across edits/wraps, and IME width tracking during free typing.
+- Preserved Kitty/Sixel graphics placement, clipping, and upload lifetimes across panes, and kept folded output, command marks, and copy ranges consistent.
+- Hardened tmux integration with per-pane shell context isolation, nested client routing, copy-mode recovery, deferred hidden-pane captures, passthrough framing guards, and incremental tmux layout/graphics recording in terminal casts.
+- Fixed truncated trailing output on Unix PTY exit and preserved Windows ConPTY prompt rows when growing the viewport.
+
+#### 🎨 UI & Workspace Polish
+
+- **Inline Knowledge Runbooks**: Replaced the full-width bottom drawer with a compact action bar, inline host picker, and collapsible output card directly inside the selected Markdown code block.
+- **Cloud Sync & Notifications/Audit redesign**: Refined Cloud Sync configuration, history, and diff panels in both Classic and Modern styles; unified Notifications filtering and Audit export/detail inspector layouts with matching Modern headings.
+- **Lock Screen & Portable Bootstrap fixes**: Fixed unclipped rectangular child corners on rounded cards, tightened Modern form radii, placed Unlock and Biometric actions on a single row, and widened Portable Bootstrap with full wrapping path displays.
+- **Consistency polish**: Measured active tab widths with their bold font weight to stop trailing label clipping, trimmed redundant Settings descriptions, unified Keybinding segmented controls, refined AI approval cards and empty IDE tab scrollbars, and refreshed Knowledge source editor colors immediately on theme change.
+
+#### ⚡ Performance, Reliability & Distribution
+
+- Shared SIMD pixel transforms, batched PCM audio playback with fused activity detection, and removed redundant snapshots/copies on desktop and transfer hot paths.
+- Published beta updater manifests to both GitHub and AtomGit so beta channel users can receive updates through either mirror.
+- Fixed broken document links in GitHub's Contributing tab (PR [#1038](https://github.com/AnalyseDeCircuit/oxideterm/pull/1038)).
+
+#### 👥 Contributors
+
+Thank you to the external contributors to this release:
+
+- @jim139129: Added per-host Quick Monitor to the SSH terminal toolbar (PR [#1040](https://github.com/AnalyseDeCircuit/oxideterm/pull/1040)) and fixed document links in the Contributing tab (PR [#1038](https://github.com/AnalyseDeCircuit/oxideterm/pull/1038)).
+
+#### Upgrade & Validation
+
+This beta replaces an existing OxideTerm installation; macOS packages are Developer ID signed and Apple notarized, and beta updater manifests are published to both GitHub and AtomGit. After upgrading, verify SSH toolbar Quick Monitor and interval switching, remote desktop hardware/software decoding and helper recovery, tmux multi-pane workflows and terminal graphics/IME input, inline Knowledge Runbooks, Cloud Sync/Notifications & Audit views, and Lock/Portable Bootstrap screens.
+
 ## 2.7.0-beta.1
 
 ### 中文
