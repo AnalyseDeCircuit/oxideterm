@@ -140,6 +140,14 @@ impl TerminalSessionBackend for LocalPtySession {
         LocalPtySession::write_input(self, bytes)
     }
 
+    fn reply_to_tmux(
+        &mut self,
+        origin: crate::TmuxReplyTarget,
+        bytes: zeroize::Zeroizing<Vec<u8>>,
+    ) -> Result<()> {
+        self.reply_to_origin(origin, bytes)
+    }
+
     fn write_protocol_bytes(&mut self, bytes: &[u8]) -> Result<()> {
         LocalPtySession::write_protocol_bytes(self, bytes)
     }

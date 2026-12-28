@@ -519,6 +519,18 @@ impl LocalPtySession {
         Ok(())
     }
 
+    pub(crate) fn reply_to_origin(
+        &mut self,
+        origin: crate::TmuxReplyTarget,
+        bytes: zeroize::Zeroizing<Vec<u8>>,
+    ) -> Result<()> {
+        let epoch = self.tmux_display.epoch();
+        if let Some((commands, replies)) = self.tmux_display.reply_to(&origin, &bytes) {
+            self.write_bound_batch(epoch, commands, replies)?;
+        }
+        Ok(())
+    }
+
     fn write_control_bytes(
         &mut self,
         bytes: Vec<u8>,

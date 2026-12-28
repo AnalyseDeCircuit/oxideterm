@@ -52,7 +52,7 @@ mod shell_integration;
 mod tmux;
 
 pub use tmux::{
-    TmuxAction, TmuxSeparator, TmuxSeparatorDirection, TmuxSessionInfo, TmuxUiState, TmuxWindowInfo,
+    TmuxAction, TmuxReplyTarget, TmuxSeparator, TmuxSeparatorDirection, TmuxSessionInfo, TmuxUiState, TmuxWindowInfo,
 };
 
 pub use activity::TerminalActivityReceiver;
@@ -102,7 +102,7 @@ pub use oxideterm_terminal_encoding::{
 };
 pub use oxideterm_terminal_engine::clipboard as mime_clipboard;
 pub use oxideterm_terminal_engine::screen::{
-    TERMINAL_EMULATION_MODES, TermMode, TerminalEmulationMode, UnicodeWidthPolicy,
+    ClipboardType, TERMINAL_EMULATION_MODES, TermMode, TerminalEmulationMode, UnicodeWidthPolicy,
 };
 pub use oxideterm_terminal_engine::signals;
 pub use oxideterm_terminal_graphics::GraphicsLimits;

@@ -1134,6 +1134,16 @@ impl TerminalSessionBackend for SshPtySession {
         })
     }
 
+    fn reply_to_tmux(
+        &mut self,
+        origin: crate::TmuxReplyTarget,
+        bytes: zeroize::Zeroizing<Vec<u8>>,
+    ) -> Result<()> {
+        self.enqueue_input(bytes.len(), Order::DeviceReply, move |core| {
+            core.parser_state.reply_to_tmux(origin, bytes)
+        })
+    }
+
     fn write_protocol_bytes(&mut self, bytes: &[u8]) -> Result<()> {
         let bytes = Zeroizing::new(bytes.to_vec());
         let cost = bytes.len();

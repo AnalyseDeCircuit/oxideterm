@@ -259,12 +259,17 @@ impl SshParser {
         let epoch = display.epoch();
         let destination = display.clone();
         let command = if let Some(reply) = reply {
+            let nested = reply.destination();
             SshTransportCommand::TrackedData {
                 bytes: zeroize::Zeroizing::new(command),
                 guard: Some((
                     self.tmux_cancel.clone(),
                     Box::new(move |send| {
-                        if destination.epoch() != epoch {
+                        if destination.epoch() != epoch
+                            || nested.as_ref().is_some_and(|(child, id)| {
+                                child.upgrade().is_none_or(|d| d.epoch() != *id)
+                            })
+                        {
                             return false;
                         }
                         send();
@@ -1097,6 +1102,24 @@ impl SshParser {
             return Ok(());
         }
         self.write_transport_bytes(bytes)
+    }
+
+    pub(super) fn reply_to_tmux(
+        &mut self,
+        origin: crate::TmuxReplyTarget,
+        bytes: zeroize::Zeroizing<Vec<u8>>,
+    ) -> Result<()> {
+        if self.shell_channel_active() {
+            return Ok(());
+        }
+        if let Some((commands, tags)) = self.tmux_display.reply_to(&origin, &bytes) {
+            let replies = tags
+                .into_iter()
+                .map(crate::tmux::ReplyTag::External)
+                .collect();
+            self.queue_internal_tmux_commands(commands, replies);
+        }
+        Ok(())
     }
 
     pub(super) fn write_protocol_bytes(&mut self, bytes: &[u8]) -> Result<()> {

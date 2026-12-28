@@ -1111,10 +1111,11 @@ where
 
         'write_many: while let Some(mut current) = state.take_current() {
             if let Some(epoch) = current.tmux_epoch
-                && state
+                && (state
                     .tmux_controller
                     .as_ref()
                     .is_none_or(|c| c.epoch() != epoch)
+                    || current.tmux_reply.as_ref().is_some_and(|tag| !tag.valid()))
             {
                 state.goto_next();
                 continue;

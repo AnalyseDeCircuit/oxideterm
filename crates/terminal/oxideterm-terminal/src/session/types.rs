@@ -236,6 +236,14 @@ pub trait TerminalSessionBackend: Send {
     fn reconnect_ssh(&mut self, _config: SshSessionConfig) -> Result<()> {
         bail!("Only SSH terminals support this reconnect operation")
     }
+    fn reply_to_tmux(
+        &mut self,
+        _origin: crate::TmuxReplyTarget,
+        _bytes: zeroize::Zeroizing<Vec<u8>>,
+    ) -> Result<()> {
+        anyhow::bail!("The tmux session has ended")
+    }
+
     fn write_protocol_bytes(&mut self, bytes: &[u8]) -> Result<()>;
     fn write_function_key(
         &mut self,

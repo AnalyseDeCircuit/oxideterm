@@ -167,5 +167,10 @@ pub enum TerminalEvent {
     },
     EncodingHint(EncodingHint),
     ClipboardStore(String),
+    TmuxClipboardLoad(
+        crate::ClipboardType,
+        Arc<dyn Fn(&str) -> String + Sync + Send + 'static>,
+        crate::TmuxReplyTarget,
+    ),
     ClipboardLoad(Arc<dyn Fn(&str) -> String + Sync + Send + 'static>),
 }

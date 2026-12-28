@@ -5872,13 +5872,41 @@ impl TerminalPane {
                 }
                 TerminalEventEffect::default()
             }
-            TerminalEvent::ClipboardLoad(formatter) => {
-                if let Some(response) = build_osc52_clipboard_response(
+            request @ (TerminalEvent::ClipboardLoad(..) | TerminalEvent::TmuxClipboardLoad(..)) => {
+                let (target, formatter, origin) = match request {
+                    TerminalEvent::ClipboardLoad(formatter) => {
+                        (oxideterm_terminal::ClipboardType::Clipboard, formatter, None)
+                    }
+                    TerminalEvent::TmuxClipboardLoad(target, formatter, origin) => {
+                        (target, formatter, Some(origin))
+                    }
+                    _ => unreachable!(),
+                };
+                if let Some(mut response) = build_osc52_clipboard_response(
                     self.settings.osc52_clipboard_read,
-                    || cx.read_from_clipboard().and_then(|item| item.text()),
+                    || {
+                        match target {
+                            oxideterm_terminal::ClipboardType::Clipboard => {
+                                cx.read_from_clipboard()
+                            }
+                            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+                            oxideterm_terminal::ClipboardType::Selection => cx.read_from_primary(),
+                            #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+                            oxideterm_terminal::ClipboardType::Selection => None,
+                        }
+                        .and_then(ClipboardItem::into_text)
+                    },
                     formatter.as_ref(),
                 ) {
-                    self.send_protocol_bytes(response.as_bytes(), cx);
+                    if let Some(origin) = origin {
+                        let bytes = Zeroizing::new(std::mem::take(&mut *response).into_bytes());
+                        let result = self.terminal.lock().reply_to_tmux(origin, bytes);
+                        if let Err(error) = result {
+                            self.report_transport_pressure(&error);
+                        }
+                    } else {
+                        self.send_protocol_bytes(response.as_bytes(), cx);
+                    }
                 }
                 TerminalEventEffect::default()
             }

@@ -841,6 +841,14 @@ impl TerminalSessionBackend for SshPtyCore {
         self.parser_state.write_input(bytes)
     }
 
+    fn reply_to_tmux(
+        &mut self,
+        origin: crate::TmuxReplyTarget,
+        bytes: zeroize::Zeroizing<Vec<u8>>,
+    ) -> Result<()> {
+        self.parser_state.reply_to_tmux(origin, bytes)
+    }
+
     fn write_protocol_bytes(&mut self, bytes: &[u8]) -> Result<()> {
         self.cancel_login();
         self.parser_state.write_protocol_bytes(bytes)

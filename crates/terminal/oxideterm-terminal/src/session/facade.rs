@@ -661,6 +661,14 @@ impl TerminalSession {
         Ok(())
     }
 
+    pub fn reply_to_tmux(
+        &mut self,
+        origin: crate::TmuxReplyTarget,
+        bytes: zeroize::Zeroizing<Vec<u8>>,
+    ) -> Result<()> {
+        self.backend.reply_to_tmux(origin, bytes)
+    }
+
     pub fn write_protocol_bytes(&mut self, bytes: &[u8]) -> Result<()> {
         self.backend.write_protocol_bytes(bytes)?;
         self.accepted_input(!bytes.is_empty());
