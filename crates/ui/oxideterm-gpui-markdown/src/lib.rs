@@ -57,7 +57,10 @@ pub mod style;
 pub use layout::{MarkdownBlockLayout, MarkdownLayoutItem};
 pub use model::MarkdownDocument;
 pub use options::MarkdownOptions;
-pub use render::{MarkdownCodeBlockActions, MarkdownMermaidZoomHandler};
+pub use render::{
+    MarkdownCodeBlockActions, MarkdownCodeBlockFooterRenderer, MarkdownCodeRunWithKeyHandler,
+    MarkdownMermaidZoomHandler,
+};
 
 use gpui::{AnyElement, ElementId, ScrollHandle};
 use oxideterm_theme::ThemeTokens;

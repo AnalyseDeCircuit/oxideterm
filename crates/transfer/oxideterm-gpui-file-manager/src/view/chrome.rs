@@ -92,6 +92,7 @@ impl FileManagerView {
         oxideterm_gpui_markdown::MarkdownCodeBlockActions {
             on_run: None,
             on_mermaid_zoom: self.bindings.mermaid_zoom.clone(),
+            ..Default::default()
         }
     }
 

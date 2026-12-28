@@ -1447,6 +1447,7 @@ impl KnowledgePreviewFrame {
             actions: Some(MarkdownCodeBlockActions {
                 on_run: None,
                 on_mermaid_zoom: Some(zoom),
+                ..Default::default()
             }),
         }
     }
@@ -1457,6 +1458,26 @@ impl KnowledgePreviewFrame {
     ) -> Self {
         let mut actions = self.actions.unwrap_or_default();
         actions.on_run = Some(handler);
+        self.actions = Some(actions);
+        self
+    }
+
+    pub fn with_run_block_handler(
+        mut self,
+        handler: oxideterm_gpui_markdown::render::MarkdownCodeRunWithKeyHandler,
+    ) -> Self {
+        let mut actions = self.actions.unwrap_or_default();
+        actions.on_run_block = Some(handler);
+        self.actions = Some(actions);
+        self
+    }
+
+    pub fn with_code_block_footer(
+        mut self,
+        renderer: oxideterm_gpui_markdown::render::MarkdownCodeBlockFooterRenderer,
+    ) -> Self {
+        let mut actions = self.actions.unwrap_or_default();
+        actions.render_footer = Some(renderer);
         self.actions = Some(actions);
         self
     }

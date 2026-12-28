@@ -462,6 +462,7 @@ impl WorkspaceApp {
                                     on_mermaid_zoom: Some(
                                         Self::mermaid_zoom_handler_for_workspace(owner),
                                     ),
+                                    ..Default::default()
                                 },
                                 current_version: oxideterm_environment::app_version(),
                             },

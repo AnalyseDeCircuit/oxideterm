@@ -262,6 +262,7 @@ impl WorkspaceApp {
                         }
                     },
                 )),
+                ..Default::default()
             },
         };
         cx.new(|cx| {

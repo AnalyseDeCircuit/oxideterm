@@ -716,6 +716,7 @@ impl WorkspaceApp {
         MarkdownCodeBlockActions {
             on_run: None,
             on_mermaid_zoom: Some(self.mermaid_zoom_handler(cx)),
+            ..Default::default()
         }
     }
 }

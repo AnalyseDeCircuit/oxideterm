@@ -66,12 +66,18 @@ pub struct MarkdownTextLink {
 }
 
 pub type MarkdownCodeRunHandler = Arc<dyn Fn(String, &mut Window, &mut App) + 'static>;
+pub type MarkdownCodeRunWithKeyHandler =
+    Arc<dyn Fn(String, String, &mut Window, &mut App) + 'static>;
+pub type MarkdownCodeBlockFooterRenderer =
+    Rc<dyn Fn(&str, &str) -> Option<AnyElement> + 'static>;
 pub type MarkdownMermaidZoomHandler =
     Arc<dyn Fn(String, Arc<Image>, f32, f32, &mut Window, &mut App) + 'static>;
 
 #[derive(Clone, Default)]
 pub struct MarkdownCodeBlockActions {
     pub on_run: Option<MarkdownCodeRunHandler>,
+    pub on_run_block: Option<MarkdownCodeRunWithKeyHandler>,
+    pub render_footer: Option<MarkdownCodeBlockFooterRenderer>,
     pub on_mermaid_zoom: Option<MarkdownMermaidZoomHandler>,
 }
 
@@ -1478,6 +1484,9 @@ fn render_code_block_shell(
     } else {
         tokens.radii.md
     };
+    let footer = code_actions
+        .and_then(|actions| actions.render_footer.as_ref())
+        .and_then(|render| render(scroll_key, code.as_ref()));
     div()
         .w_full()
         .min_w_0()
@@ -1522,6 +1531,7 @@ fn render_code_block_shell(
                     },
                 ),
         )
+        .children(footer)
 }
 
 fn render_code_block_header(
@@ -1591,10 +1601,28 @@ fn render_code_actions(
 ) -> AnyElement {
     let mut actions = div().flex().flex_row().items_center().gap(px(4.0));
 
-    if is_shell_language(language)
-        && let Some(on_run) = code_actions.and_then(|actions| actions.on_run.clone())
-    {
-        actions = actions.child(render_code_run_action(code.clone(), tokens, opts, on_run));
+    if is_shell_language(language) {
+        if let Some(on_run_block) = code_actions.and_then(|actions| actions.on_run_block.clone()) {
+            let block_key = scroll_key.to_string();
+            let code_for_run = code.clone();
+            let hover_color = style::accent_color(tokens);
+            actions = actions.child(
+                render_code_action_button(
+                    Some("lucide/terminal.svg"),
+                    opts.code_action_label.clone(),
+                    style::code_action_color(tokens),
+                    hover_color,
+                    tokens,
+                    opts,
+                )
+                .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
+                    on_run_block(block_key.clone(), code_for_run.to_string(), window, cx);
+                    cx.stop_propagation();
+                }),
+            );
+        } else if let Some(on_run) = code_actions.and_then(|actions| actions.on_run.clone()) {
+            actions = actions.child(render_code_run_action(code.clone(), tokens, opts, on_run));
+        }
     }
 
     actions
