@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "hooks": {
+    "userPromptSubmitted": [{
+      "type": "command",
+      "bash": "node \"$HOME/.copilot/oxideterm-status.cjs\" working copilot",
+      "powershell": "node \"$HOME/.copilot/oxideterm-status.cjs\" working copilot"
+    }],
+    "agentStop": [{
+      "type": "command",
+      "bash": "node \"$HOME/.copilot/oxideterm-status.cjs\" done copilot",
+      "powershell": "node \"$HOME/.copilot/oxideterm-status.cjs\" done copilot"
+    }],
+    "errorOccurred": [{
+      "type": "command",
+      "bash": "node \"$HOME/.copilot/oxideterm-status.cjs\" error copilot",
+      "powershell": "node \"$HOME/.copilot/oxideterm-status.cjs\" error copilot"
+    }],
+    "sessionEnd": [{
+      "type": "command",
+      "bash": "node \"$HOME/.copilot/oxideterm-status.cjs\" clear copilot",
+      "powershell": "node \"$HOME/.copilot/oxideterm-status.cjs\" clear copilot"
+    }]
+  }
+}

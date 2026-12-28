@@ -131,6 +131,12 @@ The remote integration installs readable hooks for Bash, Zsh, Fish, Nushell, and
 
 OxideTerm also accepts `OSC 633` markers `A`–`D` for the same boundaries. Its `E` marker supplies command text, not a start signal. A new prompt on its own does not tell OxideTerm whether the preceding command succeeded.
 
+#### Check Command and Agent Status
+
+Working Directory Awareness is on by default for local terminals. With shell integration, the tab shows when a command is running, finishes successfully or fails. A missing exit code does not imply success or failure.
+
+Versions of Claude Code, Codex, Pi and OpenCode 2 that support OSC 7501 report status directly. No hooks are needed. The tab can distinguish permission requests, questions and sign-in prompts. Return to the terminal to respond. For Gemini CLI, OpenCode 1 or older GitHub Copilot CLI versions, see the optional [status adapters](../../../scripts/agent-status/README.md). Remove the adapter when upgrading to native support.
+
 #### Navigate, Copy, and Fold Command Output
 
 - In **Settings → Terminal → Display**, turn on **Command Marks** to highlight a command block on hover or selection. In the terminal context menu, use **Previous command** or **Next command** to scroll to a marked command's prompt or input in the current pane. From within a command's output, **Previous command** can take you back to that command's own input. Use **Select command** to highlight the current block, or **Copy command** when the command text is available. If right-click pastes, use **Shift+right-click** to open the menu.
