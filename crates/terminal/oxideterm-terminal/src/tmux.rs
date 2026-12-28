@@ -41,6 +41,7 @@ struct SharedTmuxPane {
 }
 
 pub(crate) enum ExternalReply {
+    Epoch(u64),
     Ignore,
     Capture(PaneId),
     Action(oxideterm_audit::AuditOperation),
@@ -237,6 +238,7 @@ impl ComposedViewport {
 /// own or cancel the PTY/SSH connection through this display projection.
 #[derive(Default)]
 pub(crate) struct TmuxDisplay {
+    epoch: std::sync::atomic::AtomicU64,
     state: RwLock<TmuxDisplayState>,
     // Pane emulators resolve colors from the owning session's palette for rendering and replies.
     palette: RwLock<TerminalPalette>,
@@ -254,6 +256,10 @@ pub(crate) enum ReplyTag {
 }
 
 impl TmuxDisplay {
+    pub(crate) fn epoch(&self) -> u64 {
+        self.epoch.load(std::sync::atomic::Ordering::Acquire)
+    }
+
     pub(crate) fn set_legacy_keys(&self, keys: oxideterm_terminal_engine::attributes::LegacyKeys) {
         *self.legacy_keys.write().unwrap_or_else(|p| p.into_inner()) = keys;
         let state = self.state.read().unwrap_or_else(|p| p.into_inner());
@@ -501,6 +507,13 @@ impl TmuxDisplay {
     }
 
     // Guarded input can be refused after encoding. Its reply tags travel with the bytes.
+    pub(crate) fn pinned_commands(
+        &self,
+        bytes: &[u8],
+    ) -> Option<(Vec<Vec<u8>>, Vec<ExternalReply>)> {
+        self.observed_commands(bytes, false)
+    }
+
     pub(crate) fn observed_commands(
         &self,
         bytes: &[u8],
@@ -846,6 +859,7 @@ impl TmuxDisplay {
     }
 
     fn reset_display(&self) {
+        self.epoch.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         {
             let mut state = self
                 .state
@@ -1024,6 +1038,7 @@ impl TmuxDisplay {
     }
 
     fn leave(&self) {
+        self.epoch.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         {
             let mut state = self
                 .state
@@ -1209,6 +1224,10 @@ pub(crate) struct TmuxController {
 }
 
 impl TmuxController {
+    pub(crate) fn epoch(&self) -> u64 {
+        self.display.epoch()
+    }
+
     pub(crate) fn at_terminal_boundary(&self) -> bool {
         self.stream.at_terminal_boundary()
     }
@@ -1531,7 +1550,7 @@ impl TmuxController {
                 BootstrapQuery::Ignore
             }
             ReplyTag::External(ExternalReply::Capture(pane)) => BootstrapQuery::Capture(pane),
-            ReplyTag::External(ExternalReply::Ignore) => BootstrapQuery::Ignore,
+            ReplyTag::External(ExternalReply::Ignore | ExternalReply::Epoch(_)) => BootstrapQuery::Ignore,
             ReplyTag::Query(query) => query,
             ReplyTag::PendingExternal => BootstrapQuery::Ignore,
         };

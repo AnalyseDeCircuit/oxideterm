@@ -901,12 +901,16 @@ async fn run_et_terminal_worker(
                         activity.notify();
                         let result = match command {
                             Some(SshTransportCommand::Data(bytes)) => client.send_input(bytes).await,
-                            Some(SshTransportCommand::TrackedData { mut bytes, guard: None, completed }) => {
+                            Some(SshTransportCommand::TrackedData { mut bytes, guard, completed }) => {
+                                if let Some((cancel, mut check)) = guard
+                                    && (cancel.is_cancelled() || !check(&mut || true)) {
+                                    completed(oxideterm_ssh::SshTrackedWriteOutcome::Rejected);
+                                    continue;
+                                }
                                 let result = client.send_input(std::mem::take(&mut *bytes)).await;
                                 completed(if result.is_ok() { oxideterm_ssh::SshTrackedWriteOutcome::Completed } else { oxideterm_ssh::SshTrackedWriteOutcome::Rejected });
                                 result
                             }
-                            Some(SshTransportCommand::TrackedData { completed, .. }) => { completed(oxideterm_ssh::SshTrackedWriteOutcome::Rejected); continue; }
                             Some(SshTransportCommand::Resize { cols, rows }) => client.resize(cols, rows).await,
                             Some(SshTransportCommand::Close) | None => return true,
                         };

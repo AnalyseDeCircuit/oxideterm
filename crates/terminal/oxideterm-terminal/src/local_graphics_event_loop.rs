@@ -703,8 +703,16 @@ where
                         state.write_list.push_back(write);
                     }
                 }
-                LocalGraphicsMsg::ControlInput(input, reply) => {
-                    if !state.shell_channel_active() {
+                LocalGraphicsMsg::ControlInput(input, mut reply) => {
+                    let Some(crate::tmux::ExternalReply::Epoch(epoch)) = reply.pop() else {
+                        continue;
+                    };
+                    if !state.shell_channel_active()
+                        && state
+                            .tmux_controller
+                            .as_ref()
+                            .is_some_and(|c| c.epoch() == epoch)
+                    {
                         state.push_tmux_writes(
                             input,
                             reply.into_iter().map(crate::tmux::ReplyTag::External),
@@ -1102,6 +1110,15 @@ where
         state.ensure_next();
 
         'write_many: while let Some(mut current) = state.take_current() {
+            if let Some(epoch) = current.tmux_epoch
+                && state
+                    .tmux_controller
+                    .as_ref()
+                    .is_none_or(|c| c.epoch() != epoch)
+            {
+                state.goto_next();
+                continue;
+            }
             if let Some((token, _)) = &current.shell_completion
                 && !state.owns_shell_channel(token)
             {
@@ -1521,6 +1538,7 @@ struct Writing {
     source: Cow<'static, [u8]>,
     written: usize,
     modem_completion: Option<(ModemTransfer, usize)>,
+    tmux_epoch: Option<u64>,
     tmux_reply: Option<crate::tmux::ReplyTag>,
     shell_completion: Option<(String, oneshot::Sender<()>)>,
     observed: Option<Box<LocalObservedInput>>,
@@ -1783,6 +1801,7 @@ impl LocalGraphicsState {
         let count = commands.len();
         for (i, (bytes, reply)) in commands.into_iter().zip(replies).enumerate() {
             let mut writing = Writing::new(Cow::Owned(bytes));
+            writing.tmux_epoch = self.tmux_controller.as_ref().map(|c| c.epoch());
             writing.tmux_reply = Some(reply);
             // FIFO order keeps the entire batch charged until the final short write.
             if i + 1 == count {
@@ -1816,6 +1835,7 @@ impl Writing {
             permit: None,
             written: 0,
             modem_completion: None,
+            tmux_epoch: None,
             tmux_reply: None,
             shell_completion: None,
             observed: None,
@@ -1829,6 +1849,7 @@ impl Writing {
             permit: None,
             written: 0,
             modem_completion: Some((transfer, byte_len)),
+            tmux_epoch: None,
             tmux_reply: None,
             shell_completion: None,
             observed: None,

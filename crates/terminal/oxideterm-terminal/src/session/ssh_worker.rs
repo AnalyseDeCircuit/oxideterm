@@ -227,7 +227,13 @@ impl SshPtySession {
         {
             anyhow::bail!("Terminal channel is owned by an IDE");
         }
-        self.enqueue_request(bytes, order, false, apply)
+        let epoch = self.shared.tmux_display.epoch();
+        self.enqueue_request(bytes, order, false, move |core| {
+            if core.parser_state.tmux_display.epoch() != epoch {
+                return Ok(());
+            }
+            apply(core)
+        })
     }
 
     fn enqueue_request(
@@ -1436,7 +1442,17 @@ impl TerminalSessionBackend for SshPtySession {
             return Ok(false);
         }
         let action = Zeroizing::new(action);
+        let epoch = self.shared.tmux_display.epoch();
         self.enqueue(cost, move |core| {
+            if core.parser_state.tmux_display.epoch() != epoch {
+                audit.finish(
+                    oxideterm_audit::AuditOutcome::Unchanged,
+                    oxideterm_audit::AuditEvidence::Dispatch,
+                    None,
+                    None,
+                );
+                return Ok(());
+            }
             core.parser_state
                 .tmux_action_ref(&action, audit)
                 .map(|_| ())

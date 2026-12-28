@@ -506,8 +506,9 @@ impl LocalPtySession {
     }
 
     fn write_transport_bytes(&mut self, bytes: Cow<'_, [u8]>, text: bool) -> Result<()> {
+        let epoch = self.tmux_display.epoch();
         if let Some((commands, replies)) = self.tmux_display.observed_commands(&bytes, text) {
-            return self.write_control_batch(commands, replies);
+            return self.write_bound_batch(epoch, commands, replies);
         }
         if self.lifecycle.is_running() && !self.shell_channel_owned() && !bytes.is_empty() {
             self.notifier
@@ -534,6 +535,15 @@ impl LocalPtySession {
         commands: Vec<Vec<u8>>,
         replies: Vec<crate::tmux::ExternalReply>,
     ) -> Result<()> {
+        self.write_bound_batch(self.tmux_display.epoch(), commands, replies)
+    }
+
+    fn write_bound_batch(
+        &mut self,
+        epoch: u64,
+        commands: Vec<Vec<u8>>,
+        mut replies: Vec<crate::tmux::ExternalReply>,
+    ) -> Result<()> {
         use crate::local_graphics_event_loop::EventLoopSendError;
         if commands.is_empty() {
             return Ok(());
@@ -555,6 +565,7 @@ impl LocalPtySession {
             anyhow::bail!("local terminal session has closed");
         }
         // Admit the entire paste, including the closing bracket and all reply tags.
+        replies.push(crate::tmux::ExternalReply::Epoch(epoch));
         match self
             .notifier
             .0

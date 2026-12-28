@@ -97,7 +97,7 @@ impl TerminalSessionBackend for LocalPtySession {
         } else {
             std::borrow::Cow::Borrowed(input)
         };
-        let commands = self.tmux_display.observed_commands(&encoded, text);
+        let commands = self.tmux_display.pinned_commands(&encoded);
         let (bytes, tmux_replies) = if let Some((commands, replies)) = commands {
             if let std::borrow::Cow::Owned(encoded) = &mut encoded {
                 zeroize::Zeroize::zeroize(encoded);

@@ -40,6 +40,7 @@ pub(super) struct SshParser {
     shell_integration: TerminalShellIntegration,
     pub(super) tmux_display: Arc<crate::tmux::TmuxDisplay>,
     tmux_controller: Option<crate::tmux::TmuxController>,
+    tmux_cancel: tokio_util::sync::CancellationToken,
     tmux_command_queue: VecDeque<(Vec<u8>, Option<crate::tmux::ReplyTag>)>,
 }
 
@@ -156,6 +157,7 @@ impl SshParser {
                     scrollback_lines,
                     tmux_graphics_options,
                 )),
+                tmux_cancel: Default::default(),
                 tmux_command_queue: VecDeque::new(),
             },
             activity,
@@ -165,6 +167,7 @@ impl SshParser {
     pub(super) fn retire_transport(&mut self) {
         self.finish_transport();
         self.command_tx = None;
+        std::mem::take(&mut self.tmux_cancel).cancel();
         self.pending_writes.clear();
         for (mut command, _) in self.tmux_command_queue.drain(..) {
             zeroize::Zeroize::zeroize(&mut command);
@@ -253,12 +256,25 @@ impl SshParser {
             bail!("SSH PTY backend for {} is still connecting", self.endpoint);
         }
         let display = self.tmux_display.clone();
+        let epoch = display.epoch();
+        let destination = display.clone();
         let command = if let Some(reply) = reply {
             SshTransportCommand::TrackedData {
                 bytes: zeroize::Zeroizing::new(command),
-                guard: None,
+                guard: Some((
+                    self.tmux_cancel.clone(),
+                    Box::new(move |send| {
+                        if destination.epoch() != epoch {
+                            return false;
+                        }
+                        send();
+                        true
+                    }),
+                )),
                 completed: Box::new(move |written| {
-                    if written == oxideterm_ssh::SshTrackedWriteOutcome::Completed {
+                    if display.epoch() == epoch
+                        && written == oxideterm_ssh::SshTrackedWriteOutcome::Completed
+                    {
                         match reply {
                             crate::tmux::ReplyTag::PendingExternal => {
                                 display.register_external_write()
@@ -436,6 +452,7 @@ impl SshParser {
             raw: record_output,
             ..self.output_capture
         };
+        let epoch = controller.epoch();
         let result = controller.advance(
             bytes,
             |terminal_bytes| self.feed_normal_transport_output_to_terminal(terminal_bytes, None),
@@ -453,6 +470,12 @@ impl SshParser {
                 tmux_events.push(event)
             },
         );
+        if epoch != controller.epoch() {
+            std::mem::take(&mut self.tmux_cancel).cancel();
+            for (mut command, _) in self.tmux_command_queue.drain(..) {
+                zeroize::Zeroize::zeroize(&mut command);
+            }
+        }
         self.tmux_controller = Some(controller);
         self.pending_events.extend(tmux_events);
         match result {
@@ -848,11 +871,15 @@ impl SshParser {
     }
 
     pub(super) fn queue_tmux_commands(&mut self, commands: impl IntoIterator<Item = Vec<u8>>) {
-        self.tmux_command_queue.extend(
-            commands
-                .into_iter()
-                .map(|command| (command, Some(crate::tmux::ReplyTag::PendingExternal))),
-        );
+        self.tmux_command_queue
+            .extend(commands.into_iter().map(|command| {
+                let reply = self
+                    .tmux_display
+                    .take_external_reply()
+                    .map(crate::tmux::ReplyTag::External)
+                    .unwrap_or(crate::tmux::ReplyTag::PendingExternal);
+                (command, Some(reply))
+            }));
         self.flush_tmux_commands();
     }
 
@@ -969,32 +996,37 @@ impl SshParser {
         } else {
             std::borrow::Cow::Borrowed(bytes)
         };
-        let (bytes, replies) = if let Some((commands, replies)) =
-            self.tmux_display.observed_commands(&encoded, text)
-        {
-            if let std::borrow::Cow::Owned(encoded) = &mut encoded {
-                zeroize::Zeroize::zeroize(encoded);
-            }
-            anyhow::ensure!(!commands.is_empty(), "The tmux pane is unavailable");
-            let commands = zeroize::Zeroizing::new(commands);
-            let mut end = 0;
-            let replies = commands
-                .iter()
-                .zip(replies)
-                .map(|(command, tag)| {
-                    end += command.len();
-                    (end, tag)
-                })
-                .collect();
-            (commands.concat(), replies)
-        } else {
-            (encoded.into_owned(), Vec::new())
-        };
+        let (bytes, replies) =
+            if let Some((commands, replies)) = self.tmux_display.pinned_commands(&encoded) {
+                if let std::borrow::Cow::Owned(encoded) = &mut encoded {
+                    zeroize::Zeroize::zeroize(encoded);
+                }
+                anyhow::ensure!(!commands.is_empty(), "The tmux pane is unavailable");
+                let commands = zeroize::Zeroizing::new(commands);
+                let mut end = 0;
+                let replies = commands
+                    .iter()
+                    .zip(replies)
+                    .map(|(command, tag)| {
+                        end += command.len();
+                        (end, tag)
+                    })
+                    .collect();
+                (commands.concat(), replies)
+            } else {
+                (encoded.into_owned(), Vec::new())
+            };
         let display = self.tmux_display.clone();
+        let epoch = display.epoch();
+        let destination = display.clone();
+        let mut guard = guard;
         let (reply, receipt) = tokio::sync::oneshot::channel();
         permit.send(SshTransportCommand::TrackedData {
             bytes: zeroize::Zeroizing::new(bytes),
-            guard: Some((cancelled, guard)),
+            guard: Some((
+                cancelled,
+                Box::new(move |send| destination.epoch() == epoch && guard(send)),
+            )),
             completed: Box::new(move |written| {
                 use oxideterm_ssh::SshTrackedWriteOutcome::*;
                 let (end, outcome) = match written {
@@ -1002,7 +1034,10 @@ impl SshParser {
                     PartiallyDelivered(n) => (n, crate::ObservedInputOutcome::PartiallyDelivered),
                     Completed => (usize::MAX, crate::ObservedInputOutcome::Accepted),
                 };
-                for (_, tag) in replies.into_iter().take_while(|(offset, _)| *offset <= end) {
+                for (_, tag) in replies
+                    .into_iter()
+                    .take_while(|(offset, _)| *offset <= end && display.epoch() == epoch)
+                {
                     display.register_written_reply(crate::tmux::ReplyTag::External(tag));
                 }
                 let _ = reply.send(outcome);
