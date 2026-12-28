@@ -28,8 +28,37 @@ pub enum ShellTabRequest {
     CancelDrag(TabId),
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TabActivityBadge {
+    pub icon: LucideIcon,
+    pub color: u32,
+    pub progress: Option<u8>,
+    pub attention: bool,
+}
+
+impl TabActivityBadge {
+    /// Width occupied by this compact pill in logical pixels (excluding outer flex gap).
+    pub fn layout_width(self) -> f32 {
+        match self.progress {
+            Some(p) => {
+                let digits = if p >= 100 {
+                    3.0
+                } else if p >= 10 {
+                    2.0
+                } else {
+                    1.0
+                };
+                // 5px left/right padding + 10.5px icon + 3px gap + tabular digits + "%"
+                10.0 + 10.5 + 3.0 + (digits + 1.0) * 6.4 + 2.0
+            }
+            None => 18.0,
+        }
+    }
+}
+
 pub struct TabVisual {
     pub progress: Option<(Option<u8>, u32)>,
+    pub activity: Option<TabActivityBadge>,
     pub title: String,
     pub tooltip: Option<String>,
     pub icon: AnyElement,
@@ -847,21 +876,42 @@ impl Render for MeasuredTabStrip {
             .when_some(
                 visual.progress.filter(|_| !show_reconnect_progress),
                 |tab, (percent, color)| {
-                    let bar = div()
+                    let inset = if modern { 8.0 } else { 2.0 };
+                    let track_alpha = if theme.is_light() { 0x1e } else { 0x26 };
+                    let track = div()
                         .absolute()
-                        .bottom_0()
-                        .left(px(if modern { tokens.radii.sm } else { 0.0 }))
-                        .h(px(tokens.metrics.tab_active_accent_height))
-                        .when(modern, |bar| bar.rounded_full());
+                        .bottom(px(if modern { 2.0 } else { 0.0 }))
+                        .left(px(inset))
+                        .right(px(inset))
+                        .h(px(2.0))
+                        .rounded_full()
+                        .overflow_hidden()
+                        .bg(rgba((color << 8) | track_alpha));
                     if let Some(p) = percent {
-                        tab.child(bar.w(gpui::relative(f32::from(p) / 100.)).bg(rgb(color)))
-                    } else {
-                        // An unknown duration is not a percentage. Avoid an idle animation clock.
+                        let ratio = f32::from(p.min(100)) / 100.0;
                         tab.child(
-                            bar.right(px(if modern { tokens.radii.sm } else { 0.0 }))
-                                .flex()
-                                .gap(px(3.))
-                                .children((0..12).map(|_| div().flex_1().h_full().bg(rgb(color)))),
+                            track.child(
+                                div()
+                                    .h_full()
+                                    .w(gpui::relative(ratio))
+                                    .rounded_full()
+                                    .bg(rgb(color)),
+                            ),
+                        )
+                    } else {
+                        // Calm luminous centered energy bar for indeterminate OSC 7501
+                        // / 9;4 tasks without spawning an idle animation clock.
+                        tab.child(
+                            track.child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .left(gpui::relative(0.22))
+                                    .w(gpui::relative(0.56))
+                                    .rounded_full()
+                                    .bg(rgba((color << 8) | 0xd6)),
+                            ),
                         )
                     }
                 },
@@ -901,6 +951,58 @@ impl Render for MeasuredTabStrip {
                         })
                     })
                     .child(tab_text),
+            )
+            .when_some(
+                visual.activity.filter(|_| !show_reconnect_progress),
+                |tab, badge| {
+                    let light = theme.is_light();
+                    let bg_alpha = if badge.attention {
+                        if light { 0x22 } else { 0x2e }
+                    } else if light {
+                        0x18
+                    } else {
+                        0x24
+                    };
+                    let border_alpha = if badge.attention {
+                        if light { 0x52 } else { 0x66 }
+                    } else if light {
+                        0x36
+                    } else {
+                        0x46
+                    };
+                    let pill = div()
+                        .flex_none()
+                        .h(px(16.0))
+                        .when_else(
+                            badge.progress.is_some(),
+                            |pill| pill.px(px(5.0)).gap(px(3.0)),
+                            |pill| pill.w(px(18.0)),
+                        )
+                        .when_else(
+                            modern,
+                            |pill| pill.rounded_full(),
+                            |pill| pill.rounded(px(tokens.radii.sm)),
+                        )
+                        .border_1()
+                        .border_color(rgba((badge.color << 8) | border_alpha))
+                        .bg(rgba((badge.color << 8) | bg_alpha))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon(badge.icon, 10.5, rgb(badge.color)));
+                    tab.child(match badge.progress {
+                        Some(p) => pill.child(
+                            div()
+                                .text_size(px(10.0))
+                                .line_height(px(12.0))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .font_features(oxideterm_gpui_ui::tabular_nums_features())
+                                .text_color(rgb(badge.color))
+                                .child(format!("{p}%")),
+                        ),
+                        None => pill,
+                    })
+                },
             )
             .when(has_bell_highlight && !active, |tab| {
                 tab.child(

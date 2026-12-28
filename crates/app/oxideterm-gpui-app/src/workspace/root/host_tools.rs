@@ -258,6 +258,21 @@ impl WorkspaceApp {
                     );
                 }
             }
+            HostToolsWindowIntent::TogglePinHostTool(tool) => {
+                let key = oxideterm_settings::HostToolId::from(tool).as_str();
+                let pinned = &mut self
+                    .settings_store
+                    .settings_mut()
+                    .sidebar_ui
+                    .pinned_host_tools;
+                if let Some(pos) = pinned.iter().position(|entry| entry == key) {
+                    pinned.remove(pos);
+                } else {
+                    pinned.push(key.to_string());
+                }
+                self.persist_sidebar_settings_store(cx);
+                cx.notify();
+            }
         }
     }
 

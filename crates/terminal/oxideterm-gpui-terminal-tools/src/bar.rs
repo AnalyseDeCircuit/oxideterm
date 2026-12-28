@@ -47,6 +47,7 @@ pub trait BarHost {
 pub struct BarContent {
     pub buttons: Buttons,
     pub overlays: [Option<AnyElement>; 5],
+    pub context: Option<String>,
     pub directory: Option<(Option<CurrentDirectorySnapshot>, Option<String>, bool)>,
     pub git: Option<std::sync::Arc<GitRepositorySnapshot>>,
     pub project: Option<std::sync::Arc<ProjectSnapshot>>,
@@ -164,6 +165,7 @@ impl BarView {
         let BarContent {
             buttons,
             overlays,
+            context,
             directory,
             git,
             project,
@@ -190,6 +192,7 @@ impl BarView {
         for overlay in overlays.into_iter().flatten() {
             bar = bar.child(overlay);
         }
+        let context = context.map(|label| self.render_terminal_context_chip(label, cx));
         let directory = directory
             .filter(|_| buttons.shows(BarButton::Directory))
             .map(|(snapshot, host, pending)| {
@@ -302,6 +305,7 @@ impl BarView {
             tokens: &self.tokens,
             i18n: &self.i18n,
             divider: self.divider,
+            context,
             directory,
             git,
             project,

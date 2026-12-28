@@ -1146,7 +1146,7 @@
     "url_conflict_confirm": "Sobrescrever",
     "url_conflict_cancelled": "Instalação cancelada. O plugin existente foi mantido.",
     "status": {
-      "active": "Ativo",
+      "active": "Ativado",
       "inactive": "Inativo",
       "loading": "Carregando…",
       "error": "Erro",

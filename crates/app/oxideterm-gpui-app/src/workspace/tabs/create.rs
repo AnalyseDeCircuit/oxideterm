@@ -364,62 +364,222 @@ impl WorkspaceApp {
                     return;
                 }
             };
-            let Ok(Some(prompt)) = workspace.update_in(cx, |this, window, cx| {
+            let _ = workspace.update(cx, |this, cx| {
                 if this.app_lock.locked
                     || this.privacy_mode
+                    || this.onboarding_disclaimer_locked()
                     || !this.settings_store.settings().terminal.local_resume
                 {
-                    return None;
+                    return;
                 }
-                let title = this.i18n.t("settings_view.terminal.resume_confirm");
-                let cancel = this.i18n.t("common.actions.cancel");
-                let action = this.i18n.t("settings_view.terminal.resume_action");
-                Some(window.prompt(
-                    gpui::PromptLevel::Warning,
-                    &title,
-                    Some(&candidate.preview()),
-                    &[cancel.as_str(), action.as_str()],
-                    cx,
-                ))
-            }) else {
-                return;
-            };
-            if let Ok(1) = prompt.await {
-                let _ = workspace.update_in(cx, |this, window, cx| {
-                    if this.app_lock.locked
-                        || this.privacy_mode
-                        || this.onboarding_disclaimer_locked()
-                        || !this.settings_store.settings().terminal.local_resume
-                    {
-                        return;
-                    }
-                    let mut config = this.local_terminal_config();
-                    config.program_resume = true;
-                    config.command = Some(candidate.command);
-                    if candidate.cwd.is_some() {
-                        config.cwd = candidate.cwd;
-                    }
-                    if this
-                        .create_local_terminal_tab_with_config(
-                            config,
-                            this.local_terminal_tab_title(),
-                            window,
-                            cx,
-                        )
-                        .is_err()
-                    {
-                        let _ = window.prompt(
-                            gpui::PromptLevel::Warning,
-                            &this.i18n.t("settings_view.terminal.resume_failed"),
-                            None,
-                            &[this.i18n.t("common.actions.cancel").as_str()],
-                            cx,
-                        );
-                    }
-                });
-            }
+                this.pending_program_resume = Some(candidate);
+                this.reset_standard_confirm_focus();
+                cx.notify();
+            });
         })
         .detach();
+    }
+
+    pub(in crate::workspace) fn cancel_program_resume_confirm(&mut self, cx: &mut Context<Self>) {
+        if self.pending_program_resume.take().is_some() {
+            self.clear_standard_confirm_focus();
+            cx.notify();
+        }
+    }
+
+    pub(in crate::workspace) fn confirm_program_resume_confirm(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(candidate) = self.pending_program_resume.take() else {
+            return;
+        };
+        self.clear_standard_confirm_focus();
+        if self.app_lock.locked
+            || self.privacy_mode
+            || self.onboarding_disclaimer_locked()
+            || !self.settings_store.settings().terminal.local_resume
+        {
+            cx.notify();
+            return;
+        }
+        let mut config = self.local_terminal_config();
+        config.program_resume = true;
+        config.command = Some(candidate.command);
+        if candidate.cwd.is_some() {
+            config.cwd = candidate.cwd;
+        }
+        if self
+            .create_local_terminal_tab_with_config(
+                config,
+                self.local_terminal_tab_title(),
+                window,
+                cx,
+            )
+            .is_err()
+        {
+            self.push_workspace_notice(
+                TerminalNotice {
+                    title: self.i18n.t("settings_view.terminal.resume_failed"),
+                    description: None,
+                    status_text: None,
+                    progress: None,
+                    variant: TerminalNoticeVariant::Warning,
+                },
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
+    pub(in crate::workspace) fn handle_program_resume_confirm_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.pending_program_resume.is_none() {
+            return false;
+        }
+        match self.handle_standard_confirm_key(event, cx) {
+            Some(super::ConfirmKeyboardAction::Cancel) => {
+                self.cancel_program_resume_confirm(cx);
+                true
+            }
+            Some(super::ConfirmKeyboardAction::Confirm) => {
+                self.confirm_program_resume_confirm(window, cx);
+                true
+            }
+            Some(super::ConfirmKeyboardAction::Handled) => true,
+            None => false,
+        }
+    }
+
+    pub(in crate::workspace) fn render_program_resume_confirm_dialog(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.app_lock.locked || self.privacy_mode {
+            return None;
+        }
+        let candidate = self.pending_program_resume.as_ref()?;
+        let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
+        let mono_font = settings_mono_font_family(self.settings_store.settings());
+        // Preserve argument boundaries and escape direction controls before approval.
+        let mut command_line = format!("{:?}", candidate.command.program);
+        for arg in candidate.command.args.iter() {
+            command_line.push(' ');
+            command_line.push_str(&format!("{arg:?}"));
+        }
+        let cwd_line = candidate.cwd.as_ref().map(|cwd| format!("{cwd:?}"));
+        let card_bg = if modern {
+            oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
+        } else {
+            rgba((theme.bg_hover << 8) | 0x99)
+        };
+        let card_border = if modern {
+            oxideterm_gpui_ui::control_border_color(&self.tokens)
+        } else {
+            rgba((theme.border << 8) | 0xaa)
+        };
+        let card_radius = if modern {
+            self.tokens.radii.modern_scaled(8.0, 10.0)
+        } else {
+            self.tokens.radii.sm
+        };
+        let description = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .p(px(10.0))
+            .rounded(px(card_radius))
+            .bg(card_bg)
+            .border_1()
+            .border_color(card_border)
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(8.0))
+                    .child(
+                        div().pt(px(2.0)).flex_none().child(
+                            svg()
+                                .path(LucideIcon::Terminal.path())
+                                .size(px(13.0))
+                                .text_color(rgb(theme.accent)),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .min_w(px(0.0))
+                            .flex_1()
+                            .font_family(mono_font.clone())
+                            .text_size(px(12.0))
+                            .line_height(px(17.0))
+                            .text_color(rgb(theme.text))
+                            .child(command_line),
+                    ),
+            )
+            .when_some(cwd_line, |card, cwd| {
+                card.child(
+                    div()
+                        .pt(px(6.0))
+                        .border_t_1()
+                        .border_color(card_border)
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            svg()
+                                .path(LucideIcon::Folder.path())
+                                .size(px(12.0))
+                                .flex_none()
+                                .text_color(rgb(theme.text_muted)),
+                        )
+                        .child(
+                            div()
+                                .min_w(px(0.0))
+                                .flex_1()
+                                .truncate()
+                                .font_family(mono_font)
+                                .text_size(px(11.5))
+                                .text_color(rgb(theme.text_muted))
+                                .child(cwd),
+                        ),
+                )
+            })
+            .into_any_element();
+
+        Some(
+            oxideterm_gpui_ui::confirm::confirm_dialog_with_focus(
+                &self.tokens,
+                ConfirmDialogView {
+                    variant: ConfirmDialogVariant::Default,
+                    title: div()
+                        .child(self.i18n.t("settings_view.terminal.resume_confirm"))
+                        .into_any_element(),
+                    description: Some(description),
+                    cancel_label: div()
+                        .child(self.i18n.t("common.actions.cancel"))
+                        .into_any_element(),
+                    confirm_label: div()
+                        .child(self.i18n.t("settings_view.terminal.resume_action"))
+                        .into_any_element(),
+                },
+                self.standard_confirm_focus(),
+                cx.listener(|this, _event, _window, cx| {
+                    this.cancel_program_resume_confirm(cx);
+                    cx.stop_propagation();
+                }),
+                cx.listener(|this, _event, window, cx| {
+                    this.confirm_program_resume_confirm(window, cx);
+                    cx.stop_propagation();
+                }),
+            )
+            .into_any_element(),
+        )
     }
 
     pub(in crate::workspace) fn create_local_terminal_tab_with_config(

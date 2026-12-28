@@ -30,6 +30,34 @@ impl BarView {
         )
     }
 
+    pub(super) fn render_terminal_context_chip(
+        &self,
+        label: String,
+        cx: &mut Context<BarEvents>,
+    ) -> AnyElement {
+        let tooltip_id = "terminal-context-chip";
+        let tooltip_label = label.clone();
+        oxideterm_gpui_command_sender::toolbar::program_context_chip(&self.tokens, label)
+            .font_family(self.mono_font.clone())
+            .on_mouse_move(
+                cx.listener(move |this, event: &MouseMoveEvent, _window, cx| {
+                    this.queue_workspace_tooltip(
+                        tooltip_id,
+                        tooltip_label.clone(),
+                        f32::from(event.position.x) + 12.0,
+                        f32::from(event.position.y) + 16.0,
+                        cx,
+                    );
+                }),
+            )
+            .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
+                if !*hovered {
+                    this.clear_workspace_tooltip(tooltip_id, cx);
+                }
+            }))
+            .into_any_element()
+    }
+
     pub(super) fn render_terminal_cwd_chip(
         &self,
         snapshot: Option<CurrentDirectorySnapshot>,

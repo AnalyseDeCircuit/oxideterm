@@ -1146,7 +1146,7 @@
     "url_conflict_confirm": "Sobrescribir",
     "url_conflict_cancelled": "Instalación cancelada. Se mantuvo el plugin existente.",
     "status": {
-      "active": "Activo",
+      "active": "Activado",
       "inactive": "Inactivo",
       "loading": "Cargando…",
       "error": "Error",

@@ -48,7 +48,10 @@
       "expand": "Seitenleiste erweitern",
       "collapse": "Seitenleiste einklappen",
       "new_local_terminal": "Neues lokales Terminal",
-      "open_pylance_guide": "Pylance-Anleitung öffnen"
+      "open_pylance_guide": "Pylance-Anleitung öffnen",
+      "group_host_tools": "Host-Werkzeuge gruppieren",
+      "pin_tool": "An Seitenleiste anheften",
+      "unpin_tool": "Von Seitenleiste lösen"
     },
     "panels": {
       "sessions": "Aktive Sitzungen",
@@ -97,7 +100,10 @@
       "filesystems": "Datenträger",
       "packages": "Pakete",
       "redis": "Redis",
-      "container": "Container"
+      "container": "Container",
+      "group_monitoring": "Überwachung",
+      "group_operations": "Betrieb",
+      "group_tools": "Werkzeuge"
     },
     "tooltips": {
       "switch_to_light": "Zum hellen Design wechseln",

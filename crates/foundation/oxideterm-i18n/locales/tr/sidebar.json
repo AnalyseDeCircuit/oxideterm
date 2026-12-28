@@ -48,7 +48,10 @@
       "expand": "Kenar Çubuğunu Genişlet",
       "collapse": "Kenar Çubuğunu Daralt",
       "new_local_terminal": "Yeni Yerel Terminal",
-      "open_pylance_guide": "Pylance Kılavuzunu Aç"
+      "open_pylance_guide": "Pylance Kılavuzunu Aç",
+      "group_host_tools": "Ana bilgisayar araçlarını grupla",
+      "pin_tool": "Kenar çubuğuna sabitle",
+      "unpin_tool": "Sabitlemeyi kaldır"
     },
     "panels": {
       "sessions": "Etkin Oturumlar",
@@ -97,7 +100,10 @@
       "filesystems": "Diskler",
       "packages": "Paketler",
       "redis": "Redis",
-      "container": "Konteyner"
+      "container": "Konteyner",
+      "group_monitoring": "İzleme",
+      "group_operations": "İşlemler",
+      "group_tools": "Araçlar"
     },
     "tooltips": {
       "switch_to_light": "Açık temaya geç",

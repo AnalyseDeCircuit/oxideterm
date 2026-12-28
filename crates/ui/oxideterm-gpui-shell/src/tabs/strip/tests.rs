@@ -24,6 +24,7 @@ fn leading_edge_notifies_after_wheel_and_scrollbar_updates_release_the_strip(
                 let visuals = (0..4)
                     .map(|i| TabVisual {
                         progress: None,
+                        activity: None,
                         title: format!("Tab {i}"),
                         tooltip: None,
                         icon: div().into_any_element(),

@@ -48,7 +48,10 @@
       "expand": "Mở rộng thanh bên",
       "collapse": "Thu gọn thanh bên",
       "new_local_terminal": "Terminal cục bộ mới",
-      "open_pylance_guide": "Mở hướng dẫn Pylance"
+      "open_pylance_guide": "Mở hướng dẫn Pylance",
+      "group_host_tools": "Nhóm công cụ máy chủ",
+      "pin_tool": "Ghim vào thanh bên",
+      "unpin_tool": "Bỏ ghim"
     },
     "panels": {
       "sessions": "Phiên hoạt động",
@@ -97,7 +100,10 @@
       "filesystems": "Ổ đĩa",
       "packages": "Gói",
       "redis": "Redis",
-      "container": "Vùng chứa"
+      "container": "Vùng chứa",
+      "group_monitoring": "Giám sát",
+      "group_operations": "Vận hành",
+      "group_tools": "Công cụ"
     },
     "tooltips": {
       "switch_to_light": "Chuyển sang giao diện sáng",

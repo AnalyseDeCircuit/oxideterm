@@ -48,7 +48,10 @@
       "expand": "Развернуть панель",
       "collapse": "Свернуть панель",
       "new_local_terminal": "Новый локальный терминал",
-      "open_pylance_guide": "Открыть руководство Pylance"
+      "open_pylance_guide": "Открыть руководство Pylance",
+      "group_host_tools": "Группировать инструменты хоста",
+      "pin_tool": "Закрепить на боковой панели",
+      "unpin_tool": "Открепить"
     },
     "panels": {
       "sessions": "Активные сессии",
@@ -97,7 +100,10 @@
       "filesystems": "Диски",
       "packages": "Пакеты",
       "redis": "Redis",
-      "container": "Контейнер"
+      "container": "Контейнер",
+      "group_monitoring": "Мониторинг",
+      "group_operations": "Операции",
+      "group_tools": "Инструменты"
     },
     "tooltips": {
       "switch_to_light": "Переключить на светлую тему",

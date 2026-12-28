@@ -48,7 +48,10 @@
       "expand": "サイドバーを展開",
       "collapse": "サイドバーを折りたたむ",
       "new_local_terminal": "新規ローカルターミナル",
-      "open_pylance_guide": "Pylanceガイドを開く"
+      "open_pylance_guide": "Pylanceガイドを開く",
+      "group_host_tools": "ホストツールをグループ表示",
+      "pin_tool": "サイドバーに固定",
+      "unpin_tool": "固定を解除"
     },
     "panels": {
       "sessions": "アクティブセッション",
@@ -97,7 +100,10 @@
       "filesystems": "ディスク",
       "packages": "パッケージ",
       "redis": "Redis",
-      "container": "コンテナ"
+      "container": "コンテナ",
+      "group_monitoring": "監視",
+      "group_operations": "運用",
+      "group_tools": "ツール"
     },
     "tooltips": {
       "switch_to_light": "ライトテーマに切り替え",

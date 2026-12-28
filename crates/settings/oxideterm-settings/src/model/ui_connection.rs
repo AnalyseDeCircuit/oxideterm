@@ -327,6 +327,10 @@ fn default_show_connection_type_badges() -> bool {
     true
 }
 
+fn default_group_host_tools() -> bool {
+    true
+}
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionSortOrder {
@@ -382,6 +386,10 @@ pub struct HiddenToolbarItems {
 pub struct SidebarUiState {
     #[serde(default)]
     pub hidden_toolbar_items: HiddenToolbarItems,
+    #[serde(default = "default_group_host_tools")]
+    pub group_host_tools: bool,
+    #[serde(default)]
+    pub pinned_host_tools: Vec<String>,
     #[serde(default)]
     pub swap_sidebars: bool,
     #[serde(default)]
@@ -434,6 +442,8 @@ impl Default for SidebarUiState {
     fn default() -> Self {
         Self {
             hidden_toolbar_items: Default::default(),
+            group_host_tools: default_group_host_tools(),
+            pinned_host_tools: Vec::new(),
             swap_sidebars: false,
             navigation_hidden: Default::default(),
             tools_hidden: Default::default(),

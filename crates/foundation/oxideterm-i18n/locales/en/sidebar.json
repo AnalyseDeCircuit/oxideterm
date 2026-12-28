@@ -48,7 +48,10 @@
       "expand": "Expand Sidebar",
       "collapse": "Collapse Sidebar",
       "new_local_terminal": "New Local Terminal",
-      "open_pylance_guide": "Open Pylance Guide"
+      "open_pylance_guide": "Open Pylance Guide",
+      "group_host_tools": "Group host tools",
+      "pin_tool": "Pin to sidebar",
+      "unpin_tool": "Unpin from sidebar"
     },
     "panels": {
       "sessions": "Active Sessions",
@@ -97,7 +100,10 @@
       "filesystems": "Disks",
       "packages": "Packages",
       "redis": "Redis",
-      "container": "Container"
+      "container": "Container",
+      "group_monitoring": "Monitor",
+      "group_operations": "Operations",
+      "group_tools": "Tools"
     },
     "tooltips": {
       "switch_to_light": "Switch to light theme",

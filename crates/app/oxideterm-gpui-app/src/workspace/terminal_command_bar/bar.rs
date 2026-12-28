@@ -83,24 +83,21 @@ impl WorkspaceApp {
         // inference so local shells that are currently inside SSH show the
         // remote identity consistently in both places.
         let target_label = {
-            let mut raw = self.terminal_command_active_target_label(cx);
-            if !self.privacy_mode
-                && !self.app_lock.locked
-                && let Some(pane) = self.active_pane(cx)
-            {
-                let path =
-                    oxideterm_gpui_terminal::activity::context(&pane.read(cx).program_activity);
-                if !path.is_empty() {
-                    raw.push_str(" · ");
-                    raw.push_str(&path);
-                }
-            }
+            let raw = self.terminal_command_active_target_label(cx);
             if self.privacy_mode {
                 oxideterm_gpui_ui::mask_text_endpoints(&raw)
             } else {
                 raw
             }
         };
+        let program_context = (!self.privacy_mode && !self.app_lock.locked)
+            .then(|| {
+                let pane = self.active_pane(cx)?;
+                let path =
+                    oxideterm_gpui_terminal::activity::context(&pane.read(cx).program_activity);
+                (!path.is_empty()).then_some(path)
+            })
+            .flatten();
         let cwd_display_enabled = self.terminal_current_directory_awareness_enabled()
             && self
                 .settings_store
@@ -247,6 +244,7 @@ impl WorkspaceApp {
                 buttons,
                 quick_monitor,
                 overlays,
+                context: program_context,
                 directory: cwd_supported.then(|| {
                     (
                         cwd_snapshot,

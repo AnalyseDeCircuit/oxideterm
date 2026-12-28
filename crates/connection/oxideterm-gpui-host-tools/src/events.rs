@@ -79,6 +79,8 @@ pub enum HostToolsWindowIntent {
         tool: ContextSidebarTool,
         change: oxideterm_settings::HostToolChange,
     },
+    /// Pin or unpin an individual tool as a direct right-rail shortcut in grouped mode.
+    TogglePinHostTool(ContextSidebarTool),
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

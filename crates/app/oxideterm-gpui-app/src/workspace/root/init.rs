@@ -1291,6 +1291,7 @@ impl WorkspaceApp {
             open_settings_select_owner_window_id: None,
             settings_select_focus_origin: None,
             standard_confirm_focused_action: None,
+            pending_program_resume: None,
             skip_future_ssh_close_confirmations: false,
             select_anchors: HashMap::new(),
             settings_select_anchors: HashMap::new(),

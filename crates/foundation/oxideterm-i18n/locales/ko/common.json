@@ -1133,7 +1133,7 @@
     "url_conflict_confirm": "덮어쓰기",
     "url_conflict_cancelled": "설치가 취소되었습니다. 기존 플러그인은 유지되었습니다.",
     "status": {
-      "active": "활성",
+      "active": "활성화됨",
       "inactive": "비활성",
       "loading": "로딩 중…",
       "error": "오류",

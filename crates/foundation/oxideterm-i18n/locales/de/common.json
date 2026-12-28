@@ -1146,7 +1146,7 @@
     "url_conflict_confirm": "Überschreiben",
     "url_conflict_cancelled": "Installation abgebrochen. Das vorhandene Plugin wurde beibehalten.",
     "status": {
-      "active": "Aktiv",
+      "active": "Aktiviert",
       "inactive": "Inaktiv",
       "loading": "Laden…",
       "error": "Fehler",

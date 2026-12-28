@@ -7,6 +7,8 @@ use std::rc::Rc;
 pub struct HostToolsPanelFrame {
     pub render: MonitorRenderContext,
     pub background: Rgba,
+    pub group_host_tools: bool,
+    pub pinned_host_tools: Vec<String>,
 }
 
 /// The window owns IME geometry and knows which existing nodes can open a terminal.
@@ -280,9 +282,18 @@ pub fn render_host_panel(
             cx,
         )
     };
-    // Anchor the menu to the panel, independent of the title width and page scroll.
+    // Anchor both menus to the panel, independent of the title width and page scroll.
     let menu = toolbar.update(cx, |toolbar, cx| {
         toolbar.render_connection_menu(&frame.render, viewport, cx)
+    });
+    let switcher_menu = toolbar.update(cx, |toolbar, cx| {
+        toolbar.render_tool_switcher_menu(
+            &frame.render.tokens,
+            &frame.render.i18n,
+            frame.group_host_tools,
+            &frame.pinned_host_tools,
+            cx,
+        )
     });
     div()
         .id("host-tools-context-panel")
@@ -321,6 +332,7 @@ pub fn render_host_panel(
                 )),
         )
         .children(menu)
+        .children(switcher_menu)
         .into_any_element()
 }
 

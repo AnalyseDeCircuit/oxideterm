@@ -103,6 +103,7 @@ impl<'a> LinkText<'a> {
                     .get_or_insert_with(|| SharedString::from(text.to_owned()))
                     .clone(),
                 kind,
+                explicit: false,
                 detected_path_row_signature: (kind == TerminalLinkKind::Path)
                     .then(|| self.snapshot.lines[row].signature),
             });
@@ -140,6 +141,8 @@ pub struct TerminalLinkRange {
     // Cached visible link ranges are rebuilt every frame, so targets must remain cheap to clone.
     pub target: SharedString,
     pub kind: TerminalLinkKind,
+    /// True when produced by an explicit OSC 8 hyperlink sequence rather than text detection.
+    pub explicit: bool,
     // A path hit may outlive the snapshot that the pointer was over.
     pub detected_path_row_signature: Option<u64>,
 }
@@ -363,6 +366,7 @@ fn collect_explicit_links(
             end_col: col,
             target: uri.into(),
             kind: terminal_link_kind_for_target(uri),
+            explicit: true,
             detected_path_row_signature: None,
         });
     }

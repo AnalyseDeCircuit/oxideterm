@@ -1133,7 +1133,7 @@
     "url_conflict_confirm": "覆寫",
     "url_conflict_cancelled": "已取消安裝，保留現有外掛。",
     "status": {
-      "active": "執行中",
+      "active": "已啟用",
       "inactive": "未啟用",
       "loading": "載入中…",
       "error": "錯誤",

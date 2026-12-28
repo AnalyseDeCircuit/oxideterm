@@ -48,7 +48,10 @@
       "expand": "Rozwiń pasek boczny",
       "collapse": "Zwiń pasek boczny",
       "new_local_terminal": "Nowy terminal lokalny",
-      "open_pylance_guide": "Otwórz przewodnik Pylance"
+      "open_pylance_guide": "Otwórz przewodnik Pylance",
+      "group_host_tools": "Grupuj narzędzia hosta",
+      "pin_tool": "Przypnij do paska bocznego",
+      "unpin_tool": "Odepnij z paska bocznego"
     },
     "panels": {
       "sessions": "Aktywne sesje",
@@ -97,7 +100,10 @@
       "filesystems": "Dyski",
       "packages": "Pakiety",
       "redis": "Redis",
-      "container": "Kontener"
+      "container": "Kontener",
+      "group_monitoring": "Monitor",
+      "group_operations": "Operacje",
+      "group_tools": "Narzędzia"
     },
     "tooltips": {
       "switch_to_light": "Przełącz na jasny motyw",

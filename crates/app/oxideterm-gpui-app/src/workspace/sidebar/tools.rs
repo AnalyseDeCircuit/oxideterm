@@ -1,5 +1,5 @@
 use super::*;
-use oxideterm_gpui_host_tools::rail::{ToolOrder, view::ToolRail};
+use oxideterm_gpui_host_tools::rail::{RailEntry, ToolOrder, view::ToolRail};
 
 fn context_host_tools_in_focus(
     active_surface: ActiveSurface,
@@ -33,9 +33,10 @@ fn context_host_tools_in_focus(
 
 impl WorkspaceApp {
     fn tool_rail(&self, window: &Window) -> ToolRail<'_> {
+        let sidebar = &self.settings_store.settings().sidebar_ui;
         let edge_inset = if oxideterm_gpui_shell::modern_context_panel_in_sheet(
             &self.tokens,
-            self.settings_store.settings().sidebar_ui.zen_mode,
+            sidebar.zen_mode,
             self.rails.right.floating(),
         ) {
             oxideterm_gpui_shell::MODERN_SHEET_GUTTER
@@ -43,25 +44,34 @@ impl WorkspaceApp {
             0.0
         };
         ToolRail {
-            order: ToolOrder::new(
-                &self
-                    .settings_store
-                    .settings()
-                    .sidebar_ui
-                    .hidden_toolbar_items
-                    .tools,
-            ),
+            order: ToolOrder::from_sidebar(sidebar),
             tokens: &self.tokens,
             header_height: self.window_titlebar_height(window) + self.tokens.metrics.tabbar_height,
             inset: PRIMARY_SIDEBAR_CONTENT_TOP_INSET,
             edge_inset,
-            lock_visible: self.settings_store.settings().sidebar_ui.show_app_lock_icon,
+            lock_visible: sidebar.show_app_lock_icon,
         }
     }
+
     fn context_tool_active(&self, tool: ContextSidebarTool, cx: &App) -> bool {
         self.context_sidebar_visible()
             && self.rails.context_panel == ContextSidebarPanel::HostTools
             && self.host_tools.read(cx).active_tool() == tool
+    }
+
+    fn context_entry_active(&self, entry: RailEntry, rail: &ToolRail<'_>, cx: &App) -> bool {
+        if !self.context_sidebar_visible()
+            || self.rails.context_panel != ContextSidebarPanel::HostTools
+        {
+            return false;
+        }
+        let active_tool = self.host_tools.read(cx).active_tool();
+        match entry {
+            RailEntry::Tool(tool) => active_tool == tool,
+            RailEntry::Group(group) => {
+                active_tool.group() == group && !rail.order.has_pinned_tool(active_tool)
+            }
+        }
     }
 
     fn activate_context_tool(&mut self, tool: ContextSidebarTool, cx: &mut Context<Self>) {
@@ -83,6 +93,16 @@ impl WorkspaceApp {
             host_tools.select_sidebar_tool(tool, cx)
         });
         cx.notify();
+    }
+
+    fn activate_context_entry(&mut self, entry: RailEntry, cx: &mut Context<Self>) {
+        match entry {
+            RailEntry::Tool(tool) => self.activate_context_tool(tool, cx),
+            RailEntry::Group(group) => {
+                let target = self.host_tools.read(cx).last_tool_in_group(group);
+                self.activate_context_tool(target, cx);
+            }
+        }
     }
 
     fn context_host_tools_dimmed(&self, cx: &App) -> bool {
@@ -116,19 +136,33 @@ impl WorkspaceApp {
                     self.workspace_chrome_divider(),
                 )
             },
-            |tool| {
-                let active = tool.map_or_else(
+            |entry| {
+                let active = entry.map_or_else(
                     || {
                         self.context_tools_menu.is_some()
                             || rail
                                 .overflow(window)
                                 .iter()
-                                .any(|t| self.context_tool_active(*t, cx))
+                                .any(|e| self.context_entry_active(*e, &rail, cx))
                     },
-                    |t| self.context_tool_active(t, cx),
+                    |e| self.context_entry_active(e, &rail, cx),
                 );
-                let (icon, tooltip, id) = match tool {
-                    Some(tool) => (tool.icon(), self.i18n.t(tool.label_key()), "context-tool"),
+                let (icon, tooltip, id) = match entry {
+                    Some(RailEntry::Group(group)) => {
+                        let last = self.host_tools.read(cx).last_tool_in_group(group);
+                        (
+                            group.icon(),
+                            format!(
+                                "{} · {}",
+                                self.i18n.t(group.label_key()),
+                                self.i18n.t(last.label_key())
+                            ),
+                            "context-tool-group",
+                        )
+                    }
+                    Some(RailEntry::Tool(tool)) => {
+                        (tool.icon(), self.i18n.t(tool.label_key()), "context-tool")
+                    }
                     None => (
                         LucideIcon::MoreVertical,
                         self.i18n.t("sidebar.panels.more_tools"),
@@ -149,8 +183,8 @@ impl WorkspaceApp {
                     id,
                     true,
                     cx.listener(move |this, _, window, cx| {
-                        if let Some(tool) = tool {
-                            this.activate_context_tool(tool, cx);
+                        if let Some(entry) = entry {
+                            this.activate_context_entry(entry, cx);
                             cx.stop_propagation();
                             return;
                         }
@@ -165,7 +199,10 @@ impl WorkspaceApp {
                             let active_tool = this.host_tools.read(cx).active_tool();
                             let index = overflow
                                 .iter()
-                                .position(|tool| *tool == active_tool)
+                                .position(|entry| match entry {
+                                    RailEntry::Tool(tool) => *tool == active_tool,
+                                    RailEntry::Group(group) => active_tool.group() == *group,
+                                })
                                 .unwrap_or(0);
                             this.context_tools_menu = Some(overflow[index]);
                             this.context_tools_menu_scroll.scroll_to_item(index);
@@ -190,16 +227,17 @@ impl WorkspaceApp {
             self.context_tools_menu = None;
             return None;
         }
-        let menu = self.tool_rail(window).menu(
+        let rail = self.tool_rail(window);
+        let menu = rail.menu(
             window,
             &self.i18n,
             highlighted,
             &self.context_tools_menu_scroll,
             self.settings_store.settings().sidebar_ui.swap_sidebars,
             "context-tools-menu-motion",
-            |tool| self.context_tool_active(tool, cx),
-            |this, tool, _, cx| match tool {
-                Some(tool) => this.activate_context_tool(tool, cx),
+            |entry| self.context_entry_active(entry, &rail, cx),
+            |this, entry, _, cx| match entry {
+                Some(entry) => this.activate_context_entry(entry, cx),
                 None => this.context_tools_menu = None,
             },
             cx,
@@ -224,7 +262,7 @@ impl WorkspaceApp {
         let count = rail.visible_count(window);
         let order = rail.order;
         match overflow_key(
-            order.overflow_tools(count),
+            order.overflow_entries(count),
             key,
             &mut self.context_tools_menu,
             &self.context_tools_menu_scroll,
@@ -232,8 +270,8 @@ impl WorkspaceApp {
         ) {
             OverflowKey::Inactive => false,
             OverflowKey::Consumed => true,
-            OverflowKey::Activate(tool) => {
-                self.activate_context_tool(tool, cx);
+            OverflowKey::Activate(entry) => {
+                self.activate_context_entry(entry, cx);
                 true
             }
         }

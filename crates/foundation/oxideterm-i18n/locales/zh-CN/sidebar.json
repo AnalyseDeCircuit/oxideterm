@@ -48,7 +48,10 @@
       "expand": "展开侧边栏",
       "collapse": "折叠侧边栏",
       "new_local_terminal": "新建本地终端",
-      "open_pylance_guide": "打开 Pylance 指南"
+      "open_pylance_guide": "打开 Pylance 指南",
+      "group_host_tools": "分组显示主机工具",
+      "pin_tool": "固定到侧栏",
+      "unpin_tool": "取消固定"
     },
     "panels": {
       "sessions": "活动会话",
@@ -97,7 +100,10 @@
       "filesystems": "磁盘",
       "packages": "包管理",
       "redis": "Redis",
-      "container": "容器"
+      "container": "容器",
+      "group_monitoring": "监控",
+      "group_operations": "运维",
+      "group_tools": "工具"
     },
     "tooltips": {
       "switch_to_light": "切换为浅色主题",

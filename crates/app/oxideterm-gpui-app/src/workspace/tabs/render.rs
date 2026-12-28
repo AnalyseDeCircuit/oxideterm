@@ -155,7 +155,7 @@ impl WorkspaceApp {
         let mut returning = None;
         let layout = self.measure_strip_with(right, state, window, cx, |measured| {
             let tab = measured.tab;
-            let mut tooltip = self.tab_tooltip_title(tab, &measured.title[measured.badge_len..]);
+            let mut tooltip = self.tab_tooltip_title(tab, &measured.title);
             let progress = measured.activity.and_then(|activity| {
                 tooltip.push('\n');
                 tooltip.push_str(&oxideterm_gpui_terminal::activity::details(
@@ -177,6 +177,7 @@ impl WorkspaceApp {
                 .map(|(node, job)| self.render_tab_reconnect_indicator(&job, node, cx));
             let visual = TabVisual {
                 progress,
+                activity: measured.activity_badge,
                 title: measured.title,
                 tooltip: Some(tooltip),
                 icon,
@@ -203,6 +204,7 @@ impl WorkspaceApp {
                     let exit = &state.exiting_tabs[index];
                     TabVisual {
                         progress: None,
+                        activity: None,
                         title: exit.title.clone(),
                         tooltip: None,
                         icon: self.render_tab_bar_icon(

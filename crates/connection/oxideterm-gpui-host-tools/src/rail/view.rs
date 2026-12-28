@@ -1,6 +1,6 @@
 //! Both hosts reserve space for the assistant and the same overflow menu.
 //! Native window controls and tool activation remain with the host.
-use super::{ContextSidebarTool, TOOLS, ToolOrder, separator_height};
+use super::{RailEntry, ToolOrder, separator_height};
 use gpui::{prelude::*, *};
 use oxideterm_gpui_ui::{
     modal::popover_backdrop,
@@ -43,8 +43,8 @@ impl ToolRail<'_> {
         )
     }
 
-    pub fn overflow(&self, window: &Window) -> &[ContextSidebarTool] {
-        self.order.overflow_tools(self.visible_count(window))
+    pub fn overflow(&self, window: &Window) -> &[RailEntry] {
+        self.order.overflow_entries(self.visible_count(window))
     }
 
     pub fn column(
@@ -53,7 +53,7 @@ impl ToolRail<'_> {
         assistant: AnyElement,
         available: bool,
         separator: impl Fn() -> Div,
-        mut button: impl FnMut(Option<ContextSidebarTool>) -> AnyElement,
+        mut button: impl FnMut(Option<RailEntry>) -> AnyElement,
     ) -> AnyElement {
         let mut column = div()
             .flex_1()
@@ -81,16 +81,16 @@ impl ToolRail<'_> {
                 }
             };
             let count = self.visible_count(window);
-            if self.order.assistant {
+            if self.order.assistant && (!self.order.entries.is_empty()) {
                 column = column.child(group_sep());
             }
-            for (index, tool) in self.order.tools.iter().take(count).enumerate() {
+            for (index, entry) in self.order.entries.iter().take(count).enumerate() {
                 if self.order.has_separator_before(index) {
                     column = column.child(group_sep());
                 }
-                column = column.child(slot(button(Some(*tool))));
+                column = column.child(slot(button(Some(*entry))));
             }
-            if count < TOOLS.len() {
+            if count < self.order.entries.len() {
                 column = column.child(slot(button(None)));
             }
         }
@@ -102,18 +102,16 @@ impl ToolRail<'_> {
         &self,
         window: &Window,
         i18n: &I18n,
-        highlighted: ContextSidebarTool,
+        highlighted: RailEntry,
         scroll: &ScrollHandle,
         swapped: bool,
         motion_id: impl Into<ElementId>,
-        active: impl Fn(ContextSidebarTool) -> bool,
-        select: impl Fn(&mut H, Option<ContextSidebarTool>, &mut Window, &mut Context<H>)
-        + Copy
-        + 'static,
+        active: impl Fn(RailEntry) -> bool,
+        select: impl Fn(&mut H, Option<RailEntry>, &mut Window, &mut Context<H>) + Copy + 'static,
         cx: &Context<H>,
     ) -> Option<AnyElement> {
         let count = self.visible_count(window);
-        let overflow = self.order.overflow_tools(count);
+        let overflow = self.order.overflow_entries(count);
         let highlighted = if overflow.contains(&highlighted) {
             highlighted
         } else {
@@ -124,27 +122,28 @@ impl ToolRail<'_> {
         let mut popup = select_overlay_popup_with_max_height(self.tokens, 220., max_height)
             .id("context-tools-menu")
             .track_scroll(scroll);
-        for (index, &tool) in overflow.iter().enumerate() {
+        for (index, &entry) in overflow.iter().enumerate() {
             let option = select_option_action(
                 select_option_highlighted(
                     self.tokens,
-                    i18n.t(tool.label_key()),
-                    active(tool),
-                    highlighted == tool,
+                    i18n.t(entry.label_key()),
+                    active(entry),
+                    highlighted == entry,
                 ),
                 false,
                 false,
                 cx.listener(move |host, _, window, cx| {
-                    select(host, Some(tool), window, cx);
+                    select(host, Some(entry), window, cx);
                     cx.stop_propagation();
                 }),
             );
+            let abs_index = count + index;
             popup = popup.child(
                 div()
                     .when(
                         index > 0
-                            && (count + index == self.order.monitoring
-                                || count + index == self.order.pinned),
+                            && (self.order.has_separator_before(abs_index)
+                                || abs_index == self.order.visible_prefix),
                         |row| row.child(select_separator(self.tokens)),
                     )
                     .child(option),

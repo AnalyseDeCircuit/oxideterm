@@ -1146,7 +1146,7 @@
     "url_conflict_confirm": "Écraser",
     "url_conflict_cancelled": "Installation annulée. Le plugin existant a été conservé.",
     "status": {
-      "active": "Actif",
+      "active": "Activé",
       "inactive": "Inactif",
       "loading": "Chargement…",
       "error": "Erreur",

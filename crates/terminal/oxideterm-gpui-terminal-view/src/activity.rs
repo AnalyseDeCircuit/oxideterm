@@ -1,5 +1,53 @@
 //! Untrusted labels belong to view-only details, never tab identities or connection routing.
+use oxideterm_gpui_ui::icons::LucideIcon;
 use oxideterm_terminal_emulator::signals::{Activity, Need, State};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ActivityIndicator {
+    pub icon: LucideIcon,
+    pub color: u32,
+    pub progress: Option<u8>,
+    pub attention: bool,
+}
+
+pub fn indicator(
+    activity: &Activity,
+    tokens: &oxideterm_theme::ThemeTokens,
+) -> Option<ActivityIndicator> {
+    let task = activity.primary()?;
+    let (icon, color, progress, attention) = match task.state {
+        State::Idle => return None,
+        State::Working => (
+            LucideIcon::LoaderCircle,
+            tokens.ui.accent,
+            task.progress,
+            false,
+        ),
+        State::Done => (LucideIcon::Check, tokens.ui.success, None, false),
+        State::Warning => (
+            LucideIcon::AlertTriangle,
+            tokens.ui.warning,
+            task.progress,
+            true,
+        ),
+        State::Error => (LucideIcon::X, tokens.ui.error, task.progress, true),
+        State::Blocked => {
+            let icon = match task.need {
+                Some(Need::Authentication) => LucideIcon::KeyRound,
+                Some(Need::Permission) => LucideIcon::ShieldAlert,
+                Some(Need::Question) => LucideIcon::HelpCircle,
+                None => LucideIcon::Clock,
+            };
+            (icon, tokens.ui.warning, task.progress, true)
+        }
+    };
+    Some(ActivityIndicator {
+        icon,
+        color,
+        progress,
+        attention,
+    })
+}
 
 pub fn progress(
     activity: &Activity,
@@ -22,14 +70,13 @@ pub fn badge(activity: &Activity) -> String {
     };
     let icon = match r.state {
         State::Idle => return String::new(),
-        State::Working => "◔",
+        State::Working => "●",
         State::Done => "✓",
         State::Warning => "⚠",
         State::Error => "✕",
         State::Blocked => match r.need {
-            Some(Need::Authentication) => "⚿",
             Some(Need::Question) => "?",
-            _ => "◈",
+            _ => "!",
         },
     };
     match r.progress {

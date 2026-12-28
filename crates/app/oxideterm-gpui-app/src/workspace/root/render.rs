@@ -1676,6 +1676,11 @@ impl WorkspaceApp {
                 self.render_terminal_trigger_quick_command_confirm(cx),
                 |root, dialog| root.child(dialog),
             )
+            .at(DesktopPortal::ProgramResume as u16)
+            .when_some(
+                self.render_program_resume_confirm_dialog(cx),
+                |root, dialog| root.child(dialog),
+            )
             .at(DesktopPortal::CloudSync as u16)
             .child(self.cloud_sync_confirm.clone())
             .at(DesktopPortal::NodeDisconnect as u16)

@@ -1172,7 +1172,7 @@
     "clear_logs": "Wyczyść",
     "no_logs": "Brak logów",
     "status": {
-      "active": "Aktywna",
+      "active": "Włączona",
       "inactive": "Nieaktywna",
       "loading": "Ładowanie...",
       "error": "Błąd",

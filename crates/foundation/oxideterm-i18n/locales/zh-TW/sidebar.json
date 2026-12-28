@@ -48,7 +48,10 @@
       "expand": "展開側邊欄",
       "collapse": "收合側邊欄",
       "new_local_terminal": "新增本機終端機",
-      "open_pylance_guide": "開啟 Pylance 指南"
+      "open_pylance_guide": "開啟 Pylance 指南",
+      "group_host_tools": "分組顯示主機工具",
+      "pin_tool": "釘選到側欄",
+      "unpin_tool": "取消釘選"
     },
     "panels": {
       "sessions": "使用中的工作階段",
@@ -97,7 +100,10 @@
       "filesystems": "磁碟",
       "packages": "套件",
       "redis": "Redis",
-      "container": "容器"
+      "container": "容器",
+      "group_monitoring": "監控",
+      "group_operations": "維運",
+      "group_tools": "工具"
     },
     "tooltips": {
       "switch_to_light": "切換為淺色主題",

@@ -48,7 +48,10 @@
       "expand": "사이드바 펼치기",
       "collapse": "사이드바 접기",
       "new_local_terminal": "새 로컬 터미널",
-      "open_pylance_guide": "Pylance 가이드 열기"
+      "open_pylance_guide": "Pylance 가이드 열기",
+      "group_host_tools": "호스트 도구 그룹 표시",
+      "pin_tool": "사이드바에 고정",
+      "unpin_tool": "고정 해제"
     },
     "panels": {
       "sessions": "활성 세션",
@@ -97,7 +100,10 @@
       "filesystems": "디스크",
       "packages": "패키지",
       "redis": "Redis",
-      "container": "컨테이너"
+      "container": "컨테이너",
+      "group_monitoring": "모니터",
+      "group_operations": "운영",
+      "group_tools": "도구"
     },
     "tooltips": {
       "switch_to_light": "밝은 테마로 전환",

@@ -58,39 +58,43 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
-        let (title_key, title_role, icon) = match self.rails.context_panel {
+        use oxideterm_gpui_shell::context_panel;
+        let (title, toggle, content) = match self.rails.context_panel {
             ContextSidebarPanel::Assistant => {
-                ("sidebar.panels.ai", "assistant", LucideIcon::Sparkles)
+                let title = context_panel::title(
+                    &self.tokens,
+                    Self::render_lucide_icon(
+                        LucideIcon::Sparkles,
+                        self.tokens.metrics.tab_icon_size,
+                        rgb(theme.text_secondary),
+                    ),
+                    self.render_display_text_with_role(
+                        SelectableTextRole::NonSelectable,
+                        "context-sidebar-title",
+                        "assistant",
+                        self.i18n.t("sidebar.panels.ai"),
+                        theme.text_secondary,
+                        cx,
+                    ),
+                );
+                let title = self.render_window_drag_content_region(
+                    "context-sidebar-titlebar-title",
+                    title,
+                    cx,
+                );
+                (title, None, self.ai.transcript.clone().into_any_element())
             }
             ContextSidebarPanel::HostTools => {
-                let tool = self.host_tools.read(cx).active_tool();
-                (tool.label_key(), "host-tools", tool.icon())
+                let toolbar = self.host_tools_panel.read(cx).toolbar();
+                let title = toolbar.update(cx, |toolbar, cx| {
+                    toolbar.render_tool_switcher_trigger(&self.tokens, &self.i18n, cx)
+                });
+                (
+                    title,
+                    Some(toolbar.into_any_element()),
+                    self.host_tools_panel.clone().into_any_element(),
+                )
             }
-        };
-        use oxideterm_gpui_shell::context_panel;
-        let title = context_panel::title(
-            &self.tokens,
-            Self::render_lucide_icon(
-                icon,
-                self.tokens.metrics.tab_icon_size,
-                rgb(theme.text_secondary),
-            ),
-            self.render_display_text_with_role(
-                SelectableTextRole::NonSelectable,
-                "context-sidebar-title",
-                title_role,
-                self.i18n.t(title_key),
-                theme.text_secondary,
-                cx,
-            ),
-        );
-        let title =
-            self.render_window_drag_content_region("context-sidebar-titlebar-title", title, cx);
-        let toggle = (self.rails.context_panel == ContextSidebarPanel::HostTools)
-            .then(|| self.host_tools_panel.read(cx).toolbar().into_any_element());
-        let content = match self.rails.context_panel {
-            ContextSidebarPanel::Assistant => self.ai.transcript.clone().into_any_element(),
-            ContextSidebarPanel::HostTools => self.host_tools_panel.clone().into_any_element(),
         };
         let base_color = self.context_sidebar_base_color();
         let region = context_panel::panel(

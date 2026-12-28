@@ -48,7 +48,10 @@
       "expand": "Розгорнути бічну панель",
       "collapse": "Згорнути бічну панель",
       "new_local_terminal": "Новий локальний термінал",
-      "open_pylance_guide": "Відкрити посібник Pylance"
+      "open_pylance_guide": "Відкрити посібник Pylance",
+      "group_host_tools": "Групувати інструменти хоста",
+      "pin_tool": "Закріпити на бічній панелі",
+      "unpin_tool": "Відкріпити"
     },
     "panels": {
       "sessions": "Активні сеанси",
@@ -97,7 +100,10 @@
       "filesystems": "Диски",
       "packages": "Пакети",
       "redis": "Redis",
-      "container": "Контейнер"
+      "container": "Контейнер",
+      "group_monitoring": "Моніторинг",
+      "group_operations": "Операції",
+      "group_tools": "Інструменти"
     },
     "tooltips": {
       "switch_to_light": "Перемкнути на світлу тему",

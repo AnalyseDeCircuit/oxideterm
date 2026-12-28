@@ -2717,6 +2717,8 @@ impl TerminalPane {
                     )
                 {
                     self.update_archive_hover(link, event.position, cx);
+                } else if link.explicit {
+                    self.update_hyperlink_hover(link, event.position, cx);
                 } else {
                     self.clear_terminal_hover(cx);
                 }

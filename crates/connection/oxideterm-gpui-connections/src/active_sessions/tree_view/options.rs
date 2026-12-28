@@ -34,6 +34,7 @@ impl SessionTree<'_> {
 
                 let active = self.focus.terminal == Some(session_id);
                 let (text, icon) = self.metadata.terminal_label(session_id, index, cx);
+                let activity = self.metadata.terminal_activity(session_id, cx);
                 let icon_color = if active {
                     rgb(theme.accent)
                 } else {
@@ -47,6 +48,7 @@ impl SessionTree<'_> {
                     active,
                     text,
                     icon.render(SESSION_TREE_CHILD_ICON_SIZE, icon_color, active),
+                    activity,
                     move |_, window, cx| {
                         close(SessionRequest::Close(session_id), window, cx);
                         cx.stop_propagation();
@@ -104,6 +106,7 @@ impl SessionTree<'_> {
                 let theme = self.tokens.ui;
                 let active = self.focus.terminal == Some(session_id);
                 let (text, icon) = self.metadata.terminal_label(session_id, index, cx);
+                let activity = self.metadata.terminal_activity(session_id, cx);
                 let icon_color = if active {
                     rgb(theme.accent)
                 } else {
@@ -117,6 +120,7 @@ impl SessionTree<'_> {
                     active,
                     text,
                     icon.render(SESSION_TREE_CHILD_ICON_SIZE, icon_color, active),
+                    activity,
                     move |_, window, cx| {
                         close(SessionRequest::Close(session_id), window, cx);
                         cx.stop_propagation();

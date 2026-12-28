@@ -173,7 +173,7 @@ pub struct Workspace {
     fields: Fields,
     pub pages: crate::pages::PagesState,
     pub knowledge: crate::knowledge::WebKnowledge,
-    context_tools_menu: Option<ContextSidebarTool>,
+    context_tools_menu: Option<oxideterm_gpui_host_tools::rail::RailEntry>,
     context_tools_menu_scroll: ScrollHandle,
     pub transport: Option<Box<dyn WebTransport>>,
     pub ready: bool,
@@ -1509,6 +1509,30 @@ impl Workspace {
             && leading_tabs_aligned
             && first_tab_active
             && self.strip.read(cx).leading_edge_settled();
+        let root =
+            root.on_action(cx.listener(
+                |h, request: &oxideterm_gpui_host_tools::HostToolsWindowRequest, _, cx| {
+                    let Some(oxideterm_gpui_host_tools::HostToolsWindowIntent::TogglePinHostTool(
+                        tool,
+                    )) = request.take()
+                    else {
+                        return;
+                    };
+                    let key = oxideterm_settings::HostToolId::from(tool).as_str();
+                    h.settings.update(cx, |s, cx| {
+                        s.edit_preferences(cx, |prefs| {
+                            let pinned = &mut prefs.sidebar_ui.pinned_host_tools;
+                            if let Some(pos) = pinned.iter().position(|entry| entry == key) {
+                                pinned.remove(pos);
+                            } else {
+                                pinned.push(key.to_string());
+                            }
+                        });
+                    });
+                    cx.notify();
+                    cx.stop_propagation();
+                },
+            ));
         ShellContent::Frame(ShellFrameSlots {
             root,
             background: self
@@ -1869,22 +1893,32 @@ impl Workspace {
             let state = &self.sessions.get(&id)?.view.read(cx).program_activity;
             (!state.records.is_empty() || !state.contexts.is_empty()).then_some(state)
         };
-        let label = |tab: &Tab| {
-            let mut title = self.display_title(&tab.title);
-            if let Some(state) = program(tab) {
-                title.insert_str(0, &oxideterm_gpui_terminal_view::activity::badge(state));
-            }
-            title
-        };
         let t = self.tokens;
+        let gap = if t.is_modern_shell() {
+            4.0
+        } else {
+            t.metrics.tab_gap
+        };
+        let badge_for = |tab: &Tab| {
+            program(tab)
+                .and_then(|a| oxideterm_gpui_terminal_view::activity::indicator(a, &t))
+                .map(|ind| oxideterm_gpui_shell::tabs::strip::TabActivityBadge {
+                    icon: ind.icon,
+                    color: ind.color,
+                    progress: ind.progress,
+                    attention: ind.attention,
+                })
+        };
+        let label = |tab: &Tab| self.display_title(&tab.title);
         let tabs = self.layout.main_tabs().map(|(_, t)| t).collect::<Vec<_>>();
         let layout = s.layout(
             tabs.iter().map(|tab| {
+                let badge_extra = badge_for(tab).map_or(0.0, |badge| badge.layout_width() + gap);
                 (
                     tab.id,
                     s.natural_width(
                         &label(tab),
-                        t.metrics.tab_close_button_size,
+                        t.metrics.tab_close_button_size + badge_extra,
                         self.layout.tab_color(tab.id).is_some(),
                         self.ui_font.clone(),
                         &t,
@@ -1909,6 +1943,7 @@ impl Workspace {
                         let exit = &s.exiting_tabs[i];
                         return TabVisual {
                             progress: None,
+                            activity: None,
                             title: self.display_title(&exit.title),
                             tooltip: None,
                             icon: svg()
@@ -1940,6 +1975,7 @@ impl Workspace {
                     TabVisual {
                         progress: program(tab)
                             .and_then(|a| oxideterm_gpui_terminal_view::activity::progress(a, &t)),
+                        activity: badge_for(tab),
                         title: label(tab),
                         tooltip: program(tab)
                             .map(|a| {
@@ -2111,6 +2147,11 @@ impl ShellHost for Workspace {
                         &self.i18n,
                         self.tools.monitor.is_some(),
                         false,
+                        self.settings
+                            .read(cx)
+                            .settings(cx)
+                            .sidebar_ui
+                            .group_host_tools,
                     ),
                     Area::Terminal => {
                         use oxideterm_gpui_command_sender::toolbar::BarButton::*;
@@ -2139,9 +2180,13 @@ impl ShellHost for Workspace {
                 if matches!(choice, Choice::Dismiss) {
                     self.rails.toolbar_menu = None;
                 } else if let Some(menu) = &self.rails.toolbar_menu {
+                    let close_after = menu.is_group_host_tools_toggle(choice);
                     self.settings.update(cx, |s, cx| {
                         s.edit_preferences(cx, |prefs| menu.apply(choice, &mut prefs.sidebar_ui))
                     });
+                    if close_after {
+                        self.rails.toolbar_menu = None;
+                    }
                     App::notify(cx, self.sender.entity_id());
                 }
             }

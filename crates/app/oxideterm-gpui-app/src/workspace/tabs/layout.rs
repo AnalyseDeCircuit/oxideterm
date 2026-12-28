@@ -5,8 +5,8 @@ pub(super) struct MeasuredTab<'a> {
     pub tab: &'a Tab,
     pub returning: bool,
     pub title: String,
-    pub badge_len: usize,
     pub activity: Option<&'a oxideterm_terminal::signals::Activity>,
+    pub activity_badge: Option<oxideterm_gpui_shell::tabs::strip::TabActivityBadge>,
     pub reconnect: Option<(NodeId, ReconnectProgress)>,
 }
 
@@ -106,14 +106,29 @@ impl WorkspaceApp {
                 .map_or(self.tokens.metrics.tab_close_button_size, |(_, job)| {
                     self.tab_reconnect_controls_width(state, job, window)
                 });
-            let mut title = self.tab_display_title(tab);
+            let title = self.tab_display_title(tab);
             let activity = self.tab_program(tab, cx);
-            let mut badge_len = 0;
-            if let Some(activity) = activity {
-                let badge = oxideterm_gpui_terminal::activity::badge(activity);
-                badge_len = badge.len();
-                title.insert_str(0, &badge);
-            }
+            let activity_badge = activity
+                .and_then(|activity| {
+                    oxideterm_gpui_terminal::activity::indicator(activity, &self.tokens)
+                })
+                .map(|ind| oxideterm_gpui_shell::tabs::strip::TabActivityBadge {
+                    icon: ind.icon,
+                    color: ind.color,
+                    progress: ind.progress,
+                    attention: ind.attention,
+                });
+            let gap = if self.tokens.is_modern_shell() {
+                4.0
+            } else {
+                self.tokens.metrics.tab_gap
+            };
+            let controls = controls
+                + if reconnect.is_none() {
+                    activity_badge.map_or(0.0, |badge| badge.layout_width() + gap)
+                } else {
+                    0.0
+                };
             let has_color_tag = self.tab_host.read(cx).tab_color(tab.id).is_some();
             let width = state.natural_width(
                 &title,
@@ -127,8 +142,8 @@ impl WorkspaceApp {
                 tab,
                 returning,
                 title,
-                badge_len,
                 activity,
+                activity_badge,
                 reconnect,
             });
             width

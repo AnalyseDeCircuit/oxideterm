@@ -48,7 +48,10 @@
       "expand": "Perluas Bilah Samping",
       "collapse": "Ciutkan Bilah Samping",
       "new_local_terminal": "Terminal Lokal Baru",
-      "open_pylance_guide": "Buka Panduan Pylance"
+      "open_pylance_guide": "Buka Panduan Pylance",
+      "group_host_tools": "Kelompokkan alat host",
+      "pin_tool": "Sematkan ke bilah sisi",
+      "unpin_tool": "Lepas sematan"
     },
     "panels": {
       "sessions": "Sesi Aktif",
@@ -97,7 +100,10 @@
       "filesystems": "Disk",
       "packages": "Paket",
       "redis": "Redis",
-      "container": "Kontainer"
+      "container": "Kontainer",
+      "group_monitoring": "Pantau",
+      "group_operations": "Operasi",
+      "group_tools": "Alat"
     },
     "tooltips": {
       "switch_to_light": "Beralih ke tema terang",

@@ -1,4 +1,5 @@
 mod selector;
+mod switcher;
 
 use super::*;
 use crate::notice::i18n_replace;
@@ -178,6 +179,7 @@ pub struct HostToolsToolbar {
     refresh_focus: FocusHandle,
     row_control: Option<Control>,
     menu: Option<Menu>,
+    tool_switcher_open: bool,
     countdown: Option<Task<()>>,
 }
 
@@ -195,13 +197,19 @@ impl HostToolsToolbar {
             }
             if !host.visibility.sidebar_is_visible() {
                 this.menu = None;
+                this.tool_switcher_open = false;
                 this.countdown = None;
-            } else if this
-                .menu
-                .as_ref()
-                .is_some_and(|menu| !menu.target.valid(host, menu.control))
-            {
-                this.menu = None;
+            } else {
+                if host.selector_open() {
+                    this.tool_switcher_open = false;
+                }
+                if this
+                    .menu
+                    .as_ref()
+                    .is_some_and(|menu| !menu.target.valid(host, menu.control))
+                {
+                    this.menu = None;
+                }
             }
             cx.notify();
         })
@@ -214,6 +222,7 @@ impl HostToolsToolbar {
             refresh_focus: cx.focus_handle().tab_stop(true),
             row_control: None,
             menu: None,
+            tool_switcher_open: false,
             countdown: None,
         }
     }

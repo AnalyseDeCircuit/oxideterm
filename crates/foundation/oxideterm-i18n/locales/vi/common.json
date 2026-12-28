@@ -1133,7 +1133,7 @@
     "url_conflict_confirm": "Ghi đè",
     "url_conflict_cancelled": "Đã hủy cài đặt. Plugin hiện có đã được giữ nguyên.",
     "status": {
-      "active": "Hoạt động",
+      "active": "Đã bật",
       "inactive": "Không hoạt động",
       "loading": "Đang tải…",
       "error": "Lỗi",

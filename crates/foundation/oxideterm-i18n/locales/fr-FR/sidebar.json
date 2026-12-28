@@ -48,7 +48,10 @@
       "expand": "Développer la barre latérale",
       "collapse": "Réduire la barre latérale",
       "new_local_terminal": "Nouveau terminal local",
-      "open_pylance_guide": "Ouvrir le guide Pylance"
+      "open_pylance_guide": "Ouvrir le guide Pylance",
+      "group_host_tools": "Regrouper les outils hôte",
+      "pin_tool": "Épingler à la barre latérale",
+      "unpin_tool": "Détacher de la barre latérale"
     },
     "panels": {
       "sessions": "Sessions actives",
@@ -97,7 +100,10 @@
       "filesystems": "Disques",
       "packages": "Paquets",
       "redis": "Redis",
-      "container": "Conteneur"
+      "container": "Conteneur",
+      "group_monitoring": "Surveillance",
+      "group_operations": "Opérations",
+      "group_tools": "Outils"
     },
     "tooltips": {
       "switch_to_light": "Passer au thème clair",

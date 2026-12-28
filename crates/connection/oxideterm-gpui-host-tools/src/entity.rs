@@ -204,6 +204,7 @@ pub struct HostToolsEntity {
     selector_scroll_handle: gpui::ScrollHandle,
     // Tool state survives sidebar navigation and visibility changes.
     active_tool: ContextSidebarTool,
+    last_tool_by_group: [ContextSidebarTool; 3],
     // Visibility is an Entity lifecycle input. It controls only page-scoped
     // sampling and never owns or releases shared SSH transports.
     pub visibility: HostToolsVisibility,
@@ -564,6 +565,11 @@ impl HostToolsEntity {
             selector_focus_origin: None,
             selector_scroll_handle: gpui::ScrollHandle::new(),
             active_tool: ContextSidebarTool::Monitor,
+            last_tool_by_group: [
+                ContextSidebarTool::Monitor,
+                ContextSidebarTool::Services,
+                ContextSidebarTool::Filesystems,
+            ],
             #[cfg(not(target_family = "wasm"))]
             ai_reads: Default::default(),
             visibility: HostToolsVisibility::Hidden,
@@ -1053,7 +1059,12 @@ impl HostToolsEntity {
         self.active_tool
     }
 
+    pub fn last_tool_in_group(&self, group: crate::rail::HostToolGroup) -> ContextSidebarTool {
+        self.last_tool_by_group[group.index()]
+    }
+
     pub fn select_tool(&mut self, tool: ContextSidebarTool, cx: &mut Context<Self>) -> bool {
+        self.last_tool_by_group[tool.group().index()] = tool;
         if self.active_tool == tool {
             return false;
         }

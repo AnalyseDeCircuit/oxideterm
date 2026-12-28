@@ -97,6 +97,7 @@ pub(in crate::workspace) enum ActiveWindowModalOwner {
     },
     RemoteShellIntegration,
     TerminalTriggerQuickCommand,
+    ProgramResume,
     CloudSync {
         phase: oxideterm_gpui_ui::motion::ExitPhase,
     },
@@ -208,6 +209,7 @@ pub(super) enum DesktopPortal {
     SettingsDataDirectory,
     RemoteShellIntegration,
     TerminalTriggerQuickCommand,
+    ProgramResume,
     CloudSync,
     NodeDisconnect,
     TabClose,
@@ -280,6 +282,7 @@ impl ActiveWindowModalOwner {
             Self::SettingsDataDirectory { .. } => DesktopPortal::SettingsDataDirectory,
             Self::RemoteShellIntegration => DesktopPortal::RemoteShellIntegration,
             Self::TerminalTriggerQuickCommand => DesktopPortal::TerminalTriggerQuickCommand,
+            Self::ProgramResume => DesktopPortal::ProgramResume,
             Self::CloudSync { .. } => DesktopPortal::CloudSync,
             Self::NodeDisconnect { .. } => DesktopPortal::NodeDisconnect,
             Self::TabClose { .. } => DesktopPortal::TabClose,
@@ -374,6 +377,7 @@ impl ActiveWindowModalOwner {
             | Self::KeyboardInteractiveChallenge
             | Self::RemoteShellIntegration
             | Self::TerminalTriggerQuickCommand
+            | Self::ProgramResume
             | Self::HostContainerText
             | Self::HostContainerInput
             | Self::HostRedisPassword
@@ -496,6 +500,7 @@ pub(in crate::workspace) struct ActiveWindowModalProjection {
         Option<oxideterm_gpui_ui::motion::ExitPhase>,
     pub(in crate::workspace) remote_shell_integration_open: bool,
     pub(in crate::workspace) terminal_trigger_quick_command_open: bool,
+    pub(in crate::workspace) program_resume_open: bool,
     pub(in crate::workspace) cloud_sync_phase: Option<oxideterm_gpui_ui::motion::ExitPhase>,
     pub(in crate::workspace) tab_close_phase: Option<oxideterm_gpui_ui::motion::ExitPhase>,
     pub(in crate::workspace) host_tools_modal:
@@ -611,6 +616,9 @@ impl ActiveWindowModalProjection {
         let terminal_trigger_owner = self
             .terminal_trigger_quick_command_open
             .then_some(ActiveWindowModalOwner::TerminalTriggerQuickCommand);
+        let program_resume_owner = self
+            .program_resume_open
+            .then_some(ActiveWindowModalOwner::ProgramResume);
         let cloud_sync_owner = self
             .cloud_sync_phase
             .map(|phase| ActiveWindowModalOwner::CloudSync { phase });
@@ -765,6 +773,7 @@ impl ActiveWindowModalProjection {
                 settings_data_owner,
                 remote_shell_owner,
                 terminal_trigger_owner,
+                program_resume_owner,
                 cloud_sync_owner,
                 tab_owner,
                 host_tools_owner,
@@ -941,6 +950,9 @@ impl WorkspaceApp {
                 .read(cx)
                 .remote_shell_integration_confirm_open(),
             terminal_trigger_quick_command_open: self.terminal_trigger_quick_command_pending(),
+            program_resume_open: self.pending_program_resume.is_some()
+                && !self.app_lock.locked
+                && !self.privacy_mode,
             cloud_sync_phase,
             tab_close_phase: self
                 .tab_host
@@ -1418,6 +1430,9 @@ impl WorkspaceApp {
             }
             ActiveWindowModalOwner::TerminalTriggerQuickCommand => {
                 let _ = self.handle_terminal_trigger_quick_command_key(event, cx);
+            }
+            ActiveWindowModalOwner::ProgramResume => {
+                let _ = self.handle_program_resume_confirm_key(event, window, cx);
             }
             ActiveWindowModalOwner::CloudSync { .. } => {
                 let _ = self.handle_cloud_sync_confirm_key(event, cx);

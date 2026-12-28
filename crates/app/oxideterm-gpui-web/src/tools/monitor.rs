@@ -541,6 +541,8 @@ pub struct Monitor {
     pub width: f32,
     pub tokens: ThemeTokens,
     pub i18n: I18n,
+    pub group_host_tools: bool,
+    pub pinned_host_tools: Vec<String>,
     // The browser exposes only the temporary demo target. Its switches must
     // never update the user's saved connections or global defaults.
     demo_preferences: HostToolsSettings,
@@ -549,6 +551,14 @@ pub struct Monitor {
 impl Monitor {
     pub fn active_tool(&self, cx: &App) -> ContextSidebarTool {
         self.entity.read(cx).active_tool()
+    }
+
+    pub fn last_tool_in_group(
+        &self,
+        group: oxideterm_gpui_host_tools::rail::HostToolGroup,
+        cx: &App,
+    ) -> ContextSidebarTool {
+        self.entity.read(cx).last_tool_in_group(group)
     }
 
     pub(crate) fn graph_controls(&self) -> Entity<HostToolsEntity> {
@@ -651,15 +661,23 @@ impl Monitor {
                         (monitor.tokens, monitor.i18n.clone())
                     })
                 },
-                move |intent, window, cx| {
-                    if let HostToolsWindowIntent::UpdatePreference {
+                move |intent, window, cx| match intent {
+                    HostToolsWindowIntent::UpdatePreference {
                         tool,
                         change: oxideterm_settings::HostToolChange::Enabled(Some(enabled)),
                         ..
-                    } = intent
-                    {
+                    } => {
                         apply(tool, enabled, window, cx);
                     }
+                    HostToolsWindowIntent::TogglePinHostTool(tool) => {
+                        window.dispatch_action(
+                            Box::new(HostToolsWindowRequest::new(
+                                HostToolsWindowIntent::TogglePinHostTool(tool),
+                            )),
+                            cx,
+                        );
+                    }
+                    _ => {}
                 },
                 cx,
             )
@@ -672,6 +690,8 @@ impl Monitor {
             width: oxideterm_settings::AI_SIDEBAR_DEFAULT_WIDTH as f32,
             tokens,
             i18n,
+            group_host_tools: true,
+            pinned_host_tools: Vec::new(),
             demo_preferences: HostToolsSettings::default(),
         }
     }
@@ -768,6 +788,8 @@ impl HostToolsPanelWindow for Monitor {
             render: frame,
 
             background: rgba(0),
+            group_host_tools: self.group_host_tools,
+            pinned_host_tools: self.pinned_host_tools.clone(),
         })
     }
     fn plain_text_ime(&self, input: HostToolsTextInput, cx: &App) -> HostToolsPlainTextImeFrame {

@@ -379,6 +379,8 @@ impl HostToolsPanelWindow for HostToolsWindow {
                 sidebar_width: app.rails.right.width(),
             },
             background: app.context_sidebar_content_background(app.context_sidebar_base_color()),
+            group_host_tools: settings.sidebar_ui.group_host_tools,
+            pinned_host_tools: settings.sidebar_ui.pinned_host_tools.clone(),
         })
     }
 

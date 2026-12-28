@@ -1184,6 +1184,7 @@ fn frame_layout_cache_reuses_unchanged_frames_and_invalidates_on_layout_changes(
         end_col: 4,
         kind: TerminalLinkKind::Trigger,
         target: "action".into(),
+        explicit: false,
         detected_path_row_signature: None,
     });
     overlay.update(&view, 0..2, false);

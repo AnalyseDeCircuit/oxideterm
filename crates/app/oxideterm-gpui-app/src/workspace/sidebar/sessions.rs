@@ -604,19 +604,30 @@ impl SessionMetadata for WorkspaceApp {
                 super::super::session_icons::session_icon_from_id(profile.icon.as_deref())
             })
             .unwrap_or(LucideIcon::Terminal.into());
-        let mut text = text;
-        let host = self.tab_host.read(cx);
-        if !self.privacy_mode
-            && !self.app_lock.locked
-            && let Some(location) = host.terminal_location(session_id)
-            && let Some(pane) = host.panes().get(&location.pane_id)
-        {
-            text.insert_str(
-                0,
-                &oxideterm_gpui_terminal::activity::badge(&pane.read(cx).program_activity),
-            );
-        }
         (text, icon)
+    }
+
+    fn terminal_activity(
+        &self,
+        session_id: TerminalSessionId,
+        cx: &App,
+    ) -> Option<oxideterm_gpui_shell::sessions::tree::TerminalRowBadge> {
+        if self.privacy_mode || self.app_lock.locked {
+            return None;
+        }
+        let host = self.tab_host.read(cx);
+        let location = host.terminal_location(session_id)?;
+        let pane = host.panes().get(&location.pane_id)?;
+        let indicator = oxideterm_gpui_terminal::activity::indicator(
+            &pane.read(cx).program_activity,
+            &self.tokens,
+        )?;
+        Some(oxideterm_gpui_shell::sessions::tree::TerminalRowBadge {
+            icon: indicator.icon,
+            color: indicator.color,
+            progress: indicator.progress,
+            attention: indicator.attention,
+        })
     }
     fn open_node_pages(&self, id: &NodeId, cx: &App) -> Vec<OpenNodePage> {
         let active_tab_id = self.active_content_tab_id(cx);

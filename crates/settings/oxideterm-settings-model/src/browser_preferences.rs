@@ -212,6 +212,10 @@ impl Default for CommandBar {
 struct Rails {
     #[serde(default)]
     hidden_toolbar_items: HiddenToolbarItems,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    group_host_tools: Option<bool>,
+    #[serde(default)]
+    pinned_host_tools: Vec<String>,
     #[serde(default)]
     navigation_hidden: bool,
     #[serde(default)]
@@ -321,6 +325,8 @@ impl BrowserPreferences {
             },
             sidebar_ui: Rails {
                 hidden_toolbar_items: settings.sidebar_ui.hidden_toolbar_items.clone(),
+                group_host_tools: Some(settings.sidebar_ui.group_host_tools),
+                pinned_host_tools: settings.sidebar_ui.pinned_host_tools.clone(),
                 navigation_hidden: settings.sidebar_ui.navigation_hidden,
                 tools_hidden: settings.sidebar_ui.tools_hidden,
                 navigation_floating: settings.sidebar_ui.navigation_floating,
@@ -426,6 +432,10 @@ impl BrowserPreferences {
         bar.quick_commands_confirm_before_run = saved.quick_commands_confirm_before_run;
         bar.quick_commands_show_toast = saved.quick_commands_show_toast;
         settings.sidebar_ui.hidden_toolbar_items = self.sidebar_ui.hidden_toolbar_items;
+        if let Some(grouped) = self.sidebar_ui.group_host_tools {
+            settings.sidebar_ui.group_host_tools = grouped;
+        }
+        settings.sidebar_ui.pinned_host_tools = self.sidebar_ui.pinned_host_tools;
         settings.sidebar_ui.navigation_hidden = self.sidebar_ui.navigation_hidden;
         settings.sidebar_ui.tools_hidden = self.sidebar_ui.tools_hidden;
         settings.sidebar_ui.navigation_floating = self.sidebar_ui.navigation_floating;

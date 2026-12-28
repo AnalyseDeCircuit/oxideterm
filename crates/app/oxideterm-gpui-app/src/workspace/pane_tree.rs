@@ -457,23 +457,34 @@ impl WorkspaceApp {
                 cx.notify();
             }
             TerminalPaneEvent::NotificationRequested => {
-                if self.app_lock.locked
-                    || self.privacy_mode
-                    || self.notification_center.notifications.dnd_enabled
-                    || !self.settings_store.settings().terminal.osc_notifications
-                {
+                if self.app_lock.locked || self.notification_center.notifications.dnd_enabled {
                     return;
                 }
-                let tabs = self.tab_host.read(cx);
-                let Some(pane) = tabs.panes().get(&pane_id) else {
-                    return;
-                };
-                if tabs.terminal_session_id_for_pane(pane_id) != Some(session_id)
-                    || self
-                        .plugin_entity
+                let discovery = {
+                    let tabs = self.tab_host.read(cx);
+                    let Some(pane) = tabs.panes().get(&pane_id) else {
+                        return;
+                    };
+                    if tabs.terminal_session_id_for_pane(pane_id) != Some(session_id) {
+                        return;
+                    }
+                    self.plugin_entity
                         .read(cx)
                         .discovery_terminal(&pane.read(cx).shared_session())
-                {
+                };
+                if discovery {
+                    return;
+                }
+                // Highlight background tabs on OSC 9/99/777 attention requests
+                // without surfacing untrusted remote text.
+                self.tab_host.update(cx, |tab_host, cx| {
+                    if tab_host.mark_terminal_bell(session_id).is_some() {
+                        cx.emit(
+                            crate::workspace::tabs::WorkspaceTabHostEvent::TerminalBellTriggered,
+                        );
+                    }
+                });
+                if self.privacy_mode || !self.settings_store.settings().terminal.osc_notifications {
                     return;
                 }
                 cx.show_system_notification(gpui::SystemNotification {

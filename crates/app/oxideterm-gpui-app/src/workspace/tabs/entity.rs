@@ -604,7 +604,10 @@ impl WorkspaceTabHostEntity {
         self.terminal_locations.get(&session_id).copied()
     }
 
-    fn mark_terminal_bell(&mut self, session: TerminalSessionId) -> Option<TabId> {
+    pub(in crate::workspace) fn mark_terminal_bell(
+        &mut self,
+        session: TerminalSessionId,
+    ) -> Option<TabId> {
         let tab = self.terminal_location(session)?.tab_id;
         self.layout.mark_bell(tab)
     }

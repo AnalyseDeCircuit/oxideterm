@@ -419,12 +419,22 @@ pub fn node(
         .into_any_element()
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TerminalRowBadge {
+    pub icon: LucideIcon,
+    pub color: u32,
+    pub progress: Option<u8>,
+    pub attention: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn terminal(
     tokens: &ThemeTokens,
     session_id: TerminalSessionId,
     active: bool,
     text: String,
     icon: AnyElement,
+    activity: Option<TerminalRowBadge>,
     close: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     focus: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
@@ -484,6 +494,40 @@ pub fn terminal(
                 .debug_selector(move || label_selector)
                 .child(text),
         )
+        .when_some(activity, |row, badge| {
+            let bg_alpha = if badge.attention {
+                if modern { 0x26 } else { 0x20 }
+            } else if modern {
+                0x1c
+            } else {
+                0x16
+            };
+            let border_alpha = if badge.attention { 0x4d } else { 0x33 };
+            row.child(
+                div()
+                    .h(px(15.0))
+                    .px(px(if badge.progress.is_some() { 5.0 } else { 3.5 }))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.5))
+                    .rounded(px(if modern { 999.0 } else { tokens.radii.sm }))
+                    .bg(rgba((badge.color << 8) | bg_alpha))
+                    .border_1()
+                    .border_color(rgba((badge.color << 8) | border_alpha))
+                    .child(glyph(badge.icon, 9.5, rgb(badge.color)))
+                    .when_some(badge.progress, |pill, pct| {
+                        pill.child(
+                            div()
+                                .text_size(px(9.5))
+                                .line_height(px(11.0))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(rgb(badge.color))
+                                .child(format!("{pct}%")),
+                        )
+                    }),
+            )
+        })
         .child(
             div()
                 .id(SharedString::from(format!(

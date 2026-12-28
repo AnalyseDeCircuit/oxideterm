@@ -211,11 +211,47 @@ impl Buttons {
     }
 }
 
+pub fn program_context_chip(tokens: &ThemeTokens, label: String) -> Stateful<Div> {
+    let theme = tokens.ui;
+    let modern = tokens.is_modern_shell();
+    let bg = if modern {
+        crate::dock::modern_context_chip_fill(tokens, false)
+    } else {
+        rgba((theme.accent << 8) | 0x16)
+    };
+    let border = rgba((theme.accent << 8) | if modern { 0x38 } else { 0x40 });
+    let chip = oxideterm_gpui_ui::button::context_chip(
+        tokens,
+        oxideterm_gpui_ui::button::ContextChipOptions::new()
+            .height(if modern { 22.0 } else { 20.0 })
+            .padding_x(if modern { 8.0 } else { 6.0 })
+            .max_width(TERMINAL_COMMAND_CONTEXT_CHIP_MAX_WIDTH)
+            .radius(ButtonRadius::Sm)
+            .border_color(border)
+            .background_color(bg)
+            .text_color(rgb(theme.text))
+            .hover_background_color(bg),
+        Some(icon(LucideIcon::Layers, 12.0, rgb(theme.accent))),
+        div()
+            .min_w(px(0.0))
+            .truncate()
+            .child(label)
+            .into_any_element(),
+        Vec::new(),
+    );
+    chip.cursor_default()
+        .when(modern, |chip| {
+            chip.rounded(px(tokens.radii.modern_capsule(22.0)))
+        })
+        .id("terminal-context-chip")
+}
+
 pub struct Toolbar<'a> {
     pub buttons: Buttons,
     pub tokens: &'a ThemeTokens,
     pub i18n: &'a I18n,
     pub divider: Rgba,
+    pub context: Option<AnyElement>,
     pub directory: Option<AnyElement>,
     pub git: Option<AnyElement>,
     pub project: Option<AnyElement>,
@@ -338,6 +374,7 @@ impl Toolbar<'_> {
                 )
             });
         for (max_width, chip) in [
+            (TERMINAL_COMMAND_CONTEXT_CHIP_MAX_WIDTH, self.context.take()),
             (
                 TERMINAL_COMMAND_CONTEXT_CHIP_MAX_WIDTH,
                 self.directory.take(),

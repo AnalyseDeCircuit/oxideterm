@@ -459,12 +459,44 @@ impl Render for WebSender {
                 .collect(),
         });
         let buttons = toolbar::Buttons::new(&prefs.sidebar_ui.hidden_toolbar_items.terminal);
+        let context = (!oxideterm_gpui_ui::privacy_mode_enabled())
+            .then(|| {
+                let text = oxideterm_gpui_terminal_view::activity::context(
+                    &session?.view.read(cx).program_activity,
+                );
+                if text.is_empty() {
+                    return None;
+                }
+                let tooltip = text.clone();
+                Some(
+                    toolbar::program_context_chip(&tokens, text)
+                        .font_family(mono_font.clone())
+                        .on_mouse_move(cx.listener(
+                            move |this, event: &MouseMoveEvent, _window, cx| {
+                                Self::toolbar_hint(
+                                    this,
+                                    "terminal-context-chip",
+                                    Some((tooltip.clone(), event.position)),
+                                    cx,
+                                );
+                            },
+                        ))
+                        .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
+                            if !*hovered {
+                                Self::toolbar_hint(this, "terminal-context-chip", None, cx);
+                            }
+                        }))
+                        .into_any_element(),
+                )
+            })
+            .flatten();
         let toolbar = Toolbar {
             quick_monitor: None,
             buttons,
             tokens: &tokens,
             i18n: &i18n,
             divider,
+            context,
             directory: if buttons.shows(toolbar::BarButton::Directory) {
                 self.directory_chip(&tokens, cx)
             } else {

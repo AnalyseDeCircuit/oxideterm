@@ -1146,7 +1146,7 @@
     "clear_logs": "清除",
     "no_logs": "暂无日志",
     "status": {
-      "active": "运行中",
+      "active": "已启用",
       "inactive": "未激活",
       "loading": "加载中…",
       "error": "错误",

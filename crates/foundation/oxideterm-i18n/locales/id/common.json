@@ -1146,7 +1146,7 @@
     "clear_logs": "Bersihkan",
     "no_logs": "Belum ada log",
     "status": {
-      "active": "Aktif",
+      "active": "Diaktifkan",
       "inactive": "Tidak Aktif",
       "loading": "Memuat...",
       "error": "Kesalahan",

@@ -109,6 +109,7 @@ fn split_pane_replay_keeps_static_rows_when_hover_enters_and_leaves(cx: &mut Tes
                     end_col: 4,
                     target: "action".into(),
                     kind: TerminalLinkKind::Trigger,
+                    explicit: false,
                     detected_path_row_signature: None,
                 });
                 root = root.child(

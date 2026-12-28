@@ -11,7 +11,10 @@ use oxideterm_gpui_shell::sessions::{
         self,
         rows::{GroupHeader, MemberLabel},
     },
-    tree::{self, SESSION_TREE_CHILD_ICON_SIZE, SESSION_TREE_ICON_SIZE, SessionActionVariant},
+    tree::{
+        self, SESSION_TREE_CHILD_ICON_SIZE, SESSION_TREE_ICON_SIZE, SessionActionVariant,
+        TerminalRowBadge,
+    },
 };
 use oxideterm_gpui_ui::{
     disclosure_motion::DisclosureMotions,
@@ -66,6 +69,9 @@ pub trait SessionMetadata {
         index: usize,
         cx: &App,
     ) -> (String, SessionIcon);
+    fn terminal_activity(&self, _id: TerminalSessionId, _cx: &App) -> Option<TerminalRowBadge> {
+        None
+    }
     fn open_node_pages(&self, _id: &NodeId, _cx: &App) -> Vec<OpenNodePage> {
         Vec::new()
     }

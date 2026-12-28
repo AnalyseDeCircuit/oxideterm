@@ -146,6 +146,11 @@ impl ToolbarMenu {
         }
     }
 
+    pub fn is_group_host_tools_toggle(&self, choice: Choice) -> bool {
+        matches!(choice, Choice::Toggle(index) if self.area == Area::Tools
+            && self.items.get(index).is_some_and(|item| item.id == "__group_host_tools__"))
+    }
+
     pub fn apply(&self, choice: Choice, sidebar: &mut SidebarUiState) {
         let hidden = match self.area {
             Area::Navigation => &mut sidebar.hidden_toolbar_items.navigation,
@@ -156,8 +161,12 @@ impl ToolbarMenu {
             Choice::Dismiss | Choice::SwapSides | Choice::HideBar => {}
             Choice::Reset => {
                 hidden.clear();
-                if self.area == Area::Tools && self.items.iter().any(|item| item.id == "app_lock") {
-                    sidebar.show_app_lock_icon = true;
+                if self.area == Area::Tools {
+                    sidebar.group_host_tools = true;
+                    sidebar.pinned_host_tools.clear();
+                    if self.items.iter().any(|item| item.id == "app_lock") {
+                        sidebar.show_app_lock_icon = true;
+                    }
                 }
             }
             Choice::Toggle(index) => {
@@ -167,7 +176,9 @@ impl ToolbarMenu {
                 if item.locked {
                     return;
                 }
-                if self.area == Area::Tools && item.id == "app_lock" {
+                if self.area == Area::Tools && item.id == "__group_host_tools__" {
+                    sidebar.group_host_tools = !sidebar.group_host_tools;
+                } else if self.area == Area::Tools && item.id == "app_lock" {
                     sidebar.show_app_lock_icon = !sidebar.show_app_lock_icon;
                 } else if !hidden.remove(&item.id) {
                     hidden.insert(item.id.clone());
@@ -234,6 +245,8 @@ impl ToolbarMenu {
                 locked = item.locked;
                 let checked = if item.locked {
                     true
+                } else if self.area == Area::Tools && item.id == "__group_host_tools__" {
+                    sidebar.group_host_tools
                 } else if self.area == Area::Tools && item.id == "app_lock" {
                     sidebar.show_app_lock_icon
                 } else {
