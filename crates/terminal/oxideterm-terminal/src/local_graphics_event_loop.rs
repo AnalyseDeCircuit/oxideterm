@@ -458,17 +458,13 @@ where
             .expect("local tmux controller must remain owned by the reader state");
         let manual = state.manual.clone();
         let record_output = manual.enabled()
-            || state.output_capture.raw
             || state
                 .recording_sink
                 .as_ref()
                 .is_some_and(oxideterm_audit::RecordingSink::is_enabled);
         let recording_pending = state.recording_pending.clone();
-        let output_events_enabled = state.output_capture.raw;
-        let capture = crate::OutputCapture {
-            raw: record_output,
-            ..state.output_capture
-        };
+        controller.set_recording(record_output);
+        let capture = state.output_capture;
         let result = controller.advance(
             bytes,
             |terminal_bytes| {
@@ -478,14 +474,12 @@ where
             },
             capture,
             |event| {
-                if let TerminalEvent::Output(bytes) = &event {
+                if let TerminalEvent::TmuxFrame(bytes) = &event {
                     if let Some(pending) = &recording_pending {
                         pending.borrow_mut().output(bytes);
                     }
                     manual.output(bytes);
-                    if !output_events_enabled {
-                        return;
-                    }
+                    return;
                 }
                 let _ = self.event_tx.send(event);
             },
@@ -564,30 +558,21 @@ where
                 .is_some_and(|at| eof || at <= Instant::now())
         {
             let record = state.manual.enabled()
-                || state.output_capture.raw
                 || state
                     .recording_sink
                     .as_ref()
                     .is_some_and(oxideterm_audit::RecordingSink::is_enabled);
-            let outcome = controller.flush_synchronized(
-                eof,
-                crate::OutputCapture {
-                    raw: record,
-                    ..state.output_capture
-                },
-                |event| {
-                    if let TerminalEvent::Output(bytes) = &event {
-                        if let Some(pending) = &state.recording_pending {
-                            pending.borrow_mut().output(bytes);
-                        }
-                        state.manual.output(bytes);
-                        if !state.output_capture.raw {
-                            return;
-                        }
+            controller.set_recording(record);
+            let outcome = controller.flush_synchronized(eof, state.output_capture, |event| {
+                if let TerminalEvent::TmuxFrame(bytes) = &event {
+                    if let Some(pending) = &state.recording_pending {
+                        pending.borrow_mut().output(bytes);
                     }
-                    let _ = self.event_tx.send(event);
-                },
-            );
+                    state.manual.output(bytes);
+                    return;
+                }
+                let _ = self.event_tx.send(event);
+            });
             state.push_tmux_writes(outcome.commands, outcome.replies, None);
         }
     }
@@ -810,6 +795,14 @@ where
                 }
                 LocalGraphicsMsg::ManualRecording(feed) => {
                     state.manual.set(feed, self.size.cols, self.size.rows);
+                    if state.manual.enabled()
+                        && let Some(bytes) = state
+                            .tmux_controller
+                            .as_mut()
+                            .and_then(|c| c.initial_frame())
+                    {
+                        state.manual.output(&bytes);
+                    }
                 }
                 LocalGraphicsMsg::SetOutputCapture(capture) => {
                     state.output_capture = capture;

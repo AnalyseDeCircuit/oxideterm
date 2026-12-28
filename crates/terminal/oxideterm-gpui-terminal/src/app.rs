@@ -5482,7 +5482,8 @@ impl TerminalPane {
     ) -> TerminalEventEffect {
         let raw = matches!(&event, TerminalEvent::Output(_));
         match event {
-            TerminalEvent::TmuxShell(..)
+            TerminalEvent::TmuxFrame(_)
+            | TerminalEvent::TmuxShell(..)
             | TerminalEvent::TmuxFocus(_)
             | TerminalEvent::TmuxRetired(_) => TerminalEventEffect::default(),
             TerminalEvent::Output(bytes) | TerminalEvent::PrintableOutput(bytes) => {

@@ -1,6 +1,8 @@
 // Copyright (C) 2026 OxideTerm contributors.
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod recording;
+
 use std::{
     collections::{BTreeSet, HashMap, HashSet, VecDeque},
     sync::{Arc, Mutex, OnceLock, RwLock},
@@ -1411,6 +1413,7 @@ pub(crate) struct TmuxController {
     cold: HashMap<PaneId, PaneInfo>,
     visible_panes: HashSet<PaneId>,
     children: HashMap<PaneId, Box<TmuxController>>,
+    recording: Option<recording::Recorder>,
     mode_capture: bool,
     depth: u8,
     foreground: bool,
@@ -1478,6 +1481,7 @@ impl TmuxController {
             children: HashMap::new(),
             cold: HashMap::new(),
             visible_panes: HashSet::new(),
+            recording: None,
             mode_capture: false,
             depth: 0,
             foreground: true,
@@ -1506,6 +1510,35 @@ impl TmuxController {
 
     pub(crate) fn finish_terminal(&mut self, emit: impl FnMut(&[u8])) -> bool {
         self.stream.finish_terminal(emit)
+    }
+
+    pub(crate) fn set_recording(&mut self, enabled: bool) {
+        if enabled {
+            self.recording.get_or_insert_default();
+        } else {
+            self.recording = None;
+        }
+    }
+
+    pub(crate) fn initial_frame(&mut self) -> Option<Vec<u8>> {
+        if !self.display.is_ready() {
+            return None;
+        }
+        let frame = self.display.snapshot(self.size, None)?;
+        Some(self.recording.insert(Default::default()).frame(frame))
+    }
+
+    fn record_frame(&mut self, changed: bool, emit: &mut dyn FnMut(TerminalEvent)) {
+        if let Some(recorder) = &mut self.recording
+            && (changed || !recorder.started())
+            && self.display.is_ready()
+            && let Some(snapshot) = self.display.snapshot(self.size, None)
+        {
+            let bytes = recorder.frame(snapshot);
+            if !bytes.is_empty() {
+                emit(TerminalEvent::TmuxFrame(bytes));
+            }
+        }
     }
 
     pub(crate) fn sync_deadline(&self) -> Option<Instant> {
@@ -1563,6 +1596,7 @@ impl TmuxController {
                 outcome.absorb(pane, &child.display, nested);
             }
         }
+        self.record_frame(outcome.changed, &mut emit);
         outcome
     }
 
@@ -1614,6 +1648,15 @@ impl TmuxController {
                 self.handle_control_event(event, record_output, &mut emit, &mut outcome)
             }
             StreamEvent::ControlModeExited => {
+                self.record_frame(outcome.changed, &mut emit);
+                if let Some(recorder) = &mut self.recording
+                    && recorder.started()
+                {
+                    emit(TerminalEvent::TmuxFrame(
+                        b"\x1b[0m\x1b[?7h\x1b[?25h\x1b[0 q\x1b[?1049l".to_vec(),
+                    ));
+                    *recorder = Default::default();
+                }
                 self.leave(&mut outcome);
                 self.publish_focus(&mut emit);
             }
@@ -1636,6 +1679,7 @@ impl TmuxController {
         if outcome.changed || !self.retired.is_empty() {
             self.publish_focus(&mut emit);
         }
+        self.record_frame(outcome.changed, &mut emit);
         Ok(outcome)
     }
 

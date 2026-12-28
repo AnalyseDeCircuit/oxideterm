@@ -445,32 +445,26 @@ impl SshParser {
             .expect("SSH tmux controller must remain owned by its terminal session");
         let manual = self.manual.clone();
         let record_output = manual.enabled()
-            || self.output_capture.raw
             || self
                 .recording_sink
                 .as_ref()
                 .is_some_and(oxideterm_audit::RecordingSink::is_enabled);
         let recording_pending = self.recording_pending.clone();
-        let output_events_enabled = self.output_capture.raw;
+        controller.set_recording(record_output);
         let mut tmux_events = Vec::new();
-        let capture = crate::OutputCapture {
-            raw: record_output,
-            ..self.output_capture
-        };
+        let capture = self.output_capture;
         let epoch = controller.epoch();
         let result = controller.advance(
             bytes,
             |terminal_bytes| self.feed_normal_transport_output_to_terminal(terminal_bytes, None),
             capture,
             |event| {
-                if let TerminalEvent::Output(bytes) = &event {
+                if let TerminalEvent::TmuxFrame(bytes) = &event {
                     if let Some(pending) = &recording_pending {
                         pending.lock().expect("SSH recording output").output(bytes);
                     }
                     manual.output(bytes);
-                    if !output_events_enabled {
-                        return;
-                    }
+                    return;
                 }
                 tmux_events.push(event)
             },
@@ -545,30 +539,21 @@ impl SshParser {
                 .is_some_and(|at| eof || at <= Instant::now())
         {
             let record = self.manual.enabled()
-                || self.output_capture.raw
                 || self
                     .recording_sink
                     .as_ref()
                     .is_some_and(oxideterm_audit::RecordingSink::is_enabled);
-            let outcome = controller.flush_synchronized(
-                eof,
-                crate::OutputCapture {
-                    raw: record,
-                    ..self.output_capture
-                },
-                |event| {
-                    if let TerminalEvent::Output(bytes) = &event {
-                        if let Some(pending) = &self.recording_pending {
-                            pending.lock().expect("SSH recording output").output(bytes);
-                        }
-                        self.manual.output(bytes);
-                        if !self.output_capture.raw {
-                            return;
-                        }
+            controller.set_recording(record);
+            let outcome = controller.flush_synchronized(eof, self.output_capture, |event| {
+                if let TerminalEvent::TmuxFrame(bytes) = &event {
+                    if let Some(pending) = &self.recording_pending {
+                        pending.lock().expect("SSH recording output").output(bytes);
                     }
-                    self.pending_events.push(event);
-                },
-            );
+                    self.manual.output(bytes);
+                    return;
+                }
+                self.pending_events.push(event);
+            });
             changed |= outcome.changed;
             self.queue_internal_tmux_commands(outcome.commands, outcome.replies);
         }
@@ -1245,6 +1230,14 @@ impl SshParser {
         feed: Option<oxideterm_terminal_recording::RecordingFeed>,
     ) -> Result<()> {
         self.manual.set(feed, self.resize.cols, self.resize.rows);
+        if self.manual.enabled()
+            && let Some(bytes) = self
+                .tmux_controller
+                .as_mut()
+                .and_then(|c| c.initial_frame())
+        {
+            self.manual.output(&bytes);
+        }
         Ok(())
     }
 
