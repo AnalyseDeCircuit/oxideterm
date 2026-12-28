@@ -52,6 +52,7 @@ impl CommandVersions {
 }
 
 pub(crate) struct CompiledTrigger {
+    pub(crate) terminal_input: bool,
     pub(crate) command_id: Option<String>,
     pub(crate) id: String,
     pub(crate) matcher: Regex,
@@ -120,6 +121,11 @@ impl CompiledTriggerSet {
                     .filter(|(_, name)| !compact || output.variables().any(|key| key == name))
                     .collect();
                 let compiled = CompiledTrigger {
+                    terminal_input: matches!(
+                        trigger.action,
+                        TerminalTriggerAction::SendText { .. }
+                            | TerminalTriggerAction::RunQuickCommand { .. }
+                    ),
                     command_id: match &trigger.action {
                         TerminalTriggerAction::RunQuickCommand {
                             quick_command_id, ..
@@ -291,7 +297,8 @@ fn validate_trigger(
         return Err(TerminalTriggerError::InvalidCooldown);
     }
 
-    let (matcher, pattern, max_bytes) = compile_pattern(&trigger.matcher, false)?;
+    let (matcher, pattern, hir) = compile_pattern(&trigger.matcher, false)?;
+    let max_bytes = hir.properties().maximum_len();
     let mut captures = matcher
         .capture_names()
         .flatten()
@@ -329,10 +336,30 @@ pub fn compile_output_pattern(
     compile_pattern(pattern, false).map(|(matcher, _, _)| matcher)
 }
 
+/// A bounded match only needs its overlap with the appended bytes. For
+/// unbounded prompts, a mandatory final byte can rule out entire fragments.
+pub fn compile_login_prompt(
+    rule: &crate::TerminalTriggerMatch,
+) -> Result<(Regex, Option<usize>, Option<u8>), TerminalTriggerError> {
+    use regex_syntax::hir::literal::{ExtractKind, Extractor};
+    let (matcher, _, hir) = compile_pattern(rule, false)?;
+    let width = hir.properties().maximum_len();
+    let suffix = if width.is_none() {
+        Extractor::new()
+            .kind(ExtractKind::Suffix)
+            .extract(&hir)
+            .longest_common_suffix()
+            .and_then(|suffix| suffix.last().copied())
+    } else {
+        None
+    };
+    Ok((matcher, width, suffix))
+}
+
 pub(crate) fn compile_pattern(
     rule: &crate::TerminalTriggerMatch,
     multiline: bool,
-) -> Result<(Regex, String, Option<usize>), TerminalTriggerError> {
+) -> Result<(Regex, String, regex_syntax::hir::Hir), TerminalTriggerError> {
     ensure_required("trigger.match.pattern", &rule.pattern, MAX_PATTERN_BYTES)?;
     if multiline
         && rule.mode == TerminalTriggerMatchMode::Literal
@@ -364,7 +391,7 @@ pub(crate) fn compile_pattern(
     } else {
         format!("(?i:{pattern})")
     };
-    Ok((matcher, candidate_pattern, hir.properties().maximum_len()))
+    Ok((matcher, candidate_pattern, hir))
 }
 
 fn validate_action(

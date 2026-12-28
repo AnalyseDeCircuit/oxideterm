@@ -1458,6 +1458,16 @@ fn ssh_login_actions_answer_only_the_latest_qualified_menu_and_reset_between_ste
     };
     send(b"2. production\r\nChoose>\n3. staging\nChoose>");
     assert!(f.input.is_empty());
+    send(b"\n5. production\nChoose>\rRefreshing menu");
+    assert!(
+        f.input.is_empty(),
+        "a rewritten prompt must revoke its reply"
+    );
+    send(b"\n6. production\nChoose>\x08");
+    assert!(
+        f.input.is_empty(),
+        "an erased delimiter must revoke its reply"
+    );
     send(b"\n\x1b[32m12. production\x1b[0m\r\nChoo");
     assert!(f.input.is_empty());
     send(b"se>   ");

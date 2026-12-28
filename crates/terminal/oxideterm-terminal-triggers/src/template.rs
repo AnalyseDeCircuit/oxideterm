@@ -55,7 +55,7 @@ impl TerminalTriggerAction {
                 Err(TerminalTriggerError::InvalidTemplate)
             }
             Self::SendText { text, append_enter } => Ok(ExpandedTriggerAction::SendText {
-                text: expand_template(text, matched)?,
+                text: expand_terminal_text(text, matched)?,
                 append_enter: *append_enter,
             }),
             Self::RunQuickCommand {
@@ -66,7 +66,7 @@ impl TerminalTriggerAction {
                 bindings: bindings
                     .iter()
                     .map(|(k, v)| {
-                        let value = expand_template(v, matched)?;
+                        let value = expand_terminal_text(v, matched)?;
                         if value.is_empty() || value.len() > MAX_ACTION_FIELD_BYTES {
                             return Err(TerminalTriggerError::InvalidTemplate);
                         }
@@ -125,7 +125,7 @@ pub fn expand_command_body(
     template: &str,
     matched: &TriggerMatched,
 ) -> Result<Zeroizing<String>, TerminalTriggerError> {
-    expand_with(template, |name| {
+    expand_with(template, true, |name| {
         if valid_variable_name(name) {
             matched.capture(name)
         } else {
@@ -138,11 +138,19 @@ pub fn expand_template(
     template: &str,
     matched: &TriggerMatched,
 ) -> Result<Zeroizing<String>, TerminalTriggerError> {
-    expand_with(template, |name| matched.capture(name))
+    expand_with(template, false, |name| matched.capture(name))
 }
 
-pub(crate) fn expand_with<'a>(
+fn expand_terminal_text(
     template: &str,
+    matched: &TriggerMatched,
+) -> Result<Zeroizing<String>, TerminalTriggerError> {
+    expand_with(template, true, |name| matched.capture(name))
+}
+
+fn expand_with<'a>(
+    template: &str,
+    terminal_input: bool,
     capture: impl Fn(&str) -> Option<&'a str>,
 ) -> Result<Zeroizing<String>, TerminalTriggerError> {
     let mut expanded = Zeroizing::new(String::with_capacity(template.len()));
@@ -159,6 +167,11 @@ pub(crate) fn expand_with<'a>(
         let Some(value) = capture(name) else {
             return Err(TerminalTriggerError::UnknownCapture(name.to_string()));
         };
+        // Only the user's template may supply keystrokes. A multiline
+        // capture can still be passed as one opaque process argument.
+        if terminal_input && value.chars().any(char::is_control) {
+            return Err(TerminalTriggerError::InvalidTemplate);
+        }
         if expanded.len().saturating_add(value.len()) > MAX_EXPANDED_ACTION_BYTES {
             return Err(TerminalTriggerError::ExpandedActionTooLarge);
         }

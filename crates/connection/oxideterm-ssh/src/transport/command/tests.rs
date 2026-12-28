@@ -165,7 +165,12 @@ impl server::Handler for Peer {
         ) {
             // The second prompt in this banner predates the reply and must not advance login.
             if self.mode == Mode::Connecting {
-                session.data(channel, b"\x1b[32m2. production\x1b[0m\r".to_vec())?;
+                // Both menus fit in one lookback window. Only the newest
+                // prompt may supply the choice to the independent shell.
+                session.data(
+                    channel,
+                    b"5. production\nChoose>\n\x1b[32m2. production\x1b[0m\r".to_vec(),
+                )?;
                 session.data(channel, b"\nChoose> Confirm?".to_vec())?;
             } else {
                 session.data(channel, b"Choose> Confirm?".to_vec())?;

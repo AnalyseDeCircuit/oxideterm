@@ -16,8 +16,8 @@ mod store;
 mod template;
 
 pub use compiler::{
-    CommandVersions, CompiledTriggerSet, TriggerRuleCache, compile_active, compile_output_pattern,
-    validate_snapshot,
+    CommandVersions, CompiledTriggerSet, TriggerRuleCache, compile_active, compile_login_prompt,
+    compile_output_pattern, validate_snapshot,
 };
 pub use error::TerminalTriggerError;
 pub use model::{

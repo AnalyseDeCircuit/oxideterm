@@ -476,7 +476,16 @@ impl TerminalTriggerStream {
             } else {
                 crate::template::MAX_EXPANDED_ACTION_BYTES
             };
-            if !rule.output.accepts(|key| event.capture(key), limit) {
+            // Reject unsafe input before consuming the rule's cooldown or
+            // scheduling delayed work. Process argv retains its own boundaries.
+            if !rule.output.accepts(
+                |key| {
+                    event.capture(key).filter(|value| {
+                        !rule.terminal_input || !value.chars().any(char::is_control)
+                    })
+                },
+                limit,
+            ) {
                 continue;
             }
             event.validity.stream = Some(Arc::downgrade(&self.stream));
@@ -1184,5 +1193,37 @@ mod tests {
         assert_eq!(arguments.len(), 3);
         assert_eq!(arguments[2].as_str(), "first line\n\nsecond line");
         assert_eq!(arguments[1].as_str(), "hello; rm -rf ignored");
+        // The same data is not safe as keystrokes, even without a final Enter.
+        for action in [
+            TerminalTriggerAction::SendText {
+                text: "${prev.match}".into(),
+                append_enter: false,
+            },
+            TerminalTriggerAction::RunQuickCommand {
+                quick_command_id: "show".into(),
+                bindings: [("message".into(), "${prev.match}".into())].into(),
+            },
+        ] {
+            assert!(matches!(
+                action.expand(&events[0]),
+                Err(crate::TerminalTriggerError::InvalidTemplate)
+            ));
+        }
+        let mut input = rule("input", "Choose>", TerminalTriggerMatchMode::Literal);
+        input.previous = Some(previous_regex(r"(?s)ID=(.+)\z", 2));
+        input.action = TerminalTriggerAction::SendText {
+            text: "selected:\n${prev.1}".into(),
+            append_enter: false,
+        };
+        let mut stream = make_stream(vec![input.clone()]);
+        let now = Instant::now();
+        assert!(observe_at(&mut stream, "ID=2\n3\nChoose>\n", now).is_empty());
+        let clean = observe_at(&mut stream, "ID=12\nChoose>", now);
+        let ExpandedTriggerAction::SendText { text, append_enter } =
+            input.action.expand(&clean[0]).unwrap()
+        else {
+            unreachable!()
+        };
+        assert_eq!((text.as_str(), append_enter), ("selected:\n12", false));
     }
 }
