@@ -1,6 +1,6 @@
 use std::cell::Cell;
 
-use oxideterm_terminal_engine_core::{event::EventListener, screen::Term};
+use oxideterm_terminal_engine_core::{event::EventListener, grid::Dimensions, screen::Term};
 use oxideterm_terminal_graphics::{
     GraphicsIngress, GraphicsOptions, TerminalGraphicsEvent, TerminalGraphicsSegment,
 };
@@ -84,13 +84,16 @@ impl TerminalEngine {
     /// Replace only parser state; the transport and its file grants survive.
     pub fn replace_capture<T: EventListener>(&mut self, term: &mut Term<T>, lines: &[Vec<u8>]) {
         self.ingress.clear_pending_stream();
+        self.attach_grid(term);
         self.parser = TerminalParser::new();
-        for (index, line) in lines.iter().enumerate() {
-            if index != 0 {
-                self.parser.advance(term, b"\r\n");
+        term.replace_viewport(|term| {
+            for (index, line) in lines.iter().take(term.screen_lines()).enumerate() {
+                if index != 0 {
+                    self.parser.advance(term, b"\r\n");
+                }
+                self.parser.advance(term, line);
             }
-            self.parser.advance(term, line);
-        }
+        });
     }
 
     pub fn options(&self) -> &GraphicsOptions {

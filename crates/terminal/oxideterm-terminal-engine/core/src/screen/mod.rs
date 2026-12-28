@@ -346,6 +346,57 @@ pub enum Osc52 {
 }
 
 impl<T> Term<T> {
+    /// A capture replaces visible rows, not the shell's modes, cursor template or history.
+    pub fn replace_viewport(&mut self, paint: impl FnOnce(&mut Self)) {
+        let rows = self.screen_lines() as i32;
+        let mode = self.mode;
+        let cursor = std::mem::take(&mut self.grid.cursor);
+        let region = std::mem::replace(&mut self.scroll_region, Line(0)..Line(rows));
+        let cols = self.columns();
+        let horizontal = std::mem::replace(&mut self.horizontal, 0..cols);
+        let charset = std::mem::take(&mut self.active_charset);
+        self.mode.remove(
+            TermMode::ORIGIN
+                | TermMode::INSERT
+                | TermMode::LR_MARGIN
+                | TermMode::VT52
+                | TermMode::LINE_WRAP,
+        );
+        self.clear_grapheme_state();
+        self.grid.erase_rows(Line(0)..Line(rows));
+        paint(self);
+        self.clear_grapheme_state();
+        self.active_charset = charset;
+        self.grid.cursor = cursor;
+        self.scroll_region = region;
+        self.horizontal = horizontal;
+        self.mode = mode;
+        self.mark_fully_damaged();
+    }
+
+    /// Restore only the modes known to the provider of the initial screen.
+    pub fn restore_viewport_modes(&mut self, mask: TermMode, modes: TermMode)
+    where
+        T: EventListener,
+    {
+        if mask.contains(TermMode::ALT_SCREEN)
+            && self.mode.contains(TermMode::ALT_SCREEN) != modes.contains(TermMode::ALT_SCREEN)
+        {
+            self.swap_alt();
+        }
+        self.mode = (self.mode & !mask) | (modes & mask);
+    }
+
+    pub fn position_capture_cursor(&mut self, col: usize, row: usize) {
+        self.damage_cursor();
+        self.grid.cursor.point = Point::new(
+            Line(row.min(self.screen_lines() - 1) as i32),
+            Column(col.min(self.columns() - 1)),
+        );
+        self.grid.cursor.input_needs_wrap = false;
+        self.damage_cursor();
+    }
+
     #[inline]
     fn partial_width(&self) -> bool {
         self.horizontal.start != 0 || self.horizontal.end != self.columns()

@@ -469,7 +469,7 @@ impl<T: GridCell + Default> Grid<T> {
         positions
     }
 
-    fn erase_rows<D>(&mut self, lines: Range<Line>)
+    pub(crate) fn erase_rows<D>(&mut self, lines: Range<Line>)
     where
         T: ResetDiscriminant<D>,
         D: PartialEq,
