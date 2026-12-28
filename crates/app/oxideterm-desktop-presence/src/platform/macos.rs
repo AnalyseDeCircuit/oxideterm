@@ -11,9 +11,10 @@ use anyhow::anyhow;
 use gpui::{App, Subscription, Window};
 use objc2::{MainThreadMarker, rc::Retained, runtime::ProtocolObject};
 use objc2_app_kit::{
-    NSApplication, NSView, NSWindow, NSWindowDidExitFullScreenNotification, NSWindowStyleMask,
+    NSApplication, NSRunningApplication, NSView, NSWindow, NSWindowDidExitFullScreenNotification,
+    NSWindowStyleMask, NSWorkspace, NSWorkspaceOpenConfiguration,
 };
-use objc2_foundation::{NSNotification, NSNotificationCenter, NSObjectProtocol, NSString};
+use objc2_foundation::{NSError, NSNotification, NSNotificationCenter, NSObjectProtocol, NSString};
 use raw_window_handle::RawWindowHandle;
 
 use crate::DesktopPresenceMenu;
@@ -242,6 +243,47 @@ fn show_ns_window(window: *mut NSWindow) {
         };
         NSApplication::sharedApplication(mtm).activate();
     }
+}
+
+pub(crate) fn foreground_running_app() {
+    // A CLI caller cannot yield its GUI parent's focus. If AppKit did not
+    // activate us, ask Launch Services to foreground this exact running bundle.
+    static PENDING: AtomicBool = AtomicBool::new(false);
+    let running = NSRunningApplication::currentApplication();
+    if running.isActive() || QUIT_REQUESTED.load(Ordering::SeqCst) {
+        return;
+    }
+    let Some(url) = running.bundleURL() else {
+        return;
+    };
+    if !url
+        .pathExtension()
+        .is_some_and(|ext| ext.isEqualToString(&NSString::from_str("app")))
+        || PENDING.swap(true, Ordering::Relaxed)
+    {
+        return;
+    }
+
+    // The authenticated handoff owns all arguments. Never replay them or
+    // substitute a different installation (e.g. stable instead of preview).
+    let config = NSWorkspaceOpenConfiguration::configuration();
+    config.setActivates(true);
+    config.setCreatesNewApplicationInstance(false);
+    config.setAllowsRunningApplicationSubstitution(false);
+    config.setAddsToRecentItems(false);
+    config.setPromptsUserIfNeeded(false);
+    let completion = block2::RcBlock::new(|_: *mut NSRunningApplication, error: *mut NSError| {
+        // The completion runs on a concurrent queue, not the window thread.
+        PENDING.store(false, Ordering::Relaxed);
+        if !error.is_null() {
+            tracing::warn!("Launch Services could not activate the running application");
+        }
+    });
+    NSWorkspace::sharedWorkspace().openApplicationAtURL_configuration_completionHandler(
+        &url,
+        &config,
+        Some(&completion),
+    );
 }
 
 fn hide_ns_window(window: *mut NSWindow) {

@@ -122,6 +122,13 @@ pub fn show_main_window() {
     platform::show_main_window();
 }
 
+/// Use only for incoming launches. A Dock reopen must not request another reopen.
+pub fn show_main_window_for_launch() {
+    show_main_window();
+    #[cfg(target_os = "macos")]
+    platform::foreground_running_app();
+}
+
 pub fn hide_main_window() {
     platform::hide_main_window();
 }
