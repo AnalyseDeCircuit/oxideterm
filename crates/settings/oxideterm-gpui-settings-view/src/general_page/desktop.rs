@@ -308,7 +308,7 @@ impl GeneralPage<'_> {
                 let mut rows = vec![
                     self.card_subsection_header(
                         self.i18n.t("settings_view.general.cli_tool"),
-                        Some(self.i18n.t("settings_view.general.cli_tool_hint")),
+                        None,
                     ),
                     div()
                         .w_full()

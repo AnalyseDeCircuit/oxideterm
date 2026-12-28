@@ -94,7 +94,7 @@ impl AppearancePage<'_> {
         let mut rows = vec![
             self.appearance_row(
                 "settings_view.appearance.window_opacity",
-                "settings_view.appearance.window_opacity_hint",
+                "",
                 self.appearance_slider_labeled_control(
                     SettingsSlider::AppearanceWindowOpacity,
                     SelectAnchorId::SettingsAppearanceWindowOpacitySlider,
@@ -108,7 +108,7 @@ impl AppearancePage<'_> {
             self.core().animation_row(settings, cx),
             self.appearance_row(
                 "settings_view.appearance.render_profile",
-                "settings_view.appearance.render_profile_hint",
+                "",
                 self.appearance_select_control(
                     SettingsSelect::AppearanceRenderProfile,
                     render_profile_label(settings.appearance.render_profile, &self.i18n),
@@ -121,7 +121,7 @@ impl AppearancePage<'_> {
             rows.extend([
                 self.appearance_row(
                     "settings_view.appearance.gpu_backend",
-                    "settings_view.appearance.gpu_backend_hint",
+                    "",
                     self.appearance_select_control(
                         SettingsSelect::AppearanceGpuBackend,
                         gpu_backend_label(settings.appearance.gpu_backend, &self.i18n),
@@ -131,7 +131,7 @@ impl AppearancePage<'_> {
                 ),
                 self.appearance_row(
                     "settings_view.appearance.display_protocol",
-                    "settings_view.appearance.display_protocol_hint",
+                    "",
                     self.appearance_select_control(
                         SettingsSelect::AppearanceDisplayProtocol,
                         display_protocol_label(settings.appearance.display_protocol, &self.i18n),
@@ -143,7 +143,7 @@ impl AppearancePage<'_> {
         }
         rows.push(self.appearance_row(
             "settings_view.appearance.frosted_glass",
-            "settings_view.appearance.frosted_glass_hint",
+            "",
             self.appearance_select_control(
                 SettingsSelect::AppearanceFrostedGlass,
                 frosted_glass_label(settings.appearance.frosted_glass, &self.i18n),

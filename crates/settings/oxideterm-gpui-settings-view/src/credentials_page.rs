@@ -416,7 +416,7 @@ impl CredentialPage<'_> {
 
         self.settings_card(
             "settings_view.privilege_credentials.title",
-            "settings_view.privilege_credentials.description",
+            "",
             vec![body.into_any_element()],
         )
     }

@@ -114,7 +114,7 @@ pub fn render_app_lock_settings(
         controls.card_separator(),
         controls.bool_row(
             "settings_view.general.app_lock_show_sidebar_icon",
-            "settings_view.general.app_lock_show_sidebar_icon_hint",
+            "",
             controls.settings.sidebar_ui.show_app_lock_icon,
             |settings, enabled| settings.sidebar_ui.show_app_lock_icon = enabled,
             cx,

@@ -87,7 +87,7 @@ impl<T: AiContextOwner> AiContextPage<'_, T> {
         let has_custom_prompt = !settings.ai.custom_system_prompt.trim().is_empty();
         self.settings_card(
             "settings_view.ai.system_prompt_title",
-            "settings_view.ai.system_prompt_hint",
+            "",
             vec![self.setting_row(
                 if has_custom_prompt {
                     "settings_view.ai.system_prompt_status_custom"
@@ -128,7 +128,7 @@ impl<T: AiContextOwner> AiContextPage<'_, T> {
                 ),
                 self.bool_row(
                     "settings_view.ai.memory_enabled",
-                    "settings_view.ai.memory_enabled_hint",
+                    "",
                     settings.ai.memory.enabled,
                     set_ai_memory_enabled,
                     cx,
@@ -214,7 +214,7 @@ impl<T: AiContextOwner> AiContextPage<'_, T> {
         let mut control_rows = self.separated_settings_rows(vec![
             self.select_setting_row(
                 "settings_view.ide.agent_mode_label",
-                "settings_view.ide.agent_mode_hint",
+                "",
                 SettingsSelect::IdeAgentMode,
                 ide_agent_label(settings.ide.agent_mode, self.i18n),
                 self.tokens.metrics.settings_select_width,
@@ -222,14 +222,14 @@ impl<T: AiContextOwner> AiContextPage<'_, T> {
             ),
             self.bool_row(
                 "settings_view.ai.tool_use_enabled",
-                "settings_view.ai.tool_use_enabled_hint",
+                "",
                 settings.ai.tool_use.enabled,
                 set_ai_tool_use_enabled,
                 cx,
             ),
             self.number_row(
                 "settings_view.ai.tool_use_max_rounds",
-                "settings_view.ai.tool_use_max_rounds_hint",
+                "",
                 SettingsInput::AiToolUseMaxRounds,
                 settings
                     .ai

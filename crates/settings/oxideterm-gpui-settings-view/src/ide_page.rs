@@ -35,7 +35,7 @@ impl SettingsControls<'_> {
                 self.separated_settings_rows(vec![
                     self.bool_row(
                         "settings_view.ide.auto_save",
-                        "settings_view.ide.auto_save_hint",
+                        "",
                         settings.ide.auto_save,
                         set_ide_auto_save,
                         cx,
@@ -91,7 +91,7 @@ impl SettingsControls<'_> {
         if settings.ide.font_family == Some(oxideterm_settings::FontFamily::Custom) {
             font_group = font_group.child(self.setting_row(
                 "settings_view.terminal.custom_font_stack",
-                "settings_view.terminal.custom_font_stack_hint",
+                "",
                 self.settings_text_input_control(
                     SettingsInput::IdeCustomFontFamily,
                     settings.ide.custom_font_family.clone(),
@@ -129,7 +129,7 @@ impl SettingsControls<'_> {
         if custom_cjk {
             cjk_group = cjk_group.child(self.setting_row(
                 "settings_view.terminal.custom_cjk_font",
-                "settings_view.terminal.custom_cjk_font_hint",
+                "",
                 self.settings_text_input_control(
                     SettingsInput::IdeCjkFontFamily,
                     settings.ide.cjk_font_family.clone().unwrap_or_default(),
@@ -146,7 +146,7 @@ impl SettingsControls<'_> {
             cjk_group.into_any_element(),
             self.setting_row(
                 "settings_view.ide.font_weight",
-                "settings_view.ide.font_weight_hint",
+                "",
                 self.ide_number_input_with_suffix(
                     SettingsInput::IdeFontWeight,
                     settings
@@ -162,7 +162,7 @@ impl SettingsControls<'_> {
             ),
             self.setting_row(
                 "settings_view.ide.font_size",
-                "settings_view.ide.font_size_hint",
+                "",
                 self.ide_number_input_with_suffix(
                     SettingsInput::IdeFontSize,
                     settings
@@ -178,7 +178,7 @@ impl SettingsControls<'_> {
             ),
             self.setting_row(
                 "settings_view.ide.line_height",
-                "settings_view.ide.line_height_hint",
+                "",
                 self.ide_number_input_with_suffix(
                     SettingsInput::IdeLineHeight,
                     settings
@@ -260,7 +260,7 @@ impl SettingsControls<'_> {
             });
         self.settings_card(
             "settings_view.ide.agent_title",
-            "settings_view.ide.agent_description",
+            "",
             vec![
                 div()
                     .flex()

@@ -165,7 +165,7 @@ impl LocalTerminalPage<'_> {
                 .gap(px(6.0))
                 .child(self.setting_row(
                     "settings_view.local_terminal.shell_path",
-                    "settings_view.local_terminal.shell_path_hint",
+                    "",
                     controls,
                     cx,
                 ));
@@ -218,7 +218,7 @@ impl LocalTerminalPage<'_> {
                 shell_rows.push(
                     self.setting_row(
                         "settings_view.local_terminal.default_cwd",
-                        "settings_view.local_terminal.default_cwd_hint",
+                        "",
                         self.settings_text_input_control(
                             SettingsInput::LocalDefaultCwd,
                             settings
@@ -251,7 +251,7 @@ impl LocalTerminalPage<'_> {
                 "",
                 vec![self.bool_row(
                     "settings_view.local_terminal.load_shell_profile",
-                    "settings_view.local_terminal.load_shell_profile_hint",
+                    "",
                     settings.local_terminal.load_shell_profile,
                     set_load_shell_profile,
                     cx,
@@ -277,7 +277,7 @@ impl LocalTerminalPage<'_> {
             ))
             .child(self.bool_row(
                 "settings_view.local_terminal.oh_my_posh_enable",
-                "settings_view.local_terminal.oh_my_posh_enable_hint",
+                "",
                 settings.local_terminal.oh_my_posh_enabled,
                 set_oh_my_posh,
                 cx,
@@ -299,7 +299,7 @@ impl LocalTerminalPage<'_> {
             rows.push(
                 self.setting_row(
                     "settings_view.local_terminal.oh_my_posh_theme",
-                    "settings_view.local_terminal.oh_my_posh_theme_hint",
+                    "",
                     self.settings_text_input_control(
                         SettingsInput::LocalOhMyPoshTheme,
                         settings
@@ -366,7 +366,7 @@ impl LocalTerminalPage<'_> {
 
         self.settings_card(
             "settings_view.local_terminal.privilege_credentials",
-            "settings_view.local_terminal.privilege_credentials_hint",
+            "",
             vec![summary.into_any_element()],
         )
     }

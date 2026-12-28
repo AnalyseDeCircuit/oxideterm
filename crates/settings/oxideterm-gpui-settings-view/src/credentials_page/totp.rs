@@ -391,7 +391,7 @@ impl CredentialPage<'_> {
             ));
             rows.push(self.credential_text_row(
                 "settings_view.totp.secret",
-                "settings_view.totp.uri_hint",
+                "",
                 SettingsInput::TotpSecret,
                 "",
                 self.i18n.t(if id.is_some() {
@@ -442,7 +442,7 @@ impl CredentialPage<'_> {
             rows.push(
                 self.setting_row(
                     "settings_view.totp.prevent_reuse",
-                    "settings_view.totp.prevent_reuse_hint",
+                    "",
                     switch(tokens, "totp-prevent-reuse", "", draft.prevent_reuse)
                         .on_mouse_down(
                             MouseButton::Left,
@@ -535,7 +535,7 @@ impl CredentialPage<'_> {
         };
         self.settings_card_with_header(
             "settings_view.totp.title",
-            "settings_view.totp.description",
+            "",
             None,
             Some(header_actions),
             card_rows,

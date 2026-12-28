@@ -1091,7 +1091,7 @@ impl RemoteShellPage<'_> {
 
         self.settings_card(
             "settings_view.connections.shell_integration.title",
-            "settings_view.connections.shell_integration.description",
+            "",
             vec![content.into_any_element()],
         )
     }

@@ -152,7 +152,7 @@ pub(super) fn render_section(
             let enabled = state.settings.ai.enabled;
             let card = c.settings_card(
                 "settings_view.ai.skills_title",
-                "settings_view.ai.skills_hint",
+                "",
                 vec![
                     div()
                         .text_size(px(tokens.metrics.ui_text_xs))
@@ -167,7 +167,7 @@ pub(super) fn render_section(
             let enabled = state.settings.ai.enabled;
             let card = c.settings_card(
                 "settings_view.ai.mcp_title",
-                "settings_view.ai.mcp_hint",
+                "",
                 vec![],
             );
             crate::ai::available(card, enabled)
@@ -313,7 +313,7 @@ pub(super) fn render_section(
             vec![
                 c.setting_row(
                     "settings_view.local_terminal.default_cwd",
-                    "settings_view.local_terminal.default_cwd_hint",
+                    "",
                     c.settings_text_input_control(
                         SettingsInput::LocalDefaultCwd,
                         state
@@ -335,7 +335,7 @@ pub(super) fn render_section(
             "",
             vec![c.bool_row(
                 "settings_view.local_terminal.load_shell_profile",
-                "settings_view.local_terminal.load_shell_profile_hint",
+                "",
                 state.settings.local_terminal.load_shell_profile,
                 crate::options::set_load_shell_profile,
                 cx,
@@ -366,12 +366,12 @@ pub(super) fn render_section(
         ),
         TerminalAwarenessShellIntegration => c.settings_card(
             "settings_view.connections.shell_integration.mode_label",
-            "settings_view.connections.shell_integration.mode_hint",
+            "",
             vec![],
         ),
         TerminalAwarenessTriggers => c.settings_card(
             "settings_view.terminal.triggers.title",
-            "settings_view.terminal.triggers.description",
+            "",
             vec![],
         ),
         TerminalHighlightSelection => c.highlight_selection_card(&state.settings, cx),

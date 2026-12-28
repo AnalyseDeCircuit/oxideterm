@@ -111,7 +111,7 @@ pub(crate) fn render(controls: &SettingsControls<'_>, model_picker: bool, cx: &A
     }
     let mut rows = vec![controls.bool_row(
         "ai.agents.allow",
-        "settings_view.ai.subagents_scope_hint",
+        "",
         options.enabled,
         set_subagents_enabled,
         cx,
@@ -119,7 +119,7 @@ pub(crate) fn render(controls: &SettingsControls<'_>, model_picker: bool, cx: &A
     if model_picker {
         rows.push(controls.select_setting_row(
             "ai.agents.model",
-            "ai.agents.model_hint",
+            "",
             SettingsSelect::AiSubagentModel,
             model_label,
             tokens.metrics.settings_select_width,
@@ -128,7 +128,7 @@ pub(crate) fn render(controls: &SettingsControls<'_>, model_picker: bool, cx: &A
     }
     rows.push(controls.setting_row(
         "ai.agents.concurrency",
-        "settings_view.ai.subagents_global_hint",
+        "",
         concurrency_control.into_any_element(),
         cx,
     ));
@@ -136,7 +136,7 @@ pub(crate) fn render(controls: &SettingsControls<'_>, model_picker: bool, cx: &A
     super::available(
         controls.settings_card(
             "settings_view.ai.conversation_agents",
-            "settings_view.ai.conversation_agents_hint",
+            "",
             card_rows,
         ),
         controls.settings.ai.enabled,

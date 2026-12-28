@@ -242,7 +242,7 @@ impl AiMcpSettingsView {
         }
         .settings_card_header_text(
             self.i18n.t("settings_view.mcp.title"),
-            Some(self.i18n.t("settings_view.mcp.description")),
+            None,
             None,
             Some(
                 self.workspace_toolbar_action_button(

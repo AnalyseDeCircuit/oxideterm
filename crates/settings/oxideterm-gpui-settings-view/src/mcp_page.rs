@@ -451,7 +451,7 @@ impl McpSettingsPage<'_> {
         content = content.child(
             self.setting_row(
                 "settings_view.network.public_mcp_port",
-                "settings_view.network.public_mcp_port_hint",
+                "",
                 div()
                     .min_w(px(0.0))
                     .flex()
@@ -634,7 +634,7 @@ impl McpSettingsPage<'_> {
             .child(self.card_separator())
             .child(self.card_subsection_header(
                 self.i18n.t("settings_view.network.external_clients"),
-                Some(self.i18n.t("settings_view.network.external_clients_hint")),
+                None,
             ));
 
         let include = self.state.read(cx).new_mcp_client_include_user_terminals;
@@ -814,7 +814,7 @@ impl McpSettingsPage<'_> {
 
         self.settings_card(
             "settings_view.network.public_mcp",
-            "settings_view.network.public_mcp_hint",
+            "",
             vec![content.into_any_element()],
         )
     }

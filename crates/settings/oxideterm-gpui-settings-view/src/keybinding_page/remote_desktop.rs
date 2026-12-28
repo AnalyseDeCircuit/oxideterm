@@ -104,66 +104,121 @@ const REMOTE_KEY_GROUPS: &[(&str, &[(&str, &str)])] = &[
 impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
     pub(super) fn remote_desktop_mapping_card(&self, cx: &App) -> AnyElement {
         let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
         let rd = &self.settings.keybindings.remote_desktop;
         let selected_preset = rd.modifier_preset;
         let draft = self.state.read(cx).shortcuts().rd_mapping.clone();
 
-        let mut preset_options = div()
-            .flex()
-            .flex_wrap()
-            .max_w_full()
-            .items_center()
-            .gap(px(4.0));
-        for (preset, label_key) in [
+        let preset_specs = [
             (
                 RemoteDesktopModifierPreset::Passthrough,
-                "remote_desktop.keys_mapping_passthrough",
+                self.i18n.t("remote_desktop.keys_mapping_passthrough"),
             ),
             (
                 RemoteDesktopModifierPreset::MacCommandToControl,
-                "remote_desktop.keys_mapping_cmd_to_ctrl",
+                self.i18n.t("remote_desktop.keys_mapping_cmd_to_ctrl"),
             ),
             (
                 RemoteDesktopModifierPreset::SwapCommandControl,
-                "remote_desktop.keys_mapping_swap_cmd_ctrl",
+                self.i18n.t("remote_desktop.keys_mapping_swap_cmd_ctrl"),
             ),
             (
                 RemoteDesktopModifierPreset::SwapAltMeta,
-                "remote_desktop.keys_mapping_swap_alt_meta",
+                self.i18n.t("remote_desktop.keys_mapping_swap_alt_meta"),
             ),
-        ] {
-            let edit = self.edit.clone();
-            preset_options = preset_options.child(
-                oxideterm_gpui_ui::segmented_control_item(
-                    self.tokens,
-                    self.i18n.t(label_key),
-                    preset == selected_preset,
-                )
-                .flex_none()
-                .when(preset == selected_preset, |item| {
-                    item.bg(self.keybinding_hover_background())
+        ];
+        let active_preset_index = preset_specs
+            .iter()
+            .position(|(preset, _)| *preset == selected_preset);
+        let preset_control = oxideterm_gpui_ui::tabs::spring_tabs_list_fill(
+            self.tokens,
+            "remote-desktop-modifier-preset",
+            active_preset_index,
+            preset_specs
+                .into_iter()
+                .map(|(preset, label)| {
+                    let edit = self.edit.clone();
+                    oxideterm_gpui_ui::tabs::spring_tabs_trigger(
+                        self.tokens,
+                        label,
+                        preset == selected_preset,
+                    )
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        if selected_preset != preset {
+                            edit(
+                                SettingsWindowRequest::Edit(Box::new(move |settings| {
+                                    settings.keybindings.remote_desktop.modifier_preset = preset;
+                                })),
+                                window,
+                                cx,
+                            );
+                        }
+                        cx.stop_propagation();
+                    })
+                    .into_any_element()
                 })
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    if selected_preset != preset {
-                        edit(
-                            SettingsWindowRequest::Edit(Box::new(move |settings| {
-                                settings.keybindings.remote_desktop.modifier_preset = preset;
-                            })),
-                            window,
-                            cx,
-                        );
-                    }
-                    cx.stop_propagation();
-                }),
-            );
-        }
+                .collect(),
+        );
+
+        let preset_section = div()
+            .w_full()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .text_size(px(self.tokens.metrics.ui_text_sm))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(theme.text_heading))
+                            .child(self.i18n.t("remote_desktop.keys_mapping_title")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                            .line_height(px((self.tokens.metrics.ui_text_xs + 4.0).max(16.0)))
+                            .text_color(rgb(theme.text_muted))
+                            .child(self.i18n.t("remote_desktop.keys_mapping_hint")),
+                    ),
+            )
+            .child(preset_control)
+            .into_any_element();
 
         let mut custom_list = div().w_full().flex().flex_col().gap(px(6.0));
         if rd.custom_mappings.is_empty() && !draft.open {
+            let empty_radius = if modern {
+                self.tokens.radii.modern_row()
+            } else {
+                self.tokens.radii.md
+            };
             custom_list = custom_list.child(
                 div()
-                    .py(px(8.0))
-                    .text_size(px(self.tokens.metrics.ui_text_sm))
+                    .w_full()
+                    .px(px(14.0))
+                    .py(px(16.0))
+                    .rounded(px(empty_radius))
+                    .border_1()
+                    .border_color(if modern {
+                        oxideterm_gpui_ui::hairline_divider_color(self.tokens, self.has_background)
+                    } else {
+                        self.keybinding_row_divider()
+                    })
+                    .bg(if modern {
+                        oxideterm_gpui_ui::control_field_fill_color(self.tokens)
+                    } else {
+                        rgb(theme.bg_sunken)
+                    })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_center()
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
                     .text_color(rgb(theme.text_muted))
                     .child(self.i18n.t("remote_desktop.keys_mapping_empty")),
             );
@@ -178,11 +233,17 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
             Some(render_icon(
                 "lucide/plus.svg",
                 13.0,
-                rgb(theme.text_secondary),
+                rgb(if draft.open {
+                    theme.text_muted
+                } else if modern {
+                    theme.text_heading
+                } else {
+                    theme.text
+                }),
             )),
             ToolbarButtonOptions {
                 button: ButtonOptions {
-                    variant: ButtonVariant::Ghost,
+                    variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     radius: ButtonRadius::Md,
                     disabled: draft.open,
@@ -199,59 +260,37 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
             },
         );
 
-        let mut children: Vec<AnyElement> = vec![
-            div()
-                .flex()
-                .flex_wrap()
-                .gap(px(8.0))
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w(px(180.0))
-                        .gap(px(4.0))
-                        .text_color(rgb(theme.text))
-                        .child(self.i18n.t("remote_desktop.keys_mapping_title"))
-                        .child(
-                            div()
-                                .text_size(px(self.tokens.metrics.ui_text_sm))
-                                .text_color(rgb(theme.text_muted))
-                                .child(self.i18n.t("remote_desktop.keys_mapping_hint")),
-                        ),
-                )
-                .child(preset_options)
-                .into_any_element(),
-            div()
-                .w_full()
-                .h(px(1.0))
-                .bg(self.keybinding_row_divider())
-                .into_any_element(),
-            div()
-                .w_full()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .text_size(px(self.tokens.metrics.ui_text_sm))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(rgb(theme.text))
-                        .child(self.i18n.t("remote_desktop.keys_mapping_custom_section")),
-                )
-                .child(add_button)
-                .into_any_element(),
-            custom_list.into_any_element(),
-        ];
+        let mut custom_section = div()
+            .w_full()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .text_size(px(self.tokens.metrics.ui_text_sm))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rgb(theme.text_heading))
+                            .child(self.i18n.t("remote_desktop.keys_mapping_custom_section")),
+                    )
+                    .child(add_button),
+            )
+            .child(custom_list);
 
         if draft.open {
-            children.push(self.remote_desktop_mapping_composer(&draft, cx));
+            custom_section = custom_section.child(self.remote_desktop_mapping_composer(&draft, cx));
         }
 
-        self.plain_settings_card(children)
+        self.plain_settings_card(
+            self.separated_settings_rows(vec![preset_section, custom_section.into_any_element()]),
+        )
     }
 
     fn remote_desktop_mapping_rule_row(
@@ -260,6 +299,7 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
         cx: &App,
     ) -> AnyElement {
         let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
         let rule_id = rule.id.clone();
         let delete_id = rule.id.clone();
         let enabled = rule.enabled;
@@ -274,11 +314,24 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
 
         div()
             .w_full()
-            .px(px(10.0))
+            .px(px(12.0))
             .py(px(8.0))
-            .rounded(px(self.tokens.radii.md))
+            .rounded(px(if modern {
+                self.tokens.radii.modern_row()
+            } else {
+                self.tokens.radii.md
+            }))
             .border_1()
-            .border_color(self.keybinding_row_divider())
+            .border_color(if modern {
+                oxideterm_gpui_ui::control_border_color(self.tokens)
+            } else {
+                self.keybinding_row_divider()
+            })
+            .bg(if modern {
+                oxideterm_gpui_ui::control_field_fill_color(self.tokens)
+            } else {
+                rgba(0x0000_0000)
+            })
             .flex()
             .flex_wrap()
             .items_center()
@@ -334,7 +387,11 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
                 14.0,
                 rgb(theme.text_muted),
                 IconButtonOptions {
-                    hover_background: Some(rgb(theme.bg_hover)),
+                    hover_background: Some(if modern {
+                        oxideterm_gpui_ui::control_soft_hover_color(self.tokens)
+                    } else {
+                        rgb(theme.bg_hover)
+                    }),
                     ..IconButtonOptions::opaque_toolbar(26.0, ButtonRadius::Sm)
                 },
                 move |_, window, cx| {
@@ -363,6 +420,40 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
         _cx: &App,
     ) -> AnyElement {
         let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
+        let chip_radius = if modern {
+            self.tokens.radii.modern_scaled(6.0, 10.0)
+        } else {
+            self.tokens.radii.sm
+        };
+        let chip_border = if modern {
+            oxideterm_gpui_ui::control_border_color(self.tokens)
+        } else {
+            rgba((theme.border << 8) | 0x99)
+        };
+        let chip_fill = if modern {
+            oxideterm_gpui_ui::control_soft_fill_color(self.tokens)
+        } else {
+            rgb(theme.bg_card)
+        };
+        let chip_hover = if modern {
+            oxideterm_gpui_ui::control_soft_hover_color(self.tokens)
+        } else {
+            rgb(theme.bg_hover)
+        };
+        let active_chip_border = if modern {
+            rgba((theme.accent << 8) | 0x66)
+        } else {
+            rgba((theme.accent << 8) | 0xcc)
+        };
+        let active_chip_fill = rgba(
+            (theme.accent << 8)
+                | if modern && !theme.is_light() {
+                    0x26
+                } else {
+                    0x1a
+                },
+        );
         let remote_codes = draft.remote_codes();
         let remote_caps: Vec<String> = remote_codes
             .iter()
@@ -403,7 +494,7 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
                     variant: if draft.recording_local {
                         ButtonVariant::Default
                     } else {
-                        ButtonVariant::Outline
+                        ButtonVariant::Secondary
                     },
                     size: ButtonSize::Sm,
                     radius: ButtonRadius::Md,
@@ -422,23 +513,23 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
             },
         );
 
-        let mut quick_presets = div().flex().flex_wrap().items_center().gap(px(4.0));
+        let mut quick_presets = div().flex().flex_wrap().items_center().gap(px(5.0));
         for &(label, codes) in QUICK_REMOTE_PRESETS {
             let state = self.state.downgrade();
             quick_presets = quick_presets.child(
                 div()
-                    .h(px(22.0))
-                    .px(px(7.0))
-                    .rounded(px(self.tokens.radii.sm))
+                    .h(px(24.0))
+                    .px(px(8.0))
+                    .rounded(px(chip_radius))
                     .border_1()
-                    .border_color(rgba((theme.border << 8) | 0x99))
-                    .bg(rgb(theme.bg_card))
+                    .border_color(chip_border)
+                    .bg(chip_fill)
                     .flex()
                     .items_center()
                     .text_size(px(self.tokens.metrics.ui_text_2xs))
                     .text_color(rgb(theme.text_secondary))
                     .cursor_pointer()
-                    .hover(move |s| s.bg(rgb(theme.bg_hover)))
+                    .hover(move |s| s.bg(chip_hover))
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         let _ = state.update(cx, |s, cx| {
                             s.shortcuts_mut()
@@ -455,19 +546,15 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
                 let state = self.state.downgrade();
                 div()
                     .h(px(24.0))
-                    .px(px(8.0))
-                    .rounded(px(self.tokens.radii.sm))
+                    .px(px(9.0))
+                    .rounded(px(chip_radius))
                     .border_1()
                     .border_color(if active {
-                        rgba((theme.accent << 8) | 0xcc)
+                        active_chip_border
                     } else {
-                        rgba((theme.border << 8) | 0x99)
+                        chip_border
                     })
-                    .bg(if active {
-                        rgba((theme.accent << 8) | 0x1a)
-                    } else {
-                        rgb(theme.bg_card)
-                    })
+                    .bg(if active { active_chip_fill } else { chip_fill })
                     .flex()
                     .items_center()
                     .text_size(px(self.tokens.metrics.ui_text_xs))
@@ -477,6 +564,7 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
                         rgb(theme.text_secondary)
                     })
                     .cursor_pointer()
+                    .when(!active, |chip| chip.hover(move |s| s.bg(chip_hover)))
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         let _ = state.update(cx, |s, cx| {
                             s.shortcuts_mut().update_rd_mapping_draft(toggle, cx);
@@ -486,30 +574,23 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
                     .child(label)
             };
 
-        let mut group_tabs = div().flex().items_center().gap(px(4.0));
-        for (idx, &(group_key, _)) in REMOTE_KEY_GROUPS.iter().enumerate() {
-            let idx_u8 = idx as u8;
-            let selected = draft.remote_group == idx_u8;
-            let state = self.state.downgrade();
-            group_tabs = group_tabs.child(
-                div()
-                    .h(px(22.0))
-                    .px(px(8.0))
-                    .rounded(px(self.tokens.radii.sm))
-                    .bg(if selected {
-                        rgb(theme.bg_hover)
-                    } else {
-                        rgba(0x0000_0000)
-                    })
-                    .flex()
-                    .items_center()
-                    .text_size(px(self.tokens.metrics.ui_text_2xs))
-                    .text_color(if selected {
-                        rgb(theme.text)
-                    } else {
-                        rgb(theme.text_muted)
-                    })
-                    .cursor_pointer()
+        let group_tabs = oxideterm_gpui_ui::tabs::spring_tabs_list_fill(
+            self.tokens,
+            "remote-desktop-key-groups",
+            Some(usize::from(draft.remote_group).min(REMOTE_KEY_GROUPS.len() - 1)),
+            REMOTE_KEY_GROUPS
+                .iter()
+                .enumerate()
+                .map(|(idx, &(group_key, _))| {
+                    let idx_u8 = idx as u8;
+                    let selected = draft.remote_group == idx_u8;
+                    let state = self.state.downgrade();
+                    oxideterm_gpui_ui::tabs::spring_tabs_trigger(
+                        self.tokens,
+                        self.i18n.t(group_key),
+                        selected,
+                    )
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         let _ = state.update(cx, |s, cx| {
                             s.shortcuts_mut()
@@ -517,9 +598,10 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
                         });
                         cx.stop_propagation();
                     })
-                    .child(self.i18n.t(group_key)),
-            );
-        }
+                    .into_any_element()
+                })
+                .collect(),
+        );
 
         let active_group = REMOTE_KEY_GROUPS
             .get(usize::from(draft.remote_group))
@@ -531,19 +613,19 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
             let state = self.state.downgrade();
             key_chips = key_chips.child(
                 div()
-                    .h(px(22.0))
-                    .px(px(7.0))
-                    .rounded(px(self.tokens.radii.sm))
+                    .h(px(24.0))
+                    .px(px(8.0))
+                    .rounded(px(chip_radius))
                     .border_1()
                     .border_color(if selected {
-                        rgba((theme.accent << 8) | 0xcc)
+                        active_chip_border
                     } else {
-                        rgba((theme.border << 8) | 0x80)
+                        chip_border
                     })
                     .bg(if selected {
-                        rgba((theme.accent << 8) | 0x1a)
+                        active_chip_fill
                     } else {
-                        rgb(theme.bg_card)
+                        chip_fill
                     })
                     .flex()
                     .items_center()
@@ -554,6 +636,7 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
                         rgb(theme.text_secondary)
                     })
                     .cursor_pointer()
+                    .when(!selected, |chip| chip.hover(move |s| s.bg(chip_hover)))
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         let _ = state.update(cx, |s, cx| {
                             s.shortcuts_mut().update_rd_mapping_draft(
@@ -581,14 +664,26 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
 
         div()
             .w_full()
-            .p(px(12.0))
-            .rounded(px(self.tokens.radii.md))
+            .p(px(14.0))
+            .rounded(px(if modern {
+                self.tokens.radii.modern_row()
+            } else {
+                self.tokens.radii.md
+            }))
             .border_1()
-            .border_color(self.keybinding_surface_border())
-            .bg(self.keybinding_header_background())
+            .border_color(if modern {
+                oxideterm_gpui_ui::control_border_color(self.tokens)
+            } else {
+                self.keybinding_surface_border()
+            })
+            .bg(if modern {
+                oxideterm_gpui_ui::control_field_fill_color(self.tokens)
+            } else {
+                self.keybinding_header_background()
+            })
             .flex()
             .flex_col()
-            .gap(px(10.0))
+            .gap(px(12.0))
             .child(
                 div()
                     .flex()
@@ -617,7 +712,7 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(6.0))
+                    .gap(px(8.0))
                     .child(
                         div()
                             .text_size(px(self.tokens.metrics.ui_text_xs))
@@ -631,7 +726,7 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
                             .flex()
                             .flex_wrap()
                             .items_center()
-                            .gap(px(4.0))
+                            .gap(px(5.0))
                             .child(mod_chip("Ctrl", draft.remote_ctrl, |d| {
                                 d.remote_ctrl = !d.remote_ctrl
                             }))
@@ -651,9 +746,13 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
             .child(
                 div()
                     .w_full()
-                    .pt(px(6.0))
+                    .pt(px(10.0))
                     .border_t_1()
-                    .border_color(self.keybinding_row_divider())
+                    .border_color(if modern {
+                        oxideterm_gpui_ui::hairline_divider_color(self.tokens, self.has_background)
+                    } else {
+                        self.keybinding_row_divider()
+                    })
                     .flex()
                     .flex_wrap()
                     .items_center()
@@ -670,7 +769,7 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
                                 None,
                                 ToolbarButtonOptions {
                                     button: ButtonOptions {
-                                        variant: ButtonVariant::Ghost,
+                                        variant: ButtonVariant::Secondary,
                                         size: ButtonSize::Sm,
                                         radius: ButtonRadius::Md,
                                         disabled: false,
@@ -746,6 +845,7 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
 
     fn rd_keycap_pills(&self, keycaps: &[String], dimmed: bool) -> AnyElement {
         let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
         let mut row = div().flex().items_center().gap(px(3.0));
         for (index, cap) in keycaps.iter().enumerate() {
             if index > 0 {
@@ -758,12 +858,24 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
             }
             row = row.child(
                 div()
-                    .h(px(20.0))
-                    .px(px(6.0))
-                    .rounded(px(self.tokens.radii.sm))
+                    .h(px(22.0))
+                    .px(px(7.0))
+                    .rounded(px(if modern {
+                        self.tokens.radii.modern_scaled(5.0, 8.0)
+                    } else {
+                        self.tokens.radii.sm
+                    }))
                     .border_1()
-                    .border_color(rgba((theme.border << 8) | KEYBINDING_KBD_BORDER_ALPHA))
-                    .bg(rgb(theme.bg_card))
+                    .border_color(if modern {
+                        oxideterm_gpui_ui::control_border_color(self.tokens)
+                    } else {
+                        rgba((theme.border << 8) | KEYBINDING_KBD_BORDER_ALPHA)
+                    })
+                    .bg(if modern {
+                        oxideterm_gpui_ui::control_soft_fill_color(self.tokens)
+                    } else {
+                        rgb(theme.bg_card)
+                    })
                     .flex()
                     .items_center()
                     .justify_center()

@@ -544,7 +544,7 @@ impl HighlightPage<'_> {
         let mut rules_rows = vec![
             self.select_setting_row(
                 "settings_view.terminal.highlight_rules.rule_set",
-                "settings_view.terminal.highlight_rules.rule_set_hint",
+                "",
                 SettingsSelect::HighlightRuleSet,
                 highlight_rule_set_label,
                 self.tokens.metrics.settings_select_width,

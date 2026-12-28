@@ -242,17 +242,13 @@ impl CoreAppearancePage<'_> {
         &self,
         settings: &PersistedSettings,
         target: ThemeTarget,
-        show_hint: bool,
+        _show_hint: bool,
         cx: &App,
     ) -> AnyElement {
         let (title_key, hint_key, select, (id_new, id_edit, id_import, id_export)) = match target {
             ThemeTarget::Application => (
                 "settings_view.appearance.application_theme",
-                if show_hint {
-                    "settings_view.appearance.application_theme_hint"
-                } else {
-                    ""
-                },
+                "",
                 SettingsSelect::AppearanceTheme,
                 (
                     "theme-app-new",
@@ -263,11 +259,7 @@ impl CoreAppearancePage<'_> {
             ),
             ThemeTarget::Terminal => (
                 "settings_view.appearance.terminal_theme",
-                if show_hint {
-                    "settings_view.appearance.color_theme_hint"
-                } else {
-                    ""
-                },
+                "",
                 SettingsSelect::AppearanceTerminalTheme,
                 (
                     "theme-term-new",
@@ -498,7 +490,7 @@ impl CoreAppearancePage<'_> {
             ),
             self.appearance_row(
                 "settings_view.appearance.ui_font",
-                "settings_view.appearance.ui_font_hint",
+                "",
                 self.appearance_text_input_control(
                     SettingsInput::AppearanceUiFont,
                     settings.appearance.ui_font_family.clone(),
@@ -565,7 +557,7 @@ impl CoreAppearancePage<'_> {
     fn appearance_system_titlebar_row(&self, checked: bool, _cx: &App) -> AnyElement {
         self.appearance_row(
             "settings_view.appearance.use_system_titlebar",
-            "settings_view.appearance.use_system_titlebar_hint",
+            "",
             switch(&self.tokens, "system-titlebar", String::new(), checked)
                 .on_mouse_down(
                     MouseButton::Left,
@@ -578,7 +570,7 @@ impl CoreAppearancePage<'_> {
     fn appearance_window_titlebar_row(&self, checked: bool, _cx: &App) -> AnyElement {
         self.appearance_row(
             "settings_view.appearance.show_window_titlebar",
-            "settings_view.appearance.show_window_titlebar_hint",
+            "",
             switch(&self.tokens, "window-titlebar", String::new(), checked)
                 .on_mouse_down(
                     MouseButton::Left,

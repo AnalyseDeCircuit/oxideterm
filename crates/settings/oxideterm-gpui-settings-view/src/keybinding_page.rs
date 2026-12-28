@@ -444,77 +444,69 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
 
     fn shortcut_priority(&self) -> AnyElement {
         let selected = self.settings.keybindings.priority;
-        let mut options = div()
-            .flex()
-            .flex_wrap()
-            .max_w_full()
-            .items_center()
-            .gap(px(4.0));
-        for (priority, label) in [
+        let specs = [
             (
                 ShortcutPriority::Application,
-                "settings_view.keybindings.priority_app",
+                self.i18n.t("settings_view.keybindings.priority_app"),
             ),
             (
                 ShortcutPriority::Terminal,
-                "settings_view.keybindings.priority_terminal",
+                self.i18n.t("settings_view.keybindings.priority_terminal"),
             ),
             (
                 ShortcutPriority::Custom,
-                "settings_view.keybindings.priority_custom",
+                self.i18n.t("settings_view.keybindings.priority_custom"),
             ),
-        ] {
-            let edit = self.edit.clone();
-            options = options.child(
-                oxideterm_gpui_ui::segmented_control_item(
-                    self.tokens,
-                    self.i18n.t(label),
-                    priority == selected,
-                )
-                .flex_none()
-                .when(priority == selected, |item| {
-                    item.bg(self.keybinding_hover_background())
+        ];
+        let active_index = specs.iter().position(|(priority, _)| *priority == selected);
+        let control_width = oxideterm_gpui_ui::tabs::spring_tabs_width(
+            self.tokens,
+            240.0,
+            390.0,
+            specs.iter().map(|(_, label)| label.as_str()),
+        );
+        let control = oxideterm_gpui_ui::tabs::spring_tabs_list(
+            self.tokens,
+            "keybinding-shortcut-priority",
+            active_index,
+            control_width,
+            specs
+                .into_iter()
+                .map(|(priority, label)| {
+                    let edit = self.edit.clone();
+                    oxideterm_gpui_ui::tabs::spring_tabs_trigger(
+                        self.tokens,
+                        label,
+                        priority == selected,
+                    )
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        if selected != priority {
+                            edit(
+                                SettingsWindowRequest::Edit(Box::new(move |settings| {
+                                    settings.keybindings.priority = priority;
+                                })),
+                                window,
+                                cx,
+                            );
+                        }
+                        cx.stop_propagation();
+                    })
+                    .into_any_element()
                 })
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    if selected != priority {
-                        edit(
-                            SettingsWindowRequest::Edit(Box::new(move |settings| {
-                                settings.keybindings.priority = priority;
-                            })),
-                            window,
-                            cx,
-                        );
-                    }
-                    cx.stop_propagation();
-                }),
-            );
-        }
-        self.plain_settings_card(vec![
+                .collect(),
+        );
+        self.plain_settings_card(vec![crate::settings_row(
+            self.tokens,
             div()
-                .flex()
-                .flex_wrap()
-                .gap(px(8.0))
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w(px(180.0))
-                        .gap(px(4.0))
-                        .text_color(rgb(self.tokens.ui.text))
-                        .child(self.i18n.t("settings_view.keybindings.priority"))
-                        .child(
-                            div()
-                                .text_size(px(self.tokens.metrics.ui_text_sm))
-                                .text_color(rgb(self.tokens.ui.text_muted))
-                                .child(self.i18n.t("settings_view.keybindings.priority_hint")),
-                        ),
-                )
-                .child(options)
+                .child(self.i18n.t("settings_view.keybindings.priority"))
                 .into_any_element(),
-        ])
+            Some(
+                div()
+                    .child(self.i18n.t("settings_view.keybindings.priority_hint"))
+                    .into_any_element(),
+            ),
+            control.into_any_element(),
+        )])
     }
 
     fn terminal_priority_switch(&self, definition: &ActionDefinition) -> gpui::Stateful<Div> {

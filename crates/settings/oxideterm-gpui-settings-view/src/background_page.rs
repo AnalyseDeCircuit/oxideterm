@@ -394,7 +394,7 @@ impl BackgroundPage<'_> {
         };
         let mut rows = vec![self.appearance_row(
             "settings_view.terminal.bg_effect_strength",
-            "settings_view.terminal.bg_effect_strength_hint",
+            "",
             self.appearance_slider_value_control(
                 SettingsSlider::BackgroundEffectStrength,
                 SelectAnchorId::SettingsBackgroundEffectStrength,
@@ -496,7 +496,7 @@ impl BackgroundPage<'_> {
         if effect.kind != GeneratedBackgroundKind::Mineral {
             rows.push(self.appearance_row(
                 "settings_view.terminal.bg_field_density",
-                "settings_view.terminal.bg_field_density_hint",
+                "",
                 self.appearance_slider_value_control(
                     SettingsSlider::BackgroundParticleCount,
                     SelectAnchorId::SettingsBackgroundParticleCount,
@@ -512,7 +512,7 @@ impl BackgroundPage<'_> {
             rows.push(
                 self.appearance_row(
                     &format!("settings_view.terminal.bg_fog_color_{}", index + 1),
-                    "settings_view.terminal.bg_fog_colors_hint",
+                    "",
                     self.appearance_text_input_control(
                         SettingsInput::BackgroundEffectColor(index),
                         effect
@@ -530,7 +530,7 @@ impl BackgroundPage<'_> {
             rows.push(
                 self.appearance_row(
                     "settings_view.terminal.bg_effect_max_fps",
-                    "settings_view.terminal.bg_effect_fps_hint",
+                    "",
                     self.appearance_text_input_control(
                         SettingsInput::BackgroundEffectMaxFps,
                         effect
@@ -646,7 +646,7 @@ impl BackgroundPage<'_> {
             rows.push(
                 self.appearance_row(
                     &format!("settings_view.terminal.{key}"),
-                    &format!("settings_view.terminal.{key}_hint"),
+                    "",
                     switch(&self.tokens, key, String::new(), enabled)
                         .on_mouse_down(
                             MouseButton::Left,
@@ -667,7 +667,7 @@ impl BackgroundPage<'_> {
                 rows.push(
                     self.appearance_row(
                         "settings_view.terminal.bg_camera_motion",
-                        "settings_view.terminal.bg_camera_motion_hint",
+                        "",
                         div()
                             .flex()
                             .flex_wrap()
@@ -713,7 +713,7 @@ impl BackgroundPage<'_> {
                 ] {
                     rows.push(self.appearance_row(
                         &format!("settings_view.terminal.{key}"),
-                        "settings_view.terminal.bg_camera_hint",
+                        "",
                         self.appearance_slider_value_control(
                             slider,
                             settings_slider_anchor_id(slider),

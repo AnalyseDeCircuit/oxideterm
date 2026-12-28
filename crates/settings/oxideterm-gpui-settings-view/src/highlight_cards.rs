@@ -40,7 +40,7 @@ impl SettingsControls<'_> {
             "",
             vec![self.bool_row(
                 "terminal.highlight_override.selection_matches",
-                "terminal.highlight_override.selection_matches_default_hint",
+                "",
                 settings.terminal.selection_highlighting,
                 |settings, enabled| settings.terminal.selection_highlighting = enabled,
                 cx,
@@ -74,7 +74,7 @@ impl SettingsControls<'_> {
 
         let mut semantic_rows = vec![self.select_setting_row(
             "settings_view.terminal.highlight_rules.semantic_scheme",
-            "settings_view.terminal.highlight_rules.semantic_scheme_hint",
+            "",
             SettingsSelect::TerminalSemanticScheme,
             semantic_scheme_label,
             self.tokens.metrics.settings_select_width,
@@ -83,7 +83,7 @@ impl SettingsControls<'_> {
         semantic_rows.extend(extra);
         self.settings_card_with_header(
             "settings_view.terminal.highlight_rules.semantic_coloring",
-            "settings_view.terminal.highlight_rules.semantic_coloring_hint",
+            "",
             None,
             Some(semantic_toggle),
             semantic_rows,
@@ -138,7 +138,7 @@ impl SettingsControls<'_> {
         }
         self.settings_card_with_header(
             "settings_view.terminal.highlight_rules.title",
-            "settings_view.terminal.highlight_rules.description",
+            "",
             None,
             header,
             rules_rows,

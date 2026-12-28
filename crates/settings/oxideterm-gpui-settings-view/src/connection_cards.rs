@@ -221,7 +221,7 @@ impl SettingsControls<'_> {
                 ];
                 self.settings_card(
                     "settings_view.connections.host_tools.title",
-                    "settings_view.connections.host_tools.description",
+                    "",
                     self.separated_settings_rows(rows),
                 )
             }
@@ -270,7 +270,7 @@ impl SettingsControls<'_> {
 
         self.setting_row(
             "settings_view.connections.idle_timeout.label",
-            "settings_view.connections.idle_timeout.hint",
+            "",
             control,
             cx,
         )

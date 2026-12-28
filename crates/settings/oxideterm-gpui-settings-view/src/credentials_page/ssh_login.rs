@@ -549,7 +549,7 @@ impl CredentialPage<'_> {
         };
         self.settings_card_with_header(
             "settings_view.ssh_login.title",
-            "settings_view.ssh_login.description",
+            "",
             None,
             Some(header_actions),
             card_rows,

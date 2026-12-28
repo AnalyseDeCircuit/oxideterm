@@ -154,7 +154,7 @@ impl AiSkillsPage<'_> {
             .gap(px(self.tokens.metrics.settings_card_gap))
             .child(self.bool_row(
                 "settings_view.ai.skills_enabled",
-                "settings_view.ai.skills_enabled_hint",
+                "",
                 self.settings.ai.skills.enabled,
                 set_ai_skills_enabled,
                 cx,

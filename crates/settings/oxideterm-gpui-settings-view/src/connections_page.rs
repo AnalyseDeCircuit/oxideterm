@@ -268,14 +268,14 @@ impl ConnectionPage<'_> {
             .gap(px(self.tokens.metrics.settings_card_gap))
             .child(self.ssh_key_section_header(
                 "settings_view.ssh_keys.local_section",
-                "settings_view.ssh_keys.local_description",
+                "",
                 None,
             ))
             .child(local_list)
             .child(self.card_separator())
             .child(self.ssh_key_section_header(
                 "settings_view.ssh_keys.managed_section",
-                "settings_view.ssh_keys.managed_description",
+                "",
                 Some(self.managed_ssh_key_toolbar(cx)),
             ))
             .when_some(
@@ -337,7 +337,7 @@ impl ConnectionPage<'_> {
                     .into_any_element(),
                 self.setting_row(
                     "settings_view.connections.ssh_config.auto_load",
-                    "settings_view.connections.ssh_config.auto_load_hint",
+                    "",
                     switch(
                         &self.tokens,
                         "ssh-config-auto-load",
@@ -353,7 +353,7 @@ impl ConnectionPage<'_> {
                 ),
                 self.setting_row(
                     "settings_view.connections.ssh_config.auto_sync",
-                    "settings_view.connections.ssh_config.auto_sync_hint",
+                    "",
                     switch(
                         &self.tokens,
                         "ssh-config-auto-sync",
@@ -472,7 +472,7 @@ impl ConnectionPage<'_> {
             .child(
                 self.setting_row(
                     "settings_view.connections.ssh_config.use_agent",
-                    "settings_view.connections.ssh_config.use_agent_hint",
+                    "",
                     switch(
                         &self.tokens,
                         "ssh-config-use-agent",
@@ -663,7 +663,7 @@ impl ConnectionPage<'_> {
                     .flex_basis(px(SSH_KEY_HEADER_TEXT_BASIS))
                     .child(self.card_subsection_header(
                         self.i18n.t(title_key),
-                        Some(self.i18n.t(description_key)),
+                        (!description_key.is_empty()).then(|| self.i18n.t(description_key)),
                     )),
             )
             .when_some(actions, |header, actions| header.child(actions))

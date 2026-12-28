@@ -37,7 +37,7 @@ impl SettingsControls<'_> {
                 let mut rows = vec![
                     self.bool_row(
                         "settings_view.terminal.command_bar",
-                        "settings_view.terminal.command_bar_hint",
+                        "",
                         settings.terminal.command_bar.enabled,
                         set_command_bar_enabled,
                         cx,
@@ -68,14 +68,14 @@ impl SettingsControls<'_> {
                         ),
                         self.bool_row(
                             "settings_view.terminal.command_bar_ssh_latency",
-                            "settings_view.terminal.command_bar_ssh_latency_hint",
+                            "",
                             settings.terminal.command_bar.ssh_latency,
                             set_command_bar_ssh_latency,
                             cx,
                         ),
                         self.select_setting_row(
                             "settings_view.terminal.ssh_latency_interval",
-                            "settings_view.terminal.ssh_latency_interval_hint",
+                            "",
                             SettingsSelect::SshLatencyInterval,
                             settings
                                 .terminal
@@ -89,7 +89,7 @@ impl SettingsControls<'_> {
                 }
                 rows.push(self.bool_row(
                     "settings_view.terminal.command_bar_current_directory_awareness",
-                    "settings_view.terminal.command_bar_current_directory_awareness_hint",
+                    "",
                     settings.terminal.command_bar.show_current_directory,
                     set_command_bar_show_current_directory,
                     cx,
@@ -117,14 +117,14 @@ impl SettingsControls<'_> {
                         ),
                         self.bool_row(
                             "settings_view.terminal.autosuggest_local_history",
-                            "settings_view.terminal.autosuggest_local_history_hint",
+                            "",
                             settings.terminal.autosuggest.local_shell_history,
                             set_autosuggest_local_history,
                             cx,
                         ),
                         self.bool_row(
                             "settings_view.terminal.autosuggest_ssh_fallback",
-                            "settings_view.terminal.autosuggest_ssh_fallback_hint",
+                            "",
                             settings
                                 .terminal
                                 .autosuggest
@@ -141,7 +141,7 @@ impl SettingsControls<'_> {
                         ),
                         self.number_row(
                             "terminal.history.retention",
-                            "terminal.history.retention_hint",
+                            "",
                             SettingsInput::CommandHistoryRetention,
                             i64::from(settings.terminal.autosuggest.history_retention_days),
                             cx,
@@ -218,7 +218,7 @@ impl SettingsControls<'_> {
             SettingsSectionId::TerminalAwarenessControls => {
                 let mut rows = vec![self.bool_row(
                     "settings_view.terminal.awareness_enabled",
-                    "settings_view.terminal.awareness_enabled_hint",
+                    "",
                     settings.terminal.command_bar.current_directory_awareness,
                     set_command_bar_current_directory_awareness,
                     cx,
@@ -226,7 +226,7 @@ impl SettingsControls<'_> {
                 if !extras.browser {
                     rows.push(self.select_setting_row(
                         "settings_view.connections.shell_integration.mode_label",
-                        "settings_view.connections.shell_integration.mode_hint",
+                        "",
                         SettingsSelect::RemoteShellIntegrationMode,
                         remote_shell_integration_mode_label(
                             settings.terminal.remote_shell_integration_mode,
@@ -274,7 +274,7 @@ impl SettingsControls<'_> {
                 let hint_key = if forced.is_some() {
                     "settings_view.general.offline_mode_env_hint"
                 } else {
-                    "settings_view.general.offline_mode_hint"
+                    ""
                 };
                 let row = if forced.is_some() {
                     self.setting_row(
@@ -309,7 +309,7 @@ impl SettingsControls<'_> {
                 "",
                 vec![self.bool_row(
                     "settings_view.general.external_connection_uris",
-                    "settings_view.general.external_connection_uris_hint",
+                    "",
                     settings.general.external_connection_uris_enabled,
                     |settings, enabled| settings.general.external_connection_uris_enabled = enabled,
                     cx,
@@ -347,14 +347,8 @@ impl SettingsControls<'_> {
 
 fn close_to_background_label_keys() -> (&'static str, &'static str) {
     if cfg!(target_os = "macos") {
-        (
-            "settings_view.general.keep_running_on_close",
-            "settings_view.general.keep_running_on_close_hint",
-        )
+        ("settings_view.general.keep_running_on_close", "")
     } else {
-        (
-            "settings_view.general.minimize_to_tray_on_close",
-            "settings_view.general.minimize_to_tray_on_close_hint",
-        )
+        ("settings_view.general.minimize_to_tray_on_close", "")
     }
 }
