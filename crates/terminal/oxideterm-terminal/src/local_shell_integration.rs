@@ -647,14 +647,17 @@ fn powershell_prompt_hook() -> String {
 if (Test-Path Function:\prompt) {
     $script:__oxideterm_original_prompt = (Get-Command prompt).ScriptBlock
 }
-function global:__oxideterm_pct_path {
-    param([string]$Value)
-    [Uri]::EscapeDataString($Value)
-}
 function global:__oxideterm_emit_cwd {
     $location = Get-Location
+    if ($location.Provider.Name -ne 'FileSystem') { return }
     $cwd = if ($location.ProviderPath) { $location.ProviderPath } else { $location.Path }
-    [Console]::Out.Write("$([char]27)]7;$(__oxideterm_pct_path $cwd)$([char]7)")
+    # OSC 7 needs a literal path separator before percent decoding.
+    if ([IO.Path]::DirectorySeparatorChar -eq '\') {
+        $cwd = $cwd.Replace('\', '/')
+        if ($cwd -match '^[A-Za-z]:/') { $cwd = '/' + $cwd }
+    }
+    $uriPath = [Uri]::EscapeDataString($cwd).Replace('%2F', '/')
+    [Console]::Out.Write("$([char]27)]7;file://$uriPath$([char]7)")
 }
 function global:prompt {
     $lastSucceeded = $?
