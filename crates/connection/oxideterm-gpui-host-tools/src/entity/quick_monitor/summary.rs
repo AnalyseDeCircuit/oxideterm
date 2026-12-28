@@ -33,6 +33,12 @@ impl QuickMonitor {
                 .items_center()
                 .gap(px(4.))
         };
+        let modern = tokens.is_modern_shell();
+        let hover_bg = if modern {
+            oxideterm_gpui_ui::control_soft_hover_color(&tokens)
+        } else {
+            rgb(ui.bg_hover)
+        };
         // Wrap whole readings below the clipped first line before displacing the toggle.
         let mut row = div()
             .id("terminal-quick-monitor-summary")
@@ -41,6 +47,8 @@ impl QuickMonitor {
             .flex_initial()
             .min_w_0()
             .h(px(24.))
+            .px(px(6.))
+            .rounded(px(tokens.radii.sm))
             .overflow_hidden()
             .justify_end()
             .gap(px(10.))
@@ -48,6 +56,7 @@ impl QuickMonitor {
             .font_family(self.frame.mono_font.clone())
             .text_size(px(11.))
             .text_color(rgb(ui.text))
+            .hover(move |style| style.bg(hover_bg))
             .cursor_pointer()
             .on_mouse_down(
                 MouseButton::Left,

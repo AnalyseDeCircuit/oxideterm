@@ -225,6 +225,7 @@ impl HostToolsEntity {
             _ => return Err("The requested Host Tools resource is unsupported.".to_string()),
         };
         let docker_rejected = resource == "docker" && !notices.is_empty();
+        let process_rejected = notices.contains(&HostToolsNotice::ProcessActionFailed);
         let schedule_lost = notices.contains(&HostToolsNotice::ScheduleConnectionMissing);
         let schedule_rejected = notices.contains(&HostToolsNotice::ScheduleActionFailed);
         let target_lost = route.is_some()
@@ -241,6 +242,9 @@ impl HostToolsEntity {
         }
         if docker_rejected {
             return Err("The Docker action was not started.".to_string());
+        }
+        if process_rejected {
+            return Err("The process action is unsupported or invalid.".into());
         }
         if schedule_lost {
             return Err("Refresh scheduled tasks before controlling this task.".into());

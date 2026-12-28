@@ -75,7 +75,9 @@ impl QuickMonitor {
             Some(OpenSelectKey::Dismiss) => self.close_menu(window, cx),
             Some(OpenSelectKey::Highlight(index)) => {
                 menu.highlighted = index;
-                menu.scroll.scroll_to_item(index);
+                // Account for the separator inserted between the enable-default and interval choices.
+                menu.scroll
+                    .scroll_to_item(if index == 0 { 0 } else { index + 1 });
                 cx.notify();
             }
             Some(OpenSelectKey::Activate(index)) => {
@@ -104,7 +106,6 @@ impl QuickMonitor {
         let mut popup = select_overlay_popup_with_max_height(tokens, 252., max_height)
             .id("terminal-quick-monitor-menu")
             .debug_selector(|| "terminal-quick-monitor-menu".into())
-            .bg(rgb(tokens.ui.bg_elevated))
             .occlude()
             .track_focus(&menu.focus)
             .track_scroll(&menu.scroll)
@@ -117,7 +118,21 @@ impl QuickMonitor {
                 &[("value", value)],
             )
         };
+        let modern = tokens.is_modern_shell();
         for (index, action) in Self::choices().enumerate() {
+            if index == 1 {
+                popup = popup.child(
+                    div()
+                        .w_full()
+                        .my(px(3.0))
+                        .h(px(1.0))
+                        .bg(if modern {
+                            oxideterm_gpui_ui::hairline_divider_color(tokens, false)
+                        } else {
+                            rgb(tokens.ui.border)
+                        }),
+                );
+            }
             let (label, selected) = match action {
                 QuickMonitorAction::Enabled(_) => (
                     inherit(i18n.t(if defaults.quick_monitor_enabled {

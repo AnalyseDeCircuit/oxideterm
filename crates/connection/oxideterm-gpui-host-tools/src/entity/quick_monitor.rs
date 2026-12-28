@@ -231,6 +231,7 @@ impl Render for QuickMonitor {
         } else {
             tokens.ui.text_muted
         };
+        let modern = tokens.is_modern_shell();
         let expanded = self.menu.is_some();
         let button = icon_button(
             &tokens,
@@ -245,6 +246,11 @@ impl Render for QuickMonitor {
                     rgba((tokens.ui.accent << 8) | 0x26)
                 } else {
                     rgba(0)
+                }),
+                hover_background: Some(if modern {
+                    oxideterm_gpui_ui::control_soft_hover_color(&tokens)
+                } else {
+                    rgb(tokens.ui.bg_hover)
                 }),
                 ..IconButtonOptions::opaque_toolbar(24., ButtonRadius::Md)
             },
