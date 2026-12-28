@@ -891,9 +891,7 @@ impl<T: EventListener> Term<T> {
         self.scroll_batches(
             lines.len(),
             |grid, region, batch, original, previous| {
-                grid.scroll_up_utf8(region, batch, &template, |i| {
-                    (i >= original).then(|| lines[previous + i])
-                });
+                grid.scroll_up_utf8(region, batch, &template, &lines[previous + original..previous + batch]);
             },
             |i| (lines[i].cols, lines[i]),
             |row, line| write_measured_line(row, 0, line, &template),

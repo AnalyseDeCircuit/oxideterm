@@ -42,12 +42,15 @@ pub(crate) fn char_width_fast(c: char) -> Option<usize> {
     if (0x20..=0x7e).contains(&code) || simple_narrow(code) {
         return Some(1);
     }
-    // Common East Asian fullwidth ranges verified exhaustively against unicode_width.
+    // Only uniform CJK and emoji ranges verified against unicode_width.
+    // This is scalar width, not permission to bypass cluster boundaries.
     if (0x4e00..=0x9fff).contains(&code)
         || (0xac00..=0xd7a3).contains(&code)
         || (0x3041..=0x3096).contains(&code)
         || (0x30a0..=0x30ff).contains(&code)
         || (0xff01..=0xff60).contains(&code)
+        || (0x1f600..=0x1f64f).contains(&code)
+        || (0x1f680..=0x1f6c5).contains(&code)
     {
         return Some(2);
     }
@@ -70,6 +73,7 @@ pub(crate) fn simple_wide_triple(lead: u8, second: u8) -> bool {
 // Short records fit both byte offsets in one word. Longer records use two
 // words per span, without increasing the scratch space for either layout.
 const RANGE_WORDS: usize = if usize::BITS >= 64 { 6 } else { 4 };
+const COLUMN_BANDS: usize = std::mem::size_of::<u64>() / 2;
 
 // Keep the bounded record batch the same size when carrying the final width.
 bitflags::bitflags! {
@@ -78,6 +82,7 @@ bitflags::bitflags! {
         const COMPACT_SPANS = 1;
         const WIDE_TRIPLES = 2;
         const ENDS_WIDE = 4;
+        const COLUMN_BANDS = 8;
     }
 }
 
@@ -89,7 +94,9 @@ pub(crate) struct MeasuredLine<'a> {
     spans: [u16; RANGE_WORDS],
     // Number of wide scalars before an unindexed suffix. Zero for complete maps.
     covered_wide: u16,
-    tail: TailWidths,
+    // Short fully indexed lines have no fragmented suffix. Reuse its
+    // storage for up to four column intervals, never for both at once.
+    bands_or_tail: u64,
     hints: LineHints,
 }
 
@@ -131,9 +138,18 @@ impl WideRun<'_> {
             all(target_arch = "x86_64", target_feature = "sse2"),
         )))]
         let used = 0;
+        let suffix = &self.text[used..];
+        // Six and nine bytes can only be two or three wide triples. Twelve
+        // bytes can also be three four-byte scalars, distinguished by the lead.
+        match suffix.len() {
+            6 => return append_triples::<8>(out, suffix),
+            9 => return append_triples::<12>(out, suffix),
+            12 if self.triples || suffix.as_bytes()[0] < 0xf0 => return append_triples::<16>(out, suffix),
+            _ => (),
+        }
         // Reuse the original UTF-8 bytes instead of decoding and re-encoding
         // short runs. A width-two scalar needs at least three bytes.
-        let mut rest = &self.text[used..];
+        let mut rest = suffix;
         while let Some(&lead) = rest.as_bytes().first() {
             let n = if self.triples || lead < 0xf0 { 3 } else { 4 };
             let (glyph, suffix) = rest.split_at(n);
@@ -142,6 +158,17 @@ impl WideRun<'_> {
             rest = suffix;
         }
     }
+}
+
+#[inline]
+fn append_triples<const N: usize>(out: &mut String, text: &str) {
+    debug_assert_eq!(text.len() * 4, N * 3);
+    let mut packed = [0u8; N];
+    for (dst, src) in packed.chunks_exact_mut(4).zip(text.as_bytes().chunks_exact(3)) {
+        dst[..3].copy_from_slice(src);
+    }
+    // SAFETY: the caller proved triple framing. Each fourth byte is ASCII NUL.
+    out.push_str(unsafe { std::str::from_utf8_unchecked(&packed) });
 }
 
 pub(crate) enum Run<'a> {
@@ -173,6 +200,24 @@ impl TailWidths {
 
 impl<'a> MeasuredLine<'a> {
     pub fn text(self) -> &'a str { self.text }
+
+    // Only independent, non-placeholder text reaches this descriptor. An
+    // incomplete index must fall back before emitting even the first band.
+    #[inline]
+    pub(crate) fn visit_wide_bands(&self, mut emit: impl FnMut(usize, usize)) -> bool {
+        if self.wide_count == 0 { return true; }
+        if self.cols == self.wide_count * 2 {
+            emit(0, self.cols);
+            return true;
+        }
+        if !self.hints.contains(LineHints::COLUMN_BANDS) { return false; }
+        let mut bands = self.bands_or_tail;
+        while bands != 0 {
+            emit((bands & 0xff) as usize, ((bands >> 8) & 0xff) as usize);
+            bands >>= 16;
+        }
+        true
+    }
 
     // Only the screen path needs the anchor. History trimming happens
     // after the original display width has been consumed.
@@ -212,7 +257,12 @@ impl<'a> MeasuredLine<'a> {
             offset = end;
         }
         if self.covered_wide != 0 || offset == 0 {
-            emit(Run::Fragmented(&self.text[offset..], self.wide_count - usize::from(self.covered_wide), self.tail));
+            debug_assert!(!self.hints.contains(LineHints::COLUMN_BANDS));
+            emit(Run::Fragmented(
+                &self.text[offset..],
+                self.wide_count - usize::from(self.covered_wide),
+                TailWidths(self.bands_or_tail),
+            ));
         } else if offset < self.text.len() {
             emit(Run::Narrow(&self.text[offset..]));
         }
@@ -341,6 +391,7 @@ pub(crate) fn measure_utf8_prefix(
     let mut cols = 0;
     let short = bytes.len() <= u8::MAX as usize;
     let mut spans = [0; RANGE_WORDS];
+    let mut bands = [0u8; COLUMN_BANDS * 2];
     let mut wide_start = 0;
     let mut covered_wide = 0;
     let mut tail = TailWidths::default();
@@ -351,15 +402,21 @@ pub(crate) fn measure_utf8_prefix(
     while i < bytes.len() && cols < columns {
         let start = i;
         let before = wide_count;
+        let column = cols;
         let byte = bytes[i];
         if byte < 0x80 {
             if byte == 0 { break; }
-            // Skip full words of non-NUL ASCII in log prefixes and suffixes.
-            // Stop at the margin, even when the next byte would still be valid.
-            let n = ascii_chunk(&bytes[i..], columns - cols);
+            // A separator between two non-ASCII fields needs no word probe.
+            let n = if bytes.get(i + 1).is_some_and(|&next| next >= 0x80) {
+                1
+            } else {
+                ascii_chunk(&bytes[i..], columns - cols)
+            };
             cols += n;
             i += n;
-        } else if byte <= 0xd9 && let Some(n) = narrow_pairs(&bytes[i..], columns - cols) {
+        } else if (0xc3..=0xd9).contains(&byte)
+            && let Some(n) = narrow_pairs(&bytes[i..], columns - cols)
+        {
             cols += n;
             i += 2 * n;
         } else if let Some(n) = simple_wide_span(&line[i..], columns - cols) {
@@ -402,6 +459,10 @@ pub(crate) fn measure_utf8_prefix(
             break;
         }
         if wide != in_wide {
+            // A short line cannot have more columns than bytes.
+            if short && count < COLUMN_BANDS {
+                bands[2 * count + usize::from(in_wide)] = column as u8;
+            }
             if wide {
                 wide_start = start;
                 if count == spans.len() && covered_wide == 0 {
@@ -432,5 +493,12 @@ pub(crate) fn measure_utf8_prefix(
     hints.set(LineHints::COMPACT_SPANS, short);
     hints.set(LineHints::WIDE_TRIPLES, triples);
     hints.set(LineHints::ENDS_WIDE, in_wide);
-    MeasuredLine { text: &line[..i], cols, wide_count, spans, covered_wide, tail, hints }
+    let bands_or_tail = if short && covered_wide == 0 && count + usize::from(in_wide) <= COLUMN_BANDS {
+        if in_wide { bands[2 * count + 1] = cols as u8; }
+        hints.insert(LineHints::COLUMN_BANDS);
+        u64::from_le_bytes(bands)
+    } else {
+        tail.0
+    };
+    MeasuredLine { text: &line[..i], cols, wide_count, spans, covered_wide, bands_or_tail, hints }
 }

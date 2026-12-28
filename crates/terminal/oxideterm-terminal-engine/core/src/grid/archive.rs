@@ -12,6 +12,7 @@ use parking_lot::Mutex;
 use super::{CellView, Dimensions, Grid, GridCell, HistoryStorage, Row};
 use crate::index::{Column, Line, Point};
 use crate::screen::cell::Flags;
+use crate::unicode::MeasuredLine;
 
 pub(super) const PAGE_ROWS: usize = 256;
 const SEGMENT_CACHE_BYTES: usize = 256 * 1024;
@@ -38,6 +39,8 @@ struct Summary {
     // Uniform output (including fixed-width logs) needs no per-line table.
     widths: Vec<u16>,
     wide: Vec<WideBand>,
+    // First band of the open logical line, including any wrapped prefix.
+    band_start: u16,
     simple: bool,
     placeholders: bool,
 }
@@ -46,14 +49,14 @@ impl Summary {
     fn empty() -> Self {
         Self {
             heads: 0..=0, longest: 0, groups: 0, widths: Vec::new(),
-            simple: true, placeholders: false, wide: Vec::new(),
+            simple: true, placeholders: false, wide: Vec::new(), band_start: 0,
         }
     }
 
     fn measure<T: GridCell>(rows: &[Row<T>]) -> Self {
         let mut summary = Self::empty();
         let mut prefix = 0;
-        for row in rows.iter().rev() { prefix = summary.observe(row, prefix); }
+        for row in rows.iter().rev() { prefix = summary.observe(row, prefix, None); }
         summary.finish(rows.len())
     }
 
@@ -94,7 +97,9 @@ impl Summary {
         }
     }
 
-    fn observe<T: GridCell>(&mut self, row: &Row<T>, prefix: usize) -> usize {
+    fn observe<T: GridCell>(
+        &mut self, row: &Row<T>, prefix: usize, measured: Option<&MeasuredLine<'_>>,
+    ) -> usize {
         if prefix == 0 {
             self.heads = if *self.heads.end() == 0 { row.identity()..=row.identity() } else {
                 (*self.heads.start()).min(row.identity())..=(*self.heads.end()).max(row.identity())
@@ -102,7 +107,11 @@ impl Summary {
         }
         let plain = row.archive_text();
         if let Some((text, utf8)) = plain {
-            if utf8 {
+            // Direct records exclude Kitty placeholders. Trimming or padding
+            // trailing blanks cannot move the measured column intervals.
+            if utf8 && !measured.is_some_and(|line| {
+                !self.simple || line.visit_wide_bands(|a, b| self.add_band(prefix + a, prefix + b))
+            }) {
                 self.observe_utf8(text, prefix);
             }
         } else if row.ascii_prefix().is_none() {
@@ -148,20 +157,31 @@ impl Summary {
             }
         }
         self.longest = self.longest.max(width);
-        if self.wide.len() > 1 {
-            let split = self.wide.len() - 1;
-            let (previous, last) = self.wide.split_at_mut(split);
-            let prev = &mut previous[split - 1];
-            let tail = &last[0];
-            if prev.last as usize + 1 == tail.first as usize
-                && prev.start == tail.start && prev.end == tail.end
-            {
-                prev.last = tail.last;
-                self.wide.pop();
-            }
+        if self.simple && self.wide.len() > usize::from(self.band_start) {
+            self.finish_bands();
         }
         self.groups += 1;
         0
+    }
+
+    fn finish_bands(&mut self) {
+        let split = usize::from(self.band_start);
+        let count = self.wide.len() - split;
+        // Share complete layouts only. A matching suffix of a different
+        // layout must not extend unrelated bands into the next group.
+        if let Some(start) = split.checked_sub(count)
+            && usize::from(self.wide[split - 1].last) + 1 == self.groups
+            && (start == 0 || self.wide[start - 1].last != self.wide[split - 1].last)
+            && self.wide[start..split].iter().zip(&self.wide[split..]).all(|(prev, next)| {
+                prev.last + 1 == next.first && prev.start == next.start && prev.end == next.end
+            })
+        {
+            for band in &mut self.wide[start..split] {
+                band.last = self.groups as u16;
+            }
+            self.wide.truncate(split);
+        }
+        self.band_start = self.wide.len() as u16;
     }
 
     fn finish(mut self, count: usize) -> Self {
@@ -181,18 +201,23 @@ impl Summary {
     }
 
     fn add_wide(&mut self, column: usize) {
-        if self.groups > u16::MAX as usize || column + 2 > u16::MAX as usize {
+        self.add_band(column, column + 2);
+    }
+
+    fn add_band(&mut self, column: usize, end: usize) {
+        if self.groups > u16::MAX as usize || end > u16::MAX as usize {
             self.simple = false;
             return;
         }
         let group = self.groups as u16;
         let start = column as u16;
+        let end = end as u16;
         if let Some(band) = self.wide.last_mut()
             && band.first == group && band.end == start
         {
-            band.end += 2;
+            band.end = end;
         } else if self.wide.len() < PAGE_ROWS {
-            self.wide.push(WideBand { first: group, last: group, start, end: start + 2 });
+            self.wide.push(WideBand { first: group, last: group, start, end });
         } else {
             // Bound metadata on adversarial alternating narrow and wide text.
             self.simple = false;
@@ -207,8 +232,8 @@ impl Summary {
         } else if !self.wide.is_empty() {
             let mut count = 0;
             let mut bands = self.wide.as_slice();
-            let uniform = self.widths.is_empty() && self.wide.len() == 1
-                && self.wide[0].first == 0 && self.wide[0].last as usize + 1 == self.groups;
+            let uniform = self.widths.is_empty()
+                && bands.iter().all(|b| b.first == 0 && usize::from(b.last) + 1 == self.groups);
             for group in 0..if uniform { 1 } else { self.groups } {
                 while bands.first().is_some_and(|b| (b.last as usize) < group) {
                     bands = &bands[1..];
@@ -262,14 +287,14 @@ struct Draft {
 }
 
 impl Drafts {
-    fn push<T: GridCell>(&mut self, row: &Row<T>) {
+    fn push<T: GridCell>(&mut self, row: &Row<T>, measured: Option<&MeasuredLine<'_>>) {
         if self.pages.back().is_none_or(|d| d.versions.len() >= PAGE_ROWS && d.prefix == 0) {
             let mut versions = mem::take(&mut self.spare);
             versions.reserve_exact(PAGE_ROWS);
             self.pages.push_back(Draft { summary: Summary::empty(), prefix: 0, versions });
         }
         let draft = self.pages.back_mut().unwrap();
-        draft.prefix = draft.summary.observe(row, draft.prefix);
+        draft.prefix = draft.summary.observe(row, draft.prefix, measured);
         draft.versions.push((row.identity(), row.revision()));
         self.rows += 1;
     }
@@ -448,7 +473,7 @@ impl<T: GridCell> Archive<T> {
 }
 
 impl<T: GridCell> Grid<T> {
-    pub(super) fn observe_history(&mut self, added: usize) {
+    pub(super) fn observe_history(&mut self, added: usize, measured: &[MeasuredLine<'_>]) {
         let hot = self.raw.len() - self.lines;
         if !T::REFLOW_HISTORY || self.max_scroll_limit < PAGE_ROWS * 2 || hot > PAGE_ROWS * 4 {
             self.drafts = None;
@@ -459,7 +484,10 @@ impl<T: GridCell> Grid<T> {
             **drafts = Drafts::default();
         }
         for distance in (1..=hot - drafts.rows).rev() {
-            drafts.push(&self.raw[Line(-(distance as i32))]);
+            // A rebuilt draft may also contain older rows, and a clipped
+            // scroll may have retained only the end of the measured slice.
+            let line = measured.len().checked_sub(distance).map(|i| &measured[i]);
+            drafts.push(&self.raw[Line(-(distance as i32))], line);
         }
     }
 
