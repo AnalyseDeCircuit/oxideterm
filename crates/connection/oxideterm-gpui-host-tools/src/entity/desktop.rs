@@ -172,11 +172,11 @@ impl DesktopHost {
                 .unwrap_or_else(|| "Unknown".to_string())
         })
     }
-    pub(super) fn node_action_handle(
+    pub(super) fn node_action_target(
         &self,
         node: &NodeId,
         id: &str,
-    ) -> Option<oxideterm_ssh::SshConnectionHandle> {
+    ) -> Option<(HostCaptureTarget, oxideterm_ssh::SshTransportIdentity)> {
         let route = self
             .router_for_node(node, id)?
             .resolve_connection_now(node)
@@ -187,13 +187,10 @@ impl DesktopHost {
         {
             return None;
         }
-        Some(route.handle)
-    }
-
-    pub(super) fn node_action_target(&self, node: &NodeId, id: &str) -> Option<HostCaptureTarget> {
-        Some(Arc::new(HostCommandTarget::Ssh(
-            self.node_action_handle(node, id)?,
-        )))
+        // Snapshot lookup and asynchronous submission must use the same physical route.
+        let transport = route.handle.transport_identity()?;
+        let target = HostCommandTarget::SshAction(route.handle, transport.clone());
+        Some((Arc::new(target), transport))
     }
 
     pub(super) fn host_command_target(

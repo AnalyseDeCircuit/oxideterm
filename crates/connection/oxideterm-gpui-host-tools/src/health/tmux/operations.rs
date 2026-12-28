@@ -404,7 +404,7 @@ impl HostToolsEntity {
     pub(crate) fn start_tmux_action(
         &mut self,
         request: HostTmuxActionRequest,
-        node: Option<&NodeId>,
+        route: Option<&HostCaptureTarget>,
         runtime: HostToolsRuntime,
         cx: &mut Context<Self>,
     ) -> Vec<HostToolsNotice> {
@@ -437,14 +437,14 @@ impl HostToolsEntity {
             session_name,
             target_label,
         };
-        self.start_tmux_action_command(command, request, node, runtime, cx)
+        self.start_tmux_action_command(command, request, route, runtime, cx)
     }
 
     pub(crate) fn start_tmux_action_command(
         &mut self,
         command: zeroize::Zeroizing<String>,
         request: HostTmuxActionRun,
-        node: Option<&NodeId>,
+        route: Option<&HostCaptureTarget>,
         runtime: HostToolsRuntime,
         cx: &mut Context<Self>,
     ) -> Vec<HostToolsNotice> {
@@ -454,7 +454,7 @@ impl HostToolsEntity {
             request,
             HOST_TMUX_ACTION_TIMEOUT,
             HOST_TMUX_ACTION_MAX_OUTPUT_SIZE,
-            node,
+            route,
             runtime,
         );
         if !spawned {

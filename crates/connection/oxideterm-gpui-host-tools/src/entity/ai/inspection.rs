@@ -81,19 +81,19 @@ impl HostToolsEntity {
         &self,
         node: &NodeId,
         id: &str,
+        transport: &SshTransportIdentity,
         task_id: &str,
     ) -> Option<ResourceScheduledTask> {
         let HostBackend::Desktop(host) = &self.backend else {
             return None;
         };
-        let transport = host.node_action_handle(node, id)?.transport_identity()?;
-        if let Some(i) = self.ai_read_index(node, id, &transport, "schedules") {
+        if let Some(i) = self.ai_read_index(node, id, transport, "schedules") {
             // Never substitute older panel metadata for a pending refresh or a removed task.
             let snapshot: ResourceScheduledTaskSnapshot =
                 serde_json::from_slice(self.ai_reads[i].reply.get()?).ok()?;
             return snapshot.entries.into_iter().find(|task| task.id == task_id);
         }
-        if !host.owns_page_snapshot(node, id, &transport) {
+        if !host.owns_page_snapshot(node, id, transport) {
             return None;
         }
         self.page_schedule_task(id, task_id)
@@ -383,7 +383,9 @@ fn schedule_action_uses_the_requesting_nodes_refresh(cx: &mut gpui::TestAppConte
             concat!(
                 "===SCHEDULED_TASKS===\n__OXIDE_SCHEDULE_CAPABILITY__\tfull\tlinux_systemd\n",
                 "ROW\tbackup.timer\tBackup\tsystemd\tdaily\t-\troot\t",
-                "yes\tyes\t-\t-\t-\t-\trequester.service\n===SCHEDULED_TASKS_END==="
+                "yes\tyes\t-\t-\t-\t-\trequester.service\n",
+                "ROW\tweekly\tWeekly\tcron\tweekly\t-\tuser\tyes\tyes\t-\t-\t-\t-\t-\n",
+                "===SCHEDULED_TASKS_END==="
             ),
             false,
         )
@@ -404,8 +406,28 @@ fn schedule_action_uses_the_requesting_nodes_refresh(cx: &mut gpui::TestAppConte
             host.host_schedules.action_running.take().unwrap().unit,
             "requester.service"
         );
+        assert_eq!(
+            host.execute_ai_action(&node, id.into(), "schedule", "enable", "weekly", None, cx),
+            Err("The scheduled task action is unsupported or invalid.".into())
+        );
+        assert!(host.host_schedules.action_running.is_none());
         handle.set_physical(Arc::new("replacement"));
-        assert!(host.node_schedule_task(&node, id, "backup.timer").is_none());
+        handle.set_remote_env(RemoteEnvInfo {
+            os_type: "Linux".into(),
+            ..RemoteEnvInfo::unknown()
+        });
+        assert_eq!(
+            host.execute_ai_action(
+                &node,
+                id.into(),
+                "schedule",
+                "run",
+                "backup.timer",
+                None,
+                cx
+            ),
+            Err("Refresh scheduled tasks before controlling this task.".into())
+        );
     });
 }
 

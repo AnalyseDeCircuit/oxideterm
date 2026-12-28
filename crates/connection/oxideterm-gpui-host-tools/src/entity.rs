@@ -932,21 +932,19 @@ impl HostToolsEntity {
 
     fn action_capture_target(
         &self,
-        node: Option<&NodeId>,
+        route: Option<&HostCaptureTarget>,
         id: &str,
         #[cfg(not(target_family = "wasm"))] audit: Option<HostAudit>,
     ) -> Option<PendingHostCapture> {
         // Authorization chooses the node. A page showing this connection can
         // still hold identifiers from its previous transport.
         #[cfg(not(target_family = "wasm"))]
-        if let (Some(node), HostBackend::Desktop(host)) = (node, &self.backend) {
-            let target = host
-                .node_action_target(node, id)
-                .filter(|_| self.page_transport_matches(id));
+        if let Some(route) = route {
+            let target = self.page_transport_matches(id).then(|| route.clone());
             return PendingHostCapture::new(target, audit);
         }
         #[cfg(target_family = "wasm")]
-        let _ = node;
+        let _ = route;
         self.capture_target_for(
             id,
             None,

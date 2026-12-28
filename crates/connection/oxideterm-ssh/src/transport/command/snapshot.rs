@@ -21,9 +21,29 @@ impl SshConnectionHandle {
         max_output_size: usize,
         report: &mut SshSnapshotDiagnostics,
     ) -> Result<SshCommandOutput, SshTransportError> {
+        self.capture_command_observed(shell, None, command, timeout, max_output_size, report)
+            .await
+    }
+
+    pub async fn capture_command_observed(
+        &self,
+        shell: Option<&SshSnapshotShell>,
+        expected: Option<&crate::SshTransportIdentity>,
+        command: &str,
+        timeout: Duration,
+        max_output_size: usize,
+        report: &mut SshSnapshotDiagnostics,
+    ) -> Result<SshCommandOutput, SshTransportError> {
         *report = SshSnapshotDiagnostics::default();
         let result = self
-            .execute_command_inner(command, timeout, max_output_size, shell, Some(report))
+            .execute_command_inner(
+                command,
+                timeout,
+                max_output_size,
+                shell,
+                expected,
+                Some(report),
+            )
             .await;
         if let Err(error) = &result {
             if report.failure.is_none() && report.attempts.is_empty() {

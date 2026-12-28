@@ -34,7 +34,7 @@ impl HostToolsEntity {
         // Pooled profiles share a transport, but the sidebar cannot grant or
         // revoke the resource permissions of the node authorized for this action.
         #[cfg(not(target_family = "wasm"))]
-        let action_node = if let HostBackend::Desktop(host) = &self.backend
+        let binding = if let HostBackend::Desktop(host) = &self.backend
             && let Some(handle) = host.registry.get(&connection_id)
         {
             host.router_for_node(node, &connection_id)
@@ -42,13 +42,18 @@ impl HostToolsEntity {
                 .and_then(|router| router.runtime_store().host_tool_settings(node))
                 .filter(|settings| resource_enabled(settings, resource))
                 .ok_or("The requested Host Tool is disabled")?;
-            Some(node)
+            Some(
+                host.node_action_target(node, &connection_id)
+                    .ok_or("The Host Tools connection is unavailable.")?,
+            )
         } else {
             None
         };
+        #[cfg(not(target_family = "wasm"))]
+        let route = binding.as_ref().map(|(target, _)| target);
         #[cfg(target_family = "wasm")]
-        let action_node = None;
-        if action_node.is_none() && !self.ai_tool_allowed(&connection_id, resource) {
+        let route = None;
+        if route.is_none() && !self.ai_tool_allowed(&connection_id, resource) {
             return Err("The requested Host Tool is disabled".into());
         }
         let runtime = self
@@ -71,7 +76,7 @@ impl HostToolsEntity {
                         pid: entity_id.to_string(),
                         action,
                     },
-                    action_node,
+                    route,
                     runtime,
                     cx,
                 )
@@ -90,7 +95,7 @@ impl HostToolsEntity {
                         container_name: entity_id.trim().to_string(),
                         action,
                     },
-                    action_node,
+                    route,
                     runtime,
                     cx,
                 )
@@ -111,7 +116,7 @@ impl HostToolsEntity {
                         description: entity_id.to_string(),
                         action,
                     },
-                    action_node,
+                    route,
                     runtime,
                     cx,
                 )
@@ -144,7 +149,7 @@ impl HostToolsEntity {
                                 target_label: entity_id.to_string(),
                                 action: destructive_action,
                             },
-                            action_node,
+                            route,
                             runtime,
                             cx,
                         )
@@ -169,7 +174,7 @@ impl HostToolsEntity {
                             _ => build_tmux_send_pane_command(&os_type, entity_id, value),
                         }
                         .map_err(|_| "The requested tmux action is invalid.".to_string())?;
-                        self.start_tmux_action_command(command, request, action_node, runtime, cx)
+                        self.start_tmux_action_command(command, request, route, runtime, cx)
                     }
                     _ => return Err("The requested tmux action is unsupported.".to_string()),
                 }
@@ -178,7 +183,9 @@ impl HostToolsEntity {
                 let task = match &self.backend {
                     #[cfg(not(target_family = "wasm"))]
                     HostBackend::Desktop(_) if connection_id != LOCAL_HOST_CONNECTION_ID => {
-                        self.node_schedule_task(node, &connection_id, entity_id)
+                        binding.as_ref().and_then(|(_, transport)| {
+                            self.node_schedule_task(node, &connection_id, transport, entity_id)
+                        })
                     }
                     _ => self.page_schedule_task(&connection_id, entity_id),
                 }
@@ -210,7 +217,7 @@ impl HostToolsEntity {
                         unit: task.unit,
                         action: scheduled_action,
                     },
-                    action_node,
+                    route,
                     runtime,
                     cx,
                 )
@@ -219,7 +226,8 @@ impl HostToolsEntity {
         };
         let docker_rejected = resource == "docker" && !notices.is_empty();
         let schedule_lost = notices.contains(&HostToolsNotice::ScheduleConnectionMissing);
-        let target_lost = action_node.is_some()
+        let schedule_rejected = notices.contains(&HostToolsNotice::ScheduleActionFailed);
+        let target_lost = route.is_some()
             && notices.iter().any(|notice| {
                 matches!(
                     notice,
@@ -236,6 +244,9 @@ impl HostToolsEntity {
         }
         if schedule_lost {
             return Err("Refresh scheduled tasks before controlling this task.".into());
+        }
+        if schedule_rejected {
+            return Err("The scheduled task action is unsupported or invalid.".into());
         }
         if target_lost {
             return Err("The Host Tools connection is unavailable.".into());

@@ -426,7 +426,7 @@ impl HostToolsEntity {
     pub(crate) fn start_schedule_action(
         &mut self,
         request: HostScheduleActionRequest,
-        node: Option<&NodeId>,
+        route: Option<&HostCaptureTarget>,
         runtime: HostToolsRuntime,
         cx: &mut Context<Self>,
     ) -> Vec<HostToolsNotice> {
@@ -443,7 +443,7 @@ impl HostToolsEntity {
             request,
             HOST_SCHEDULE_ACTION_TIMEOUT,
             HOST_SCHEDULE_ACTION_MAX_OUTPUT_SIZE,
-            node,
+            route,
             runtime,
         );
         if !spawned {

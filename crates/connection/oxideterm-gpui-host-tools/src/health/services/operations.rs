@@ -374,7 +374,7 @@ impl HostToolsEntity {
     pub(crate) fn start_service_action(
         &mut self,
         request: HostServiceActionRequest,
-        node: Option<&NodeId>,
+        route: Option<&HostCaptureTarget>,
         runtime: HostToolsRuntime,
         cx: &mut Context<Self>,
     ) -> Vec<HostToolsNotice> {
@@ -395,7 +395,7 @@ impl HostToolsEntity {
             request,
             HOST_SERVICE_ACTION_TIMEOUT,
             HOST_SERVICE_ACTION_MAX_OUTPUT_SIZE,
-            node,
+            route,
             runtime,
         );
         if !spawned {

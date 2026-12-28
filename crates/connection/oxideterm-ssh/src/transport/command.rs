@@ -41,7 +41,7 @@ impl SshConnectionHandle {
         timeout: Duration,
         max_output_size: usize,
     ) -> Result<SshCommandExecution, SshTransportError> {
-        self.execute_command_inner(command, timeout, max_output_size, None, None)
+        self.execute_command_inner(command, timeout, max_output_size, None, None, None)
             .await
     }
 
@@ -51,9 +51,14 @@ impl SshConnectionHandle {
         timeout: Duration,
         max_output_size: usize,
         snapshot: Option<&SshSnapshotShell>,
+        expected: Option<&crate::SshTransportIdentity>,
         mut report: Option<&mut SshSnapshotDiagnostics>,
     ) -> Result<SshCommandExecution, SshTransportError> {
         let pooled = self.sampling_transport()?;
+        // A queued action can be polled for the first time after a reconnect.
+        if expected.is_some_and(|owner| !owner.matches(&pooled)) {
+            return Err(SshTransportError::CommandChannelUnavailable);
+        }
         let lifetime = self
             .lifetime_for_transport(&pooled)
             .ok_or(SshTransportError::CommandChannelUnavailable)?;
@@ -81,9 +86,14 @@ impl SshConnectionHandle {
             Some(session) => session,
             None => self.open_execution(&pooled, None, failures).await?,
         };
+        // Channel setup can yield. Both submission paths must still own the
+        // transport selected at admission, and the opened channel must be current.
         if !self
             .physical::<PooledSshConnection>()
-            .is_some_and(|current| Arc::ptr_eq(&current, &pooled))
+            .is_some_and(|current| {
+                Arc::ptr_eq(&current, &pooled)
+                    && expected.is_none_or(|owner| owner.matches(&current))
+            })
         {
             return Err(SshTransportError::CommandChannelUnavailable);
         }

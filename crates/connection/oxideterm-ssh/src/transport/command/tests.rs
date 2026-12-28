@@ -1712,6 +1712,16 @@ async fn command_cache_is_discarded_when_physical_transport_is_replaced() {
         SshCommandChannel::Exec
     );
     let (replacement, replacement_counts, replacement_server) = fixture(Mode::Pty).await;
+    let expected = handle.transport_identity().unwrap();
+    let mut report = SshSnapshotDiagnostics::default();
+    let queued = handle.capture_command_observed(
+        None,
+        Some(&expected),
+        "business-command",
+        Duration::from_secs(2),
+        8192,
+        &mut report,
+    );
     let retired = handle.physical::<PooledSshConnection>().unwrap();
     let lifetime = handle.lifetime_for_transport(&retired).unwrap();
     handle.set_physical(replacement.physical::<PooledSshConnection>().unwrap());
@@ -1719,6 +1729,11 @@ async fn command_cache_is_discarded_when_physical_transport_is_replaced() {
     assert!(handle.lifetime_for_transport(&retired).is_none());
     assert_eq!(handle.command_channel_state(), CommandChannelState::Unknown);
     handle.set_remote_env(replacement.remote_env().unwrap());
+    assert!(matches!(
+        queued.await,
+        Err(SshTransportError::CommandChannelUnavailable)
+    ));
+    assert_eq!(replacement_counts.payloads.load(Ordering::SeqCst), 0);
     handle.ensure_command_channel().await.unwrap();
     assert_eq!(
         handle

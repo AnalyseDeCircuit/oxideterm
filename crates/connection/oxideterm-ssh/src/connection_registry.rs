@@ -629,6 +629,12 @@ pub struct SshConnectionHandle {
 #[derive(Clone)]
 pub struct SshTransportIdentity(Weak<dyn Any + Send + Sync>);
 
+impl SshTransportIdentity {
+    pub(crate) fn matches<T: Any + Send + Sync>(&self, transport: &Arc<T>) -> bool {
+        std::ptr::addr_eq(self.0.as_ptr(), Arc::as_ptr(transport))
+    }
+}
+
 impl PartialEq for SshTransportIdentity {
     fn eq(&self, other: &Self) -> bool {
         self.0.ptr_eq(&other.0)
