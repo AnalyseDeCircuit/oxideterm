@@ -241,14 +241,18 @@ async fn execute_ai_round_call_once(
             .ok();
             return Ok(executed);
         }
-        let mut decision = resolve_ai_policy_decision(
-            &call.name,
-            Some(parsed_args),
-            &config.tool_policy,
-            config.safety_mode,
-            config.profile_id.as_deref(),
-        );
-        if config.safety_mode == crate::AiPolicySafetyMode::Auto
+        let resolve = |mode| {
+            resolve_ai_policy_decision(
+                &call.name,
+                Some(parsed_args),
+                &config.tool_policy,
+                mode,
+                config.profile_id.as_deref(),
+            )
+        };
+        let mode = services.safety_mode(config.safety_mode);
+        let mut decision = resolve(mode);
+        if mode == crate::AiPolicySafetyMode::Auto
             && decision.decision == crate::AiPolicyDecisionKind::RequireApproval
             && matches!(
                 decision.risk,
@@ -287,7 +291,11 @@ async fn execute_ai_round_call_once(
                     verdict.unwrap_or(false)
                 }
             };
-            if auto_allowed {
+            // A classifier response only authorizes the mode it was requested under.
+            let current = services.safety_mode(config.safety_mode);
+            if current != mode {
+                decision = resolve(current);
+            } else if auto_allowed {
                 decision.decision = crate::AiPolicyDecisionKind::Allow;
                 decision.reason_code = "auto_classifier_allowed".to_string();
                 decision.reason_text_key = "ai.tool_use.policy_reason_auto_allowed".to_string();
@@ -304,18 +312,6 @@ async fn execute_ai_round_call_once(
                         Some(policy_ref),
                     );
                 }
-                send_ai_tool_status(
-                    &ui_tx,
-                    generation,
-                    &conversation_id,
-                    &assistant_id,
-                    &prepared.status,
-                    "rejected",
-                    None,
-                    Some(risk.clone()),
-                    Some(summary.clone()),
-                )
-                .ok();
                 Some(pre_execution_rejected_ai_tool_result(
                     call.id.clone(),
                     call.name.clone(),
@@ -384,18 +380,6 @@ async fn execute_ai_round_call_once(
                             Some(policy_ref),
                         );
                     }
-                    send_ai_tool_status(
-                        &ui_tx,
-                        generation,
-                        &conversation_id,
-                        &assistant_id,
-                        &prepared.status,
-                        "rejected",
-                        None,
-                        Some(risk.clone()),
-                        Some("Rejected by user.".to_string()),
-                    )
-                    .ok();
                     Some(pre_execution_rejected_ai_tool_result(
                         call.id.clone(),
                         call.name.clone(),
@@ -408,6 +392,17 @@ async fn execute_ai_round_call_once(
             }
             crate::AiPolicyDecisionKind::Allow => None,
         };
+        let safety = ToolDispatchSafety::new(services, &decision);
+        let rejection = rejection.or_else(|| {
+            let rejected = safety.rejection(&call.id, &call.name)?;
+            if let Some(audit) = audit.as_mut() {
+                audit.authorization(
+                    oxideterm_audit::AuditAuthorization::Denied,
+                    Some(policy_ref),
+                );
+            }
+            Some(rejected)
+        });
         let executed_after_policy = rejection.is_none();
         let mut command_summary = None;
         let mut executed = if let Some(rejected) = rejection {
@@ -438,9 +433,6 @@ async fn execute_ai_round_call_once(
                     Some(reason.to_owned()),
                 );
             }
-            // Approval provenance is backend state, never part of model arguments.
-            let dangerous_command_approved =
-                call.name == "run_command" && decision.risk == crate::AiActionRisk::Destructive;
             if call.name == "run_command" {
                 command_summary = Some(serde_json::json!({
                     "command": parsed_args.get("command"),
@@ -463,8 +455,7 @@ async fn execute_ai_round_call_once(
                 call.id.clone(),
                 call.name.clone(),
                 execution_args,
-                manual,
-                dangerous_command_approved,
+                safety,
                 execution.as_mut(),
                 dispatch.cloned(),
             )
@@ -481,14 +472,17 @@ async fn execute_ai_round_call_once(
             )
             .await;
         }
-        if executed_after_policy {
+        let revoked = dispatch_was_revoked(&executed);
+        if executed_after_policy && !revoked {
             if let Some(args) = command_summary {
                 annotate_ai_run_command_execution_result(&mut executed, &args);
             }
             annotate_executed_ai_tool_result_policy(&mut executed, &decision);
         }
 
-        let status = if executed.success {
+        let status = if !executed_after_policy || revoked {
+            "rejected"
+        } else if executed.success {
             "completed"
         } else {
             "error"
@@ -523,6 +517,8 @@ async fn execute_ai_round_call_once(
                         .and_then(serde_json::Value::as_str),
                     Some(
                         "permission_denied"
+                            | "read_only_mode_denied"
+                            | "safety_mode_changed"
                             | "approval_rejected"
                             | "agent_scope_denied"
                             | "tool_not_available"

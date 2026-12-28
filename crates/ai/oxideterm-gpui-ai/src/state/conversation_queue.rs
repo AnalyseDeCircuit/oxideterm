@@ -443,16 +443,7 @@ impl AiWorkspaceEntity {
 
         // Preserve the target conversation's own safety boundary; never inherit
         // elevated permissions (such as Bypass) from the sending conversation.
-        target_config.safety_mode = match self.conversation_safety_mode(&target_id) {
-            oxideterm_gpui_ui::ai::AiSafetyMode::Bypass => oxideterm_ai::AiPolicySafetyMode::Bypass,
-            oxideterm_gpui_ui::ai::AiSafetyMode::Auto => oxideterm_ai::AiPolicySafetyMode::Auto,
-            oxideterm_gpui_ui::ai::AiSafetyMode::ReadOnly => {
-                oxideterm_ai::AiPolicySafetyMode::ReadOnly
-            }
-            oxideterm_gpui_ui::ai::AiSafetyMode::Default => {
-                oxideterm_ai::AiPolicySafetyMode::Default
-            }
-        };
+        target_config.safety_mode = Self::policy_mode(self.conversation_safety_mode(&target_id));
         target_config.input_usage = self.input_usage_for(&target_id);
 
         let turn_id = self.next_chat_id(now);

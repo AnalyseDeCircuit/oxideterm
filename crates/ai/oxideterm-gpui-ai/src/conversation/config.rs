@@ -1,6 +1,6 @@
 use oxideterm_ai::{
-    AiChatStreamConfig, AiExecutionBackend, AiImageInput, AiPolicySafetyMode, AiToolUsePolicy,
-    active_model_selection, active_provider_view,
+    AiChatStreamConfig, AiExecutionBackend, AiImageInput, AiToolUsePolicy, active_model_selection,
+    active_provider_view,
     chat_tools::ai_stream_tool_definitions_with,
     provider_views as ai_provider_views,
     stream_state::{
@@ -10,7 +10,6 @@ use oxideterm_ai::{
     tool_policy_from_parts,
     tool_resources::ai_scoped_memory_context,
 };
-use oxideterm_gpui_ui::ai::AiSafetyMode;
 use oxideterm_i18n::I18n;
 use oxideterm_settings::{AiActiveBackend, AiSettings};
 
@@ -156,12 +155,7 @@ impl AiWorkspaceEntity {
                 custom_headers: None,
                 max_response_tokens: None,
                 reasoning_effort: None,
-                safety_mode: match self.active_conversation_safety_mode() {
-                    AiSafetyMode::Bypass => AiPolicySafetyMode::Bypass,
-                    AiSafetyMode::Auto => AiPolicySafetyMode::Auto,
-                    AiSafetyMode::ReadOnly => AiPolicySafetyMode::ReadOnly,
-                    AiSafetyMode::Default => AiPolicySafetyMode::Default,
-                },
+                safety_mode: Self::policy_mode(self.active_conversation_safety_mode()),
                 profile_id: active_profile_id,
                 memory_context,
                 memory_entry_ids,
@@ -247,12 +241,7 @@ impl AiWorkspaceEntity {
             custom_headers: None,
             max_response_tokens,
             reasoning_effort: Some(reasoning_effort),
-            safety_mode: match self.active_conversation_safety_mode() {
-                AiSafetyMode::Bypass => AiPolicySafetyMode::Bypass,
-                AiSafetyMode::Auto => AiPolicySafetyMode::Auto,
-                AiSafetyMode::ReadOnly => AiPolicySafetyMode::ReadOnly,
-                AiSafetyMode::Default => AiPolicySafetyMode::Default,
-            },
+            safety_mode: Self::policy_mode(self.active_conversation_safety_mode()),
             profile_id: active_profile_id,
             memory_context,
             memory_entry_ids,
@@ -340,12 +329,7 @@ impl AiWorkspaceEntity {
             custom_headers: None,
             max_response_tokens,
             reasoning_effort: Some(reasoning_effort),
-            safety_mode: match self.active_conversation_safety_mode() {
-                AiSafetyMode::Bypass => AiPolicySafetyMode::Bypass,
-                AiSafetyMode::Auto => AiPolicySafetyMode::Auto,
-                AiSafetyMode::ReadOnly => AiPolicySafetyMode::ReadOnly,
-                AiSafetyMode::Default => AiPolicySafetyMode::Default,
-            },
+            safety_mode: Self::policy_mode(self.active_conversation_safety_mode()),
             profile_id: None,
             memory_context: None,
             memory_entry_ids: Vec::new(),

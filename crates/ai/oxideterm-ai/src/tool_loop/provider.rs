@@ -1420,7 +1420,7 @@ async fn execute_ai_chat_tool_loop(
                             &call.name,
                             Some(args),
                             &config.tool_policy,
-                            config.safety_mode,
+                            services.safety_mode(config.safety_mode),
                             config.profile_id.as_deref(),
                         );
                         decision.decision == crate::AiPolicyDecisionKind::Allow

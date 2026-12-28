@@ -416,6 +416,8 @@ fn next_history_timestamp() -> i64 {
     }
 }
 struct AiChatStreamRun {
+    #[cfg(not(target_family = "wasm"))]
+    safety: oxideterm_ai::tool_loop::TurnSafetyControl,
     tools: oxideterm_ai::stream_state::TurnToolIndex,
     output: oxideterm_ai::stream_state::TextTokenEstimate,
     hosted_commands: HashMap<String, gpui::Task<()>>,
@@ -1627,6 +1629,24 @@ impl AiWorkspaceEntity {
             .unwrap_or(oxideterm_gpui_ui::ai::AiSafetyMode::Default)
     }
 
+    pub(crate) fn policy_mode(
+        mode: oxideterm_gpui_ui::ai::AiSafetyMode,
+    ) -> oxideterm_ai::AiPolicySafetyMode {
+        use oxideterm_ai::AiPolicySafetyMode;
+        use oxideterm_gpui_ui::ai::AiSafetyMode;
+        match mode {
+            AiSafetyMode::Default => AiPolicySafetyMode::Default,
+            AiSafetyMode::ReadOnly => AiPolicySafetyMode::ReadOnly,
+            AiSafetyMode::Auto => AiPolicySafetyMode::Auto,
+            AiSafetyMode::Bypass => AiPolicySafetyMode::Bypass,
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn stream_safety(&self, generation: u64) -> oxideterm_ai::tool_loop::TurnSafety {
+        self.chat_stream_runs[&generation].safety.subscribe()
+    }
+
     pub(crate) fn chat_initialized(&self) -> bool {
         self.chat_initialized
     }
@@ -1911,6 +1931,14 @@ impl AiWorkspaceEntity {
             return;
         };
         self.pending_safety_mode = oxideterm_gpui_ui::ai::AiSafetyMode::Default;
+        #[cfg(not(target_family = "wasm"))]
+        for run in self
+            .chat_stream_runs
+            .values()
+            .filter(|run| &run.conversation_id == conversation_id)
+        {
+            run.safety.set(Self::policy_mode(mode));
+        }
         if mode == oxideterm_gpui_ui::ai::AiSafetyMode::Default {
             self.safety_modes_by_conversation.remove(conversation_id);
         } else {
@@ -2840,7 +2868,9 @@ impl AiWorkspaceEntity {
         {
             return None;
         }
-        self.queued_chat_turns.get_mut(id)?.pop_front()
+        let mut turn = self.queued_chat_turns.get_mut(id)?.pop_front()?;
+        turn.config.safety_mode = Self::policy_mode(self.conversation_safety_mode(id));
+        Some(turn)
     }
 
     pub fn stash_active_chat_draft(&mut self) {
@@ -2904,6 +2934,10 @@ impl AiWorkspaceEntity {
         self.chat_stream_runs.insert(
             self.chat_stream_generation,
             AiChatStreamRun {
+                #[cfg(not(target_family = "wasm"))]
+                safety: oxideterm_ai::tool_loop::TurnSafetyControl::new(Self::policy_mode(
+                    self.conversation_safety_mode(&conversation_id),
+                )),
                 tools: Default::default(),
                 output: Default::default(),
                 hosted_commands: HashMap::new(),
@@ -4733,6 +4767,8 @@ mod entity_tests {
 
     #[gpui::test]
     fn message_queue_is_fifo_scoped_and_retained_on_stop(cx: &mut TestAppContext) {
+        use oxideterm_ai::AiPolicySafetyMode;
+        use oxideterm_gpui_ui::ai::AiSafetyMode;
         let entity = cx.new(|cx| {
             AiWorkspaceEntity::new(test_runtime(), oxideterm_ai::AiProviderKeyStore::new(), cx)
         });
@@ -4749,12 +4785,23 @@ mod entity_tests {
             );
             ai.queued_chat_turns
                 .insert("b".into(), VecDeque::from([queued_turn("b1")]));
-            ai.begin_chat_stream("a".into(), "assistant".into());
+            ai.select_conversation("a".into());
+            let (generation, _) = ai.begin_chat_stream("a".into(), "assistant".into());
+            let running = ai.stream_safety(generation);
+            ai.set_active_conversation_safety_mode(AiSafetyMode::Auto);
+            assert_eq!(running.current(), Some(AiPolicySafetyMode::Auto));
+            ai.select_conversation("b".into());
+            ai.set_active_conversation_safety_mode(AiSafetyMode::ReadOnly);
+            assert_eq!(running.current(), Some(AiPolicySafetyMode::Auto));
             assert!(ai.conversation_is_loading("a"));
             assert!(ai.take_queued_chat_turn("a").is_none());
-            assert_eq!(ai.take_queued_chat_turn("b").unwrap().id, "b1");
+            let other = ai.take_queued_chat_turn("b").unwrap();
+            assert_eq!(other.id, "b1");
+            assert_eq!(other.config.safety_mode, AiPolicySafetyMode::ReadOnly);
             ai.cancel_chat_stream_for("a");
+            assert_eq!(running.current(), None);
             let first = ai.take_queued_chat_turn("a").unwrap();
+            assert_eq!(first.config.safety_mode, AiPolicySafetyMode::Auto);
             assert_eq!(
                 (
                     first.id.as_str(),

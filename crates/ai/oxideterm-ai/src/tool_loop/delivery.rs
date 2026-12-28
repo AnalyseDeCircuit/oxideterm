@@ -139,8 +139,7 @@ pub enum AiStreamDeliveryEvent {
         tool_call_id: String,
         name: String,
         args: serde_json::Value,
-        post_user_approval: bool,
-        dangerous_command_approved: bool,
+        safety: super::ToolDispatchSafety,
         sender: tokio::sync::oneshot::Sender<AiExecutedToolResult>,
     },
 }

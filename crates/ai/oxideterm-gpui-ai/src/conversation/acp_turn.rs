@@ -29,7 +29,7 @@ impl<Node: Clone + Eq + Hash + 'static, Terminal: Clone + 'static>
         task_system_prompt: Option<String>,
         launch: AiAcpChatLaunch,
         skill_catalog: Option<String>,
-        application_tool_services: AiModelBackendServices,
+        mut application_tool_services: AiModelBackendServices,
         cx: &mut App,
     ) -> bool {
         let request_message = self
@@ -172,6 +172,7 @@ impl<Node: Clone + Eq + Hash + 'static, Terminal: Clone + 'static>
         });
         let (generation, ui_tx, tool_session_id) =
             self.begin_ai_chat_stream_with_authority(&conversation_id, &assistant_id, cx);
+        application_tool_services.turn_safety = Some(self.state.read(cx).stream_safety(generation));
         let turn_id = format!("{conversation_id}:{generation}");
         let mut config_selections = self
             .state

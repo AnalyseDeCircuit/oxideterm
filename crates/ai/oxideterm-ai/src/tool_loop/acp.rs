@@ -101,31 +101,17 @@ pub async fn handle_acp_application_tool_call(
         &call.name,
         Some(&canonical_arguments),
         &turn.tool_policy,
-        turn.safety_mode,
+        turn.services.safety_mode(turn.safety_mode),
         turn.profile_id.as_deref(),
     );
     let risk = ai_policy_risk_label(decision.risk).to_string();
-    let mut executed_after_policy = false;
-    let mut executed = match decision.decision {
-        crate::AiPolicyDecisionKind::Deny => {
-            let _ = send_ai_tool_status(
-                &turn.ui_tx,
-                turn.generation,
-                &turn.conversation_id,
-                &turn.assistant_id,
-                &status_source,
-                "rejected",
-                None,
-                Some(risk.clone()),
-                Some(decision.reason_code.clone()),
-            );
-            pre_execution_rejected_ai_tool_result(
-                call.id.clone(),
-                call.name.clone(),
-                decision.reason_code.clone(),
-                decision.reason_code.clone(),
-            )
-        }
+    let rejection = match decision.decision {
+        crate::AiPolicyDecisionKind::Deny => Some(pre_execution_rejected_ai_tool_result(
+            call.id.clone(),
+            call.name.clone(),
+            decision.reason_code.clone(),
+            decision.reason_code.clone(),
+        )),
         crate::AiPolicyDecisionKind::RequireApproval => {
             let (approval_tx, approval_rx) = tokio::sync::oneshot::channel();
             if send_ai_stream_delivery(
@@ -152,114 +138,61 @@ pub async fn handle_acp_application_tool_call(
                     approved = approval_rx => approved.unwrap_or(false),
                 }
             {
-                let _ = send_ai_tool_status(
-                    &turn.ui_tx,
-                    turn.generation,
-                    &turn.conversation_id,
-                    &turn.assistant_id,
-                    &status_source,
-                    "rejected",
-                    None,
-                    Some(risk.clone()),
-                    Some("Rejected by user.".to_string()),
-                );
-                pre_execution_rejected_ai_tool_result(
+                Some(pre_execution_rejected_ai_tool_result(
                     call.id.clone(),
                     call.name.clone(),
                     "user_rejected",
                     "Tool call rejected by user.",
-                )
+                ))
             } else {
-                if turn.is_cancelled() || !call.is_current() {
-                    respond_to_cancelled_acp_tool(call);
-                    return;
-                }
-                let _ = send_ai_tool_status(
-                    &turn.ui_tx,
-                    turn.generation,
-                    &turn.conversation_id,
-                    &turn.assistant_id,
-                    &status_source,
-                    "approved",
-                    None,
-                    Some(risk.clone()),
-                    Some("Approved by user.".to_string()),
-                );
-                let _ = send_ai_tool_status(
-                    &turn.ui_tx,
-                    turn.generation,
-                    &turn.conversation_id,
-                    &turn.assistant_id,
-                    &status_source,
-                    "running",
-                    None,
-                    Some(risk.clone()),
-                    Some("Approved by user.".to_string()),
-                );
-                executed_after_policy = true;
-                execute_ai_tool(
-                    &turn.services,
-                    &turn.ui_tx,
-                    turn.generation,
-                    &turn.tool_session_id,
-                    &turn.conversation_id,
-                    &turn.assistant_id,
-                    call.id.clone(),
-                    call.name.clone(),
-                    canonical_arguments.clone(),
-                    true,
-                    call.name == "run_command" && decision.risk == crate::AiActionRisk::Destructive,
-                    None,
-                    None,
-                )
-                .await
+                None
             }
         }
-        crate::AiPolicyDecisionKind::Allow => {
-            if turn.is_cancelled() || !call.is_current() {
-                respond_to_cancelled_acp_tool(call);
-                return;
-            }
+        crate::AiPolicyDecisionKind::Allow => None,
+    };
+    if turn.is_cancelled() || !call.is_current() {
+        respond_to_cancelled_acp_tool(call);
+        return;
+    }
+    let safety = ToolDispatchSafety::new(&turn.services, &decision);
+    let rejection = rejection.or_else(|| safety.rejection(&call.id, &call.name));
+    let executed_after_policy = rejection.is_none();
+    let mut executed = if let Some(rejected) = rejection {
+        rejected
+    } else {
+        let reason = if safety.manually_approved() {
+            "Approved by user."
+        } else {
+            &decision.reason_code
+        };
+        for status in ["approved", "running"] {
             let _ = send_ai_tool_status(
                 &turn.ui_tx,
                 turn.generation,
                 &turn.conversation_id,
                 &turn.assistant_id,
                 &status_source,
-                "approved",
+                status,
                 None,
                 Some(risk.clone()),
-                Some(decision.reason_code.clone()),
+                Some(reason.to_owned()),
             );
-            let _ = send_ai_tool_status(
-                &turn.ui_tx,
-                turn.generation,
-                &turn.conversation_id,
-                &turn.assistant_id,
-                &status_source,
-                "running",
-                None,
-                Some(risk.clone()),
-                Some(decision.reason_code.clone()),
-            );
-            executed_after_policy = true;
-            execute_ai_tool(
-                &turn.services,
-                &turn.ui_tx,
-                turn.generation,
-                &turn.tool_session_id,
-                &turn.conversation_id,
-                &turn.assistant_id,
-                call.id.clone(),
-                call.name.clone(),
-                canonical_arguments.clone(),
-                false,
-                call.name == "run_command" && decision.risk == crate::AiActionRisk::Destructive,
-                None,
-                None,
-            )
-            .await
         }
+        execute_ai_tool(
+            &turn.services,
+            &turn.ui_tx,
+            turn.generation,
+            &turn.tool_session_id,
+            &turn.conversation_id,
+            &turn.assistant_id,
+            call.id.clone(),
+            call.name.clone(),
+            canonical_arguments.clone(),
+            safety,
+            None,
+            None,
+        )
+        .await
     };
     executed = resolve_ai_candidate_selection_if_needed(
         &turn.ui_tx,
@@ -270,13 +203,16 @@ pub async fn handle_acp_application_tool_call(
         executed,
     )
     .await;
-    if executed_after_policy {
+    let revoked = dispatch_was_revoked(&executed);
+    if executed_after_policy && !revoked {
         if call.name == "run_command" {
             annotate_ai_run_command_execution_result(&mut executed, &canonical_arguments);
         }
         annotate_executed_ai_tool_result_policy(&mut executed, &decision);
     }
-    let status = if executed.success {
+    let status = if !executed_after_policy || revoked {
+        "rejected"
+    } else if executed.success {
         "completed"
     } else {
         "error"

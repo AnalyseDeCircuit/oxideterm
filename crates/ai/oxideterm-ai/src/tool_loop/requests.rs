@@ -1,4 +1,75 @@
-pub async fn execute_ai_tool(
+/// Only the engine can issue a grant. Neither model arguments nor a queued
+/// UI message can turn an automatic decision into explicit user approval.
+pub struct ToolDispatchSafety {
+    turn: Option<TurnSafety>,
+    mode: crate::AiPolicySafetyMode,
+    risk: crate::AiActionRisk,
+    manual: bool,
+}
+
+impl ToolDispatchSafety {
+    pub fn manually_approved(&self) -> bool {
+        self.manual
+    }
+
+    pub fn dangerous_command_approved(&self, name: &str) -> bool {
+        name == "run_command" && self.risk == crate::AiActionRisk::Destructive
+    }
+
+    fn new(services: &AiModelBackendServices, decision: &crate::AiPolicyDecision) -> Self {
+        Self {
+            turn: services.turn_safety.clone(),
+            mode: decision.approval_mode,
+            risk: decision.risk,
+            manual: decision.decision == crate::AiPolicyDecisionKind::RequireApproval,
+        }
+    }
+
+    pub fn rejection(&self, id: &str, name: &str) -> Option<AiExecutedToolResult> {
+        use crate::AiPolicySafetyMode::{Bypass, ReadOnly};
+        let turn = self.turn.as_ref()?;
+        let (code, message) = match turn.current() {
+            None => ("operation_cancelled", "The tool turn has ended."),
+            Some(mode) if mode == self.mode => return None,
+            Some(ReadOnly) if self.risk != crate::AiActionRisk::Read => (
+                "read_only_mode_denied",
+                "Read-only mode prevented this operation before dispatch.",
+            ),
+            Some(Bypass) => return None,
+            // An explicit approval survives a mode change unless it is now forbidden.
+            Some(_) if self.manual => return None,
+            Some(_)
+                if self.risk == crate::AiActionRisk::Read
+                    && !(name == "read_other_conversation" && self.mode == Bypass) =>
+            {
+                return None;
+            }
+            Some(_) => (
+                "safety_mode_changed",
+                "The previous automatic approval is no longer valid.",
+            ),
+        };
+        Some(pre_execution_rejected_ai_tool_result(
+            id.to_owned(),
+            name.to_owned(),
+            code,
+            message,
+        ))
+    }
+}
+
+fn dispatch_was_revoked(result: &AiExecutedToolResult) -> bool {
+    !result.success
+        && matches!(
+            result
+                .envelope
+                .pointer("/error/code")
+                .and_then(serde_json::Value::as_str),
+            Some("read_only_mode_denied" | "safety_mode_changed")
+        )
+}
+
+async fn execute_ai_tool(
     services: &AiModelBackendServices,
     ui_tx: &AiStreamDeliverySender,
     generation: u64,
@@ -8,8 +79,7 @@ pub async fn execute_ai_tool(
     tool_call_id: String,
     tool_name: String,
     args: serde_json::Value,
-    post_user_approval: bool,
-    dangerous_command_approved: bool,
+    safety: ToolDispatchSafety,
     mut execution: Option<&mut AgentExecution>,
     dispatch: Option<crate::agent::AgentDispatch>,
 ) -> AiExecutedToolResult {
@@ -24,6 +94,7 @@ pub async fn execute_ai_tool(
             "Task direction changed before dispatch.",
         );
     }
+    let post_user_approval = safety.manual;
     let mut leases = Vec::new();
     if let Some(agent) = execution.as_mut() {
         if !agent
@@ -153,6 +224,10 @@ pub async fn execute_ai_tool(
             );
         }
     }
+    // Resource acquisition and the history barrier may both outlive the grant.
+    if let Some(rejected) = safety.rejection(&tool_call_id, &tool_name) {
+        return rejected;
+    }
     let _response = crate::agent::AgentToolResponse(leases.clone());
     if !ai_tool_requires_ui_thread(&tool_name, &args) {
         for lease in &leases {
@@ -170,8 +245,7 @@ pub async fn execute_ai_tool(
         tool_call_id,
         tool_name,
         args,
-        post_user_approval,
-        dangerous_command_approved,
+        safety,
         leases.clone(),
         dispatch,
     );
@@ -414,8 +488,7 @@ async fn execute_ai_tool_uncoordinated(
     tool_call_id: String,
     tool_name: String,
     args: serde_json::Value,
-    post_user_approval: bool,
-    dangerous_command_approved: bool,
+    safety: ToolDispatchSafety,
     leases: Vec<crate::agent::AgentToolLease>,
     dispatch: Option<crate::agent::AgentDispatch>,
 ) -> AiExecutedToolResult {
@@ -447,14 +520,13 @@ async fn execute_ai_tool_uncoordinated(
             assistant_id,
             AiStreamDeliveryEvent::ToolExecutionRequested {
                 audit_context: oxideterm_audit::AuditContext::current_request(),
+                safety,
                 dispatch,
                 leases,
                 tool_session_id: tool_session_id.clone(),
                 tool_call_id: tool_call_id.clone(),
                 name: tool_name.clone(),
                 args,
-                post_user_approval,
-                dangerous_command_approved,
                 sender,
             },
         )

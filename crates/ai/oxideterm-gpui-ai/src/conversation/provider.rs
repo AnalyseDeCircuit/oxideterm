@@ -232,7 +232,7 @@ impl<Node: Clone + Eq + Hash + 'static, Terminal: Clone + 'static>
     pub fn launch_provider_turn(
         &self,
         turn: AiProviderTurn,
-        services: AiModelBackendServices,
+        mut services: AiModelBackendServices,
         agent_concurrency: usize,
         diagnostic: impl Fn(serde_json::Value) -> serde_json::Value,
         cx: &mut App,
@@ -394,6 +394,7 @@ impl<Node: Clone + Eq + Hash + 'static, Terminal: Clone + 'static>
             agent_concurrency,
             cx,
         );
+        services.turn_safety = Some(self.state.read(cx).stream_safety(generation));
         let task = runtime.spawn(run_ai_chat_tool_loop(
             config,
             history,
@@ -527,6 +528,7 @@ impl AiWorkspaceEntity {
         settings: &oxideterm_settings::AiSettings,
     ) -> AiModelBackendServices {
         AiModelBackendServices {
+            turn_safety: None,
             rag_store: self.rag_store(),
             ai_mcp_registry: self.mcp_registry().clone(),
             ai_key_store: self.key_store().clone(),

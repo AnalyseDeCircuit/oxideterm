@@ -351,7 +351,13 @@ impl<Node: Clone + Eq + Hash + 'static, Terminal: Clone + 'static>
     ) -> Result<(), String> {
         let runtime = self.state.read(cx).agents.services.runtime.clone();
         let snapshot = runtime.snapshot(run).map_err(|error| error.to_string())?;
-        let (mut config, services, context_window, parent_message_id, parent_base_system_prompt) = {
+        let (
+            mut config,
+            mut services,
+            context_window,
+            parent_message_id,
+            parent_base_system_prompt,
+        ) = {
             let ai = self.state.read(cx);
             let group = ai
                 .agents
@@ -452,6 +458,7 @@ impl<Node: Clone + Eq + Hash + 'static, Terminal: Clone + 'static>
             self.state.read(cx).agents.services.resources.clone(),
         )
         .map_err(|error| error.to_string())?;
+        services.turn_safety = Some(self.state.read(cx).stream_safety(generation));
         let task = self
             .state
             .read(cx)

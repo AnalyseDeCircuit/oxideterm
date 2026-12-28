@@ -8,6 +8,7 @@ mod agent_loop_tests {
     fn services(path: &std::path::Path) -> AiModelBackendServices {
         let keys = crate::AiProviderKeyStore::new();
         AiModelBackendServices {
+            turn_safety: None,
             rag_store: Arc::new(crate::RagStore::new(path).unwrap()),
             ai_mcp_registry: crate::McpRegistry::new(keys.clone()),
             ai_key_store: keys,
@@ -183,8 +184,12 @@ mod agent_loop_tests {
                 "background-create".into(),
                 "create_background_task".into(),
                 json!({}),
-                false,
-                false,
+                ToolDispatchSafety {
+                    turn: None,
+                    mode: crate::AiPolicySafetyMode::Bypass,
+                    risk: crate::AiActionRisk::Write,
+                    manual: false,
+                },
                 vec![],
                 None,
             ))
@@ -534,6 +539,116 @@ mod agent_loop_tests {
                 .and_then(serde_json::Value::as_str),
             Some("agent_direction_changed")
         );
+        host.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn safety_mode_changes_apply_between_calls_and_before_dispatch() {
+        use crate::AiPolicySafetyMode::{Auto, Default, ReadOnly};
+        let temp = tempfile::tempdir().unwrap();
+        let mut services = services(temp.path());
+        let control = TurnSafetyControl::new(Default);
+        services.turn_safety = Some(control.subscribe());
+        let (tx, rx) = AiStreamDeliverySender::channel();
+        let host = std::thread::spawn(move || {
+            let mut approvals = Vec::new();
+            let mut dispatched = Vec::new();
+            let mut barriers = 0;
+            while let Ok(delivery) = rx.recv_timeout(Duration::from_secs(5)) {
+                match delivery.event {
+                    AiStreamDeliveryEvent::ToolPreflightRequested { sender, .. } => {
+                        sender.send(None).unwrap();
+                    }
+                    AiStreamDeliveryEvent::ToolApprovalRequested {
+                        tool_call_id,
+                        sender,
+                        ..
+                    } => {
+                        match tool_call_id.as_str() {
+                            "first" => control.set(Auto),
+                            "pending" => control.set(ReadOnly),
+                            _ => panic!("unexpected approval for {tool_call_id}"),
+                        }
+                        approvals.push(tool_call_id);
+                        sender.send(true).unwrap();
+                    }
+                    AiStreamDeliveryEvent::HistoryBarrier(sender) => {
+                        barriers += 1;
+                        if barriers == 3 {
+                            control.set(ReadOnly);
+                        }
+                        sender.send(true).unwrap();
+                    }
+                    AiStreamDeliveryEvent::ToolExecutionRequested {
+                        tool_call_id,
+                        name,
+                        safety,
+                        sender,
+                        ..
+                    } => {
+                        assert_eq!(safety.manually_approved(), tool_call_id == "first");
+                        if tool_call_id == "auto" {
+                            control.set(Default);
+                        }
+                        dispatched.push(tool_call_id.clone());
+                        sender.send(executed(tool_call_id, name, "ok")).unwrap();
+                    }
+                    AiStreamDeliveryEvent::ToolStatus {
+                        tool_call_id,
+                        status,
+                        ..
+                    } if tool_call_id == "pending" && status == "rejected" => control.set(Auto),
+                    _ => {}
+                }
+            }
+            assert_eq!(approvals, ["first", "pending"]);
+            assert_eq!(dispatched, ["first", "auto"]);
+            assert_eq!(barriers, 3);
+        });
+        let mut config = loop_test_chat_config();
+        config.tool_policy.enabled = true;
+        let session = ToolSessionId::new();
+        for id in ["first", "auto", "pending", "waiting"] {
+            let command = if id == "pending" {
+                "touch example"
+            } else {
+                "ls -la"
+            };
+            let call = AiToolCall {
+                id: id.into(),
+                name: "run_command".into(),
+                arguments:
+                    json!({"command":command,"handle_id":"rt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"})
+                        .to_string(),
+            };
+            let result = execute_ai_round_call(
+                &mut RoundCall::new(call),
+                &config,
+                &services,
+                &std::collections::HashSet::from(["run_command".into()]),
+                &tx,
+                1,
+                &session,
+                "conversation",
+                "assistant",
+                "",
+                None,
+                &mut None,
+                true,
+                None,
+            )
+            .await
+            .unwrap();
+            if matches!(id, "first" | "auto") {
+                assert!(result.success, "{id}");
+            } else {
+                assert_eq!(
+                    result.envelope["error"]["code"], "read_only_mode_denied",
+                    "{id}"
+                );
+            }
+        }
+        drop(tx);
         host.join().unwrap();
     }
 

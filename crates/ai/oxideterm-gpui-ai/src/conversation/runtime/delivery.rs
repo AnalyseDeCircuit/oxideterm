@@ -236,10 +236,16 @@ trait WindowDelivery: AiToolHost {
                 tool_call_id,
                 name,
                 args,
-                post_user_approval,
-                dangerous_command_approved,
+                safety,
                 sender,
             } => {
+                // Recheck on the UI owner before marking leases dispatched.
+                if let Some(rejected) = safety.rejection(&tool_call_id, &name) {
+                    let _ = sender.send(rejected);
+                    return;
+                }
+                let post_user_approval = safety.manually_approved();
+                let dangerous_command_approved = safety.dangerous_command_approved(&name);
                 let owner = match self.conversations().admit_tool_execution(
                     delivery.generation,
                     delivery.conversation_id,

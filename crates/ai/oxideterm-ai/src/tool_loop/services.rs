@@ -1,9 +1,45 @@
 use std::collections::HashMap;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU8, Ordering},
+};
+
+/// The UI owns the writer for exactly one stream generation. A worker holding
+/// a stale receiver cannot inherit the permissions of a restarted conversation.
+pub struct TurnSafetyControl(Arc<AtomicU8>);
+
+#[derive(Clone)]
+pub struct TurnSafety(std::sync::Weak<AtomicU8>);
+
+impl TurnSafetyControl {
+    pub fn new(mode: crate::AiPolicySafetyMode) -> Self {
+        Self(Arc::new(AtomicU8::new(mode as u8)))
+    }
+
+    pub fn subscribe(&self) -> TurnSafety {
+        TurnSafety(Arc::downgrade(&self.0))
+    }
+
+    pub fn set(&self, mode: crate::AiPolicySafetyMode) {
+        self.0.store(mode as u8, Ordering::Release);
+    }
+}
+
+impl TurnSafety {
+    pub fn current(&self) -> Option<crate::AiPolicySafetyMode> {
+        use crate::AiPolicySafetyMode::*;
+        let value = self.0.upgrade()?.load(Ordering::Acquire);
+        [Default, ReadOnly, Auto, Bypass]
+            .into_iter()
+            .find(|mode| *mode as u8 == value)
+    }
+}
 
 /// Provider-side services that are safe for the background model loop to own.
 /// Application runtime owners deliberately remain on the GPUI broker side.
 #[derive(Clone)]
 pub struct AiModelBackendServices {
+    pub turn_safety: Option<TurnSafety>,
     pub rag_store: std::sync::Arc<crate::RagStore>,
     pub ai_mcp_registry: crate::McpRegistry,
     pub ai_key_store: crate::AiProviderKeyStore,
@@ -12,6 +48,15 @@ pub struct AiModelBackendServices {
     pub agent_model_limits: HashMap<(String, String), (usize, Option<i64>, String)>,
 }
 impl AiModelBackendServices {
+    fn safety_mode(&self, initial: crate::AiPolicySafetyMode) -> crate::AiPolicySafetyMode {
+        match &self.turn_safety {
+            Some(turn) => turn
+                .current()
+                .unwrap_or(crate::AiPolicySafetyMode::ReadOnly),
+            None => initial,
+        }
+    }
+
     pub async fn build_rag_system_prompt(
         &self,
         query: Option<&str>,
