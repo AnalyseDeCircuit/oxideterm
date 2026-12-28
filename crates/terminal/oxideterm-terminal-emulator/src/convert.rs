@@ -224,7 +224,14 @@ fn update_snapshot<T: EventListener>(
         logical_context: Vec::new(),
         images: Vec::new(),
     };
-    if dirty_rows.is_empty() && reuse.is_some_and(|source| source.history == history_stamp(term)) {
+    let grapheme_width = term
+        .mode()
+        .contains(oxideterm_terminal_engine::screen::TermMode::GRAPHEME_CLUSTER);
+    if dirty_rows.is_empty()
+        && reuse.is_some_and(|source| {
+            source.history == history_stamp(term) && source.grapheme_width == grapheme_width
+        })
+    {
         snapshot.row_reuse = previous.row_reuse.clone();
         snapshot.logical_context = previous.logical_context.clone();
         let cursor = term.renderable_content().cursor;
@@ -387,6 +394,7 @@ fn update_snapshot<T: EventListener>(
             };
         }
         snapshot.row_reuse = Some(Arc::new(crate::snapshot::TerminalSnapshotRowReuse {
+            grapheme_width,
             reverse_video: old.reverse_video,
             history,
             revisions,
@@ -1029,6 +1037,9 @@ fn refresh_snapshot_metadata<T: EventListener>(
         .visible_images(display_offset, snapshot.lines.len());
     resolve_sixel_backgrounds(&mut snapshot.images, palette, term.colors());
     snapshot.row_reuse = Some(Arc::new(crate::snapshot::TerminalSnapshotRowReuse {
+        grapheme_width: term
+            .mode()
+            .contains(oxideterm_terminal_engine::screen::TermMode::GRAPHEME_CLUSTER),
         reverse_video: term
             .mode()
             .contains(oxideterm_terminal_engine::screen::TermMode::REVERSE_VIDEO),

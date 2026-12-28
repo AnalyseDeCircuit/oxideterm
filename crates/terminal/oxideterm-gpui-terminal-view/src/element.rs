@@ -81,7 +81,7 @@ pub use crate::style::{
 };
 pub use layout::*;
 use paint::*;
-pub use paint::{TerminalGhostTextSegment, ghost_text_grid_segments};
+pub use paint::{TerminalGhostTextSegment, TerminalPreedit, ghost_text_grid_segments};
 
 type CursorTrailUpdate = Box<dyn FnMut(&Window, &App) -> Option<TerminalCursorTrail>>;
 
@@ -142,7 +142,7 @@ pub struct TerminalElement<H> {
     cursor_visible: bool,
     cursor_layer: Option<gpui::PaintVisibility>,
     cursor_trail: Option<(TerminalCursorTrail, CursorTrailUpdate)>,
-    marked_text: Option<String>,
+    marked_text: Option<Arc<TerminalPreedit>>,
     marked_text_caret_utf16: Option<usize>,
     ghost_text: Option<String>,
     search_query: Option<String>,
@@ -1000,7 +1000,7 @@ impl<H: 'static> TerminalElement<H> {
             cursor_visible,
             cursor_layer: None,
             cursor_trail: None,
-            marked_text,
+            marked_text: marked_text.map(|text| Arc::new(TerminalPreedit::new(text))),
             marked_text_caret_utf16: None,
             search_query,
             search_matches: search_matches.into(),
@@ -1157,6 +1157,11 @@ impl<H: 'static> TerminalElement<H> {
     }
 
     /// Places the composition caret inside the marked text; `None` keeps it at the end.
+    pub fn preedit(mut self, text: Option<Arc<TerminalPreedit>>) -> Self {
+        self.marked_text = text;
+        self
+    }
+
     pub fn marked_text_caret(mut self, caret_utf16: Option<usize>) -> Self {
         self.marked_text_caret_utf16 = caret_utf16;
         self
@@ -1846,10 +1851,17 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                     });
                 }
                 if let Some(ghost_text) = &overlay.ghost_text {
-                    paint_grid_text_run(ghost_text, pinned_origin, &self.metrics, window, cx);
+                    paint_grid_text_run(ghost_text, None, pinned_origin, &self.metrics, window, cx);
                 }
                 if let Some(marked_text) = &overlay.marked_text {
-                    paint_grid_text_run(marked_text, pinned_origin, &self.metrics, window, cx);
+                    paint_grid_text_run(
+                        marked_text,
+                        self.marked_text.as_deref(),
+                        pinned_origin,
+                        &self.metrics,
+                        window,
+                        cx,
+                    );
                 }
                 for image in layout
                     .images

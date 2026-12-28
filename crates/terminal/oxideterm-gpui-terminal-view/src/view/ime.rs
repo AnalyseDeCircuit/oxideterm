@@ -1,4 +1,4 @@
-use std::{mem, ops::Range};
+use std::{mem, ops::Range, sync::Arc};
 
 use gpui::{
     App, Bounds, ClipboardItem, Context, ElementInputHandler, Entity, EntityInputHandler,
@@ -7,13 +7,13 @@ use gpui::{
 use zeroize::Zeroizing;
 
 use super::TerminalView;
-use crate::element::marked_text_cells_before_utf16;
+use crate::element::TerminalPreedit;
 
 /// Only preedit is editable by the platform. Committed text belongs to the peer,
 /// and neither the scrollback nor an echoed password is an IME document.
 #[derive(Default)]
 pub(super) struct Composition {
-    pub(super) text: Zeroizing<String>,
+    pub(super) text: Arc<TerminalPreedit>,
     pub(super) selection: Range<usize>,
 }
 
@@ -30,8 +30,8 @@ fn offset(text: &str, utf16: usize) -> (usize, usize) {
 }
 
 impl Composition {
-    pub(super) fn marked_text(&self) -> Option<String> {
-        (!self.text.is_empty()).then(|| self.text.to_string())
+    pub(super) fn marked_text(&self) -> Option<Arc<TerminalPreedit>> {
+        (!self.text.is_empty()).then(|| self.text.clone())
     }
 
     fn replace(
@@ -47,7 +47,13 @@ impl Composition {
             ),
             None => ((0, 0), self.text.len()),
         };
-        self.text.replace_range(start..end, new_text);
+        if &self.text[start..end] != new_text {
+            if start == 0 && end == self.text.len() && Arc::strong_count(&self.text) > 1 {
+                self.text = Arc::new(TerminalPreedit::new(new_text.to_owned()));
+            } else {
+                Arc::make_mut(&mut self.text).replace(start..end, new_text);
+            }
+        }
         let caret = new_text.encode_utf16().count();
         let selected = selection.unwrap_or(caret..caret);
         self.selection = base + offset(new_text, selected.start).1
@@ -83,11 +89,11 @@ impl EntityInputHandler for TerminalView {
     }
 
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
-        (!self.composition.text.is_empty()).then(|| 0..self.composition.text.encode_utf16().count())
+        (!self.composition.text.is_empty()).then(|| 0..self.composition.text.utf16_len())
     }
 
     fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
-        Some(self.composition.text.encode_utf16().count())
+        Some(self.composition.text.utf16_len())
     }
 
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
@@ -146,7 +152,7 @@ impl EntityInputHandler for TerminalView {
             &self.metrics,
             self.options.bidi,
         )?;
-        let cells = marked_text_cells_before_utf16(&self.composition.text, range.start);
+        let cells = self.composition.text.cells_before(range.start);
         bounds.origin +=
             content.origin + point(px(cells as f32 * self.metrics.cell_width_f32()), px(0.0));
         Some(bounds)

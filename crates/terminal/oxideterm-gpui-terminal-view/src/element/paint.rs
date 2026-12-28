@@ -1605,6 +1605,7 @@ pub struct TerminalGhostTextSegment {
 /// Paints overlay text such as ghost text or an IME preedit with grapheme grid advances.
 pub(crate) fn paint_grid_text_run(
     run: &BatchedTextRun,
+    preedit: Option<&TerminalPreedit>,
     origin: gpui::Point<Pixels>,
     metrics: &TerminalMetrics,
     window: &mut Window,
@@ -1617,19 +1618,19 @@ pub(crate) fn paint_grid_text_run(
         );
     }
     prepare_terminal_cjk(&run.text, &run.style.font, cx);
-    for segment in ghost_text_grid_segments(&run.text) {
+    let mut paint = |text: SharedString, offset: usize, stride: usize| {
         let mut position = origin
             + point(
-                px((run.col + segment.col_offset) as f32 * metrics.cell_width_f32()),
+                px((run.col + offset) as f32 * metrics.cell_width_f32()),
                 px(run.row as f32 * metrics.line_height_f32()),
             );
         let mut style = run.style.clone();
-        style.len = segment.text.len();
+        style.len = text.len();
         let shaped = window.text_system().shape_line(
-            SharedString::from(segment.text),
+            text,
             metrics.font_size,
             &[style],
-            Some(px(segment.cell_stride as f32 * metrics.cell_width_f32())),
+            Some(px(stride as f32 * metrics.cell_width_f32())),
         );
         position.y = aligned_run_position_y(
             position.y,
@@ -1646,59 +1647,130 @@ pub(crate) fn paint_grid_text_run(
             window,
             cx,
         );
+    };
+    if let Some(preedit) = preedit {
+        for part in &preedit.segments {
+            let text = if part.bytes.len() == run.text.len() {
+                run.text.clone()
+            } else {
+                SharedString::from(run.text[part.bytes.clone()].to_owned())
+            };
+            paint(text, part.col_offset, part.stride.max(1));
+        }
+    } else {
+        for part in ghost_text_grid_segments(&run.text) {
+            paint(
+                SharedString::from(part.text),
+                part.col_offset,
+                part.cell_stride,
+            );
+        }
+    }
+}
+
+/// Widths are valid for one preedit value, regardless of caret-only updates.
+#[derive(Clone, Default)]
+pub struct TerminalPreedit {
+    text: zeroize::Zeroizing<String>,
+    ends: Vec<(usize, usize)>,
+    segments: Vec<GridSegment>,
+}
+
+#[derive(Clone)]
+struct GridSegment {
+    bytes: std::ops::Range<usize>,
+    col_offset: usize,
+    stride: usize,
+}
+
+impl std::ops::Deref for TerminalPreedit {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        self.text.as_str()
+    }
+}
+
+impl TerminalPreedit {
+    pub fn new(text: String) -> Self {
+        let mut value = Self {
+            text: zeroize::Zeroizing::new(text),
+            ..Self::default()
+        };
+        value.measure();
+        value
+    }
+
+    pub(crate) fn replace(&mut self, range: std::ops::Range<usize>, value: &str) {
+        self.text.replace_range(range, value);
+        self.measure();
+    }
+
+    fn measure(&mut self) {
+        self.ends.clear();
+        self.segments.clear();
+        let mut units = 0;
+        let mut cells = 0;
+        for (byte, grapheme) in self.text.grapheme_indices(true) {
+            let stride = grapheme.width();
+            units += grapheme.encode_utf16().count();
+            if let Some(last) = self.segments.last_mut()
+                && (stride == 0 || last.stride == 0 || last.stride == stride)
+            {
+                last.stride = last.stride.max(stride);
+                last.bytes.end = byte + grapheme.len();
+            } else {
+                self.segments.push(GridSegment {
+                    bytes: byte..byte + grapheme.len(),
+                    col_offset: cells,
+                    stride,
+                });
+            }
+            cells += stride;
+            self.ends.push((units, cells));
+        }
+    }
+
+    pub fn utf16_len(&self) -> usize {
+        self.ends.last().map_or(0, |&(units, _)| units)
+    }
+
+    pub fn cells_before(&self, offset: usize) -> usize {
+        if offset == 0 || self.ends.is_empty() {
+            return 0;
+        }
+        let last = self.ends.len() - 1;
+        if offset >= self.ends[last].0 {
+            return self.ends[last].1;
+        }
+        self.ends[self.ends.partition_point(|&(units, _)| units < offset)].1
     }
 }
 
 pub fn ghost_text_grid_segments(text: &str) -> Vec<TerminalGhostTextSegment> {
-    // GPUI can force one glyph advance for a shaped line, but terminal ghost
-    // text needs mixed advances: ASCII at one cell and CJK at two cells.
-    // Segmenting keeps every run on the terminal grid without touching normal
-    // terminal-buffer text rendering.
-    let mut segments = Vec::new();
-    let mut current_text = String::new();
-    let mut current_cells = 0;
-    let mut current_col_offset = 0;
-    let mut current_cell_stride = None;
+    let mut segments: Vec<TerminalGhostTextSegment> = Vec::new();
     let mut col_offset = 0;
-
     for grapheme in text.graphemes(true) {
-        let cell_stride = grapheme.width();
-        if cell_stride == 0 {
-            current_text.push_str(grapheme);
-            continue;
+        let stride = grapheme.width();
+        if let Some(last) = segments.last_mut()
+            && (stride == 0 || last.cell_stride == 0 || last.cell_stride == stride)
+        {
+            last.text.push_str(grapheme);
+            last.cells += stride;
+            last.cell_stride = last.cell_stride.max(stride);
+        } else {
+            segments.push(TerminalGhostTextSegment {
+                col_offset,
+                text: grapheme.to_owned(),
+                cells: stride,
+                cell_stride: stride,
+            });
         }
-
-        if current_cell_stride.is_none() {
-            current_col_offset = col_offset;
-            current_cell_stride = Some(cell_stride);
-        } else if current_cell_stride != Some(cell_stride) {
-            if !current_text.is_empty() {
-                segments.push(TerminalGhostTextSegment {
-                    col_offset: current_col_offset,
-                    text: std::mem::take(&mut current_text),
-                    cells: current_cells,
-                    cell_stride: current_cell_stride.unwrap_or(1),
-                });
-            }
-            current_col_offset = col_offset;
-            current_cell_stride = Some(cell_stride);
-            current_cells = 0;
-        }
-
-        current_text.push_str(grapheme);
-        current_cells += cell_stride;
-        col_offset += cell_stride;
+        col_offset += stride;
     }
-
-    if !current_text.is_empty() {
-        segments.push(TerminalGhostTextSegment {
-            col_offset: current_col_offset,
-            text: current_text,
-            cells: current_cells,
-            cell_stride: current_cell_stride.unwrap_or(1),
-        });
+    if let Some(last) = segments.last_mut() {
+        last.cell_stride = last.cell_stride.max(1);
     }
-
     segments
 }
 

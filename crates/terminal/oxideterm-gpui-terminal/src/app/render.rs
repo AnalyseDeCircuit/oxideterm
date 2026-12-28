@@ -891,7 +891,7 @@ impl Render for TerminalPane {
             self.metrics.clone(),
             self.theme.clone(),
             self.cursor_visible || cursor_layer.is_none(),
-            self.marked_text.clone(),
+            None,
             self.search_query.clone(),
             search_matches,
             self.selected_search_match,
@@ -905,6 +905,7 @@ impl Render for TerminalPane {
             }),
         )
         .cursor_layer(cursor_layer)
+        .preedit(self.marked_text.clone())
         .marked_text_caret(self.marked_text_caret_utf16)
         .theme_transition_colors(theme_transition_colors)
         .dilation_settle_row(dilation_settle_row)

@@ -251,7 +251,7 @@ impl Render for TerminalView {
             self.metrics.clone(),
             self.theme.clone(),
             self.cursor_visible,
-            self.composition.marked_text(),
+            None,
             None,
             self.search
                 .as_ref()
@@ -272,6 +272,7 @@ impl Render for TerminalView {
         .highlight_rules(self.highlights.rules.clone())
         .selection_highlight_query(self.selection_highlight())
         .precomputed_search_matches()
+        .preedit(self.composition.marked_text())
         .marked_text_caret(Some(self.composition.selection.end))
         .detect_file_paths_as_links(false)
         .layout_cache(self.layout.clone());

@@ -222,6 +222,7 @@ impl IntoIterator for SnapshotRows {
 
 #[derive(Debug)]
 pub struct TerminalSnapshotRowReuse {
+    pub(crate) grapheme_width: bool,
     pub(crate) reverse_video: bool,
     pub(crate) history: (u64, u64, u64),
     pub(crate) prefix: (u64, u64, usize),
@@ -295,6 +296,11 @@ impl std::fmt::Debug for TerminalLogicalContext {
 }
 
 impl TerminalSnapshot {
+    /// A composed viewport has no single negotiated terminal mode.
+    pub fn grapheme_width(&self) -> Option<bool> {
+        self.row_reuse.as_ref().map(|meta| meta.grapheme_width)
+    }
+
     /// Search covers retained history as well as the viewport. Synthetic
     /// snapshots cannot certify a content hit from visible cells alone.
     pub fn shares_content_with(&self, previous: &Self) -> bool {

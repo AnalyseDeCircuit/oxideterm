@@ -392,8 +392,8 @@ impl<H: 'static> TerminalElement<H> {
         Some(BatchedTextRun {
             row: self.snapshot.cursor_row,
             col: marked_col,
-            text: SharedString::from(text.clone()),
-            cells: marked_text_cells_before_utf16(text, usize::MAX).max(1),
+            text: SharedString::from(text.to_string()),
+            cells: text.cells_before(usize::MAX).max(1),
             style: canvas_marked_text_run(text, &self.theme, &self.metrics),
             custom_underline: None,
             fit: GridFit::Native,
@@ -404,7 +404,11 @@ impl<H: 'static> TerminalElement<H> {
     pub(super) fn composition_caret(&self, marked_text: &BatchedTextRun) -> Option<TerminalCursor> {
         let caret_cells = self
             .marked_text_caret_utf16
-            .map(|caret| marked_text_cells_before_utf16(&marked_text.text, caret))
+            .and_then(|caret| {
+                self.marked_text
+                    .as_ref()
+                    .map(|text| text.cells_before(caret))
+            })
             .unwrap_or(marked_text.cells);
         // A bar keeps preedit glyphs readable when the IME caret sits between
         // composed characters, independent of the program's grid cursor shape.

@@ -658,7 +658,7 @@ pub struct TerminalPane {
     input_locked: bool,
     shell_ide_preparing: bool,
     shell_ide_progress: Option<(String, Option<f32>)>,
-    marked_text: Option<String>,
+    marked_text: Option<Arc<TerminalPreedit>>,
     /// IME caret inside `marked_text`, in UTF-16 units; only read while composing.
     marked_text_caret_utf16: Option<usize>,
     privilege_prompt_inline_hint: Option<String>,
@@ -6602,7 +6602,11 @@ impl TerminalPane {
         selected_range_utf16: Option<Range<usize>>,
         cx: &mut Context<Self>,
     ) {
-        self.marked_text = (!text.is_empty()).then(|| text.to_string());
+        if text.is_empty() {
+            self.marked_text = None;
+        } else if self.marked_text.as_ref().is_none_or(|old| &old[..] != text) {
+            self.marked_text = Some(Arc::new(TerminalPreedit::new(text.to_owned())));
+        }
         if self.marked_text.is_some() {
             self.invalidate_drop_fallback_state();
         }
@@ -6616,7 +6620,7 @@ impl TerminalPane {
     fn marked_text_cells_before_utf16(&self, utf16_offset: usize) -> usize {
         self.marked_text
             .as_deref()
-            .map_or(0, |text| marked_text_cells_before_utf16(text, utf16_offset))
+            .map_or(0, |text| text.cells_before(utf16_offset))
     }
 
     fn clear_marked_text(&mut self, cx: &mut Context<Self>) {
@@ -6626,9 +6630,7 @@ impl TerminalPane {
     }
 
     fn marked_text_range(&self) -> Option<Range<usize>> {
-        self.marked_text
-            .as_ref()
-            .map(|text| 0..text.encode_utf16().count())
+        self.marked_text.as_ref().map(|text| 0..text.utf16_len())
     }
 
     fn observe_host_window(

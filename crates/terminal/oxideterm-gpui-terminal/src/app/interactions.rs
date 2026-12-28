@@ -14,7 +14,7 @@ use oxideterm_terminal::{
     TermMode, TerminalEditorApplication, TerminalEditorClipboardOperation, TerminalRow,
     TerminalSearchMatch, TerminalSnapshot,
 };
-use oxideterm_terminal_unicode::visual_line_for_row;
+use oxideterm_terminal_unicode::visual_line_for_row_if_bidi;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 use zeroize::Zeroizing;
@@ -1010,7 +1010,7 @@ impl TerminalPane {
             for row in lines.iter().rev() {
                 start -= 1;
                 let mut trailing = true;
-                for cell in row.cells.iter().rev() {
+                for (_, cell) in row.text_cells().rev() {
                     for c in std::iter::once(cell.ch)
                         .chain(cell.zerowidth().chars())
                         .rev()
@@ -1624,8 +1624,8 @@ impl TerminalPane {
         let logical_col = painted
             .lines
             .get(row)
-            .map(visual_line_for_row)
-            .filter(|line| line.has_bidi)
+            .filter(|_| self.settings.bidi_enabled)
+            .and_then(visual_line_for_row_if_bidi)
             .map(|line| line.logical_col_for_visual_col(col))
             .unwrap_or(col);
 
@@ -3572,13 +3572,6 @@ fn active_input_cursor_move(
 
     let cursor_offset = grid_offset_from_block_start(snapshot.cursor_row, cursor_col, start, width);
     let raw_target_offset = grid_offset_from_block_start(target.row, target_col, start, width);
-    if let Some(state) = input_state
-        && let Some(range) =
-            active_command_visible_range(Some(state), cursor_offset, start, end, width)
-    {
-        let target_offset = raw_target_offset.clamp(range.start, range.end);
-        return tracked_command_cursor_move(state, target_offset, range.start);
-    }
 
     Some(FreeTypeCursorMove::new(
         visible_input_cursor_delta(
@@ -3590,24 +3583,34 @@ fn active_input_cursor_move(
     ))
 }
 
+// Readline can print a real space instead of letting the terminal wrap a
+// wide glyph. Without the input buffer this is ambiguous, unlike grid padding.
+fn possible_readline_padding(snapshot: &TerminalSnapshot, index: usize) -> bool {
+    let row = &snapshot.lines[index];
+    row.wrapped
+        && row.cells.last().is_some_and(|cell| {
+            cell.ch == ' '
+                && cell.zerowidth().is_empty()
+                && cell.sized().is_none()
+                && !cell.style_origin.leading_wide_spacer()
+        })
+        && !row.cells.iter().rev().nth(1).is_some_and(|cell| cell.wide)
+        && snapshot
+            .lines
+            .get(index + 1)
+            .and_then(|next| next.cells.first())
+            .is_some_and(|cell| cell.wide)
+}
+
 fn visible_input_cursor_delta(snapshot: &TerminalSnapshot, from: usize, to: usize) -> isize {
     let width = snapshot.cols.max(1);
     let steps = (from.min(to)..from.max(to))
         .filter(|offset| {
             let col = offset % width;
             let row = &snapshot.lines[offset / width];
-            // Readline can paint a margin space before wrapping a wide glyph;
-            // neither that padding nor a wide glyph's second cell is a key step.
-            let wide_wrap_padding = col + 1 == width
-                && row.wrapped
-                && row.cells.get(col).is_some_and(|cell| cell.ch == ' ')
-                && snapshot
-                    .lines
-                    .get(offset / width + 1)
-                    .and_then(|next| next.cells.first())
-                    .is_some_and(|cell| cell.wide);
-            !wide_wrap_padding
+            !row.cells.get(col).is_some_and(|cell| cell.is_padding())
                 && (col == 0 || !row.cells.get(col - 1).is_some_and(|cell| cell.wide))
+                && (col + 1 != width || !possible_readline_padding(snapshot, offset / width))
         })
         .count() as isize;
     if to < from { -steps } else { steps }
@@ -3623,8 +3626,8 @@ fn visible_input_end(snapshot: &TerminalSnapshot, start: usize, end: usize) -> u
                 .get(offset / width)?
                 .cells
                 .get(offset % width)?;
-            (cell.ch != ' ' || !cell.zerowidth().is_empty())
-                .then_some((offset + if cell.wide { 2 } else { 1 }).min(end))
+            (!cell.is_padding() && (cell.ch != ' ' || !cell.zerowidth().is_empty()))
+                .then_some((offset + cell.span()).min(end))
         })
         .unwrap_or(start)
 }
@@ -3703,40 +3706,18 @@ fn active_input_command_target_index(
         return None;
     }
     let width = snapshot.cols.max(1);
-    let cursor_col = snapshot.cursor_col.min(width.saturating_sub(1));
-    let target_col = target.col.min(width.saturating_sub(1));
-    if let Some(range) =
-        active_command_visible_range_from_viewport_cursor(snapshot, input_state, cursor_col, width)
-        && viewport_offset_is_inside_range_row(target.row, range, width)
-    {
-        let raw_target_offset = viewport_grid_offset(target.row, target_col, width);
-        let target_offset = raw_target_offset.clamp(range.start, range.end);
-        return Some(command_cursor_index_for_cell(
-            &input_state.value,
-            target_offset.saturating_sub(range.start),
-        ));
+    let raw = viewport_grid_offset(target.row, target.col.min(width - 1), width);
+    let (range, [index]) = command_positions(snapshot, input_state, [raw])?;
+    if !viewport_offset_is_inside_range_row(target.row, range, width) {
+        let (first, last) = active_input_block_bounds(snapshot)?;
+        if !(first..=last).contains(&target.row)
+            || range.start < first * width
+            || range.end > (last + 1) * width
+        {
+            return None;
+        }
     }
-
-    let (block_start, block_end) = active_input_block_bounds(snapshot)?;
-    if !(block_start..=block_end).contains(&target.row) {
-        return None;
-    }
-    let cursor_offset =
-        grid_offset_from_block_start(snapshot.cursor_row, cursor_col, block_start, width);
-    let range = active_command_visible_range(
-        Some(input_state),
-        cursor_offset,
-        block_start,
-        block_end,
-        width,
-    )?;
-    let raw_target_offset =
-        grid_offset_from_block_start(target.row, target_col, block_start, width);
-    let target_offset = raw_target_offset.clamp(range.start, range.end);
-    Some(command_cursor_index_for_cell(
-        &input_state.value,
-        target_offset.saturating_sub(range.start),
-    ))
+    Some(index)
 }
 
 fn active_input_block_bounds(snapshot: &TerminalSnapshot) -> Option<(usize, usize)> {
@@ -3768,33 +3749,6 @@ fn active_input_block_bounds(snapshot: &TerminalSnapshot) -> Option<(usize, usiz
     Some((start, end))
 }
 
-fn active_command_visible_range_from_viewport_cursor(
-    snapshot: &TerminalSnapshot,
-    input_state: &TerminalAutosuggestInputState,
-    cursor_col: usize,
-    width: usize,
-) -> Option<ActiveCommandVisibleRange> {
-    // The input tracker can prove the command span even when the terminal
-    // snapshot only marks the cursor row as active input.
-    if input_state.cursor_index > input_state.value.len()
-        || !input_state.value.is_char_boundary(input_state.cursor_index)
-    {
-        return None;
-    }
-
-    let cursor_offset = viewport_grid_offset(snapshot.cursor_row, cursor_col, width);
-    let prefix_width = terminal_text_display_width(&input_state.value[..input_state.cursor_index]);
-    let command_width = terminal_text_display_width(&input_state.value);
-    let start = cursor_offset.checked_sub(prefix_width)?;
-    let end = start.saturating_add(command_width);
-    let viewport_cell_count = snapshot.rows.saturating_mul(width);
-    if end > viewport_cell_count {
-        return None;
-    }
-
-    Some(ActiveCommandVisibleRange { start, end })
-}
-
 fn viewport_grid_offset(row: usize, col: usize, width: usize) -> usize {
     row.saturating_mul(width).saturating_add(col)
 }
@@ -3821,35 +3775,148 @@ struct ActiveCommandVisibleRange {
     end: usize,
 }
 
-fn active_command_visible_range(
-    input_state: Option<&TerminalAutosuggestInputState>,
-    cursor_offset: usize,
-    block_start: usize,
-    block_end: usize,
-    width: usize,
-) -> Option<ActiveCommandVisibleRange> {
-    let state = input_state?;
-    if state.cursor_index > state.value.len() || !state.value.is_char_boundary(state.cursor_index) {
-        return None;
+// Match the echoed command from the cursor outwards. A shell editing step can
+// span multiple codepoint cells; the occupied columns come from the actual grid.
+fn command_positions<const N: usize>(
+    snapshot: &TerminalSnapshot,
+    state: &TerminalAutosuggestInputState,
+    targets: [usize; N],
+) -> Option<(ActiveCommandVisibleRange, [usize; N])> {
+    let width = snapshot.cols.max(1);
+    let cursor = viewport_grid_offset(
+        snapshot.cursor_row,
+        snapshot.cursor_col.min(width - 1),
+        width,
+    );
+    let limit = snapshot.rows.saturating_mul(width);
+    let prefix = state.value.get(..state.cursor_index)?;
+    let suffix = state.value.get(state.cursor_index..)?;
+    let mut indices = [0; N];
+    let mut start = cursor;
+    let mut end = cursor;
+    let mut hit = |left: usize, right: usize, byte: usize, len: usize| {
+        for (index, target) in indices.iter_mut().zip(targets) {
+            if left <= target && target < right {
+                *index = if target - left < right - target {
+                    byte
+                } else {
+                    byte + len
+                };
+            }
+        }
+    };
+    let cell_at = |offset: usize| {
+        snapshot
+            .lines
+            .get(offset / width)?
+            .cells
+            .get(offset % width)
+    };
+    let policy = snapshot.grapheme_width();
+    let estimate = |cluster: &str| -> usize {
+        if cluster.is_ascii() {
+            return cluster.len();
+        }
+        if policy == Some(false) {
+            cluster
+                .chars()
+                .filter_map(unicode_width::UnicodeWidthChar::width)
+                .sum()
+        } else {
+            cluster.width().min(2)
+        }
+    };
+    let mut echoed = true;
+    for (byte, cluster) in prefix.grapheme_indices(true).rev() {
+        let right = start;
+        let mut rest = cluster;
+        while echoed && !rest.is_empty() {
+            let Some(offset) = start.checked_sub(1) else {
+                echoed = false;
+                break;
+            };
+            let Some(cell) = cell_at(offset) else {
+                echoed = false;
+                break;
+            };
+            start = offset;
+            if cell.is_padding()
+                || (offset % width != 0 && cell_at(offset - 1).is_some_and(|c| c.wide))
+            {
+                continue;
+            }
+            let Some(left) = rest
+                .strip_suffix(cell.zerowidth())
+                .and_then(|v| v.strip_suffix(cell.ch))
+            else {
+                echoed = false;
+                break;
+            };
+            rest = left;
+        }
+        if !echoed {
+            if policy.is_none() {
+                break;
+            }
+            start = right.checked_sub(estimate(cluster))?;
+        }
+        hit(start, right, byte, cluster.len());
     }
-
-    let prefix_width = terminal_text_display_width(&state.value[..state.cursor_index]);
-    let command_width = terminal_text_display_width(&state.value);
-    let start = cursor_offset.checked_sub(prefix_width)?;
-    let end = start.saturating_add(command_width);
-    let block_cell_count = block_end
-        .saturating_sub(block_start)
-        .saturating_add(1)
-        .saturating_mul(width);
-    if end > block_cell_count {
-        return None;
+    let prefix_echoed = echoed;
+    if echoed || policy.is_some() {
+        echoed = true;
+        for (byte, cluster) in suffix.grapheme_indices(true) {
+            let mut rest = cluster;
+            let left = end;
+            while echoed && !rest.is_empty() {
+                let Some(cell) = cell_at(end) else {
+                    echoed = false;
+                    break;
+                };
+                if cell.is_padding() {
+                    end += 1;
+                    continue;
+                }
+                let Some(right) = rest
+                    .strip_prefix(cell.ch)
+                    .and_then(|v| v.strip_prefix(cell.zerowidth()))
+                else {
+                    echoed = false;
+                    break;
+                };
+                rest = right;
+                end += cell.span();
+            }
+            if !echoed {
+                if policy.is_none() {
+                    break;
+                }
+                end = left.checked_add(estimate(cluster))?;
+            }
+            hit(left, end, byte + state.cursor_index, cluster.len());
+        }
     }
-
-    Some(ActiveCommandVisibleRange { start, end })
+    if policy.is_none() && (!prefix_echoed || !echoed) {
+        // A composed viewport without an authoritative echo has no mode stamp.
+        start = cursor.checked_sub(terminal_text_display_width(prefix))?;
+        end = cursor.checked_add(terminal_text_display_width(suffix))?;
+        indices =
+            targets.map(|t| command_cursor_index_for_cell(&state.value, t.saturating_sub(start)));
+    } else {
+        for (index, target) in indices.iter_mut().zip(targets) {
+            if target >= end {
+                *index = state.value.len();
+            }
+        }
+    }
+    (end <= limit).then_some((ActiveCommandVisibleRange { start, end }, indices))
 }
 
 fn terminal_text_display_width(text: &str) -> usize {
-    UnicodeWidthStr::width(text)
+    if text.is_ascii() {
+        return text.len();
+    }
+    text.graphemes(true).map(UnicodeWidthStr::width).sum()
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -3871,19 +3938,6 @@ enum FreeTypeCursorBoundary {
     CommandEnd,
 }
 
-fn tracked_command_cursor_move(
-    state: &TerminalAutosuggestInputState,
-    target_offset: usize,
-    command_start_offset: usize,
-) -> Option<FreeTypeCursorMove> {
-    // Arrow keys move through the remote line editor by logical characters, not
-    // terminal cells. Convert the clicked cell back to a command string boundary
-    // before deciding how many key presses to send.
-    let target_cell = target_offset.saturating_sub(command_start_offset);
-    let target_index = command_cursor_index_for_cell(&state.value, target_cell);
-    command_cursor_move_to_index(state, target_index)
-}
-
 fn command_cursor_move_to_index(
     input_state: &TerminalAutosuggestInputState,
     target_index: usize,
@@ -3902,13 +3956,16 @@ fn command_cursor_move_to_index(
 }
 
 fn command_cursor_index_for_cell(text: &str, target_cell: usize) -> usize {
+    if text.is_ascii() {
+        return target_cell.min(text.len());
+    }
     let mut cell_cursor = 0usize;
     for (byte_index, grapheme) in text.grapheme_indices(true) {
         if target_cell <= cell_cursor {
             return byte_index;
         }
 
-        let width = UnicodeWidthStr::width(grapheme);
+        let width = grapheme.width();
         let next_cell_cursor = cell_cursor.saturating_add(width);
         if target_cell < next_cell_cursor {
             // Wide cells and composed graphemes do not have a legal cursor stop
@@ -3937,8 +3994,15 @@ fn free_type_selection_delete_bytes(
     input_state: &TerminalAutosuggestInputState,
     mode: TermMode,
 ) -> Option<Vec<u8>> {
-    let (start_index, end_index) =
-        free_type_selection_command_range(snapshot, selection, input_state)?;
+    let range = free_type_selection_command_range(snapshot, selection, input_state)?;
+    command_delete_bytes(input_state, range, mode)
+}
+
+fn command_delete_bytes(
+    input_state: &TerminalAutosuggestInputState,
+    (start_index, end_index): (usize, usize),
+    mode: TermMode,
+) -> Option<Vec<u8>> {
     if start_index >= end_index {
         return None;
     }
@@ -3975,9 +4039,9 @@ fn free_type_selection_cut_payload(
     input_state: &TerminalAutosuggestInputState,
     mode: TermMode,
 ) -> Option<(String, Vec<u8>)> {
-    let text = free_type_selected_command_text(snapshot, selection, input_state)?;
-    let bytes = free_type_selection_delete_bytes(snapshot, selection, input_state, mode)?;
-    Some((text, bytes))
+    let range = free_type_selection_command_range(snapshot, selection, input_state)?;
+    let bytes = command_delete_bytes(input_state, range, mode)?;
+    Some((input_state.value[range.0..range.1].to_owned(), bytes))
 }
 
 fn free_type_selection_move_bytes(
@@ -4081,19 +4145,9 @@ pub(super) fn terminal_prompt_input(
     let mut text = Zeroizing::new(String::new());
     for index in first_row..=last_row {
         let row = snapshot.lines.get(index)?;
-        if !row.active_input || (index < last_row && !row.wrapped) {
-            return None;
-        }
-        if index < last_row
-            && row.cells.last().is_some_and(|cell| cell.ch == ' ')
-            && snapshot
-                .lines
-                .get(index + 1)?
-                .cells
-                .first()
-                .is_some_and(|cell| cell.wide)
+        if !row.active_input
+            || (index < last_row && (!row.wrapped || possible_readline_padding(snapshot, index)))
         {
-            // The paint snapshot cannot distinguish a wide-wrap spacer from a typed space.
             return None;
         }
         let begin = if index == first_row { start.column } else { 0 };
@@ -4105,12 +4159,17 @@ pub(super) fn terminal_prompt_input(
         let mut column = begin;
         while column < end {
             let cell = row.cells.get(column)?;
-            if cell.ch.is_control() || (cell.wide && column + 1 >= end) {
+            if cell.is_padding() {
+                column += 1;
+                continue;
+            }
+            let span = cell.span();
+            if cell.ch.is_control() || column + span > end {
                 return None;
             }
             text.push(cell.ch);
             text.push_str(cell.zerowidth());
-            column += if cell.wide { 2 } else { 1 };
+            column += span;
         }
     }
     (text.chars().count() <= TERMINAL_FREE_TYPE_MAX_CURSOR_STEPS).then_some(text)
@@ -4206,31 +4265,19 @@ fn free_type_selection_command_range(
 
     let (block_start, block_end) = active_input_block_bounds(snapshot)?;
     let width = snapshot.cols.max(1);
-    let cursor_col = snapshot.cursor_col.min(width.saturating_sub(1));
-    let cursor_offset =
-        grid_offset_from_block_start(snapshot.cursor_row, cursor_col, block_start, width);
-    let command_range = active_command_visible_range(
-        Some(input_state),
-        cursor_offset,
-        block_start,
-        block_end,
-        width,
-    )?;
     let (selection_start, selection_end) = selection.normalized();
-    let start_offset = selection_point_offset(snapshot, selection_start, block_start, width)?;
-    let end_offset =
-        selection_point_offset(snapshot, selection_end, block_start, width)?.saturating_add(1);
-    let start_offset = start_offset.clamp(command_range.start, command_range.end);
-    let end_offset = end_offset.clamp(command_range.start, command_range.end);
-    if start_offset >= end_offset {
+    let base = block_start * width;
+    let start = base + selection_point_offset(snapshot, selection_start, block_start, width)?;
+    let end = base + selection_point_offset(snapshot, selection_end, block_start, width)? + 1;
+    let (range, [first, last]) = command_positions(snapshot, input_state, [start, end])?;
+    if range.start < base
+        || range.end > (block_end + 1) * width
+        || start >= range.end
+        || end <= range.start
+    {
         return None;
     }
-
-    let start_index =
-        command_cursor_index_for_cell(&input_state.value, start_offset - command_range.start);
-    let end_index =
-        command_cursor_index_for_cell(&input_state.value, end_offset - command_range.start);
-    Some((start_index.min(end_index), start_index.max(end_index)))
+    Some((first.min(last), first.max(last)))
 }
 
 fn selection_point_offset(
@@ -4348,7 +4395,7 @@ fn snapshot_text_from_rows(rows: &[TerminalRow]) -> String {
             out.push('\n');
         }
         let start = out.len();
-        for cell in row.cells.iter() {
+        for (_, cell) in row.text_cells() {
             out.push(cell.ch);
             out.push_str(cell.zerowidth());
         }
@@ -4363,7 +4410,7 @@ fn privilege_prompt_text_from_snapshot(snapshot: &TerminalSnapshot) -> String {
     };
 
     if !cursor_row.active_input {
-        return cursor_row.text().trim_end().to_string();
+        return snapshot_text_from_rows(std::slice::from_ref(cursor_row));
     }
 
     let mut start = snapshot.cursor_row;
@@ -4854,7 +4901,7 @@ mod tests {
                 ("$ abc\u{1b}[5D", None),
                 ("$ abc\u{1b}[?25l", None),
                 ("$ abc\u{1b}[2;1H", None),
-                ("$ 123456789设置", None),
+                ("$ 123456789设置", Some("123456789设置")),
             ] {
                 let mut terminal = pane.terminal.lock();
                 terminal.feed_recording_output(b"\x1b[?25h\x1b[2J\x1b[3J\x1b[H");
