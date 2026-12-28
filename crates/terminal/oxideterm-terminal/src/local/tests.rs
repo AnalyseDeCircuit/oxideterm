@@ -1662,7 +1662,8 @@ wait"#;
                 integration.advance(&mut parser, &mut term, chunk, |event| {
                     if let TerminalEvent::CommandMark(event) = event {
                         match event {
-                            TerminalCommandMarkEvent::Created(mark) => projected.push(mark),
+                            TerminalCommandMarkEvent::Bookmark(mark)
+                            | TerminalCommandMarkEvent::Created(mark) => projected.push(mark),
                             TerminalCommandMarkEvent::Closed(mark) => {
                                 let existing = projected
                                     .iter_mut()
@@ -1794,6 +1795,44 @@ wait"#;
     }
 
     #[test]
+    fn osc_prompt_fragments_quoted_commands_and_bookmarks_do_not_forge_execution() {
+        let size = TerminalSize {
+            cols: 80,
+            rows: 8,
+            cell_width: 8,
+            cell_height: 17,
+        };
+        let mut term = Term::new(Config::default(), &size, VoidListener);
+        let mut parser = TerminalParser::new();
+        let mut integration = crate::shell_integration::TerminalShellIntegration::default();
+        let mut events = Vec::new();
+        let data =
+            b"\x1b]133;N\x07$ \x1b]133;B\x07echo ok\x1b]133;P;k=r\x07RIGHT\x1b]133;B\x07\r\n\
+            \x1b]133;C\x07ok\r\n\x1b]133;D;0\x07\x1b]1337;SetMark\x07\
+            \x1b]133;P;k=i\x07$ \x1b]133;B\x07ignored\r\n\x1b]133;C;cmdline=echo\\ hello\x1b\\\
+            \x1b]133;D;7\x07\x1b]1337;SetUserVar=build=Y2k=\x07";
+        for byte in data.chunks(1) {
+            integration.advance(&mut parser, &mut term, byte, |e| events.push(e));
+        }
+        let commands = events
+            .iter()
+            .filter_map(|event| match event {
+                TerminalEvent::CommandMark(crate::TerminalCommandMarkEvent::Closed(mark)) => {
+                    Some((mark.command.as_deref(), mark.exit_code))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            commands,
+            [(Some("echo ok"), Some(0)), (Some("echo hello"), Some(7))]
+        );
+        assert!(events.iter().any(|e| matches!(e, TerminalEvent::CommandMark(
+            crate::TerminalCommandMarkEvent::Bookmark(mark)) if mark.command.is_none() && mark.start_line == 2)));
+        assert!(events.iter().any(|e| matches!(e, TerminalEvent::ShellProperty(k,v) if k=="user.build" && v.as_str()=="ci")));
+    }
+
+    #[test]
     fn shell_integration_cwd_protocols_emit_metadata_without_visible_payloads() {
         let size = TerminalSize {
             cols: 80,
@@ -1802,6 +1841,10 @@ wait"#;
             cell_height: 17,
         };
         let cases = [
+            ("Kitty literal directory", "\x1b]7;kitty-shell-cwd://box/tmp/100% ready\x1b\\", "/tmp/100% ready", Some("box")),
+            ("Windows Terminal", "\x1b]9;9;\"C:\\Users\\A;B\"\x07", "C:\\Users\\A;B", None),
+            ("VS Code escaped directory", "\x1b]633;P;Cwd=C:\\\\A\\x3bB\x07", "C:\\A;B", None),
+            ("iTerm host and cwd", "\x1b]1337;RemoteHost=dev@box\x07\x1b]1337;CurrentDir=/tmp\x07","/tmp",Some("box")),
             (
                 "OSC 7 URI",
                 "\x1b]7;file://build-host/home/dev/Oxide%20Term\x07",
@@ -2097,7 +2140,9 @@ wait"#;
     fn terminal_recording_bytes_exclude_private_osc_across_chunks() {
         for terminator in ["\x07", "\x1b\\"] {
             let input = format!(
-                "before\x1b]7719;v=3;kind=editor-clipboard;app=vim;op=copy;data=%73%65%63%72%65%74{terminator}after\x1b]0;title\x07"
+                "before\x1b]7719;v=3;kind=editor-clipboard;app=vim;op=copy;data=%73%65%63%72%65%74{terminator}\
+                \x1b]1337;SetUserVar=test=YWJj{terminator}\x1b]633;E;echo;nonce{terminator}\
+                \x1b]633;P;Prompt=test{terminator}\x1b]133;C;cmdline=echo{terminator}after\x1b]0;title\x07"
             );
             for split in 0..=input.len() {
                 let size = TerminalSize {

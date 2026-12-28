@@ -61,12 +61,22 @@ impl std::ops::DerefMut for TerminalCell {
 }
 
 /// Heap-backed metadata omitted from the common single-codepoint, non-hyperlink cell.
-#[derive(Clone, Debug, Default, Hash, PartialEq, Eq)]
+#[derive(Clone, Default, Hash, PartialEq, Eq)]
 pub struct TerminalCellExtra {
     pub sized: Option<oxideterm_terminal_attributes::SizedCell>,
     zerowidth: String,
     hyperlink: Option<String>,
+    hyperlink_id: Option<Box<str>>,
     underline_color: Option<TerminalColor>,
+}
+
+impl std::fmt::Debug for TerminalCellExtra {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TerminalCellExtra")
+            .field("hyperlink", &self.hyperlink.is_some())
+            .field("underline_color", &self.underline_color)
+            .finish_non_exhaustive()
+    }
 }
 
 impl TerminalCell {
@@ -124,6 +134,14 @@ impl TerminalCell {
         self.extra().and_then(|extra| extra.hyperlink.as_deref())
     }
 
+    pub fn hyperlink_id(&self) -> Option<&str> {
+        self.extra().and_then(|extra| extra.hyperlink_id.as_deref())
+    }
+
+    pub fn set_hyperlink_id(&mut self, id: &str) {
+        self.update_extra(|extra| extra.hyperlink_id = Some(id.into()));
+    }
+
     pub fn underline_color(&self) -> Option<TerminalColor> {
         self.extra().and_then(|extra| extra.underline_color)
     }
@@ -145,6 +163,7 @@ impl TerminalCell {
                 sized: None,
                 zerowidth,
                 hyperlink,
+                hyperlink_id: None,
                 underline_color,
             }));
         }
@@ -177,7 +196,10 @@ impl TerminalCell {
     }
 
     pub fn set_hyperlink(&mut self, hyperlink: Option<String>) {
-        self.update_extra(|extra| extra.hyperlink = hyperlink);
+        self.update_extra(|extra| {
+            extra.hyperlink = hyperlink;
+            extra.hyperlink_id = None;
+        });
     }
 
     pub fn set_underline_color(&mut self, underline_color: Option<TerminalColor>) {
@@ -620,6 +642,7 @@ impl TerminalRow {
                         i.hash(&mut hash);
                         extra.zerowidth.hash(&mut hash);
                         extra.hyperlink.hash(&mut hash);
+                        extra.hyperlink_id.hash(&mut hash);
                     }
                 }
                 origins = (origins << 8) | u128::from(cell.style_origin.0);

@@ -322,6 +322,8 @@ pub trait Handler {
 
     /// Set an indexed color value.
     fn set_color(&mut self, _: usize, _: Rgb) {}
+    fn special_color_mode(&mut self, _slot: u8, _enabled: bool) {}
+    fn kitty_colors(&mut self, _fields: &[&[u8]], _bell: bool) {}
 
     /// Respond to a color query escape sequence.
     fn dynamic_color_sequence(&mut self, _: String, _: usize, _: &str) {}
@@ -348,6 +350,7 @@ pub trait Handler {
     fn text_area_size_pixels(&mut self) {}
 
     fn cell_size_pixels(&mut self) {}
+    fn report_iterm_cell(&mut self, _terminator: &str) {}
 
     /// Report text area size in characters.
     fn text_area_size_chars(&mut self) {}

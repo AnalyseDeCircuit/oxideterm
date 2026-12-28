@@ -13,7 +13,6 @@ use crate::{
     GraphicsOptions, TermMode, TerminalGraphicsState, TerminalPalette, TerminalSize,
     TerminalSnapshot,
     convert::{incremental_snapshot_from_term, snapshot_consuming_damage},
-    palette::color_for_alacritty_request,
     size::window_size,
 };
 
@@ -43,7 +42,6 @@ impl EventListener for Listener {
 impl Listener {
     fn drain(
         &self,
-        term: &Term<Self>,
         size: TerminalSize,
         palette: &TerminalPalette,
         out: &mut TerminalEmulatorEvents,
@@ -54,11 +52,8 @@ impl Listener {
             out.push(match event {
                 Event::PtyWriteC1(bytes) => Output::PtyWrite(Zeroizing::new(bytes)),
                 Event::PtyWrite(text) => reply(text),
-                Event::ColorRequest(index, format) => reply(format(color_for_alacritty_request(
-                    index,
-                    palette,
-                    term.colors(),
-                ))),
+                Event::ColorBatch(batch) => reply(palette.color_batch_reply(&batch)),
+                Event::ColorRequest(index, format) => reply(format(palette.base_color(index))),
                 Event::ColorSchemeRequest => reply(palette.color_scheme_report().to_owned()),
                 Event::TextAreaSizeRequest(format) => reply(format(window_size(size))),
                 Event::Title(text) => Output::Title(Zeroizing::new(text)),
@@ -119,8 +114,7 @@ impl TerminalEmulator {
         if timed_out {
             self.dispatch(Input::Flush, &mut out);
         }
-        self.listener
-            .drain(&self.term, self.size, &self.palette, &mut out);
+        self.listener.drain(self.size, &self.palette, &mut out);
         self.dispatch(Input::Bytes(bytes), &mut out);
         if redraw
             && !out
@@ -166,7 +160,7 @@ impl TerminalEmulator {
                         term,
                         oxideterm_terminal_engine::ShellInput::new(bytes, None, proof),
                     );
-                    self.listener.drain(term, self.size, &self.palette, out);
+                    self.listener.drain(self.size, &self.palette, out);
                 }
                 Dispatch::Flush { parser, term } => {
                     parser.stop_sync(term);
@@ -193,8 +187,7 @@ impl TerminalEmulator {
         self.size = grid_size(size);
         self.term.resize_with_area(self.size, area);
         let mut out = Vec::new();
-        self.listener
-            .drain(&self.term, self.size, &self.palette, &mut out);
+        self.listener.drain(self.size, &self.palette, &mut out);
         for bytes in self.engine.sync_graphics(&mut self.graphics) {
             out.push(TerminalEmulatorEvent::PtyWrite(Zeroizing::new(bytes)));
         }
@@ -204,8 +197,7 @@ impl TerminalEmulator {
     pub fn scroll_display(&mut self, delta: i32) -> TerminalEmulatorEvents {
         self.term.scroll_display(Scroll::Delta(delta));
         let mut out = Vec::new();
-        self.listener
-            .drain(&self.term, self.size, &self.palette, &mut out);
+        self.listener.drain(self.size, &self.palette, &mut out);
         out
     }
 

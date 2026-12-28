@@ -1364,6 +1364,7 @@ pub(super) fn paint_cached_text_runs_in_layer<'a>(
     runs: &'a [TerminalRowTextRun],
     scratch: &mut FrameRunCache<'a>,
     hover: &[std::ops::Range<usize>],
+    selection: Option<(&[TerminalRect], Hsla)>,
     origin: gpui::Point<Pixels>,
     metrics: &TerminalMetrics,
     glyph_edge_mode: gpui::GlyphEdgeEnhancement,
@@ -1390,7 +1391,8 @@ pub(super) fn paint_cached_text_runs_in_layer<'a>(
                 live_terminal_background,
             )
         });
-        let mut paint = |window: &mut Window| {
+        let mut paint_slice = |window: &mut Window, selected: Option<Hsla>| {
+            let live_color = selected.unwrap_or(live_color);
             if let Some(block) = &run.sized {
                 // Each row clips its own slice. Scrolling the anchor into history
                 // cannot orphan or double-paint the bottom of a tall glyph.
@@ -1530,7 +1532,7 @@ pub(super) fn paint_cached_text_runs_in_layer<'a>(
                 .iter()
                 .filter(|span| span.start < end && span.end > run.col)
                 .peekable();
-            if spans.peek().is_none() {
+            if selected.is_some() || spans.peek().is_none() {
                 paint_grid_run(
                     base,
                     origin,
@@ -1591,6 +1593,39 @@ pub(super) fn paint_cached_text_runs_in_layer<'a>(
                 at = span.end;
             }
             piece(at, end, base);
+        };
+        let mut paint = |window: &mut Window| {
+            let Some((rects, color)) = selection else {
+                return paint_slice(window, None);
+            };
+            let end = run.col + run.cells;
+            let mut at = run.col;
+            let mut slice = |left, right, selected, window: &mut Window| {
+                if left >= right {
+                    return;
+                }
+                let bounds = grid_span_bounds(origin, metrics, row, left, right - left, window);
+                window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+                    paint_slice(window, selected)
+                });
+            };
+            for rect in rects {
+                if rect.col >= end {
+                    break;
+                }
+                let stop = (rect.col + rect.cells).min(end);
+                if stop <= at {
+                    continue;
+                }
+                slice(at, rect.col, None, window);
+                slice(at.max(rect.col), stop, Some(color), window);
+                at = stop;
+            }
+            if at == run.col {
+                paint_slice(window, None);
+            } else {
+                slice(at, end, None, window);
+            }
         };
         if run.effects & 3 != 0
             && let Some(clock) = &blink[usize::from(run.effects & 2 != 0)]

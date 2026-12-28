@@ -11,7 +11,7 @@ use log::debug;
 
 use super::{CursorShape, Handler, NamedColor, Rgb};
 
-#[derive(Debug, PartialEq, Eq, Hash)]
+#[derive(PartialEq, Eq, Hash)]
 pub struct Hyperlink {
     /// Identifier for the given hyperlink.
     pub id: Option<String>,
@@ -19,15 +19,86 @@ pub struct Hyperlink {
     pub uri: String,
 }
 
+impl std::fmt::Debug for Hyperlink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Hyperlink([redacted])")
+    }
+}
+
 /// Parse colors in XParseColor format.
-pub(super) fn xparse_color(color: &[u8]) -> Option<Rgb> {
+pub(crate) fn xparse_color(color: &[u8]) -> Option<Rgb> {
     if !color.is_empty() && color[0] == b'#' {
         parse_legacy_color(&color[1..])
     } else if color.len() >= 4 && &color[..4] == b"rgb:" {
         parse_rgb_color(&color[4..])
+    } else if let Some(raw) = color.strip_prefix(b"rgbi:") {
+        let mut parts = str::from_utf8(raw).ok()?.split('/');
+        let mut channel = || {
+            let n = parts.next()?.parse::<f64>().ok()?;
+            (0.0..=1.0).contains(&n).then(|| (n * 255.).round() as u8)
+        };
+        let rgb = Rgb {
+            r: channel()?,
+            g: channel()?,
+            b: channel()?,
+        };
+        parts.next().is_none().then_some(rgb)
     } else {
-        None
+        named_color(color)
     }
+}
+
+fn named_color(raw: &[u8]) -> Option<Rgb> {
+    if raw.len() > 64 || !raw.is_ascii() {
+        return None;
+    }
+    let name = str::from_utf8(raw)
+        .ok()?
+        .replace(' ', "")
+        .to_ascii_lowercase();
+    let code: u32 = match name.as_str() {
+        "black" => 0,
+        "white" => 0xffffff,
+        "red" => 0xff0000,
+        "green" | "lime" => 0x00ff00,
+        "blue" => 0x0000ff,
+        "yellow" => 0xffff00,
+        "cyan" | "aqua" => 0x00ffff,
+        "magenta" | "fuchsia" => 0xff00ff,
+        "gray" | "grey" => 0xbebebe,
+        "lightgray" | "lightgrey" => 0xd3d3d3,
+        "darkgray" | "darkgrey" => 0xa9a9a9,
+        "orange" => 0xffa500,
+        "purple" => 0xa020f0,
+        "pink" => 0xffc0cb,
+        "brown" => 0xa52a2a,
+        "navy" | "navyblue" => 0x000080,
+        "maroon" => 0xb03060,
+        "gold" => 0xffd700,
+        "lightblue" => 0xadd8e6,
+        "darkblue" => 0x00008b,
+        "darkgreen" => 0x006400,
+        "darkred" => 0x8b0000,
+        "violet" => 0xee82ee,
+        "steelblue" => 0x4682b4,
+        "lightgreen" => 0x90ee90,
+        _ => {
+            let n = name
+                .strip_prefix("gray")
+                .or_else(|| name.strip_prefix("grey"))?
+                .parse::<u8>()
+                .ok()?;
+            if n > 100 {
+                return None;
+            }
+            (u32::from(n) * 255 + 50) / 100 * 0x010101
+        }
+    };
+    Some(Rgb {
+        r: (code >> 16) as u8,
+        g: (code >> 8) as u8,
+        b: code as u8,
+    })
 }
 
 /// Parse colors in `rgb:r(rrr)/g(ggg)/b(bbb)` format.
@@ -40,7 +111,10 @@ fn parse_rgb_color(color: &[u8]) -> Option<Rgb> {
 
     // Scale values instead of filling with `0`s.
     let scale = |input: &str| {
-        if input.len() > 4 {
+        if input.is_empty()
+            || input.len() > 4
+            || !input.as_bytes().iter().all(u8::is_ascii_hexdigit)
+        {
             None
         } else {
             let max = u32::pow(16, input.len() as u32) - 1;
@@ -49,11 +123,18 @@ fn parse_rgb_color(color: &[u8]) -> Option<Rgb> {
         }
     };
 
-    Some(Rgb { r: scale(r)?, g: scale(g)?, b: scale(b)? })
+    Some(Rgb {
+        r: scale(r)?,
+        g: scale(g)?,
+        b: scale(b)?,
+    })
 }
 
 /// Parse colors in `#r(rrr)g(ggg)b(bbb)` format.
 fn parse_legacy_color(color: &[u8]) -> Option<Rgb> {
+    if !matches!(color.len(), 3 | 6 | 9 | 12) || !color.iter().all(u8::is_ascii_hexdigit) {
+        return None;
+    }
     let item_len = color.len() / 3;
 
     // Truncate/Fill to two byte precision.
@@ -82,9 +163,21 @@ pub(super) fn parse_number(input: &[u8]) -> Option<u8> {
     Some(num)
 }
 
+fn palette_index(code: &[u8], value: &[u8]) -> Option<(usize, usize)> {
+    let n: usize = str::from_utf8(value).ok()?.parse().ok()?;
+    let index = match (code, n) {
+        (b"4" | b"104", 0..=255) => n,
+        (b"4" | b"104", 256..=260) => crate::screen::color::SPECIAL + n - 256,
+        (b"5" | b"105", 0..=4) => crate::screen::color::SPECIAL + n,
+        _ => return None,
+    };
+    Some((n, index))
+}
+
 #[inline]
 pub(super) fn dispatch(handler: &mut impl Handler, params: &[&[u8]], bell_terminated: bool) {
     use crate::event::NotificationWhen;
+    use crate::screen::color::{SELECTION_BACKGROUND, SELECTION_FOREGROUND, SPECIAL};
     let terminator = if bell_terminated { "\x07" } else { "\x1b\\" };
 
     // OSC payloads can contain clipboard text, tokens or private URLs.
@@ -97,6 +190,7 @@ pub(super) fn dispatch(handler: &mut impl Handler, params: &[&[u8]], bell_termin
     }
 
     match params[0] {
+        b"1337" if params.get(1) == Some(&b"ReportCellSize".as_slice()) => handler.report_iterm_cell(terminator),
         b"5522" => handler.mime_clipboard(params),
         b"7577" if params.len() == 2 => handler.resume_program(params[1]),
         b"7501" | b"3008" | b"133" | b"633" => handler.program_activity(params),
@@ -132,8 +226,13 @@ pub(super) fn dispatch(handler: &mut impl Handler, params: &[&[u8]], bell_termin
             }
             handler.request_notification(id, when, done, params[2..].iter().any(|field| !field.is_empty()));
         },
-        // Set window title.
-        b"0" | b"2" => {
+        // VT520 uses the same number for a title. Only a color expression
+        // or a recognized bare reset key belongs to the Kitty extension.
+        b"21" if params[1..].iter().any(|field| field.contains(&b'='))
+            || params.get(1).is_some_and(|v| matches!(*v,b"foreground"|b"background"|b"selection_background"|b"selection_foreground"|b"cursor"|b"cursor_text") || parse_number(v).is_some()) => {
+            handler.kitty_colors(&params[1..], bell_terminated);
+        },
+        b"0" | b"2" | b"21" => {
             if params.len() >= 2 {
                 let mut fields = params[1..].iter().filter_map(|field| str::from_utf8(field).ok());
                 let first = fields.next().unwrap_or_default();
@@ -157,29 +256,19 @@ pub(super) fn dispatch(handler: &mut impl Handler, params: &[&[u8]], bell_termin
             unhandled(params);
         },
 
-        // Set color index.
-        b"4" => {
-            if params.len() <= 1 || params.len() % 2 == 0 {
-                unhandled(params);
-                return;
+        b"6" | b"106" if params.len() == 3 => {
+            if let (Some(slot), Some(flag)) = (parse_number(params[1]), parse_number(params[2])) {
+                handler.special_color_mode(slot, flag != 0);
             }
-
-            for chunk in params[1..].chunks(2) {
-                let index = match parse_number(chunk[0]) {
-                    Some(index) => index,
-                    None => {
-                        unhandled(params);
-                        continue;
-                    },
-                };
-
+        },
+        b"4" | b"5" if params.len() % 2 == 1 => {
+            for chunk in params[1..].chunks_exact(2) {
+                let Some((number,index)) = palette_index(params[0], chunk[0]) else { continue };
                 if let Some(c) = xparse_color(chunk[1]) {
-                    handler.set_color(index as usize, c);
+                    handler.set_color(index, c);
                 } else if chunk[1] == b"?" {
-                    let prefix = format!("4;{index}");
-                    handler.dynamic_color_sequence(prefix, index as usize, terminator);
-                } else {
-                    unhandled(params);
+                    let prefix = format!("{};{number}", params[0][0] as char);
+                    handler.dynamic_color_sequence(prefix, index, terminator);
                 }
             }
         },
@@ -213,38 +302,21 @@ pub(super) fn dispatch(handler: &mut impl Handler, params: &[&[u8]], bell_termin
             handler.set_hyperlink(Some(Hyperlink { id, uri }));
         },
 
-        // Get/set Foreground, Background, Cursor colors.
-        b"10" | b"11" | b"12" => {
-            if params.len() >= 2 {
-                if let Some(mut dynamic_code) = parse_number(params[0]) {
-                    for param in &params[1..] {
-                        // 10 is the first dynamic color, also the foreground.
-                        let offset = dynamic_code as usize - 10;
-                        let index = NamedColor::Foreground as usize + offset;
-
-                        // End of setting dynamic colors.
-                        if index > NamedColor::Cursor as usize {
-                            unhandled(params);
-                            break;
-                        }
-
-                        if let Some(color) = xparse_color(param) {
-                            handler.set_color(index, color);
-                        } else if param == b"?" {
-                            handler.dynamic_color_sequence(
-                                dynamic_code.to_string(),
-                                index,
-                                terminator,
-                            );
-                        } else {
-                            unhandled(params);
-                        }
-                        dynamic_code += 1;
-                    }
-                    return;
+        b"10" | b"11" | b"12" | b"17" | b"19" => {
+            let first = parse_number(params[0]).unwrap_or(10);
+            for (code, param) in (first..=19).zip(&params[1..]) {
+                let index = match code {
+                    10..=12 => NamedColor::Foreground as usize + code as usize - 10,
+                    17 => SELECTION_BACKGROUND,
+                    19 => SELECTION_FOREGROUND,
+                    _ => continue,
+                };
+                if let Some(color) = xparse_color(param) {
+                    handler.set_color(index, color);
+                } else if param == b"?" {
+                    handler.dynamic_color_sequence(code.to_string(), index, terminator);
                 }
             }
-            unhandled(params);
         },
 
         // Set mouse cursor shape.
@@ -274,7 +346,7 @@ pub(super) fn dispatch(handler: &mut impl Handler, params: &[&[u8]], bell_termin
 
         // Set clipboard.
         b"52" => {
-            if params.len() < 3 {
+            if params.len() != 3 {
                 return unhandled(params);
             }
 
@@ -285,24 +357,21 @@ pub(super) fn dispatch(handler: &mut impl Handler, params: &[&[u8]], bell_termin
             }
         },
 
-        // Reset color index.
-        b"104" => {
-            // Reset all color indexes when no parameters are given.
+        b"104" | b"105" => {
             if params.len() == 1 || params[1].is_empty() {
-                for i in 0..256 {
+                for i in if params[0] == b"104" { 0..256 } else { SPECIAL..SPECIAL+5 } {
                     handler.reset_color(i);
                 }
-                return;
-            }
-
-            // Reset color indexes given as parameters.
-            for param in &params[1..] {
-                match parse_number(param) {
-                    Some(index) => handler.reset_color(index as usize),
-                    None => unhandled(params),
+            } else {
+                for param in &params[1..] {
+                    if let Some((_, index)) = palette_index(params[0], param) {
+                        handler.reset_color(index);
+                    }
                 }
             }
         },
+        b"117" => handler.reset_color(SELECTION_BACKGROUND),
+        b"119" => handler.reset_color(SELECTION_FOREGROUND),
 
         // Reset foreground color.
         b"110" => handler.reset_color(NamedColor::Foreground as usize),

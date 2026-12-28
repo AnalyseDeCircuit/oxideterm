@@ -250,21 +250,18 @@ impl TerminalParser {
         let mut index = 0usize;
         let mut normal_start = 0usize;
 
-        if matches!(self.shell, ShellState::Escape) {
-            self.shell = ShellState::Idle;
-            if bytes[0] == b']' {
-                // Keep an OSC introducer split across transport packets out of
-                // the terminal parser until its protocol ownership is known.
-                self.shell = ShellState::Osc(OscCapture::new());
-                index = 1;
-                normal_start = 1;
-                changed = true;
-            } else {
+        while index < bytes.len() {
+            if matches!(self.shell, ShellState::Escape) {
+                self.shell = ShellState::Idle;
+                if bytes[index] == b']' {
+                    self.shell = ShellState::Osc(OscCapture::new());
+                    index += 1;
+                    normal_start = index;
+                    changed = true;
+                    continue;
+                }
                 self.advance_terminal_bytes(term, ShellInput::new(&[0x1b], None, None), recordable.as_deref_mut(), observer, emit);
             }
-        }
-
-        while index < bytes.len() {
             if let ShellState::Osc(capture) = &mut self.shell {
                 debug_assert_eq!(normal_start, index);
                 let (consumed, frame) = capture.consume(&bytes[index..]);
@@ -272,6 +269,7 @@ impl TerminalParser {
                     self.shell = ShellState::Idle;
                     match frame {
                         CapturedOsc::Discard => (),
+                        CapturedOsc::Escape => self.shell = ShellState::Escape,
                         CapturedOsc::Complete { raw, payload_end } => {
                             self.dispatch_osc(term, &raw, &raw[2..payload_end], recordable.as_deref_mut(), observer, emit);
                         },
@@ -383,21 +381,23 @@ impl TerminalParser {
         let sensitive = state::sensitive_osc(payload);
         if !private
             && !sensitive
+            && !state::confidential_metadata(payload)
             && let Some(recordable) = recordable
         {
             recordable.extend_from_slice(raw);
         }
         let mut handled = false;
-        if !sensitive && !crate::ansi::Handler::vt52(term) {
+        if !sensitive && payload.len() <= EDITOR_PROTOCOL_PAYLOAD_LIMIT && !crate::ansi::Handler::vt52(term) {
             emit(
                 term,
                 ShellEvent::Osc {
-                    payload: &payload[..payload.len().min(EDITOR_PROTOCOL_PAYLOAD_LIMIT)],
+                    payload,
                     handled: &mut handled,
                 },
             );
         }
-        if !private && (!handled || payload.starts_with(b"133;A") || payload.starts_with(b"633;A")) {
+        if !private && (!handled || payload.starts_with(b"133;A") || payload.starts_with(b"133;N")
+            || payload.starts_with(b"133;P") || payload.starts_with(b"633;A")) {
             let mut visible = crate::stream::Visible { state: &mut self.visibility, sink: observer };
             self.ansi.advance_osc(term, raw, payload, &mut visible);
         }

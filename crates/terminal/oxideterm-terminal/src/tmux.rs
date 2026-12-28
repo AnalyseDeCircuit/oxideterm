@@ -2556,25 +2556,6 @@ impl TmuxController {
                             }),
                         );
                         decoder.recycle(decoded);
-                        // Use the grid already held by the dispatcher: a later graphics
-                        // reply must not overtake a text query or re-lock the same pane.
-                        if !pane_state.events.is_empty() {
-                            Self::collect_events(
-                                &pane_state.events,
-                                &pane_state.term,
-                                term,
-                                display,
-                                listener,
-                                pane,
-                                active,
-                                report_client_colors,
-                                pane_size,
-                                passthrough,
-                                pane_state.clipboard,
-                                &mut graphics_commands,
-                                emit,
-                            );
-                        }
                         if !recordable.is_empty() {
                             emit(TerminalEvent::Output(recordable));
                         }
@@ -2593,6 +2574,21 @@ impl TmuxController {
                         );
                     }
                     Dispatch::Reply(response) => {
+                        // Drain earlier text replies before the next graphics response.
+                        Self::collect_events(
+                            &pane_state.events,
+                            &pane_state.term,
+                            display,
+                            listener,
+                            pane,
+                            active,
+                            report_client_colors,
+                            pane_size,
+                            passthrough,
+                            pane_state.clipboard,
+                            &mut graphics_commands,
+                            emit,
+                        );
                         graphics_commands.extend(pane_reply_commands(pane, &response));
                     }
                 },
@@ -2610,7 +2606,6 @@ impl TmuxController {
                 Self::collect_events(
                     &pane_state.events,
                     &pane_state.term,
-                    &_guard,
                     display,
                     listener,
                     pane,
@@ -2639,7 +2634,6 @@ impl TmuxController {
         Self::collect_events(
             &state.events,
             &state.term,
-            &state.term.lock(),
             &self.display,
             &self.listener,
             pane,
@@ -2660,7 +2654,6 @@ impl TmuxController {
     fn collect_events(
         events: &LocalEventReceiver,
         term: &SharedTmuxTerm,
-        screen: &Term<LocalEventListener>,
         display: &TmuxDisplay,
         listener: &LocalEventListener,
         pane: PaneId,
@@ -2693,9 +2686,12 @@ impl TmuxController {
                         display.palette().color_scheme_report().as_bytes(),
                     ));
                 }
+                AlacEvent::ColorBatch(batch) => {
+                    let response = display.palette().color_batch_reply(&batch);
+                    pane_inputs.extend(pane_reply_commands(pane, response.as_bytes()));
+                }
                 AlacEvent::ColorRequest(index, formatter) => {
-                    let color = crate::color_for_alacritty_request(index, &display.palette(), screen.colors());
-                    let response = formatter(color);
+                    let response = formatter(display.palette().base_color(index));
                     if passthrough || !report_client_colors || !matches!(index, 256 | 257) {
                         pane_inputs.extend(pane_reply_commands(pane, response.as_bytes()));
                     } else if report_client_colors
@@ -3261,7 +3257,8 @@ fn route_shell(
     match event {
         TerminalEvent::CommandMark(_)
         | TerminalEvent::ShellIntegration(_)
-        | TerminalEvent::CwdChanged { .. } => {
+        | TerminalEvent::CwdChanged { .. }
+        | TerminalEvent::ShellProperty(..) => {
             emit(TerminalEvent::TmuxShell(identity, active, Box::new(event)))
         }
         TerminalEvent::EditorIntegration(_) | TerminalEvent::EditorClipboard(_) => {}

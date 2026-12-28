@@ -1347,6 +1347,9 @@ impl<H: 'static> TerminalElement<H> {
 
     #[allow(dead_code)]
     fn cursor_background(&self) -> Hsla {
+        if let Some(color) = self.snapshot.cursor_background_override() {
+            return to_hsla(color);
+        }
         let color = to_hsla(terminal_color_from_hex(self.theme.header_foreground));
         self.transition_colors.as_ref().map_or(color, |transition| {
             transition.resolve_row_color(
@@ -1472,6 +1475,7 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
         let had_overlays = !interaction.selections.is_empty()
             || !interaction.selection_matches.is_empty()
             || !interaction.search.rects.is_empty();
+        let old_selection_text = interaction.selection_text;
         interaction.update(self, visible, !same_frame);
         let simple_patch = patch.filter(|_| {
             !had_overlays
@@ -1609,6 +1613,13 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                         .is_none_or(|old| old.as_ptr() != Arc::as_ptr(&row.layout))
                     || (compare_edges
                         && layers.spare_edges.row(row.row) != layers.edges.row(row.row));
+            }
+        }
+        if old_selection_text != interaction.selection_text {
+            interaction.damage.fill(true);
+        } else if !same_frame && interaction.selection_text.is_some() {
+            for rect in &interaction.selections {
+                interaction.damage[rect.row] = true;
             }
         }
         if let Some(ranges) = patch {
@@ -1794,7 +1805,11 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                         window,
                     );
                 }
-                for rect in &interaction.selections {
+                for rect in interaction
+                    .explicit_links
+                    .iter()
+                    .chain(&interaction.selections)
+                {
                     paint_terminal_rect(rect, row_origin(rect.row), &self.metrics, window);
                 }
                 if let Some((trail, update)) = cursor_trail {
@@ -1843,6 +1858,14 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                                     &cached_row.layout.text_runs,
                                     &mut scratch,
                                     hover,
+                                    interaction.selection_text.map(|color| {
+                                        let spans = &interaction.selections;
+                                        let start =
+                                            spans.partition_point(|r| r.row < cached_row.row);
+                                        let end =
+                                            spans.partition_point(|r| r.row <= cached_row.row);
+                                        (&spans[start..end], color)
+                                    }),
                                     row_origin(cached_row.row),
                                     &self.metrics,
                                     glyph_edge_mode,
@@ -1874,7 +1897,10 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                             pinned_origin,
                             &self.metrics,
                             self.cursor_background(),
-                            live_terminal_background,
+                            self.snapshot
+                                .cursor_text_override()
+                                .map(to_hsla)
+                                .unwrap_or(live_terminal_background),
                             window,
                             cx,
                         );
@@ -1958,7 +1984,11 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                             overlay.cells,
                             pinned_origin,
                             &self.metrics,
-                            self.theme.header_foreground,
+                            self.snapshot
+                                .cursor_background_override()
+                                .map_or(self.theme.header_foreground, |c| {
+                                    u32::from_be_bytes([0, c.r, c.g, c.b])
+                                }),
                             window,
                         );
                     });

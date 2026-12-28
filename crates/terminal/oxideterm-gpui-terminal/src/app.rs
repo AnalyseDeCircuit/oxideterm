@@ -555,6 +555,7 @@ struct PaneShell {
     cwd_host: Option<String>,
     cwd_source: Option<TerminalWorkingDirectorySource>,
     pending_cwd: Option<PendingTerminalCwd>,
+    shell_properties: HashMap<String, Zeroizing<String>>,
     input_tracker: TerminalInputTracker,
     autosuggest_prompt_active: bool,
     autosuggest_input_start: Option<oxideterm_terminal::TerminalCommandPosition>,
@@ -703,6 +704,7 @@ pub struct TerminalPane {
     cwd_host: Option<String>,
     cwd_shell_integration_status: TerminalCwdShellIntegrationStatus,
     shell_integration_status: ShellIntegrationStatus,
+    shell_properties: std::collections::HashMap<String, Zeroizing<String>>,
     editor_integration: Option<ActiveTerminalEditorIntegration>,
     pending_editor_clipboard: Option<PendingTerminalEditorClipboard>,
     command_marks: Vec<TerminalCommandMark>,
@@ -1840,6 +1842,7 @@ impl TerminalPane {
             pending_cwd: None,
             cwd_host: None,
             cwd_shell_integration_status,
+            shell_properties: Default::default(),
             shell_integration_status: ShellIntegrationStatus {
                 detected: false,
                 state: ShellIntegrationLifecycleState::Idle,
@@ -2316,6 +2319,11 @@ impl TerminalPane {
 
     pub fn shell_integration_status(&self) -> ShellIntegrationStatus {
         self.shell_integration_status.clone()
+    }
+
+    /// Untrusted, session-local shell metadata. Never use for identity or authorization.
+    pub fn shell_property(&self, key: &str) -> Option<&str> {
+        self.shell_properties.get(key).map(|value| value.as_str())
     }
 
     pub fn current_working_directory(&self) -> Option<String> {
@@ -3386,6 +3394,7 @@ impl TerminalPane {
         {
             next.lock().set_manual_recording(Some(recorder.feed()))?;
         }
+        self.shell_properties.clear();
         self.command_fact_ledger.interrupt_audit_commands();
         self.reset_command_marks_for_terminal_reset();
         self.terminal = next.clone();
@@ -5402,6 +5411,7 @@ impl TerminalPane {
         std::mem::swap(&mut self.cwd_host, &mut pane.cwd_host);
         std::mem::swap(&mut self.cwd_source, &mut pane.cwd_source);
         std::mem::swap(&mut self.pending_cwd, &mut pane.pending_cwd);
+        std::mem::swap(&mut self.shell_properties, &mut pane.shell_properties);
         std::mem::swap(&mut self.input_tracker, &mut pane.input_tracker);
         std::mem::swap(
             &mut self.autosuggest_prompt_active,
@@ -5661,6 +5671,7 @@ impl TerminalPane {
                 self.encoding_hint = None;
                 self.encoding_hint_dismissed = false;
                 self.invalidate_drop_fallback_state();
+                self.shell_properties.clear();
                 self.terminal_exited = false;
                 self.ssh_reconnect_state = SshReconnectState::Idle;
                 self.win32_pressed_keys.clear();
@@ -5701,6 +5712,7 @@ impl TerminalPane {
                 self.notify_modem_connection_lost_if_active();
                 self.stop_line_paste();
                 self.terminal_exited = true;
+                self.shell_properties.clear();
                 self.emit_trzsz_notice(
                     self.preferences.processing_failed_message.clone(),
                     None,
@@ -5734,6 +5746,7 @@ impl TerminalPane {
                 self.notify_modem_connection_lost_if_active();
                 self.stop_line_paste();
                 self.terminal_exited = true;
+                self.shell_properties.clear();
                 TerminalEventEffect::notify()
             }
             TerminalEvent::ChildExited(code) => {
@@ -5760,6 +5773,7 @@ impl TerminalPane {
                 let should_emit_exit = !self.terminal_exited;
                 self.stop_line_paste();
                 self.terminal_exited = true;
+                self.shell_properties.clear();
                 self.title = match code {
                     Some(code) => format!("Process exited ({code})").into(),
                     None => "Process exited".into(),
@@ -5856,6 +5870,16 @@ impl TerminalPane {
                 cx.write_to_clipboard(ClipboardItem::new_string(event.text.to_string()));
                 TerminalEventEffect::default()
             }
+            TerminalEvent::ShellProperty(key, value) => {
+                if value.is_empty() {
+                    self.shell_properties.remove(&key);
+                } else if self.shell_properties.len() < 64
+                    || self.shell_properties.contains_key(&key)
+                {
+                    self.shell_properties.insert(key, value);
+                }
+                TerminalEventEffect::default()
+            }
             TerminalEvent::ShellIntegration(event) => {
                 self.autosuggest_input_start = match event.kind {
                     oxideterm_terminal::ShellIntegrationEventKind::CommandStart => {
@@ -5914,6 +5938,10 @@ impl TerminalPane {
                 }
                 // Command boundaries drive AI ownership even when their visual marks are hidden.
                 match event {
+                    TerminalCommandMarkEvent::Bookmark(mark) => {
+                        self.command_marks.push(mark);
+                        self.trim_command_marks();
+                    }
                     TerminalCommandMarkEvent::Created(mut mark) => {
                         if mark.detection_source
                             == TerminalCommandMarkDetectionSource::ShellIntegration
@@ -6054,17 +6082,26 @@ impl TerminalPane {
                 self.handle_mime(request, cx);
                 TerminalEventEffect::default()
             }
-            TerminalEvent::ClipboardStore(text) => {
+            TerminalEvent::ClipboardStore(target, text) => {
+                let mut text = Zeroizing::new(text);
                 if self.settings.osc52_clipboard {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    match target {
+                        oxideterm_terminal::ClipboardType::Clipboard => cx.write_to_clipboard(
+                            ClipboardItem::new_string(std::mem::take(&mut *text)),
+                        ),
+                        oxideterm_terminal::ClipboardType::Selection => {
+                            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+                            cx.write_to_primary(ClipboardItem::new_string(std::mem::take(
+                                &mut *text,
+                            )));
+                        }
+                    }
                 }
                 TerminalEventEffect::default()
             }
             request @ (TerminalEvent::ClipboardLoad(..) | TerminalEvent::TmuxClipboardLoad(..)) => {
                 let (target, formatter, origin) = match request {
-                    TerminalEvent::ClipboardLoad(formatter) => {
-                        (oxideterm_terminal::ClipboardType::Clipboard, formatter, None)
-                    }
+                    TerminalEvent::ClipboardLoad(target, formatter) => (target, formatter, None),
                     TerminalEvent::TmuxClipboardLoad(target, formatter, origin) => {
                         (target, formatter, Some(origin))
                     }

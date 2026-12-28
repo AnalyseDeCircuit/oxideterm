@@ -137,10 +137,12 @@ pub(super) struct InteractionLayers {
     pub search: SearchOverlay,
     pub hover: Option<TerminalLinkRange>,
     pub link_spans: Vec<Range<usize>>,
+    pub explicit_links: Vec<TerminalRect>,
     pub damage: Vec<bool>,
     selection: Option<TerminalSelection>,
     spans: Option<Vec<TerminalSelectionRange>>,
     selection_color: Option<Hsla>,
+    pub selection_text: Option<Hsla>,
     highlight_key: Option<u64>,
     paths: bool,
 }
@@ -436,6 +438,40 @@ impl InteractionLayers {
             }
             self.paths = view.detect_file_paths_as_links;
             self.hover.clone_from(&view.hovered_link);
+            self.explicit_links.clear();
+            // OSC 8 groups can span disjoint labels and wrapped rows. Match
+            // both attributes; the same ID alone does not authorize a URL.
+            if let Some(link) = &self.hover
+                && let Some(cell) = view
+                    .snapshot
+                    .lines
+                    .get(link.row)
+                    .and_then(|line| line.cells.get(link.start_col))
+                && let Some(id) = cell.hyperlink_id()
+                && cell.hyperlink() == Some(link.target.as_str())
+            {
+                let mut rects = Vec::new();
+                for row in rows.clone() {
+                    let line = &view.snapshot.lines[row];
+                    if !line.hints.may_have_links() {
+                        continue;
+                    }
+                    for span in crate::links::detect_osc8_ranges(row, line) {
+                        if span.target == link.target
+                            && line.cells[span.start_col].hyperlink_id() == Some(id)
+                        {
+                            rects.push(TerminalRect {
+                                row,
+                                col: span.start_col,
+                                cells: span.end_col - span.start_col,
+                                color: crate::style::link_color().opacity(0.18),
+                                powerline_cutout: None,
+                            });
+                        }
+                    }
+                }
+                self.explicit_links = map_rects_to_visual(&view.snapshot, view.bidi_enabled, rects);
+            }
             self.link_spans = self
                 .hover
                 .as_ref()
@@ -452,10 +488,18 @@ impl InteractionLayers {
                     terminal_background(&view.theme),
                 )
             });
+        let color = view
+            .snapshot
+            .selection_background()
+            .map(to_hsla)
+            .unwrap_or(color);
+        let text = view.snapshot.selection_foreground().map(to_hsla);
         let reset = new_frame
+            || text != self.selection_text
             || self.selection_color != Some(color)
             || self.spans != view.display_selection_spans;
         self.selection_color = Some(color);
+        self.selection_text = text;
         if reset || self.selection != view.selection {
             if reset {
                 for rect in &self.selections {

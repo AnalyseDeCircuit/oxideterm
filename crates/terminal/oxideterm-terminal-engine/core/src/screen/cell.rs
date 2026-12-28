@@ -81,7 +81,7 @@ impl From<Hyperlink> for AnsiHyperlink {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Hash)]
+#[derive(PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 struct HyperlinkInner {
     /// Identifier for the given hyperlink.
@@ -89,6 +89,12 @@ struct HyperlinkInner {
 
     /// Resource identifier of the hyperlink.
     uri: String,
+}
+
+impl std::fmt::Debug for HyperlinkInner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("[redacted]")
+    }
 }
 
 impl HyperlinkInner {

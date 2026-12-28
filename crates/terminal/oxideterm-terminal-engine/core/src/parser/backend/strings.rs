@@ -38,6 +38,17 @@ impl Osc {
         }
     }
 
+    // These extensions always used atomic delivery, including for raw sinks.
+    fn requires_commit(&self, tail: &[u8]) -> bool {
+        let mut prefix = [0; 5];
+        for (out, byte) in prefix.iter_mut().zip(self.raw.iter().chain(tail)) {
+            *out = *byte;
+        }
+        matches!(&prefix, b"5522;" | b"7577;" | b"7501;" | b"3008;")
+            || prefix.starts_with(b"66;")
+            || prefix.starts_with(b"9;4;")
+    }
+
     fn append(&mut self, bytes: &[u8]) {
         // Vec growth from an unaligned first chunk could otherwise overshoot
         // the budget by almost a factor of two.
@@ -71,13 +82,28 @@ impl Osc {
             self.append(last);
             &self.raw
         };
-        let mut start = 0;
-        let mut fields = ArrayVec::<&[u8], FIELD_LIMIT>::new();
-        let ends = if payload.starts_with(b"66;") {
+        // Free-form tails are not lists. Never truncate a URL or a title
+        // just because the text itself contains separators.
+        let code = &payload[..self.ends.first().copied().unwrap_or(payload.len())];
+        let ends = if code == b"66" || (self.ends.is_full() && code == b"8") {
             &self.ends[..self.ends.len().min(2)]
+        } else if self.ends.is_full() && matches!(code, b"0" | b"2") {
+            &self.ends[..1]
+        } else if self.ends.is_full() && matches!(code, b"4" | b"5" | b"21" | b"104" | b"105" | b"3008") {
+            // Common frames stay on the stack. Bound the exceptional index
+            // separately from the wire limit; reject overflow as a unit.
+            const MAX_FIELDS: usize = 4096;
+            let many: Vec<_> = payload.split(|b| *b == b';').take(MAX_FIELDS + 1).collect();
+            if many.len() <= MAX_FIELDS {
+                sink.osc_dispatch(&many, bell);
+            }
+            self.reset();
+            return;
         } else {
             &self.ends[..]
         };
+        let mut start = 0;
+        let mut fields = ArrayVec::<&[u8], FIELD_LIMIT>::new();
         for &end in ends {
             fields.push(&payload[start..end]);
             start = end + 1;
@@ -131,7 +157,7 @@ impl ByteParser {
         }
     }
 
-    pub(super) fn osc_bytes(&mut self, sink: &mut impl EventSink, bytes: &[u8]) -> usize {
+    pub(super) fn osc_bytes<S: EventSink>(&mut self, sink: &mut S, bytes: &[u8]) -> usize {
         let mut start = 0;
         let mut i = 0;
         loop {
@@ -159,36 +185,26 @@ impl ByteParser {
                     self.state = State::Ground;
                     return i + 1;
                 },
-                Some(&byte @ (0x07 | 0x18 | 0x1a | 0x1b)) => {
-                    // Do not apply a pending write, program report or multicell until ST.
-                    if byte != 7 {
-                        let mut prefix = [0u8; 5];
-                        for (to, from) in prefix
-                            .iter_mut()
-                            .zip(self.osc.raw.iter().chain(&bytes[start..i]))
-                        {
-                            *to = *from;
-                        }
-                        if matches!(&prefix, b"5522;" | b"7577;" | b"7501;" | b"3008;")
-                            || prefix.starts_with(b"66;")
-                            || prefix.starts_with(b"9;4;")
-                        {
-                            if byte == 0x1b {
-                                self.osc.append(&bytes[start..i]);
-                                self.state = State::OscEscape;
-                            } else {
-                                self.osc.reset();
-                                self.cancel_or_escape(sink, byte);
-                            }
-                            return i + 1;
-                        }
-                    }
-                    self.osc.dispatch(sink, &bytes[start..i], byte == 0x07);
-                    if byte == 0x07 {
-                        self.state = State::Ground;
-                    } else {
-                        self.cancel_or_escape(sink, byte);
-                    }
+                Some(0x07) => {
+                    self.osc.dispatch(sink, &bytes[start..i], true);
+                    self.state = State::Ground;
+                    return i + 1;
+                },
+                Some(&byte @ (0x18 | 0x1a | 0x1b)) if !S::DISPLAY_STRINGS
+                    && !self.osc.requires_commit(&bytes[start..i]) =>
+                {
+                    self.osc.dispatch(sink, &bytes[start..i], false);
+                    self.cancel_or_escape(sink, byte);
+                    return i + 1;
+                },
+                Some(0x1b) => {
+                    self.osc.append(&bytes[start..i]);
+                    self.state = State::OscEscape;
+                    return i + 1;
+                },
+                Some(&byte @ (0x18 | 0x1a)) => {
+                    self.osc.reset();
+                    self.cancel_or_escape(sink, byte);
                     return i + 1;
                 },
                 _ => {

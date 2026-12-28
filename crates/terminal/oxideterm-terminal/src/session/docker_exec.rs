@@ -476,25 +476,26 @@ impl DockerExecSession {
                 let _ = self.write_protocol_bytes(text.as_bytes());
                 false
             }
-            AlacEvent::ClipboardStore(_, text) => {
-                self.pending_events.push(TerminalEvent::ClipboardStore(text));
+            AlacEvent::ClipboardStore(target, text) => {
+                self.pending_events.push(TerminalEvent::ClipboardStore(target, text));
                 false
             }
-            AlacEvent::ClipboardLoad(_, formatter) => {
+            AlacEvent::ClipboardLoad(target, formatter) => {
                 self.pending_events
-                    .push(TerminalEvent::ClipboardLoad(formatter));
+                    .push(TerminalEvent::ClipboardLoad(target, formatter));
                 false
             }
             AlacEvent::ColorSchemeRequest => {
                 let _ = self.write_protocol_bytes(self.palette.color_scheme_report().as_bytes());
                 false
             }
+            AlacEvent::ColorBatch(batch) => {
+                let response = self.palette.color_batch_reply(&batch);
+                let _ = self.write_protocol_bytes(response.as_bytes());
+                false
+            }
             AlacEvent::ColorRequest(index, formatter) => {
-                let color = crate::color_for_alacritty_request(
-                    index,
-                    &self.palette,
-                    self.term.lock().colors(),
-                );
+                let color = self.palette.base_color(index);
                 let _ = self.write_protocol_bytes(formatter(color).as_bytes());
                 false
             }

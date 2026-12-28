@@ -1038,14 +1038,32 @@ impl<T: EventListener> Handler for Term<T> {
 
     /// Set the indexed color value.
     #[inline]
+    fn special_color_mode(&mut self, slot: u8, enabled: bool) {
+        if slot >= 5 {
+            return;
+        }
+        let old = self.colors.1;
+        self.colors.1 = if enabled {
+            old | (1 << slot)
+        } else {
+            old & !(1 << slot)
+        };
+        if self.colors.1 != old {
+            self.mark_fully_damaged();
+        }
+    }
+
+    fn kitty_colors(&mut self, fields: &[&[u8]], bell: bool) {
+        self.apply_kitty_colors(fields, bell);
+    }
+
     fn set_color(&mut self, index: usize, color: Rgb) {
         trace!("Setting color[{index}] = {color:?}");
 
-        // Damage terminal if the color changed and it's not the cursor.
-        if index != NamedColor::Cursor as usize && self.colors[index] != Some(color) {
+        if self.colors[index] != Some(color) || self.colors.dynamic(index) {
             self.mark_fully_damaged();
         }
-
+        self.colors.2 &= !color::dynamic_bit(index);
         self.colors[index] = Some(color);
     }
 
@@ -1055,9 +1073,12 @@ impl<T: EventListener> Handler for Term<T> {
         trace!("Requested write of escape sequence for color code {prefix}: color[{index}]");
 
         let terminator = terminator.to_owned();
+        // The transport may drain replies after a later palette reset.
+        let requested = self.colors[index];
         self.event_proxy.send_event(Event::ColorRequest(
             index,
             Arc::new(move |color| {
+                let color = requested.unwrap_or(color);
                 format!(
                     "\x1b]{};rgb:{1:02x}{1:02x}/{2:02x}{2:02x}/{3:02x}{3:02x}{4}",
                     prefix, color.r, color.g, color.b, terminator
@@ -1071,11 +1092,10 @@ impl<T: EventListener> Handler for Term<T> {
     fn reset_color(&mut self, index: usize) {
         trace!("Resetting color[{index}]");
 
-        // Damage terminal if the color changed and it's not the cursor.
-        if index != NamedColor::Cursor as usize && self.colors[index].is_some() {
+        if self.colors[index].is_some() || self.colors.dynamic(index) {
             self.mark_fully_damaged();
         }
-
+        self.colors.2 &= !color::dynamic_bit(index);
         self.colors[index] = None;
     }
 
@@ -1401,8 +1421,17 @@ impl<T: EventListener> Handler for Term<T> {
 
     fn program_activity(&mut self, fields: &[&[u8]]) {
         if matches!(fields[0], b"133" | b"633") {
-            if fields.get(1) == Some(&b"A".as_slice())
-                && !fields.contains(&b"k=s".as_slice())
+            if fields.starts_with(&[b"133", b"L"])
+                && !self.mode.contains(TermMode::ALT_SCREEN)
+                && self.grid.cursor.point.column.0 != 0
+            {
+                self.carriage_return();
+                self.linefeed();
+            }
+            if matches!(fields.get(1).copied(), Some(b"A" | b"N" | b"P"))
+                && !fields
+                    .iter()
+                    .any(|field| matches!(*field, b"k=s" | b"k=r" | b"k=c"))
                 && let Some(signals) = &self.signals
             {
                 signals.prompt(&self.event_proxy);
@@ -1441,7 +1470,7 @@ impl<T: EventListener> Handler for Term<T> {
                 });
             }
             reply.push_str("\x1b\\");
-            self.event_proxy.send_event(Event::PtyWrite(reply));
+            self.send_dec_reply(reply);
         } else if value.starts_with('<') {
             stack.pop();
         } else if let Some(names) = value.strip_prefix('>') {
@@ -1460,7 +1489,7 @@ impl<T: EventListener> Handler for Term<T> {
     }
 
     fn set_hyperlink(&mut self, hyperlink: Option<Hyperlink>) {
-        trace!("Setting hyperlink: {hyperlink:?}");
+        trace!("OSC hyperlink active: {}", hyperlink.is_some());
         self.grid.cursor.template.set_hyperlink(hyperlink.map(|e| e.into()));
     }
 
@@ -1881,7 +1910,7 @@ impl<T: EventListener> Handler for Term<T> {
 
     #[inline]
     fn set_title(&mut self, title: Option<String>) {
-        trace!("Setting title to '{title:?}'");
+        trace!("OSC title updated");
 
         self.title.clone_from(&title);
 
@@ -1895,13 +1924,9 @@ impl<T: EventListener> Handler for Term<T> {
 
     #[inline]
     fn push_title(&mut self) {
-        trace!("Pushing '{:?}' onto title stack", self.title);
 
         if self.title_stack.len() >= TITLE_STACK_MAX_DEPTH {
-            let removed = self.title_stack.remove(0);
-            trace!(
-                "Removing '{removed:?}' from bottom of title stack that exceeds its maximum depth"
-            );
+            self.title_stack.remove(0);
         }
 
         self.title_stack.push(self.title.clone());
@@ -1912,7 +1937,6 @@ impl<T: EventListener> Handler for Term<T> {
         trace!("Attempting to pop title from stack...");
 
         if let Some(popped) = self.title_stack.pop() {
-            trace!("Title '{popped:?}' popped from stack");
             self.set_title(popped);
         }
     }
@@ -1921,6 +1945,11 @@ impl<T: EventListener> Handler for Term<T> {
     fn cell_size_pixels(&mut self) {
         let (width, height) = self.cell_pixels;
         self.send_dec_reply(format!("\x1b[6;{height};{width}t"));
+    }
+
+    fn report_iterm_cell(&mut self, terminator: &str) {
+        let (width, height) = self.cell_pixels;
+        self.send_dec_reply(format!("\x1b]1337;ReportCellSize={height};{width}{terminator}"));
     }
 
     fn text_area_size_pixels(&mut self) {

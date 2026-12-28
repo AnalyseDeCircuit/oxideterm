@@ -332,7 +332,7 @@ where
                                 std::sync::atomic::Ordering::Release,
                             );
                         }
-                        priority_writes.extend(protocol.drain(terminal, size));
+                        priority_writes.extend(protocol.drain(size));
                     }
                     Dispatch::Flush { parser, term } => {
                         shell_integration.advance_display(
@@ -344,7 +344,7 @@ where
                             state.output_capture.printable,
                             &mut delivery,
                         );
-                        priority_writes.extend(protocol.drain(term, size));
+                        priority_writes.extend(protocol.drain(size));
                     }
                     Dispatch::Reply(bytes) => {
                         priority_writes.push(Cow::Owned(bytes));
@@ -1097,7 +1097,7 @@ where
             state.protocol.rx.try_iter().for_each(drop);
             return;
         }
-        let replies = state.protocol.drain(&self.terminal.lock(), self.size);
+        let replies = state.protocol.drain(self.size);
         state.push_priority_writes(replies);
     }
 

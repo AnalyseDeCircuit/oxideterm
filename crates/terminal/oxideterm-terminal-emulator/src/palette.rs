@@ -16,11 +16,29 @@ pub struct TerminalPalette {
     pub(crate) bright_foreground: TerminalColor,
     pub(crate) dim_foreground: TerminalColor,
     pub(crate) cursor: TerminalColor,
+    selection_background: TerminalColor,
     ansi: [TerminalColor; 16],
     pub(crate) dim_ansi: [TerminalColor; 8],
 }
 
 impl TerminalPalette {
+    pub fn with_selection_background(mut self, color: TerminalColor) -> Self {
+        self.selection_background = color;
+        self
+    }
+
+    pub fn color_batch_reply(
+        &self,
+        batch: &oxideterm_terminal_engine::screen::color::ColorBatch,
+    ) -> String {
+        batch.reply(|slot| self.base_color(slot))
+    }
+
+    /// OSC queries carry the overrides that were active at the time of the request.
+    pub fn base_color(&self, index: usize) -> Rgb {
+        color_for_alacritty_request(index, self, &Colors::default())
+    }
+
     /// Report the host preference even when an application overrides its background with OSC 11.
     pub fn color_scheme_report(&self) -> &'static str {
         let background = Rgb {
@@ -47,6 +65,7 @@ impl TerminalPalette {
             bright_foreground: foreground,
             dim_foreground: dim_color(foreground),
             cursor,
+            selection_background: foreground,
             ansi,
             dim_ansi: std::array::from_fn(|index| dim_color(ansi[index])),
         }
@@ -65,6 +84,7 @@ pub(crate) const OXIDETERM_DARK_THEME: TerminalPalette = TerminalPalette {
     bright_foreground: TerminalColor::rgb(0xff, 0xff, 0xff),
     dim_foreground: TerminalColor::rgb(0x91, 0x98, 0xa1),
     cursor: TerminalColor::rgb(0x52, 0x8b, 0xff),
+    selection_background: TerminalColor::rgb(0xe6, 0xe8, 0xeb),
     ansi: [
         TerminalColor::rgb(0x1b, 0x1f, 0x24),
         TerminalColor::rgb(0xff, 0x5c, 0x5c),
@@ -163,10 +183,8 @@ fn palette_slot_color(
     palette: &TerminalPalette,
     overrides: &Colors,
 ) -> TerminalColor {
-    if let Some(color) = (index <= NamedColor::DimForeground as usize)
-        .then(|| overrides[index])
-        .flatten()
-    {
+    use oxideterm_terminal_engine::screen::color;
+    if let Some(color) = (index < color::COUNT).then(|| overrides[index]).flatten() {
         return TerminalColor::rgb(color.r, color.g, color.b);
     }
 
@@ -179,6 +197,10 @@ fn palette_slot_color(
         259..=266 => palette.dim_ansi[index - 259],
         267 => palette.bright_foreground,
         268 => palette.dim_foreground,
+        color::SELECTION_BACKGROUND => palette.selection_background,
+        color::SELECTION_FOREGROUND => palette.foreground,
+        color::CURSOR_TEXT => palette.background,
+        color::SPECIAL.. if index < color::COUNT => palette.foreground,
         _ => TerminalColor::rgb(0, 0, 0),
     }
 }

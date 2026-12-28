@@ -56,6 +56,7 @@ pub enum Event {
     /// The attached function is a formatter which will correctly transform the RGB color into the
     /// expected escape sequence format.
     ColorRequest(usize, Arc<dyn Fn(Rgb) -> String + Sync + Send + 'static>),
+    ColorBatch(crate::screen::color::ColorBatch),
 
     /// Request the host's color preference, independent of application palette overrides.
     ColorSchemeRequest,
@@ -89,14 +90,15 @@ pub enum Event {
 impl Debug for Event {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
-            Event::ClipboardStore(ty, text) => write!(f, "ClipboardStore({ty:?}, {text})"),
+            Event::ClipboardStore(ty, _) => write!(f, "ClipboardStore({ty:?})"),
             Event::ClipboardLoad(ty, _) => write!(f, "ClipboardLoad({ty:?})"),
             Event::TextAreaSizeRequest(_) => write!(f, "TextAreaSizeRequest"),
             Event::ColorRequest(index, _) => write!(f, "ColorRequest({index})"),
+            Event::ColorBatch(_) => write!(f, "ColorBatch"),
             Event::ColorSchemeRequest => write!(f, "ColorSchemeRequest"),
-            Event::PtyWrite(text) => write!(f, "PtyWrite({text})"),
+            Event::PtyWrite(_) => write!(f, "PtyWrite"),
             Event::PtyWriteC1(_) => write!(f, "PtyWriteC1"),
-            Event::Title(title) => write!(f, "Title({title})"),
+            Event::Title(_) => write!(f, "Title"),
             Event::CursorBlinkingChange => write!(f, "CursorBlinkingChange"),
             Event::MouseCursorDirty => write!(f, "MouseCursorDirty"),
             Event::ResetTitle => write!(f, "ResetTitle"),

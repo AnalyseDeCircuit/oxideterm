@@ -29,12 +29,13 @@ impl OscCapture {
     }
 
     fn push_payload(&mut self, mut bytes: &[u8]) {
-        let prefix_len = 2 + OXIDETERM_REMOTE_METADATA_OSC.len() + 1;
+        let prefix_len = 2 + b"1337;SetUserVar=".len();
         if self.raw.len() < prefix_len {
             let n = (prefix_len - self.raw.len()).min(bytes.len());
             self.raw.extend_from_slice(&bytes[..n]);
             self.private =
-                is_private_oxideterm_osc(&self.raw[2..]) || sensitive_osc(&self.raw[2..]);
+                is_private_oxideterm_osc(&self.raw[2..]) || sensitive_osc(&self.raw[2..])
+                    || confidential_metadata(&self.raw[2..]);
             bytes = &bytes[n..];
         }
         if self.private {
@@ -65,11 +66,12 @@ impl OscCapture {
             if bytes[0] == b'\\' {
                 return (1, Some(self.finish(b"\x1b\\")));
             }
-            self.push_payload(b"\x1b");
+            return (0, Some(CapturedOsc::Escape));
         }
         while index < bytes.len() {
-            let run_len =
-                memchr::memchr2(0x07, 0x1b, &bytes[index..]).unwrap_or(bytes.len() - index);
+            let tail = &bytes[index..];
+            let end = memchr::memchr3(0x07, 0x1b, 0x18, tail).unwrap_or(tail.len());
+            let run_len = memchr::memchr(0x1a, &tail[..end]).unwrap_or(end);
             self.push_payload(&bytes[index..index + run_len]);
             index += run_len;
             match &bytes[index..] {
@@ -80,10 +82,8 @@ impl OscCapture {
                     self.pending_escape = true;
                     index += 1;
                 },
-                _ => {
-                    self.push_payload(&bytes[index..index + 1]);
-                    index += 1;
-                },
+                [0x1b, ..] => return (index + 1, Some(CapturedOsc::Escape)),
+                _ => return (index, Some(CapturedOsc::Discard)),
             }
         }
 
@@ -108,6 +108,7 @@ impl OscCapture {
 }
 
 pub(super) enum CapturedOsc {
+    Escape,
     Discard,
     Complete { raw: Zeroizing<Vec<u8>>, payload_end: usize },
     Replay(Zeroizing<Vec<u8>>),
@@ -141,7 +142,9 @@ impl Recording {
             let b = bytes[i];
             i += 1;
             if self.private {
-                self.private = !matches!(b, 0x18 | 0x1a | 0x9c) && !(self.esc && b == b'\\');
+                self.private = !matches!(b, 0x18 | 0x1a)
+                    && !(b == 0x9c && utf8_tail_pending(&bytes[..i - 1], pending) == 0)
+                    && !(self.esc && b == b'\\');
                 self.esc = b == 27;
             } else if !self.header.is_empty() {
                 if b == b'|' || self.header.len() == 128 {
@@ -172,6 +175,11 @@ impl Recording {
             }
         }
     }
+}
+
+pub(super) fn confidential_metadata(payload: &[u8]) -> bool {
+    payload.starts_with(b"1337;SetUserVar=") || payload.starts_with(b"633;E;")
+        || payload.starts_with(b"633;P;") || payload.starts_with(b"133;C;")
 }
 
 pub(super) fn sensitive_osc(payload: &[u8]) -> bool {

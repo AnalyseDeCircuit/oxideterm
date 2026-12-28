@@ -128,12 +128,7 @@ fn command_output_from_grid<T: EventListener>(
         return None;
     }
     Some(crate::shell_integration::text_between_positions(
-        term,
-        start,
-        end,
-        usize::MAX,
-        usize::MAX,
-        prefix,
+        term, start, end, prefix,
     ))
 }
 
@@ -370,6 +365,21 @@ mod tests {
             panic!("expected OSC 52 clipboard query");
         };
         assert_eq!(formatter("clipboard"), "\x1b]52;c;Y2xpcGJvYXJk\x07");
+        parser.advance(&mut term, b"\x1b]52;p;?\x1b\\");
+        let AlacEvent::ClipboardLoad(crate::ClipboardType::Selection, formatter) =
+            event_rx.try_recv().unwrap()
+        else {
+            panic!("primary selection must not be routed to the clipboard");
+        };
+        assert_eq!(formatter("ok"), "\x1b]52;p;b2s=\x1b\\");
+        parser.advance(&mut term, b"\x1b]52;c;YQ==\x18");
+        assert!(event_rx.try_recv().is_err(), "cancelled clipboard write");
+        parser.advance(&mut term, b"\x1b]52;c;YQ==\x1b");
+        assert!(event_rx.try_recv().is_err(), "missing final byte of ST");
+        parser.advance(&mut term, b"\\");
+        assert!(matches!(event_rx.try_recv(),
+            Ok(AlacEvent::ClipboardStore(crate::ClipboardType::Clipboard, text)) if text == "a"
+        ));
     }
 
     #[test]

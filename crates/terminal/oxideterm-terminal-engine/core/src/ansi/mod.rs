@@ -13,7 +13,7 @@ mod csi;
 mod esc;
 mod handler;
 mod modes;
-mod osc;
+pub(crate) mod osc;
 mod processor;
 mod sgr;
 pub mod synchronized;

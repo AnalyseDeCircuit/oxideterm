@@ -132,7 +132,7 @@ impl<'a> LinkText<'a> {
     }
 }
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Eq, Hash, PartialEq)]
 pub struct TerminalLinkRange {
     pub row: usize,
     pub start_col: usize,
@@ -142,6 +142,16 @@ pub struct TerminalLinkRange {
     pub kind: TerminalLinkKind,
     // A path hit may outlive the snapshot that the pointer was over.
     pub detected_path_row_signature: Option<u64>,
+}
+
+impl std::fmt::Debug for TerminalLinkRange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TerminalLinkRange")
+            .field("row", &self.row)
+            .field("columns", &(self.start_col..self.end_col))
+            .field("kind", &self.kind)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -339,7 +349,10 @@ fn collect_explicit_links(
 
         let start_col = col;
         col += 1;
-        while col < terminal_row.cells.len() && terminal_row.cells[col].hyperlink() == Some(uri) {
+        while col < terminal_row.cells.len()
+            && terminal_row.cells[col].hyperlink() == Some(uri)
+            && terminal_row.cells[col].hyperlink_id() == cell.hyperlink_id()
+        {
             observe(col);
             col += 1;
         }

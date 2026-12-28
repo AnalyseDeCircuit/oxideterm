@@ -302,12 +302,18 @@ impl TerminalUiTheme {
     /// Colors the terminal backend resolves for default, ANSI, and color-query slots, so
     /// emulator output and pane chrome share one theme.
     pub fn palette(&self) -> TerminalPalette {
+        let selection = self.selection_background.to_rgb();
         TerminalPalette::new(
             terminal_color_from_hex(self.foreground),
             terminal_color_from_hex(self.background),
             terminal_color_from_hex(self.header_foreground),
             terminal_theme_ansi_colors(self.tokens.terminal),
         )
+        .with_selection_background(TerminalColor::rgb(
+            (selection.r * 255.).round() as u8,
+            (selection.g * 255.).round() as u8,
+            (selection.b * 255.).round() as u8,
+        ))
     }
 
     pub fn visual_colors_eq(&self, other: &Self) -> bool {

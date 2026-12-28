@@ -23,6 +23,8 @@ pub(super) struct ShellReflow {
     commands: HashMap<String, CommandAnchors>,
     prompt: Option<TextAnchor>,
     input: Option<TextAnchor>,
+    fragment: Option<TextAnchor>,
+    excluded: Vec<(TextAnchor, TextAnchor)>,
 }
 
 impl ShellReflow {
@@ -30,6 +32,8 @@ impl ShellReflow {
         self.commands.clear();
         self.prompt = None;
         self.input = None;
+        self.fragment = None;
+        self.excluded.clear();
     }
 
     pub(super) fn forget(&mut self, id: &str) {
@@ -148,6 +152,16 @@ impl TerminalShellIntegration {
             .state
             .command_start
             .and_then(|point| anchor(grid, point, false));
+        self.reflow.fragment = self
+            .state
+            .prompt_fragment
+            .and_then(|point| anchor(grid, point, false));
+        self.reflow.excluded.clear();
+        self.reflow
+            .excluded
+            .extend(self.state.excluded.iter().filter_map(|&(start, end)| {
+                Some((anchor(grid, start, false)?, anchor(grid, end, false)?))
+            }));
     }
 
     pub(super) fn capture_command_anchors<T: EventListener>(
@@ -158,7 +172,8 @@ impl TerminalShellIntegration {
         let grid = term.primary_grid();
         for event in events {
             let mark = match event {
-                TerminalCommandMarkEvent::Created(mark)
+                TerminalCommandMarkEvent::Bookmark(mark)
+                | TerminalCommandMarkEvent::Created(mark)
                 | TerminalCommandMarkEvent::Closed(mark) => mark,
                 _ => continue,
             };
@@ -220,12 +235,15 @@ impl TerminalShellIntegration {
             );
         }
         wanted.extend(
-            [self.reflow.prompt, self.reflow.input]
+            [self.reflow.prompt, self.reflow.input, self.reflow.fragment]
                 .into_iter()
                 .flatten()
                 .map(|anchor| anchor.head),
         );
         let grid = term.primary_grid();
+        for (start, end) in &self.reflow.excluded {
+            wanted.extend([start.head, end.head]);
+        }
         let lines = index_lines(grid, &wanted);
         let origin = std::mem::take(&mut self.mark_origin);
         let stamp = CommandGrid::capture(term);
@@ -287,6 +305,15 @@ impl TerminalShellIntegration {
         }
         self.state.prompt_start = resolve(&lines, self.reflow.prompt);
         self.state.command_start = resolve(&lines, self.reflow.input);
+        self.state.prompt_fragment = resolve(&lines, self.reflow.fragment);
+        self.state.excluded.clear();
+        self.state
+            .excluded
+            .extend(self.reflow.excluded.iter().filter_map(|&(start, end)| {
+                let start = resolve(&lines, Some(start))?;
+                let end = resolve(&lines, Some(end))?;
+                (start < end).then_some((start, end))
+            }));
         self.state.active_start_line = self.state.active_command_id.as_ref().and_then(|id| {
             self.marks
                 .iter()

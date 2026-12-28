@@ -23,6 +23,10 @@ pub trait EventSink {
     fn vt52_address(&mut self, _row: u8, _col: u8) {}
     /// Stream observers can track boundaries without buffering titles or clipboard data.
     const CAPTURE_OSC: bool = true;
+    /// Raw observers retain the byte event order (ESC and final separately,
+    /// DCS with 7-bit data). Displays commit complete strings in the current
+    /// encoding and C1 mode before applying side effects.
+    const DISPLAY_STRINGS: bool = false;
 
     fn print(&mut self, c: char);
     fn print_text(&mut self, text: &str);

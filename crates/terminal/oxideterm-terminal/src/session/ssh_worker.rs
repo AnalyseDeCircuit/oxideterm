@@ -916,7 +916,10 @@ pub(crate) fn event_bytes(event: &TerminalEvent) -> usize {
         TerminalEvent::TmuxShell(_, _, event) => event_bytes(event),
         TerminalEvent::TmuxFrame(bytes) => bytes.capacity(),
         TerminalEvent::Output(bytes) | TerminalEvent::PrintableOutput(bytes) => bytes.capacity(),
-        TerminalEvent::TitleChanged(text) | TerminalEvent::ClipboardStore(text) => text.capacity(),
+        TerminalEvent::ShellProperty(key, value) => key.capacity() + value.capacity(),
+        TerminalEvent::TitleChanged(text) | TerminalEvent::ClipboardStore(_, text) => {
+            text.capacity()
+        }
         TerminalEvent::CwdChanged { cwd, host } => {
             cwd.capacity() + host.as_ref().map_or(0, String::capacity)
         }
@@ -927,7 +930,8 @@ pub(crate) fn event_bytes(event: &TerminalEvent) -> usize {
                 + event.command.as_ref().map_or(0, String::capacity)
         }
         TerminalEvent::CommandMark(
-            crate::TerminalCommandMarkEvent::Created(mark)
+            crate::TerminalCommandMarkEvent::Bookmark(mark)
+            | crate::TerminalCommandMarkEvent::Created(mark)
             | crate::TerminalCommandMarkEvent::Closed(mark),
         ) => mark.command_id.capacity() + mark.command.as_deref().map_or(0, str::len),
         TerminalEvent::CommandMark(crate::TerminalCommandMarkEvent::Reflowed { marks, .. }) => {

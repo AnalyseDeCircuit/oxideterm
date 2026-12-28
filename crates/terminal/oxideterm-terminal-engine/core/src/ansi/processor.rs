@@ -261,6 +261,8 @@ where
     fn c1_controls(&self) -> bool {
         self.handler.c1_controls()
     }
+
+    const DISPLAY_STRINGS: bool = true;
     fn vt52_address(&mut self, row: u8, col: u8) {
         self.handler.vt52_address(row, col);
     }

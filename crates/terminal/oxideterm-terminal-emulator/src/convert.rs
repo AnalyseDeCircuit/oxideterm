@@ -12,8 +12,8 @@ use oxideterm_terminal_engine::{
 };
 
 use crate::{
-    TerminalAttrs, TerminalCell, TerminalCursorShape, TerminalGraphicsState, TerminalPalette,
-    TerminalRow, TerminalSize, TerminalSnapshot, TerminalStyleOrigin,
+    TerminalAttrs, TerminalCell, TerminalColor, TerminalCursorShape, TerminalGraphicsState,
+    TerminalPalette, TerminalRow, TerminalSize, TerminalSnapshot, TerminalStyleOrigin,
     graphics::resolve_sixel_backgrounds,
     palette::{attrs_from_flags, style_colors_for_cell, style_origin_for_cell},
 };
@@ -129,11 +129,7 @@ fn update_snapshot<T: EventListener>(
                 .mode()
                 .contains(oxideterm_terminal_engine::screen::TermMode::REVERSE_VIDEO)
             && source.palette == *palette
-            && source
-                .overrides
-                .iter()
-                .enumerate()
-                .all(|(i, color)| *color == term.colors()[i])
+            && source.overrides == *term.colors()
     });
     let unchanged = |term: &Term<T>, row: usize, original: usize| {
         let Some(source) = reuse else { return false };
@@ -574,11 +570,7 @@ pub fn snapshot_from_term_with_display_offset<T: EventListener>(
                     .mode()
                     .contains(oxideterm_terminal_engine::screen::TermMode::REVERSE_VIDEO)
                 && source.palette == *palette
-                && source
-                    .overrides
-                    .iter()
-                    .enumerate()
-                    .all(|(index, color)| *color == term.colors()[index])
+                && source.overrides == *term.colors()
         });
     let mut blank_cells = None;
     let lines = (0..requested_rows)
@@ -663,11 +655,7 @@ pub fn snapshot_fold_gaps<T: EventListener>(
         || !same_grid_history(term, previous)
         || previous.lines.len() > size.rows
         || basis.palette != *palette
-        || basis
-            .overrides
-            .iter()
-            .enumerate()
-            .any(|(i, color)| *color != term.colors()[i])
+        || basis.overrides != *term.colors()
         || basis.reverse_video
             != term
                 .mode()
@@ -905,6 +893,30 @@ fn visit_styled_cells<'a>(
                 (colors, origin)
             }
         };
+        let (fg, style_origin) = if overrides.special_modes() != 0 {
+            let flags = u8::from(attrs.bold())
+                | (u8::from(attrs.underline()) << 1)
+                | (u8::from(cell.effects() & 3 != 0) << 2)
+                | (u8::from(attrs.inverse()) << 3)
+                | (u8::from(attrs.italic()) << 4);
+            let modes = overrides.special_modes() & flags;
+            let color = (0..5).find_map(|i| {
+                if modes & (1 << i) == 0 {
+                    return None;
+                }
+                overrides[oxideterm_terminal_engine::screen::color::SPECIAL + i]
+            });
+            if let Some(c) = color {
+                (
+                    TerminalColor::rgb(c.r, c.g, c.b),
+                    TerminalStyleOrigin::new(true, style_origin.background_explicit()),
+                )
+            } else {
+                (fg, style_origin)
+            }
+        } else {
+            (fg, style_origin)
+        };
         let style_origin = if leading_wide_spacer {
             style_origin.with_leading_wide_spacer()
         } else {
@@ -936,6 +948,9 @@ fn visit_styled_cells<'a>(
                     hyperlink.as_ref().map(|link| link.uri().to_owned()),
                     underline_color,
                 );
+                if let Some(link) = &hyperlink {
+                    snapshot_cell.set_hyperlink_id(link.id());
+                }
                 previous_extra = Some((
                     zerowidth,
                     hyperlink,
@@ -1063,7 +1078,7 @@ fn refresh_snapshot_metadata<T: EventListener>(
         prefix: term.grid().history_prefix_stamp(),
         history_len: term.grid().history_size(),
         palette: *palette,
-        overrides: std::array::from_fn(|index| term.colors()[index]),
+        overrides: *term.colors(),
         revisions,
     }));
 }

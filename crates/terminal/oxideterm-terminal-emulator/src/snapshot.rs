@@ -1,7 +1,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use oxideterm_terminal_engine::attributes::CursorShape as AlacCursorShape;
-use oxideterm_terminal_engine::{attributes::Rgb, screen::color::COUNT};
+use oxideterm_terminal_engine::{attributes::NamedColor, screen::color};
 pub use oxideterm_terminal_graphics::{
     GraphicsOptions, KittyFileTransmissionControl, KittyFileTransmissionPrompt,
     TerminalImageAnimationState, TerminalImageData, TerminalImageFrame, TerminalImageId,
@@ -228,7 +228,7 @@ pub struct TerminalSnapshotRowReuse {
     pub(crate) prefix: (u64, u64, usize),
     pub(crate) history_len: usize,
     pub(crate) palette: crate::TerminalPalette,
-    pub(crate) overrides: [Option<Rgb>; COUNT],
+    pub(crate) overrides: color::Colors,
     pub(crate) revisions: Vec<u64>,
 }
 
@@ -299,6 +299,38 @@ impl TerminalSnapshot {
     /// A composed viewport has no single negotiated terminal mode.
     pub fn grapheme_width(&self) -> Option<bool> {
         self.row_reuse.as_ref().map(|meta| meta.grapheme_width)
+    }
+
+    fn override_color(&self, slot: usize) -> Option<TerminalColor> {
+        let source = self.row_reuse.as_ref()?;
+        let colors = &source.overrides;
+        if colors.dynamic(slot) {
+            let (fg, bg) = crate::palette::default_colors(&source.palette, colors);
+            return Some(
+                if matches!(slot, color::CURSOR_TEXT | color::SELECTION_FOREGROUND) {
+                    bg
+                } else {
+                    fg
+                },
+            );
+        }
+        colors[slot].map(|c| TerminalColor::rgb(c.r, c.g, c.b))
+    }
+
+    pub fn selection_background(&self) -> Option<TerminalColor> {
+        self.override_color(color::SELECTION_BACKGROUND)
+    }
+
+    pub fn selection_foreground(&self) -> Option<TerminalColor> {
+        self.override_color(color::SELECTION_FOREGROUND)
+    }
+
+    pub fn cursor_background_override(&self) -> Option<TerminalColor> {
+        self.override_color(NamedColor::Cursor as usize)
+    }
+
+    pub fn cursor_text_override(&self) -> Option<TerminalColor> {
+        self.override_color(color::CURSOR_TEXT)
     }
 
     /// Search covers retained history as well as the viewport. Synthetic

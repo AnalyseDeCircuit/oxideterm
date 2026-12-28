@@ -235,6 +235,16 @@ Paths below are relative to [Engine Core](core/).
   uses the existing text and clipping APIs, with no system font installation.
   National sets and locking shifts follow the [xterm control sequence reference](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html).
   See [the support matrix](CONTROL_SEQUENCES.md) for limits and observed behavior.
+- OSC framing, shell markers, palette overrides and inline image assembly
+  are OxideTerm implementations based on the [xterm sequences](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html),
+  [OSC 8](https://gist.github.com/egmontkob/eb114294efbcd5adb1944c9f3cb5feda),
+  [Kitty colors](https://sw.kovidgoyal.net/kitty/color-stack/) and
+  [shell integration](https://sw.kovidgoyal.net/kitty/shell-integration/),
+  [VS Code shell integration](https://code.visualstudio.com/docs/terminal/shell-integration),
+  [Windows Terminal directory reporting](https://learn.microsoft.com/en-us/windows/terminal/tutorials/new-tab-same-directory),
+  and iTerm2's [escape codes](https://iterm2.com/documentation-escape-codes.html)
+  and [inline images](https://iterm2.com/documentation-images.html).
+  These references describe wire formats; no third-party source or color database was added.
 - Damage reset establishes the cursor baseline even after a full capture
   without a preceding damage query, so the next edit includes its first cell.
 - Kitty keyboard mode pushes evict the oldest keyboard mode at the depth limit,

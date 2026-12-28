@@ -111,6 +111,7 @@ impl<'a> Verbatim<'a> {
     pub fn scan_osc(bytes: &'a [u8]) -> Option<Self> {
         let body = bytes.strip_prefix(b"\x1b]")?;
         let end = memchr::memchr2(7, 0x1b, body)?;
+        if memchr::memchr2(0x18, 0x1a, &body[..end]).is_some() { return None; }
         if let Some(i) = raw_st(&body[..end], 0)
             && std::str::from_utf8(&body[..i]).is_ok() { return None; }
         let len = match body[end] {
@@ -185,7 +186,7 @@ impl TextObserver for Visible<'_> {
     #[inline]
     fn control(&mut self, byte: u8) {
         match (*self.state, byte) {
-            (_, 0x9c) | (Visibility::Osc, 7) => *self.state = Visibility::Text,
+            (_, 0x18 | 0x1a | 0x9c) | (Visibility::Osc, 7) => *self.state = Visibility::Text,
             (Visibility::Text, 0x9b) => *self.state = Visibility::Csi,
             (Visibility::Text, 0x9d) => *self.state = Visibility::Osc,
             (Visibility::Text, 0x90 | 0x98 | 0x9e | 0x9f) => *self.state = Visibility::String,
@@ -235,6 +236,9 @@ impl TextStream {
 
 impl EventSink for Visible<'_> {
     const CAPTURE_OSC: bool = false;
+    const DISPLAY_STRINGS: bool = true;
+
+    fn c1_controls(&self) -> bool { true }
 
     fn print(&mut self, c: char) {
         self.text(c.encode_utf8(&mut [0; 4]), c.is_ascii());

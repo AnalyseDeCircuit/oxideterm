@@ -4,7 +4,11 @@ use std::ops::{Index, IndexMut};
 use crate::attributes::{NamedColor, Rgb};
 
 /// Number of terminal colors.
-pub const COUNT: usize = 269;
+pub const SELECTION_BACKGROUND: usize = 269;
+pub const SELECTION_FOREGROUND: usize = 270;
+pub const CURSOR_TEXT: usize = 271;
+pub const SPECIAL: usize = 272;
+pub const COUNT: usize = SPECIAL + 5;
 
 /// Array of indexed colors.
 ///
@@ -19,12 +23,116 @@ pub const COUNT: usize = 269;
 /// | 259..267 | Dim colors        |
 /// | 267      | Bright foreground |
 /// | 268      | Dim background    |
-#[derive(Copy, Clone)]
-pub struct Colors([Option<Rgb>; COUNT]);
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct Colors([Option<Rgb>; COUNT], pub(super) u8, pub(super) u8);
 
 impl Default for Colors {
     fn default() -> Self {
-        Self([None; COUNT])
+        Self([None; COUNT], 0, 0)
+    }
+}
+
+impl Colors {
+    pub fn special_modes(&self) -> u8 {
+        self.1
+    }
+
+    pub fn dynamic(&self, index: usize) -> bool {
+        self.2 & dynamic_bit(index) != 0
+    }
+}
+
+pub(super) fn dynamic_bit(index: usize) -> u8 {
+    match index {
+        258 => 1,
+        SELECTION_BACKGROUND => 2,
+        SELECTION_FOREGROUND => 4,
+        CURSOR_TEXT => 8,
+        _ => 0,
+    }
+}
+
+/// Capture overrides in wire order. A later set in the same read must not
+/// change a queued query; only the host's base theme is resolved at delivery.
+#[derive(Clone)]
+pub struct ColorBatch {
+    fields: Vec<(String, Option<(usize, Option<Rgb>)>)>,
+    bell: bool,
+}
+
+impl ColorBatch {
+    pub fn reply(&self, default: impl Fn(usize) -> Rgb) -> String {
+        use std::fmt::Write as _;
+        let mut result = String::from("\x1b]21");
+        for (key, value) in &self.fields {
+            result.push(';');
+            result.push_str(key);
+            if let Some((index, color)) = value {
+                let c = color.unwrap_or_else(|| default(*index));
+                let _ = write!(result, "rgb:{:02x}/{:02x}/{:02x}", c.r, c.g, c.b);
+            }
+        }
+        result.push_str(if self.bell { "\x07" } else { "\x1b\\" });
+        result
+    }
+}
+
+impl<T: crate::event::EventListener> super::Term<T> {
+    pub(super) fn apply_kitty_colors(&mut self, fields: &[&[u8]], bell: bool) {
+        use crate::ansi::Handler;
+        use base64::{Engine as _, engine::general_purpose::STANDARD_NO_PAD};
+        let mut queries = Vec::new();
+        for field in fields {
+            let Ok(field) = std::str::from_utf8(field) else {
+                continue;
+            };
+            let (key, value) = field
+                .split_once('=')
+                .map_or((field, None), |(k, v)| (k, Some(v)));
+            let index = match key {
+                "foreground" => NamedColor::Foreground as usize,
+                "background" => NamedColor::Background as usize,
+                "cursor" => NamedColor::Cursor as usize,
+                "cursor_text" => CURSOR_TEXT,
+                "selection_background" => SELECTION_BACKGROUND,
+                "selection_foreground" => SELECTION_FOREGROUND,
+                _ => match key.parse::<u8>() {
+                    Ok(i) if key.bytes().all(|c| c.is_ascii_digit()) => i as usize,
+                    _ => {
+                        if value == Some("?") && key.len() <= 256 {
+                            queries
+                                .push((format!("unknown={}", STANDARD_NO_PAD.encode(key)), None));
+                        }
+                        continue;
+                    }
+                },
+            };
+            match value {
+                Some("?") => {
+                    let answer =
+                        (!self.colors.dynamic(index)).then_some((index, self.colors[index]));
+                    queries.push((format!("{key}="), answer));
+                }
+                None => self.reset_color(index),
+                Some("") if dynamic_bit(index) != 0 => {
+                    self.reset_color(index);
+                    self.colors.2 |= dynamic_bit(index);
+                    self.mark_fully_damaged();
+                }
+                Some(spec) => {
+                    if let Some(rgb) = crate::ansi::osc::xparse_color(spec.as_bytes()) {
+                        self.set_color(index, rgb);
+                    }
+                }
+            }
+        }
+        if !queries.is_empty() {
+            self.event_proxy
+                .send_event(crate::event::Event::ColorBatch(ColorBatch {
+                    fields: queries,
+                    bell,
+                }));
+        }
     }
 }
 

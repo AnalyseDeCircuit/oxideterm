@@ -268,9 +268,20 @@ impl TerminalView {
                     cx.emit(TerminalViewEvent::ProgramActivity);
                 }
                 TerminalEmulatorEvent::Bell => cx.emit(TerminalViewEvent::Bell),
-                TerminalEmulatorEvent::ClipboardStore(_, mut text) => {
+                TerminalEmulatorEvent::ClipboardStore(target, mut text) => {
                     if self.options.osc52_copy {
-                        cx.write_to_clipboard(ClipboardItem::new_string(mem::take(&mut *text)));
+                        match target {
+                            oxideterm_terminal_emulator::ClipboardType::Clipboard => cx
+                                .write_to_clipboard(ClipboardItem::new_string(mem::take(
+                                    &mut *text,
+                                ))),
+                            oxideterm_terminal_emulator::ClipboardType::Selection => {
+                                #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+                                cx.write_to_primary(ClipboardItem::new_string(mem::take(
+                                    &mut *text,
+                                )));
+                            }
+                        }
                     }
                 }
                 // Both are reflected in the post-batch snapshot and cursor state.
