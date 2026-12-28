@@ -214,6 +214,12 @@ pub fn current_connection_field_mut(form: &mut NewConnectionForm) -> &mut String
         #[cfg(not(target_family = "wasm"))]
         NewConnectionField::LoginExpect => &mut form.login_editor.current_mut().expect,
         #[cfg(not(target_family = "wasm"))]
+        NewConnectionField::LoginPreviousPattern => {
+            &mut form.login_editor.current_mut().history.matcher.pattern
+        }
+        #[cfg(not(target_family = "wasm"))]
+        NewConnectionField::LoginPreviousLines => &mut form.login_editor.current_mut().lookback,
+        #[cfg(not(target_family = "wasm"))]
         NewConnectionField::LoginText => &mut form.login_editor.current_mut().text,
         #[cfg(not(target_family = "wasm"))]
         NewConnectionField::LoginTimeout => &mut form.login_editor.timeout,
@@ -424,6 +430,12 @@ pub fn current_connection_field(form: &NewConnectionForm) -> &str {
         NewConnectionField::PostConnectCommand => &form.post_connect_command,
         #[cfg(not(target_family = "wasm"))]
         NewConnectionField::LoginExpect => &form.login_editor.current().expect,
+        #[cfg(not(target_family = "wasm"))]
+        NewConnectionField::LoginPreviousPattern => {
+            &form.login_editor.current().history.matcher.pattern
+        }
+        #[cfg(not(target_family = "wasm"))]
+        NewConnectionField::LoginPreviousLines => &form.login_editor.current().lookback,
         #[cfg(not(target_family = "wasm"))]
         NewConnectionField::LoginText => &form.login_editor.current().text,
         #[cfg(not(target_family = "wasm"))]

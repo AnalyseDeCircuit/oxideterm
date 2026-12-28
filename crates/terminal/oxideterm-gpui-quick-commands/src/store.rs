@@ -27,7 +27,10 @@ impl QuickCommandsState {
                     Some(error),
                 ),
             };
+        let command_versions = oxideterm_terminal_triggers::CommandVersions::default();
+        command_versions.publish(snapshot.commands.iter().map(|c| (c.id.as_str(), false)));
         let mut state = Self {
+            command_versions,
             settings_path: settings_path.to_path_buf(),
             data: snapshot.into(),
             lists: Default::default(),
@@ -44,6 +47,18 @@ impl QuickCommandsState {
     }
 
     fn publish(&mut self, snapshot: QuickCommandsSnapshot) {
+        let current = self
+            .commands
+            .iter()
+            .map(|c| (c.id.as_str(), c))
+            .collect::<std::collections::HashMap<_, _>>();
+        self.command_versions
+            .publish(snapshot.commands.iter().map(|c| {
+                (
+                    c.id.as_str(),
+                    current.get(c.id.as_str()).copied() == Some(c),
+                )
+            }));
         self.data = snapshot.into();
         self.lists = Default::default();
         self.ensure_active_category();
@@ -56,6 +71,8 @@ impl QuickCommandsState {
 
     pub fn set_demo_commands(&mut self, commands: Vec<QuickCommand>) {
         let data = std::sync::Arc::make_mut(&mut self.data);
+        self.command_versions
+            .publish(commands.iter().map(|c| (c.id.as_str(), false)));
         data.commands = commands;
         self.lists = Default::default();
     }

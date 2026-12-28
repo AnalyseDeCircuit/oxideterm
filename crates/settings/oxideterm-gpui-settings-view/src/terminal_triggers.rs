@@ -27,6 +27,8 @@ use crate::{
 mod actions;
 pub use actions::TerminalTriggerOutcome;
 mod render;
+mod variables;
+pub use variables::{uses_regex, variable_input_field, variable_options};
 mod state;
 pub use state::{
     TerminalTriggersSettingsState, editable_trigger_action, editable_trigger_action_mut,
@@ -69,6 +71,10 @@ pub enum TerminalTriggerRequest {
     OpenDuplicate(String, String),
     CloseEditor,
     SaveEditor,
+    BlurInput,
+    ToggleVariables(SettingsInput),
+    InsertVariable(SettingsInput, String),
+    SelectBinding(SettingsInput, String),
     CloseScopePicker,
     ShowGlobal,
     ToggleShellTrust(bool),

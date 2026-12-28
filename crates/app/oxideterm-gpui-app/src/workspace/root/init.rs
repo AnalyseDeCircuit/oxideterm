@@ -581,6 +581,10 @@ impl WorkspaceApp {
                         }
                         cx.notify();
                     }
+                    ConnectionFlowEvent::LoginInputFocusChanged => {
+                        workspace.clear_ime_selection();
+                        workspace.ime_marked_text = None;
+                    }
                     ConnectionFlowEvent::WorkerResultsReady => {
                         workspace.enqueue_connection_flow_window_effect(cx);
                     }

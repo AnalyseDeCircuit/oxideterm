@@ -108,6 +108,33 @@ impl std::fmt::Debug for QuickCommandTemplateError {
     }
 }
 
+/// Automatic actions always submit. Bindings override defaults, but cannot supply secrets.
+pub fn prepare_trigger_quick_command(
+    command: &QuickCommand,
+    mut body: Zeroizing<String>,
+    target: &QuickCommandTargetContext,
+    bindings: &BTreeMap<String, Zeroizing<String>>,
+) -> Result<PreparedQuickCommand, Vec<QuickCommandTemplateError>> {
+    for (key, value) in bindings {
+        if value.is_empty()
+            || command
+                .parameters
+                .iter()
+                .any(|p| p.name == *key && p.kind == QuickCommandParameterKind::Secret)
+        {
+            return Err(vec![QuickCommandTemplateError::MissingParameter(
+                key.clone(),
+            )]);
+        }
+    }
+    let mut submitted = command.clone();
+    submitted.send_enter = true;
+    std::mem::swap(&mut submitted.command, &mut body);
+    let prepared = prepare_quick_command(&submitted, std::slice::from_ref(target), bindings);
+    std::mem::swap(&mut submitted.command, &mut body);
+    prepared
+}
+
 pub fn prepare_quick_command(
     command: &QuickCommand,
     targets: &[QuickCommandTargetContext],
@@ -658,6 +685,37 @@ mod tests {
                 .unwrap();
         assert!(!prepared_text_only.send_enter);
         assert!(!prepared_text_only.confirmation_required);
+        let submit = |command: &QuickCommand, values: &BTreeMap<_, _>| {
+            prepare_trigger_quick_command(
+                command,
+                Zeroizing::new(command.command.clone()),
+                &target,
+                values,
+            )
+        };
+        let automatic = submit(&text_only, &risky_values).unwrap();
+        assert!(automatic.send_enter && automatic.confirmation_required);
+        let mut choice = text_only.clone();
+        choice.parameters[0].kind = QuickCommandParameterKind::Choice;
+        choice.parameters[0].choices = vec!["default".into(), "{{ctx.cwd}}".into()];
+        choice.parameters[0].default_value = Some("default".into());
+        assert_eq!(
+            submit(&choice, &BTreeMap::new()).unwrap().targets[0]
+                .command
+                .as_str(),
+            "default"
+        );
+        for invalid in ["", "other"] {
+            let bound = BTreeMap::from([("action".into(), Zeroizing::new(invalid.to_owned()))]);
+            assert!(submit(&choice, &bound).is_err());
+        }
+        let bound = BTreeMap::from([("action".into(), Zeroizing::new("{{ctx.cwd}}".to_owned()))]);
+        assert_eq!(
+            submit(&choice, &bound).unwrap().targets[0].command.as_str(),
+            "{{ctx.cwd}}"
+        );
+        choice.parameters[0].kind = QuickCommandParameterKind::Secret;
+        assert!(submit(&choice, &bound).is_err());
         text_only.confirmation = QuickCommandConfirmationPolicy::Always;
         let prepared_always =
             prepare_quick_command(&text_only, std::slice::from_ref(&target), &risky_values)

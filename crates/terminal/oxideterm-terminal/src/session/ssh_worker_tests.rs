@@ -1428,6 +1428,57 @@ fn login_fixture(steps: Vec<crate::login::Step>, timeout: Duration) -> Fixture {
 }
 
 #[test]
+fn ssh_login_actions_answer_only_the_latest_qualified_menu_and_reset_between_steps() {
+    use crate::login::{Reply, Step};
+    use oxideterm_terminal_triggers::{PreviousMatch, TerminalTriggerMatchMode};
+    let mut history = PreviousMatch::default();
+    history.matcher.mode = TerminalTriggerMatchMode::Regex;
+    history.matcher.pattern = r"^(?P<id>\d+)\. production\z".into();
+    let first = Step::with_previous(
+        "Choose>",
+        false,
+        Reply::Template(Zeroizing::new("${prev.id}".into())),
+        true,
+        Some(&history),
+    )
+    .unwrap();
+    let second = Step::with_previous(
+        "Next>",
+        false,
+        Reply::Text(Zeroizing::new("${HOME}".into())),
+        true,
+        Some(&history),
+    )
+    .unwrap();
+    let f = login_fixture(vec![first, second], Duration::from_secs(10));
+    let send = |data: &[u8]| {
+        let before = f.terminal.shared.core.lock().consumed_sequence;
+        f.send(data);
+        wait_until(|| f.terminal.shared.core.lock().consumed_sequence > before);
+    };
+    send(b"2. production\r\nChoose>\n3. staging\nChoose>");
+    assert!(f.input.is_empty());
+    send(b"\n\x1b[32m12. production\x1b[0m\r\nChoo");
+    assert!(f.input.is_empty());
+    send(b"se>   ");
+    assert_eq!(
+        f.input.recv_timeout(Duration::from_secs(5)).unwrap().0,
+        b"12\r"
+    );
+    send(b"Next>");
+    assert!(f.input.is_empty());
+    send(b"\n4. production\nNext>");
+    assert_eq!(
+        f.input.recv_timeout(Duration::from_secs(5)).unwrap().0,
+        b"${HOME}\r"
+    );
+    assert_eq!(
+        f.input.recv_timeout(Duration::from_secs(5)).unwrap().0,
+        b"after-login\r"
+    );
+}
+
+#[test]
 fn ssh_login_actions_require_fresh_prompts_and_separate_credential_approvals() {
     use crate::login::{Credential, Reply, Step};
     let password = |id: &str| {

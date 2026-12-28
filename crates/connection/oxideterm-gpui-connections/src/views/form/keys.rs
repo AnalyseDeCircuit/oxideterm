@@ -23,8 +23,9 @@ impl ConnectionFlowEntity {
         if self.handle_ssh_algorithm_key(event, cx) {
             return (FormKeyAction::Handled, false);
         }
-        self.form
-            .handle_key(event, caret_was_visible, tunnel_fields, cx)
+        self.update_form_interaction(cx, |state, cx| {
+            state.handle_key(event, caret_was_visible, tunnel_fields, cx)
+        })
     }
     pub fn paste_form_input(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(text) = cx
@@ -73,6 +74,19 @@ impl ConnectionFormState {
         let Some(form) = self.form.as_mut() else {
             return (FormKeyAction::NotHandled, false);
         };
+        #[cfg(not(target_family = "wasm"))]
+        if form.login_actions_open() {
+            if form.login_editor.variable_menu && matches!(key, "escape" | "enter") {
+                form.login_editor.variable_menu = false;
+                cx.notify();
+                return (FormKeyAction::Handled, false);
+            }
+            if key == "tab" {
+                form.cycle_login_input(!modifiers.shift);
+                cx.notify();
+                return (FormKeyAction::Handled, form.field_focused);
+            }
+        }
         // The saved FTP prompt has no other editable fields. Never let Tab
         // move secret input into an invisible host or path field.
         if form.ftp_login_prompt && key == "tab" {
@@ -189,7 +203,9 @@ impl ConnectionFormState {
         let focused_field_accepts_ime = focused_field_accepts_ime
             || matches!(
                 form.focused_field,
-                NewConnectionField::LoginExpect | NewConnectionField::LoginText
+                NewConnectionField::LoginExpect
+                    | NewConnectionField::LoginText
+                    | NewConnectionField::LoginPreviousPattern
             );
         if uses_text_edit_modifier {
             let mut show_caret = false;
@@ -253,27 +269,6 @@ impl ConnectionFormState {
             "enter" => (FormKeyAction::Submit, false),
             "tab" if tunnel_fields.is_some_and(<[_]>::is_empty) => (FormKeyAction::Handled, false),
             "tab" => {
-                #[cfg(not(target_family = "wasm"))]
-                if form.transport == NewConnectionTransport::Ssh
-                    && form.login_editor.enabled
-                    && form.active_drawer
-                        == Some(crate::form_state::ConnectionFormDrawer::LoginActions)
-                {
-                    use NewConnectionField::*;
-                    let mut fields = vec![LoginTimeout, LoginExpect];
-                    if form.login_editor.current().credential_id.is_none() {
-                        fields.push(LoginText);
-                    }
-                    if let Some(i) = fields.iter().position(|f| *f == form.focused_field) {
-                        form.focused_field =
-                            fields[(i + if modifiers.shift { fields.len() - 1 } else { 1 })
-                                % fields.len()];
-                        form.field_focused = true;
-                        clear_connection_selection(form);
-                        cx.notify();
-                        return (FormKeyAction::Handled, true);
-                    }
-                }
                 form.focused_field = if let Some(fields) = tunnel_fields {
                     let index = fields
                         .iter()
@@ -620,6 +615,69 @@ fn parse_ssh_authority(authority: &str, allow_bare_host: bool) -> Option<ParsedS
 #[cfg(test)]
 mod tests {
     use super::{ParsedSshAddress, parse_ssh_address_paste};
+
+    #[cfg(not(target_family = "wasm"))]
+    #[gpui::test]
+    fn login_actions_keep_keyboard_focus_in_visible_fields_and_dismiss_variables_first(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use super::{
+            ConnectionFlowEntity, FormKeyAction, NewConnectionField::*, NewConnectionForm,
+        };
+        use crate::form_state::ConnectionFormDrawer;
+        use gpui::AppContext;
+
+        let flow = cx.new(ConnectionFlowEntity::new);
+        flow.update(cx, |flow, cx| {
+            let mut form = NewConnectionForm::default();
+            form.active_drawer = Some(ConnectionFormDrawer::LoginActions);
+            form.field_focused = false;
+            form.focused_field = Host;
+            form.login_editor.current_mut().regex = true;
+            flow.form.replace_with_new_form(form);
+            let mut press = |flow: &mut ConnectionFlowEntity, key: &str| {
+                let event = gpui::KeyDownEvent {
+                    keystroke: gpui::Keystroke::parse(key).unwrap(),
+                    is_held: false,
+                    prefer_character_input: false,
+                };
+                let (action, _) = flow.handle_form_key(&event, true, None, cx);
+                assert_eq!(action, FormKeyAction::Handled, "{key}");
+                let form = flow.form.form.as_ref().unwrap();
+                form.field_focused.then_some(form.focused_field)
+            };
+            assert_eq!(press(flow, "tab"), None);
+            flow.form.form.as_mut().unwrap().login_editor.enabled = true;
+            assert_eq!(press(flow, "tab"), Some(LoginTimeout));
+            assert_eq!(press(flow, "shift-tab"), Some(LoginText));
+
+            for key in ["enter", "escape"] {
+                let form = flow.form.form.as_mut().unwrap();
+                form.selected_field = Some(LoginText);
+                form.toggle_login_variables();
+                assert!(form.login_editor.variable_menu);
+                assert_eq!(press(flow, key), Some(LoginText));
+                let form = flow.form.form.as_ref().unwrap();
+                assert!(form.login_actions_open());
+                assert!(!form.login_editor.variable_menu);
+                assert_eq!(form.selected_field, Some(LoginText));
+            }
+            flow.form.form.as_mut().unwrap().toggle_login_variables();
+            assert_eq!(press(flow, "shift-tab"), Some(LoginExpect));
+            let form = flow.form.form.as_mut().unwrap();
+            assert!(!form.login_editor.variable_menu);
+            assert_eq!(form.selected_field, None);
+            form.blur_login_input();
+            let step = form.login_editor.current_mut();
+            step.check_history = true;
+            step.credential_id = Some("saved".into());
+            assert_eq!(press(flow, "shift-tab"), Some(LoginPreviousPattern));
+            assert_eq!(press(flow, "shift-tab"), Some(LoginPreviousLines));
+            assert_eq!(press(flow, "escape"), None);
+            assert_eq!(flow.form.form.as_ref().unwrap().active_drawer, None);
+            assert_eq!(press(flow, "tab"), Some(Name));
+        });
+    }
 
     #[test]
     fn parse_ssh_address_paste_extracts_target_fields_and_ignores_plain_hosts() {

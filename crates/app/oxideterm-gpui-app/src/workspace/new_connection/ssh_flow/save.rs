@@ -109,6 +109,9 @@ impl WorkspaceApp {
             self.apply_host_tool_monitoring_settings(cx);
             self.queue_cloud_sync_dirty_refresh(cx);
         }
+        if let Some(warning) = result.warning {
+            self.push_command_palette_toast(warning, None, TerminalNoticeVariant::Warning, cx);
+        }
         match result.effect {
             None => {}
             Some(Effect::Ftp) => self.submit_ftp_connection_form(action, cx),

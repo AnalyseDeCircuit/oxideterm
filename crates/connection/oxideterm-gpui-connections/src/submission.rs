@@ -61,6 +61,7 @@ pub struct SavedPromptLaunch {
 }
 
 pub struct SavedSshEdit {
+    pub warning: Option<String>,
     pub id: String,
     pub reconnect_node: Option<oxideterm_ssh::NodeId>,
 }
@@ -407,11 +408,11 @@ impl ConnectionFlowEntity {
             return None;
         }
         let expected = (!duplicate).then_some(form.saved_identity).flatten();
-        let actions = if duplicate {
-            None
+        let (actions, warning) = if duplicate {
+            (None, None)
         } else {
             match form.login_editor.save(i18n) {
-                Ok(plan) => Some(plan),
+                Ok((plan, warning)) => (Some(plan), warning),
                 Err(message) => {
                     self.set_form_feedback(None, Some(message), cx);
                     return None;
@@ -428,6 +429,7 @@ impl ConnectionFlowEntity {
                     .take();
                 self.clear_form_after_submit(cx);
                 Some(SavedSshEdit {
+                    warning,
                     id: saved.id,
                     reconnect_node,
                 })
@@ -869,6 +871,7 @@ impl ConnectionFlowEntity {
             self.clear_form_after_submit(cx);
             return Some(ConnectionSubmission {
                 persisted: saved,
+                warning: None,
                 effect: None,
             });
         }
@@ -898,6 +901,7 @@ impl ConnectionFlowEntity {
         self.clear_form_after_submit(cx);
         Some(ConnectionSubmission {
             persisted: saved,
+            warning: None,
             effect: Some(crate::submission::ConnectionSubmissionEffect::Container(
                 open,
             )),
@@ -1074,6 +1078,7 @@ impl ConnectionFlowEntity {
 
 /// Carries credentials to exactly one launch after the protected-store transaction.
 struct SavedConnectionRuntimeHandoff {
+    warning: Option<String>,
     pub connection_id: String,
     pub secrets: oxideterm_connections::SavedConnectionRuntimeSecrets,
     pub auth_override: Option<AuthMethod>,
@@ -1114,16 +1119,16 @@ fn persist_ssh_form(
         };
     }
 
-    let login_actions = if form.discovery_origin.is_none() {
+    let (login_actions, warning) = if form.discovery_origin.is_none() {
         match form.login_editor.save(i18n) {
-            Ok(plan) => Some(plan),
+            Ok((plan, warning)) => (Some(plan), warning),
             Err(message) => {
                 form.error = Some(message);
                 return None;
             }
         }
     } else {
-        None
+        (None, None)
     };
     let request = (|| {
         let mut prefix = prefix?;
@@ -1180,6 +1185,7 @@ fn persist_ssh_form(
     };
     match saved {
         Ok((connection, secrets)) => Some(SavedConnectionRuntimeHandoff {
+            warning,
             connection_id: connection.id,
             secrets,
             auth_override,
@@ -1192,6 +1198,94 @@ fn persist_ssh_form(
             None
         }
     }
+}
+
+#[test]
+fn ssh_login_text_warns_without_blocking_save_and_preserves_unedited_literal_steps() {
+    use crate::login_actions::{LoginEditor, empty_step};
+    use oxideterm_connections::LoginStep;
+    use oxideterm_session_adapter::login::compile_steps;
+    use oxideterm_ssh::{
+        NodeId, NodeRouter, SshConnectionRegistry,
+        login::{PromptMatch, PromptMatcher, Reply},
+    };
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("connections.json");
+    let mut store = ConnectionStore::load(&path).unwrap();
+    let router = NodeRouter::new(SshConnectionRegistry::default());
+    let node = NodeId::new("menu");
+    let i18n = I18n::new(oxideterm_i18n::Locale::En);
+    router.upsert_node(
+        node.clone(),
+        SshConfig {
+            host: "menu.test".into(),
+            username: "ops".into(),
+            auth: AuthMethod::Agent,
+            ..Default::default()
+        },
+    );
+    let mut form = form_for_runtime_node(&router, &node, "Menu", true, &i18n).unwrap();
+    let editor = &mut form.login_editor;
+    editor.enabled = true;
+    let step = editor.current_mut();
+    step.expect = r"Pick (?P<id>\d+)>".into();
+    step.regex = true;
+    step.text = "${id} ${1} ${HOME} ${prev.id} ${HOME} $HOME $1 100$".into();
+    editor.steps.push(
+        LoginStep {
+            expect: "Ready>".into(),
+            text: "${match}".into(),
+            enter: true,
+            ..Default::default()
+        }
+        .into(),
+    );
+    let mut enter = empty_step();
+    enter.expect = "Continue>".into();
+    editor.steps.push(enter);
+
+    let saved = persist_ssh_form(
+        &mut form,
+        &mut store,
+        &router.runtime_store(),
+        Ok(Vec::new()),
+        &i18n,
+    )
+    .unwrap();
+    let warning = saved.warning.unwrap();
+    assert_eq!(
+        warning,
+        i18n.t("settings_view.terminal.triggers.literal_variables")
+            .replace("{{variables}}", "${HOME}, ${prev.id}")
+    );
+    let store = ConnectionStore::load_read_only(&path).unwrap();
+    let profile = store.get(&saved.connection_id).unwrap();
+    let actions = profile.options.login_actions.as_ref().unwrap();
+    let steps = compile_steps(actions, &[]).unwrap_or_else(|_| panic!("saved plan must compile"));
+    assert!(
+        matches!(PromptMatcher::default().observe(&steps[0], "Pick 42>"),
+        PromptMatch::Replaced(Some(text)) if text.as_str() == "42 42 ${HOME} ${prev.id} ${HOME} $HOME $1 100$")
+    );
+    assert!(matches!(steps[1].reply(), Reply::Text(text) if text.as_str() == "${match}"));
+    let Reply::Text(enter) = steps[2].reply() else {
+        panic!("expected a plain reply")
+    };
+    let encoder = oxideterm_terminal::RawTerminalInputEncoder::new(
+        oxideterm_terminal::TerminalEncoding::Utf8,
+    );
+    assert_eq!(steps[2].encode(encoder, enter).as_slice(), b"\r");
+
+    let mut edited = LoginEditor::from_saved(profile);
+    edited.steps[0].text = "$HOME $1 100$".into();
+    edited.steps[1].text = "value=${match}".into();
+    let (actions, warning) = edited.save(&i18n).unwrap();
+    assert_eq!(warning, None);
+    let steps = compile_steps(&actions, &[]).unwrap_or_else(|_| panic!("saved plan must compile"));
+    assert!(
+        matches!(PromptMatcher::default().observe(&steps[1], "Ready>"),
+        PromptMatch::Replaced(Some(text)) if text.as_str() == "value=Ready>")
+    );
 }
 
 #[test]

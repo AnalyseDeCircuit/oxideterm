@@ -578,6 +578,7 @@ mod tests {
                 name: "ready".to_string(),
                 description: None,
                 enabled: true,
+                previous: None,
                 matcher: TerminalTriggerMatch {
                     pattern: "READY".to_string(),
                     mode: TerminalTriggerMatchMode::Literal,

@@ -55,7 +55,11 @@ pub fn load_snapshot(
     if contents.trim().is_empty() {
         return Ok(default_snapshot());
     }
-    let snapshot = serde_json::from_str::<TerminalTriggersSnapshot>(&contents)?;
+    let mut snapshot = serde_json::from_str::<TerminalTriggersSnapshot>(&contents)?;
+    // v1 readers must not run a rule after silently ignoring its additional condition.
+    if snapshot.version == 1 {
+        snapshot.version = TERMINAL_TRIGGERS_SCHEMA_VERSION;
+    }
     validate_snapshot(&snapshot)?;
     Ok(snapshot)
 }
@@ -133,6 +137,7 @@ mod tests {
             name: "Ready".to_string(),
             description: Some("Respond when ready appears".to_string()),
             enabled: true,
+            previous: None,
             matcher: TerminalTriggerMatch {
                 pattern: "READY".to_string(),
                 mode: TerminalTriggerMatchMode::Literal,
@@ -180,6 +185,14 @@ mod tests {
 
         save_snapshot(&settings, &snapshot).unwrap();
 
+        assert_eq!(load_snapshot(&settings).unwrap(), snapshot);
+        let mut old = snapshot.clone();
+        old.version = 1;
+        fs::write(
+            terminal_triggers_path(&settings),
+            serde_json::to_vec(&old).unwrap(),
+        )
+        .unwrap();
         assert_eq!(load_snapshot(&settings).unwrap(), snapshot);
     }
 

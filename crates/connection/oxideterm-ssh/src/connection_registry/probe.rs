@@ -121,6 +121,7 @@ pub struct ProbeCapture {
     pub stage: RemoteEnvStage,
     encoding: TerminalEncoding,
     pub(crate) login: Option<std::sync::Arc<crate::login::ShellLogin>>,
+    pub(crate) template_replies: Option<Vec<Zeroizing<String>>>,
     failure: Option<RemoteEnvFailure>,
     sequence: usize,
     stdout: Option<Box<ProbeStream>>,
@@ -231,7 +232,19 @@ impl ProbeCapture {
             .map(|(_, line, end)| {
                 // A login reply can itself contain the start of a probe command.
                 // Never expose an unmatched prefix after cutting off the echo.
-                let replies = diagnostic_replies(self.login.as_deref());
+                // Inherited shells can echo dynamic values whose owner already zeroized them.
+                if self
+                    .login
+                    .as_ref()
+                    .is_some_and(|plan| plan.dynamic_replies())
+                    && self.template_replies.is_none()
+                {
+                    return Zeroizing::new("[REDACTED]".into());
+                }
+                let replies = diagnostic_replies(
+                    self.login.as_deref(),
+                    self.template_replies.as_deref().unwrap_or_default(),
+                );
                 if line[..end].char_indices().any(|(at, _)| {
                     let tail = &line[at..];
                     replies.iter().any(|reply| {
@@ -298,7 +311,10 @@ fn diagnostic_char(c: char) -> bool {
     !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
-fn diagnostic_replies(login: Option<&crate::login::ShellLogin>) -> Vec<Zeroizing<String>> {
+fn diagnostic_replies(
+    login: Option<&crate::login::ShellLogin>,
+    dynamic: &[Zeroizing<String>],
+) -> Vec<Zeroizing<String>> {
     let mut replies = Vec::new();
     let Some(plan) = login else { return replies };
     let encoder = TerminalInputEncoder::new(plan.encoding);
@@ -310,7 +326,10 @@ fn diagnostic_replies(login: Option<&crate::login::ShellLogin>) -> Vec<Zeroizing
             replies.push(Zeroizing::new(trimmed.to_owned()));
         }
     };
-    for text in plan.text_replies() {
+    for text in plan
+        .text_replies()
+        .chain(dynamic.iter().map(|s| s.as_str()))
+    {
         add(text);
         // Legacy encodings can replace unmappable characters on the wire.
         if let std::borrow::Cow::Owned(bytes) = encoder.encode_text(text) {

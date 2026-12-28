@@ -8,7 +8,7 @@ use oxideterm_quick_commands::{QuickCommandRisk, prepare_quick_command};
 use oxideterm_terminal::TerminalSessionKind;
 use oxideterm_terminal_triggers::{
     ExpandedTriggerAction, SavedConnectionKind, SavedConnectionRef, TerminalTrigger,
-    TriggerMatched, expand_template,
+    TriggerMatched, expand_command_body,
 };
 use zeroize::Zeroizing;
 
@@ -28,6 +28,7 @@ struct PendingTriggerQuickCommand {
     generation: u64,
     quick_command_id: String,
     quick_command_updated_at: u64,
+    validity: oxideterm_terminal_triggers::MatchValidity,
     command: Zeroizing<String>,
     rule_name: String,
     quick_command_name: String,
@@ -88,7 +89,8 @@ impl WorkspaceApp {
         activation: TriggerActivation,
         cx: &mut Context<Self>,
     ) {
-        if !self.terminal_trigger_target_is_live(&target, cx)
+        if !matched.validity.is_current()
+            || !self.terminal_trigger_target_is_live(&target, cx)
             || matched.generation() != self.terminal_trigger_runtime.scheduler.generation()
         {
             return;
@@ -138,12 +140,16 @@ impl WorkspaceApp {
                     pane.send_trigger_text(&text, append_enter, cx)
                 });
             }
-            ExpandedTriggerAction::RunQuickCommand { quick_command_id } => {
+            ExpandedTriggerAction::RunQuickCommand {
+                quick_command_id,
+                bindings,
+            } => {
                 self.run_terminal_trigger_quick_command(
                     target,
                     trigger.id,
                     trigger.name,
                     quick_command_id,
+                    bindings,
                     &matched,
                     cx,
                 );
@@ -365,11 +371,18 @@ impl WorkspaceApp {
             // Discovery PTYs were excluded above. Only matcher data is shared, never stream state.
             let is_local = pane.read(cx).session_kind() == TerminalSessionKind::LocalPty;
             let saved = self.terminal_saved_connection_refs.get(&session_id);
-            match self
-                .terminal_trigger_runtime
-                .scheduler
-                .rules_for(snapshot, session_id, is_local, saved)
-            {
+            match self.terminal_trigger_runtime.scheduler.rules_for(
+                snapshot,
+                session_id,
+                is_local,
+                saved,
+                self.terminal
+                    .read(cx)
+                    .quick_commands
+                    .store
+                    .command_versions
+                    .clone(),
+            ) {
                 Ok(rules) => rules,
                 Err(_) => {
                     if !self.terminal_trigger_runtime.reported_compile_failure {
@@ -415,6 +428,7 @@ impl WorkspaceApp {
         trigger_id: String,
         rule_name: String,
         quick_command_id: String,
+        bindings: std::collections::BTreeMap<String, Zeroizing<String>>,
         matched: &TriggerMatched,
         cx: &mut Context<Self>,
     ) {
@@ -430,31 +444,30 @@ impl WorkspaceApp {
         else {
             return;
         };
-        let Ok(command_template) = expand_template(&quick_command.command, matched) else {
+        let Ok(mut command_template) = expand_command_body(&quick_command.command, matched) else {
             return;
         };
-        quick_command.command = command_template.to_string();
-        let parameter_values = quick_command
-            .parameters
-            .iter()
-            .filter_map(|parameter| {
-                parameter
-                    .default_value
-                    .clone()
-                    .map(|value| (parameter.name.clone(), zeroize::Zeroizing::new(value)))
-            })
-            .collect::<std::collections::BTreeMap<_, _>>();
         let Some(context) = self.quick_command_execution_context(
             target.pane_id,
-            oxideterm_quick_commands::QuickCommandContextNeeds::for_template(
-                &quick_command.command,
-            ),
+            oxideterm_quick_commands::QuickCommandContextNeeds::for_template(&command_template),
             cx,
         ) else {
             return;
         };
-        let Ok(prepared) = prepare_quick_command(&quick_command, &[context], &parameter_values)
-        else {
+        let prepared = if matched.is_output() {
+            oxideterm_quick_commands::prepare_trigger_quick_command(
+                &quick_command,
+                command_template,
+                &context,
+                &bindings,
+            )
+        } else {
+            std::mem::swap(&mut quick_command.command, &mut command_template);
+            let prepared = prepare_quick_command(&quick_command, &[context], &bindings);
+            std::mem::swap(&mut quick_command.command, &mut command_template);
+            prepared
+        };
+        let Ok(prepared) = prepared else {
             self.push_workspace_notice(
                 TerminalNotice {
                     title: self.i18n.t("terminal.triggers.quick_command_data_missing"),
@@ -495,6 +508,7 @@ impl WorkspaceApp {
                     generation: matched.generation(),
                     quick_command_id,
                     quick_command_updated_at: quick_command.updated_at,
+                    validity: matched.validity.clone(),
                     command,
                     rule_name,
                     quick_command_name: quick_command.name,
@@ -570,7 +584,8 @@ impl WorkspaceApp {
             && current_trigger.as_ref().is_some_and(|trigger| {
                 self.terminal_trigger_applies_to_pane(pending.target.pane_id, trigger, cx)
             });
-        if quick_command_is_current
+        if pending.validity.is_current()
+            && quick_command_is_current
             && trigger_is_current
             && self.terminal_trigger_enabled_for_session(
                 pending.target.session_id,

@@ -211,7 +211,19 @@ impl SelectHost for WorkspaceApp {
             SelectEffect::Background(edit) => self.edit_background_style(edit, cx),
             SelectEffect::RemoteShell(mode) => self.remote_shell_integration_mode_changed(mode, cx),
             SelectEffect::Trigger(clear_input, edit) => {
-                self.edit_terminal_trigger(clear_input, edit, cx)
+                self.settings_workspace.update(cx, |settings, cx| {
+                    if clear_input {
+                        settings.blur_terminal_trigger_input(cx);
+                    }
+                    let state = &mut settings.terminal_triggers;
+                    edit(state);
+                    state.refresh_parameters(&self.terminal.read(cx).quick_commands.store.commands);
+                    cx.notify();
+                });
+                if clear_input {
+                    self.clear_ime_selection();
+                    self.ime_marked_text = None;
+                }
             }
             SelectEffect::KnowledgeCollectionScope(scope) => {
                 self.knowledge_page(cx).update(cx, |entity, cx| {

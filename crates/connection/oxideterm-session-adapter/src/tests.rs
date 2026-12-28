@@ -421,6 +421,17 @@ fn saved_proxy_chain_maps_to_shared_and_independent_runtime_configs() {
         other.connection_key(),
         "selected hosts must not share environment results"
     );
+    let step = &mut connection.options.login_actions.as_mut().unwrap().steps[0];
+    step.template = true;
+    let templated = ssh_config_for_saved_connection_hop(&store, &settings, &connection, 1).unwrap();
+    assert_ne!(templated.connection_key(), other.connection_key());
+    let step = &mut connection.options.login_actions.as_mut().unwrap().steps[0];
+    let mut history = step.previous.take().unwrap_or_default();
+    history.matcher.pattern = "internal-menu".into();
+    step.previous = Some(history);
+    let guarded = ssh_config_for_saved_connection_hop(&store, &settings, &connection, 1).unwrap();
+    assert_ne!(guarded.connection_key(), templated.connection_key());
+    assert!(!guarded.connection_key().contains("internal-menu"));
     connection.options.login_actions.as_mut().unwrap().enabled = false;
     let disabled = ssh_config_for_saved_connection_hop(&store, &settings, &connection, 1).unwrap();
     let mut plain = target.clone();

@@ -44,6 +44,7 @@ oxideterm-remote-desktop.workspace = true
 oxideterm-secret-store.workspace = true
 oxideterm-settings.workspace = true
 oxideterm-ssh-launch.workspace = true
+oxideterm-terminal-triggers.workspace = true
 russh.workspace = true
 sha2.workspace = true
 thiserror.workspace = true

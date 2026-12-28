@@ -43,6 +43,9 @@ pub fn is_terminal_trigger_input(input: SettingsInput) -> bool {
         input,
         SettingsInput::TerminalTriggerName
             | SettingsInput::TerminalTriggerDescription
+            | SettingsInput::TerminalTriggerPreviousPattern
+            | SettingsInput::TerminalTriggerPreviousLines
+            | SettingsInput::TerminalTriggerBinding(_)
             | SettingsInput::TerminalTriggerPattern
             | SettingsInput::TerminalTriggerActionValue
             | SettingsInput::TerminalTriggerMenuLabel
@@ -65,6 +68,8 @@ pub struct TerminalTriggersSettingsState {
     pub editor: Option<TerminalTrigger>,
     pub editor_open: bool,
     pub menu_item: usize,
+    pub variable_menu: Option<SettingsInput>,
+    pub parameters: Vec<oxideterm_quick_commands::QuickCommandParameter>,
     pub scope_picker_open: bool,
     pub scope_picker_query: String,
     pub scope_picker_scroll: gpui::ScrollHandle,
@@ -82,6 +87,8 @@ impl Default for TerminalTriggersSettingsState {
             editor: None,
             editor_open: false,
             menu_item: 0,
+            variable_menu: None,
+            parameters: Vec::new(),
             scope_picker_open: false,
             scope_picker_query: String::new(),
             scope_picker_scroll: gpui::ScrollHandle::new(),
@@ -94,6 +101,51 @@ impl TerminalTriggersSettingsState {
     // Settings dropdowns update only the active trigger draft; persistence still happens on Save.
     pub fn terminal_trigger_draft(&self) -> Option<&TerminalTrigger> {
         self.editor.as_ref()
+    }
+
+    pub(crate) fn editable_inputs(&self) -> Vec<SettingsInput> {
+        use SettingsInput::*;
+        use oxideterm_quick_commands::QuickCommandParameterKind;
+        let Some(trigger) = self.editor.as_ref().filter(|_| self.editor_open) else {
+            return Vec::new();
+        };
+        if self.scope_picker_open {
+            return vec![TerminalTriggerConnectionSearch];
+        }
+        let mut fields = vec![
+            TerminalTriggerName,
+            TerminalTriggerDescription,
+            TerminalTriggerPattern,
+        ];
+        let automatic = !trigger.action.is_interactive();
+        if automatic && trigger.previous.is_some() {
+            fields.extend([TerminalTriggerPreviousLines, TerminalTriggerPreviousPattern]);
+        }
+        if matches!(trigger.action, TerminalTriggerAction::CustomMenu { .. }) {
+            fields.push(TerminalTriggerMenuLabel);
+        }
+        match editable_trigger_action(&trigger.action, self.menu_item) {
+            TerminalTriggerAction::SendText { .. } | TerminalTriggerAction::OpenUrl { .. } => {
+                fields.push(TerminalTriggerActionValue);
+            }
+            TerminalTriggerAction::ShowTooltip { .. } => fields.push(TerminalTriggerTooltipText),
+            TerminalTriggerAction::LaunchLocalProcess { .. } => fields.extend([
+                TerminalTriggerExecutable,
+                TerminalTriggerWorkingDirectory,
+                TerminalTriggerArguments,
+            ]),
+            TerminalTriggerAction::RunQuickCommand { .. } if automatic => {
+                fields.extend(self.parameters.iter().enumerate().filter_map(|(index, p)| {
+                    (p.kind == QuickCommandParameterKind::Text)
+                        .then_some(TerminalTriggerBinding(index))
+                }));
+            }
+            _ => {}
+        }
+        if automatic {
+            fields.extend([TerminalTriggerDelayMs, TerminalTriggerCooldownMs]);
+        }
+        fields
     }
 
     pub fn terminal_trigger_draft_action(&self) -> Option<&TerminalTriggerAction> {
@@ -113,6 +165,7 @@ impl TerminalTriggersSettingsState {
     pub fn select_terminal_trigger_match_mode(&mut self, mode: TerminalTriggerMatchMode) {
         if let Some(trigger) = self.editor.as_mut() {
             trigger.matcher.mode = mode;
+            self.variable_menu = None;
         }
     }
 
@@ -122,6 +175,10 @@ impl TerminalTriggersSettingsState {
         };
         let same_kind = std::mem::discriminant(&trigger.action) == std::mem::discriminant(&action);
         if !same_kind {
+            if action.is_interactive() {
+                trigger.previous = None;
+            }
+            self.variable_menu = None;
             trigger.action = action;
             self.menu_item = 0;
         }
@@ -145,10 +202,54 @@ impl TerminalTriggersSettingsState {
         if let Some(trigger) = self.editor.as_mut()
             && let TerminalTriggerAction::RunQuickCommand {
                 quick_command_id: selected_id,
+                bindings,
             } = editable_trigger_action_mut(&mut trigger.action, self.menu_item)
         {
+            if *selected_id != quick_command_id {
+                bindings.clear();
+                self.variable_menu = None;
+            }
             *selected_id = quick_command_id;
         }
+    }
+
+    pub fn refresh_parameters(
+        &mut self,
+        commands: &[oxideterm_quick_commands::QuickCommand],
+    ) -> bool {
+        self.parameters.clear();
+        let Some(TerminalTriggerAction::RunQuickCommand {
+            quick_command_id,
+            bindings,
+        }) = self.editor.as_ref().map(|t| &t.action)
+        else {
+            return true;
+        };
+        let Some(command) = commands.iter().find(|c| c.id == *quick_command_id) else {
+            return false;
+        };
+        use oxideterm_quick_commands::QuickCommandParameterKind as Kind;
+        self.parameters.clone_from(&command.parameters);
+        bindings.keys().all(|name| {
+            self.parameters
+                .iter()
+                .any(|p| p.name == *name && p.kind != Kind::Secret)
+        }) && self.parameters.iter().all(|p| match bindings.get(&p.name) {
+            None => {
+                !p.required
+                    || p.default_value
+                        .as_ref()
+                        .is_some_and(|v| !v.trim().is_empty())
+            }
+            Some(value) => {
+                !value.is_empty()
+                    && (p.kind != Kind::Choice
+                        || p.choices.contains(value)
+                        || (value.starts_with("${")
+                            && value.ends_with('}')
+                            && !value[2..value.len() - 1].contains(['{', '}'])))
+            }
+        })
     }
 
     pub fn select_terminal_trigger_timing(&mut self, dispatch: TerminalTriggerDispatch) {
@@ -198,6 +299,7 @@ impl TerminalTriggersSettingsState {
             name: String::new(),
             description: None,
             enabled: true,
+            previous: None,
             matcher: TerminalTriggerMatch {
                 pattern: String::new(),
                 mode: TerminalTriggerMatchMode::Literal,
@@ -276,8 +378,18 @@ impl TerminalTriggersSettingsState {
     }
 
     fn persist_snapshot(&mut self, snapshot: TerminalTriggersSnapshot) -> bool {
-        if validate_snapshot(&snapshot).is_err() {
-            self.error_key = Some("settings_view.terminal.triggers.validation_failed");
+        if let Err(error) = validate_snapshot(&snapshot) {
+            use oxideterm_terminal_triggers::TerminalTriggerError as Error;
+            self.error_key = Some(match error {
+                Error::UnknownCapture(_) | Error::InvalidTemplate => {
+                    "settings_view.terminal.triggers.invalid_variable"
+                }
+                Error::InvalidRegex | Error::EmptyRegexMatch => {
+                    "settings_view.terminal.triggers.invalid_pattern"
+                }
+                Error::InvalidHistory => "settings_view.terminal.triggers.lookback",
+                _ => "settings_view.terminal.triggers.validation_failed",
+            });
             return false;
         }
         match save_snapshot(&self.settings_path, &snapshot) {
@@ -297,6 +409,15 @@ impl TerminalTriggersSettingsState {
         let Some(mut trigger) = self.editor.clone() else {
             return false;
         };
+        if let TerminalTriggerAction::LaunchLocalProcess {
+            process:
+                LocalProcessSpec::DirectProgram { arguments, .. }
+                | LocalProcessSpec::ExplicitShell { arguments, .. },
+        } = &mut trigger.action
+            && arguments.last().is_some_and(String::is_empty)
+        {
+            arguments.pop();
+        }
         if trigger.action.uses_explicit_shell() && !explicit_shell_enabled {
             self.error_key = Some("settings_view.terminal.triggers.shell_execution_hint");
             return false;
@@ -400,15 +521,32 @@ impl TerminalTriggersSettingsState {
             SettingsInput::TerminalTriggerDescription => {
                 Some(trigger.description.clone().unwrap_or_default())
             }
+            SettingsInput::TerminalTriggerPreviousPattern => {
+                Some(trigger.previous.as_ref()?.matcher.pattern.clone())
+            }
+            SettingsInput::TerminalTriggerPreviousLines => {
+                Some(trigger.previous.as_ref()?.lines.to_string())
+            }
+            SettingsInput::TerminalTriggerBinding(i) => {
+                let TerminalTriggerAction::RunQuickCommand { bindings, .. } = action else {
+                    return None;
+                };
+                Some(
+                    bindings
+                        .get(&self.parameters.get(i)?.name)
+                        .cloned()
+                        .unwrap_or_default(),
+                )
+            }
             SettingsInput::TerminalTriggerPattern => Some(trigger.matcher.pattern.clone()),
             SettingsInput::TerminalTriggerActionValue
             | SettingsInput::TerminalTriggerTooltipText => match action {
                 TerminalTriggerAction::SendText { text, .. } => Some(text.clone()),
                 TerminalTriggerAction::ShowTooltip { text } => Some(text.clone()),
                 TerminalTriggerAction::OpenUrl { url } => Some(url.clone()),
-                TerminalTriggerAction::RunQuickCommand { quick_command_id } => {
-                    Some(quick_command_id.clone())
-                }
+                TerminalTriggerAction::RunQuickCommand {
+                    quick_command_id, ..
+                } => Some(quick_command_id.clone()),
                 _ => Some(String::new()),
             },
             SettingsInput::TerminalTriggerExecutable => match action {
@@ -475,13 +613,40 @@ impl TerminalTriggersSettingsState {
             SettingsInput::TerminalTriggerDescription => {
                 trigger.description = (!value.is_empty()).then(|| value.to_string());
             }
+            SettingsInput::TerminalTriggerPreviousPattern => {
+                let Some(p) = &mut trigger.previous else {
+                    return false;
+                };
+                p.matcher.pattern = value.to_owned()
+            }
+            SettingsInput::TerminalTriggerPreviousLines => {
+                let Some(p) = &mut trigger.previous else {
+                    return false;
+                };
+                p.lines = value.parse().unwrap_or_default();
+            }
+            SettingsInput::TerminalTriggerBinding(i) => {
+                let Some(p) = self.parameters.get(i) else {
+                    return false;
+                };
+                let TerminalTriggerAction::RunQuickCommand { bindings, .. } = action else {
+                    return false;
+                };
+                if value.is_empty() {
+                    bindings.remove(&p.name);
+                } else {
+                    bindings.insert(p.name.clone(), value.to_owned());
+                }
+            }
             SettingsInput::TerminalTriggerPattern => trigger.matcher.pattern = value.to_string(),
             SettingsInput::TerminalTriggerActionValue
             | SettingsInput::TerminalTriggerTooltipText => match action {
                 TerminalTriggerAction::SendText { text, .. } => *text = value.to_string(),
                 TerminalTriggerAction::ShowTooltip { text } => *text = value.to_string(),
                 TerminalTriggerAction::OpenUrl { url } => *url = value.to_string(),
-                TerminalTriggerAction::RunQuickCommand { quick_command_id } => {
+                TerminalTriggerAction::RunQuickCommand {
+                    quick_command_id, ..
+                } => {
                     *quick_command_id = value.to_string();
                 }
                 _ => return false,
@@ -499,7 +664,14 @@ impl TerminalTriggersSettingsState {
             },
             SettingsInput::TerminalTriggerArguments => match action {
                 TerminalTriggerAction::LaunchLocalProcess { process } => {
-                    let arguments = value.lines().map(str::to_string).collect();
+                    let arguments = if value.is_empty() {
+                        vec![]
+                    } else {
+                        value
+                            .split('\n')
+                            .map(|s| s.trim_end_matches('\r').to_owned())
+                            .collect()
+                    };
                     match process {
                         LocalProcessSpec::DirectProgram {
                             arguments: current, ..
@@ -592,10 +764,12 @@ mod tests {
         trigger.name = "Prompt ready".to_string();
         trigger.matcher.pattern = "ready> ".to_string();
         trigger.action = TerminalTriggerAction::SendText {
-            text: "status".to_string(),
+            text: "${HOME}".to_string(),
             append_enter: true,
         };
-
+        assert!(!state.save_editor(false));
+        assert!(state.snapshot.triggers.is_empty());
+        state.apply_editor_input(SettingsInput::TerminalTriggerActionValue, "status");
         assert!(state.save_editor(false));
         assert_eq!(state.snapshot.triggers.len(), 1);
         assert_eq!(
@@ -613,6 +787,54 @@ mod tests {
                 append_enter: true,
             }
         );
+    }
+
+    #[test]
+    fn command_binding_drafts_follow_the_selected_command_and_require_valid_choices() {
+        use oxideterm_quick_commands::{QuickCommandParameter, QuickCommandParameterKind};
+        let (_dir, mut state) = state();
+        let mut commands = oxideterm_quick_commands::default_quick_commands();
+        let command = &mut commands[0];
+        command.parameters = vec![QuickCommandParameter {
+            name: "target".into(),
+            kind: QuickCommandParameterKind::Choice,
+            required: true,
+            choices: vec!["green".into()],
+            ..Default::default()
+        }];
+        state.new_rule();
+        state.select_terminal_trigger_action(TerminalTriggerAction::RunQuickCommand {
+            quick_command_id: command.id.clone(),
+            bindings: Default::default(),
+        });
+        assert!(!state.refresh_parameters(&commands));
+        let input = SettingsInput::TerminalTriggerBinding(0);
+        state.apply_editor_input(input, "blue");
+        assert!(!state.refresh_parameters(&commands));
+        let show_variables = |state: &TerminalTriggersSettingsState| {
+            let rule = state.editor.as_ref().unwrap();
+            crate::terminal_triggers::uses_regex(&rule.matcher, rule.previous.as_ref())
+        };
+        assert!(!show_variables(&state));
+        state.apply_editor_input(input, "green");
+        assert!(state.refresh_parameters(&commands));
+        state.select_terminal_trigger_match_mode(TerminalTriggerMatchMode::Regex);
+        assert!(show_variables(&state));
+        state.apply_editor_input(input, "${match}");
+        assert!(state.refresh_parameters(&commands));
+        state.variable_menu = Some(input);
+        state.select_terminal_trigger_match_mode(TerminalTriggerMatchMode::Literal);
+        assert!(!show_variables(&state));
+        assert!(state.variable_menu.is_none());
+        assert_eq!(state.editor_input_value(input).as_deref(), Some("${match}"));
+        let mut previous = oxideterm_terminal_triggers::PreviousMatch::default();
+        state.editor.as_mut().unwrap().previous = Some(previous.clone());
+        assert!(!show_variables(&state));
+        previous.matcher.mode = TerminalTriggerMatchMode::Regex;
+        state.editor.as_mut().unwrap().previous = Some(previous);
+        assert!(show_variables(&state));
+        state.select_terminal_trigger_quick_command("another".into());
+        assert_eq!(state.editor_input_value(input).as_deref(), Some(""));
     }
 
     #[test]

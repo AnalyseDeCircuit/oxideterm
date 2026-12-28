@@ -73,6 +73,8 @@ enum Phase {
     Waiting,
     Confirm,
     Approved(Zeroizing<String>),
+    Queued,
+    Superseded,
     Sending,
     Sent,
     Cancelled,
@@ -86,7 +88,7 @@ pub(crate) struct Run {
     wake: TerminalActivitySender,
     cancel: CancellationToken,
     matcher: PromptMatcher,
-    matched: bool,
+    matched: Option<Zeroizing<String>>,
     approved_boundary: Option<u64>,
     pub(crate) deadline: Instant,
 }
@@ -118,7 +120,7 @@ impl Run {
             phase: Arc::new(Mutex::new(Phase::Waiting)),
             cancel: CancellationToken::new(),
             matcher: PromptMatcher::default(),
-            matched: false,
+            matched: None,
             approved_boundary: None,
         });
         run.publish(None, None, events);
@@ -163,7 +165,12 @@ impl Run {
     }
 
     pub(crate) fn observe(&mut self, text: &str) {
-        if self.matched {
+        if self.approved_boundary.is_some()
+            || !matches!(
+                *self.phase.lock().unwrap(),
+                Phase::Waiting | Phase::Queued | Phase::Superseded
+            )
+        {
             return;
         }
         let Some(step) = self.plan.steps.front() else {
@@ -171,8 +178,10 @@ impl Run {
         };
         match self.matcher.observe(step, text) {
             PromptMatch::Waiting => {}
-            PromptMatch::Matched => self.matched = true,
-            PromptMatch::Overflow => *self.phase.lock().unwrap() = Phase::Failed,
+            PromptMatch::Replaced(value) => self.matched = value,
+            PromptMatch::Invalid | PromptMatch::Overflow => {
+                *self.phase.lock().unwrap() = Phase::Failed
+            }
         }
     }
 
@@ -196,7 +205,8 @@ impl Run {
                 return Poll::Complete;
             }
             self.phase = Arc::new(Mutex::new(Phase::Waiting));
-            self.matched = false;
+            self.matched = None;
+            self.matcher = PromptMatcher::default();
             self.approved_boundary = None;
             self.deadline = Instant::now() + self.plan.timeout;
             self.publish(None, None, events);
@@ -207,16 +217,20 @@ impl Run {
             return Poll::Stop;
         }
         if matches!(*state, Phase::Failed)
-            || self
-                .approved_boundary
-                .is_some_and(|seq| seq != boundary.capture())
+            || (!matches!(*state, Phase::Sending)
+                && self
+                    .approved_boundary
+                    .is_some_and(|seq| seq != boundary.capture()))
         {
             self.fail(events);
             return Poll::Stop;
         }
-        if !self.matched
+        if self.matched.is_none()
             || consumed != boundary.capture()
-            || matches!(*state, Phase::Sending | Phase::Confirm)
+            || matches!(
+                *state,
+                Phase::Sending | Phase::Confirm | Phase::Queued | Phase::Superseded
+            )
         {
             return Poll::Continue;
         }
@@ -229,14 +243,18 @@ impl Run {
                 return Poll::Continue;
             }
             Reply::Credential(_) => true,
-            Reply::Text(_) => false,
+            Reply::Text(_) | Reply::Template(_) => false,
         };
-        let value = match (step.reply(), std::mem::replace(&mut *state, Phase::Sending)) {
+        let value = match (step.reply(), std::mem::replace(&mut *state, Phase::Queued)) {
             (Reply::Text(text), Phase::Waiting) => text.clone(),
+            (Reply::Template(_), Phase::Waiting) => self
+                .matched
+                .as_ref()
+                .expect("matched login template")
+                .clone(),
             (Reply::Credential(_), Phase::Approved(value)) => value,
             _ => return Poll::Stop,
         };
-        self.approved_boundary = None;
         let encoded = step.encode(*encoder, &value);
         let echo = secret.then(|| {
             Echo::new(Zeroizing::new(
@@ -257,28 +275,39 @@ impl Run {
                             return false;
                         };
                         // Serialize cancellation with the first nonblocking write.
-                        let state = ticket.lock().unwrap();
-                        if boundary.capture() != consumed
-                            || Instant::now() >= deadline
-                            || !matches!(*state, Phase::Sending)
-                        {
+                        let mut state = ticket.lock().unwrap();
+                        if Instant::now() >= deadline || !matches!(*state, Phase::Queued) {
                             return false;
                         }
-                        write();
+                        if boundary.capture() != consumed {
+                            // A queued packet isn't a write. Re-evaluate pending text after
+                            // draining the new output, but never reuse a credential approval.
+                            *state = if secret {
+                                Phase::Failed
+                            } else {
+                                Phase::Superseded
+                            };
+                            return false;
+                        }
+                        if write() {
+                            *state = Phase::Sending;
+                        }
                         true
                     }),
                 )),
                 completed: Box::new(move |result| {
                     if let Some(active) = done.upgrade() {
                         let mut state = active.lock().unwrap();
-                        if matches!(*state, Phase::Sending) {
+                        if matches!(*state, Phase::Superseded) {
+                            *state = Phase::Waiting;
+                        } else if matches!(*state, Phase::Sending | Phase::Queued) {
                             *state = if result == SshTrackedWriteOutcome::Completed {
                                 Phase::Sent
                             } else {
                                 Phase::Failed
                             };
-                            wake.notify();
                         }
+                        wake.notify();
                     }
                 }),
             },

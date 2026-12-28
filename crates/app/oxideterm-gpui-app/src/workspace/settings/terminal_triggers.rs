@@ -112,9 +112,42 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn close_terminal_trigger_editor(&mut self, cx: &mut Context<Self>) {
+        if self
+            .settings_workspace
+            .update(cx, |settings, cx| settings.dismiss_trigger_variables(cx))
+        {
+            return;
+        }
         self.edit_terminal_trigger(true, TerminalTriggersSettingsState::cancel_edit, cx);
         self.ime_marked_text = None;
         cx.notify();
+    }
+
+    pub(in crate::workspace) fn handle_trigger_navigation(
+        &mut self,
+        key: &gpui::Keystroke,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match key.key.as_str() {
+            "enter" => {
+                return self
+                    .settings_workspace
+                    .update(cx, |settings, cx| settings.dismiss_trigger_variables(cx));
+            }
+            "tab" => {
+                let Some(input) = self
+                    .settings_workspace
+                    .read(cx)
+                    .next_terminal_trigger_input(!key.modifiers.shift)
+                else {
+                    return false;
+                };
+                self.ime_marked_text = None;
+                self.focus_settings_input(input, self.current_settings_input_value(input, cx), cx);
+            }
+            _ => return false,
+        }
+        true
     }
 
     pub(super) fn handle_terminal_trigger_request(
@@ -126,6 +159,21 @@ impl WorkspaceApp {
         if let TriggerRequest::ToggleForPane(pane, id) = request {
             self.toggle_terminal_trigger_for_pane(pane, &id, cx);
             cx.notify();
+            return;
+        }
+        if let TriggerRequest::InsertVariable(input, value) = request {
+            self.settings_workspace
+                .update(cx, |settings, cx| settings.dismiss_trigger_variables(cx));
+            if self
+                .settings_workspace
+                .read(cx)
+                .settings_entity_focused_input()
+                != Some(input)
+            {
+                self.focus_settings_input(input, self.current_settings_input_value(input, cx), cx);
+            }
+            self.replace_platform_ime_text(WorkspaceImeTarget::Settings(input), None, &value, cx);
+            window.focus(&self.focus_handle, cx);
             return;
         }
         let opening = request.opens_editor();
@@ -144,7 +192,12 @@ impl WorkspaceApp {
             .triggers
             .explicit_shell_enabled;
         let outcome = self.settings_workspace.update(cx, |settings, cx| {
-            settings.apply_terminal_trigger_request(request, shell_enabled, cx)
+            settings.apply_terminal_trigger_request(
+                request,
+                shell_enabled,
+                |cx| &self.terminal.read(cx).quick_commands.store.commands,
+                cx,
+            )
         });
         if outcome.clear_ime {
             self.clear_ime_selection();

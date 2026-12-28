@@ -110,6 +110,7 @@ pub struct ConnectionFlowEntity {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConnectionFlowEvent {
     ConnectionFormClosed,
+    LoginInputFocusChanged,
     WorkerResultsReady,
     ModalBoundaryChanged,
 }
@@ -883,6 +884,7 @@ impl ConnectionFlowEntity {
 
     pub fn focus_form_input(&mut self, field: crate::NewConnectionField, cx: &mut Context<Self>) {
         if let Some(form) = self.form.form.as_mut() {
+            form.login_editor.variable_menu = false;
             form.field_focused = true;
             form.focused_field = field;
             crate::form_state::clear_connection_selection(form);

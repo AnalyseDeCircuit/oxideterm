@@ -2604,9 +2604,10 @@ impl SettingsWorkspaceEntity {
             self.provider_input_draft.zeroize();
         }
         if crate::terminal_triggers::is_terminal_trigger_input(input) {
-            if !self.terminal_triggers.editor_open {
+            if !self.terminal_triggers.editable_inputs().contains(&input) {
                 return false;
             }
+            self.terminal_triggers.variable_menu = None;
             if self.settings_focused_input != Some(input) {
                 let Some(value) = self.terminal_triggers.editor_input_value(input) else {
                     return false;

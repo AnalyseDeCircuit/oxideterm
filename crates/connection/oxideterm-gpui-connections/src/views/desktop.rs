@@ -88,6 +88,7 @@ pub enum ConnectionsWindowRequest {
         configured_credentials_confirmed: bool,
     },
     FocusForm,
+    InsertLoginVariable(String),
     ToggleCatalogSidebarSearch,
     FocusSessionInput(SessionManagerInput, MouseDownEvent),
     Oxide(OxideDialogAction),
@@ -160,6 +161,9 @@ pub(super) fn form_dispatch(dispatch: &ConnectionsDispatch) -> FormDispatch {
     let dispatch = dispatch.clone();
     Rc::new(move |action, window, cx| {
         let request = match action {
+            FormAction::InsertLoginVariable(value) => {
+                ConnectionsWindowRequest::InsertLoginVariable(value)
+            }
             FormAction::FocusForm => ConnectionsWindowRequest::FocusForm,
             FormAction::FocusFormSelect => ConnectionsWindowRequest::FocusFormSelect,
             FormAction::FocusInput(a, b) => ConnectionsWindowRequest::FocusInput(a, b),
