@@ -998,6 +998,7 @@ impl WorkspaceApp {
             .then(|| self.render_terminal_quick_bar(window, cx));
         let bottom_dock = measurements.stack(
             &self.tokens,
+            self.window_background_preferences().is_some(),
             quick_bar,
             self.render_terminal_command_bar(window, cx),
             self.render_terminal_quick_commands_panel(cx),

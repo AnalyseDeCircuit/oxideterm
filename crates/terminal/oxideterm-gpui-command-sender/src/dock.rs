@@ -58,15 +58,10 @@ pub fn modern_context_chip_fill(tokens: &ThemeTokens, active: bool) -> Rgba {
     }
 }
 
-/// Subtle hairline used on the Modern bottom command dock and its internal
-/// split between the context row and the flush input row.
-pub(crate) fn modern_dock_hairline(tokens: &ThemeTokens, focused: bool) -> Rgba {
-    let theme = tokens.ui;
-    if focused {
-        rgba((theme.accent << 8) | if theme.is_light() { 0x66 } else { 0x7a })
-    } else {
-        rgba((theme.border << 8) | if theme.is_light() { 0x66 } else { 0x52 })
-    }
+/// Subtle neutral hairline used inside the Modern floating bottom dock
+/// between stacked rows (quick bar, context toolbar, and command input).
+pub(crate) fn modern_dock_hairline(tokens: &ThemeTokens) -> Rgba {
+    oxideterm_gpui_ui::hairline_divider_color(tokens, false)
 }
 
 pub fn compact_sender_height(tokens: &ThemeTokens) -> f32 {
@@ -160,6 +155,7 @@ impl DockMeasurements {
     pub fn stack(
         &self,
         tokens: &ThemeTokens,
+        has_window_background: bool,
         quick_bar: Option<AnyElement>,
         toolbar: AnyElement,
         drawer: AnyElement,
@@ -195,7 +191,7 @@ impl DockMeasurements {
                     div()
                         .flex_none()
                         .border_b_1()
-                        .border_color(modern_dock_hairline(tokens, false))
+                        .border_color(modern_dock_hairline(tokens))
                         .child(quick_bar)
                 } else {
                     div().flex_none().child(quick_bar)
@@ -229,6 +225,11 @@ impl DockMeasurements {
             div()
                 .w_full()
                 .flex_none()
+                // Match the terminal canvas background around the floating dock so
+                // no two-tone seam appears between the terminal and the dock gutter.
+                .when(!has_window_background, |gutter| {
+                    gutter.bg(rgb(tokens.terminal.background))
+                })
                 .px(px(TERMINAL_DOCK_MODERN_OUTER_INSET_X))
                 .pt(px(TERMINAL_DOCK_MODERN_OUTER_INSET_TOP))
                 .pb(px(TERMINAL_DOCK_MODERN_OUTER_INSET_BOTTOM))
@@ -360,7 +361,7 @@ impl SenderLayout {
             .flex_col()
             .border_t_1()
             .border_color(if modern {
-                modern_dock_hairline(tokens, false)
+                modern_dock_hairline(tokens)
             } else {
                 divider
             })
@@ -442,7 +443,7 @@ pub fn compact_sender(
         rgb(theme.bg_hover)
     };
     let prompt_color = if modern && focused {
-        rgb(theme.accent)
+        rgb(theme.text)
     } else {
         rgb(theme.text_muted)
     };
@@ -522,16 +523,10 @@ pub fn compact_sender(
             ))
     });
     if modern {
-        // Bottom band of the floating Modern dock: shares the outer card's
-        // surface when idle and washes subtly with accent tint when focused,
-        // clipping its own bottom corners concentrically with the floating shell.
+        // Bottom band of the floating Modern dock shares the outer card's
+        // single unified surface without focus tint washes or bright inner seams.
         let inner_radius =
             oxideterm_theme::UiRadii::modern_concentric(modern_floating_dock_radius(tokens), 1.0);
-        let row_bg = if focused {
-            rgba((theme.accent << 8) | if theme.is_light() { 0x0a } else { 0x10 })
-        } else {
-            rgba(0x00000000)
-        };
         div()
             .relative()
             .flex_none()
@@ -542,8 +537,7 @@ pub fn compact_sender(
             .gap(px(6.0))
             .rounded_b(px(inner_radius))
             .border_t_1()
-            .border_color(modern_dock_hairline(tokens, focused))
-            .bg(row_bg)
+            .border_color(modern_dock_hairline(tokens))
             .children(suggestions)
             .child(input_row)
             .children(quick_button)

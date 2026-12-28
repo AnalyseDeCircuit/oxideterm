@@ -523,6 +523,7 @@ impl Render for WebSender {
         self.measurements
             .stack(
                 &tokens,
+                has_background,
                 quick_bar,
                 self.anchor_directory_panel(toolbar, cx),
                 drawer,
