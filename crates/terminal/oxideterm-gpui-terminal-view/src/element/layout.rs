@@ -186,23 +186,20 @@ pub fn search_match_rects_for_rows(
     let Some(query) = query.filter(|query| !query.is_empty()) else {
         return Vec::new();
     };
-    let query_len = query.chars().count();
-    if query_len == 0 {
-        return Vec::new();
-    }
-
     let mut rects = Vec::new();
     for row_index in rows {
-        let Some(row) = snapshot.lines.get(row_index) else {
-            continue;
-        };
-        let text = row.text();
-        for start_byte in text.match_indices(query).map(|(index, _)| index) {
-            let start_col = text[..start_byte].chars().count();
-            if start_col >= snapshot.cols {
+        if row_index >= snapshot.lines.len() {
+            break;
+        }
+        let line =
+            crate::highlight::build_line_with_context(snapshot, row_index..row_index + 1, None);
+        for (start, matched) in line.text.match_indices(query) {
+            let anchors = line.bytes(start..start + matched.len());
+            let (Some(first), Some(last)) = (anchors.first(), anchors.last()) else {
                 continue;
-            }
-            let cells = query_len.min(snapshot.cols.saturating_sub(start_col));
+            };
+            let start_col = first.col;
+            let cells = last.col + last.cells - start_col;
             rects.push(TerminalRect {
                 row: row_index,
                 col: start_col,

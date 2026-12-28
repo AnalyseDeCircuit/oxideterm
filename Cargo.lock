@@ -9588,7 +9588,6 @@ version = "0.1.0"
 dependencies = [
  "oxideterm-terminal-model",
  "unicode-bidi",
- "unicode-segmentation",
 ]
 
 [[package]]

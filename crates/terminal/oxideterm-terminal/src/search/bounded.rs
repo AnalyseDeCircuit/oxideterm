@@ -139,7 +139,9 @@ impl TerminalSearchSource {
                         continue;
                     }
                     let end_col = (col
-                        + if cell.flags.contains(Flags::WIDE_CHAR) {
+                        + if let Some(block) = cell.sized() {
+                            usize::from(block.cols)
+                        } else if cell.flags.contains(Flags::WIDE_CHAR) {
                             2
                         } else {
                             1
@@ -423,7 +425,7 @@ fn wrapped(row: &Row<Cell>) -> bool {
 
 fn spacer(cell: CellRef<'_>) -> bool {
     cell.flags
-        .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+        .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER | Flags::MULTI_SPACER)
 }
 
 fn cell_chars(cell: CellRef<'_>) -> impl Iterator<Item = char> {

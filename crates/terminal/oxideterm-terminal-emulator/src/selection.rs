@@ -202,7 +202,7 @@ impl DamagedRow {
     /// Comparison is text-only (character plus zero-width marks): style
     /// writes repaint without invalidating identity.
     fn text_changed_from<T>(&self, term: &Term<T>, previous: &TerminalSnapshot) -> bool {
-        let cells: Vec<_> = term.grid()[Line(self.line)].iter().collect();
+        let cells = &term.grid()[Line(self.line)];
         // Damage bounds are inclusive and erase helpers report one past the
         // last column; everything beyond the row reads as blank.
         let right = self.right.min(cells.len().saturating_sub(1));
@@ -215,11 +215,26 @@ impl DamagedRow {
         {
             return true;
         }
-        for col in self.left..=right {
+        for (col, cell) in cells.iter().enumerate().take(right + 1).skip(self.left) {
             let previous_cell = previous_row.cells.get(col);
+            let old_block = previous_cell.and_then(|c| c.sized());
+            if let Some(block) = cell.sized() {
+                if !old_block.is_some_and(|old| {
+                    (old.x, old.y, old.cols, old.scale)
+                        == (block.x, block.y, block.cols, block.scale)
+                        && (std::sync::Arc::ptr_eq(&old.text, &block.text)
+                            || old.text == block.text)
+                }) {
+                    return true;
+                }
+                continue;
+            }
+            if old_block.is_some_and(|old| old.raster.is_none()) {
+                return true;
+            }
             // Wide-glyph spacers are layout state; only treat them as unchanged when the
             // previous snapshot cell at this column was already a layout spacer.
-            if cells[col].flags().intersects(
+            if cell.flags().intersects(
                 Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER | Flags::MULTI_SPACER,
             ) {
                 let was_trailing_spacer = col > 0
@@ -236,12 +251,10 @@ impl DamagedRow {
             }
             let previous_ch = previous_cell.map_or(' ', |cell| cell.ch);
             let previous_zerowidth = previous_cell.map_or("", |cell| cell.zerowidth());
-            if cells[col].c != previous_ch
-                || !previous_zerowidth.chars().eq(cells[col]
-                    .zerowidth()
-                    .unwrap_or(&[])
-                    .iter()
-                    .copied())
+            if cell.c != previous_ch
+                || !previous_zerowidth
+                    .chars()
+                    .eq(cell.zerowidth().unwrap_or(&[]).iter().copied())
             {
                 return true;
             }

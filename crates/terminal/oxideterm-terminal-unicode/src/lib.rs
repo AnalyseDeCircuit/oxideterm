@@ -2,7 +2,6 @@ use std::ops::Range;
 
 use oxideterm_terminal_model::{TerminalCell, TerminalRow};
 use unicode_bidi::BidiInfo;
-use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CellCluster {
@@ -42,23 +41,23 @@ impl TerminalVisualLine {
         let mut run_cols = Vec::new();
         let mut run_cells = 0;
 
-        for (col, cell) in row.cells.iter().enumerate() {
-            let cells = cell_width(cell);
-            let text = cell_text(cell);
-            logical_to_visual[col] = Some(col);
+        for (col, cell, cells) in grid_clusters(row, 0..logical_cols) {
+            let start = run_text.len();
+            if !cell.is_padding() {
+                run_text.push(cell.ch);
+                run_text.push_str(cell.zerowidth());
+            }
             for offset in 0..cells {
-                if col + offset < visual_to_logical.len() {
-                    visual_to_logical[col + offset] = Some(col);
-                }
+                logical_to_visual[col + offset] = Some(col + offset);
+                visual_to_logical[col + offset] = Some(col);
             }
             clusters.push(CellCluster {
                 logical_col: col,
                 visual_col: col,
-                text: text.clone(),
+                text: run_text[start..].to_owned(),
                 cells,
                 rtl: false,
             });
-            run_text.push_str(&text);
             run_cols.push(col);
             run_cells += cells;
         }
@@ -102,44 +101,24 @@ impl TerminalVisualLine {
         &self,
         range: Range<usize>,
     ) -> impl Iterator<Item = Range<usize>> + '_ {
-        let mut cols = range
-            .flat_map(|logical_col| {
-                let cell = self
-                    .clusters
-                    .iter()
-                    .find(|cluster| cluster.logical_col == logical_col)?;
-                Some(cell.visual_col..cell.visual_col + cell.cells)
+        // Clusters are already ordered and disjoint in visual coordinates.
+        let mut spans = self
+            .clusters
+            .iter()
+            .filter_map(move |cluster| {
+                (range.start < range.end
+                    && cluster.logical_col < range.end
+                    && cluster.logical_col + cluster.cells > range.start)
+                    .then_some(cluster.visual_col..cluster.visual_col + cluster.cells)
             })
-            .flatten()
-            .collect::<Vec<_>>();
-        cols.sort_unstable();
-        cols.dedup();
-
-        let mut ranges = Vec::new();
-        let mut start = None;
-        let mut previous = None;
-        for col in cols {
-            match (start, previous) {
-                (Some(active), Some(last)) if col == last + 1 => {
-                    previous = Some(col);
-                    start = Some(active);
-                }
-                (Some(active), Some(last)) => {
-                    ranges.push(active..last + 1);
-                    start = Some(col);
-                    previous = Some(col);
-                }
-                _ => {
-                    start = Some(col);
-                    previous = Some(col);
-                }
+            .peekable();
+        std::iter::from_fn(move || {
+            let mut next = spans.next()?;
+            while let Some(adjacent) = spans.next_if(|span| span.start == next.end) {
+                next.end = adjacent.end;
             }
-        }
-        if let (Some(active), Some(last)) = (start, previous) {
-            ranges.push(active..last + 1);
-        }
-
-        ranges.into_iter()
+            Some(next)
+        })
     }
 }
 
@@ -157,20 +136,30 @@ pub fn visual_line_for_row_if_bidi(row: &TerminalRow) -> Option<TerminalVisualLi
     if !row_contains_bidi_text(row, content_span.clone()) {
         return None;
     }
-    let mut clusters = row_clusters(row, content_span.clone());
-    if clusters.is_empty() {
-        return None;
+    let mut clusters = Vec::with_capacity(content_span.len());
+    let mut text = String::with_capacity(content_span.len());
+    for (logical_col, cell, cells) in grid_clusters(row, content_span.clone()) {
+        let start = text.len();
+        if !cell.is_padding() {
+            text.push(cell.ch);
+            text.push_str(cell.zerowidth());
+        }
+        clusters.push(SourceCluster {
+            logical_col,
+            cells,
+            byte_range: start..text.len(),
+            pinned: cell.sized().is_some_and(|s| s.scale > 1 || s.x != 0),
+        });
     }
-
-    let text = clusters
-        .iter()
-        .map(|cluster| cluster.text.as_str())
-        .collect::<String>();
     let bidi = BidiInfo::new(&text, None);
     let paragraph = bidi.paragraphs.first()?;
 
     let mut levels = Vec::with_capacity(clusters.len());
     for cluster in &clusters {
+        if cluster.pinned {
+            levels.push(0);
+            continue;
+        }
         let level = bidi
             .levels
             .get(cluster.byte_range.start)
@@ -191,7 +180,7 @@ pub fn visual_line_for_row_if_bidi(row: &TerminalRow) -> Option<TerminalVisualLi
     let mut visual_col = content_span.start;
 
     for logical_cluster_index in visual_order {
-        let source = &mut clusters[logical_cluster_index];
+        let source = &clusters[logical_cluster_index];
         let rtl = levels[logical_cluster_index] % 2 == 1;
         let logical_col = source.logical_col;
         for offset in 0..source.cells {
@@ -206,7 +195,7 @@ pub fn visual_line_for_row_if_bidi(row: &TerminalRow) -> Option<TerminalVisualLi
         visual_clusters.push(CellCluster {
             logical_col,
             visual_col,
-            text: std::mem::take(&mut source.text),
+            text: text[source.byte_range.clone()].to_owned(),
             cells: source.cells,
             rtl,
         });
@@ -252,65 +241,41 @@ fn content_span(row: &TerminalRow) -> Option<Range<usize>> {
 }
 
 fn is_content_cell(cell: &TerminalCell) -> bool {
-    cell.ch != ' ' || !cell.zerowidth().is_empty() || cell.hyperlink().is_some()
+    cell.ch != ' '
+        || !cell.zerowidth().is_empty()
+        || cell.hyperlink().is_some()
+        || cell.sized().is_some()
 }
 
-fn row_clusters(row: &TerminalRow, span: Range<usize>) -> Vec<SourceCluster> {
-    let mut byte_offset = 0;
-    let mut previous_wide = false;
-    row.cells
-        .iter()
-        .enumerate()
-        .skip(span.start)
-        .take(span.end.saturating_sub(span.start))
-        // A wide cluster already spans its trailing spacer cell; emitting the spacer again
-        // would advance every later visual column by one cell per wide glyph.
-        .filter(|(_, cell)| !std::mem::replace(&mut previous_wide, cell.wide))
-        .map(|(logical_col, cell)| {
-            let text = normalized_cell_text(cell);
-            let byte_range = byte_offset..byte_offset + text.len();
-            byte_offset += text.len();
-            SourceCluster {
-                logical_col,
-                text,
-                cells: cell_width(cell),
-                byte_range,
-            }
-        })
-        .collect()
+// A row of a multi-line block must stay aligned with the anchor on every
+// other row. A continuation occupies space, but contributes no extra text.
+fn grid_clusters(
+    row: &TerminalRow,
+    span: Range<usize>,
+) -> impl Iterator<Item = (usize, &TerminalCell, usize)> {
+    let mut col = span.start;
+    std::iter::from_fn(move || {
+        if col >= span.end {
+            return None;
+        }
+        let start = col;
+        let cell = row.cells.get(start)?;
+        let offset = cell.sized().map_or(0, |block| usize::from(block.x));
+        let cells = cell
+            .span()
+            .saturating_sub(offset)
+            .max(1)
+            .min(row.cells.len() - start);
+        col += cells;
+        Some((start, cell, cells))
+    })
 }
 
-#[derive(Clone, Debug)]
 struct SourceCluster {
     logical_col: usize,
-    text: String,
     cells: usize,
     byte_range: Range<usize>,
-}
-
-fn normalized_cell_text(cell: &TerminalCell) -> String {
-    let text = cell_text(cell);
-    if text.graphemes(true).count() <= 1 {
-        text
-    } else {
-        text.graphemes(true).collect::<String>()
-    }
-}
-
-fn cell_text(cell: &TerminalCell) -> String {
-    if cell.zerowidth().is_empty() {
-        cell.ch.to_string()
-    } else {
-        let mut text = String::with_capacity(cell.ch.len_utf8() + cell.zerowidth().len());
-        text.push(cell.ch);
-        text.push_str(cell.zerowidth());
-        text
-    }
-}
-
-fn cell_width(cell: &TerminalCell) -> usize {
-    // Wide whitespace such as U+3000 still owns a spacer cell.
-    if cell.wide { 2 } else { 1 }
+    pinned: bool,
 }
 
 fn row_contains_bidi_text(row: &TerminalRow, span: Range<usize>) -> bool {

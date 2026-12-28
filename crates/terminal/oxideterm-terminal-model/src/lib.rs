@@ -102,6 +102,24 @@ impl TerminalCell {
         self.extra().map_or("", |extra| extra.zerowidth.as_str())
     }
 
+    #[inline]
+    pub fn sized(&self) -> Option<&oxideterm_terminal_attributes::SizedCell> {
+        self.extra()?.sized.as_ref()
+    }
+
+    /// The grid already resolved width, including variation selectors and OSC 66.
+    #[inline]
+    pub fn span(&self) -> usize {
+        self.sized()
+            .map_or(1 + usize::from(self.wide), |s| usize::from(s.cols).max(1))
+    }
+
+    #[inline]
+    pub fn is_padding(&self) -> bool {
+        self.style_origin.leading_wide_spacer()
+            || self.sized().is_some_and(|s| s.x != 0 || s.y != 0)
+    }
+
     pub fn hyperlink(&self) -> Option<&str> {
         self.extra().and_then(|extra| extra.hyperlink.as_deref())
     }
@@ -495,6 +513,15 @@ impl TerminalRow {
             + decorated * std::mem::size_of::<(TerminalPaint, Arc<TerminalCellExtra>)>()
     }
 
+    /// Keep the physical index for callers mapping text back to the screen.
+    pub fn text_cells(&self) -> impl DoubleEndedIterator<Item = (usize, &TerminalCell)> {
+        self.cells
+            .iter()
+            .enumerate()
+            .filter(|(col, cell)| !cell.is_padding() && (*col == 0 || !self.cells[*col - 1].wide))
+    }
+
+    /// Physical text retains padding for consumers that count grid columns.
     pub fn text(&self) -> String {
         let mut text = String::new();
         for cell in self.cells.iter() {

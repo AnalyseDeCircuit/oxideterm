@@ -790,7 +790,15 @@ pub(super) fn map_rects_to_visual(
 ) -> Vec<TerminalRect> {
     if !bidi_enabled {
         let mut rects = rects;
-        rects.retain(|rect| rect.row < snapshot.lines.len());
+        rects.retain_mut(|rect| {
+            let Some(row) = snapshot.lines.get(rect.row) else {
+                return false;
+            };
+            let scale = row.hints.column_scale();
+            rect.col *= scale;
+            rect.cells *= scale;
+            true
+        });
         return rects;
     }
     let mut mapped = Vec::with_capacity(rects.len());

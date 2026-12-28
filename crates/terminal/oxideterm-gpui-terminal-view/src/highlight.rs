@@ -333,13 +333,8 @@ fn append_row_text(
     text: &mut String,
     map: &mut Vec<TextCell>,
 ) {
-    let mut skip_wide_spacer = false;
     let mut mapped = context_columns.unwrap_or_default().iter().peekable();
-    for (col, cell) in row.cells.iter().take(max_cols).enumerate() {
-        if skip_wide_spacer {
-            skip_wide_spacer = false;
-            continue;
-        }
+    for (col, cell) in row.text_cells().take_while(|(col, _)| *col < max_cols) {
         if context_columns.is_some() {
             while mapped.peek().is_some_and(|entry| entry.1 < col) {
                 mapped.next();
@@ -348,7 +343,7 @@ fn append_row_text(
                 continue;
             }
         }
-        let cells = if cell.wide { 2 } else { 1 };
+        let cells = cell.span().min(max_cols - col);
         let byte = text.len();
         text.push(cell.ch);
         map.push(TextCell {
@@ -367,9 +362,6 @@ fn append_row_text(
                 cells,
             });
         }
-        // A wide glyph owns the following terminal spacer cell. Keeping that
-        // spacer in logical text breaks matches that cross CJK characters.
-        skip_wide_spacer = cell.wide;
     }
 }
 

@@ -30,23 +30,16 @@ impl<'a> LinkText<'a> {
         if context.is_none() {
             for index in rows.clone() {
                 let mut mapped = Vec::new();
-                let mut skip = false;
                 for (col, cell) in snapshot.lines[index]
-                    .cells
-                    .iter()
-                    .take(snapshot.cols)
-                    .enumerate()
+                    .text_cells()
+                    .take_while(|(col, _)| *col < snapshot.cols)
                 {
-                    if std::mem::take(&mut skip) || cell.style_origin.leading_wide_spacer() {
-                        continue;
-                    }
                     mapped.push((local.len(), col));
                     local.push(cell.ch);
                     for ch in cell.zerowidth().chars() {
                         mapped.push((local.len(), col));
                         local.push(ch);
                     }
-                    skip = cell.wide;
                 }
                 if !mapped.is_empty() {
                     columns.push((index, mapped));
@@ -86,14 +79,12 @@ impl<'a> LinkText<'a> {
             else {
                 return true;
             };
-            let end_col = last
-                + 1
-                + usize::from(
-                    self.snapshot.lines[row]
-                        .cells
-                        .get(last)
-                        .is_some_and(|c| c.wide),
-                );
+            let end_col = (last
+                + self.snapshot.lines[row]
+                    .cells
+                    .get(last)
+                    .map_or(1, |c| c.span()))
+            .min(self.snapshot.cols);
             // Persistent ranges are sorted, disjoint, and may be relative to
             // a cached logical line rather than the current viewport.
             let pos = existing.partition_point(|l| (origin + l.row, l.end_col) <= (row, start_col));
@@ -328,7 +319,7 @@ fn collect_explicit_links(
             && col < cols
             && !probe.found()
             && !std::mem::take(&mut skip_wide_spacer)
-            && !cell.style_origin.leading_wide_spacer()
+            && !cell.is_padding()
         {
             probe.push(cell.ch);
             for ch in cell.zerowidth().chars() {
