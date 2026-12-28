@@ -355,6 +355,8 @@ impl KnowledgeDocumentEditor {
     pub fn set_theme(&mut self, tokens: ThemeTokens, cx: &mut Context<Self>) {
         if self.tokens != tokens {
             self.tokens = tokens;
+            self.editor
+                .update(cx, |editor, cx| editor.apply_default_theme(&tokens, cx));
             cx.notify();
         }
     }

@@ -896,6 +896,17 @@ impl TextEditorView {
         cx.notify();
     }
 
+    /// Follow the theme's code typography without replacing the open buffer.
+    pub fn apply_default_theme(&mut self, tokens: &ThemeTokens, cx: &mut Context<Self>) {
+        self.apply_appearance(
+            tokens,
+            EditorAppearance::from_theme(tokens),
+            EditorMetrics::from_theme(tokens),
+            self.settings.soft_wrap,
+            cx,
+        );
+    }
+
     pub fn apply_ide_runtime_settings(
         &mut self,
         tokens: &ThemeTokens,
@@ -956,23 +967,40 @@ impl TextEditorView {
         background_active: bool,
         cx: &mut Context<Self>,
     ) {
+        // Embedded editors can follow the typography of their owning surface.
+        let mut appearance = EditorAppearance::from_theme(tokens);
+        appearance.font_family = font_family;
+        if let Some(weight) = font_weight {
+            appearance.font_weight = weight.clamp(100., 900.);
+        }
+        appearance.font_fallback_family = font_fallback_family;
+        let metrics =
+            EditorMetrics::from_theme_with_editor_typography(tokens, font_size, line_height);
+        self.set_transparent_background(background_active, cx);
+        self.apply_appearance(tokens, appearance, metrics, word_wrap, cx);
+    }
+
+    fn apply_appearance(
+        &mut self,
+        tokens: &ThemeTokens,
+        appearance: EditorAppearance,
+        metrics: EditorMetrics,
+        word_wrap: bool,
+        cx: &mut Context<Self>,
+    ) {
         if self.render_cache_active {
             self.pending_layout_anchor = Some(self.scroll_anchor());
         }
-        self.appearance = EditorAppearance::from_theme(tokens);
+        // Pending syntax work can retain painted RGB values from the previous theme.
+        if self.language_notice_tokens != *tokens {
+            self.interim_colors.clear();
+        }
+        self.appearance = appearance;
         self.language_notice_tokens = *tokens;
         self.apply_search_theme(tokens, cx);
-        // Embedded editors can follow the typography of their owning surface.
-        self.appearance.font_family = font_family;
-        if let Some(weight) = font_weight {
-            self.appearance.font_weight = weight.clamp(100., 900.);
-        }
-        self.appearance.font_fallback_family = font_fallback_family;
-        self.metrics =
-            EditorMetrics::from_theme_with_editor_typography(tokens, font_size, line_height);
+        self.metrics = metrics;
         self.configured_line_height = self.metrics.line_height;
         self.display_rows_cache.borrow_mut().take();
-        self.set_transparent_background(background_active, cx);
         self.highlight_chunk_cache.borrow_mut().clear();
         // Tauri wires Settings.ide.wordWrap into CodeMirror's lineWrapping
         // compartment. Keep that as editor settings, not a one-off render flag.
