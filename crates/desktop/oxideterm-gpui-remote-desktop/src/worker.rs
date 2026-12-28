@@ -205,7 +205,14 @@ impl RemoteDesktopWorkerOwner {
 
     pub fn shutdown(&mut self) {
         let worker_thread = self.close_and_take_thread();
-        Self::retire_worker_thread(worker_thread);
+        Self::retire_worker_thread(worker_thread, None);
+    }
+
+    pub(crate) fn close_for_retry(&mut self) -> Option<tokio::sync::oneshot::Receiver<()>> {
+        let worker = self.close_and_take_thread()?;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        Self::retire_worker_thread(Some(worker), Some(tx));
+        Some(rx)
     }
 
     pub fn close_and_take_thread(&mut self) -> Option<thread::JoinHandle<()>> {
@@ -218,12 +225,18 @@ impl RemoteDesktopWorkerOwner {
         self.worker_thread.take()
     }
 
-    fn retire_worker_thread(worker_thread: Option<thread::JoinHandle<()>>) {
+    fn retire_worker_thread(
+        worker_thread: Option<thread::JoinHandle<()>>,
+        done: Option<tokio::sync::oneshot::Sender<()>>,
+    ) {
         let Some(worker_thread) = worker_thread else {
             return;
         };
         if worker_thread.is_finished() {
             let _ = worker_thread.join();
+            if let Some(done) = done {
+                let _ = done.send(());
+            }
             return;
         }
 
@@ -236,6 +249,9 @@ impl RemoteDesktopWorkerOwner {
         // bounded join without blocking the GPUI thread during session teardown.
         let _ = thread::Builder::new().name(reaper_name).spawn(move || {
             let _ = worker_thread.join();
+            if let Some(done) = done {
+                let _ = done.send(());
+            }
         });
     }
 }

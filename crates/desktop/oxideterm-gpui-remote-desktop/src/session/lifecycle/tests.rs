@@ -272,14 +272,14 @@ fn display_topology_owns_size_until_the_last_external_screen_is_removed(cx: &mut
     // preset must supersede a later pending automatic request.
     let drag = |width, cx: &mut TestAppContext| {
         session.update(cx, |session, cx| {
-            let size = RemoteDesktopSize { width, height: 720 };
+            let size = RemoteDesktopSize { width, height: 721 };
             session.geometry.update(None, None, Some(size), 1.0);
             session.schedule_viewport_resize(Some(100), cx);
         });
         cx.run_until_parked();
     };
     drag(1220, cx);
-    drag(1360, cx);
+    drag(1361, cx);
     assert!(rx.try_recv().is_err());
     cx.executor().advance_clock(REMOTE_DESKTOP_RESIZE_DEBOUNCE);
     cx.run_until_parked();
@@ -1094,7 +1094,26 @@ fn established_network_failure_preserves_frame_until_retry_is_cancelled(cx: &mut
                         },
                     })
                     .unwrap();
+                session
+                    .delivery_tx
+                    .send(RemoteDesktopWorkerDelivery::Event {
+                        tab_id,
+                        generation: 1,
+                        event: RemoteDesktopHelperEvent::Connected {
+                            size: RemoteDesktopSize::clamped(1024, 768),
+                        },
+                    })
+                    .unwrap();
                 session.poll_deliveries(window, cx);
+                session.geometry.update(
+                    None,
+                    None,
+                    Some(RemoteDesktopSize::clamped(1024, 768)),
+                    1.0,
+                );
+                assert!(!session.schedule_viewport_resize(Some(100), cx));
+                assert_eq!(session.worker_generation, 1);
+                assert!(session.worker.is_none());
             });
         })
         .unwrap();

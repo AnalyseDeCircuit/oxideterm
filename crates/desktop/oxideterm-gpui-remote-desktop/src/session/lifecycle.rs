@@ -124,9 +124,6 @@ impl RemoteDesktopSessionEntity {
         cx.on_release(|session, cx| {
             // Entity destruction owns helper shutdown, but never shared SSH
             // nodes, SFTP sessions, or forwarding runtimes.
-            if let Some(worker_wake) = session.worker_wake.take() {
-                worker_wake.stop();
-            }
             session.cancel_automatic_reconnect();
             session.shutdown_worker();
             session.release_render_resources(None, cx);
@@ -161,6 +158,9 @@ impl RemoteDesktopSessionEntity {
     }
 
     pub(super) fn shutdown_worker(&mut self) {
+        if let Some(wake) = self.worker_wake.take() {
+            wake.stop();
+        }
         self.compositor.take();
         self.presentation_window = None;
         self.pending_viewport_resize = None;
@@ -197,22 +197,17 @@ impl RemoteDesktopSessionEntity {
     fn begin_automatic_reconnect(
         &mut self,
         failed_generation: u64,
+        trigger: &'static str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.automatic_reconnect_worker_generation == Some(failed_generation) {
             return;
         }
-        tracing::info!(
-            protocol = ?self.profile.protocol,
-            host = %self.profile.endpoint.host,
-            port = self.profile.endpoint.port,
-            failed_generation,
-            "starting remote desktop automatic reconnect"
-        );
-        if let Some(worker_wake) = self.worker_wake.take() {
-            worker_wake.stop();
-        }
+        let retired = self
+            .worker
+            .as_mut()
+            .and_then(RemoteDesktopWorkerOwner::close_for_retry);
         self.shutdown_worker();
         self.public_mcp_clipboard = None;
         let replacement_frame_slot = RemoteDesktopFrameDeliverySlot::new();
@@ -231,6 +226,14 @@ impl RemoteDesktopSessionEntity {
         self.automatic_reconnect_attempt = self.automatic_reconnect_attempt.saturating_add(1);
         self.automatic_reconnect_worker_generation = Some(failed_generation);
         let delay = remote_desktop_automatic_reconnect_delay(attempt);
+        tracing::info!(
+            protocol = ?self.profile.protocol,
+            failed_generation,
+            trigger,
+            attempt = self.automatic_reconnect_attempt,
+            delay_ms = delay.as_millis() as u64,
+            "scheduled remote desktop automatic reconnect"
+        );
         let mut network = self.network.clone();
         if let Some(rx) = network.as_mut() {
             rx.borrow_and_update();
@@ -250,21 +253,44 @@ impl RemoteDesktopSessionEntity {
             } else {
                 Timer::after(delay).await;
             }
-            // Wait on owned notifications rather than retrying a dead loopback port.
-            loop {
-                if let Some(rx) = network.as_mut()
-                    && rx.wait_for(|ready| *ready).await.is_err()
-                {
-                    return;
+            // A network transition can end backoff before the previous helper
+            // finishes its protocol shutdown. Never overlap two transports.
+            let ready = async {
+                if let Some(retired) = retired {
+                    retired.await.map_err(|_| "helper retirement")?;
                 }
-                if let Some(rx) = listener.as_mut()
-                    && rx.wait_for(|ready| *ready).await.is_err()
-                {
-                    return;
+                // Never retry a dead loopback listener. A closed watch means
+                // its owner has gone away, not that a retry is still pending.
+                loop {
+                    if let Some(rx) = network.as_mut() {
+                        rx.wait_for(|ready| *ready)
+                            .await
+                            .map_err(|_| "network watch")?;
+                    }
+                    if let Some(rx) = listener.as_mut() {
+                        rx.wait_for(|ready| *ready)
+                            .await
+                            .map_err(|_| "tunnel listener")?;
+                    }
+                    if network.as_ref().is_none_or(|rx| *rx.borrow()) {
+                        break Ok::<_, &'static str>(());
+                    }
                 }
-                if network.as_ref().is_none_or(|rx| *rx.borrow()) {
-                    break;
-                }
+            }
+            .await;
+            if let Err(reason) = ready {
+                tracing::warn!(failed_generation, reason, "remote desktop retry cancelled");
+                let _ = session.update(cx, |session, cx| {
+                    if session.automatic_reconnect_worker_generation == Some(failed_generation) {
+                        session.automatic_reconnect_worker_generation = None;
+                        session.state.apply_event(RemoteDesktopHelperEvent::Status {
+                            status: RemoteDesktopSessionStatus::Disconnected,
+                            message: None,
+                        });
+                        cx.notify();
+                    }
+                });
+                return;
             }
             let window_handle = session
                 .update(cx, |session, _cx| {
@@ -299,15 +325,20 @@ impl RemoteDesktopSessionEntity {
 
     pub fn shutdown(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
         let had_worker = self.worker.is_some();
+        // Invalidate queued deliveries and outstanding layout probes even
+        // when shutdown interrupts the delay between two worker generations.
+        self.worker_generation = next_remote_desktop_worker_generation(self.worker_generation);
+        self.state.apply_event(RemoteDesktopHelperEvent::Status {
+            status: RemoteDesktopSessionStatus::Disconnected,
+            message: None,
+        });
         if self.connect_audit.is_some() {
             self.finish_connection_audit(oxideterm_audit::AuditOutcome::Cancelled);
         }
         self.cancel_automatic_reconnect();
-        if let Some(worker_wake) = self.worker_wake.take() {
-            worker_wake.stop();
-        }
         self.shutdown_worker();
         if had_worker {
+            tracing::info!(protocol = ?self.profile.protocol, "remote desktop host requested shutdown");
             self.observe_desktop(
                 oxideterm_audit::AuditCategory::Connection,
                 "desktop_disconnect",
@@ -355,6 +386,11 @@ impl RemoteDesktopSessionEntity {
         let mut changed = false;
         let mut intents = Vec::new();
         for delivery in drain.items {
+            // A retired helper can still have events in this drain batch.
+            // In particular a late Connected must not cancel a pending retry.
+            if self.automatic_reconnect_worker_generation.is_some() {
+                continue;
+            }
             match delivery {
                 RemoteDesktopWorkerDelivery::FrameReady { tab_id, generation } => {
                     debug_assert_eq!(tab_id, self.tab_id);
@@ -383,6 +419,22 @@ impl RemoteDesktopSessionEntity {
                 } => {
                     debug_assert_eq!(tab_id, self.tab_id);
                     if self.worker_generation != generation {
+                        continue;
+                    }
+                    // Transfer completions still belong to the current tab.
+                    // Only a fresh generation may resume a terminated connection.
+                    if matches!(
+                        self.state.status(),
+                        RemoteDesktopSessionStatus::Failed
+                            | RemoteDesktopSessionStatus::Disconnected
+                    ) && matches!(
+                        &event,
+                        RemoteDesktopHelperEvent::Connected { .. }
+                            | RemoteDesktopHelperEvent::Status { .. }
+                            | RemoteDesktopHelperEvent::ServerCertificate { .. }
+                            | RemoteDesktopHelperEvent::CredentialsRequired { .. }
+                            | RemoteDesktopHelperEvent::ConnectionFailure { .. }
+                    ) {
                         continue;
                     }
                     match event {
@@ -600,17 +652,13 @@ impl RemoteDesktopSessionEntity {
                             self.compositor.take();
                             tracing::warn!(
                                 protocol = ?self.profile.protocol,
-                                host = %self.profile.endpoint.host,
-                                port = self.profile.endpoint.port,
+                                generation,
                                 category = ?category,
-                                message = %message,
                                 "Remote desktop connection failed"
                             );
                             self.audio_routing_lease.release();
                             self.finish_connection_audit(oxideterm_audit::AuditOutcome::Failed);
-                            if self.has_connected
-                                && self.automatic_reconnect_worker_generation != Some(generation)
-                            {
+                            if self.has_connected {
                                 self.observe_desktop(
                                     oxideterm_audit::AuditCategory::Connection,
                                     "desktop_disconnect",
@@ -632,7 +680,12 @@ impl RemoteDesktopSessionEntity {
                                 self.has_connected,
                                 category,
                             ) {
-                                self.begin_automatic_reconnect(generation, window, cx);
+                                self.begin_automatic_reconnect(
+                                    generation,
+                                    "network_failure",
+                                    window,
+                                    cx,
+                                );
                             } else {
                                 self.state.apply_event(
                                     RemoteDesktopHelperEvent::ConnectionFailure {
@@ -644,13 +697,13 @@ impl RemoteDesktopSessionEntity {
                                 let retired_textures = self.state.take_retired_textures();
                                 self.drop_images(retired_images, window, cx);
                                 Self::drop_textures(retired_textures, window);
+                                if self.profile.protocol == RemoteDesktopProtocol::Rdp {
+                                    self.shutdown_worker();
+                                }
                             }
                             changed = true;
                         }
                         RemoteDesktopHelperEvent::Terminated { exit_code } => {
-                            if self.automatic_reconnect_worker_generation == Some(generation) {
-                                continue;
-                            }
                             self.finish_connection_audit(oxideterm_audit::AuditOutcome::Failed);
                             if self.has_connected
                                 && self.state.snapshot().status
@@ -723,6 +776,9 @@ impl RemoteDesktopSessionEntity {
                                 self.last_absolute_move = None;
                             }
                             self.state.apply_event(event);
+                            if disconnected && self.profile.protocol == RemoteDesktopProtocol::Rdp {
+                                self.shutdown_worker();
+                            }
                             if connection_established {
                                 self.mark_connection_established();
                                 if window.is_window_active() {
@@ -743,20 +799,20 @@ impl RemoteDesktopSessionEntity {
                     message,
                 } => {
                     debug_assert_eq!(tab_id, self.tab_id);
-                    if self.worker_generation != generation {
+                    if self.worker_generation != generation
+                        || self.state.status() == RemoteDesktopSessionStatus::Failed
+                        || (self.has_connected
+                            && self.state.status() == RemoteDesktopSessionStatus::Disconnected)
+                    {
                         continue;
                     }
                     tracing::warn!(
                         protocol = ?self.profile.protocol,
-                        host = %self.profile.endpoint.host,
-                        port = self.profile.endpoint.port,
-                        message = %message,
+                        generation,
                         "Remote desktop helper transport failed"
                     );
                     self.finish_connection_audit(oxideterm_audit::AuditOutcome::Failed);
-                    if self.has_connected
-                        && self.automatic_reconnect_worker_generation != Some(generation)
-                    {
+                    if self.has_connected {
                         self.observe_desktop(
                             oxideterm_audit::AuditCategory::Connection,
                             "desktop_disconnect",
@@ -768,7 +824,7 @@ impl RemoteDesktopSessionEntity {
                     if self.has_connected {
                         // A helper transport may be replaced only after this
                         // tab has proven that its profile can establish.
-                        self.begin_automatic_reconnect(generation, window, cx);
+                        self.begin_automatic_reconnect(generation, "helper_transport", window, cx);
                     } else {
                         self.state
                             .apply_event(RemoteDesktopHelperEvent::ConnectionFailure {
@@ -1008,9 +1064,16 @@ impl RemoteDesktopSessionEntity {
         if !self.refresh_plugin_provider(cx) {
             return;
         }
+        tracing::info!(
+            protocol = ?self.profile.protocol,
+            previous_generation = self.worker_generation,
+            ?source,
+            "restarting remote desktop helper"
+        );
         self.start_connection_audit("desktop_reconnect", Some(source));
         let (initial_request_size, initial_viewport_size) =
             initial_remote_desktop_sizes_for_session(self);
+        let initial_request_size = self.single_display_size(initial_request_size);
         let profile = self.worker_profile();
         let provider = self.provider.clone();
         let password_available = self.password.is_some();
@@ -1037,7 +1100,7 @@ impl RemoteDesktopSessionEntity {
             monitor_layout.clone(),
             self.delivery_tx.clone(),
         );
-        let previous_worker_wake = self.worker_wake.replace(worker_wake.clone());
+        self.worker_wake = Some(worker_wake.clone());
         // Automatic transport recovery keeps the last complete frame but starts
         // the replacement helper with a fresh graphics epoch.
         self.state.begin_transport_reconnect();
@@ -1054,9 +1117,6 @@ impl RemoteDesktopSessionEntity {
         self.pending_viewport_resize = None;
         self.reset_local_pointer();
         self.wheel_pixel_remainder = remote_desktop_empty_wheel_delta();
-        if let Some(previous_worker_wake) = previous_worker_wake {
-            previous_worker_wake.stop();
-        }
         self.drop_images(old_images, window, cx);
         Self::drop_textures(old_textures, window);
         self.schedule_worker_wake(generation, worker_wake, cx);
@@ -1078,6 +1138,17 @@ impl RemoteDesktopSessionEntity {
             && self.last_monitor_layout.monitors.len() > 1
     }
 
+    fn single_display_size(&self, size: RemoteDesktopSize) -> RemoteDesktopSize {
+        let mut size = RemoteDesktopSize::clamped(size.width, size.height);
+        if self.profile.protocol == RemoteDesktopProtocol::Rdp {
+            // Compare and remember the actual physical canvas requested from
+            // RDP, not the unrounded logical viewport used for pointer input.
+            size.width &= !1;
+            size.height = size.height.max(RemoteDesktopSize::MIN_WIDTH) & !1;
+        }
+        size
+    }
+
     fn apply_monitor_layout(&mut self, layout: RemoteDesktopMonitorLayout, cx: &mut Context<Self>) {
         // A transient empty topology during hotplug must not erase the last usable desktop.
         if layout.monitors.is_empty() {
@@ -1097,6 +1168,7 @@ impl RemoteDesktopSessionEntity {
                 viewport,
                 self.last_viewport_scale_factor,
             );
+            let size = self.single_display_size(size);
             let monitor = &mut requested.monitors[0];
             monitor.width = size.width.clamp(
                 RemoteDesktopSize::MIN_WIDTH,
@@ -1147,7 +1219,7 @@ impl RemoteDesktopSessionEntity {
         let Some(worker) = self.worker.as_ref() else {
             return false;
         };
-        let size = RemoteDesktopSize::clamped(size.width, size.height);
+        let size = self.single_display_size(size);
         let resize_request = RemoteDesktopResizeRequestState { size, scale_factor };
 
         // Explicit actions cancel any pending layout debounce and cross the
@@ -1231,11 +1303,15 @@ impl RemoteDesktopSessionEntity {
             viewport_size,
             self.last_viewport_scale_factor,
         );
+        let request_size = self.single_display_size(request_size);
         let resize_request = RemoteDesktopResizeRequestState {
             size: request_size,
             scale_factor: self.last_viewport_scale_factor,
         };
         if self.worker.is_none() {
+            if self.automatic_reconnect_worker_generation.is_some() {
+                return false;
+            }
             if self.last_viewport_scale_factor.is_none() {
                 return false;
             }
@@ -1324,7 +1400,7 @@ impl RemoteDesktopSessionEntity {
                 Timer::after(REMOTE_DESKTOP_INITIAL_LAYOUT_PROBE_INTERVAL).await;
                 let done = session
                     .update(cx, |session, cx| {
-                        if session.worker.is_some() {
+                        if session.worker.is_some() || session.worker_generation != 0 {
                             return true;
                         }
                         // The worker must start from the measured viewport even
