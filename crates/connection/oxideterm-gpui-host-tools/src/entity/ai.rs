@@ -239,6 +239,15 @@ impl HostToolsEntity {
         };
         let docker_rejected = resource == "docker" && !notices.is_empty();
         let schedule_lost = notices.contains(&HostToolsNotice::ScheduleConnectionMissing);
+        let target_lost = action_node.is_some()
+            && notices.iter().any(|notice| {
+                matches!(
+                    notice,
+                    HostToolsNotice::ProcessConnectionMissing
+                        | HostToolsNotice::ServiceConnectionMissing
+                        | HostToolsNotice::TmuxConnectionMissing
+                )
+            });
         for notice in notices {
             cx.emit(HostToolsEvent::ShowNotice(notice));
         }
@@ -247,6 +256,9 @@ impl HostToolsEntity {
         }
         if schedule_lost {
             return Err("Refresh scheduled tasks before controlling this task.".into());
+        }
+        if target_lost {
+            return Err("The Host Tools connection is unavailable.".into());
         }
         Ok(())
     }

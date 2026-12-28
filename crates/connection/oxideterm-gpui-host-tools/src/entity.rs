@@ -936,10 +936,14 @@ impl HostToolsEntity {
         id: &str,
         #[cfg(not(target_family = "wasm"))] audit: Option<HostAudit>,
     ) -> Option<PendingHostCapture> {
-        // A node-authorized action owns its route independently of the visible page.
+        // Authorization chooses the node. A page showing this connection can
+        // still hold identifiers from its previous transport.
         #[cfg(not(target_family = "wasm"))]
         if let (Some(node), HostBackend::Desktop(host)) = (node, &self.backend) {
-            return PendingHostCapture::new(host.node_action_target(node, id), audit);
+            let target = host
+                .node_action_target(node, id)
+                .filter(|_| self.page_transport_matches(id));
+            return PendingHostCapture::new(target, audit);
         }
         #[cfg(target_family = "wasm")]
         let _ = node;
@@ -968,28 +972,30 @@ impl HostToolsEntity {
         };
         #[cfg(target_family = "wasm")]
         let _ = tool;
-        let target = target.filter(|_| {
-            #[cfg(not(target_family = "wasm"))]
-            if let HostBackend::Desktop(host) = &self.backend
-                && let Some((owner, expected)) = &host.page_transport
-                && owner == id
-                && self.selected_connection_id() == Some(id)
-            {
-                return !self.waiting_for_transport()
-                    && host
-                        .registry
-                        .get(id)
-                        .and_then(|h| h.transport_identity())
-                        .as_ref()
-                        == Some(expected);
-            }
-            true
-        });
+        #[cfg(not(target_family = "wasm"))]
+        let target = target.filter(|_| self.page_transport_matches(id));
         PendingHostCapture::new(
             target,
             #[cfg(not(target_family = "wasm"))]
             audit,
         )
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn page_transport_matches(&self, id: &str) -> bool {
+        if let HostBackend::Desktop(host) = &self.backend
+            && let Some((owner, expected)) = &host.page_transport
+            && owner == id
+            && self.selected_connection_id() == Some(id)
+        {
+            return !self.waiting_for_transport()
+                && self
+                    .page_command_handle()
+                    .and_then(|h| h.transport_identity())
+                    .as_ref()
+                    == Some(expected);
+        }
+        true
     }
 
     pub(crate) fn remote_env_detection_running(&self, connection_id: &str) -> bool {

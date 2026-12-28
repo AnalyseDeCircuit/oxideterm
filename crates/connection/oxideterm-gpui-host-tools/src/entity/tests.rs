@@ -815,6 +815,22 @@ fn quick_monitor_isolates_pooled_nodes_and_rejects_stale_schedule_actions(cx: &m
         );
         assert!(host.host_schedules.action_running.is_none());
 
+        // The same PID could identify a different process after reconnect.
+        let signal = |host: &mut HostToolsEntity, cx: &mut Context<HostToolsEntity>| {
+            host.execute_ai_action(&second, id.into(), "process", "signal", "42", None, cx)
+        };
+        assert_eq!(
+            signal(host, cx),
+            Err("The Host Tools connection is unavailable.".into())
+        );
+        assert!(host.host_process_actions.running.is_none());
+        host.sync_page_transport(cx);
+        signal(host, cx).unwrap();
+        assert_eq!(
+            host.host_process_actions.running.as_ref().unwrap().pid,
+            "42"
+        );
+
         router
             .runtime_store()
             .update_temporary_host_tool(
