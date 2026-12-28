@@ -545,6 +545,7 @@ struct PaneShell {
     facts: crate::command_facts::PaneFacts,
     command_marks: Vec<TerminalCommandMark>,
     command_mark_id_aliases: HashMap<String, String>,
+    mark_window: CommandMarkWindow,
     command_folding: command_folding::CommandFolding,
     command_reflow_pending: bool,
     selected_command_mark_id: Option<String>,
@@ -705,6 +706,7 @@ pub struct TerminalPane {
     editor_integration: Option<ActiveTerminalEditorIntegration>,
     pending_editor_clipboard: Option<PendingTerminalEditorClipboard>,
     command_marks: Vec<TerminalCommandMark>,
+    mark_window: CommandMarkWindow,
     command_marks_render_cache: Arc<[CommandMarkAnnotation]>,
     command_marks_render_cache_dirty: bool,
     selected_command_mark_id: Option<String>,
@@ -1847,6 +1849,7 @@ impl TerminalPane {
             editor_integration: None,
             pending_editor_clipboard: None,
             command_marks: Vec::new(),
+            mark_window: CommandMarkWindow::default(),
             command_marks_render_cache: Arc::from([]),
             command_marks_render_cache_dirty: false,
             selected_command_mark_id: None,
@@ -1997,6 +2000,7 @@ impl TerminalPane {
     }
 
     fn set_selection(&mut self, selection: Option<TerminalSelection>) {
+        self.command_folding.select_all = false;
         let range = selection.map(|selection| {
             let (start, end) = selection.normalized();
             let is_block = selection.mode == TerminalSelectionMode::Block;
@@ -2427,7 +2431,13 @@ impl TerminalPane {
     }
 
     pub fn command_marks(&self) -> Vec<TerminalCommandMark> {
-        self.command_marks.clone()
+        self.command_marks
+            .iter()
+            .filter_map(|source| {
+                let mut mark = source.clone();
+                mark.trim_history(self.mark_window.origin).then_some(mark)
+            })
+            .collect()
     }
 
     pub fn command_facts(&self) -> Vec<TerminalCommandFact> {
@@ -2997,6 +3007,9 @@ impl TerminalPane {
         let next_settings = TerminalUiSettings::from_preferences(&preferences);
         let command_folding_changed =
             self.preferences.command_folding_enabled != preferences.command_folding_enabled;
+        if self.preferences.i18n.locale() != preferences.i18n.locale() {
+            self.command_folding.invalidate_labels();
+        }
         if command_folding_changed {
             // Remove the visual mapping before resizing the grid for the gutter.
             // The underlying output remains available when folding is disabled.
@@ -3373,6 +3386,8 @@ impl TerminalPane {
         {
             next.lock().set_manual_recording(Some(recorder.feed()))?;
         }
+        self.command_fact_ledger.interrupt_audit_commands();
+        self.reset_command_marks_for_terminal_reset();
         self.terminal = next.clone();
         self.render_transport = Default::default();
         self.ssh_reconnect_generation = self.ssh_reconnect_generation.wrapping_add(1);
@@ -5362,6 +5377,7 @@ impl TerminalPane {
             &mut self.command_mark_id_aliases,
             &mut pane.command_mark_id_aliases,
         );
+        std::mem::swap(&mut self.mark_window, &mut pane.mark_window);
         std::mem::swap(&mut self.command_folding, &mut pane.command_folding);
         std::mem::swap(
             &mut self.command_reflow_pending,
@@ -5422,6 +5438,7 @@ impl TerminalPane {
         self.pending_editor_clipboard = None;
         self.command_marks_changed();
         self.command_marks_render_cache = Arc::from([]);
+        self.mark_window.rendered = None;
         self.close_suggestion_popup();
         cx.emit(TerminalPaneEvent::CurrentDirectoryChanged);
     }
@@ -5621,6 +5638,8 @@ impl TerminalPane {
                 TerminalEventEffect::notify()
             }
             TerminalEvent::SessionRestarted => {
+                self.command_fact_ledger.interrupt_audit_commands();
+                self.invalidate_open_marks(TerminalCommandMarkClosedBy::SessionLost);
                 self.mime_grant = None;
                 self.mime_sender = None;
                 self.program_activity = Default::default();
@@ -5659,6 +5678,8 @@ impl TerminalPane {
                 TerminalEventEffect::notify()
             }
             TerminalEvent::ProcessingFailed => {
+                self.command_fact_ledger.interrupt_audit_commands();
+                self.invalidate_open_marks(TerminalCommandMarkClosedBy::SessionLost);
                 tracing::error!(
                     session_kind = ?self.session_kind,
                     reconnect_generation = self.ssh_reconnect_generation,
@@ -5701,6 +5722,7 @@ impl TerminalPane {
                 self.invalidate_drop_fallback_state();
                 self.ssh_reconnect_state = SshReconnectState::Idle;
                 self.command_fact_ledger.interrupt_audit_commands();
+                self.invalidate_open_marks(TerminalCommandMarkClosedBy::SessionLost);
                 self.cancel_pending_tmux_mouse();
                 self.notify_trzsz_connection_lost_if_active();
                 self.notify_modem_connection_lost_if_active();
@@ -5725,6 +5747,7 @@ impl TerminalPane {
                 self.invalidate_drop_fallback_state();
                 self.ssh_reconnect_state = SshReconnectState::Idle;
                 self.command_fact_ledger.interrupt_audit_commands();
+                self.invalidate_open_marks(TerminalCommandMarkClosedBy::SessionLost);
                 self.cancel_pending_tmux_mouse();
                 self.notify_trzsz_connection_lost_if_active();
                 self.notify_modem_connection_lost_if_active();
@@ -5874,7 +5897,13 @@ impl TerminalPane {
                 TerminalEventEffect::notify()
             }
             TerminalEvent::CommandMark(event) => {
-                if foreground && let TerminalCommandMarkEvent::Closed(mark) = &event {
+                if !matches!(event, TerminalCommandMarkEvent::HistoryTrimmed { .. }) {
+                    self.materialize_command_origin();
+                }
+                if foreground
+                    && let TerminalCommandMarkEvent::Closed(mark) = &event
+                    && !mark.stale
+                {
                     self.observe_terminal_cwd_action_from_closed_command_mark(mark, cx);
                 }
                 // Command boundaries drive AI ownership even when their visual marks are hidden.
@@ -5885,13 +5914,19 @@ impl TerminalPane {
                             && let Some((index, submitted_by)) =
                                 self.shell_integration_dedup_candidate(&mark)
                         {
-                            let shell_command_id = mark.command_id.clone();
-                            let frontend_command_id = self.command_marks[index].command_id.clone();
-                            mark.command_id = frontend_command_id.clone();
+                            let provisional = self.command_marks.remove(index);
+                            let shell_command_id =
+                                std::mem::replace(&mut mark.command_id, provisional.command_id);
                             mark.submitted_by = Some(submitted_by);
-                            self.command_marks.remove(index);
                             self.command_mark_id_aliases
-                                .insert(shell_command_id, frontend_command_id);
+                                .insert(shell_command_id, mark.command_id.clone());
+                        } else {
+                            self.close_open_command_marks_before(
+                                mark.start_line,
+                                TerminalCommandMarkClosedBy::NextCommand,
+                                TerminalCommandMarkConfidence::Unknown,
+                                cx,
+                            );
                         }
                         if foreground && let Some(command) = mark.command.as_deref() {
                             // Shell integration is the terminal-owned
@@ -5919,34 +5954,29 @@ impl TerminalPane {
                         {
                             mark.command_id = frontend_command_id;
                         }
-                        self.command_fact_ledger.close_from_mark(&mark);
-                        if let Some(existing) = self
+                        let existing = self
                             .command_marks
                             .iter_mut()
-                            .find(|candidate| candidate.command_id == mark.command_id)
-                        {
+                            .rev()
+                            .find(|candidate| candidate.command_id == mark.command_id);
+                        if let Some(old) = &existing {
+                            mark.submitted_by = old.submitted_by.or(mark.submitted_by);
+                        }
+                        self.command_fact_ledger.close_from_mark(&mark);
+                        if let Some(existing) = existing {
                             *existing = mark;
-                        } else {
+                        } else if !mark.stale {
                             self.command_marks.push(mark);
+                            self.trim_command_marks();
                         }
                     }
                     TerminalCommandMarkEvent::Reset => {
                         self.autosuggest_input_start = None;
-                        self.clear_visual_command_marks();
+                        self.reset_command_marks_for_terminal_reset();
                     }
                     TerminalCommandMarkEvent::HistoryTrimmed { lines } => {
-                        self.autosuggest_input_start =
-                            self.autosuggest_input_start.and_then(|mut start| {
-                                start.line = start.line.checked_sub(lines)?;
-                                Some(start)
-                            });
-                        let before = self.command_marks.len();
-                        self.command_marks
-                            .retain_mut(|mark| mark.trim_history(lines));
-                        if self.command_marks.len() != before {
-                            self.prune_command_mark_aliases();
-                        }
-                        self.command_fact_ledger.trim_history(lines);
+                        self.advance_command_origin(lines);
+                        return TerminalEventEffect::notify();
                     }
                     TerminalCommandMarkEvent::Reflowed { cols, rows, marks } => {
                         self.autosuggest_input_start = None;

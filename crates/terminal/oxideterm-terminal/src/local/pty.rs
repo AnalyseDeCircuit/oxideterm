@@ -1349,6 +1349,15 @@ impl LocalPtySession {
         ))
     }
 
+    pub(crate) fn try_fold_grid(&self, access: crate::FoldAccess<'_>) -> Option<()> {
+        if self.resize_pending() || self.tmux_display.is_active() {
+            return None;
+        }
+        let mut term = self.term.try_lock_unfair()?;
+        access.visit(&mut term, self.size, &self.graphics, &self.palette);
+        Some(())
+    }
+
     pub fn snapshot_with_display_offset(
         &self,
         display_offset: usize,

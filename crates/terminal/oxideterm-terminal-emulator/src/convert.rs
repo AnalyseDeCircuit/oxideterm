@@ -615,6 +615,119 @@ pub fn snapshot_from_term_with_display_offset<T: EventListener>(
     snapshot
 }
 
+pub fn same_grid_history<T: EventListener>(term: &Term<T>, previous: &TerminalSnapshot) -> bool {
+    previous.row_reuse.as_ref().is_some_and(|old| {
+        old.history == history_stamp(term) && old.prefix == term.grid().history_prefix_stamp()
+    }) && previous.scrollback_lines == term.grid().history_size()
+        && previous.rows == term.screen_lines()
+        && previous.cols == term.columns()
+}
+
+/// Read the gaps of a folded viewport under the same grid guard. The rows
+/// are packed in request order; image positions remain relative to the
+/// first physical row. This read never consumes or resets renderer damage.
+pub fn snapshot_fold_gaps<T: EventListener>(
+    term: &Term<T>,
+    size: TerminalSize,
+    graphics: &TerminalGraphicsState,
+    palette: &TerminalPalette,
+    previous: &TerminalSnapshot,
+    gaps: &[std::ops::Range<usize>],
+) -> Option<TerminalSnapshot> {
+    let history = term.grid().history_size();
+    let basis = previous.row_reuse.as_deref()?;
+    if term
+        .mode()
+        .contains(oxideterm_terminal_engine::screen::TermMode::ALT_SCREEN)
+        || previous.display_offset > history
+        || previous.cols != size.cols
+        || previous.rows != size.rows
+        || !same_grid_history(term, previous)
+        || previous.lines.len() > size.rows
+        || basis.palette != *palette
+        || basis
+            .overrides
+            .iter()
+            .enumerate()
+            .any(|(i, color)| *color != term.colors()[i])
+        || basis.reverse_video
+            != term
+                .mode()
+                .contains(oxideterm_terminal_engine::screen::TermMode::REVERSE_VIDEO)
+    {
+        return None;
+    }
+    // In-place edits need not move history. Reject a mixed frame even for
+    // a prompt overwrite with unchanged dimensions and scrollback length.
+    for (index, row) in previous.lines.iter().enumerate() {
+        let grid_line = index as i32 - previous.display_offset as i32;
+        let current = &term.grid()[Line(grid_line)];
+        if current.identity() != row.source_id
+            || basis.revisions.get(index) != Some(&current.revision())
+        {
+            return None;
+        }
+    }
+    let origin = gaps.first()?.start.min(history);
+    let mut result = TerminalSnapshot {
+        lines: Default::default(),
+        logical_context: Vec::new(),
+        images: Vec::new(),
+        display_offset: history - origin,
+        row_reuse: None,
+        ..*previous
+    };
+    let mut contexts = Vec::new();
+    let mut blank = None;
+    let mut end = origin;
+    for gap in gaps {
+        if gap.start < end
+            || gap.is_empty()
+            || gap.end > history + size.rows
+            || gap.len()
+                > size
+                    .rows
+                    .saturating_add(1)
+                    .saturating_sub(result.lines.len())
+        {
+            return None;
+        }
+        end = gap.end;
+        let window = gap.start - origin..gap.end - origin;
+        crate::logical_context::capture_window(
+            term,
+            &result,
+            Some(previous),
+            window.clone(),
+            &mut contexts,
+        );
+        for index in window {
+            let mut row = snapshot_row_from_term(
+                term,
+                size,
+                palette,
+                result.display_offset,
+                index,
+                &mut blank,
+            );
+            let absolute = origin + index;
+            row.set_active_input(
+                absolute == history + term.grid().cursor.point.line.0 as usize
+                    || contexts.last().is_some_and(|ctx| {
+                        ctx.active_input && (ctx.start_line..=ctx.end_line).contains(&absolute)
+                    }),
+            );
+            result.lines.push(row);
+        }
+    }
+    result.logical_context = contexts;
+    result.images = graphics
+        .view()
+        .visible_images(result.display_offset, end - origin);
+    resolve_sixel_backgrounds(&mut result.images, palette, term.colors());
+    Some(result)
+}
+
 /// Hash while the newly produced cells are hot. Active input is a separate toggle.
 fn snapshot_row_from_term<T: EventListener>(
     term: &Term<T>,

@@ -398,6 +398,10 @@ impl TerminalSessionBackend for LocalPtySession {
         LocalPtySession::capture_logical_viewport(self, request)
     }
 
+    fn try_fold_access(&self, access: FoldAccess<'_>) -> Option<()> {
+        self.try_fold_grid(access)
+    }
+
     fn snapshot_with_display_offset(
         &self,
         display_offset: usize,

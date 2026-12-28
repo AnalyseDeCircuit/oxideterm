@@ -95,11 +95,43 @@ pub struct TerminalLongLineHorizontalScroll {
     pub pinned_offset_px: Pixels,
 }
 
+/// The fold set only changes on a mapping change, not on every paint.
+#[derive(Clone, Default)]
+pub struct CollapsedCommands {
+    ids: Option<Arc<HashSet<String>>>,
+    digest: u64,
+}
+
+impl From<HashSet<String>> for CollapsedCommands {
+    fn from(ids: HashSet<String>) -> Self {
+        if ids.is_empty() {
+            return Self::default();
+        }
+        let digest = ids.iter().fold(0u64, |acc, id| {
+            let mut item = new_cache_key_hasher();
+            id.hash(&mut item);
+            acc.wrapping_add(item.finish())
+        });
+        Self {
+            ids: Some(Arc::new(ids)),
+            digest,
+        }
+    }
+}
+
+impl CollapsedCommands {
+    fn ids(&self) -> &HashSet<String> {
+        static EMPTY: LazyLock<HashSet<String>> = LazyLock::new(HashSet::new);
+        self.ids.as_deref().unwrap_or(&EMPTY)
+    }
+}
+
 pub struct TerminalElement<H> {
     long_line_horizontal_scroll: Option<TerminalLongLineHorizontalScroll>,
     scrollbar_override: Option<TerminalScrollbar>,
     display_selection_spans: Option<Vec<TerminalSelectionRange>>,
     scrollbar_search_matches: Option<(Arc<[TerminalSearchMatch]>, Option<usize>)>,
+    folded_search_markers: Option<Arc<[i32]>>,
     snapshot: TerminalSnapshot,
     rendered_images: Vec<TerminalRenderedImage>,
     selection: Option<TerminalSelection>,
@@ -149,7 +181,7 @@ pub struct TerminalElement<H> {
     scroll_x_offset: Pixels,
     command_mark_gutter_width: f32,
     command_mark_decorations: bool,
-    collapsed_commands: HashSet<String>,
+    collapsed_commands: CollapsedCommands,
     fold_rotations: HashMap<String, f32>,
 }
 
@@ -977,6 +1009,7 @@ impl<H: 'static> TerminalElement<H> {
             scrollbar_override: None,
             display_selection_spans: None,
             scrollbar_search_matches: None,
+            folded_search_markers: None,
             selection_highlight_query: None,
             selected_search_match,
             command_marks: Arc::from([]),
@@ -1011,7 +1044,7 @@ impl<H: 'static> TerminalElement<H> {
             scroll_x_offset: px(0.0),
             command_mark_gutter_width: 0.0,
             command_mark_decorations: true,
-            collapsed_commands: HashSet::new(),
+            collapsed_commands: CollapsedCommands::default(),
             fold_rotations: HashMap::new(),
         }
     }
@@ -1153,11 +1186,11 @@ impl<H: 'static> TerminalElement<H> {
 
     pub fn command_folding(
         mut self,
-        collapsed: HashSet<String>,
+        collapsed: impl Into<CollapsedCommands>,
         decorations: bool,
         fold_rotations: HashMap<String, f32>,
     ) -> Self {
-        self.collapsed_commands = collapsed;
+        self.collapsed_commands = collapsed.into();
         self.command_mark_decorations = decorations;
         self.fold_rotations = fold_rotations;
         self
@@ -1204,6 +1237,11 @@ impl<H: 'static> TerminalElement<H> {
         self.search_matches = matches.into();
         self.selected_search_match = selected;
         self.search_matches_precomputed = true;
+        self
+    }
+
+    pub fn folded_search_markers(mut self, lines: Option<Arc<[i32]>>) -> Self {
+        self.folded_search_markers = lines;
         self
     }
 

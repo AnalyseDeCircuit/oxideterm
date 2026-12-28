@@ -1007,6 +1007,24 @@ impl TerminalSessionBackend for MoshTerminalSession {
         ))
     }
 
+    fn try_fold_access(&self, access: FoldAccess<'_>) -> Option<()> {
+        let mut term = self.term.try_lock_unfair()?;
+        let size = TerminalSize {
+            cols: self.resize.cols,
+            rows: self.resize.rows,
+            cell_width: self.resize.cell_width,
+            cell_height: self.resize.cell_height,
+        };
+        if let Some(preview) = &self.preview {
+            preview.capture(&mut term, |term| {
+                access.visit(term, size, &self.graphics, &self.palette)
+            });
+        } else {
+            access.visit(&mut term, size, &self.graphics, &self.palette);
+        }
+        Some(())
+    }
+
     fn snapshot_with_display_offset(
         &self,
         display_offset: usize,

@@ -63,19 +63,48 @@ pub fn extract_grid_text_from_term<T: EventListener>(
     term: &Term<T>,
     request: GridTextExtractRequest,
 ) -> GridTextExtractResult {
+    extract_visible_grid_text(term, request, &[])
+}
+
+/// Skip folded physical lines before reading any cells. Endpoints stay in
+/// the original grid, including both columns of a rectangular selection.
+pub fn extract_visible_grid_text<T: EventListener>(
+    term: &Term<T>,
+    request: GridTextExtractRequest,
+    hidden: &[std::ops::Range<i32>],
+) -> GridTextExtractResult {
     let bounds = retained_grid_bounds_from_term(term);
     if bounds.rows == 0 || bounds.cols == 0 {
         return GridTextExtractResult::Extracted(String::new());
     }
-    let start = request.start_line.max(-(bounds.scrollback_lines as i32));
-    let end = request.end_line.min(bounds.rows as i32 - 1);
+    let mut start = request.start_line.max(-(bounds.scrollback_lines as i32));
+    let mut end = request.end_line.min(bounds.rows as i32 - 1);
+    for range in hidden {
+        if range.contains(&start) {
+            start = range.end;
+        }
+    }
+    for range in hidden.iter().rev() {
+        if range.contains(&end) {
+            end = range.start.saturating_sub(1);
+        }
+    }
     if start > end {
         return GridTextExtractResult::Extracted(String::new());
     }
     let block = request.mode == GridTextExtractMode::Block;
     let max_bytes = request.max_bytes.unwrap_or(usize::MAX);
     let mut text = String::new();
-    for line in start..=end {
+    let mut line = start;
+    let mut gaps = hidden.iter().peekable();
+    while line <= end {
+        while gaps.peek().is_some_and(|r| r.end <= line) {
+            gaps.next();
+        }
+        if let Some(range) = gaps.peek().filter(|r| r.contains(&line)) {
+            line = range.end;
+            continue;
+        }
         let row = &term.grid()[Line(line)];
         let from = if block {
             request.start_col.min(request.end_col)
@@ -93,6 +122,7 @@ pub fn extract_grid_text_from_term<T: EventListener>(
         };
         let wrapped = !block
             && line < end
+            && !gaps.peek().is_some_and(|r| r.start == line + 1)
             && to >= bounds.cols
             && row
                 .last()
@@ -129,6 +159,7 @@ pub fn extract_grid_text_from_term<T: EventListener>(
             }
             text.push('\n');
         }
+        line += 1;
     }
     GridTextExtractResult::Extracted(text)
 }

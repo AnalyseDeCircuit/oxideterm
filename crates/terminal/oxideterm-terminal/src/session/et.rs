@@ -527,6 +527,18 @@ macro_rules! stream_grid_methods {
             ))
         }
 
+        fn try_fold_access(&self, access: FoldAccess<'_>) -> Option<()> {
+            if self.parser_state.tmux_display.is_active() {
+                return None;
+            }
+            access.stream(
+                &self.parser_state.term,
+                &self.parser_state.resize,
+                &self.parser_state.graphics,
+                &self.parser_state.palette,
+            )
+        }
+
         fn snapshot_with_display_offset(
             &self,
             display_offset: usize,

@@ -408,7 +408,7 @@ struct TransientLiteralQuery {
 struct StoredCommandFact {
     source: TerminalCommandMarkDetectionSource,
     submitted_by: Option<TerminalCommandMarkDetectionSource>,
-    command: Option<Box<str>>,
+    command: Option<std::num::NonZeroUsize>,
     start_global_line: usize,
     command_global_line: usize,
     output_start_global_line: usize,
@@ -435,7 +435,9 @@ pub(crate) struct CommandFactLedger {
     // Preserve submission order even when the shell closes an earlier ID late.
     facts: IndexMap<Box<str>, StoredCommandFact>,
     fact_text_bytes: usize,
-    ai_records: Vec<TerminalAiCommandRecord>,
+    // Facts are append-only: indices never change, even for late shell replies.
+    commands: indexmap::IndexSet<Arc<str>>,
+    ai_records: std::collections::VecDeque<(usize, u64)>,
     autosuggest_records: Vec<TerminalAutosuggestCommandRecord>,
     transient_command_highlight: Option<TransientCommandHighlight>,
 }
@@ -556,7 +558,9 @@ impl CommandFactLedger {
                 client_mark_id: id.to_string(),
                 source: fact.source,
                 submitted_by: fact.submitted_by,
-                command: fact.command.as_deref().map(str::to_owned),
+                command: fact
+                    .command
+                    .map(|slot| self.commands[slot.get() - 1].to_string()),
                 start_global_line: fact.start_global_line,
                 command_global_line: fact.command_global_line,
                 output_start_global_line: fact.output_start_global_line,
@@ -574,19 +578,38 @@ impl CommandFactLedger {
     pub(crate) fn fact_storage_bytes(&self) -> usize {
         // Exclude the map's control bytes rather than scanning every historical command.
         self.facts.capacity() * std::mem::size_of::<(Box<str>, StoredCommandFact)>()
+            + self.commands.capacity() * std::mem::size_of::<Arc<str>>()
+            + self.ai_records.capacity() * std::mem::size_of::<(usize, u64)>()
             + self.fact_text_bytes
     }
 
     pub(crate) fn ai_records(&self) -> Vec<TerminalAiCommandRecord> {
-        self.ai_records.clone()
+        self.ai_records
+            .iter()
+            .filter_map(|&(index, started_at)| {
+                let (id, fact) = self.facts.get_index(index)?;
+                Some(TerminalAiCommandRecord {
+                    command_id: id.to_string(),
+                    command: self.commands[fact.command?.get() - 1].trim().to_owned(),
+                    source: fact.source,
+                    status: fact.status,
+                    started_at,
+                    finished_at: fact.closed_at,
+                    exit_code: fact.exit_code,
+                    start_line: fact.start_global_line,
+                    end_line: fact.end_global_line,
+                })
+            })
+            .collect()
     }
 
     pub(crate) fn ai_command_status(&self, id: &str) -> Option<TerminalCommandFactStatus> {
+        let (index, _, fact) = self.facts.get_full(id)?;
         self.ai_records
             .iter()
             .rev()
-            .find(|record| record.command_id == id)
-            .map(|record| record.status)
+            .any(|&(i, _)| i == index)
+            .then_some(fact.status)
     }
 
     pub(crate) fn autosuggest_records(&self) -> Vec<TerminalAutosuggestCommandRecord> {
@@ -638,7 +661,27 @@ impl CommandFactLedger {
     }
 
     pub(crate) fn create_from_mark(&mut self, mark: &TerminalCommandMark) {
-        if self.facts.contains_key(mark.command_id.as_str()) {
+        if mark.is_bookmark() {
+            return;
+        }
+        if let Some((index, _, fact)) = self.facts.get_full_mut(mark.command_id.as_str()) {
+            // A shell boundary refines the existing dispatch; it must not
+            // launch a second audit operation or reopen a completed fact.
+            if mark.submitted_by.is_some() && fact.status == TerminalCommandFactStatus::Open {
+                fact.submitted_by = mark.submitted_by;
+                fact.command_global_line = mark.command_line;
+                fact.start_global_line = mark.start_line;
+                fact.output_start_global_line = mark.output_start_line();
+                fact.confidence = mark.confidence;
+                if let Some(highlight) = self
+                    .transient_command_highlight
+                    .as_mut()
+                    .filter(|h| h.command_id.as_ref() == mark.command_id)
+                {
+                    highlight.output_start_global_line = mark.output_start_line();
+                }
+                Self::record_ai_command_if_eligible(&mut self.ai_records, index, mark, fact);
+            }
             return;
         }
 
@@ -703,9 +746,15 @@ impl CommandFactLedger {
             submitted_by: mark.submitted_by,
             command: mark
                 .command
-                .as_deref()
-                .filter(|command| !command.trim().is_empty())
-                .map(Box::from),
+                .as_ref()
+                .filter(|text| !text.trim().is_empty())
+                .and_then(|text| {
+                    let (index, inserted) = self.commands.insert_full(Arc::clone(text));
+                    if inserted {
+                        self.fact_text_bytes += text.len();
+                    }
+                    std::num::NonZeroUsize::new(index + 1)
+                }),
             start_global_line: mark.start_line,
             command_global_line: mark.command_line,
             output_start_global_line: mark.output_start_line(),
@@ -717,8 +766,8 @@ impl CommandFactLedger {
             created_at: now_millis(),
             closed_at: None,
         };
-        Self::record_ai_command_if_eligible(&mut self.ai_records, mark, &fact);
-        self.fact_text_bytes += mark.command_id.len() + fact.command.as_deref().map_or(0, str::len);
+        Self::record_ai_command_if_eligible(&mut self.ai_records, self.facts.len(), mark, &fact);
+        self.fact_text_bytes += mark.command_id.len();
         self.latest = Some(self.facts.len());
         self.facts.insert(Box::from(mark.command_id.as_str()), fact);
     }
@@ -798,7 +847,8 @@ impl CommandFactLedger {
             operation.finish(outcome, evidence, mark.exit_code, None);
         }
         let mut end_line = None;
-        if let Some(fact) = self.facts.get_mut(mark.command_id.as_str()) {
+        if let Some((index, _, fact)) = self.facts.get_full_mut(mark.command_id.as_str()) {
+            fact.submitted_by = mark.submitted_by.or(fact.submitted_by);
             fact.end_global_line = Some(
                 mark.end_line
                     .unwrap_or(mark.start_line)
@@ -813,7 +863,7 @@ impl CommandFactLedger {
             fact.exit_code = mark.exit_code;
             fact.closed_at = Some(mark.finished_at.unwrap_or_else(now_millis));
             end_line = fact.end_global_line;
-            Self::record_ai_command_if_eligible(&mut self.ai_records, mark, fact);
+            Self::record_ai_command_if_eligible(&mut self.ai_records, index, mark, fact);
         }
 
         if self
@@ -858,19 +908,12 @@ impl CommandFactLedger {
     }
 
     fn record_ai_command_if_eligible(
-        ai_records: &mut Vec<TerminalAiCommandRecord>,
+        ai_records: &mut std::collections::VecDeque<(usize, u64)>,
+        index: usize,
         mark: &TerminalCommandMark,
         fact: &StoredCommandFact,
     ) {
-        let Some(command) = mark
-            .command
-            .as_deref()
-            .map(str::trim)
-            .filter(|command| !command.is_empty())
-        else {
-            return;
-        };
-        if fact.confidence != TerminalCommandMarkConfidence::High {
+        if fact.command.is_none() || fact.confidence != TerminalCommandMarkConfidence::High {
             return;
         }
         if !matches!(
@@ -882,35 +925,14 @@ impl CommandFactLedger {
         ) {
             return;
         }
-        if let Some(record) = ai_records
-            .iter_mut()
-            .find(|record| record.command_id == mark.command_id)
-        {
-            // The opening record gives AI a stable identifier immediately;
-            // closing the same fact fills in its authoritative status/exit code.
-            record.status = fact.status;
-            record.finished_at = mark.finished_at;
-            record.exit_code = mark.exit_code;
-            record.end_line = fact.end_global_line;
+        if ai_records.iter().rev().any(|&(i, _)| i == index) {
             return;
         }
-
-        ai_records.push(TerminalAiCommandRecord {
-            command_id: mark.command_id.clone(),
-            command: command.to_string(),
-            source: fact.source,
-            status: fact.status,
-            started_at: mark.started_at,
-            finished_at: mark.finished_at,
-            exit_code: mark.exit_code,
-            start_line: mark.start_line,
-            end_line: fact.end_global_line,
-        });
         const MAX_AI_RECORDS: usize = 200;
-        if ai_records.len() > MAX_AI_RECORDS {
-            let overflow = ai_records.len() - MAX_AI_RECORDS;
-            ai_records.drain(0..overflow);
+        if ai_records.len() == MAX_AI_RECORDS {
+            ai_records.pop_front();
         }
+        ai_records.push_back((index, mark.started_at));
     }
 }
 
@@ -1132,7 +1154,8 @@ mod tests {
     fn mark(command_id: &str, command: Option<&str>, closed: bool) -> TerminalCommandMark {
         TerminalCommandMark {
             command_id: command_id.to_string(),
-            command: command.map(str::to_string),
+            command: command.map(Into::into),
+            grid: None,
             start_line: 10,
             command_line: 10,
             command_line_clipped: false,

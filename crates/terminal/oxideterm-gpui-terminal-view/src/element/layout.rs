@@ -55,14 +55,30 @@ pub fn search_scrollbar_markers(
     track_height: f32,
     selected_match: Option<usize>,
 ) -> Vec<(f32, bool)> {
+    line_markers(
+        matches.iter().map(|hit| hit.line),
+        history,
+        viewport_rows,
+        track_height,
+        selected_match,
+    )
+}
+
+pub(super) fn line_markers(
+    lines: impl Iterator<Item = i32>,
+    history: usize,
+    viewport_rows: usize,
+    track_height: f32,
+    selected_match: Option<usize>,
+) -> Vec<(f32, bool)> {
     let total_lines = history.saturating_add(viewport_rows);
-    if total_lines == 0 || track_height <= 0.0 || matches.is_empty() {
+    if total_lines == 0 || track_height <= 0.0 {
         return Vec::new();
     }
     let mut positions = std::collections::BTreeMap::new();
-    for (index, found) in matches.iter().enumerate() {
+    for (index, line) in lines.enumerate() {
         // Positions are non-negative, so bit order is also numeric order.
-        let key = marker_top(found.line, history, viewport_rows, track_height).to_bits();
+        let key = marker_top(line, history, viewport_rows, track_height).to_bits();
         *positions.entry(key).or_insert(false) |= selected_match == Some(index);
     }
     positions

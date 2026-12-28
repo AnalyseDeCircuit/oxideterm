@@ -31,6 +31,10 @@ impl ShellReflow {
         self.prompt = None;
         self.input = None;
     }
+
+    pub(super) fn forget(&mut self, id: &str) {
+        self.commands.remove(id);
+    }
 }
 
 fn row_width(grid: &Grid<Cell>, row: Line) -> usize {
@@ -186,16 +190,6 @@ impl TerminalShellIntegration {
                 });
             anchors.output_end = mark.output_end.and_then(|point| anchor(grid, point, true));
         }
-        if self.reflow.commands.len() > self.marks.len() {
-            let retained: HashSet<&str> = self
-                .marks
-                .iter()
-                .map(|mark| mark.command_id.as_str())
-                .collect();
-            self.reflow
-                .commands
-                .retain(|id, _| retained.contains(id.as_str()));
-        }
     }
 
     pub(crate) fn reflow_command_marks<T: EventListener>(
@@ -233,26 +227,54 @@ impl TerminalShellIntegration {
         );
         let grid = term.primary_grid();
         let lines = index_lines(grid, &wanted);
+        let origin = std::mem::take(&mut self.mark_origin);
+        let stamp = CommandGrid::capture(term);
+        self.marks.retain_mut(|mark| {
+            if mark.trim_history(origin) {
+                return true;
+            }
+            self.reflow.forget(&mark.command_id);
+            false
+        });
         for mark in &mut self.marks {
+            let mut grid = stamp.clone();
+            if !mark.is_closed {
+                grid.running = self
+                    .state
+                    .active_command_id
+                    .as_ref()
+                    .map(std::sync::Arc::downgrade);
+            }
+            mark.grid = Some(grid);
             let Some(anchors) = self.reflow.commands.get(&mark.command_id) else {
                 continue;
             };
             let start = resolve(&lines, anchors.start);
             let command = resolve(&lines, anchors.command);
-            mark.output_start = resolve(&lines, anchors.output_start);
+            // A clipped prefix has no surviving logical head. Its retained
+            // output starts at the history boundary, not at a new prompt.
+            let clipped_prefix = mark.command_line_clipped
+                && mark.output_start == Some(TerminalCommandPosition::default());
+            mark.output_start = resolve(&lines, anchors.output_start)
+                .or_else(|| clipped_prefix.then(TerminalCommandPosition::default));
             mark.output_end = resolve(&lines, anchors.output_end);
             if mark.output_start.is_none() {
                 mark.stale = true;
                 mark.output_confidence = TerminalCommandMarkConfidence::Unknown;
             }
-            if let (Some(start), Some(command)) = (start, command) {
-                mark.start_line = start.line;
+            if let Some(command) = command {
+                mark.start_line = start.map_or(command.line, |start| start.line);
                 mark.command_line = command.line;
             } else {
-                mark.stale = true;
+                mark.start_line = 0;
+                mark.command_line = 0;
                 mark.command_line_clipped = true;
             }
             if let Some(end) = mark.output_end {
+                if mark.output_start.is_some_and(|begin| end < begin) {
+                    mark.stale = true;
+                    mark.output_confidence = TerminalCommandMarkConfidence::Unknown;
+                }
                 mark.end_line = Some(
                     end.line
                         .saturating_sub(usize::from(end.column == 0))
@@ -268,14 +290,14 @@ impl TerminalShellIntegration {
         self.state.active_start_line = self.state.active_command_id.as_ref().and_then(|id| {
             self.marks
                 .iter()
-                .find(|mark| &mark.command_id == id && !mark.stale)
+                .find(|mark| mark.command_id == id.as_ref() && !mark.stale)
                 .map(|mark| mark.start_line)
         });
         emit(crate::TerminalEvent::CommandMark(
             TerminalCommandMarkEvent::Reflowed {
                 cols: grid.columns(),
                 rows: grid.screen_lines(),
-                marks: self.marks.clone(),
+                marks: self.command_marks(),
             },
         ));
     }

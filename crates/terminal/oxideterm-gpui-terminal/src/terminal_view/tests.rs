@@ -35,7 +35,7 @@ fn open_command_mark_overlay_uses_transient_prompt_boundary() {
     ]
     .into();
     let mut mark = test_command_mark("cmd-1", 0, None, None);
-    mark.command = Some("ls".to_string());
+    mark.command = Some("ls".into());
     mark.duration_ms = None;
     mark.detection_source = TerminalCommandMarkDetectionSource::CommandBar;
     mark.output_confidence = TerminalCommandMarkConfidence::Unknown;
@@ -159,7 +159,8 @@ pub(super) fn test_command_mark(
 ) -> TerminalCommandMark {
     TerminalCommandMark {
         command_id: command_id.to_string(),
-        command: Some("test".to_string()),
+        command: Some("test".into()),
+        grid: None,
         start_line,
         command_line: start_line,
         command_line_clipped: false,
@@ -186,7 +187,7 @@ fn ps_command_marks_select_the_structured_output_role() {
     snapshot.scrollback_lines = 1;
     snapshot.lines[0].absolute_line = 1;
     let mut mark = test_command_mark("ps-1", 0, Some(1), Some(0));
-    mark.command = Some("ps aux | grep node".to_string());
+    mark.command = Some("ps aux | grep node".into());
 
     assert_eq!(
         semantic_line_role_for_rows(&snapshot, &[command_mark_annotation(&mark)], 0..1),

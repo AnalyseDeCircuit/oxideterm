@@ -197,7 +197,7 @@ pub(crate) fn capture_edits<T: EventListener>(
     snapshot.logical_context = contexts;
 }
 
-fn capture_window<T: EventListener>(
+pub(crate) fn capture_window<T: EventListener>(
     term: &Term<T>,
     snapshot: &TerminalSnapshot,
     prior: Option<&TerminalSnapshot>,

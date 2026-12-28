@@ -826,34 +826,23 @@ impl TerminalPane {
 
         let previous_offset = self.visible_scroll_offset();
         let snapshot_started = self.preferences.show_performance_overlay.then(Instant::now);
-        let snapshot = {
-            let folded_offset = self.folding_active().then(|| {
-                let offset = previous_offset
-                    .saturating_add_signed(terminal_scroll_delta(scroll_delta.rows) as isize)
-                    .min(self.visible_scroll_history());
-                self.physical_scroll_offset(offset)
-            });
-            let mut terminal = self.terminal.lock();
-            if let Some(offset) = folded_offset {
-                if self.snapshot_dirty {
-                    // Evaluate pending output damage against the published baseline
-                    // before scrolling replaces damage with Full.
-                    let _ = terminal.snapshot_incremental(&self.snapshot);
-                    terminal.scroll_to_display_offset(offset);
-                    terminal.snapshot_consuming_damage()
-                } else {
-                    let physical_delta = (offset as i64 - self.snapshot.display_offset as i64)
-                        .clamp(i64::from(i32::MIN), i64::from(i32::MAX))
-                        as i32;
-                    terminal.scroll_lines_snapshot_incremental(physical_delta, &self.snapshot)
-                }
-            } else {
-                let delta = terminal_scroll_delta(scroll_delta.rows);
-                // Always route wheel scrolling through the damage-aware path so
-                // pending overwrites prune selection before scrolling repaints.
-                terminal.scroll_lines_snapshot_incremental(delta, &self.snapshot)
-            }
-        };
+        if self.folding_active() {
+            let offset = self
+                .pending_fold_offset()
+                .unwrap_or(previous_offset)
+                .saturating_add_signed(terminal_scroll_delta(scroll_delta.rows) as isize)
+                .min(self.visible_scroll_history());
+            self.scroll_fold_to_offset(offset);
+        } else {
+            let delta = terminal_scroll_delta(scroll_delta.rows);
+            // Pending overwrites must prune selection before scrolling repaints.
+            let snapshot = self
+                .terminal
+                .lock()
+                .scroll_lines_snapshot_incremental(delta, &self.snapshot);
+            self.snapshot = self.stamp_snapshot(snapshot);
+            self.snapshot_dirty = false;
+        }
         if let Some(snapshot_started) = snapshot_started {
             // This includes the synchronous viewport snapshot used by both precise touchpads and
             // discrete wheels; overscan animation snapshots update the same diagnostic counter.
@@ -865,12 +854,8 @@ impl TerminalPane {
             self.render_stats.scroll_snapshot_count =
                 self.render_stats.scroll_snapshot_count.saturating_add(1);
         }
-        let next_offset = self.command_folding.offset(&snapshot);
+        let next_offset = self.visible_scroll_offset();
         if next_offset == previous_offset {
-            // The backend may have consumed output damage even when scrolling was clamped.
-            self.snapshot = self.stamp_snapshot(snapshot);
-            self.snapshot_dirty = false;
-            self.refresh_command_folding();
             self.clear_smooth_scroll_remainder();
             cx.notify();
             return;
@@ -880,9 +865,6 @@ impl TerminalPane {
         } else {
             -((previous_offset - next_offset) as f32)
         };
-        self.snapshot_dirty = false;
-        self.snapshot = self.stamp_snapshot(snapshot);
-        self.refresh_command_folding();
         if scroll_delta.animate_rows {
             self.start_smooth_scroll_row_animation(applied_rows);
         }
@@ -1172,7 +1154,11 @@ impl TerminalPane {
         let text = match self.selected_text() {
             Some(text) if !text.is_empty() => text,
             // A rejected selection must never silently turn into a viewport copy.
-            None if had_selection => return,
+            _ if had_selection => return,
+            _ if self.folding_active() => {
+                let (snapshot, _) = self.painted_viewport();
+                snapshot_text_from_rows(&snapshot.lines)
+            }
             _ => self.snapshot_text(),
         };
         cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -1405,7 +1391,26 @@ impl TerminalPane {
     }
 
     fn selected_text(&self) -> Option<String> {
-        self.text_for_selection(&self.snapshot, self.selection?)
+        let selection = self.selection?;
+        if self.folding_active() && !self.command_folding.select_all {
+            let request = Self::selection_request(selection, MAX_CLIPBOARD_EXTRACT_BYTES);
+            let hidden = self.command_folding.hidden_selection_lines(
+                self.snapshot.scrollback_lines,
+                request.start_line,
+                request.end_line,
+            );
+            if !hidden.is_empty() {
+                return match self.try_render_session()?.try_extract_visible_selection(
+                    &self.snapshot,
+                    request,
+                    &hidden,
+                )? {
+                    GridTextExtractResult::Extracted(text) => Some(text),
+                    GridTextExtractResult::TooLarge { .. } => None,
+                };
+            }
+        }
+        self.text_for_selection(&self.snapshot, selection)
     }
 
     pub(super) fn select_all(&mut self, cx: &mut Context<Self>) {
@@ -1431,6 +1436,7 @@ impl TerminalPane {
         self.selection_autoscroll_position = None;
         self.copy_on_select_generation = self.copy_on_select_generation.wrapping_add(1);
         self.set_selection(Some(selection));
+        self.command_folding.select_all = true;
         cx.notify();
     }
 
@@ -1464,8 +1470,15 @@ impl TerminalPane {
         selection: TerminalSelection,
         max_bytes: usize,
     ) -> Option<String> {
+        match terminal.extract_grid_text(Self::selection_request(selection, max_bytes)) {
+            GridTextExtractResult::Extracted(text) => Some(text),
+            GridTextExtractResult::TooLarge { .. } => None,
+        }
+    }
+
+    fn selection_request(selection: TerminalSelection, max_bytes: usize) -> GridTextExtractRequest {
         let (start, end) = selection.normalized();
-        let request = GridTextExtractRequest {
+        GridTextExtractRequest {
             start_line: start.line,
             start_col: start.col,
             end_line: end.line,
@@ -1478,10 +1491,6 @@ impl TerminalPane {
                 }
             },
             max_bytes: Some(max_bytes),
-        };
-        match terminal.extract_grid_text(request) {
-            GridTextExtractResult::Extracted(text) => Some(text),
-            GridTextExtractResult::TooLarge { .. } => None,
         }
     }
 
@@ -1588,24 +1597,19 @@ impl TerminalPane {
         position: gpui::Point<Pixels>,
     ) -> TerminalPoint {
         let origin = self.content_origin();
-        let smooth_scroll_y_offset = if self.settings.smooth_scroll && !self.long_line_view_active()
-        {
-            f32::from(self.smooth_scroll_offset_px)
-        } else {
-            0.0
-        };
+        let (painted, smooth_scroll_y_offset) = self.painted_viewport();
         let row = terminal_viewport_row_for_position(
             f32::from(position.y - origin.y),
             smooth_scroll_y_offset,
             self.metrics.line_height_f32(),
-            self.displayed_snapshot().rows.min(self.snapshot.rows),
+            if self.long_line_view_active() {
+                self.snapshot.rows
+            } else {
+                painted.lines.len()
+            },
         );
         let offset = if self.logical_viewport().is_some()
-            && self
-                .displayed_snapshot()
-                .lines
-                .get(row)
-                .is_some_and(|line| line.active_input)
+            && painted.lines.get(row).is_some_and(|line| line.active_input)
         {
             self.pinned_horizontal_offset()
         } else {
@@ -1616,14 +1620,8 @@ impl TerminalPane {
             / self.metrics.cell_width_f32())
         .floor()
         .max(0.0) as usize;
-        let col = col
-            / self
-                .displayed_snapshot()
-                .lines
-                .get(row)
-                .map_or(1, |r| r.hints.column_scale());
-        let logical_col = self
-            .displayed_snapshot()
+        let col = col / painted.lines.get(row).map_or(1, |r| r.hints.column_scale());
+        let logical_col = painted
             .lines
             .get(row)
             .map(visual_line_for_row)
@@ -1683,7 +1681,8 @@ impl TerminalPane {
         }
         let point = self.terminal_point_for_position(position);
         let cell = self
-            .displayed_snapshot()
+            .painted_viewport()
+            .0
             .lines
             .get(point.row)
             .and_then(|row| row.cells.get(point.col))?;
@@ -1692,7 +1691,7 @@ impl TerminalPane {
             return None;
         }
         self.layout_cache.borrow_mut().link_at(
-            self.displayed_snapshot(),
+            self.painted_viewport().0,
             point.row,
             point.col,
             self.settings
@@ -1858,7 +1857,12 @@ impl TerminalPane {
         }
         let history = self.visible_scroll_history();
         let offset = ((1.0 - scroll_fraction) * history as f32).round() as usize;
-        let offset = self.physical_scroll_offset(offset);
+        if self.folding_active() {
+            self.clear_smooth_scroll_remainder();
+            self.scroll_fold_to_offset(offset);
+            cx.notify();
+            return;
+        }
         let snapshot = {
             let mut terminal = self.terminal.lock();
             terminal.scroll_to_display_offset(offset);
@@ -1892,7 +1896,7 @@ impl TerminalPane {
 
     fn select_word(&mut self, position: gpui::Point<Pixels>, cx: &mut Context<Self>) {
         let point = self.terminal_point_for_position(position);
-        if let Some(selection) = word_selection_at_point(self.displayed_snapshot(), point) {
+        if let Some(selection) = word_selection_at_point(self.painted_viewport().0, point) {
             let selection = self.physical_selection(selection);
             self.set_selection(Some(selection));
             self.selecting = false;
@@ -1908,7 +1912,7 @@ impl TerminalPane {
         cx: &mut Context<Self>,
     ) -> bool {
         let point = self.terminal_point_for_position(position);
-        let Some(selection) = matching_pair_selection_at_point(self.displayed_snapshot(), point)
+        let Some(selection) = matching_pair_selection_at_point(self.painted_viewport().0, point)
         else {
             return false;
         };
@@ -1921,7 +1925,7 @@ impl TerminalPane {
 
     fn select_line(&mut self, position: gpui::Point<Pixels>, cx: &mut Context<Self>) {
         let point = self.terminal_point_for_position(position);
-        if let Some(selection) = line_selection_at_point(self.displayed_snapshot(), point) {
+        if let Some(selection) = line_selection_at_point(self.painted_viewport().0, point) {
             let selection = self.physical_selection(selection);
             self.set_selection(Some(selection));
             self.selecting = false;
@@ -2028,15 +2032,17 @@ impl TerminalPane {
         self.pending_search_reveal = false;
         self.search_navigation_needs_viewport_anchor = true;
 
-        let target_offset = self.physical_scroll_offset(target_offset);
-        let snapshot = {
-            let mut terminal = self.terminal.lock();
-            terminal.scroll_to_display_offset(target_offset);
-            terminal.snapshot_consuming_damage()
-        };
         self.clear_smooth_scroll_remainder();
-        self.snapshot = self.stamp_snapshot(snapshot);
-        self.refresh_command_folding();
+        if self.folding_active() {
+            self.scroll_fold_to_offset(target_offset);
+        } else {
+            let snapshot = {
+                let mut terminal = self.terminal.lock();
+                terminal.scroll_to_display_offset(target_offset);
+                terminal.snapshot_consuming_damage()
+            };
+            self.snapshot = self.stamp_snapshot(snapshot);
+        }
         self.update_selection(position, cx);
         self.schedule_selection_autoscroll(cx);
     }
@@ -2068,8 +2074,10 @@ impl TerminalPane {
             cx.notify();
             return;
         }
-        let folded_offset = self.folding_active().then(|| {
-            let current = self.visible_scroll_offset();
+        if self.folding_active() {
+            let current = self
+                .pending_fold_offset()
+                .unwrap_or_else(|| self.visible_scroll_offset());
             let page = self.snapshot.rows.saturating_sub(1).max(1);
             let target = match action {
                 TerminalScrollAction::PageUp => current.saturating_add(page),
@@ -2079,21 +2087,20 @@ impl TerminalPane {
                 TerminalScrollAction::Top => self.visible_scroll_history(),
                 TerminalScrollAction::Bottom => 0,
             };
-            self.physical_scroll_offset(target.min(self.visible_scroll_history()))
-        });
+            self.clear_smooth_scroll_remainder();
+            self.scroll_fold_to_offset(target.min(self.visible_scroll_history()));
+            cx.notify();
+            return;
+        }
         let snapshot = {
             let mut terminal = self.terminal.lock();
-            if let Some(offset) = folded_offset {
-                terminal.scroll_to_display_offset(offset);
-            } else {
-                match action {
-                    TerminalScrollAction::PageUp => terminal.page_up(),
-                    TerminalScrollAction::PageDown => terminal.page_down(),
-                    TerminalScrollAction::LineUp => terminal.scroll_lines(1),
-                    TerminalScrollAction::LineDown => terminal.scroll_lines(-1),
-                    TerminalScrollAction::Top => terminal.scroll_to_top(),
-                    TerminalScrollAction::Bottom => terminal.scroll_to_bottom(),
-                }
+            match action {
+                TerminalScrollAction::PageUp => terminal.page_up(),
+                TerminalScrollAction::PageDown => terminal.page_down(),
+                TerminalScrollAction::LineUp => terminal.scroll_lines(1),
+                TerminalScrollAction::LineDown => terminal.scroll_lines(-1),
+                TerminalScrollAction::Top => terminal.scroll_to_top(),
+                TerminalScrollAction::Bottom => terminal.scroll_to_bottom(),
             }
             terminal.snapshot_consuming_damage()
         };
@@ -2115,9 +2122,11 @@ impl TerminalPane {
             .selected_search_match
             .unwrap_or(0)
             .min(matches.len() - 1);
-        // Both choosing the anchor and revealing it use the same history origin.
-        let snapshot = self.terminal.lock().snapshot_consuming_damage();
-        self.snapshot = self.stamp_snapshot(snapshot);
+        // Use the same frame for the folded anchor and the matching ranges.
+        if !self.folding_active() {
+            let snapshot = self.terminal.lock().snapshot_consuming_damage();
+            self.snapshot = self.stamp_snapshot(snapshot);
+        }
         self.selected_search_match =
             if std::mem::take(&mut self.search_navigation_needs_viewport_anchor) {
                 self.nearest_search_match(&matches)
@@ -2182,10 +2191,16 @@ impl TerminalPane {
             cx.notify();
             return;
         }
-        self.expand_folds_for_search(search_match);
         let line =
             (self.snapshot.scrollback_lines as i64 + i64::from(search_match.line)).max(0) as usize;
-        self.scroll_to_absolute_line(line, cx);
+        if self.folding_active() {
+            self.expand_folds_for_search(search_match);
+            self.clear_smooth_scroll_remainder();
+            self.request_fold_scroll(line, (self.snapshot.rows / 3).max(1), false);
+            cx.notify();
+        } else {
+            self.scroll_to_absolute_line(line, cx);
+        }
     }
 
     pub(crate) fn handle_mouse_down(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
@@ -2642,14 +2657,15 @@ impl TerminalPane {
         let hovered_command_mark_id = can_hover_command_marks
             .then(|| {
                 let absolute_line = self.absolute_line_for_position(event.position);
-                self.command_mark_id_at_absolute_line(absolute_line)
+                self.command_at_line(absolute_line)
             })
             .flatten();
-        let hover_changed = hovered_link != self.hovered_link
-            || hovered_command_mark_id != self.hovered_command_mark_id;
-        if hover_changed {
+        let mark_changed = hovered_command_mark_id != self.hovered_command_mark_id.as_deref();
+        if mark_changed {
+            self.hovered_command_mark_id = hovered_command_mark_id.map(str::to_owned);
+        }
+        if mark_changed || hovered_link != self.hovered_link {
             self.hovered_link = hovered_link;
-            self.hovered_command_mark_id = hovered_command_mark_id;
             cx.notify();
         }
 
@@ -7549,7 +7565,8 @@ mod tests {
             pane.command_marks = vec![
                 TerminalCommandMark {
                     command_id: "cmd-1".to_string(),
-                    command: Some("for ((i=1;i<=20;i++)); do echo $i; done".to_string()),
+                    command: Some("for ((i=1;i<=20;i++)); do echo $i; done".into()),
+                    grid: None,
                     start_line: 0,
                     command_line: 0,
                     command_line_clipped: false,
@@ -7573,7 +7590,8 @@ mod tests {
                 },
                 TerminalCommandMark {
                     command_id: "cmd-2".to_string(),
-                    command: Some("ls -la".to_string()),
+                    command: Some("ls -la".into()),
+                    grid: None,
                     start_line: 21,
                     command_line: 22,
                     command_line_clipped: false,

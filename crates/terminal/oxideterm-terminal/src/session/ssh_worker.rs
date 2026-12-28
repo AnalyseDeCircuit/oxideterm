@@ -929,14 +929,13 @@ pub(crate) fn event_bytes(event: &TerminalEvent) -> usize {
         TerminalEvent::CommandMark(
             crate::TerminalCommandMarkEvent::Created(mark)
             | crate::TerminalCommandMarkEvent::Closed(mark),
-        ) => mark.command_id.capacity() + mark.command.as_ref().map_or(0, String::capacity),
+        ) => mark.command_id.capacity() + mark.command.as_deref().map_or(0, str::len),
         TerminalEvent::CommandMark(crate::TerminalCommandMarkEvent::Reflowed { marks, .. }) => {
             marks.capacity() * std::mem::size_of::<crate::TerminalCommandMark>()
                 + marks
                     .iter()
                     .map(|mark| {
-                        mark.command_id.capacity()
-                            + mark.command.as_ref().map_or(0, String::capacity)
+                        mark.command_id.capacity() + mark.command.as_deref().map_or(0, str::len)
                     })
                     .sum::<usize>()
         }
@@ -1625,6 +1624,10 @@ impl TerminalSessionBackend for SshPtySession {
         request: crate::LogicalViewportRequest,
     ) -> Option<crate::LogicalViewport> {
         self.shared.core.lock().capture_logical_viewport(request)
+    }
+
+    fn try_fold_access(&self, access: FoldAccess<'_>) -> Option<()> {
+        self.shared.core.try_lock_unfair()?.try_fold_access(access)
     }
 
     fn snapshot_with_display_offset(

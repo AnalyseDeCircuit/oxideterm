@@ -350,6 +350,10 @@ macro_rules! raw_stream_backend_methods {
         ))
     }
 
+    fn try_fold_access(&self, access: FoldAccess<'_>) -> Option<()> {
+        access.stream(&self.term, &self.resize, &self.graphics, &self.palette)
+    }
+
     fn snapshot_with_display_offset(
         &self,
         display_offset: usize,

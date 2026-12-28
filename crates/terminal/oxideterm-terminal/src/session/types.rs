@@ -468,6 +468,11 @@ pub trait TerminalSessionBackend: Send {
     fn scroll_to_top(&mut self);
     fn scroll_to_bottom(&mut self);
     fn scroll_to_display_offset(&mut self, offset: usize);
+    /// One bounded turn against the display grid. A busy producer can defer
+    /// the whole read without exposing a partially assembled viewport.
+    fn try_fold_access(&self, _access: FoldAccess<'_>) -> Option<()> {
+        None
+    }
     fn retained_grid_bounds(&self) -> TerminalRetainedBounds;
     fn extract_grid_text(&self, request: GridTextExtractRequest) -> GridTextExtractResult;
     fn search_matches(&self, query: &str) -> Vec<TerminalSearchMatch>;

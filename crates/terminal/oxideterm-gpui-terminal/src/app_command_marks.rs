@@ -1,4 +1,207 @@
+#[derive(Default)]
+struct CommandMarkWindow {
+    // Physical indices stay stable during output bursts. Only a structural
+    // mark change needs to materialize the accumulated scrollback eviction.
+    origin: usize,
+    index: std::cell::OnceCell<Vec<(usize, usize)>>,
+    rendered: Option<(Range<usize>, usize, usize)>,
+    pending_copy: Option<(String, render::CommandBlockCopy)>,
+}
+
 impl TerminalPane {
+    fn mark_index(&self) -> &[(usize, usize)] {
+        if self.command_marks.is_empty() {
+            return &[];
+        }
+        self.mark_window.index.get_or_init(|| {
+            let mut index: Vec<_> = self
+                .command_marks
+                .iter()
+                .enumerate()
+                .filter(|(_, m)| !m.stale && !m.is_bookmark())
+                .map(|(i, _)| (i, 0))
+                .collect();
+            index.sort_unstable_by_key(|&(i, _)| (self.command_marks[i].start_line, i));
+            let mut end = 0;
+            for (i, prefix) in &mut index {
+                let mark = &self.command_marks[*i];
+                end = end.max(mark.end_line.unwrap_or(usize::MAX).max(mark.start_line));
+                *prefix = end;
+            }
+            index
+        })
+    }
+
+    fn mark_retained(&self, mark: &TerminalCommandMark) -> bool {
+        !mark.stale
+            && !mark.is_bookmark()
+            && mark
+                .end_line
+                .is_none_or(|line| line >= self.mark_window.origin)
+    }
+
+    fn mark_by_id(&self, id: &str) -> Option<&TerminalCommandMark> {
+        self.command_marks
+            .iter()
+            .rev()
+            .find(|m| m.command_id == id && self.mark_retained(m))
+    }
+
+    fn mark_candidates(&self, lines: Range<usize>) -> Range<usize> {
+        let index = self.mark_index();
+        let origin = self.mark_window.origin;
+        let end = index.partition_point(|&(i, _)| {
+            self.command_marks[i].start_line < lines.end.saturating_add(origin)
+        });
+        let start =
+            index[..end].partition_point(|&(_, last)| last < lines.start.saturating_add(origin));
+        start..end
+    }
+
+    fn marks_overlapping(
+        &self,
+        lines: Range<usize>,
+    ) -> impl DoubleEndedIterator<Item = &TerminalCommandMark> {
+        let first = lines.start.saturating_add(self.mark_window.origin);
+        self.mark_index()[self.mark_candidates(lines)]
+            .iter()
+            .map(|&(i, _)| &self.command_marks[i])
+            .filter(move |m| m.end_line.is_none_or(|end| end >= first))
+    }
+
+    fn advance_command_origin(&mut self, lines: usize) {
+        self.autosuggest_input_start = self.autosuggest_input_start.and_then(|mut start| {
+            start.line = start.line.checked_sub(lines)?;
+            Some(start)
+        });
+        if let Some(prompt) = &mut self.ai_command_prompt {
+            prompt.start_line = prompt.start_line.saturating_sub(lines);
+        }
+        self.command_fact_ledger.trim_history(lines);
+        if self.command_marks.is_empty() {
+            return;
+        }
+        self.mark_window.origin += lines;
+        self.trim_fold_origin(lines);
+        if self
+            .selected_command_mark_id
+            .as_deref()
+            .is_some_and(|id| self.mark_by_id(id).is_none())
+        {
+            self.selected_command_mark_id = None;
+        }
+        if self
+            .hovered_command_mark_id
+            .as_deref()
+            .is_some_and(|id| self.mark_by_id(id).is_none())
+        {
+            self.hovered_command_mark_id = None;
+        }
+    }
+
+    fn materialize_command_origin(&mut self) {
+        let origin = std::mem::take(&mut self.mark_window.origin);
+        if origin == 0 {
+            return;
+        }
+        let len = self.command_marks.len();
+        self.command_marks.retain_mut(|m| m.trim_history(origin));
+        if len != self.command_marks.len() {
+            self.prune_command_mark_aliases();
+        }
+        self.command_marks_changed();
+    }
+
+    fn physical_mark_window(&self, snapshot: &TerminalSnapshot) -> Range<usize> {
+        if let Some(view) = self.logical_viewport() {
+            let top = view.rows.first().map_or(0, |r| r.absolute_line);
+            let end = view.rows.last().map_or(top, |r| {
+                (view.history_size as i64 + i64::from(r.last_grid_line) + 1).max(0) as usize
+            });
+            return top..end;
+        }
+        let top = snapshot
+            .scrollback_lines
+            .saturating_sub(snapshot.display_offset);
+        self.command_folding.physical_line(top)
+            ..self
+                .command_folding
+                .physical_line(top + snapshot.lines.len())
+    }
+
+    fn mark_display_line(&self, physical: usize) -> usize {
+        if let Some(view) = self.logical_viewport() {
+            let display = self.displayed_snapshot();
+            let top = display
+                .scrollback_lines
+                .saturating_sub(display.display_offset);
+            if view
+                .rows
+                .first()
+                .is_some_and(|r| physical < r.absolute_line)
+            {
+                return top.saturating_sub(1);
+            }
+            let line = physical as i64 - view.history_size as i64;
+            return top
+                + view
+                    .rows
+                    .partition_point(|r| i64::from(r.last_grid_line) < line);
+        }
+        self.command_folding.visible_line(physical)
+    }
+
+    fn refresh_visible_command_marks(&mut self, snapshot: &TerminalSnapshot) {
+        let lines = self.physical_mark_window(snapshot);
+        let candidates = self.mark_candidates(lines);
+        if candidates.is_empty() {
+            if !self.command_marks_render_cache.is_empty() {
+                self.command_marks_render_cache = Arc::from([]);
+            }
+            self.mark_window.rendered = None;
+            self.command_marks_render_cache_dirty = false;
+            return;
+        }
+        let origin = self.mark_window.origin;
+        let live_end = self.mark_index()[candidates.clone()]
+            .iter()
+            .rev()
+            .map(|&(i, _)| &self.command_marks[i])
+            .find(|m| !m.is_closed)
+            .map_or(0, |m| self.selectable_command_mark_end_line(m));
+        let key = (candidates.clone(), origin, live_end);
+        if !self.command_marks_render_cache_dirty
+            && self.mark_window.rendered.as_ref() == Some(&key)
+        {
+            return;
+        }
+        let interactive =
+            self.preferences.command_folding_enabled && !self.long_line_view_enabled();
+        let marks = self.mark_index()[candidates]
+            .iter()
+            .map(|&(i, _)| &self.command_marks[i])
+            .filter(|m| self.mark_retained(m))
+            .map(|source| {
+                let mut mark = command_mark_annotation(source);
+                let map = |line: usize| self.mark_display_line(line.saturating_sub(origin));
+                mark.command_line_clipped |= source.command_line < origin;
+                mark.start_line = map(source.start_line);
+                mark.command_line = map(source.command_line);
+                mark.output_start_line = map(source.output_start_line());
+                mark.end_line =
+                    Some(self.mark_display_line(self.selectable_command_mark_end_line(source)));
+                mark.foldable_output = mark
+                    .foldable_output
+                    .filter(|_| interactive && !mark.command_line_clipped)
+                    .map(|r| map(r.start)..map(r.end));
+                mark
+            })
+            .collect();
+        self.command_marks_render_cache = marks;
+        self.mark_window.rendered = Some(key);
+        self.command_marks_render_cache_dirty = false;
+    }
+
     fn observe_terminal_cwd_action_from_closed_command_mark(
         &mut self,
         mark: &TerminalCommandMark,
@@ -76,19 +279,29 @@ impl TerminalPane {
         {
             return None;
         }
-        let snapshot = {
+        let (boundary, mut audit) = {
             let terminal = self.terminal.lock();
-            let mode = terminal.mode();
-            if mode.contains(TermMode::ALT_SCREEN) || mode.intersects(TermMode::MOUSE_MODE) {
+            if !command_mark_ui_available(true, terminal.maintenance_mode()) {
                 return None;
             }
-            terminal.snapshot_consuming_damage()
+            (
+                terminal.try_command_boundary(source == TerminalCommandMarkDetectionSource::Ai),
+                terminal.audit_context(),
+            )
         };
-
-        self.snapshot = self.stamp_snapshot(snapshot);
+        let (grid, start_line, command_line, prompt) = match boundary {
+            Some((grid, start, line, prompt)) => {
+                (Some(grid), start, line, prompt.and_then(checked_ai_prompt))
+            }
+            None => {
+                // A busy producer must not delay dispatch. This provisional
+                // position is display-only until the shell supplies an anchor.
+                let line = self.absolute_cursor_line();
+                (None, self.prompt_block_start_line(line), line, None)
+            }
+        };
+        self.materialize_command_origin();
         let now = now_millis();
-        let command_line = self.absolute_cursor_line();
-        let start_line = self.prompt_block_start_line(command_line);
         self.close_open_command_marks_before(
             start_line,
             TerminalCommandMarkClosedBy::NextCommand,
@@ -98,7 +311,8 @@ impl TerminalPane {
 
         let mark = TerminalCommandMark {
             command_id: next_command_mark_id(),
-            command: Some(command.to_string()),
+            command: Some(command.into()),
+            grid,
             start_line,
             command_line,
             command_line_clipped: false,
@@ -120,21 +334,15 @@ impl TerminalPane {
         let command_id = mark.command_id.clone();
         // Retain only the current AI command's prompt, independently of the exit ledger.
         self.ai_command_prompt = if source == TerminalCommandMarkDetectionSource::Ai {
-            let live = self.terminal.lock().snapshot_with_display_offset(
-                0,
-                self.snapshot.rows,
-                Some(&self.snapshot),
-            );
             Some(AiCommandPrompt {
                 command_id: command_id.clone(),
-                start_line: live.scrollback_lines.saturating_add(live.cursor_row),
+                start_line: command_line,
                 start_output_generation: self.terminal_output_generation,
-                prompt: ai_idle_prompt(&live),
+                prompt,
             })
         } else {
             None
         };
-        let mut audit = self.terminal.lock().audit_context();
         if let (Some(context), Some(parent_id)) = (&mut audit, parent_id) {
             context.parent_id = Some(parent_id.to_string());
         }
@@ -177,13 +385,22 @@ impl TerminalPane {
         start_line
     }
 
+    fn mark_start(&self, mark: &TerminalCommandMark) -> usize {
+        mark.start_line.saturating_sub(self.mark_window.origin)
+    }
+
     pub(crate) fn selectable_command_mark_end_line(&self, mark: &TerminalCommandMark) -> usize {
+        let start = self.mark_start(mark);
         if let Some(end_line) = mark.end_line {
-            return end_line.max(mark.start_line);
+            return end_line.saturating_sub(self.mark_window.origin).max(start);
         }
-        self.prompt_block_start_line(self.absolute_cursor_line())
+        let cursor = self.absolute_cursor_line();
+        if mark.output_start.is_some() {
+            return cursor.max(start);
+        }
+        self.prompt_block_start_line(cursor)
             .saturating_sub(1)
-            .max(mark.start_line)
+            .max(start)
     }
 
     pub(crate) fn absolute_line_for_position(&self, position: Point<Pixels>) -> usize {
@@ -192,24 +409,22 @@ impl TerminalPane {
     }
 
     pub(crate) fn command_mark_id_at_absolute_line(&self, absolute_line: usize) -> Option<String> {
+        self.command_at_line(absolute_line).map(str::to_owned)
+    }
+
+    fn command_at_line(&self, absolute_line: usize) -> Option<&str> {
         if !self.command_actions_available(self.render_mode) {
             return None;
         }
-        self.command_marks
-            .iter()
+        self.marks_overlapping(absolute_line..absolute_line.saturating_add(1))
             .rev()
-            .find(|mark| {
-                let end_line = self.selectable_command_mark_end_line(mark);
-                absolute_line >= mark.start_line && absolute_line <= end_line
-            })
-            .map(|mark| mark.command_id.clone())
+            .find(|mark| absolute_line <= self.selectable_command_mark_end_line(mark))
+            .map(|mark| mark.command_id.as_str())
     }
 
     pub(crate) fn command_mark_start_line(&self, command_mark_id: &str) -> Option<usize> {
-        self.command_marks
-            .iter()
-            .find(|mark| mark.command_id == command_mark_id)
-            .map(|mark| mark.start_line)
+        self.mark_by_id(command_mark_id)
+            .map(|mark| self.mark_start(mark))
     }
 
     pub(crate) fn context_menu_navigation_line(
@@ -217,34 +432,30 @@ impl TerminalPane {
         reference_line: usize,
         command_mark_id: Option<&str>,
     ) -> usize {
-        let Some(mark) = command_mark_id
-            .and_then(|id| self.command_marks.iter().find(|mark| mark.command_id == id))
-        else {
+        let Some(mark) = command_mark_id.and_then(|id| self.mark_by_id(id)) else {
             return reference_line;
         };
         // Right-clicking anywhere in a command's output should let "Previous command"
         // jump back to that command's own input line, while clicking on its prompt/input
         // header (or clipped output whose input line was evicted from scrollback) anchors
         // navigation at `start_line` so it advances to an earlier command.
+        let stored = reference_line.saturating_add(self.mark_window.origin);
         if !mark.command_line_clipped
-            && reference_line > mark.command_line
-            && reference_line >= mark.output_start_line()
+            && mark.command_line >= self.mark_window.origin
+            && stored > mark.command_line
+            && stored >= mark.output_start_line()
         {
             reference_line
         } else {
-            mark.start_line
+            self.mark_start(mark)
         }
     }
 
     pub(crate) fn command_mark_has_command_text(&self, command_mark_id: Option<&str>) -> bool {
         command_mark_id
-            .and_then(|id| {
-                self.command_marks
-                    .iter()
-                    .find(|mark| mark.command_id == id)
-                    .and_then(|mark| mark.command.as_deref())
-            })
-            .is_some_and(|command| !command.trim().is_empty())
+            .and_then(|id| self.mark_by_id(id))
+            .and_then(TerminalCommandMark::copyable_command)
+            .is_some()
     }
 
     pub(crate) fn previous_command_mark_id_before_line(
@@ -254,10 +465,14 @@ impl TerminalPane {
         if !self.command_actions_available(self.render_mode) {
             return None;
         }
-        self.command_marks
+        let marks = self.mark_index();
+        let end = marks
+            .partition_point(|&(i, _)| self.mark_start(&self.command_marks[i]) < absolute_line);
+        marks[..end]
             .iter()
             .rev()
-            .find(|mark| mark.start_line < absolute_line)
+            .map(|&(i, _)| &self.command_marks[i])
+            .find(|mark| self.mark_retained(mark))
             .map(|mark| mark.command_id.clone())
     }
 
@@ -265,10 +480,12 @@ impl TerminalPane {
         if !self.command_actions_available(self.render_mode) {
             return None;
         }
-        self.command_marks
-            .iter()
-            .find(|mark| mark.start_line > absolute_line)
-            .map(|mark| mark.command_id.clone())
+        let marks = self.mark_index();
+        let start = marks
+            .partition_point(|&(i, _)| self.mark_start(&self.command_marks[i]) <= absolute_line);
+        marks
+            .get(start)
+            .map(|&(i, _)| self.command_marks[i].command_id.clone())
     }
 
     pub(crate) fn copy_command_mark_command_to_clipboard(
@@ -276,19 +493,15 @@ impl TerminalPane {
         command_mark_id: Option<&str>,
         cx: &mut Context<Self>,
     ) {
-        let Some(command) = command_mark_id.and_then(|id| {
-            self.command_marks
-                .iter()
-                .find(|mark| mark.command_id == id)
-                .and_then(|mark| mark.command.as_deref())
-                .map(str::to_string)
-        }) else {
-            return;
-        };
-        if command.trim().is_empty() {
+        if !self.command_actions_available(self.render_mode) {
             return;
         }
-        cx.write_to_clipboard(ClipboardItem::new_string(command));
+        if let Some(command) = command_mark_id
+            .and_then(|id| self.mark_by_id(id))
+            .and_then(TerminalCommandMark::copyable_command)
+        {
+            cx.write_to_clipboard(ClipboardItem::new_string(command.to_owned()));
+        }
     }
 
     pub(crate) fn select_command_mark_by_id(
@@ -296,11 +509,7 @@ impl TerminalPane {
         command_mark_id: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let selected = command_mark_id.filter(|id| {
-            self.command_marks
-                .iter()
-                .any(|mark| mark.command_id == id.as_str())
-        });
+        let selected = command_mark_id.filter(|id| self.mark_by_id(id).is_some());
         if self.selected_command_mark_id == selected {
             return;
         }
@@ -340,6 +549,12 @@ impl TerminalPane {
             cx.notify();
             return;
         }
+        if self.folding_active() {
+            self.clear_smooth_scroll_remainder();
+            self.request_fold_scroll(absolute_line, desired_row, false);
+            cx.notify();
+            return;
+        }
         let target_offset = self
             .visible_scroll_history()
             .saturating_add(desired_row)
@@ -374,9 +589,12 @@ impl TerminalPane {
     ) {
         let now = now_millis();
         let mut closed_marks = Vec::new();
-        for mark in &mut self.command_marks {
-            if mark.is_closed {
+        for mark in self.command_marks.iter_mut().rev() {
+            if mark.is_bookmark() {
                 continue;
+            }
+            if mark.is_closed {
+                break;
             }
             mark.is_closed = true;
             mark.closed_by = Some(closed_by);
@@ -397,11 +615,13 @@ impl TerminalPane {
     }
 
     pub(crate) fn reset_command_marks_for_terminal_reset(&mut self) {
-        self.close_open_command_marks_for_terminal_reset();
+        self.invalidate_open_marks(TerminalCommandMarkClosedBy::TerminalReset);
         self.clear_visual_command_marks();
     }
 
-    fn close_open_command_marks_for_terminal_reset(&mut self) {
+    fn invalidate_open_marks(&mut self, reason: TerminalCommandMarkClosedBy) {
+        self.materialize_command_origin();
+        self.ai_command_prompt = None;
         let now = now_millis();
         let fallback_end_line = self.absolute_cursor_line();
         for mark in &mut self.command_marks {
@@ -411,7 +631,7 @@ impl TerminalPane {
             // Preserve the durable command fact while closing any command that
             // was active when its visual terminal coordinates were reset.
             mark.is_closed = true;
-            mark.closed_by = Some(TerminalCommandMarkClosedBy::TerminalReset);
+            mark.closed_by = Some(reason);
             mark.output_confidence = TerminalCommandMarkConfidence::Unknown;
             mark.end_line = Some(fallback_end_line.max(mark.start_line));
             mark.finished_at = Some(now);
@@ -419,6 +639,7 @@ impl TerminalPane {
             mark.stale = true;
             self.command_fact_ledger.close_from_mark(mark);
         }
+        self.command_fact_ledger.invalidate_open(reason);
         self.command_marks_changed();
     }
 
@@ -431,6 +652,7 @@ impl TerminalPane {
     fn clear_visual_command_mark_ranges(&mut self) {
         self.command_reflow_pending = false;
         self.command_folding = command_folding::CommandFolding::default();
+        self.mark_window = CommandMarkWindow::default();
         self.command_marks.clear();
         self.command_marks_render_cache_dirty = true;
         self.selected_command_mark_id = None;
@@ -441,62 +663,55 @@ impl TerminalPane {
         &self,
         mark: &TerminalCommandMark,
     ) -> Option<(usize, TerminalCommandMarkDetectionSource)> {
-        let command = normalized_command(mark.command.as_deref()?)?;
-        let now = now_millis();
-        self.command_marks
+        // Only the latest outstanding submission can be adopted. Never
+        // search past a completed command for an older identical string.
+        let (index, candidate) = self
+            .command_marks
             .iter()
             .enumerate()
             .rev()
-            .find_map(|(index, candidate)| {
-                if candidate.detection_source
-                    == TerminalCommandMarkDetectionSource::ShellIntegration
-                {
-                    return None;
-                }
-                if normalized_command(candidate.command.as_deref()?)? != command {
-                    return None;
-                }
-                if mark.start_line.abs_diff(candidate.start_line) > COMMAND_MARK_DEDUP_LINE_DISTANCE
-                {
-                    return None;
-                }
-                if now.saturating_sub(candidate.started_at) > COMMAND_MARK_DEDUP_WINDOW_MS {
-                    return None;
-                }
-                Some((index, candidate.detection_source))
-            })
+            .find(|(_, m)| !m.is_bookmark())?;
+        if candidate.is_closed
+            || candidate.stale
+            || candidate.command_line_clipped
+            || candidate.detection_source == TerminalCommandMarkDetectionSource::ShellIntegration
+            || mark.stale
+            || mark.command_line_clipped
+            || mark.confidence != TerminalCommandMarkConfidence::High
+            || mark.start_line.abs_diff(candidate.start_line) > COMMAND_MARK_DEDUP_LINE_DISTANCE
+            || mark.started_at.abs_diff(candidate.started_at) > COMMAND_MARK_DEDUP_WINDOW_MS
+            || candidate
+                .grid
+                .as_ref()
+                .zip(mark.grid.as_ref())
+                .is_some_and(|(a, b)| a != b)
+        {
+            return None;
+        }
+        let command = mark.command.as_deref()?.trim();
+        (!command.is_empty() && candidate.command.as_deref()?.trim() == command)
+            .then_some((index, candidate.detection_source))
     }
 
     fn trim_command_marks(&mut self) {
-        if self.command_marks.len() <= MAX_COMMAND_MARKS_PER_PANE {
-            return;
-        }
-        let remove_count = self.command_marks.len() - MAX_COMMAND_MARKS_PER_PANE;
-        let removed_selected = self
-            .selected_command_mark_id
-            .as_ref()
-            .is_some_and(|selected| {
-                self.command_marks
-                    .iter()
-                    .take(remove_count)
-                    .any(|mark| &mark.command_id == selected)
-            });
-        let removed_hovered = self
-            .hovered_command_mark_id
-            .as_ref()
-            .is_some_and(|hovered| {
-                self.command_marks
-                    .iter()
-                    .take(remove_count)
-                    .any(|mark| &mark.command_id == hovered)
-            });
-        self.command_marks.drain(..remove_count);
-        self.prune_command_mark_aliases();
-        if removed_selected {
-            self.selected_command_mark_id = None;
-        }
-        if removed_hovered {
-            self.hovered_command_mark_id = None;
+        while self.command_marks.len() > MAX_COMMAND_MARKS_PER_PANE {
+            // Bookmarks inside a running command cannot evict its alias.
+            let at = self
+                .command_marks
+                .iter()
+                .position(|m| m.is_closed)
+                .unwrap_or(0);
+            let removed = self.command_marks.remove(at);
+            if removed.submitted_by.is_some() {
+                self.command_mark_id_aliases
+                    .retain(|_, id| id != &removed.command_id);
+            }
+            if self.selected_command_mark_id.as_ref() == Some(&removed.command_id) {
+                self.selected_command_mark_id = None;
+            }
+            if self.hovered_command_mark_id.as_ref() == Some(&removed.command_id) {
+                self.hovered_command_mark_id = None;
+            }
         }
     }
 }
@@ -597,11 +812,6 @@ fn command_mark_confidence(
             TerminalCommandMarkConfidence::High
         }
     }
-}
-
-fn normalized_command(command: &str) -> Option<String> {
-    let command = command.trim();
-    (!command.is_empty()).then(|| command.to_string())
 }
 
 fn is_likely_prompt_input_line(text: String) -> bool {
@@ -1426,6 +1636,10 @@ fn ai_idle_prompt(snapshot: &TerminalSnapshot) -> Option<zeroize::Zeroizing<Stri
         text.push(cell.ch);
         text.push_str(cell.zerowidth());
     }
+    checked_ai_prompt(text)
+}
+
+fn checked_ai_prompt(mut text: zeroize::Zeroizing<String>) -> Option<zeroize::Zeroizing<String>> {
     let len = text.trim_end().len();
     text.truncate(len);
     // Do not mistake continuation prompts or credential/menu questions for a shell.

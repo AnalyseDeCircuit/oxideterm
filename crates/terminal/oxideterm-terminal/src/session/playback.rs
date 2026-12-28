@@ -511,6 +511,12 @@ impl TerminalSessionBackend for PlaybackTerminalSession {
         ))
     }
 
+    fn try_fold_access(&self, access: FoldAccess<'_>) -> Option<()> {
+        let mut term = self.term.try_lock_unfair()?;
+        access.visit(&mut term, self.size, &self.graphics, &self.palette);
+        Some(())
+    }
+
     fn snapshot_with_display_offset(
         &self,
         display_offset: usize,

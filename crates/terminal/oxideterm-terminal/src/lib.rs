@@ -127,7 +127,7 @@ pub use selection::TerminalSelectionRange;
 pub use oxideterm_ble::BleAdapterGuard;
 pub use session::{
     BLE_GATT_PROPERTY_INDICATE, BLE_GATT_PROPERTY_NOTIFY, BLE_GATT_PROPERTY_READ,
-    BLE_GATT_PROPERTY_WRITE, BLE_GATT_PROPERTY_WRITE_WITHOUT_RESPONSE, InProcessInput,
+    BLE_GATT_PROPERTY_WRITE, BLE_GATT_PROPERTY_WRITE_WITHOUT_RESPONSE, FoldAccess, InProcessInput,
     InProcessOutput, InProcessTerminalHandle, InProcessTerminalSession,
 };
 pub use session::{
@@ -150,7 +150,7 @@ pub use shell_completion::{
     terminal_autosuggest_fuzzy_score, tokenize_terminal_command_line,
 };
 pub use shell_integration::{
-    ShellIntegrationEvent, ShellIntegrationEventKind, ShellIntegrationLifecycleState,
+    CommandGrid, ShellIntegrationEvent, ShellIntegrationEventKind, ShellIntegrationLifecycleState,
     ShellIntegrationSource, ShellIntegrationStatus, TerminalCommandMark,
     TerminalCommandMarkClosedBy, TerminalCommandMarkConfidence, TerminalCommandMarkDetectionSource,
     TerminalCommandMarkEvent, TerminalCommandPosition,

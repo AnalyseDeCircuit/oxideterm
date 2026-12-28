@@ -20,7 +20,7 @@ pub use emulator::{TerminalEmulator, TerminalEmulatorEvent, TerminalEmulatorEven
 pub use graphics::{TerminalGraphicsState, terminal_image_data_bytes};
 pub use grid_text::{
     GridTextExtractMode, GridTextExtractRequest, GridTextExtractResult, TerminalRetainedBounds,
-    extract_grid_text_from_term, retained_grid_bounds_from_term,
+    extract_grid_text_from_term, extract_visible_grid_text, retained_grid_bounds_from_term,
 };
 pub use logical_context::{HttpProbe, TerminalLogicalText};
 pub use logical_viewport::{

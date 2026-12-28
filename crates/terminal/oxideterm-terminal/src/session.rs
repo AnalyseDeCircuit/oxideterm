@@ -77,52 +77,64 @@ fn command_output_text_from_term<T: EventListener>(
     term: &Term<T>,
     mark: &TerminalCommandMark,
 ) -> String {
-    if mark.stale {
-        return String::new();
-    }
-    if let Some(start) = mark.output_start {
-        if mark.is_closed && mark.output_end.is_none() {
-            return String::new();
-        }
-        let end = mark
-            .output_end
-            .unwrap_or_else(|| crate::shell_integration::cursor_position(term));
-        // Copy full command output retained in the terminal's configured scrollback
-        // without imposing an arbitrary line or byte truncation cap.
-        return crate::shell_integration::text_between_positions(
-            term,
-            start,
-            end,
-            usize::MAX,
-            usize::MAX,
-        );
-    }
-    if mark.detection_source == crate::TerminalCommandMarkDetectionSource::ShellIntegration {
-        return String::new();
-    }
-    let start = mark.output_start_line();
-    let last_available = term.total_lines().saturating_sub(1);
-    let end = mark
-        .end_line
-        .unwrap_or_else(|| {
-            let scrollback = term.total_lines().saturating_sub(term.screen_lines());
-            let cursor_line = term.renderable_content().cursor.point.line.0.max(0) as usize;
-            scrollback.saturating_add(cursor_line)
-        })
-        .min(last_available);
-    if start > end {
-        return String::new();
-    }
+    command_output_from_grid(term, mark, None).unwrap_or_default()
+}
 
-    let mut text = String::new();
-    for absolute_line in start..=end {
-        if absolute_line > start {
-            text.push('\n');
-        }
-        let line = crate::shell_integration::line_text(term, absolute_line);
-        text.push_str(&line);
+fn command_output_from_grid<T: EventListener>(
+    term: &Term<T>,
+    mark: &TerminalCommandMark,
+    prefix: Option<&str>,
+) -> Option<String> {
+    use crate::TerminalCommandPosition as Position;
+    if mark.stale
+        || mark.is_bookmark()
+        || term
+            .mode()
+            .intersects(TermMode::ALT_SCREEN | TermMode::MOUSE_MODE)
+        || !std::ptr::eq(term.grid(), term.primary_grid())
+        || mark
+            .grid
+            .as_ref()
+            .is_some_and(|grid| grid.expired() || *grid != crate::CommandGrid::capture(term))
+    {
+        return None;
     }
-    text
+    let (start, end) = if let Some(start) = mark.output_start {
+        let end = if mark.is_closed {
+            mark.output_end?
+        } else {
+            crate::shell_integration::cursor_position(term)
+        };
+        (start, end)
+    } else {
+        if mark.detection_source == crate::TerminalCommandMarkDetectionSource::ShellIntegration {
+            return None;
+        }
+        let last = mark
+            .end_line
+            .unwrap_or_else(|| crate::shell_integration::cursor_position(term).line);
+        (
+            Position {
+                line: mark.output_start_line(),
+                column: 0,
+            },
+            Position {
+                line: last.saturating_add(1),
+                column: 0,
+            },
+        )
+    };
+    if end < start || end.line > term.total_lines() || end.column > term.columns() {
+        return None;
+    }
+    Some(crate::shell_integration::text_between_positions(
+        term,
+        start,
+        end,
+        usize::MAX,
+        usize::MAX,
+        prefix,
+    ))
 }
 
 pub(crate) use oxideterm_terminal_emulator::clear_terminal_buffer;
@@ -141,6 +153,8 @@ fn apply_terminal_output_processor<'a>(
 // facade, local PTY adapter, and SSH PTY owner keep their existing API and
 // private access while avoiding another thousand-line implementation file.
 include!("session/types.rs");
+mod folding;
+pub use folding::FoldAccess;
 include!("session/line_endings.rs");
 include!("session/facade.rs");
 include!("session/playback.rs");

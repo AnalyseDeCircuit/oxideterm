@@ -152,16 +152,14 @@ pub(super) struct SearchOverlay {
     result_ids: Vec<usize>,
     source: Option<Weak<[TerminalSearchMatch]>>,
     overview: Option<Weak<[TerminalSearchMatch]>>,
+    folded_overview: Option<Weak<[i32]>>,
     overview_geometry: Option<(usize, usize, f32)>,
     query: Option<u64>,
     selected: Option<usize>,
     marker: Option<usize>,
 }
 
-fn changed(
-    source: &mut Option<Weak<[TerminalSearchMatch]>>,
-    matches: &Arc<[TerminalSearchMatch]>,
-) -> bool {
+fn changed<T>(source: &mut Option<Weak<[T]>>, matches: &Arc<[T]>) -> bool {
     if matches.is_empty() {
         return source.take().is_some();
     }
@@ -244,6 +242,11 @@ impl SearchOverlay {
             .as_ref()
             .map(|(hits, index)| (hits, *index))
             .unwrap_or((&view.search_matches, selected));
+        let folded = view.folded_search_markers.as_ref();
+        let mapping_changed = match folded {
+            Some(lines) => changed(&mut self.folded_overview, lines),
+            None => self.folded_overview.take().is_some(),
+        };
         if view.search_query.as_deref().is_none_or(str::is_empty)
             || matches.is_empty()
             || height <= 0.0
@@ -251,15 +254,29 @@ impl SearchOverlay {
             self.overview = None;
             self.markers.clear();
         } else if changed(&mut self.overview, matches)
+            || mapping_changed
             || self.overview_geometry != Some((history, view.viewport_rows, height))
         {
-            self.markers =
-                search_scrollbar_markers(matches, history, view.viewport_rows, height, marker);
+            self.markers = if let Some(lines) = folded {
+                layout::line_markers(
+                    lines.iter().copied(),
+                    history,
+                    view.viewport_rows,
+                    height,
+                    marker,
+                )
+            } else {
+                search_scrollbar_markers(matches, history, view.viewport_rows, height, marker)
+            };
             self.overview_geometry = Some((history, view.viewport_rows, height));
         } else if self.marker != marker {
             for index in [self.marker, marker].into_iter().flatten() {
                 if let Some(found) = matches.get(index) {
-                    let top = layout::marker_top(found.line, history, view.viewport_rows, height);
+                    let line = folded
+                        .and_then(|lines| lines.get(index))
+                        .copied()
+                        .unwrap_or(found.line);
+                    let top = layout::marker_top(line, history, view.viewport_rows, height);
                     if let Ok(at) = self.markers.binary_search_by(|(y, _)| y.total_cmp(&top)) {
                         self.markers[at].1 = marker == Some(index);
                     }

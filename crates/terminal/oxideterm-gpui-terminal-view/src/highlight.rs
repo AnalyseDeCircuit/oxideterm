@@ -204,18 +204,16 @@ pub(super) fn logical_line_overlaps_transient_output(
     rows: Range<usize>,
     highlight: &TransientCommandHighlight,
 ) -> bool {
-    snapshot
-        .lines
-        .get(rows)
-        .unwrap_or(&[])
-        .iter()
-        .filter_map(|row| usize::try_from(row.absolute_line).ok())
-        .any(|absolute_line| {
-            absolute_line >= highlight.output_start_global_line
-                && highlight
-                    .output_end_global_line
-                    .is_none_or(|end_line| absolute_line <= end_line)
-        })
+    // Row identities retain physical grid coordinates even in a folded viewport.
+    let top = snapshot
+        .scrollback_lines
+        .saturating_sub(snapshot.display_offset);
+    let end = rows.end.min(snapshot.lines.len());
+    rows.start < end
+        && top + end > highlight.output_start_global_line
+        && highlight
+            .output_end_global_line
+            .is_none_or(|last| top + rows.start <= last)
 }
 
 pub(super) fn build_runtime_rules(rules: &[TerminalHighlightRule]) -> Vec<RuntimeHighlightRule> {

@@ -95,7 +95,7 @@ impl TerminalPane {
             return;
         }
         let Some((columns, label)) =
-            timestamp_at_cell(self.displayed_snapshot(), point.row, point.col)
+            timestamp_at_cell(self.painted_viewport().0, point.row, point.col)
         else {
             self.clear_terminal_hover(cx);
             return;
@@ -115,9 +115,7 @@ impl TerminalPane {
         let bounds = self.bounds.filter(|bounds| bounds.contains(&position))?;
         let x = f32::from(position.x - bounds.origin.x) - self.terminal_content_padding_x()
             + f32::from(self.pinned_horizontal_offset());
-        let y = f32::from(position.y - bounds.origin.y)
-            - TERMINAL_CONTENT_PADDING
-            - f32::from(self.smooth_scroll_offset_px);
+        let y = f32::from(position.y - bounds.origin.y) - TERMINAL_CONTENT_PADDING;
         // The shared hit test clamps outside positions; gutters and padding are not text.
         if x < 0.0
             || y < 0.0

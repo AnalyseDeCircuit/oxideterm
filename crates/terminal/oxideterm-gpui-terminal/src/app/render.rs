@@ -26,9 +26,9 @@ use oxideterm_terminal::{
     BleConnectionStatus, DetectedModemProtocol, EncodingHint, KittyFileTransmissionControl,
     KittyFileTransmissionPrompt, ModemTransferDirection, SerialControlLine, SerialDisplayMode,
     SerialFlowControl, SerialLineEnding, SerialParity, SerialRuntimeOptions, SerialSendMode,
-    SerialSessionConfig, TERMINAL_ENCODINGS, TermMode, TerminalCommandMark,
-    TerminalCommandMarkConfidence, TerminalCursorShape, TerminalEncoding, TerminalLifecycle,
-    TerminalSessionKind, TerminalSnapshot, TmuxAction, TmuxUiState,
+    SerialSessionConfig, TERMINAL_ENCODINGS, TermMode, TerminalCommandMark, TerminalCursorShape,
+    TerminalEncoding, TerminalLifecycle, TerminalSessionKind, TerminalSnapshot, TmuxAction,
+    TmuxUiState,
 };
 
 use super::{
@@ -45,21 +45,10 @@ use oxideterm_gpui_terminal_view::surface::{
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum CommandBlockCopy {
+pub(super) enum CommandBlockCopy {
     Command,
     Output,
     CommandAndOutput,
-}
-
-fn copyable_command(mark: &TerminalCommandMark) -> Option<&str> {
-    // Observed keystrokes and guessed prompt lines may include input that was
-    // never submitted as a command. Do not reconstruct it from screen text.
-    if mark.stale || mark.confidence != TerminalCommandMarkConfidence::High {
-        return None;
-    }
-    mark.command
-        .as_deref()
-        .filter(|text| !text.trim().is_empty())
 }
 
 // Bound stale frames under continuous output when the parser repeatedly wins the lock.
@@ -328,7 +317,7 @@ impl TerminalSurfaceHost for TerminalPane {
 // Display data only. Commands, input and permission checks still use the live session.
 #[derive(Default)]
 pub(super) struct RenderTransport {
-    tmux: Option<std::sync::Arc<TmuxUiState>>,
+    pub(super) tmux: Option<std::sync::Arc<TmuxUiState>>,
     serial: Option<Box<super::TerminalSerialStatus>>,
     ble: Option<Box<super::TerminalBleStatus>>,
     et_reconnecting: bool,
@@ -514,6 +503,10 @@ impl Render for TerminalPane {
         }
         let (mut snapshot, smooth_scroll_y_offset, viewport_rows) =
             self.render_snapshot_for_smooth_scroll();
+        self.refresh_visible_command_marks(&snapshot);
+        if let Some((id, part)) = self.mark_window.pending_copy.take() {
+            self.try_copy_command_block(&id, part, cx);
+        }
         if let Some(settled) = dilation_settle_row {
             let next = settled.saturating_add(super::THEME_DILATION_SETTLE_ROWS_PER_FRAME);
             self.theme_dilation_settle_row = (next < viewport_rows).then_some(next);
@@ -610,12 +603,12 @@ impl Render for TerminalPane {
             self.visible_timestamps = Some((signature, store.clone()));
             store
         });
-        let search_matches = self.displayed_search_matches(self.current_search_matches());
+        let search_matches = self.current_search_matches();
         let display_hits = if self.long_line_view_active() {
             self.long_line_view
                 .display_hits(&search_matches, self.selected_search_match)
         } else {
-            None
+            self.folded_search_hits(&search_matches, &snapshot)
         };
         let selection_highlight_query = self.selection_highlight_query();
 
@@ -819,22 +812,6 @@ impl Render for TerminalPane {
             command_mark_ui_available(self.settings.command_marks_enabled, terminal_mode)
                 && self.command_actions_available(terminal_mode);
         let command_actions_visible = self.command_actions_available(terminal_mode);
-        if self.command_marks_render_cache_dirty {
-            // Keep a stable mark snapshot while only the viewport or animation changes.
-            self.command_marks_render_cache = if self.folding_active() {
-                self.command_marks
-                    .iter()
-                    .cloned()
-                    .map(|mark| command_mark_annotation(&self.displayed_command_mark(mark)))
-                    .collect()
-            } else {
-                self.command_marks
-                    .iter()
-                    .map(command_mark_annotation)
-                    .collect()
-            };
-            self.command_marks_render_cache_dirty = false;
-        }
         let selected_command_mark_id = if command_actions_visible {
             self.selected_command_mark_id.clone()
         } else {
@@ -944,7 +921,7 @@ impl Render for TerminalPane {
             hovered_command_mark_id,
         )
         .command_folding(
-            self.collapsed_command_ids(),
+            self.command_folding.active.clone(),
             command_mark_ui_visible,
             self.command_fold_marker_rotations(now),
         )
@@ -955,12 +932,11 @@ impl Render for TerminalPane {
                 .then(|| self.command_fact_ledger.transient_command_highlight())
                 .flatten()
                 .map(|mut highlight| {
-                    highlight.output_start_global_line = self
-                        .command_folding
-                        .visible_line(highlight.output_start_global_line);
+                    highlight.output_start_global_line =
+                        self.mark_display_line(highlight.output_start_global_line);
                     highlight.output_end_global_line = highlight
                         .output_end_global_line
-                        .map(|line| self.command_folding.visible_line(line));
+                        .map(|line| self.mark_display_line(line));
                     highlight
                 }),
         )
@@ -997,7 +973,9 @@ impl Render for TerminalPane {
         .performance_metrics_enabled(performance_metrics_enabled)
         .command_mark_gutter_width(self.command_mark_gutter_width());
         let terminal_element = match display_hits {
-            Some((hits, selected)) => terminal_element.display_search_matches(hits, selected),
+            Some((hits, selected)) => terminal_element
+                .display_search_matches(hits, selected)
+                .folded_search_markers(self.folded_search_markers()),
             None => terminal_element,
         };
         let terminal_element = if let Some(trail) = cursor_trail {
@@ -4152,20 +4130,12 @@ edit:Some(self.render_terminal_context_submenu_trigger(
 
     fn selected_command_mark(&self) -> Option<&TerminalCommandMark> {
         let selected_id = self.selected_command_mark_id.as_deref()?;
-        let snapshot = self.displayed_snapshot();
-        let top = snapshot
-            .scrollback_lines
-            .saturating_sub(snapshot.display_offset);
-        self.command_marks
-            .iter()
-            .find(|mark| mark.command_id == selected_id)
-            .filter(|mark| {
-                self.command_folding.visible_line(mark.start_line) < top + snapshot.rows
-                    && self
-                        .command_folding
-                        .visible_line(self.selectable_command_mark_end_line(mark))
-                        >= top
-            })
+        let snapshot = self.painted_viewport().0;
+        let window = self.physical_mark_window(snapshot);
+        self.marks_overlapping(window.clone()).find(|mark| {
+            mark.command_id == selected_id
+                && self.selectable_command_mark_end_line(mark) >= window.start
+        })
     }
 
     fn render_terminal_performance_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -4869,7 +4839,9 @@ edit:Some(self.render_terminal_context_submenu_trigger(
         let tokens = &self.theme.tokens;
         let labels = &self.preferences.command_selection_labels;
         let mark = self.command_copy_target(id);
-        let has_command = mark.and_then(copyable_command).is_some();
+        let has_command = mark
+            .and_then(TerminalCommandMark::copyable_command)
+            .is_some();
         let items = [
             (
                 CommandBlockCopy::Command,
@@ -4927,23 +4899,20 @@ edit:Some(self.render_terminal_context_submenu_trigger(
         let Some(bounds) = self.bounds else {
             return 0.0;
         };
-        let end_line = self
-            .command_folding
-            .visible_line(self.selectable_command_mark_end_line(mark));
-        let viewport_start = self
-            .displayed_snapshot()
+        let end_line = self.mark_display_line(self.selectable_command_mark_end_line(mark));
+        let (snapshot, y_offset) = self.painted_viewport();
+        let viewport_start = snapshot
             .scrollback_lines
-            .saturating_sub(self.displayed_snapshot().display_offset);
+            .saturating_sub(snapshot.display_offset);
         let visible_start = self
-            .command_folding
-            .visible_line(mark.start_line)
+            .mark_display_line(self.mark_start(mark))
             .max(viewport_start);
         let visible_end =
-            end_line.min(viewport_start.saturating_add(self.snapshot.rows.saturating_sub(1)));
+            end_line.min(viewport_start.saturating_add(snapshot.lines.len().saturating_sub(1)));
         let start_row = visible_start.saturating_sub(viewport_start);
         let end_row = visible_end.saturating_sub(viewport_start);
-        let overlay_top = start_row as f32 * self.metrics.line_height_f32();
-        let overlay_bottom = (end_row + 1) as f32 * self.metrics.line_height_f32();
+        let overlay_top = y_offset + start_row as f32 * self.metrics.line_height_f32();
+        let overlay_bottom = y_offset + (end_row + 1) as f32 * self.metrics.line_height_f32();
         let actions_height = 22.0;
         let gap = 5.0;
         let viewport_height = f32::from(bounds.size.height);
@@ -4966,36 +4935,57 @@ edit:Some(self.render_terminal_context_submenu_trigger(
         })
     }
 
-    fn copy_command_block(&self, id: &str, part: CommandBlockCopy, cx: &mut Context<Self>) {
+    fn copy_command_block(&mut self, id: &str, part: CommandBlockCopy, cx: &mut Context<Self>) {
+        self.mark_window.pending_copy = None;
+        if !self.try_copy_command_block(id, part, cx) {
+            // Resolve the same ID once more after queued trim/close events.
+            self.mark_window.pending_copy = Some((id.to_owned(), part));
+            cx.notify();
+        }
+    }
+
+    fn try_copy_command_block(
+        &self,
+        id: &str,
+        part: CommandBlockCopy,
+        cx: &mut Context<Self>,
+    ) -> bool {
         // Resolve the physical range at click time, including output that
         // arrived or was reflowed while the menu was open.
         let Some(mark) = self.command_copy_target(Some(id)) else {
-            return;
+            return true;
         };
         let command = if part == CommandBlockCopy::Output {
             None
         } else {
-            let Some(command) = copyable_command(mark) else {
-                return;
+            let Some(command) = mark.copyable_command() else {
+                return true;
             };
             if part == CommandBlockCopy::Command {
                 cx.write_to_clipboard(ClipboardItem::new_string(command.to_owned()));
-                return;
+                return true;
             }
             Some(command)
         };
-        let mut text = self.terminal.lock().command_output_text(mark);
-        if let Some(command) = command {
-            // Reuse the output allocation even for a large folded block.
-            let mut prefix = zeroize::Zeroizing::new(String::with_capacity(command.len() + 1));
-            prefix.push_str(command);
-            if !text.is_empty() && !command.ends_with('\n') {
-                prefix.push('\n');
+        let mut adjusted;
+        let mark = if self.mark_window.origin == 0 {
+            mark
+        } else {
+            adjusted = mark.clone();
+            if !adjusted.trim_history(self.mark_window.origin) {
+                return true;
             }
-            text.reserve_exact(prefix.len());
-            text.insert_str(0, &prefix);
+            &adjusted
+        };
+        if let Some(text) = self
+            .try_render_session()
+            .and_then(|session| session.try_command_output(mark, command))
+        {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            true
+        } else {
+            false
         }
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
     }
 
     fn render_kitty_file_transmission_confirm(

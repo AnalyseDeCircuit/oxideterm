@@ -82,10 +82,51 @@ pub enum TerminalCommandMarkConfidence {
     Unknown,
 }
 
+/// Coordinates belong to the primary screen, not to the currently displayed page.
+#[derive(Clone, Debug)]
+pub struct CommandGrid {
+    identity: u64,
+    resize: u64,
+    cleared: u64,
+    evicted: usize,
+    // Only the parser owns a running ID. Once it closes, a queued UI
+    // "running" copy must not read through to the next prompt.
+    running: Option<std::sync::Weak<str>>,
+}
+
+impl PartialEq for CommandGrid {
+    fn eq(&self, other: &Self) -> bool {
+        self.identity == other.identity
+            && self.resize == other.resize
+            && self.cleared == other.cleared
+            && self.evicted == other.evicted
+    }
+}
+
+impl Eq for CommandGrid {}
+
+impl CommandGrid {
+    pub(crate) fn expired(&self) -> bool {
+        self.running
+            .as_ref()
+            .is_some_and(|id| id.strong_count() == 0)
+    }
+    pub(crate) fn capture<T: EventListener>(term: &Term<T>) -> Self {
+        Self {
+            identity: term.history_identity(),
+            resize: term.resize_generation(),
+            cleared: term.primary_grid().history_cleared(),
+            evicted: term.primary_scrolled_out_lines(),
+            running: None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TerminalCommandMark {
     pub command_id: String,
-    pub command: Option<String>,
+    pub command: Option<std::sync::Arc<str>>,
+    pub grid: Option<CommandGrid>,
     pub start_line: usize,
     pub command_line: usize,
     /// A clipped command still owns retained output, but no longer has an input row.
@@ -130,10 +171,47 @@ pub enum TerminalCommandMarkEvent {
 }
 
 impl TerminalCommandMark {
+    pub fn is_bookmark(&self) -> bool {
+        self.closed_by == Some(TerminalCommandMarkClosedBy::Manual) && self.command.is_none()
+    }
+
+    pub fn copyable_command(&self) -> Option<&str> {
+        if self.stale || self.confidence != TerminalCommandMarkConfidence::High {
+            return None;
+        }
+        self.command
+            .as_deref()
+            .filter(|text| !text.trim().is_empty())
+    }
+
+    // Keep stored positions in one increasing coordinate space until a reflow.
+    fn store_at_origin(&mut self, origin: usize) {
+        if origin == 0 {
+            return;
+        }
+        self.start_line += origin;
+        self.command_line += origin;
+        if let Some(end) = &mut self.end_line {
+            *end += origin;
+        }
+        for point in [&mut self.output_start, &mut self.output_end]
+            .into_iter()
+            .flatten()
+        {
+            point.line += origin;
+        }
+        if let Some(grid) = &mut self.grid {
+            grid.evicted = grid.evicted.wrapping_sub(origin);
+        }
+    }
+
     /// Rebase retained visual ranges without discarding the running command's identity.
     pub fn trim_history(&mut self, lines: usize) -> bool {
         if self.end_line.is_some_and(|end| end < lines) {
             return false;
+        }
+        if let Some(grid) = &mut self.grid {
+            grid.evicted = grid.evicted.wrapping_add(lines);
         }
         self.command_line_clipped |= self.command_line < lines;
         self.command_line = self.command_line.saturating_sub(lines);
@@ -181,7 +259,7 @@ struct ShellIntegrationState {
     command_start: Option<TerminalCommandPosition>,
     pending_command_text: Option<String>,
     pending_command_text_from_protocol: bool,
-    active_command_id: Option<String>,
+    active_command_id: Option<std::sync::Arc<str>>,
     active_start_line: Option<usize>,
     started_at: Option<u64>,
 }
@@ -209,7 +287,8 @@ impl Default for ShellIntegrationState {
 pub(crate) struct TerminalShellIntegration {
     capture_buffer: Vec<u8>,
     state: ShellIntegrationState,
-    marks: Vec<TerminalCommandMark>,
+    marks: std::collections::VecDeque<TerminalCommandMark>,
+    mark_origin: usize,
     reflow: reflow::ShellReflow,
 }
 
@@ -337,7 +416,23 @@ impl TerminalShellIntegration {
                         *handled = self.handle_osc_payload(term, payload, emit);
                     }
                     ShellEvent::HistoryTrimmed(trimmed) => {
-                        self.marks.retain_mut(|mark| mark.trim_history(trimmed));
+                        self.mark_origin += trimmed;
+                        // A running command can precede bookmarks inside its output.
+                        // Each expired entry is removed once, without rebasing survivors.
+                        while let Some(first) = self.marks.front() {
+                            let at = usize::from(!first.is_closed);
+                            if !self
+                                .marks
+                                .get(at)
+                                .and_then(|m| m.end_line)
+                                .is_some_and(|end| end < self.mark_origin)
+                            {
+                                break;
+                            }
+                            if let Some(old) = self.marks.remove(at) {
+                                self.reflow.forget(&old.command_id);
+                            }
+                        }
                         for position in
                             [&mut self.state.prompt_start, &mut self.state.command_start]
                         {
@@ -385,9 +480,11 @@ impl TerminalShellIntegration {
             .and_then(|command_id| {
                 self.marks
                     .iter_mut()
-                    .find(|mark| mark.command_id == command_id && !mark.is_closed)
+                    .rev()
+                    .find(|mark| mark.command_id == command_id.as_ref() && !mark.is_closed)
             })
             .map(|mark| {
+                mark.trim_history(self.mark_origin);
                 mark.is_closed = true;
                 mark.closed_by = Some(TerminalCommandMarkClosedBy::TerminalReset);
                 mark.output_confidence = TerminalCommandMarkConfidence::Unknown;
@@ -408,6 +505,7 @@ impl TerminalShellIntegration {
         }
 
         self.marks.clear();
+        self.mark_origin = 0;
         self.reflow.clear_anchors();
         self.state.lifecycle = ShellIntegrationLifecycleState::Closed;
         self.state.secondary_prompt = false;
@@ -432,9 +530,14 @@ impl TerminalShellIntegration {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn command_marks(&self) -> Vec<TerminalCommandMark> {
-        self.marks.clone()
+        self.marks
+            .iter()
+            .filter_map(|stored| {
+                let mut mark = stored.clone();
+                mark.trim_history(self.mark_origin).then_some(mark)
+            })
+            .collect()
     }
 
     fn handle_osc_payload<T: EventListener>(
@@ -518,8 +621,17 @@ impl TerminalShellIntegration {
             && self.state.active_command_id.is_some()
             && self
                 .marks
-                .last()
-                .is_some_and(|mark| mark.output_start.is_some_and(|start| position < start))
+                .iter()
+                .rev()
+                .find(|mark| {
+                    Some(mark.command_id.as_str()) == self.state.active_command_id.as_deref()
+                })
+                .is_some_and(|mark| {
+                    mark.output_start.is_some_and(|start| {
+                        (position.line + self.mark_origin, position.column)
+                            < (start.line, start.column)
+                    })
+                })
         {
             return true;
         }
@@ -702,7 +814,8 @@ impl TerminalShellIntegration {
                         },
                     )
                 };
-                let mark = self.create_shell_integrated_mark(
+                let mut mark = self.create_shell_integrated_mark(
+                    CommandGrid::capture(term),
                     command,
                     start_line,
                     command_line,
@@ -711,7 +824,12 @@ impl TerminalShellIntegration {
                         column: event.col,
                     },
                 );
-                self.state.active_command_id = Some(mark.command_id.clone());
+                let active = std::sync::Arc::from(mark.command_id.as_str());
+                if let Some(grid) = &mut mark.grid {
+                    grid.running = Some(std::sync::Arc::downgrade(&active));
+                }
+                self.store_mark(&mark);
+                self.state.active_command_id = Some(active);
                 self.state.active_start_line = Some(start_line);
                 self.state.prompt_start = None;
                 command_events.push(TerminalCommandMarkEvent::Created(mark));
@@ -765,6 +883,7 @@ impl TerminalShellIntegration {
 
     fn create_shell_integrated_mark(
         &mut self,
+        grid: CommandGrid,
         command: Option<String>,
         start_line: usize,
         command_line: usize,
@@ -774,9 +893,10 @@ impl TerminalShellIntegration {
         static NEXT_COMMAND: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let sequence = NEXT_COMMAND.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let now = now_millis();
-        let mark = TerminalCommandMark {
+        TerminalCommandMark {
             command_id: format!("term-cmd-{now}-{sequence}"),
-            command,
+            command: command.map(Into::into),
+            grid: Some(grid),
             start_line,
             command_line: command_line.max(start_line),
             command_line_clipped: false,
@@ -794,12 +914,22 @@ impl TerminalShellIntegration {
             stale: false,
             started_at: self.state.started_at.unwrap_or(now),
             finished_at: None,
-        };
-        self.marks.push(mark.clone());
-        if self.marks.len() > MAX_MARKS {
-            self.marks.drain(0..self.marks.len() - MAX_MARKS);
         }
-        mark
+    }
+
+    fn store_mark(&mut self, mark: &TerminalCommandMark) {
+        if self.marks.len() == MAX_MARKS {
+            // Bookmarks may outnumber the ring while a long command is running.
+            let running = self.marks.front().is_some_and(|old| {
+                self.state.active_command_id.as_deref() == Some(old.command_id.as_str())
+            });
+            if let Some(old) = self.marks.remove(usize::from(running)) {
+                self.reflow.forget(&old.command_id);
+            }
+        }
+        let mut stored = mark.clone();
+        stored.store_at_origin(self.mark_origin);
+        self.marks.push_back(stored);
     }
 
     fn close_active_mark_before(
@@ -827,7 +957,12 @@ impl TerminalShellIntegration {
         let mark = self
             .marks
             .iter_mut()
-            .find(|mark| mark.command_id == command_id && !mark.is_closed)?;
+            .rev()
+            .find(|mark| mark.command_id == command_id.as_ref() && !mark.is_closed)?;
+        if let Some(grid) = &mut mark.grid {
+            grid.running = None;
+        }
+        mark.trim_history(self.mark_origin);
         mark.is_closed = true;
         mark.closed_by = Some(closed_by);
         let valid_range = mark.output_start.is_some_and(|start| boundary >= start);
@@ -843,7 +978,9 @@ impl TerminalShellIntegration {
         mark.finished_at = Some(now);
         mark.duration_ms = Some(now.saturating_sub(mark.started_at));
         self.state.active_start_line = None;
-        Some(mark.clone())
+        let closed = mark.clone();
+        mark.store_at_origin(self.mark_origin);
+        Some(closed)
     }
 }
 
@@ -1040,7 +1177,10 @@ pub(crate) fn cursor_position<T: EventListener>(term: &Term<T>) -> TerminalComma
     }
 }
 
-fn prompt_block_start_line<T: EventListener>(term: &Term<T>, command_line: usize) -> usize {
+pub(crate) fn prompt_block_start_line<T: EventListener>(
+    term: &Term<T>,
+    command_line: usize,
+) -> usize {
     if !is_likely_prompt_input_line(&line_text(term, command_line)) {
         return command_line;
     }
@@ -1068,6 +1208,7 @@ fn extract_command_from_visible_buffer<T: EventListener>(
         output_start,
         MAX_COMMAND_TEXT_LENGTH,
         MAX_COMMAND_TEXT_LENGTH + 1,
+        None,
     ))
 }
 
@@ -1077,16 +1218,25 @@ pub(crate) fn text_between_positions<T: EventListener>(
     end: TerminalCommandPosition,
     max_lines: usize,
     max_bytes: usize,
+    prefix: Option<&str>,
 ) -> String {
+    let mut text = String::new();
+    if let Some(command) = prefix {
+        text.push_str(command);
+    }
     if end <= start {
-        return String::new();
+        return text;
     }
     let scrollback = term.total_lines().saturating_sub(term.screen_lines());
     let last_line = end
         .line
         .saturating_sub(usize::from(end.column == 0))
         .min(term.total_lines().saturating_sub(1));
-    let mut text = String::new();
+    let prefix_len = text.len();
+    if prefix_len > 0 && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    let output_start = text.len();
     for line in start.line..=last_line {
         if line - start.line >= max_lines || text.len() >= max_bytes {
             break;
@@ -1098,37 +1248,34 @@ pub(crate) fn text_between_positions<T: EventListener>(
         } else {
             term.columns()
         };
-        let mut segment = Zeroizing::new(String::new());
+        let segment = text.len();
         for cell in row.iter().take(last_col).skip(first_col) {
-            if cell
-                .flags
-                .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
-            {
+            if cell.flags.intersects(
+                Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER | Flags::MULTI_SPACER,
+            ) {
                 continue;
             }
-            segment.push(if cell.c == '\0' { ' ' } else { cell.c });
-            for ch in cell.zerowidth().into_iter().flatten() {
-                segment.push(*ch);
+            let base = if cell.c == '\0' { ' ' } else { cell.c };
+            for ch in std::iter::once(base).chain(cell.zerowidth().into_iter().flatten().copied()) {
+                if text.len() + ch.len_utf8() > max_bytes {
+                    return text;
+                }
+                text.push(ch);
             }
         }
         let wrapped = row
             .cell(oxideterm_terminal_engine::index::Column(term.columns() - 1))
             .flags
             .contains(Flags::WRAPLINE);
-        let segment = if wrapped {
-            segment.as_str()
-        } else {
-            segment.trim_end()
-        };
-        for ch in segment.chars() {
-            if text.len() + ch.len_utf8() > max_bytes {
-                return text;
-            }
-            text.push(ch);
+        if !wrapped {
+            text.truncate(segment + text[segment..].trim_end().len());
         }
         if line < last_line && !wrapped && text.len() < max_bytes {
             text.push('\n');
         }
+    }
+    if text.len() == output_start {
+        text.truncate(prefix_len);
     }
     text
 }
@@ -1146,10 +1293,9 @@ pub(crate) fn line_text<T: EventListener>(term: &Term<T>, absolute_line: usize) 
     let row = &grid[Line(line)];
     let mut text = String::new();
     for cell in row.iter().take(term.columns()) {
-        if cell
-            .flags
-            .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
-        {
+        if cell.flags.intersects(
+            Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER | Flags::MULTI_SPACER,
+        ) {
             continue;
         }
         text.push(if cell.c == '\0' { ' ' } else { cell.c });
@@ -1157,7 +1303,8 @@ pub(crate) fn line_text<T: EventListener>(term: &Term<T>, absolute_line: usize) 
             text.push(*ch);
         }
     }
-    text.trim_end().to_string()
+    text.truncate(text.trim_end().len());
+    text
 }
 
 fn is_likely_prompt_input_line(text: &str) -> bool {

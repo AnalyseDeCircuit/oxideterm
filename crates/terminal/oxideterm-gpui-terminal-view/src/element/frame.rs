@@ -338,7 +338,7 @@ impl<H: 'static> TerminalElement<H> {
             &self.command_marks,
             self.selected_command_mark_id.as_deref(),
             self.hovered_command_mark_id.as_deref(),
-            &self.collapsed_commands,
+            self.collapsed_commands.ids(),
             &self.fold_rotations,
         );
         let mut images = self
@@ -678,14 +678,8 @@ impl<H: 'static> TerminalElement<H> {
             .hash(&mut hasher);
         self.selected_command_mark_id.hash(&mut hasher);
         self.hovered_command_mark_id.hash(&mut hasher);
-        self.collapsed_commands.len().hash(&mut hasher);
-        let mut collapsed_acc = 0u64;
-        for id in &self.collapsed_commands {
-            let mut item_hasher = new_cache_key_hasher();
-            id.hash(&mut item_hasher);
-            collapsed_acc = collapsed_acc.wrapping_add(item_hasher.finish());
-        }
-        collapsed_acc.hash(&mut hasher);
+        self.collapsed_commands.ids().len().hash(&mut hasher);
+        self.collapsed_commands.digest.hash(&mut hasher);
         self.fold_rotations.len().hash(&mut hasher);
         let mut rotation_acc = 0u64;
         for (id, rotation) in &self.fold_rotations {

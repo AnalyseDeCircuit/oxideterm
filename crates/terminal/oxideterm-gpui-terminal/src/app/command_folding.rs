@@ -7,10 +7,20 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Default)]
 struct FoldedOutput {
-    command_id: String,
+    command_id: SharedString,
     lines: Range<usize>,
+    header: usize,
+    visible_start: usize,
+    exit_code: Option<i32>,
+    label: std::cell::OnceCell<(SharedString, SharedString)>,
+}
+
+struct FoldScroll {
+    anchor: usize,
+    row: usize,
+    clear_selection: bool,
 }
 
 struct ExpandFoldHighlight {
@@ -45,6 +55,9 @@ impl FoldMarkerRotation {
 struct FoldedMatches {
     source: std::sync::Weak<[TerminalSearchMatch]>,
     history: usize,
+    markers: Arc<[i32]>,
+    viewport: Range<usize>,
+    indices: Vec<usize>,
     hits: Arc<[TerminalSearchMatch]>,
 }
 
@@ -54,6 +67,9 @@ pub(super) struct CommandFolding {
     // Pane-local presentation state; the emulator, recording and copied output stay intact.
     collapsed: HashSet<String>,
     ranges: Vec<FoldedOutput>,
+    pub(super) active: oxideterm_gpui_terminal_view::element::CollapsedCommands,
+    pending: Option<FoldScroll>,
+    pub(super) select_all: bool,
     valid_line_counts: Range<usize>,
     snapshot: Option<TerminalSnapshot>,
     fold_epochs: HashMap<String, u64>,
@@ -72,26 +88,79 @@ impl CommandFolding {
         self.snapshot.as_ref()
     }
 
-    pub(super) fn visible_line(&self, physical: usize) -> usize {
-        let mut removed = 0;
-        for fold in &self.ranges {
-            if physical <= fold.lines.start {
-                break;
-            }
-            removed += physical.min(fold.lines.end - 1) - fold.lines.start;
+    pub(super) fn invalidate_labels(&mut self) {
+        for fold in &mut self.ranges {
+            fold.label.take();
         }
-        physical.saturating_sub(removed)
     }
 
-    fn physical_line(&self, visible: usize) -> usize {
-        let mut physical = visible;
-        for fold in &self.ranges {
-            if physical <= fold.lines.start {
-                break;
-            }
-            physical += fold.lines.len() - 1;
+    pub(super) fn visible_line(&self, physical: usize) -> usize {
+        let count = self
+            .ranges
+            .partition_point(|fold| fold.lines.start <= physical);
+        if count == 0 {
+            return physical;
         }
-        physical
+        let fold = &self.ranges[count - 1];
+        fold.visible_start + physical.saturating_sub(fold.lines.end - 1)
+    }
+
+    pub(super) fn physical_line(&self, visible: usize) -> usize {
+        let count = self
+            .ranges
+            .partition_point(|fold| fold.visible_start < visible);
+        if count == 0 {
+            return visible;
+        }
+        let fold = &self.ranges[count - 1];
+        fold.lines.end - 1 + (visible - fold.visible_start)
+    }
+
+    // Empty intervals stand for summary rows. All other intervals are contiguous grid rows.
+    fn spans(
+        &self,
+        viewport: Range<usize>,
+        total: usize,
+    ) -> impl Iterator<Item = Range<usize>> + '_ {
+        let mut index = self
+            .ranges
+            .partition_point(|fold| fold.visible_start < viewport.start);
+        let mut physical = self.physical_line(viewport.start);
+        let mut left = viewport.len();
+        std::iter::from_fn(move || {
+            if left == 0 || physical >= total {
+                return None;
+            }
+            let start = physical;
+            let next = self.ranges.get(index);
+            if let Some(fold) = next
+                && start == fold.lines.start
+            {
+                physical = fold.lines.end;
+                index += 1;
+                left -= 1;
+                return Some(start..start);
+            }
+            physical = next.map_or(total, |f| f.lines.start).min(start + left);
+            left -= physical - start;
+            Some(start..physical)
+        })
+    }
+
+    pub(super) fn hidden_selection_lines(
+        &self,
+        history: usize,
+        start: i32,
+        end: i32,
+    ) -> Vec<Range<i32>> {
+        let first = (history as i64 + i64::from(start)).max(0) as usize;
+        let last = (history as i64 + i64::from(end)).max(0) as usize;
+        let index = self.ranges.partition_point(|f| f.lines.end <= first);
+        self.ranges[index..]
+            .iter()
+            .take_while(|f| f.lines.start <= last)
+            .map(|f| f.lines.start as i32 - history as i32..f.lines.end as i32 - history as i32)
+            .collect()
     }
 
     fn history(&self, snapshot: &TerminalSnapshot) -> usize {
@@ -112,7 +181,11 @@ impl CommandFolding {
 
 impl TerminalPane {
     pub(super) fn collapsed_command_ids(&self) -> HashSet<String> {
-        self.command_folding.collapsed.clone()
+        self.command_folding
+            .ranges
+            .iter()
+            .map(|fold| fold.command_id.to_string())
+            .collect()
     }
 
     pub(super) fn advance_command_fold_animations(&mut self, now: Instant) -> bool {
@@ -149,7 +222,7 @@ impl TerminalPane {
         top: usize,
     ) -> Option<(usize, usize)> {
         self.foldable_output(mark)?;
-        let visible_start = self.command_folding.visible_line(mark.start_line);
+        let visible_start = self.command_folding.visible_line(self.mark_start(mark));
         let end_line = self.selectable_command_mark_end_line(mark);
         let visible_end = self
             .command_folding
@@ -163,21 +236,24 @@ impl TerminalPane {
         let end_row = visible_end.min(viewport_end).saturating_sub(top);
         Some((start_row, end_row))
     }
+}
 
+impl TerminalPane {
     pub(super) fn render_command_gutter_controls(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         if !self.preferences.command_folding_enabled
+            || self.long_line_view_enabled()
+            || self.render_transport.tmux.is_some()
             || !self.command_actions_available(self.render_mode)
         {
             return Vec::new();
         }
-        let offset = self.smooth_scroll_display_offset();
-        let base = offset.ceil() as usize;
-        let top = self.visible_scroll_history().saturating_sub(base);
+        let (snapshot, y_offset) = self.painted_viewport();
+        let top = snapshot
+            .scrollback_lines
+            .saturating_sub(snapshot.display_offset);
         let line_height = self.metrics.line_height_f32();
-        let y_offset = (offset - base as f32) * line_height;
         let gutter_width = self.command_mark_gutter_width();
-        self.command_marks
-            .iter()
+        self.marks_overlapping(self.physical_mark_window(snapshot))
             .filter_map(|mark| {
                 let (start_row, end_row) = self.command_gutter_visible_rows(mark, top)?;
                 let row_count = end_row - start_row + 1;
@@ -209,6 +285,7 @@ impl TerminalPane {
 
     pub(super) fn command_actions_available(&self, mode: TermMode) -> bool {
         !self.command_reflow_pending
+            && self.render_transport.tmux.is_none()
             && self.last_pty_resize.is_none_or(|(cols, rows, _, _)| {
                 (self.snapshot.cols, self.snapshot.rows) == (cols, rows)
             })
@@ -217,15 +294,21 @@ impl TerminalPane {
 
     fn foldable_output(&self, mark: &TerminalCommandMark) -> Option<Range<usize>> {
         if self.long_line_view_enabled()
+            || self.render_transport.tmux.is_some()
             || !self.preferences.command_folding_enabled
             || !self.command_actions_available(self.render_mode)
         {
             return None;
         }
+        let origin = self.mark_window.origin;
+        if mark.command_line < origin {
+            return None;
+        }
         crate::terminal_view::command_mark_foldable_range(
             mark,
-            self.snapshot.scrollback_lines + self.snapshot.rows,
+            origin + self.snapshot.scrollback_lines + self.snapshot.rows,
         )
+        .map(|lines| lines.start - origin..lines.end - origin)
     }
 
     pub(super) fn command_fold_action(&self, id: &str) -> Option<String> {
@@ -242,7 +325,34 @@ impl TerminalPane {
         })
     }
 
+    pub(super) fn trim_fold_origin(&mut self, lines: usize) {
+        let folding = &mut self.command_folding;
+        if let Some(pending) = &mut folding.pending {
+            pending.anchor = pending.anchor.saturating_sub(lines);
+        }
+        if folding.collapsed.is_empty() {
+            return;
+        }
+        if folding.valid_line_counts.end == usize::MAX
+            && folding.ranges.len() == folding.collapsed.len()
+            && folding.ranges.iter().all(|fold| fold.header >= lines)
+        {
+            for fold in &mut folding.ranges {
+                fold.header -= lines;
+                fold.lines.start -= lines;
+                fold.lines.end -= lines;
+                fold.visible_start -= lines;
+            }
+            folding.valid_line_counts.start = folding.valid_line_counts.start.saturating_sub(lines);
+        } else {
+            folding.valid_line_counts = 0..0;
+        }
+        folding.release_snapshot();
+        self.smooth_scroll_snapshot_cache = None;
+    }
+
     pub(super) fn command_marks_changed(&mut self) {
+        self.mark_window.index.take();
         self.command_marks_render_cache_dirty = true;
         self.command_folding.valid_line_counts = 0..0;
     }
@@ -257,6 +367,7 @@ impl TerminalPane {
         for mark in &self.command_marks {
             if mark.stale
                 || mark.command_line_clipped
+                || mark.command_line < self.mark_window.origin
                 || !folding.collapsed.contains(&mark.command_id)
             {
                 continue;
@@ -266,15 +377,18 @@ impl TerminalPane {
             else {
                 continue;
             };
+            let lines = lines.start - self.mark_window.origin..lines.end - self.mark_window.origin;
             if lines.end > total {
                 valid.end = valid.end.min(lines.end);
                 continue;
             }
             valid.start = valid.start.max(lines.end);
-            ranges.push(FoldedOutput {
-                command_id: mark.command_id.clone(),
+            ranges.push((
+                mark.command_id.as_str(),
                 lines,
-            });
+                mark.exit_code,
+                mark.command_line - self.mark_window.origin,
+            ));
         }
         folding.valid_line_counts = valid;
         folding
@@ -284,40 +398,67 @@ impl TerminalPane {
             .fold_epochs
             .retain(|id, _| folding.collapsed.contains(id));
 
-        ranges.sort_by_key(|fold| (fold.lines.start, std::cmp::Reverse(fold.lines.end)));
+        ranges.sort_by_key(|(_, lines, _, _)| (lines.start, std::cmp::Reverse(lines.end)));
         let mut end = 0;
-        ranges.retain(|fold| {
-            if fold.lines.start < end {
+        ranges.retain(|(_, lines, _, _)| {
+            if lines.start < end {
                 return false;
             }
-            end = fold.lines.end;
+            end = lines.end;
             true
         });
-        if folding.ranges == ranges {
+        if folding.ranges.len() == ranges.len()
+            && folding
+                .ranges
+                .iter()
+                .zip(&ranges)
+                .all(|(old, (id, lines, exit, header))| {
+                    old.command_id.as_str() == *id
+                        && old.lines == *lines
+                        && old.exit_code == *exit
+                        && old.header == *header
+                })
+        {
             return false;
         }
-        folding.ranges = ranges;
-        folding.search = None;
-        self.smooth_scroll_snapshot_cache = None;
-        self.command_marks_render_cache_dirty = true;
+        let mut removed = 0;
+        folding.ranges.clear();
+        folding
+            .ranges
+            .extend(ranges.into_iter().map(|(id, lines, exit_code, header)| {
+                let visible_start = lines.start - removed;
+                removed += lines.len() - 1;
+                FoldedOutput {
+                    command_id: id.to_owned().into(),
+                    header,
+                    lines,
+                    visible_start,
+                    exit_code,
+                    label: Default::default(),
+                }
+            }));
         true
     }
 
-    pub(super) fn refresh_command_folding(&mut self) {
-        if !self.preferences.command_folding_enabled {
-            return;
-        }
-        if self.command_reflow_pending
+    fn mapping_changed(&mut self) {
+        self.command_folding.active = self.collapsed_command_ids().into();
+        self.command_folding.release_snapshot();
+        self.smooth_scroll_snapshot_cache = None;
+        self.command_marks_render_cache_dirty = true;
+    }
+
+    fn refresh_fold_index(&mut self) {
+        if !self.preferences.command_folding_enabled
+            || self.command_reflow_pending
+            || self.render_transport.tmux.is_some()
             || self.long_line_view_enabled()
             || self.command_folding.collapsed.is_empty()
         {
-            if !self.command_folding.ranges.is_empty() {
-                self.smooth_scroll_snapshot_cache = None;
-                self.command_marks_render_cache_dirty = true;
+            if self.folding_active() {
+                self.command_folding.ranges.clear();
+                self.mapping_changed();
             }
             self.command_folding.valid_line_counts = 0..0;
-            self.command_folding.ranges.clear();
-            self.command_folding.release_snapshot();
             return;
         }
         let total = if self.command_actions_available(self.render_mode) {
@@ -325,10 +466,69 @@ impl TerminalPane {
         } else {
             0
         };
-        let changed = !self.command_folding.valid_line_counts.contains(&total)
-            && self.rebuild_fold_ranges(total);
-        if !changed
-            && self
+        if !self.command_folding.valid_line_counts.contains(&total)
+            && self.rebuild_fold_ranges(total)
+        {
+            self.mapping_changed();
+        }
+    }
+
+    pub(super) fn pending_fold_offset(&self) -> Option<usize> {
+        let request = self.command_folding.pending.as_ref()?;
+        let top = self
+            .command_folding
+            .visible_line(request.anchor)
+            .saturating_sub(request.row);
+        Some(self.visible_scroll_history().saturating_sub(top))
+    }
+
+    pub(super) fn scroll_fold_to_offset(&mut self, offset: usize) {
+        let top = self.visible_scroll_history().saturating_sub(offset);
+        self.request_fold_scroll(self.command_folding.physical_line(top), 0, false);
+    }
+
+    pub(super) fn request_fold_scroll(&mut self, anchor: usize, row: usize, clear_selection: bool) {
+        let clear_selection = clear_selection
+            || self
+                .command_folding
+                .pending
+                .as_ref()
+                .is_some_and(|p| p.clear_selection);
+        self.command_folding.pending = Some(FoldScroll {
+            anchor,
+            row,
+            clear_selection,
+        });
+        self.refresh_command_folding();
+    }
+
+    pub(super) fn refresh_command_folding(&mut self) {
+        self.refresh_fold_index();
+        if let Some(request) = &self.command_folding.pending {
+            if self.long_line_view_enabled()
+                || self.render_transport.tmux.is_some()
+                || !self.command_actions_available(self.render_mode)
+            {
+                self.command_folding.pending = None;
+                return;
+            }
+            let offset =
+                self.physical_scroll_offset(self.pending_fold_offset().unwrap_or_default());
+            let read = self.try_render_session().and_then(|session| {
+                session.try_fold_scroll(&self.snapshot, offset, request.clear_selection)
+            });
+            if let Some((snapshot, selection, mode)) = read {
+                self.command_folding.pending = None;
+                self.render_mode = mode;
+                self.snapshot_dirty = false;
+                self.snapshot = self.stamp_snapshot_with_selection(snapshot, selection);
+                self.refresh_fold_index();
+            } else {
+                self.snapshot_dirty = true;
+            }
+        }
+        if !self.folding_active()
+            || self
                 .command_folding
                 .snapshot
                 .as_ref()
@@ -336,23 +536,41 @@ impl TerminalPane {
         {
             return;
         }
-        self.command_folding.snapshot = if self.command_folding.ranges.is_empty() {
-            None
+        if let Some(frame) = self.folded_snapshot(self.visible_scroll_offset(), self.snapshot.rows)
+        {
+            self.command_folding.snapshot = Some(frame);
         } else {
-            self.folded_snapshot(
-                self.command_folding.offset(&self.snapshot),
-                self.snapshot.rows,
-            )
-        };
-        if !self.command_folding.ranges.is_empty() && self.command_folding.snapshot.is_none() {
-            // A background parser moved the buffer during segment reads. Render the
-            // coherent original frame and refresh, rather than hiding unrelated rows.
-            self.command_folding.search = None;
-            self.command_folding.ranges.clear();
-            self.command_folding.valid_line_counts = 0..0;
-            self.command_marks_render_cache_dirty = true;
+            // Never combine a new grid with an old mapping. A busy parser can
+            // leave the previous complete frame on screen until the retry.
+            if !self.command_folding.snapshot.as_ref().is_some_and(|old| {
+                old.cols == self.snapshot.cols
+                    && old.rows == self.snapshot.rows
+                    && old.scrollback_lines == self.visible_scroll_history()
+                    && old.display_offset == self.visible_scroll_offset()
+            }) {
+                self.command_folding.ranges.clear();
+                self.command_folding.valid_line_counts = 0..0;
+                self.mapping_changed();
+            }
             self.snapshot_dirty = true;
         }
+    }
+
+    pub(super) fn painted_viewport(&self) -> (&TerminalSnapshot, f32) {
+        let snapshot = self.displayed_snapshot();
+        if self.settings.smooth_scroll && !self.long_line_view_active() {
+            let offset = self.smooth_scroll_display_offset();
+            let base = offset.ceil() as usize;
+            let y = (offset - base as f32) * self.metrics.line_height_f32();
+            if let Some(cache) = &self.smooth_scroll_snapshot_cache
+                && cache.source_generation == self.snapshot.generation
+                && cache.display_offset == base
+                && cache.rows == snapshot.rows + usize::from(y.abs() > f32::EPSILON)
+            {
+                return (&cache.snapshot, y);
+            }
+        }
+        (snapshot, 0.0)
     }
 
     pub(super) fn displayed_snapshot(&self) -> &TerminalSnapshot {
@@ -401,103 +619,128 @@ impl TerminalPane {
         let offset = offset.min(history);
         let top = history - offset;
         let total = self.snapshot.scrollback_lines + self.snapshot.rows;
-        let mut result = self.snapshot.clone();
-        result.lines.clear();
-        result.row_reuse = None;
-        result.logical_context.clear();
-        result.images.clear();
-        result.scrollback_lines = history;
-        result.display_offset = offset;
+        let mut result = TerminalSnapshot {
+            lines: Default::default(),
+            row_reuse: None,
+            logical_context: Vec::new(),
+            images: Vec::new(),
+            scrollback_lines: history,
+            display_offset: offset,
+            ..self.snapshot
+        };
         let cursor = self.absolute_cursor_line();
         result.cursor_row = map
             .visible_line(cursor)
             .checked_sub(top)
             .unwrap_or(usize::MAX);
-        let mut visible = top;
-        while result.lines.len() < rows {
-            let physical = map.physical_line(visible);
-            if physical >= total {
-                break;
-            }
-            if map.ranges.iter().any(|fold| fold.lines.start == physical) {
-                let mut row = self
-                    .snapshot
-                    .lines
-                    .first()
-                    .cloned()
-                    .expect("terminal has rows");
-                row.cells = Arc::new(Vec::new());
-                row.line_id = 0;
-                row.source_id = 0;
-                row.wrapped = false;
-                row.active_input = false;
-                row.absolute_line = visible as i64 - history as i64;
+        let raw_top = self
+            .snapshot
+            .scrollback_lines
+            .saturating_sub(self.snapshot.display_offset);
+        let raw = raw_top..raw_top + self.snapshot.lines.len();
+        let spans = || {
+            map.spans(top..top + rows, total).flat_map(|span| {
+                let mut from = span.start;
+                let mut summary = span.is_empty();
+                std::iter::from_fn(move || {
+                    if std::mem::take(&mut summary) {
+                        return Some(from..from);
+                    }
+                    if from >= span.end {
+                        return None;
+                    }
+                    let start = from;
+                    from = if from < raw.start {
+                        raw.start.min(span.end)
+                    } else if from < raw.end {
+                        raw.end.min(span.end)
+                    } else {
+                        span.end
+                    };
+                    Some(start..from)
+                })
+            })
+        };
+        let gaps: Vec<_> = spans()
+            .filter(|s| !s.is_empty() && !raw.contains(&s.start))
+            .collect();
+        let mut fetched = if gaps.is_empty() {
+            None
+        } else {
+            Some(
+                self.try_render_session()?
+                    .try_fold_gaps(&self.snapshot, &gaps)?,
+            )
+        };
+        let mut fetched_rows = fetched
+            .as_mut()
+            .map(|s| std::mem::take(&mut s.lines).into_iter());
+        result.lines.reserve(rows.min(total));
+        for span in spans() {
+            let physical = span.start;
+            if span.is_empty() {
+                let mut row = oxideterm_terminal::TerminalRow {
+                    cells: Default::default(),
+                    line_id: 0,
+                    source_id: 0,
+                    wrapped: false,
+                    active_input: false,
+                    absolute_line: (top + result.lines.len()) as i64 - history as i64,
+                    hints: Default::default(),
+                    signature: 0,
+                    timestamp_signature: None,
+                };
                 row.refresh_signature();
                 result.lines.push(row);
-                visible += 1;
                 continue;
             }
-            let next_fold = map
-                .ranges
-                .iter()
-                .find(|fold| fold.lines.start > physical)
-                .map_or(total, |fold| fold.lines.start);
-            let count = (next_fold - physical).min(rows - result.lines.len());
-            // Read contiguous visible segments only, never materialize hidden scrollback.
-            let raw_top = self
-                .snapshot
-                .scrollback_lines
-                .saturating_sub(self.snapshot.display_offset);
-            let segment =
-                if physical >= raw_top && physical + count <= raw_top + self.snapshot.lines.len() {
-                    self.snapshot.clone()
-                } else {
-                    let display_offset = self.snapshot.scrollback_lines.saturating_sub(physical);
-                    let skip = physical.saturating_sub(self.snapshot.scrollback_lines);
-                    self.try_render_session()?.snapshot_with_display_offset(
-                        display_offset,
-                        skip + count,
-                        Some(&self.snapshot),
-                    )
-                };
-            let segment_top = segment
-                .scrollback_lines
-                .saturating_sub(segment.display_offset);
-            if segment.scrollback_lines != self.snapshot.scrollback_lines
-                || segment.cols != self.snapshot.cols
-            {
-                return None;
-            }
-            let skip = physical.saturating_sub(segment_top);
-            for image in segment.images {
-                let first = segment_top + image.row;
-                let last = first + image.rows;
-                if first >= physical
-                    && first < physical + count
-                    && !map
-                        .ranges
-                        .iter()
-                        .any(|fold| first < fold.lines.end && last > fold.lines.start)
+            let count = span.len();
+            let before = result.lines.len();
+            let segment = if raw.contains(&physical) {
+                let start = physical - raw_top;
+                result
+                    .lines
+                    .extend(self.snapshot.lines[start..start + count].iter().cloned());
+                &self.snapshot
+            } else {
+                result.lines.extend(fetched_rows.as_mut()?.take(count));
+                fetched.as_ref()?
+            };
+            let lines = result.lines.get(before..before + count)?;
+            let segment_top = segment.scrollback_lines - segment.display_offset;
+            for source in &segment.images {
+                let first = segment_top + source.row;
+                if !span.contains(&first) {
+                    continue;
+                }
+                let next = map.ranges.partition_point(|fold| fold.lines.end <= first);
+                if map
+                    .ranges
+                    .get(next)
+                    .is_none_or(|fold| fold.lines.start >= first.saturating_add(source.rows))
                 {
-                    let mut image = image;
-                    image.row = map.visible_line(first).saturating_sub(top);
+                    let mut image = source.clone();
+                    image.row = before + (first - physical);
                     result.images.push(image);
                 }
             }
-            for context in &segment.logical_context {
-                let rows = context
+            let at = segment
+                .logical_context
+                .partition_point(|ctx| ctx.end_line < physical);
+            for context in segment.logical_context[at..]
+                .iter()
+                .take_while(|ctx| ctx.start_line < span.end)
+            {
+                let first = context.start_line.max(physical);
+                let last = (context.end_line + 1).min(span.end);
+                let Some(at) = context
                     .rows
                     .iter()
-                    .filter(|mapped| {
-                        segment
-                            .lines
-                            .iter()
-                            .skip(skip)
-                            .take(count)
-                            .any(|row| row.source_id == mapped.source_id)
-                    })
-                    .cloned()
-                    .collect::<Vec<_>>();
+                    .position(|mapped| mapped.source_id == lines[first - physical].source_id)
+                else {
+                    continue;
+                };
+                let rows = context.rows.get(at..at + last - first)?.to_vec();
                 if !rows.is_empty() {
                     result.logical_context.push(Arc::new(
                         oxideterm_terminal::TerminalLogicalContext {
@@ -517,15 +760,6 @@ impl TerminalPane {
                     ));
                 }
             }
-            let before = result.lines.len();
-            result
-                .lines
-                .extend(segment.lines.iter().skip(skip).take(count).cloned());
-            let added = result.lines.len() - before;
-            if added == 0 {
-                break;
-            }
-            visible += added;
         }
         if let Some(previous) = &self.command_folding.snapshot {
             reconcile_snapshot_line_ids_from_sources(
@@ -547,7 +781,7 @@ impl TerminalPane {
         if let Some(line) = self.logical_viewport().and_then(|view| view.rows.get(row)) {
             return line.absolute_line;
         }
-        let snapshot = self.displayed_snapshot();
+        let snapshot = self.painted_viewport().0;
         self.command_folding.physical_line(
             snapshot
                 .scrollback_lines
@@ -563,13 +797,7 @@ impl TerminalPane {
                 view.visual_to_physical(point.row, row.visible_col_start + point.col)?;
             return Some(TerminalGridPoint { line, col });
         }
-        (point.row
-            < self
-                .displayed_snapshot()
-                .lines
-                .len()
-                .min(self.snapshot.rows))
-        .then(|| TerminalGridPoint {
+        (point.row < self.painted_viewport().0.lines.len()).then(|| TerminalGridPoint {
             line: self.displayed_absolute_line(point.row) as i32
                 - self.snapshot.scrollback_lines as i32,
             col: point.col,
@@ -627,64 +855,107 @@ impl TerminalPane {
         self.command_folding.visible_line(physical) as i32 - self.visible_scroll_history() as i32
     }
 
-    pub(super) fn displayed_search_matches(
+    pub(super) fn folded_search_hits(
         &mut self,
-        matches: Arc<[TerminalSearchMatch]>,
-    ) -> Arc<[TerminalSearchMatch]> {
+        matches: &Arc<[TerminalSearchMatch]>,
+        snapshot: &TerminalSnapshot,
+    ) -> Option<(Arc<[TerminalSearchMatch]>, Option<usize>)> {
         if !self.folding_active() || matches.is_empty() {
             self.command_folding.search = None;
-            return matches;
+            return None;
         }
         let history = self.snapshot.scrollback_lines;
-        if let Some(cache) = &self.command_folding.search
-            && cache.history == history
-            && std::ptr::eq(cache.source.as_ptr(), Arc::as_ptr(&matches))
-        {
-            return cache.hits.clone();
+        let top = snapshot
+            .scrollback_lines
+            .saturating_sub(snapshot.display_offset);
+        let viewport = top..top + snapshot.lines.len();
+        let map = &mut self.command_folding;
+        if map.search.as_ref().is_none_or(|cache| {
+            cache.history != history || !std::ptr::eq(cache.source.as_ptr(), Arc::as_ptr(matches))
+        }) {
+            // The overview needs one position per result, not its column ranges.
+            let mut index = 0;
+            let markers = matches
+                .iter()
+                .map(|hit| {
+                    let line = (history as i64 + i64::from(hit.line)).max(0) as usize;
+                    while index < map.ranges.len() && map.ranges[index].lines.start <= line {
+                        index += 1;
+                    }
+                    let visible = if index == 0 {
+                        line
+                    } else {
+                        let f = &map.ranges[index - 1];
+                        f.visible_start + line.saturating_sub(f.lines.end - 1)
+                    };
+                    visible as i32 - snapshot.scrollback_lines as i32
+                })
+                .collect();
+            map.search = Some(Box::new(FoldedMatches {
+                source: Arc::downgrade(matches),
+                history,
+                markers,
+                viewport: 0..0,
+                indices: Vec::new(),
+                hits: Arc::default(),
+            }));
         }
-        let hits: Arc<[TerminalSearchMatch]> = matches
-            .iter()
-            .cloned()
-            .map(|mut found| {
-                found.ranges.retain(|range| {
-                    let physical = (self.snapshot.scrollback_lines as i64 + i64::from(range.line))
-                        .max(0) as usize;
-                    !self
-                        .command_folding
-                        .ranges
-                        .iter()
-                        .any(|fold| fold.lines.contains(&physical))
-                });
-                for range in &mut found.ranges {
-                    range.line = self.displayed_grid_line(range.line);
+        if map.search.as_ref()?.viewport != viewport {
+            let mut indices = Vec::new();
+            let mut hits = Vec::<TerminalSearchMatch>::new();
+            let mut row = 0i32;
+            for span in map.spans(viewport.clone(), history + self.snapshot.rows) {
+                if span.is_empty() {
+                    row += 1;
+                    continue;
                 }
-                found.line = self.displayed_grid_line(found.line);
-                found
-            })
-            .collect();
-        self.command_folding.search = Some(Box::new(FoldedMatches {
-            source: Arc::downgrade(&matches),
-            history,
-            hits: hits.clone(),
-        }));
-        hits
+                let first = span.start as i32 - history as i32;
+                let last = span.end as i32 - history as i32;
+                let from = matches
+                    .partition_point(|hit| hit.ranges.last().map_or(hit.line, |r| r.line) < first);
+                for (i, hit) in matches[from..]
+                    .iter()
+                    .take_while(|hit| hit.line < last)
+                    .enumerate()
+                {
+                    let begin = hit.ranges.partition_point(|r| r.line < first);
+                    for r in hit.ranges[begin..].iter().take_while(|r| r.line < last) {
+                        let line = row + (r.line - first);
+                        if indices.last() != Some(&(from + i)) {
+                            indices.push(from + i);
+                            hits.push(TerminalSearchMatch {
+                                line,
+                                start_col: r.start_col,
+                                end_col: r.end_col,
+                                ranges: Default::default(),
+                            });
+                        }
+                        let current = hits.last_mut()?;
+                        current.end_col = r.end_col;
+                        current
+                            .ranges
+                            .push(oxideterm_terminal::TerminalSearchRange { line, ..*r });
+                    }
+                }
+                row += span.len() as i32;
+            }
+            let cache = map.search.as_mut()?;
+            cache.viewport = viewport;
+            cache.indices = indices;
+            cache.hits = hits.into();
+        }
+        let cache = map.search.as_ref()?;
+        let selected = self
+            .selected_search_match
+            .and_then(|i| cache.indices.binary_search(&i).ok());
+        Some((cache.hits.clone(), selected))
     }
 
-    pub(super) fn displayed_command_mark(
-        &self,
-        mut mark: TerminalCommandMark,
-    ) -> TerminalCommandMark {
-        let map = &self.command_folding;
-        mark.start_line = map.visible_line(mark.start_line);
-        mark.command_line = map.visible_line(mark.command_line);
-        mark.end_line = mark.end_line.map(|line| map.visible_line(line));
-        for position in [&mut mark.output_start, &mut mark.output_end]
-            .into_iter()
-            .flatten()
-        {
-            position.line = map.visible_line(position.line);
-        }
-        mark
+    pub(super) fn folded_search_markers(&self) -> Option<Arc<[i32]>> {
+        self.command_folding
+            .search
+            .as_ref()
+            .map(|cache| cache.markers.clone())
     }
 
     pub(super) fn toggle_command_fold(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -707,12 +978,12 @@ impl TerminalPane {
         let collapsed_now = !was_collapsed;
         if collapsed_now
             && let Some(mark) = self.command_marks.iter().find(|mark| mark.command_id == id)
-            && anchor > mark.start_line
+            && anchor > self.mark_start(mark)
             && anchor <= self.selectable_command_mark_end_line(mark)
         {
             // When collapsing from the middle or bottom of a long output whose header
             // scrolled off-screen, anchor to the command header so it stays visible.
-            anchor = mark.start_line;
+            anchor = self.mark_start(mark);
         }
         if collapsed_now {
             self.command_folding.collapsed.insert(id.to_owned());
@@ -775,20 +1046,10 @@ impl TerminalPane {
         }
         self.clear_smooth_scroll_remainder();
         self.clear_terminal_interactions(cx);
-        self.set_selection(None);
-        self.refresh_command_folding();
-        let top = self
-            .command_folding
-            .visible_line(anchor)
-            .min(self.visible_scroll_history());
-        let offset = self.physical_scroll_offset(self.visible_scroll_history() - top);
-        let snapshot = {
-            let mut terminal = self.terminal.lock();
-            terminal.scroll_to_display_offset(offset);
-            terminal.snapshot_consuming_damage()
-        };
-        self.snapshot = self.stamp_snapshot(snapshot);
-        self.refresh_command_folding();
+        self.selection = None;
+        self.selection_highlight_cache = None;
+        self.command_folding.select_all = false;
+        self.request_fold_scroll(anchor, 0, true);
         cx.notify();
     }
 
@@ -796,69 +1057,64 @@ impl TerminalPane {
         let history = self.snapshot.scrollback_lines as i64;
         let line = (history + i64::from(found.line)).max(0) as usize;
         let folding = &mut self.command_folding;
-        for fold in &folding.ranges {
-            if fold.lines.contains(&line)
-                || found.ranges.iter().any(|range| {
-                    fold.lines
-                        .contains(&((history + i64::from(range.line)).max(0) as usize))
-                })
-            {
-                folding.collapsed.remove(&fold.command_id);
-                folding.fold_epochs.remove(&fold.command_id);
-                folding.valid_line_counts = 0..0;
-            }
+        let last = found
+            .ranges
+            .last()
+            .map_or(line, |r| (history + i64::from(r.line)).max(0) as usize);
+        let first = folding.ranges.partition_point(|f| f.lines.end <= line);
+        for fold in folding.ranges[first..]
+            .iter()
+            .take_while(|f| f.lines.start <= last)
+        {
+            folding.collapsed.remove(fold.command_id.as_str());
+            folding.fold_epochs.remove(fold.command_id.as_str());
+            folding.valid_line_counts = 0..0;
         }
-        self.refresh_command_folding();
     }
 
     pub(super) fn render_fold_summaries(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let snapshot = self.displayed_snapshot();
-        let offset = self.smooth_scroll_display_offset();
-        let base_offset = offset.ceil() as usize;
-        let top = snapshot.scrollback_lines.saturating_sub(base_offset);
-        let y_offset = (offset - base_offset as f32) * self.metrics.line_height_f32();
+        let (snapshot, y_offset) = self.painted_viewport();
+        let top = snapshot
+            .scrollback_lines
+            .saturating_sub(snapshot.display_offset);
         let line_height = self.metrics.line_height_f32();
         let tokens = &self.theme.tokens;
         let left_px =
             self.terminal_content_padding_x() - f32::from(self.horizontal_scroll_offset_px);
-        let mut elements: Vec<AnyElement> = self
-            .command_folding
-            .ranges
+        let ranges = &self.command_folding.ranges;
+        let first = ranges.partition_point(|fold| fold.visible_start < top);
+        let mut elements: Vec<AnyElement> = ranges[first..]
             .iter()
-            .filter_map(|fold| {
-                let row = self
-                    .command_folding
-                    .visible_line(fold.lines.start)
-                    .checked_sub(top)?;
-                if row > snapshot.rows {
-                    return None;
-                }
+            .take_while(|fold| fold.visible_start < top + snapshot.lines.len())
+            .map(|fold| {
+                let row = fold.visible_start - top;
                 let id = fold.command_id.clone();
-                let epoch = self
-                    .command_folding
-                    .fold_epochs
-                    .get(&id)
-                    .copied()
-                    .unwrap_or(0);
-                let labels = &self.preferences.command_selection_labels;
-                let mut label = self.preferences.i18n.t_count(
-                    "terminal.command_selection.folded_output",
-                    fold.lines.len() as u64,
-                );
-                let failure = self
-                    .command_marks
-                    .iter()
-                    .find(|mark| mark.command_id == id)
-                    .and_then(|mark| mark.exit_code)
-                    .filter(|code| *code != 0);
-                if let Some(code) = failure {
-                    label.push_str(" · ");
-                    label.push_str(
-                        &labels
-                            .folded_exit_code
-                            .replace("{{code}}", &code.to_string()),
+                let failure = fold.exit_code.filter(|code| *code != 0);
+                let (label, summary_id) = fold.label.get_or_init(|| {
+                    let epoch = self
+                        .command_folding
+                        .fold_epochs
+                        .get(id.as_str())
+                        .copied()
+                        .unwrap_or(0);
+                    let labels = &self.preferences.command_selection_labels;
+                    let mut label = self.preferences.i18n.t_count(
+                        "terminal.command_selection.folded_output",
+                        fold.lines.len() as u64,
                     );
-                }
+                    if let Some(code) = failure {
+                        label.push_str(" · ");
+                        label.push_str(
+                            &labels
+                                .folded_exit_code
+                                .replace("{{code}}", &code.to_string()),
+                        );
+                    }
+                    (
+                        label.into(),
+                        SharedString::from(format!("terminal-fold-summary-{epoch}-{id}")),
+                    )
+                });
                 let text_color = rgb(if failure.is_some() {
                     tokens.ui.error
                 } else {
@@ -869,7 +1125,6 @@ impl TerminalPane {
                 } else {
                     tokens.ui.text_secondary
                 });
-                let summary_id = SharedString::from(format!("terminal-fold-summary-{epoch}-{id}"));
                 let summary = div()
                     .h(self.metrics.line_height)
                     .line_height(self.metrics.line_height)
@@ -879,7 +1134,7 @@ impl TerminalPane {
                     .whitespace_nowrap()
                     .cursor_pointer()
                     .hover(move |style| style.text_color(hover_color))
-                    .child(label)
+                    .child(label.clone())
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, window, cx| {
@@ -889,16 +1144,19 @@ impl TerminalPane {
                         }),
                     );
                 let y = y_offset + row as f32 * line_height;
-                Some(
-                    div()
-                        .absolute()
-                        .left(px(left_px))
-                        .right_0()
-                        .top(px(y))
-                        .h(self.metrics.line_height)
-                        .child(fade_in(tokens, summary_id, summary, MotionDuration::Micro))
-                        .into_any_element(),
-                )
+                div()
+                    .absolute()
+                    .left(px(left_px))
+                    .right_0()
+                    .top(px(y))
+                    .h(self.metrics.line_height)
+                    .child(fade_in(
+                        tokens,
+                        summary_id.clone(),
+                        summary,
+                        MotionDuration::Micro,
+                    ))
+                    .into_any_element()
             })
             .collect();
 
@@ -911,7 +1169,7 @@ impl TerminalPane {
         {
             let visible_start = self.command_folding.visible_line(range.start);
             let visible_end = self.command_folding.visible_line(range.end - 1);
-            let viewport_end = top.saturating_add(snapshot.rows.saturating_sub(1));
+            let viewport_end = top.saturating_add(snapshot.lines.len().saturating_sub(1));
             if visible_end >= top && visible_start <= viewport_end {
                 let start_row = visible_start.max(top) - top;
                 let end_row = visible_end.min(viewport_end) - top;
@@ -959,7 +1217,8 @@ pub(super) mod tests {
     pub(in crate::app) fn foldable_mark(id: &str) -> TerminalCommandMark {
         TerminalCommandMark {
             command_id: id.to_string(),
-            command: Some("ls -la".to_string()),
+            command: Some("ls -la".into()),
+            grid: None,
             start_line: 0,
             command_line: 0,
             command_line_clipped: false,
@@ -1212,6 +1471,7 @@ mod semantic_context_tests {
             pane.command_folding.ranges = vec![FoldedOutput {
                 command_id: "hidden-output".into(),
                 lines: 0..2,
+                ..Default::default()
             }];
             let folded = pane.folded_snapshot(0, 8).unwrap();
             assert!(folded.logical_context_for_row(0).is_none());
