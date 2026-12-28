@@ -145,13 +145,19 @@ impl Options {
             active: self.color.is_none(),
         });
         for (index, color) in TabColor::ALL.into_iter().enumerate() {
+            let active = self.color == Some(color);
             items.push(SubmenuItem {
                 label: i.t(color.label_key()),
                 icon: None,
                 swatch: Some(color),
-                command: Command::SetColor(Some(color)),
+                // Clicking the already-selected color toggles the tag back off.
+                command: if active {
+                    Command::SetColor(None)
+                } else {
+                    Command::SetColor(Some(color))
+                },
                 separator: index == 0,
-                active: self.color == Some(color),
+                active,
             });
         }
         items
@@ -903,6 +909,15 @@ impl Render for TabMenu {
                                     .truncate()
                                     .child(item.label.clone()),
                             )
+                            .when(item.active, |row| {
+                                row.child(
+                                    svg()
+                                        .path("lucide/check.svg")
+                                        .size(px(12.0))
+                                        .flex_none()
+                                        .text_color(rgb(t.ui.accent)),
+                                )
+                            })
                     } else if let Some(icon) = item.icon {
                         context_menu_item_with_icon(&t, icon, item.label.clone(), danger, false)
                     } else {

@@ -81,8 +81,8 @@ pub enum CornerStyle {
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum UiStyle {
-    #[default]
     Classic,
+    #[default]
     Modern,
 }
 

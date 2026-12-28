@@ -726,15 +726,20 @@ pub fn sanitize_settings_value(raw: Value) -> Result<SanitizedSettings> {
     let mut settings = PersistedSettings::default().to_value();
 
     merge_json(&mut settings, &raw);
-    // Legacy profiles from before the Modern shell lack both `uiStyle` and
-    // `modernUiPromptDismissed`. Surface the one-time chooser only for those
-    // completed profiles so fresh installs and explicit choices stay quiet.
-    if raw.get("modernUiPromptDismissed").is_none()
-        && raw.pointer("/appearance/uiStyle").is_none()
+    // Legacy profiles from before the Modern shell lack `appearance.uiStyle`.
+    // Keep completed legacy profiles on Classic so upgrades do not silently
+    // alter their layout, and surface the one-time chooser unless already dismissed.
+    if raw.pointer("/appearance/uiStyle").is_none()
         && settings.get("onboardingCompleted").and_then(Value::as_bool) == Some(true)
-        && let Some(object) = settings.as_object_mut()
     {
-        object.insert("modernUiPromptDismissed".to_string(), json!(false));
+        if let Some(appearance) = object_mut(&mut settings, "appearance") {
+            appearance.insert("uiStyle".to_string(), json!("classic"));
+        }
+        if raw.get("modernUiPromptDismissed").is_none()
+            && let Some(object) = settings.as_object_mut()
+        {
+            object.insert("modernUiPromptDismissed".to_string(), json!(false));
+        }
     }
     // Released settings used the terminal theme for the entire application.
     // Materialize that choice once so subsequent terminal changes stay independent.
@@ -1162,7 +1167,7 @@ pub fn sanitize_settings_value(raw: Value) -> Result<SanitizedSettings> {
         &mut settings,
         &["appearance", "uiStyle"],
         &["classic", "modern"],
-        "classic",
+        "modern",
         &mut validation_warnings,
     );
     sanitize_enum(
@@ -2160,6 +2165,11 @@ mod tests {
         assert!(
             incomplete.settings.modern_ui_prompt_dismissed,
             "fresh/incomplete profiles must not show the upgrade prompt"
+        );
+        assert_eq!(incomplete.settings.appearance.ui_style, UiStyle::Modern);
+        assert_eq!(
+            PersistedSettings::default().appearance.ui_style,
+            UiStyle::Modern
         );
 
         let explicit_style = sanitize_settings_value(json!({

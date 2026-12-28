@@ -1510,8 +1510,11 @@ impl WorkspaceApp {
                 self.begin_tab_rename(id, w, cx);
             }
             SetColor(color) => {
-                self.tab_host
-                    .update(cx, |host, _| host.set_tab_color(id, color));
+                self.tab_host.update(cx, |host, host_cx| {
+                    if host.set_tab_color(id, color) {
+                        host_cx.notify();
+                    }
+                });
             }
             Edit => {
                 if let Some(target) = self.editable_saved_target_for_tab(id, cx) {

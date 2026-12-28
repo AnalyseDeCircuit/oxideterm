@@ -114,7 +114,15 @@ impl WorkspaceApp {
                 badge_len = badge.len();
                 title.insert_str(0, &badge);
             }
-            let width = state.natural_width(&title, controls, font.clone(), &self.tokens, window);
+            let has_color_tag = self.tab_host.read(cx).tab_color(tab.id).is_some();
+            let width = state.natural_width(
+                &title,
+                controls,
+                has_color_tag,
+                font.clone(),
+                &self.tokens,
+                window,
+            );
             visit(MeasuredTab {
                 tab,
                 returning,

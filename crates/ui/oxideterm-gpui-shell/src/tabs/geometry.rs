@@ -427,6 +427,7 @@ impl TabStripState {
         &self,
         title: &str,
         controls: f32,
+        has_color_tag: bool,
         font: SharedString,
         tokens: &ThemeTokens,
         window: &Window,
@@ -450,8 +451,13 @@ impl TabStripState {
         } else {
             (metrics.tab_padding_x * 2.0, metrics.tab_gap, 0.0)
         };
+        // Account for the 6px color tag dot and its trailing gap when a tab has
+        // an environment color so adding a tag expands the tab cleanly instead
+        // of truncating the title.
+        let color_dot_extra = if has_color_tag { 6.0 + gap } else { 0.0 };
         (self.text_width_weighted(title, metrics.tab_font_size, active_weight, font, window)
             + horizontal_padding
+            + color_dot_extra
             + metrics.tab_icon_size
             + gap * 2.0
             + controls

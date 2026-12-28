@@ -1885,6 +1885,7 @@ impl Workspace {
                     s.natural_width(
                         &label(tab),
                         t.metrics.tab_close_button_size,
+                        self.layout.tab_color(tab.id).is_some(),
                         self.ui_font.clone(),
                         &t,
                         w,
