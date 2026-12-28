@@ -630,12 +630,13 @@ impl McpSettingsPage<'_> {
             }
         }
 
-        content = content
-            .child(self.card_separator())
-            .child(self.card_subsection_header(
-                self.i18n.t("settings_view.network.external_clients"),
-                None,
-            ));
+        content =
+            content
+                .child(self.card_separator())
+                .child(self.card_subsection_header(
+                    self.i18n.t("settings_view.network.external_clients"),
+                    None,
+                ));
 
         let include = self.state.read(cx).new_mcp_client_include_user_terminals;
         let state = self.state.downgrade();

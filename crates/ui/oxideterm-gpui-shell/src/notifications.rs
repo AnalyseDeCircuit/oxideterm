@@ -423,90 +423,95 @@ impl NotificationFrame {
             NotificationKindFilter::Plugin => "event_log.notification_kind.plugin",
             NotificationKindFilter::Agent => "event_log.notification_kind.agent",
         });
-        let kind_chip = format!("{} · {}", self.i18n.t("event_log.audit.category"), kind_value);
-        let kind_tooltip = format!("{}: {}", self.i18n.t("event_log.filter_category"), kind_value);
+        let kind_chip = format!(
+            "{} · {}",
+            self.i18n.t("event_log.audit.category"),
+            kind_value
+        );
+        let kind_tooltip = format!(
+            "{}: {}",
+            self.i18n.t("event_log.filter_category"),
+            kind_value
+        );
 
         let mark_all_read_label = self.i18n.t("event_log.mark_all_read");
         let clear_label = self.i18n.t("event_log.clear");
 
-        let status_item = |label: String,
-                           badge: Option<u32>,
-                           active: bool,
-                           this: &Self|
-         -> AnyElement {
-            let active_bg = if modern {
-                if theme.is_light() {
-                    rgb(theme.bg_card)
+        let status_item =
+            |label: String, badge: Option<u32>, active: bool, this: &Self| -> AnyElement {
+                let active_bg = if modern {
+                    if theme.is_light() {
+                        rgb(theme.bg_card)
+                    } else {
+                        rgb(theme.bg_elevated)
+                    }
                 } else {
-                    rgb(theme.bg_elevated)
-                }
-            } else {
-                rgba((theme.accent << 8) | ACTIVITY_TOOLBAR_ACTIVE_BACKGROUND_ALPHA)
-            };
-            let active_border = if modern {
-                oxideterm_gpui_ui::control_border_color(&this.tokens)
-            } else {
-                rgba((theme.accent << 8) | ACTIVITY_TOOLBAR_ACTIVE_BORDER_ALPHA)
-            };
-            let hover_bg = if active {
-                active_bg
-            } else if modern {
-                oxideterm_gpui_ui::control_soft_hover_color(&this.tokens)
-            } else {
-                rgb(theme.bg_hover)
-            };
-            let radius = if modern {
-                this.tokens.radii.modern_capsule(24.0)
-            } else {
-                this.tokens.radii.sm
-            };
-            div()
-                .h(px(24.0))
-                .px(px(10.0))
-                .rounded(px(radius))
-                .border_1()
-                .border_color(if active {
-                    active_border
+                    rgba((theme.accent << 8) | ACTIVITY_TOOLBAR_ACTIVE_BACKGROUND_ALPHA)
+                };
+                let active_border = if modern {
+                    oxideterm_gpui_ui::control_border_color(&this.tokens)
                 } else {
-                    rgba(0x00000000)
-                })
-                .when(active, |el| el.bg(active_bg))
-                .flex()
-                .items_center()
-                .gap(px(5.0))
-                .text_size(px(this.tokens.metrics.ui_text_xs))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(rgb(if active {
-                    theme.accent
+                    rgba((theme.accent << 8) | ACTIVITY_TOOLBAR_ACTIVE_BORDER_ALPHA)
+                };
+                let hover_bg = if active {
+                    active_bg
+                } else if modern {
+                    oxideterm_gpui_ui::control_soft_hover_color(&this.tokens)
                 } else {
-                    theme.text_muted
-                }))
-                .cursor_pointer()
-                .hover(move |el| el.bg(hover_bg))
-                .child(label)
-                .when_some(badge.filter(|&count| count > 0), |el, count| {
-                    el.child(
-                        div()
-                            .px(px(5.0))
-                            .rounded_full()
-                            .bg(rgba((theme.accent << 8) | 0x20))
-                            .text_size(px(this.tokens.metrics.ui_text_2xs))
-                            .text_color(rgb(theme.accent))
-                            .child(if count > 99 {
-                                "99+".to_string()
-                            } else {
-                                count.to_string()
-                            }),
-                    )
-                })
-                .when(!active, |el| {
-                    el.on_mouse_down(
-                        MouseButton::Left,
-                        this.listener(NotificationRequest::CycleStatus),
-                    )
-                })
-                .into_any_element()
-        };
+                    rgb(theme.bg_hover)
+                };
+                let radius = if modern {
+                    this.tokens.radii.modern_capsule(24.0)
+                } else {
+                    this.tokens.radii.sm
+                };
+                div()
+                    .h(px(24.0))
+                    .px(px(10.0))
+                    .rounded(px(radius))
+                    .border_1()
+                    .border_color(if active {
+                        active_border
+                    } else {
+                        rgba(0x00000000)
+                    })
+                    .when(active, |el| el.bg(active_bg))
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0))
+                    .text_size(px(this.tokens.metrics.ui_text_xs))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(rgb(if active {
+                        theme.accent
+                    } else {
+                        theme.text_muted
+                    }))
+                    .cursor_pointer()
+                    .hover(move |el| el.bg(hover_bg))
+                    .child(label)
+                    .when_some(badge.filter(|&count| count > 0), |el, count| {
+                        el.child(
+                            div()
+                                .px(px(5.0))
+                                .rounded_full()
+                                .bg(rgba((theme.accent << 8) | 0x20))
+                                .text_size(px(this.tokens.metrics.ui_text_2xs))
+                                .text_color(rgb(theme.accent))
+                                .child(if count > 99 {
+                                    "99+".to_string()
+                                } else {
+                                    count.to_string()
+                                }),
+                        )
+                    })
+                    .when(!active, |el| {
+                        el.on_mouse_down(
+                            MouseButton::Left,
+                            this.listener(NotificationRequest::CycleStatus),
+                        )
+                    })
+                    .into_any_element()
+            };
 
         let status_switcher = self
             .activity_toolbar_group()

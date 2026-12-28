@@ -5132,7 +5132,12 @@ impl ConnectionFormView {
                             0x1a
                         },
                 );
-                let mut options = div().w_full().flex().flex_wrap().items_center().gap(px(6.0));
+                let mut options = div()
+                    .w_full()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(6.0));
                 for (choice, label_key) in [
                     (None, "remote_desktop.keys_mapping_inherit"),
                     (

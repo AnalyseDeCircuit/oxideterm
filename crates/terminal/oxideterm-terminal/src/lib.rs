@@ -52,7 +52,8 @@ mod shell_integration;
 mod tmux;
 
 pub use tmux::{
-    TmuxAction, TmuxReplyTarget, TmuxSeparator, TmuxSeparatorDirection, TmuxSessionInfo, TmuxUiState, TmuxWindowInfo,
+    TmuxAction, TmuxReplyTarget, TmuxSeparator, TmuxSeparatorDirection, TmuxSessionInfo,
+    TmuxUiState, TmuxWindowInfo,
 };
 
 pub use activity::TerminalActivityReceiver;

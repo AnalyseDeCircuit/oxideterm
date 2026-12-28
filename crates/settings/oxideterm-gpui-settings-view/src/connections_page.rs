@@ -266,11 +266,7 @@ impl ConnectionPage<'_> {
             .flex()
             .flex_col()
             .gap(px(self.tokens.metrics.settings_card_gap))
-            .child(self.ssh_key_section_header(
-                "settings_view.ssh_keys.local_section",
-                "",
-                None,
-            ))
+            .child(self.ssh_key_section_header("settings_view.ssh_keys.local_section", "", None))
             .child(local_list)
             .child(self.card_separator())
             .child(self.ssh_key_section_header(

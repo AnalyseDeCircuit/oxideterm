@@ -384,9 +384,8 @@ impl AuditView {
                                                     .unwrap_or_else(|| {
                                                         this.i18n.t("event_log.outcome.unknown")
                                                     });
-                                                let status_tone = operation
-                                                    .map(audit_operation_tone)
-                                                    .unwrap_or(
+                                                let status_tone =
+                                                    operation.map(audit_operation_tone).unwrap_or(
                                                         oxideterm_gpui_ui::StatusTone::Neutral,
                                                     );
                                                 let mut fields = vec![
@@ -849,7 +848,9 @@ fn audit_operation_tone(
     }
     match operation.outcome {
         AuditOutcome::Succeeded => StatusTone::Success,
-        AuditOutcome::Failed | AuditOutcome::Denied | AuditOutcome::Interrupted => StatusTone::Error,
+        AuditOutcome::Failed | AuditOutcome::Denied | AuditOutcome::Interrupted => {
+            StatusTone::Error
+        }
         AuditOutcome::Partial
         | AuditOutcome::CancelRequested
         | AuditOutcome::Cancelled

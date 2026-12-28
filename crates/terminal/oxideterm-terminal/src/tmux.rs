@@ -1612,7 +1612,9 @@ impl TmuxController {
         let Some(pane) = self.display.pane() else {
             return 0;
         };
-        if let Some(child) = self.children.get(&pane) && !self.in_mode(pane) {
+        if let Some(child) = self.children.get(&pane)
+            && !self.in_mode(pane)
+        {
             return child.focus_id();
         }
         self.panes.get(&pane).map_or(0, |p| p.identity)
@@ -2412,7 +2414,11 @@ impl TmuxController {
         outcome.changed |= shown && (child_changed || nested.changed);
         if child_changed {
             // A composed child and the restored parent cannot reuse one another's rows.
-            let mut cache = self.display.snapshot_cache.lock().unwrap_or_else(|p| p.into_inner());
+            let mut cache = self
+                .display
+                .snapshot_cache
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
             cache.panes.remove(&pane);
             cache.viewport = None;
         }

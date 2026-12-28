@@ -331,11 +331,7 @@ impl ProxyPresentation<'_> {
                 ))
                 .into_any_element();
 
-        self.settings_card(
-            "settings_view.network.shared_proxy",
-            "",
-            vec![content],
-        )
+        self.settings_card("settings_view.network.shared_proxy", "", vec![content])
     }
 
     fn settings_network_auth_content(
@@ -438,10 +434,7 @@ impl ProxyPresentation<'_> {
             .flex_col()
             .gap(px(self.tokens.metrics.settings_card_gap))
             .opacity(if proxy_enabled { 1.0 } else { 0.4 })
-            .child(self.network_subsection_heading(
-                "settings_view.network.test_title",
-                "",
-            ))
+            .child(self.network_subsection_heading("settings_view.network.test_title", ""))
             .child(
                 div()
                     .w_full()
@@ -578,10 +571,7 @@ impl ProxyPresentation<'_> {
             .flex()
             .flex_col()
             .gap(px(self.tokens.metrics.settings_row_gap))
-            .child(self.network_subsection_heading(
-                "settings_view.network.custom_update_proxy",
-                "",
-            ))
+            .child(self.network_subsection_heading("settings_view.network.custom_update_proxy", ""))
             .child(
                 div()
                     .w_full()

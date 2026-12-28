@@ -148,12 +148,7 @@ impl HelpPresentation<'_> {
                     cx.stop_propagation();
                 })
                 .into_any_element();
-                let row = self.setting_row(
-                    "settings_view.help.browser_report",
-                    "",
-                    button,
-                    cx,
-                );
+                let row = self.setting_row("settings_view.help.browser_report", "", button, cx);
                 self.settings_card("settings_view.help.diagnostics", "", vec![row])
             }
             SettingsSectionId::HelpTechStack => self.tech_badges(&[
@@ -223,12 +218,7 @@ impl HelpPresentation<'_> {
         );
 
         let mut rows = vec![
-            self.setting_row(
-                "settings_view.help.log_level",
-                "",
-                log_level_control,
-                cx,
-            ),
+            self.setting_row("settings_view.help.log_level", "", log_level_control, cx),
             self.bool_row(
                 "settings_view.terminal.show_performance_overlay",
                 "",

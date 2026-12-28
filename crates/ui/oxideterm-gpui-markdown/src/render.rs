@@ -68,8 +68,7 @@ pub struct MarkdownTextLink {
 pub type MarkdownCodeRunHandler = Arc<dyn Fn(String, &mut Window, &mut App) + 'static>;
 pub type MarkdownCodeRunWithKeyHandler =
     Arc<dyn Fn(String, String, &mut Window, &mut App) + 'static>;
-pub type MarkdownCodeBlockFooterRenderer =
-    Rc<dyn Fn(&str, &str) -> Option<AnyElement> + 'static>;
+pub type MarkdownCodeBlockFooterRenderer = Rc<dyn Fn(&str, &str) -> Option<AnyElement> + 'static>;
 pub type MarkdownMermaidZoomHandler =
     Arc<dyn Fn(String, Arc<Image>, f32, f32, &mut Window, &mut App) + 'static>;
 

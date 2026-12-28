@@ -334,15 +334,17 @@ impl CloudSyncPageRenderer {
                                 ),
                         )
                         .child(
-                            div().pt(px(2.0)).child(self.render_cloud_sync_toolbar_button(
-                                "lucide/settings.svg",
-                                "plugin.cloud_sync.actions.open_configure",
-                                CloudSyncActionTone::Accent,
-                                busy,
-                                self.intent_listener(CloudSyncUiIntent::SelectTab {
-                                    tab: CloudSyncTab::Configure,
-                                }),
-                            )),
+                            div()
+                                .pt(px(2.0))
+                                .child(self.render_cloud_sync_toolbar_button(
+                                    "lucide/settings.svg",
+                                    "plugin.cloud_sync.actions.open_configure",
+                                    CloudSyncActionTone::Accent,
+                                    busy,
+                                    self.intent_listener(CloudSyncUiIntent::SelectTab {
+                                        tab: CloudSyncTab::Configure,
+                                    }),
+                                )),
                         ),
                 )
         } else {

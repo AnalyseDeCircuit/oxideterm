@@ -134,11 +134,7 @@ pub(crate) fn render(controls: &SettingsControls<'_>, model_picker: bool, cx: &A
     ));
     card_rows.extend(controls.separated_settings_rows(rows));
     super::available(
-        controls.settings_card(
-            "settings_view.ai.conversation_agents",
-            "",
-            card_rows,
-        ),
+        controls.settings_card("settings_view.ai.conversation_agents", "", card_rows),
         controls.settings.ai.enabled,
     )
 }

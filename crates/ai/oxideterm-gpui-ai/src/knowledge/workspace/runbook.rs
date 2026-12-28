@@ -270,7 +270,8 @@ impl KnowledgeWorkspaceView {
                         Some(active_key) => active_key == scroll_key,
                         None => code.trim() == snapshot.command,
                     };
-                    matches.then(|| render_inline_runbook_panel(&snapshot, footer_workspace.clone()))
+                    matches
+                        .then(|| render_inline_runbook_panel(&snapshot, footer_workspace.clone()))
                 }));
             }
 
@@ -558,10 +559,7 @@ fn render_inline_runbook_panel(
                     })
                     .bg(if modern {
                         if is_selected {
-                            rgba(
-                                (theme.accent << 8)
-                                    | if theme.is_light() { 0x1a } else { 0x26 },
-                            )
+                            rgba((theme.accent << 8) | if theme.is_light() { 0x1a } else { 0x26 })
                         } else {
                             control_soft_fill_color(tokens)
                         }
@@ -643,7 +641,10 @@ fn render_inline_runbook_panel(
                     .when_some(result.exit_code, |row, code| {
                         row.child(status_pill(
                             tokens,
-                            format!("{}: {code}", snapshot.i18n.t("ai.knowledge.runbook.exit_code")),
+                            format!(
+                                "{}: {code}",
+                                snapshot.i18n.t("ai.knowledge.runbook.exit_code")
+                            ),
                             StatusPillOptions::new(if code == 0 {
                                 StatusTone::Success
                             } else {
@@ -676,26 +677,29 @@ fn render_inline_runbook_panel(
                         )
                         .rounded(px(icon_radius))
                         .id("knowledge-runbook-copy")
-                        .on_mouse_down(MouseButton::Left, move |_event, _window, cx| {
-                            let mut combined = String::new();
-                            if !copy_result.stdout.is_empty() {
-                                combined.push_str(&copy_result.stdout);
-                            }
-                            if !copy_result.stderr.is_empty() {
-                                if !combined.is_empty() && !combined.ends_with('\n') {
-                                    combined.push('\n');
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            move |_event, _window, cx| {
+                                let mut combined = String::new();
+                                if !copy_result.stdout.is_empty() {
+                                    combined.push_str(&copy_result.stdout);
                                 }
-                                combined.push_str(&copy_result.stderr);
-                            }
-                            if let Some(err) = &copy_result.error {
-                                if !combined.is_empty() && !combined.ends_with('\n') {
-                                    combined.push('\n');
+                                if !copy_result.stderr.is_empty() {
+                                    if !combined.is_empty() && !combined.ends_with('\n') {
+                                        combined.push('\n');
+                                    }
+                                    combined.push_str(&copy_result.stderr);
                                 }
-                                combined.push_str(err);
-                            }
-                            cx.write_to_clipboard(ClipboardItem::new_string(combined));
-                            cx.stop_propagation();
-                        }),
+                                if let Some(err) = &copy_result.error {
+                                    if !combined.is_empty() && !combined.ends_with('\n') {
+                                        combined.push('\n');
+                                    }
+                                    combined.push_str(err);
+                                }
+                                cx.write_to_clipboard(ClipboardItem::new_string(combined));
+                                cx.stop_propagation();
+                            },
+                        ),
                     )
                     .child(
                         icon_button(
@@ -719,8 +723,9 @@ fn render_inline_runbook_panel(
                         .on_mouse_down(MouseButton::Left, {
                             let workspace = workspace.clone();
                             move |_event, _window, cx| {
-                                workspace
-                                    .update(cx, |view, cx| view.toggle_runbook_output_collapsed(cx));
+                                workspace.update(cx, |view, cx| {
+                                    view.toggle_runbook_output_collapsed(cx)
+                                });
                                 cx.stop_propagation();
                             }
                         }),
@@ -750,7 +755,11 @@ fn render_inline_runbook_panel(
                 body = body.child(div().text_color(rgb(theme.error)).child(error.clone()));
             }
             if !result.stdout.is_empty() {
-                body = body.child(div().text_color(rgb(theme.text)).child(result.stdout.clone()));
+                body = body.child(
+                    div()
+                        .text_color(rgb(theme.text))
+                        .child(result.stdout.clone()),
+                );
             }
             if !result.stderr.is_empty() {
                 body = body.child(

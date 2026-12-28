@@ -246,11 +246,7 @@ fn render_model_context_windows(
                 .i18n
                 .t("settings_view.ai.model_context_windows_empty"),
         ));
-        return controls.settings_card(
-            "settings_view.ai.model_context_windows",
-            "",
-            card_rows,
-        );
+        return controls.settings_card("settings_view.ai.model_context_windows", "", card_rows);
     };
 
     card_rows.reserve(visible_panels.len() * 2 + 2);
@@ -286,11 +282,7 @@ fn render_model_context_windows(
         }
     }
 
-    controls.settings_card(
-        "settings_view.ai.model_context_windows",
-        "",
-        card_rows,
-    )
+    controls.settings_card("settings_view.ai.model_context_windows", "", card_rows)
 }
 
 fn render_filter_bar(

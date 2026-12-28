@@ -459,7 +459,10 @@ impl CloudPage<'_> {
         cx: &mut App,
     ) -> Div {
         let theme = self.tokens.ui;
-        let headline = match namespace.as_deref().filter(|value| !value.trim().is_empty()) {
+        let headline = match namespace
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+        {
             Some(ns) => format!("{backend_label} · {ns}"),
             None => backend_label.clone(),
         };
@@ -602,11 +605,11 @@ impl CloudPage<'_> {
             .gap(px(8.0))
             .text_size(px(self.tokens.metrics.ui_text_xs))
             .text_color(rgb(theme.text_muted))
-            .child(
-                div()
-                    .pt(px(2.0))
-                    .child(Self::render_lucide_icon(icon, 14.0, rgb(theme.text_muted))),
-            )
+            .child(div().pt(px(2.0)).child(Self::render_lucide_icon(
+                icon,
+                14.0,
+                rgb(theme.text_muted),
+            )))
             .child(
                 div()
                     .min_w(px(0.0))

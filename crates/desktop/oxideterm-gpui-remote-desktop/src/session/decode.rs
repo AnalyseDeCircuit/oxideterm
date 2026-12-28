@@ -50,7 +50,10 @@ impl DecodeSession {
     pub(super) fn diagnostic(&self, i18n: &oxideterm_i18n::I18n) -> DecodeDiagnostic {
         let s = self.status;
         let (state_key, tone) = match s.state {
-            State::Idle => ("remote_desktop.decode_idle", oxideterm_gpui_ui::StatusTone::Neutral),
+            State::Idle => (
+                "remote_desktop.decode_idle",
+                oxideterm_gpui_ui::StatusTone::Neutral,
+            ),
             State::WaitingForKeyframe => (
                 "remote_desktop.decode_wait",
                 oxideterm_gpui_ui::StatusTone::Warning,

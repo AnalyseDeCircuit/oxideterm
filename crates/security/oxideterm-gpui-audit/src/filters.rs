@@ -222,71 +222,76 @@ impl AuditView {
         let modern = self.tokens.is_modern_shell();
         let theme = self.tokens.ui;
         let disabled = self.audit.loading || self.audit.client.is_none();
-        let trigger = self.workspace_toolbar_action_button(
-            self.i18n.t("export.export"),
-            Some(Self::render_lucide_icon(
-                LucideIcon::Download,
-                14.0,
-                rgb(if open { theme.accent } else { theme.text_muted }),
-            )),
-            ToolbarButtonOptions {
-                button: ButtonOptions {
-                    variant: ButtonVariant::Outline,
-                    size: ButtonSize::Sm,
-                    radius: ButtonRadius::Sm,
-                    disabled,
+        let trigger = self
+            .workspace_toolbar_action_button(
+                self.i18n.t("export.export"),
+                Some(Self::render_lucide_icon(
+                    LucideIcon::Download,
+                    14.0,
+                    rgb(if open { theme.accent } else { theme.text_muted }),
+                )),
+                ToolbarButtonOptions {
+                    button: ButtonOptions {
+                        variant: ButtonVariant::Outline,
+                        size: ButtonSize::Sm,
+                        radius: ButtonRadius::Sm,
+                        disabled,
+                    },
+                    background: if open {
+                        Some(rgba((theme.accent << 8) | 0x1A))
+                    } else if modern {
+                        Some(oxideterm_gpui_ui::control_soft_fill_color(&self.tokens))
+                    } else {
+                        None
+                    },
+                    border: if open {
+                        Some(rgba((theme.accent << 8) | 0x52))
+                    } else if modern {
+                        Some(oxideterm_gpui_ui::control_border_color(&self.tokens))
+                    } else {
+                        None
+                    },
+                    text_color: Some(rgb(if open { theme.accent } else { theme.text })),
+                    hover_background: Some(if modern {
+                        oxideterm_gpui_ui::control_soft_hover_color(&self.tokens)
+                    } else {
+                        rgb(theme.bg_hover)
+                    }),
+                    ..Default::default()
                 },
-                background: if open {
-                    Some(rgba((theme.accent << 8) | 0x1A))
-                } else if modern {
-                    Some(oxideterm_gpui_ui::control_soft_fill_color(&self.tokens))
-                } else {
-                    None
-                },
-                border: if open {
-                    Some(rgba((theme.accent << 8) | 0x52))
-                } else if modern {
-                    Some(oxideterm_gpui_ui::control_border_color(&self.tokens))
-                } else {
-                    None
-                },
-                text_color: Some(rgb(if open { theme.accent } else { theme.text })),
-                hover_background: Some(if modern {
-                    oxideterm_gpui_ui::control_soft_hover_color(&self.tokens)
-                } else {
-                    rgb(theme.bg_hover)
+                cx.listener(move |this, _, window, cx| {
+                    let next = this.audit.open_filter != Some(AuditFilter::Export);
+                    this.blur_input(cx);
+                    this.dispatch(AuditWindowRequest::PrepareFilter, cx);
+                    this.audit.open_filter = next.then_some(AuditFilter::Export);
+                    this.audit.highlighted_filter = 0;
+                    window.focus(&this.inputs.focus, cx);
+                    cx.stop_propagation();
+                    cx.notify();
                 }),
-                ..Default::default()
-            },
-            cx.listener(move |this, _, window, cx| {
-                let next = this.audit.open_filter != Some(AuditFilter::Export);
-                this.blur_input(cx);
-                this.dispatch(AuditWindowRequest::PrepareFilter, cx);
-                this.audit.open_filter = next.then_some(AuditFilter::Export);
-                this.audit.highlighted_filter = 0;
-                window.focus(&this.inputs.focus, cx);
-                cx.stop_propagation();
-                cx.notify();
-            }),
-        )
-        .child(Self::render_lucide_icon(
-            LucideIcon::ChevronDown,
-            13.0,
-            rgb(if open { theme.accent } else { theme.text_muted }),
-        ));
+            )
+            .child(Self::render_lucide_icon(
+                LucideIcon::ChevronDown,
+                13.0,
+                rgb(if open { theme.accent } else { theme.text_muted }),
+            ));
         let owner = cx.weak_entity();
         let anchors = self.select_anchors.clone();
-        select_anchor_probe(AuditFilter::Export.anchor(), trigger, move |anchor, window, cx| {
-            if anchors.borrow_mut().insert(anchor.id, anchor) != Some(anchor) {
-                window.defer(cx, move |_, cx| {
-                    let _ = owner.update(cx, |view, cx| {
-                        if view.audit.open_filter == Some(AuditFilter::Export) {
-                            cx.notify();
-                        }
+        select_anchor_probe(
+            AuditFilter::Export.anchor(),
+            trigger,
+            move |anchor, window, cx| {
+                if anchors.borrow_mut().insert(anchor.id, anchor) != Some(anchor) {
+                    window.defer(cx, move |_, cx| {
+                        let _ = owner.update(cx, |view, cx| {
+                            if view.audit.open_filter == Some(AuditFilter::Export) {
+                                cx.notify();
+                            }
+                        });
                     });
-                });
-            }
-        })
+                }
+            },
+        )
         .into_any_element()
     }
 

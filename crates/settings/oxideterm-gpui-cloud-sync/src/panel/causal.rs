@@ -40,16 +40,19 @@ impl CloudSyncPageRenderer {
                     let active = summary.direction == direction;
                     let disabled =
                         busy || (direction != SyncDirection::Upload && !summary.has_remote);
-                    let item = oxideterm_gpui_ui::segmented_control_item(&self.tokens, label, active)
-                        .when(disabled, |el| {
-                            el.opacity(0.45).cursor(CursorStyle::OperationNotAllowed)
-                        })
-                        .when(!disabled, |el| {
-                            el.on_mouse_down(
-                                MouseButton::Left,
-                                self.intent_listener(CloudSyncUiIntent::ChooseDirection(direction)),
-                            )
-                        });
+                    let item =
+                        oxideterm_gpui_ui::segmented_control_item(&self.tokens, label, active)
+                            .when(disabled, |el| {
+                                el.opacity(0.45).cursor(CursorStyle::OperationNotAllowed)
+                            })
+                            .when(!disabled, |el| {
+                                el.on_mouse_down(
+                                    MouseButton::Left,
+                                    self.intent_listener(CloudSyncUiIntent::ChooseDirection(
+                                        direction,
+                                    )),
+                                )
+                            });
                     item.into_any_element()
                 })
                 .collect::<Vec<_>>();

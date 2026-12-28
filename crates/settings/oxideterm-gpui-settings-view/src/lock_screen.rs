@@ -81,10 +81,7 @@ impl LockScreen<'_> {
                     .border_color(seam_color)
             })
             .when(!wide, |chamber| {
-                chamber
-                    .w_full()
-                    .border_b_1()
-                    .border_color(seam_color)
+                chamber.w_full().border_b_1().border_color(seam_color)
             })
             .px(px(28.0))
             .py(px(28.0))

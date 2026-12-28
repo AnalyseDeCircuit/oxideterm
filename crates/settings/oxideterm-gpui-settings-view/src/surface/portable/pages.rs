@@ -165,11 +165,7 @@ pub(super) fn render_section(
         }
         AiToolsMcpServers => {
             let enabled = state.settings.ai.enabled;
-            let card = c.settings_card(
-                "settings_view.ai.mcp_title",
-                "",
-                vec![],
-            );
+            let card = c.settings_card("settings_view.ai.mcp_title", "", vec![]);
             crate::ai::available(card, enabled)
         }
         PortableRuntime => c.settings_card(
@@ -369,11 +365,9 @@ pub(super) fn render_section(
             "",
             vec![],
         ),
-        TerminalAwarenessTriggers => c.settings_card(
-            "settings_view.terminal.triggers.title",
-            "",
-            vec![],
-        ),
+        TerminalAwarenessTriggers => {
+            c.settings_card("settings_view.terminal.triggers.title", "", vec![])
+        }
         TerminalHighlightSelection => c.highlight_selection_card(&state.settings, cx),
         TerminalHighlightSemantic => c.semantic_card(vec![], cx),
         TerminalHighlightRules => c.rules_card(None, vec![], |_| None, None),

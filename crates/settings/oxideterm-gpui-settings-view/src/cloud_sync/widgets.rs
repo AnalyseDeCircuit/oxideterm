@@ -1007,7 +1007,8 @@ pub fn cloud_sync_rollback_backup_row(
         .min_w(px(0.0))
         .py(px(10.0))
         .when(show_top_divider, |row| {
-            row.border_t_1().border_color(cloud_sync_hairline_color(tokens))
+            row.border_t_1()
+                .border_color(cloud_sync_hairline_color(tokens))
         })
         .flex()
         .items_center()
@@ -1085,7 +1086,8 @@ pub fn cloud_sync_history_entry(
         .min_w(px(0.0))
         .py(px(10.0))
         .when(show_top_divider, |row| {
-            row.border_t_1().border_color(cloud_sync_hairline_color(tokens))
+            row.border_t_1()
+                .border_color(cloud_sync_hairline_color(tokens))
         })
         .flex()
         .flex_col()

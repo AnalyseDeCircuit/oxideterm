@@ -121,17 +121,11 @@ impl QuickMonitor {
         let modern = tokens.is_modern_shell();
         for (index, action) in Self::choices().enumerate() {
             if index == 1 {
-                popup = popup.child(
-                    div()
-                        .w_full()
-                        .my(px(3.0))
-                        .h(px(1.0))
-                        .bg(if modern {
-                            oxideterm_gpui_ui::hairline_divider_color(tokens, false)
-                        } else {
-                            rgb(tokens.ui.border)
-                        }),
-                );
+                popup = popup.child(div().w_full().my(px(3.0)).h(px(1.0)).bg(if modern {
+                    oxideterm_gpui_ui::hairline_divider_color(tokens, false)
+                } else {
+                    rgb(tokens.ui.border)
+                }));
             }
             let (label, selected) = match action {
                 QuickMonitorAction::Enabled(_) => (

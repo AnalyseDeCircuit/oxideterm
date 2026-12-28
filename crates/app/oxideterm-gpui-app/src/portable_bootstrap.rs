@@ -575,10 +575,7 @@ impl BootstrapWindow {
                 )
                 .w_full()
                 .when(modern, |field| {
-                    field
-                        .h(px(38.0))
-                        .px(px(14.0))
-                        .rounded(px(control_radius))
+                    field.h(px(38.0)).px(px(14.0)).rounded(px(control_radius))
                 })
                 .cursor(CursorStyle::IBeam)
                 .on_mouse_down(
@@ -883,10 +880,7 @@ impl Render for BootstrapWindow {
                     .border_color(seam_color)
             })
             .when(!wide, |chamber| {
-                chamber
-                    .w_full()
-                    .border_b_1()
-                    .border_color(seam_color)
+                chamber.w_full().border_b_1().border_color(seam_color)
             })
             .px(px(if wide { 28.0 } else { 24.0 }))
             .py(px(if wide { 28.0 } else { 20.0 }))
