@@ -1974,6 +1974,24 @@ fn ssh_packet_splits_preserve_grid_modes_selection_graphics_and_private_recordin
         sixel.data.as_ref().unwrap().rgba.as_ref(),
         [255, 0, 0, 255].repeat(180)
     );
+    // Versions are process-wide cache keys. Each replay uploads fresh Kitty and
+    // Sixel images, but both fragments of the damaged Sixel share one upload.
+    let mut last_version = 0;
+    let mut checked_images = |mut images: Vec<crate::TerminalImageSnapshot>| {
+        assert_eq!(images.len(), 3);
+        assert!(images[0].version > last_version);
+        assert!(images[1].version > images[0].version);
+        assert_eq!(images[2].version, images[1].version);
+        last_version = images[1].version;
+        for (image, ordinal) in images.iter_mut().zip([1, 2, 2]) {
+            let data = Arc::make_mut(image.data.as_mut().unwrap());
+            assert_eq!(image.version, data.version);
+            image.version = ordinal;
+            data.version = ordinal;
+        }
+        images
+    };
+    let expected_images = checked_images(expected.images);
     for chunk_size in [1, 7, transcript.len()] {
         let mut fixture = Fixture::new();
         fixture
@@ -2028,7 +2046,11 @@ fn ssh_packet_splits_preserve_grid_modes_selection_graphics_and_private_recordin
                 .collect::<Vec<_>>(),
             "chunk size {chunk_size}"
         );
-        assert_eq!(actual.images, expected.images);
+        assert_eq!(
+            checked_images(actual.images),
+            expected_images,
+            "chunk size {chunk_size}"
+        );
         assert_eq!(fixture.terminal.mode(), baseline.mode());
         assert_eq!(fixture.terminal.selection(), selection);
         let mut recording = Vec::new();
