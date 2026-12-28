@@ -442,26 +442,29 @@ impl Workspace {
                     p,
                     cx,
                 );
-                ui.configuration(storage, Vec::new(), vec![conflict], None, None, cx)
+                ui.configuration(storage, Vec::new(), vec![conflict], None, None, None, cx)
             }
             Section::ConfigScope => {
                 let toggles = SCOPE_FIELDS
                     .iter()
                     .map(|&(field, key)| {
                         let checked = p.scope.contains(&field);
-                        cloud_sync_toggle(
-                            &self.tokens,
-                            key,
-                            div().child(self.i18n.t(key)).into_any_element(),
-                            checked,
-                            cx.listener(move |h, _, _, cx| {
-                                let p = h.preview_mut();
-                                if !p.scope.remove(&field) {
-                                    p.scope.insert(field);
-                                }
-                                cx.stop_propagation();
-                                cx.notify();
-                            }),
+                        (
+                            field,
+                            cloud_sync_toggle(
+                                &self.tokens,
+                                key,
+                                div().child(self.i18n.t(key)).into_any_element(),
+                                checked,
+                                cx.listener(move |h, _, _, cx| {
+                                    let p = h.preview_mut();
+                                    if !p.scope.remove(&field) {
+                                        p.scope.insert(field);
+                                    }
+                                    cx.stop_propagation();
+                                    cx.notify();
+                                }),
+                            ),
                         )
                     })
                     .collect();

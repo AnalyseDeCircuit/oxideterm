@@ -101,18 +101,56 @@ fn recording_eof(page: &RecordingPage) -> bool {
 }
 
 impl AuditView {
+    pub(super) fn render_audit_view_switcher(&self, cx: &Context<Self>) -> AnyElement {
+        oxideterm_gpui_ui::semantic_surface(
+            &self.tokens,
+            oxideterm_gpui_ui::SurfaceOptions::new(oxideterm_gpui_ui::SurfaceKind::InsetGroup)
+                .padding(oxideterm_gpui_ui::SurfacePadding::None)
+                .has_background_image(self.has_background),
+        )
+        .flex()
+        .items_center()
+        .gap(px(2.0))
+        .p(px(2.0))
+        .child(self.audit_view_button(AuditPage::Events, cx))
+        .child(self.audit_view_button(AuditPage::Sessions, cx))
+        .child(self.audit_view_button(AuditPage::Recordings, cx))
+        .into_any_element()
+    }
+
     pub(super) fn audit_view_button(&self, view: AuditPage, cx: &Context<Self>) -> AnyElement {
         let (label, icon) = match view {
             AuditPage::Events => ("event_log.audit.title", LucideIcon::History),
             AuditPage::Sessions => ("event_log.sessions.title", LucideIcon::Terminal),
             AuditPage::Recordings => ("event_log.recordings.title", LucideIcon::Play),
         };
+        let active = self.audit.view == view;
+        let modern = self.tokens.is_modern_shell();
+        let theme = self.tokens.ui;
+        let active_bg = if modern {
+            if theme.is_light() {
+                rgb(theme.bg_card)
+            } else {
+                rgb(theme.bg_elevated)
+            }
+        } else {
+            gpui::rgba((theme.accent << 8) | 0x1F)
+        };
+        let active_border = if modern {
+            oxideterm_gpui_ui::control_border_color(&self.tokens)
+        } else {
+            gpui::rgba((theme.accent << 8) | 0x52)
+        };
         self.workspace_toolbar_action_button(
             self.i18n.t(label),
             Some(Self::render_lucide_icon(
                 icon,
                 14.0,
-                rgb(self.tokens.ui.text_muted),
+                rgb(if active {
+                    theme.accent
+                } else {
+                    theme.text_muted
+                }),
             )),
             ToolbarButtonOptions {
                 button: ButtonOptions {
@@ -121,11 +159,21 @@ impl AuditView {
                     radius: ButtonRadius::Sm,
                     disabled: false,
                 },
-                text_color: Some(rgb(if self.audit.view == view {
-                    self.tokens.ui.accent
+                background: active.then_some(active_bg),
+                border: active.then_some(active_border),
+                text_color: Some(rgb(if active {
+                    theme.accent
                 } else {
-                    self.tokens.ui.text
+                    theme.text_muted
                 })),
+                hover_background: Some(if active {
+                    active_bg
+                } else if modern {
+                    oxideterm_gpui_ui::control_soft_hover_color(&self.tokens)
+                } else {
+                    rgb(theme.bg_hover)
+                }),
+                hover_text_color: Some(rgb(if active { theme.accent } else { theme.text })),
                 ..Default::default()
             },
             cx.listener(move |this, _, _, cx| {
@@ -522,7 +570,8 @@ impl AuditView {
                                 .absolute()
                                 .top(px(10.0))
                                 .w_full()
-                                .h(px(3.0))
+                                .h(px(4.0))
+                                .rounded_full()
                                 .bg(rgb(theme.border)),
                         )
                         .child(
@@ -532,7 +581,8 @@ impl AuditView {
                                 .w(relative(
                                     (player.position_ms as f32 / duration as f32).clamp(0.0, 1.0),
                                 ))
-                                .h(px(3.0))
+                                .h(px(4.0))
+                                .rounded_full()
                                 .bg(rgb(theme.accent)),
                         )
                         .child(
@@ -644,11 +694,38 @@ impl AuditView {
                     } else {
                         rgb(theme.bg_hover)
                     };
+                    let state_tone = match recording.state {
+                        RecordingState::InProgress => oxideterm_gpui_ui::StatusTone::Accent,
+                        RecordingState::Finished => oxideterm_gpui_ui::StatusTone::Success,
+                        RecordingState::Interrupted | RecordingState::Gaps => {
+                            oxideterm_gpui_ui::StatusTone::Warning
+                        }
+                        RecordingState::Expired => oxideterm_gpui_ui::StatusTone::Neutral,
+                    };
                     div().id(("audit-recording", index)).w_full().h(px(AUDIT_ROW_HEIGHT)).px_3().flex().items_center().gap_3().border_b_1().border_color(seam).hover(move |v| v.bg(row_hover)).cursor_pointer()
                         .child(Self::render_lucide_icon(LucideIcon::Play, 16.0, rgb(theme.text_muted)))
                         .child(div().flex_1().min_w(px(0.0)).flex().flex_col().gap_1()
-                            .child(div().truncate().child(recording.details.endpoint.as_ref().map(|s| s.to_string()).unwrap_or_else(|| this.i18n.t("event_log.audit.unknown_target"))))
-                            .child(div().truncate().text_color(rgb(theme.text_muted)).text_size(px(this.tokens.metrics.ui_text_xs)).child(format!("{} · {}", audit_time(recording.started_at_ms), this.i18n.t(recording_state_key(recording.state))))))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .truncate()
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(rgb(theme.text_heading))
+                                            .child(recording.details.endpoint.as_ref().map(|s| s.to_string()).unwrap_or_else(|| this.i18n.t("event_log.audit.unknown_target"))),
+                                    )
+                                    .child(oxideterm_gpui_ui::status_pill(
+                                        &this.tokens,
+                                        this.i18n.t(recording_state_key(recording.state)),
+                                        oxideterm_gpui_ui::StatusPillOptions::new(state_tone).compact(),
+                                    )),
+                            )
+                            .child(div().truncate().text_color(rgb(theme.text_muted)).text_size(px(this.tokens.metrics.ui_text_xs)).child(audit_time(recording.started_at_ms))))
                         .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| { this.open_audit_recording(recording.clone(), window, cx); cx.stop_propagation(); }))
                         .into_any_element()
                 })).collect()
@@ -679,9 +756,7 @@ impl AuditView {
                     .gap_2()
                     .border_b_1()
                     .border_color(seam)
-                    .child(self.audit_view_button(AuditPage::Events, cx))
-                    .child(self.audit_view_button(AuditPage::Sessions, cx))
-                    .child(self.audit_view_button(AuditPage::Recordings, cx))
+                    .child(self.render_audit_view_switcher(cx))
                     .child(div().flex_1())
                     .child(self.render_audit_toggle(cx))
                     .child(self.audit_icon_button(
@@ -772,7 +847,9 @@ impl AuditView {
                         .items_center()
                         .gap_2()
                         .border_t_1()
-                        .border_color(rgb(theme.border))
+                        .border_color(seam)
+                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                        .text_color(rgb(theme.text_muted))
                         .child({
                             let page = state.cursors.len().to_string();
                             self.i18n.t_count_with(

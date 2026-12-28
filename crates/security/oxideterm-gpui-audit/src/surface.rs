@@ -86,6 +86,7 @@ enum AuditFilter {
     Outcome,
     Time,
     SearchField,
+    Export,
 }
 
 impl AuditFilter {
@@ -97,6 +98,7 @@ impl AuditFilter {
             Self::Outcome => SelectAnchorId::AuditOutcome,
             Self::Time => SelectAnchorId::AuditTime,
             Self::SearchField => SelectAnchorId::AuditSearchField,
+            Self::Export => SelectAnchorId::AuditExport,
         }
     }
 }
@@ -249,7 +251,7 @@ impl gpui::Render for AuditView {
                     cx.stop_propagation();
                     return;
                 }
-                if this.handle_audit_filter_key(&event.keystroke.key, cx)
+                if this.handle_audit_filter_key(&event.keystroke.key, window, cx)
                     || this.handle_audit_input_key(event, window, cx)
                 {
                     window.prevent_default();
@@ -310,6 +312,26 @@ impl AuditView {
         self.blur_input(cx);
     }
 
+    pub(super) fn audit_has_active_filters(&self) -> bool {
+        let q = &self.audit.query;
+        self.audit.time_filter != 0
+            || !self.audit.search.trim().is_empty()
+            || q.category.is_some()
+            || q.severity.is_some()
+            || q.source.is_some()
+            || q.outcome.is_some()
+            || q.after_ms.is_some()
+            || q.until_ms.is_some()
+            || q.search.is_some()
+            || q.protocol.is_some()
+            || q.connection_id.is_some()
+            || q.remote_account.is_some()
+            || q.local_account.is_some()
+            || q.session_id.is_some()
+            || q.operation_id.is_some()
+            || q.parent_id.is_some()
+    }
+
     pub fn show_page(&mut self, cx: &mut Context<Self>) {
         self.record_audit_view();
         self.refresh_audit(true, cx);
@@ -330,6 +352,12 @@ impl AuditView {
         options: ToolbarButtonOptions,
         listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     ) -> gpui::Div {
+        let height = options.height.unwrap_or(match options.button.size {
+            ButtonSize::Default => self.tokens.metrics.ui_button_default_height,
+            ButtonSize::Sm => self.tokens.metrics.ui_button_sm_height,
+            ButtonSize::Lg => self.tokens.metrics.ui_button_lg_height,
+            ButtonSize::Icon => self.tokens.metrics.ui_button_icon_size,
+        });
         oxideterm_gpui_ui::button::toolbar_action_button(
             &self.tokens,
             label,
@@ -337,6 +365,9 @@ impl AuditView {
             options,
             listener,
         )
+        .when(self.tokens.is_modern_shell(), |button| {
+            button.rounded(px(self.tokens.radii.modern_capsule(height)))
+        })
     }
 
     fn render_lucide_icon(icon: LucideIcon, size: f32, color: gpui::Rgba) -> AnyElement {
@@ -776,7 +807,7 @@ impl AuditView {
                                     .w_full()
                                     .max_h(px(220.0))
                                     .rounded(px(if modern {
-                                        self.tokens.radii.md
+                                        self.tokens.radii.modern_scaled(8.0, 12.0)
                                     } else {
                                         self.tokens.radii.md
                                     }))
@@ -922,16 +953,24 @@ impl AuditView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let tokens = self.tokens;
+        let modern = tokens.is_modern_shell();
         let label = self.i18n.t(label_key);
         oxideterm_gpui_ui::button::icon_button(
             &tokens,
             Self::render_lucide_icon(icon, 15.0, rgb(tokens.ui.text_muted)),
             IconButtonOptions {
                 disabled,
-                hover_background: Some(rgb(tokens.ui.bg_hover)),
+                hover_background: Some(if modern {
+                    oxideterm_gpui_ui::control_soft_hover_color(&tokens)
+                } else {
+                    rgb(tokens.ui.bg_hover)
+                }),
                 ..IconButtonOptions::opaque_toolbar(28.0, ButtonRadius::Sm)
             },
         )
+        .when(modern, |button| {
+            button.rounded(px(tokens.radii.modern_scaled(6.0, 10.0)))
+        })
         .id((gpui::ElementId::from("audit-action"), label_key.to_owned()))
         .aria_label(label.clone())
         .flex_none()

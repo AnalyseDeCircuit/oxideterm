@@ -130,7 +130,13 @@ impl CloudSyncPageRenderer {
         listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     ) -> Div {
         let actionable = !(options.button.disabled || options.loading);
+        let button_height = options
+            .height
+            .unwrap_or(self.tokens.metrics.ui_button_sm_height);
         oxideterm_gpui_ui::button::toolbar_button(&self.tokens, label, icon, options)
+            .when(self.tokens.is_modern_shell(), |button| {
+                button.rounded(px(cloud_sync_button_radius(&self.tokens, button_height)))
+            })
             .when(actionable, |button| {
                 button.on_mouse_down(MouseButton::Left, listener)
             })
@@ -275,49 +281,73 @@ impl CloudSyncPageRenderer {
         let version_meta_expanded = cloud_sync.view.version_meta_expanded;
 
         let mut card = if !configured {
-            self.cloud_sync_plugin_card(self.has_background).child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(12.0))
-                    .child(
-                        div()
-                            .min_w(px(0.0))
-                            .flex_1()
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.0))
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(self.tokens.ui.text_heading))
-                                    .child(self.i18n.t("plugin.cloud_sync.overview.setup_title")),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(self.tokens.metrics.ui_text_xs))
-                                    .text_color(rgb(self.tokens.ui.text_muted))
-                                    .child(
-                                        self.i18n.t("plugin.cloud_sync.overview.setup_description"),
-                                    ),
-                            ),
-                    )
-                    .child(self.render_cloud_sync_toolbar_button(
-                        "lucide/settings.svg",
-                        "plugin.cloud_sync.actions.open_configure",
-                        CloudSyncActionTone::Accent,
-                        busy,
-                        self.intent_listener(CloudSyncUiIntent::SelectTab {
-                            tab: CloudSyncTab::Configure,
-                        }),
-                    )),
-            )
+            let theme = self.tokens.ui;
+            self.cloud_sync_plugin_card(self.has_background)
+                .py(px(28.0))
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .text_center()
+                        .gap(px(12.0))
+                        .child(
+                            div()
+                                .size(px(40.0))
+                                .rounded(px(cloud_sync_nested_radius(&self.tokens)))
+                                .bg(rgba((theme.accent << 8) | CLOUD_SYNC_ACCENT_TINT_ALPHA))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(Self::render_lucide_icon(
+                                    "lucide/cloud.svg",
+                                    20.0,
+                                    rgb(theme.accent),
+                                )),
+                        )
+                        .child(
+                            div()
+                                .max_w(px(420.0))
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .gap(px(4.0))
+                                .child(
+                                    div()
+                                        .text_size(px(self.tokens.metrics.ui_text_sm))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(theme.text_heading))
+                                        .child(
+                                            self.i18n.t("plugin.cloud_sync.overview.setup_title"),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                                        .line_height(px(18.0))
+                                        .text_color(rgb(theme.text_muted))
+                                        .child(
+                                            self.i18n
+                                                .t("plugin.cloud_sync.overview.setup_description"),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            div().pt(px(2.0)).child(self.render_cloud_sync_toolbar_button(
+                                "lucide/settings.svg",
+                                "plugin.cloud_sync.actions.open_configure",
+                                CloudSyncActionTone::Accent,
+                                busy,
+                                self.intent_listener(CloudSyncUiIntent::SelectTab {
+                                    tab: CloudSyncTab::Configure,
+                                }),
+                            )),
+                        ),
+                )
         } else {
             let toolbar = div()
-                .min_w(px(260.0))
-                .flex_1()
+                .flex_shrink_0()
                 .flex()
                 .flex_wrap()
                 .items_center()
@@ -468,9 +498,6 @@ impl CloudSyncPageRenderer {
             cloud_sync_button_options(variant, disabled),
             listener,
         )
-        .when(self.tokens.is_modern_shell(), |button| {
-            button.rounded(px(self.tokens.radii.modern_capsule(30.0)))
-        })
         .into_any_element()
     }
 
@@ -494,7 +521,7 @@ impl CloudSyncPageRenderer {
         let icon_color = if disabled {
             rgba((theme.text_muted << 8) | CLOUD_SYNC_TW_ALPHA_50)
         } else if variant == ButtonVariant::Default {
-            rgb(theme.accent_text)
+            rgb(theme.bg)
         } else {
             rgb(theme.text)
         };
@@ -576,9 +603,9 @@ impl CloudSyncPageRenderer {
         let theme = self.tokens.ui;
         let toggle = div()
             .w_full()
-            .pt(px(8.0))
+            .pt(px(10.0))
             .border_t_1()
-            .border_color(rgb(theme.border))
+            .border_color(cloud_sync_hairline_color(&self.tokens))
             .flex()
             .items_center()
             .gap(px(6.0))

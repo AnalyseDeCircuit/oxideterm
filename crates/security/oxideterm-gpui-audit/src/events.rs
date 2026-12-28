@@ -66,76 +66,39 @@ impl AuditView {
             .child(
                 div()
                     .flex_none()
-                    .min_h(px(40.0))
+                    .min_h(px(42.0))
                     .px_3()
-                    .py_1()
+                    .py(px(6.0))
                     .flex()
                     .flex_wrap()
                     .items_center()
                     .gap_2()
                     .border_b_1()
                     .border_color(seam)
-                    .child(self.audit_view_button(AuditPage::Events, cx))
-                    .child(self.audit_view_button(AuditPage::Sessions, cx))
-                    .child(self.audit_view_button(AuditPage::Recordings, cx))
-                    .child(self.render_audit_filter(AuditFilter::Category, cx))
+                    .child(self.render_audit_view_switcher(cx))
                     .child(
                         div()
-                            .border_l_1()
-                            .border_color(seam)
-                            .pl_2()
-                            .child(self.render_audit_filter(AuditFilter::Severity, cx)),
+                            .flex_1()
+                            .min_w(px(180.0))
+                            .h(px(28.0))
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(Self::render_lucide_icon(
+                                LucideIcon::Search,
+                                14.0,
+                                rgb(theme.text_muted),
+                            ))
+                            .child(self.render_audit_search(cx)),
                     )
-                    .child(div().flex_1())
                     .child(self.render_audit_toggle(cx))
+                    .child(self.render_audit_export_button(cx))
                     .child(self.audit_icon_button(
                         LucideIcon::Settings,
                         "event_log.audit.settings",
                         false,
                         |this, _, _, cx| {
                             this.toggle_settings(cx);
-                        },
-                        cx,
-                    ))
-                    .child(self.audit_icon_button(
-                        LucideIcon::Download,
-                        "event_log.audit.export_json",
-                        self.audit.loading,
-                        |this, _, window, cx| {
-                            this.export_audit(
-                                oxideterm_audit::AuditExportFormat::Json,
-                                false,
-                                window,
-                                cx,
-                            )
-                        },
-                        cx,
-                    ))
-                    .child(self.audit_icon_button(
-                        LucideIcon::FileSpreadsheet,
-                        "event_log.audit.export_csv",
-                        self.audit.loading,
-                        |this, _, window, cx| {
-                            this.export_audit(
-                                oxideterm_audit::AuditExportFormat::Csv,
-                                false,
-                                window,
-                                cx,
-                            )
-                        },
-                        cx,
-                    ))
-                    .child(self.audit_icon_button(
-                        LucideIcon::Shield,
-                        "event_log.audit.export_details",
-                        self.audit.loading,
-                        |this, _, window, cx| {
-                            this.export_audit(
-                                oxideterm_audit::AuditExportFormat::Json,
-                                true,
-                                window,
-                                cx,
-                            )
                         },
                         cx,
                     ))
@@ -151,7 +114,7 @@ impl AuditView {
                 div()
                     .flex_none()
                     .px_3()
-                    .py_1()
+                    .py(px(6.0))
                     .flex()
                     .flex_wrap()
                     .items_center()
@@ -159,40 +122,48 @@ impl AuditView {
                     .border_b_1()
                     .border_color(seam)
                     .child(self.render_audit_filter(AuditFilter::Time, cx))
+                    .child(self.render_audit_filter(AuditFilter::Category, cx))
+                    .child(self.render_audit_filter(AuditFilter::Severity, cx))
                     .child(self.render_audit_filter(AuditFilter::Source, cx))
                     .child(self.render_audit_filter(AuditFilter::Outcome, cx))
                     .child(self.render_audit_filter(AuditFilter::SearchField, cx))
-                    .child(self.audit_icon_button(
-                        LucideIcon::X,
-                        "event_log.audit.reset_filters",
-                        false,
-                        |this, _, _, cx| {
-                            this.audit.query = AuditQuery {
-                                latest_only: true,
-                                limit: 100,
-                                ..Default::default()
-                            };
-                            this.audit.search.zeroize();
-                            this.audit.time_filter = 0;
-                            this.refresh_audit(true, cx);
-                        },
-                        cx,
-                    ))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(180.0))
-                            .h(px(28.0))
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(Self::render_lucide_icon(
-                                LucideIcon::Search,
-                                14.0,
+                    .when(self.audit_has_active_filters(), |bar| {
+                        bar.child(self.workspace_toolbar_action_button(
+                            self.i18n.t("event_log.audit.reset_filters"),
+                            Some(Self::render_lucide_icon(
+                                LucideIcon::X,
+                                12.0,
                                 rgb(theme.text_muted),
-                            ))
-                            .child(self.render_audit_search(cx)),
-                    ),
+                            )),
+                            ToolbarButtonOptions {
+                                button: ButtonOptions {
+                                    variant: ButtonVariant::Ghost,
+                                    size: ButtonSize::Sm,
+                                    radius: ButtonRadius::Sm,
+                                    disabled: false,
+                                },
+                                text_color: Some(rgb(theme.text_muted)),
+                                hover_background: Some(if modern {
+                                    oxideterm_gpui_ui::control_soft_hover_color(&self.tokens)
+                                } else {
+                                    rgb(theme.bg_hover)
+                                }),
+                                hover_text_color: Some(rgb(theme.text)),
+                                ..Default::default()
+                            },
+                            cx.listener(|this, _, _, cx| {
+                                this.audit.query = AuditQuery {
+                                    latest_only: true,
+                                    limit: 100,
+                                    ..Default::default()
+                                };
+                                this.audit.search.zeroize();
+                                this.audit.time_filter = 0;
+                                this.refresh_audit(true, cx);
+                                cx.stop_propagation();
+                            }),
+                        ))
+                    }),
             )
             .children(self.render_audit_disabled_hint())
             .when(self.audit.settings_open, |view| {
@@ -239,10 +210,26 @@ impl AuditView {
                     )
                 },
             )
-            .child(div().flex_1().min_h(px(0.0)).overflow_hidden().child(body))
-            .when_some(self.audit.selected.as_ref(), |view, record| {
-                view.child(self.render_audit_detail(record, cx))
-            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .min_w(px(0.0))
+                    .flex()
+                    .flex_row()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h(px(0.0))
+                            .min_w(px(0.0))
+                            .overflow_hidden()
+                            .child(body),
+                    )
+                    .when_some(self.audit.selected.as_ref(), |split, record| {
+                        split.child(self.render_audit_detail(record, cx))
+                    }),
+            )
             .child(
                 div()
                     .flex_none()
@@ -252,7 +239,7 @@ impl AuditView {
                     .items_center()
                     .gap_2()
                     .border_t_1()
-                    .border_color(rgb(theme.border))
+                    .border_color(seam)
                     .text_size(px(self.tokens.metrics.ui_text_xs))
                     .text_color(rgb(theme.text_muted))
                     .child(if self.audit.loading {
@@ -358,16 +345,26 @@ impl AuditView {
                                                 div()
                                                     .flex()
                                                     .items_center()
-                                                    .gap_3()
-                                                    .child(div().flex_1().truncate().child(
-                                                        audit_text(
-                                                            &this.i18n,
-                                                            &record.details.title,
-                                                        ),
-                                                    ))
+                                                    .gap_2()
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            .truncate()
+                                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                                            .text_color(rgb(theme.text_heading))
+                                                            .child(audit_text(
+                                                                &this.i18n,
+                                                                &record.details.title,
+                                                            )),
+                                                    )
                                                     .child(
                                                         div()
                                                             .flex_none()
+                                                            .font_family(
+                                                                this.tokens
+                                                                    .metrics
+                                                                    .markdown_code_font_family,
+                                                            )
                                                             .text_size(px(this
                                                                 .tokens
                                                                 .metrics
@@ -378,23 +375,74 @@ impl AuditView {
                                                             )),
                                                     ),
                                             )
-                                            .child(
+                                            .child({
+                                                let operation = record.details.operation.as_ref();
+                                                let status_label = operation
+                                                    .map(|op| {
+                                                        audit_operation_status(&this.i18n, op)
+                                                    })
+                                                    .unwrap_or_else(|| {
+                                                        this.i18n.t("event_log.outcome.unknown")
+                                                    });
+                                                let status_tone = operation
+                                                    .map(audit_operation_tone)
+                                                    .unwrap_or(
+                                                        oxideterm_gpui_ui::StatusTone::Neutral,
+                                                    );
+                                                let mut fields = vec![
+                                                    operation
+                                                        .map(|op| {
+                                                            this.i18n.t(&format!(
+                                                                "event_log.source.{}",
+                                                                op.source.key()
+                                                            ))
+                                                        })
+                                                        .unwrap_or_else(|| {
+                                                            record.details.source.to_string()
+                                                        }),
+                                                    record.details.actor.to_string(),
+                                                    record
+                                                        .details
+                                                        .target
+                                                        .as_ref()
+                                                        .map(|v| v.to_string())
+                                                        .unwrap_or_else(|| {
+                                                            this.i18n
+                                                                .t("event_log.audit.unknown_target")
+                                                        }),
+                                                ];
+                                                if let Some(duration) =
+                                                    operation.and_then(|op| op.duration_ms)
+                                                {
+                                                    fields.push(format!("{duration} ms"));
+                                                }
                                                 div()
-                                                    .truncate()
-                                                    .text_size(px(this.tokens.metrics.ui_text_xs))
-                                                    .text_color(rgb(theme.text_muted))
-                                                    .child({
-                                                        let operation = record.details.operation.as_ref();
-                                                        let mut fields = vec![
-                                                            operation.map(|op| audit_operation_status(&this.i18n, op)).unwrap_or_else(|| this.i18n.t("event_log.outcome.unknown")),
-                                                            operation.map(|op| this.i18n.t(&format!("event_log.source.{}", op.source.key()))).unwrap_or_else(|| record.details.source.to_string()),
-                                                            record.details.actor.to_string(),
-                                                            record.details.target.as_ref().map(|v| v.to_string()).unwrap_or_else(|| this.i18n.t("event_log.audit.unknown_target")),
-                                                        ];
-                                                        if let Some(duration) = operation.and_then(|op| op.duration_ms) { fields.push(format!("{duration} ms")); }
-                                                        fields.join(" · ")
-                                                    }),
-                                            ),
+                                                    .w_full()
+                                                    .min_w(px(0.0))
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap(px(6.0))
+                                                    .child(oxideterm_gpui_ui::status_pill(
+                                                        &this.tokens,
+                                                        status_label,
+                                                        oxideterm_gpui_ui::StatusPillOptions::new(
+                                                            status_tone,
+                                                        )
+                                                        .compact(),
+                                                    ))
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            .min_w(px(0.0))
+                                                            .truncate()
+                                                            .text_size(px(this
+                                                                .tokens
+                                                                .metrics
+                                                                .ui_text_xs))
+                                                            .text_color(rgb(theme.text_muted))
+                                                            .child(fields.join(" · ")),
+                                                    )
+                                            }),
                                     )
                                     .on_mouse_down(
                                         MouseButton::Left,
@@ -422,91 +470,173 @@ impl AuditView {
             .as_ref()
             .and_then(|op| op.session_id.clone());
         let operation_id = record.details.operation.as_ref().map(|op| op.id.clone());
+        let modern = self.tokens.is_modern_shell();
+        let seam = if modern {
+            oxideterm_gpui_ui::hairline_divider_color(&self.tokens, false)
+        } else {
+            rgb(theme.border)
+        };
+        let detail_action = |icon: LucideIcon,
+                             label_key: &'static str,
+                             action: Box<
+            dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+        >|
+         -> AnyElement {
+            self.workspace_toolbar_action_button(
+                self.i18n.t(label_key),
+                Some(Self::render_lucide_icon(icon, 13.0, rgb(theme.text_muted))),
+                ToolbarButtonOptions {
+                    button: ButtonOptions {
+                        variant: ButtonVariant::Outline,
+                        size: ButtonSize::Sm,
+                        radius: ButtonRadius::Sm,
+                        disabled: false,
+                    },
+                    padding_x: Some(8.0),
+                    font_size: Some(self.tokens.metrics.ui_text_xs),
+                    background: modern
+                        .then(|| oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)),
+                    border: modern.then(|| oxideterm_gpui_ui::control_border_color(&self.tokens)),
+                    ..Default::default()
+                },
+                move |event, window, cx| action(event, window, cx),
+            )
+            .into_any_element()
+        };
+        let mut quick_actions = Vec::new();
+        if let Some(session) = session_id.clone() {
+            quick_actions.push(detail_action(
+                LucideIcon::Terminal,
+                "event_log.sessions.related",
+                Box::new(cx.listener(move |this, _, _, cx| {
+                    this.show_audit_session(session.clone(), cx);
+                    cx.stop_propagation();
+                })),
+            ));
+        }
+        if let Some(session) = session_id {
+            quick_actions.push(detail_action(
+                LucideIcon::Play,
+                "event_log.recordings.title",
+                Box::new(cx.listener(move |this, _, _, cx| {
+                    this.open_session_recordings(session.clone(), cx);
+                    cx.stop_propagation();
+                })),
+            ));
+        }
+        if let Some(operation) = operation_id.clone() {
+            quick_actions.push(detail_action(
+                LucideIcon::History,
+                "event_log.audit.operation_history",
+                Box::new(cx.listener(move |this, _, _, cx| {
+                    this.audit.query = AuditQuery {
+                        operation_id: Some(operation.clone()),
+                        limit: 100,
+                        ..Default::default()
+                    };
+                    this.audit.search.zeroize();
+                    this.refresh_audit(true, cx);
+                    cx.stop_propagation();
+                })),
+            ));
+        }
+        if let Some(operation) = operation_id {
+            quick_actions.push(detail_action(
+                LucideIcon::ListTree,
+                "event_log.audit.related_operations",
+                Box::new(cx.listener(move |this, _, _, cx| {
+                    this.audit.query = AuditQuery {
+                        latest_only: true,
+                        parent_id: Some(operation.clone()),
+                        limit: 100,
+                        ..Default::default()
+                    };
+                    this.audit.search.zeroize();
+                    this.refresh_audit(true, cx);
+                    cx.stop_propagation();
+                })),
+            ));
+        }
         div()
             .flex_none()
-            .max_h(px(240.0))
+            .w(px(360.0))
+            .min_w(px(280.0))
+            .max_w(gpui::relative(0.45))
+            .h_full()
+            .min_h(px(0.0))
             .flex()
             .flex_col()
-            .border_t_1()
-            .border_color(rgb(theme.border))
+            .bg(if modern {
+                oxideterm_gpui_ui::control_field_fill_color(&self.tokens)
+            } else {
+                rgb(theme.bg_sunken)
+            })
+            .border_l_1()
+            .border_color(seam)
             .child(
                 div()
                     .flex_none()
-                    .px_3()
-                    .py_1()
+                    .px(px(14.0))
+                    .py(px(10.0))
+                    .border_b_1()
+                    .border_color(seam)
                     .flex()
-                    .items_center()
-                    .gap_2()
+                    .flex_col()
+                    .gap(px(8.0))
                     .child(
                         div()
-                            .flex_1()
-                            .truncate()
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .child(audit_text(&self.i18n, &record.details.title)),
+                            .flex()
+                            .items_start()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .min_w(px(0.0))
+                                    .flex_1()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.0))
+                                    .child(
+                                        div()
+                                            .font_weight(if modern {
+                                                gpui::FontWeight::SEMIBOLD
+                                            } else {
+                                                gpui::FontWeight::MEDIUM
+                                            })
+                                            .text_color(rgb(theme.text_heading))
+                                            .child(audit_text(&self.i18n, &record.details.title)),
+                                    )
+                                    .child(
+                                        div()
+                                            .font_family(
+                                                self.tokens.metrics.markdown_code_font_family,
+                                            )
+                                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                                            .text_color(rgb(theme.text_muted))
+                                            .child(audit_time(record.occurred_at_ms)),
+                                    ),
+                            )
+                            .child(self.audit_icon_button(
+                                LucideIcon::X,
+                                "event_log.close",
+                                false,
+                                |this, _, _, cx| {
+                                    this.audit.selected = None;
+                                    cx.notify();
+                                },
+                                cx,
+                            )),
                     )
-                    .when_some(session_id.clone(), |row, session| {
-                        row.child(self.audit_icon_button(
-                            LucideIcon::Terminal,
-                            "event_log.sessions.related",
-                            false,
-                            move |this, _, _, cx| this.show_audit_session(session.clone(), cx),
-                            cx,
-                        ))
-                    })
-                    .when_some(session_id, |row, session| {
-                        row.child(self.audit_icon_button(
-                            LucideIcon::Play,
-                            "event_log.recordings.title",
-                            false,
-                            move |this, _, _, cx| this.open_session_recordings(session.clone(), cx),
-                            cx,
-                        ))
-                    })
-                    .when_some(operation_id.clone(), |row, operation| {
-                        row.child(self.audit_icon_button(
-                            LucideIcon::History,
-                            "event_log.audit.operation_history",
-                            false,
-                            move |this, _, _, cx| {
-                                this.audit.query = AuditQuery {
-                                    operation_id: Some(operation.clone()),
-                                    limit: 100,
-                                    ..Default::default()
-                                };
-                                this.audit.search.zeroize();
-                                this.refresh_audit(true, cx);
-                            },
-                            cx,
-                        ))
-                    })
-                    .when_some(operation_id, |row, operation| {
-                        row.child(self.audit_icon_button(
-                            LucideIcon::ListTree,
-                            "event_log.audit.related_operations",
-                            false,
-                            move |this, _, _, cx| {
-                                this.audit.query = AuditQuery {
-                                    latest_only: true,
-                                    parent_id: Some(operation.clone()),
-                                    limit: 100,
-                                    ..Default::default()
-                                };
-                                this.audit.search.zeroize();
-                                this.refresh_audit(true, cx);
-                            },
-                            cx,
-                        ))
-                    })
-                    .child(self.audit_icon_button(
-                        LucideIcon::X,
-                        "event_log.close",
-                        false,
-                        |this, _, _, cx| {
-                            this.audit.selected = None;
-                            cx.notify();
-                        },
-                        cx,
-                    )),
+                    .when(!quick_actions.is_empty(), |header| {
+                        header.child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(px(6.0))
+                                .children(quick_actions),
+                        )
+                    }),
             )
             .child({
                 use oxideterm_gpui_ui::scroll::ScrollableElement;
@@ -621,11 +751,11 @@ impl AuditView {
                 div()
                     .min_h(px(0.0))
                     .flex_1()
-                    .px_3()
-                    .pb_3()
+                    .px(px(14.0))
+                    .py(px(12.0))
                     .flex()
                     .flex_col()
-                    .gap_2()
+                    .gap(px(10.0))
                     .overflow_y_scrollbar()
                     .id("audit-detail")
                     .stop_scroll_propagation()
@@ -636,7 +766,24 @@ impl AuditView {
                     .when_some(record.details.detail.as_ref(), |view, detail| {
                         view.child(
                             div()
+                                .w_full()
+                                .rounded(px(if modern {
+                                    self.tokens.radii.modern_scaled(6.0, 10.0)
+                                } else {
+                                    self.tokens.radii.md
+                                }))
+                                .border_1()
+                                .border_color(if modern {
+                                    oxideterm_gpui_ui::control_border_color(&self.tokens)
+                                } else {
+                                    rgb(theme.border)
+                                })
+                                .bg(rgb(theme.bg_card))
+                                .px(px(10.0))
+                                .py(px(8.0))
+                                .font_family(self.tokens.metrics.markdown_code_font_family)
                                 .text_size(px(self.tokens.metrics.ui_text_xs))
+                                .line_height(px(18.0))
                                 .text_color(rgb(theme.text))
                                 .child(audit_detail(&self.i18n, record, detail)),
                         )
@@ -682,6 +829,33 @@ fn audit_operation_status(i18n: &I18n, operation: &oxideterm_audit::OperationDet
         ))
     } else {
         i18n.t(&format!("event_log.outcome.{}", operation.outcome.key()))
+    }
+}
+
+fn audit_operation_tone(
+    operation: &oxideterm_audit::OperationDetails,
+) -> oxideterm_gpui_ui::StatusTone {
+    use oxideterm_audit::{AuditAuthorization, AuditOutcome, AuditPhase};
+    use oxideterm_gpui_ui::StatusTone;
+    if operation.phase == Some(AuditPhase::Authorization) {
+        return match operation.authorization {
+            AuditAuthorization::Approved => StatusTone::Success,
+            AuditAuthorization::Denied => StatusTone::Error,
+            AuditAuthorization::Pending
+            | AuditAuthorization::Cancelled
+            | AuditAuthorization::TimedOut => StatusTone::Warning,
+            AuditAuthorization::NotRequired | AuditAuthorization::Unknown => StatusTone::Neutral,
+        };
+    }
+    match operation.outcome {
+        AuditOutcome::Succeeded => StatusTone::Success,
+        AuditOutcome::Failed | AuditOutcome::Denied | AuditOutcome::Interrupted => StatusTone::Error,
+        AuditOutcome::Partial
+        | AuditOutcome::CancelRequested
+        | AuditOutcome::Cancelled
+        | AuditOutcome::Started
+        | AuditOutcome::Sent => StatusTone::Warning,
+        AuditOutcome::Unknown | AuditOutcome::Unchanged => StatusTone::Neutral,
     }
 }
 

@@ -12,25 +12,65 @@ impl CloudSyncPageRenderer {
         cx: &mut App,
     ) -> AnyElement {
         let mut body = Vec::new();
-        let mut directions = div().flex().flex_wrap().gap(px(8.0));
-        for (direction, key) in [
-            (SyncDirection::Download, "plugin.cloud_sync.causal.download"),
-            (SyncDirection::Merge, "plugin.cloud_sync.causal.merge"),
-            (SyncDirection::Upload, "plugin.cloud_sync.causal.upload"),
-        ] {
-            directions = directions.child(self.render_cloud_sync_action_button(
-                key,
-                if summary.direction == direction {
-                    ButtonVariant::Default
-                } else {
-                    ButtonVariant::Outline
-                },
-                busy || (direction != SyncDirection::Upload && !summary.has_remote),
-                self.intent_listener(CloudSyncUiIntent::ChooseDirection(direction)),
-            ));
-        }
         if !changing_password {
-            body.push(directions.into_any_element());
+            let direction_specs = [
+                (SyncDirection::Download, "plugin.cloud_sync.causal.download"),
+                (SyncDirection::Merge, "plugin.cloud_sync.causal.merge"),
+                (SyncDirection::Upload, "plugin.cloud_sync.causal.upload"),
+            ];
+            let labels = direction_specs
+                .iter()
+                .map(|(_, key)| self.i18n.t(key))
+                .collect::<Vec<_>>();
+            let active_index = direction_specs
+                .iter()
+                .position(|(direction, _)| *direction == summary.direction)
+                .unwrap_or(1);
+            let bar_width = oxideterm_gpui_ui::estimate_segmented_control_width(
+                &self.tokens,
+                360.0,
+                560.0,
+                false,
+                labels.iter().map(|label| (label.as_str(), None)),
+            );
+            let items = direction_specs
+                .into_iter()
+                .zip(labels)
+                .map(|((direction, _), label)| {
+                    let active = summary.direction == direction;
+                    let disabled =
+                        busy || (direction != SyncDirection::Upload && !summary.has_remote);
+                    let item = oxideterm_gpui_ui::segmented_control_item(&self.tokens, label, active)
+                        .when(disabled, |el| {
+                            el.opacity(0.45).cursor(CursorStyle::OperationNotAllowed)
+                        })
+                        .when(!disabled, |el| {
+                            el.on_mouse_down(
+                                MouseButton::Left,
+                                self.intent_listener(CloudSyncUiIntent::ChooseDirection(direction)),
+                            )
+                        });
+                    item.into_any_element()
+                })
+                .collect::<Vec<_>>();
+            body.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .child(oxideterm_gpui_ui::segmented_control(
+                        &self.tokens,
+                        "cloud-sync-causal-direction",
+                        oxideterm_gpui_ui::SegmentedControlOptions::new(
+                            active_index,
+                            active_index,
+                            3,
+                        )
+                        .has_background_image(self.has_background)
+                        .compact(bar_width),
+                        items,
+                    ))
+                    .into_any_element(),
+            );
         }
         let hint_key = match summary.direction {
             SyncDirection::Download => "plugin.cloud_sync.causal.download_hint",
@@ -162,23 +202,26 @@ impl CloudSyncPageRenderer {
                     conflict: index,
                     candidate,
                 });
+                let card_radius = cloud_sync_nested_radius(&self.tokens);
+                let card_border = if selected {
+                    rgb(theme.accent)
+                } else {
+                    cloud_sync_nested_border(&self.tokens)
+                };
+                let card_bg = if selected {
+                    rgba((theme.accent << 8) | CLOUD_SYNC_ACCENT_TINT_ALPHA)
+                } else {
+                    cloud_sync_nested_fill(&self.tokens)
+                };
                 candidates_row = candidates_row.child(
                     div()
-                        .min_w(px(200.0))
+                        .min_w(px(220.0))
                         .flex_1()
-                        .rounded(px(self.tokens.radii.md))
+                        .rounded(px(card_radius))
                         .border_1()
-                        .border_color(if selected {
-                            rgb(theme.accent)
-                        } else {
-                            rgb(theme.border)
-                        })
-                        .bg(if selected {
-                            rgba((theme.accent << 8) | CLOUD_SYNC_ACCENT_TINT_ALPHA)
-                        } else {
-                            rgb(theme.bg_sunken)
-                        })
-                        .p(px(10.0))
+                        .border_color(card_border)
+                        .bg(card_bg)
+                        .p(px(12.0))
                         .flex()
                         .flex_col()
                         .gap(px(8.0))
@@ -188,29 +231,57 @@ impl CloudSyncPageRenderer {
                         })
                         .child(
                             div()
-                                .max_w(px(360.0))
-                                .text_size(px(self.tokens.metrics.ui_text_xs))
-                                .text_color(rgb(theme.text))
-                                .child(value),
+                                .w_full()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(if selected {
+                                            theme.accent
+                                        } else {
+                                            theme.text_heading
+                                        }))
+                                        .child(label),
+                                )
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .size(px(16.0))
+                                        .rounded_full()
+                                        .border_1()
+                                        .border_color(if selected {
+                                            rgb(theme.accent)
+                                        } else {
+                                            cloud_sync_nested_border(&self.tokens)
+                                        })
+                                        .when(selected, |dot| dot.bg(rgb(theme.accent)))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .when(selected, |dot| {
+                                            dot.child(
+                                                svg()
+                                                    .path(
+                                                        oxideterm_gpui_ui::icons::LucideIcon::Check
+                                                            .path(),
+                                                    )
+                                                    .size(px(10.0))
+                                                    .text_color(rgb(theme.accent_text)),
+                                            )
+                                        }),
+                                ),
                         )
                         .child(
-                            self.workspace_toolbar_action_button(
-                                label,
-                                None,
-                                cloud_sync_button_options(
-                                    if selected {
-                                        ButtonVariant::Default
-                                    } else {
-                                        ButtonVariant::Outline
-                                    },
-                                    busy,
-                                ),
-                                self.intent_listener(CloudSyncUiIntent::ChooseCausal {
-                                    conflict: index,
-                                    candidate,
-                                }),
-                            )
-                            .into_any_element(),
+                            div()
+                                .max_w(px(360.0))
+                                .text_size(px(self.tokens.metrics.ui_text_sm))
+                                .line_height(px(18.0))
+                                .text_color(rgb(theme.text))
+                                .child(value),
                         ),
                 );
             }
@@ -231,30 +302,16 @@ impl CloudSyncPageRenderer {
         let apply_disabled =
             busy || (summary.direction == SyncDirection::Download && unresolved_count > 0);
         let actions = div()
+            .w_full()
             .flex()
             .flex_wrap()
             .items_center()
+            .justify_between()
             .gap(px(8.0))
-            .child(self.render_cloud_sync_action_button(
-                match summary.direction {
-                    SyncDirection::Download => "plugin.cloud_sync.causal.apply_download",
-                    SyncDirection::Merge => "plugin.cloud_sync.causal.apply",
-                    SyncDirection::Upload => "plugin.cloud_sync.causal.apply_upload",
-                },
-                ButtonVariant::Default,
-                apply_disabled,
-                self.intent_listener(CloudSyncUiIntent::ApplyCausal),
-            ))
-            .child(self.render_cloud_sync_action_button(
-                "plugin.cloud_sync.actions.cancel_preview",
-                ButtonVariant::Outline,
-                busy,
-                self.intent_listener(CloudSyncUiIntent::CancelCausal),
-            ))
-            .when(
+            .child(div().when(
                 summary.direction == SyncDirection::Download && unresolved_count > 0,
-                |row| {
-                    row.child(
+                |slot| {
+                    slot.child(
                         div()
                             .text_size(px(self.tokens.metrics.ui_text_xs))
                             .text_color(rgb(theme.warning))
@@ -264,6 +321,29 @@ impl CloudSyncPageRenderer {
                             )),
                     )
                 },
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(self.render_cloud_sync_action_button(
+                        "plugin.cloud_sync.actions.cancel_preview",
+                        ButtonVariant::Outline,
+                        busy,
+                        self.intent_listener(CloudSyncUiIntent::CancelCausal),
+                    ))
+                    .child(self.render_cloud_sync_action_button(
+                        match summary.direction {
+                            SyncDirection::Download => "plugin.cloud_sync.causal.apply_download",
+                            SyncDirection::Merge => "plugin.cloud_sync.causal.apply",
+                            SyncDirection::Upload => "plugin.cloud_sync.causal.apply_upload",
+                        },
+                        ButtonVariant::Default,
+                        apply_disabled,
+                        self.intent_listener(CloudSyncUiIntent::ApplyCausal),
+                    )),
             )
             .into_any_element();
         cloud_sync_preview_card(

@@ -143,6 +143,7 @@ pub enum SelectAnchorId {
     AuditOutcome,
     AuditTime,
     AuditSearchField,
+    AuditExport,
     SettingsLanguage,
     SessionManagerBatchTemplate,
     SessionManagerBatchKeyAuth,

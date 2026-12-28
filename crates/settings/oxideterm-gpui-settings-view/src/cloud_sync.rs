@@ -458,73 +458,159 @@ impl CloudPage<'_> {
         toolbar: Option<AnyElement>,
         cx: &mut App,
     ) -> Div {
-        self.card(self.has_background).child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_start()
-                .gap(px(12.0))
-                .child(
-                    div()
-                        .min_w(px(0.0))
-                        .flex_1()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(10.0))
-                        .child(self.render_cloud_sync_overview_fact(
-                            "lucide/server.svg",
-                            "plugin.cloud_sync.fields.backend",
-                            backend_label,
-                            cx,
-                        ))
-                        .when_some(namespace, |facts, namespace| {
-                            facts.child(self.render_cloud_sync_overview_fact(
-                                "lucide/hash.svg",
-                                "plugin.cloud_sync.fields.namespace",
-                                namespace,
-                                cx,
-                            ))
-                        })
-                        .when_some(dirty, |facts, value| {
-                            facts.child(self.render_cloud_sync_overview_fact(
-                                "lucide/activity.svg",
-                                "plugin.cloud_sync.fields.local_dirty",
-                                value,
-                                cx,
-                            ))
-                        })
-                        .when_some(last_sync, |facts, value| {
-                            facts.child(self.render_cloud_sync_overview_fact(
-                                "lucide/clock.svg",
-                                "plugin.cloud_sync.fields.last_sync",
-                                value,
-                                cx,
-                            ))
-                        }),
-                )
-                .children(toolbar),
-        )
+        let theme = self.tokens.ui;
+        let headline = match namespace.as_deref().filter(|value| !value.trim().is_empty()) {
+            Some(ns) => format!("{backend_label} · {ns}"),
+            None => backend_label.clone(),
+        };
+        let top_row = div()
+            .w_full()
+            .min_w(px(0.0))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(12.0))
+            .child(
+                div()
+                    .min_w(px(0.0))
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.0))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .size(px(36.0))
+                            .rounded(px(cloud_sync_nested_radius(&self.tokens)))
+                            .bg(rgba((theme.accent << 8) | CLOUD_SYNC_ACCENT_TINT_ALPHA))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(Self::render_lucide_icon(
+                                "lucide/cloud.svg",
+                                18.0,
+                                rgb(theme.accent),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .min_w(px(0.0))
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_size(px(self.tokens.metrics.ui_text_sm))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(theme.text_heading))
+                                    .child(self.render_selectable_text(
+                                        selectable_text_id(
+                                            "cloud-sync-overview-headline",
+                                            &headline,
+                                        ),
+                                        headline,
+                                        theme.text_heading,
+                                        cx,
+                                    )),
+                            )
+                            .when_some(last_sync.as_ref(), |col, time| {
+                                let label = self.i18n.t("plugin.cloud_sync.fields.last_sync");
+                                let line = format!("{label}: {time}");
+                                col.child(
+                                    div()
+                                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                                        .text_color(rgb(theme.text_muted))
+                                        .child(self.render_selectable_text(
+                                            selectable_text_id(
+                                                "cloud-sync-overview-subtitle",
+                                                &line,
+                                            ),
+                                            line,
+                                            theme.text_muted,
+                                            cx,
+                                        )),
+                                )
+                            }),
+                    ),
+            )
+            .children(toolbar);
+
+        let facts = div()
+            .w_full()
+            .min_w(px(0.0))
+            .pt(px(12.0))
+            .border_t_1()
+            .border_color(cloud_sync_hairline_color(&self.tokens))
+            .flex()
+            .flex_wrap()
+            .gap_x(px(20.0))
+            .gap_y(px(12.0))
+            .child(self.render_cloud_sync_overview_fact(
+                "lucide/server.svg",
+                "plugin.cloud_sync.fields.backend",
+                backend_label,
+                false,
+                cx,
+            ))
+            .when_some(namespace, |facts, namespace| {
+                facts.child(self.render_cloud_sync_overview_fact(
+                    "lucide/hash.svg",
+                    "plugin.cloud_sync.fields.namespace",
+                    namespace,
+                    true,
+                    cx,
+                ))
+            })
+            .when_some(dirty, |facts, value| {
+                facts.child(self.render_cloud_sync_overview_fact(
+                    "lucide/activity.svg",
+                    "plugin.cloud_sync.fields.local_dirty",
+                    value,
+                    false,
+                    cx,
+                ))
+            })
+            .when_some(last_sync, |facts, value| {
+                facts.child(self.render_cloud_sync_overview_fact(
+                    "lucide/clock.svg",
+                    "plugin.cloud_sync.fields.last_sync",
+                    value,
+                    true,
+                    cx,
+                ))
+            });
+
+        self.card(self.has_background).child(top_row).child(facts)
     }
     fn render_cloud_sync_overview_fact(
         &self,
         icon: &'static str,
         label_key: &'static str,
         value: String,
+        use_mono: bool,
         cx: &mut App,
     ) -> AnyElement {
         let theme = self.tokens.ui;
         let label = self.i18n.t(label_key);
         div()
-            .min_w(px(170.0))
+            .min_w(px(150.0))
+            .flex_1()
             .flex()
-            .items_center()
+            .items_start()
             .gap(px(8.0))
             .text_size(px(self.tokens.metrics.ui_text_xs))
             .text_color(rgb(theme.text_muted))
-            .child(Self::render_lucide_icon(icon, 15.0, rgb(theme.accent)))
+            .child(
+                div()
+                    .pt(px(2.0))
+                    .child(Self::render_lucide_icon(icon, 14.0, rgb(theme.text_muted))),
+            )
             .child(
                 div()
                     .min_w(px(0.0))
+                    .flex_1()
                     .flex()
                     .flex_col()
                     .gap(px(2.0))
@@ -541,14 +627,16 @@ impl CloudPage<'_> {
                     .child(
                         div()
                             .text_size(px(self.tokens.metrics.ui_text_sm))
-                            .text_color(rgb(theme.text))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(theme.text_heading))
+                            .when(use_mono, |el| el.font_family(self.mono_font_family.clone()))
                             .child(self.render_selectable_text(
                                 selectable_text_id(
                                     "cloud-sync-overview-fact-value",
                                     (label_key, &value),
                                 ),
                                 value,
-                                theme.text,
+                                theme.text_heading,
                                 cx,
                             )),
                     ),
@@ -604,7 +692,8 @@ impl CloudPage<'_> {
         if !expanded {
             return self
                 .card(self.has_background)
-                .py(px(10.0))
+                .py(px(12.0))
+                .gap(px(0.0))
                 .child(header)
                 .into_any_element();
         }
@@ -633,18 +722,8 @@ impl CloudPage<'_> {
                 }
             })
             .collect::<Vec<_>>();
-        let guide_body = cloud_sync_guide_card(
+        let guide_body = cloud_sync_guide_body(
             &self.tokens,
-            self.has_background,
-            div().into_any_element(),
-            self.render_display_text_with_role(
-                SelectableTextRole::NonSelectable,
-                "cloud-sync-guide-title",
-                &backend_key,
-                self.i18n.t(guide.title_key),
-                theme.text_heading,
-                cx,
-            ),
             self.render_selectable_text_scoped(
                 "cloud-sync-guide-description",
                 &backend_key,
@@ -677,12 +756,15 @@ impl CloudPage<'_> {
             }),
             self.mono_font_family.clone(),
         );
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .child(self.card(self.has_background).py(px(10.0)).child(header))
+        self.card(self.has_background)
+            .gap(px(12.0))
+            .child(header)
+            .child(
+                div()
+                    .w_full()
+                    .h(px(1.0))
+                    .bg(cloud_sync_hairline_color(&self.tokens)),
+            )
             .child(guide_body)
             .into_any_element()
     }
@@ -806,9 +888,11 @@ impl CloudPage<'_> {
         behavior_rows: Vec<AnyElement>,
         oauth_button: Option<AnyElement>,
         trailing: Option<AnyElement>,
+        footer: Option<AnyElement>,
         cx: &mut App,
     ) -> AnyElement {
         let theme = self.tokens.ui;
+        let hairline = cloud_sync_hairline_color(&self.tokens);
         let sub_heading = |key: &str| {
             div()
                 .text_size(px(self.tokens.metrics.ui_text_xs))
@@ -824,15 +908,20 @@ impl CloudPage<'_> {
             });
         if !encryption_rows.is_empty() {
             card = card
-                .child(div().w_full().h(px(1.0)).bg(rgb(theme.border)))
+                .child(div().w_full().h(px(1.0)).bg(hairline))
                 .child(sub_heading("plugin.cloud_sync.sections.encryption"))
                 .child(cloud_sync_form_grid(encryption_rows));
         }
         if !behavior_rows.is_empty() {
             card = card
-                .child(div().w_full().h(px(1.0)).bg(rgb(theme.border)))
+                .child(div().w_full().h(px(1.0)).bg(hairline))
                 // The checkbox shares the control line with a labeled select.
                 .child(cloud_sync_form_grid(behavior_rows).items_end());
+        }
+        if let Some(footer) = footer {
+            card = card
+                .child(div().w_full().h(px(1.0)).bg(hairline))
+                .child(footer);
         }
         cloud_sync_titled_card(
             &self.tokens,
@@ -844,18 +933,76 @@ impl CloudPage<'_> {
     }
     pub fn scope(
         &self,
-        toggles: Vec<AnyElement>,
+        toggles: Vec<(ScopeField, AnyElement)>,
         app_settings_subgroup: Option<Div>,
         cx: &mut App,
     ) -> AnyElement {
+        let theme = self.tokens.ui;
+        let hairline = cloud_sync_hairline_color(&self.tokens);
+        let mut connection_toggles = Vec::new();
+        let mut sensitive_toggle = None;
+        let mut app_settings_toggle = None;
+        let mut plugin_settings_toggle = None;
+
+        for (field, element) in toggles {
+            match field {
+                ScopeField::SensitiveCredentials => sensitive_toggle = Some(element),
+                ScopeField::AppSettings => app_settings_toggle = Some(element),
+                ScopeField::PluginSettings => plugin_settings_toggle = Some(element),
+                _ => connection_toggles.push(element),
+            }
+        }
+
+        let mut card = self
+            .card(self.has_background)
+            .gap(px(12.0))
+            .child(cloud_sync_toggle_grid(&self.tokens, connection_toggles));
+
+        if let Some(sensitive) = sensitive_toggle {
+            card = card.child(
+                div()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .rounded(px(cloud_sync_nested_radius(&self.tokens)))
+                    .border_1()
+                    .border_color(rgba((theme.warning << 8) | CLOUD_SYNC_WARNING_BORDER_ALPHA))
+                    .bg(rgba((theme.warning << 8) | CLOUD_SYNC_WARNING_TINT_ALPHA))
+                    .px(px(12.0))
+                    .py(px(6.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(Self::render_lucide_icon(
+                        "lucide/shield.svg",
+                        15.0,
+                        rgb(theme.warning),
+                    ))
+                    .child(div().min_w(px(0.0)).flex_1().child(sensitive)),
+            );
+        }
+
+        if app_settings_toggle.is_some() || plugin_settings_toggle.is_some() {
+            let mut app_group = div().w_full().min_w(px(0.0)).flex().flex_col().gap(px(8.0));
+            if let Some(app_toggle) = app_settings_toggle {
+                app_group = app_group.child(div().px(px(8.0)).child(app_toggle));
+            }
+            if let Some(subgroup) = app_settings_subgroup {
+                app_group = app_group.child(subgroup);
+            }
+            if let Some(plugin_toggle) = plugin_settings_toggle {
+                app_group = app_group.child(div().px(px(8.0)).child(plugin_toggle));
+            }
+            card = card
+                .child(div().w_full().h(px(1.0)).bg(hairline))
+                .child(app_group);
+        }
+
         cloud_sync_titled_card(
             &self.tokens,
             self.section_title("plugin.cloud_sync.sections.sync_scope", cx),
             None,
             None,
-            self.card(self.has_background)
-                .child(cloud_sync_toggle_grid(&self.tokens, toggles))
-                .children(app_settings_subgroup),
+            card,
         )
     }
 }

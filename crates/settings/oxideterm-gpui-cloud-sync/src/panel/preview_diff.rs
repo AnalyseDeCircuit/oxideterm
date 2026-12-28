@@ -8,12 +8,11 @@ impl CloudSyncPageRenderer {
         items: &[CloudSyncSectionDiffItem],
         cx: &mut App,
     ) -> AnyElement {
-        let theme = self.tokens.ui;
         self.render_cloud_sync_section_diff_content(identity, title_key, items, false, cx)
-            .rounded(px(self.tokens.radii.md))
+            .rounded(px(cloud_sync_nested_radius(&self.tokens)))
             .border_1()
-            .border_color(rgba((theme.border << 8) | 0x55))
-            .bg(rgba((theme.bg_panel << 8) | 0x5F))
+            .border_color(cloud_sync_nested_border(&self.tokens))
+            .bg(cloud_sync_nested_fill(&self.tokens))
             .p(px(12.0))
             .into_any_element()
     }
@@ -113,9 +112,8 @@ impl CloudSyncPageRenderer {
             .min_w(px(0.0))
             .py(px(8.0))
             .when(!flat, |row| {
-                row.rounded(px(self.tokens.radii.sm))
-                    .bg(rgba((theme.bg_card << 8) | 0x66))
-                    .px(px(10.0))
+                row.border_t_1()
+                    .border_color(cloud_sync_hairline_color(&self.tokens))
             })
             .flex()
             .items_center()

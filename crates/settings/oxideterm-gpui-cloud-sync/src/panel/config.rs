@@ -126,16 +126,25 @@ impl CloudSyncPageRenderer {
                 _ => None,
             }
         };
-        let trailing = div()
+        let trailing = form_dirty.then(|| {
+            self.render_cloud_sync_status_chip(
+                self.i18n.t("plugin.cloud_sync.status.unsaved_changes"),
+                CloudSyncTone::Warning,
+            )
+        });
+        let footer = div()
+            .w_full()
             .flex()
+            .flex_wrap()
             .items_center()
+            .justify_between()
             .gap(px(8.0))
-            .when(form_dirty, |row| {
-                row.child(self.render_cloud_sync_status_chip(
+            .child(div().when(form_dirty, |slot| {
+                slot.child(self.render_cloud_sync_status_chip(
                     self.i18n.t("plugin.cloud_sync.status.unsaved_changes"),
                     CloudSyncTone::Warning,
                 ))
-            })
+            }))
             .child(self.render_cloud_sync_toolbar_button(
                 "lucide/save.svg",
                 "plugin.cloud_sync.actions.save_settings",
@@ -153,7 +162,8 @@ impl CloudSyncPageRenderer {
             encryption_rows,
             behavior_rows,
             oauth_button.map(IntoElement::into_any_element),
-            Some(trailing),
+            trailing,
+            Some(footer),
             cx,
         )
     }
@@ -210,7 +220,10 @@ impl CloudSyncPageRenderer {
                         s.sync_plugin_settings = Some(b)
                     }),
                 };
-                self.render_scope_bool_toggle(label, checked, update, cx)
+                (
+                    field,
+                    self.render_scope_bool_toggle(label, checked, update, cx),
+                )
             })
             .collect();
 
@@ -241,29 +254,16 @@ impl CloudSyncPageRenderer {
                 cx,
             ));
             let theme = self.tokens.ui;
-            let modern = self.tokens.is_modern_shell();
             div()
                 .w_full()
-                .rounded(px(if modern {
-                    self.tokens.radii.lg
-                } else {
-                    self.tokens.radii.md
-                }))
+                .rounded(px(cloud_sync_nested_radius(&self.tokens)))
                 .border_1()
-                .border_color(if modern {
-                    oxideterm_gpui_ui::control_border_color(&self.tokens)
-                } else {
-                    rgb(theme.border)
-                })
-                .bg(if modern {
-                    oxideterm_gpui_ui::control_field_fill_color(&self.tokens)
-                } else {
-                    rgb(theme.bg_sunken)
-                })
+                .border_color(cloud_sync_nested_border(&self.tokens))
+                .bg(cloud_sync_nested_fill(&self.tokens))
                 .p(px(12.0))
                 .flex()
                 .flex_col()
-                .gap(px(10.0))
+                .gap(px(8.0))
                 .child(
                     div()
                         .flex()
@@ -509,7 +509,7 @@ impl CloudSyncPageRenderer {
         let action = stored.then(|| {
             let label = self.i18n.t(label_key);
             let cloud_sync = self.cloud_sync.clone();
-            self.render.inline_button(
+            self.render.inline_secret_button(
                 "plugin.cloud_sync.actions.clear_secret",
                 move |_event, _window, cx| {
                     cloud_sync.update(cx, |cloud_sync, cx| {

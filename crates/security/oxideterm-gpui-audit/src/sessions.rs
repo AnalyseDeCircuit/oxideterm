@@ -116,11 +116,42 @@ impl AuditView {
                     } else {
                         rgb(theme.bg_hover)
                     };
+                    let capture_tone = match session.capture {
+                        oxideterm_audit::AuditCapture::Complete => {
+                            oxideterm_gpui_ui::StatusTone::Success
+                        }
+                        oxideterm_audit::AuditCapture::Partial
+                        | oxideterm_audit::AuditCapture::Interrupted => {
+                            oxideterm_gpui_ui::StatusTone::Warning
+                        }
+                        oxideterm_audit::AuditCapture::Disabled => {
+                            oxideterm_gpui_ui::StatusTone::Neutral
+                        }
+                    };
                     div().id(("audit-session", index)).w_full().h(px(88.0)).px_3().flex().items_center().gap_3().border_b_1().border_color(seam).hover(move |v| v.bg(row_hover)).cursor_pointer()
                         .child(Self::render_lucide_icon(LucideIcon::Terminal, 16.0, rgb(theme.text_muted)))
                         .child(div().flex_1().min_w(px(0.0)).flex().flex_col().gap_1()
-                            .child(div().truncate().child(session.target.as_ref().map(|v| v.to_string()).unwrap_or_else(|| this.i18n.t("event_log.audit.unknown_target"))))
-                            .child(div().truncate().text_size(px(this.tokens.metrics.ui_text_xs)).text_color(rgb(theme.text_muted)).child(format!("{} · {}", summary, this.i18n.t(&format!("event_log.capture.{}", session.capture.key())))))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .truncate()
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(rgb(theme.text_heading))
+                                            .child(session.target.as_ref().map(|v| v.to_string()).unwrap_or_else(|| this.i18n.t("event_log.audit.unknown_target"))),
+                                    )
+                                    .child(oxideterm_gpui_ui::status_pill(
+                                        &this.tokens,
+                                        this.i18n.t(&format!("event_log.capture.{}", session.capture.key())),
+                                        oxideterm_gpui_ui::StatusPillOptions::new(capture_tone).compact(),
+                                    )),
+                            )
+                            .child(div().truncate().text_size(px(this.tokens.metrics.ui_text_xs)).text_color(rgb(theme.text_muted)).child(summary))
                             .child(div().truncate().text_size(px(this.tokens.metrics.ui_text_xs)).text_color(rgb(theme.text_muted)).child(format!("{} · {} {}", audit_time(session.started_at_ms), this.i18n.t("event_log.sessions.last_activity"), audit_time(session.last_event_at_ms)))))
                         .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| { this.show_audit_session(session.session_id.clone(), cx); cx.stop_propagation(); }))
                         .into_any_element()
@@ -151,9 +182,7 @@ impl AuditView {
                     } else {
                         rgb(theme.border)
                     })
-                    .child(self.audit_view_button(AuditPage::Events, cx))
-                    .child(self.audit_view_button(AuditPage::Sessions, cx))
-                    .child(self.audit_view_button(AuditPage::Recordings, cx))
+                    .child(self.render_audit_view_switcher(cx))
                     .child(self.render_audit_filter(AuditFilter::Time, cx))
                     .child(div().flex_1())
                     .child(self.render_audit_toggle(cx))
@@ -185,7 +214,13 @@ impl AuditView {
                     .items_center()
                     .gap_2()
                     .border_t_1()
-                    .border_color(rgb(theme.border))
+                    .border_color(if self.tokens.is_modern_shell() {
+                        oxideterm_gpui_ui::hairline_divider_color(&self.tokens, false)
+                    } else {
+                        rgb(theme.border)
+                    })
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                    .text_color(rgb(theme.text_muted))
                     .child({
                         let page = state.cursors.len().to_string();
                         self.i18n.t_count_with(

@@ -142,6 +142,7 @@ impl NotificationFrame {
         let has_background = self.has_background;
         let page_padding = self.tokens.metrics.settings_content_padding;
         let page_gap = self.tokens.metrics.settings_page_gap;
+        let modern = self.tokens.is_modern_shell();
         div()
             .relative()
             .size_full()
@@ -155,41 +156,19 @@ impl NotificationFrame {
             } else {
                 rgb(theme.bg)
             })
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_start()
-                    .justify_between()
-                    .gap(px(16.0))
-                    .child(
-                        div()
-                            .min_w(px(280.0))
-                            .flex_1()
-                            .flex()
-                            .flex_col()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .text_size(px(self.tokens.metrics.ui_text_2xl))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(rgb(theme.text_heading))
-                                    .child(self.i18n.t("event_log.audit.center_title")),
-                            )
-                            .child(
-                                div()
-                                    .max_w(px(680.0))
-                                    .text_size(px(self.tokens.metrics.ui_text_base))
-                                    .line_height(px(22.0))
-                                    .text_color(rgb(theme.text_muted))
-                                    .child(self.i18n.t("event_log.center_description")),
-                            ),
-                    )
-                    .when(audit.is_some(), |row| {
-                        row.child(self.render_notification_center_tab_bar(has_background))
-                    }),
-            )
-            .child(div().w_full().h(px(1.0)).bg(rgb(theme.border)))
+            .child(oxideterm_gpui_ui::page_header(
+                &self.tokens,
+                self.i18n.t("event_log.audit.center_title"),
+                Some(self.i18n.t("event_log.center_description")),
+                audit
+                    .is_some()
+                    .then(|| self.render_notification_center_tab_bar(has_background)),
+            ))
+            .child(div().w_full().h(px(1.0)).bg(if modern {
+                oxideterm_gpui_ui::hairline_divider_color(&self.tokens, has_background)
+            } else {
+                rgb(theme.border)
+            }))
             .child(match self.active_view {
                 ActivityView::EventLog => audit.unwrap_or_else(|| div().into_any_element()),
                 ActivityView::Notifications => semantic_surface(
@@ -401,109 +380,276 @@ impl NotificationFrame {
     }
 
     fn render_notifications_toolbar(&self) -> AnyElement {
-        let dnd_label = self.i18n.t(if self.notifications.dnd_enabled {
+        let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
+        let status = self.notifications.filter.status;
+        let unread_count = if self.notifications.dnd_enabled {
+            0
+        } else {
+            self.notifications.unread_count
+        };
+        let dnd_tooltip = self.i18n.t(if self.notifications.dnd_enabled {
             "event_log.dnd.disable"
         } else {
             "event_log.dnd.enable"
         });
-        let status_label = format!(
-            "{}: {}",
-            self.i18n.t("event_log.filter_status"),
-            self.i18n.t(match self.notifications.filter.status {
-                NotificationStatusFilter::All => "event_log.all",
-                NotificationStatusFilter::Unread => "event_log.notification_status.unread",
-            })
+        let severity_active = self.notifications.filter.severity != NotificationSeverityFilter::All;
+        let severity_value = self.i18n.t(match self.notifications.filter.severity {
+            NotificationSeverityFilter::All => "event_log.all",
+            NotificationSeverityFilter::Info => "event_log.severity.info",
+            NotificationSeverityFilter::Warning => "event_log.severity.warn",
+            NotificationSeverityFilter::Error => "event_log.severity.error",
+            NotificationSeverityFilter::Critical => "event_log.severity.critical",
+        });
+        let severity_chip = format!(
+            "{} · {}",
+            self.i18n.t("event_log.audit.severity"),
+            severity_value
         );
-        let severity_label = format!(
+        let severity_tooltip = format!(
             "{}: {}",
             self.i18n.t("event_log.filter_severity"),
-            self.i18n.t(match self.notifications.filter.severity {
-                NotificationSeverityFilter::All => "event_log.all",
-                NotificationSeverityFilter::Info => "event_log.severity.info",
-                NotificationSeverityFilter::Warning => "event_log.severity.warn",
-                NotificationSeverityFilter::Error => "event_log.severity.error",
-                NotificationSeverityFilter::Critical => "event_log.severity.critical",
-            })
+            severity_value
         );
-        let kind_label = format!(
-            "{}: {}",
-            self.i18n.t("event_log.filter_category"),
-            self.i18n.t(match self.notifications.filter.kind {
-                NotificationKindFilter::All => "event_log.all",
-                NotificationKindFilter::Connection => "event_log.category.connection",
-                NotificationKindFilter::Security => "event_log.category.security",
-                NotificationKindFilter::Transfer => "event_log.category.file",
-                NotificationKindFilter::Update => "event_log.notification_kind.update",
-                NotificationKindFilter::Health => "event_log.notification_kind.health",
-                NotificationKindFilter::Plugin => "event_log.notification_kind.plugin",
-                NotificationKindFilter::Agent => "event_log.notification_kind.agent",
-            })
-        );
+
+        let kind_active = self.notifications.filter.kind != NotificationKindFilter::All;
+        let kind_value = self.i18n.t(match self.notifications.filter.kind {
+            NotificationKindFilter::All => "event_log.all",
+            NotificationKindFilter::Connection => "event_log.category.connection",
+            NotificationKindFilter::Security => "event_log.category.security",
+            NotificationKindFilter::Transfer => "event_log.category.file",
+            NotificationKindFilter::Update => "event_log.notification_kind.update",
+            NotificationKindFilter::Health => "event_log.notification_kind.health",
+            NotificationKindFilter::Plugin => "event_log.notification_kind.plugin",
+            NotificationKindFilter::Agent => "event_log.notification_kind.agent",
+        });
+        let kind_chip = format!("{} · {}", self.i18n.t("event_log.audit.category"), kind_value);
+        let kind_tooltip = format!("{}: {}", self.i18n.t("event_log.filter_category"), kind_value);
+
         let mark_all_read_label = self.i18n.t("event_log.mark_all_read");
         let clear_label = self.i18n.t("event_log.clear");
 
+        let status_item = |label: String,
+                           badge: Option<u32>,
+                           active: bool,
+                           this: &Self|
+         -> AnyElement {
+            let active_bg = if modern {
+                if theme.is_light() {
+                    rgb(theme.bg_card)
+                } else {
+                    rgb(theme.bg_elevated)
+                }
+            } else {
+                rgba((theme.accent << 8) | ACTIVITY_TOOLBAR_ACTIVE_BACKGROUND_ALPHA)
+            };
+            let active_border = if modern {
+                oxideterm_gpui_ui::control_border_color(&this.tokens)
+            } else {
+                rgba((theme.accent << 8) | ACTIVITY_TOOLBAR_ACTIVE_BORDER_ALPHA)
+            };
+            let hover_bg = if active {
+                active_bg
+            } else if modern {
+                oxideterm_gpui_ui::control_soft_hover_color(&this.tokens)
+            } else {
+                rgb(theme.bg_hover)
+            };
+            let radius = if modern {
+                this.tokens.radii.modern_capsule(24.0)
+            } else {
+                this.tokens.radii.sm
+            };
+            div()
+                .h(px(24.0))
+                .px(px(10.0))
+                .rounded(px(radius))
+                .border_1()
+                .border_color(if active {
+                    active_border
+                } else {
+                    rgba(0x00000000)
+                })
+                .when(active, |el| el.bg(active_bg))
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .text_size(px(this.tokens.metrics.ui_text_xs))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(rgb(if active {
+                    theme.accent
+                } else {
+                    theme.text_muted
+                }))
+                .cursor_pointer()
+                .hover(move |el| el.bg(hover_bg))
+                .child(label)
+                .when_some(badge.filter(|&count| count > 0), |el, count| {
+                    el.child(
+                        div()
+                            .px(px(5.0))
+                            .rounded_full()
+                            .bg(rgba((theme.accent << 8) | 0x20))
+                            .text_size(px(this.tokens.metrics.ui_text_2xs))
+                            .text_color(rgb(theme.accent))
+                            .child(if count > 99 {
+                                "99+".to_string()
+                            } else {
+                                count.to_string()
+                            }),
+                    )
+                })
+                .when(!active, |el| {
+                    el.on_mouse_down(
+                        MouseButton::Left,
+                        this.listener(NotificationRequest::CycleStatus),
+                    )
+                })
+                .into_any_element()
+        };
+
+        let status_switcher = self
+            .activity_toolbar_group()
+            .child(status_item(
+                self.i18n.t("event_log.all"),
+                None,
+                status == NotificationStatusFilter::All,
+                self,
+            ))
+            .child(status_item(
+                self.i18n.t("event_log.notification_status.unread"),
+                Some(unread_count),
+                status == NotificationStatusFilter::Unread,
+                self,
+            ));
+
         self.activity_toolbar_shell()
             .flex()
+            .flex_wrap()
             .items_center()
-            .child(
-                self.activity_toolbar_group()
-                    .child(self.render_activity_icon_button(
-                        "notification-toolbar-dnd",
-                        LucideIcon::Bell,
-                        dnd_label,
-                        self.notifications.dnd_enabled,
-                        NotificationRequest::ToggleDnd,
-                    ))
-                    .child(self.render_activity_icon_button(
-                        "notification-toolbar-status",
-                        LucideIcon::ListTree,
-                        status_label,
-                        self.notifications.filter.status != NotificationStatusFilter::All,
-                        NotificationRequest::CycleStatus,
-                    ))
-                    .child(self.render_activity_icon_button(
-                        "notification-toolbar-severity",
-                        LucideIcon::AlertCircle,
-                        severity_label,
-                        self.notifications.filter.severity != NotificationSeverityFilter::All,
-                        NotificationRequest::CycleSeverity,
-                    ))
-                    .child(self.render_activity_icon_button(
-                        "notification-toolbar-kind",
-                        LucideIcon::Hash,
-                        kind_label,
-                        self.notifications.filter.kind != NotificationKindFilter::All,
-                        NotificationRequest::CycleKind,
-                    )),
-            )
-            .when(self.notifications.dnd_enabled, |toolbar| {
-                toolbar.child(oxideterm_gpui_ui::status_pill(
-                    &self.tokens,
-                    self.i18n.t("event_log.dnd.on"),
-                    oxideterm_gpui_ui::StatusPillOptions::new(
-                        oxideterm_gpui_ui::StatusTone::Warning,
-                    )
-                    .compact(),
-                ))
-            })
+            .gap(px(self.tokens.spacing.two))
+            .child(status_switcher)
+            .child(self.render_activity_chip_button(
+                "notification-toolbar-severity",
+                None,
+                severity_chip,
+                severity_tooltip,
+                severity_active,
+                false,
+                NotificationRequest::CycleSeverity,
+            ))
+            .child(self.render_activity_chip_button(
+                "notification-toolbar-kind",
+                None,
+                kind_chip,
+                kind_tooltip,
+                kind_active,
+                false,
+                NotificationRequest::CycleKind,
+            ))
             .child(div().flex_1())
-            .child(
-                self.activity_toolbar_group()
-                    .child(self.render_activity_icon_button(
-                        "notification-toolbar-mark-all-read",
-                        LucideIcon::Check,
-                        mark_all_read_label,
-                        false,
-                        NotificationRequest::MarkAllRead,
-                    ))
-                    .child(self.render_activity_icon_button(
-                        "notification-toolbar-clear",
-                        LucideIcon::Trash2,
-                        clear_label,
-                        false,
-                        NotificationRequest::Clear,
-                    )),
-            )
+            .child(self.render_activity_chip_button(
+                "notification-toolbar-dnd",
+                Some(LucideIcon::Bell),
+                self.i18n.t("event_log.dnd.on"),
+                dnd_tooltip,
+                self.notifications.dnd_enabled,
+                true,
+                NotificationRequest::ToggleDnd,
+            ))
+            .child(self.render_activity_chip_button(
+                "notification-toolbar-mark-all-read",
+                Some(LucideIcon::Check),
+                mark_all_read_label.clone(),
+                mark_all_read_label,
+                false,
+                false,
+                NotificationRequest::MarkAllRead,
+            ))
+            .child(self.render_activity_icon_button(
+                "notification-toolbar-clear",
+                LucideIcon::Trash2,
+                clear_label,
+                false,
+                NotificationRequest::Clear,
+            ))
+            .into_any_element()
+    }
+
+    fn render_activity_chip_button(
+        &self,
+        id: &'static str,
+        icon: Option<LucideIcon>,
+        label: String,
+        tooltip: String,
+        active: bool,
+        warning_tone: bool,
+        request: NotificationRequest,
+    ) -> AnyElement {
+        let tokens = self.tokens;
+        let theme = tokens.ui;
+        let modern = tokens.is_modern_shell();
+        let active_color = if warning_tone {
+            theme.warning
+        } else {
+            theme.accent
+        };
+        let bg = if active {
+            rgba((active_color << 8) | ACTIVITY_TOOLBAR_ACTIVE_BACKGROUND_ALPHA)
+        } else if modern {
+            oxideterm_gpui_ui::control_soft_fill_color(&tokens)
+        } else {
+            rgba(0x00000000)
+        };
+        let border = if active {
+            rgba((active_color << 8) | ACTIVITY_TOOLBAR_ACTIVE_BORDER_ALPHA)
+        } else if modern {
+            oxideterm_gpui_ui::control_border_color(&tokens)
+        } else {
+            rgb(theme.border)
+        };
+        let text_color = if active {
+            rgb(active_color)
+        } else {
+            rgb(theme.text)
+        };
+        let hover_bg = if modern {
+            oxideterm_gpui_ui::control_soft_hover_color(&tokens)
+        } else {
+            rgb(theme.bg_hover)
+        };
+        let radius = if modern {
+            tokens.radii.modern_capsule(ACTIVITY_TOOLBAR_BUTTON_SIZE)
+        } else {
+            tokens.radii.sm
+        };
+        div()
+            .id(id)
+            .aria_label(tooltip.clone())
+            .flex_none()
+            .h(px(ACTIVITY_TOOLBAR_BUTTON_SIZE))
+            .px(px(10.0))
+            .rounded(px(radius))
+            .border_1()
+            .border_color(border)
+            .bg(bg)
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .whitespace_nowrap()
+            .text_size(px(tokens.metrics.ui_text_xs))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(text_color)
+            .cursor_pointer()
+            .hover(move |button| button.bg(hover_bg))
+            .when_some(icon, |button, icon| {
+                button.child(Self::render_lucide_icon(icon, 13.0, text_color))
+            })
+            .child(label)
+            .tooltip(move |_, cx| {
+                oxideterm_gpui_ui::tooltip::tooltip_view(tokens, tooltip.clone(), None, cx)
+            })
+            .on_mouse_down(MouseButton::Left, self.listener(request))
             .into_any_element()
     }
 
@@ -517,6 +663,7 @@ impl NotificationFrame {
     ) -> AnyElement {
         let tokens = self.tokens;
         let theme = tokens.ui;
+        let modern = tokens.is_modern_shell();
         let icon_color = if active {
             rgb(theme.accent)
         } else {
@@ -530,13 +677,20 @@ impl NotificationFrame {
                     .then(|| rgba((theme.accent << 8) | ACTIVITY_TOOLBAR_ACTIVE_BACKGROUND_ALPHA)),
                 border: active
                     .then(|| rgba((theme.accent << 8) | ACTIVITY_TOOLBAR_ACTIVE_BORDER_ALPHA)),
-                hover_background: Some(rgb(theme.bg_hover)),
+                hover_background: Some(if modern {
+                    oxideterm_gpui_ui::control_soft_hover_color(&tokens)
+                } else {
+                    rgb(theme.bg_hover)
+                }),
                 ..oxideterm_gpui_ui::button::IconButtonOptions::opaque_toolbar(
                     ACTIVITY_TOOLBAR_BUTTON_SIZE,
                     oxideterm_gpui_ui::button::ButtonRadius::Sm,
                 )
             },
         )
+        .when(modern, |button| {
+            button.rounded(px(tokens.radii.modern_scaled(6.0, 10.0)))
+        })
         .id(id)
         .aria_label(tooltip.clone())
         .tooltip(move |_, cx| {
@@ -552,9 +706,10 @@ impl NotificationFrame {
         // The full-page toolbar uses compact grouped controls so icon actions
         // remain subordinate to the notification content and page switcher.
         div()
-            .h(px(ACTIVITY_TOOLBAR_BUTTON_SIZE + self.tokens.spacing.three))
+            .min_h(px(ACTIVITY_TOOLBAR_BUTTON_SIZE + self.tokens.spacing.three))
             .gap(px(self.tokens.spacing.two))
             .px(px(self.tokens.spacing.three))
+            .py(px(6.0))
             .border_b_1()
             .border_color(if modern {
                 oxideterm_gpui_ui::hairline_divider_color(&self.tokens, self.has_background)
@@ -620,46 +775,51 @@ impl NotificationFrame {
 
         let action = self.actions.label(entry);
         let modern = self.tokens.is_modern_shell();
-        let row_bg = if modern {
-            if status_unread {
-                if theme.is_light() {
-                    rgb(theme.bg_card)
-                } else {
-                    rgb(theme.bg_elevated)
-                }
-            } else {
-                oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
-            }
-        } else if status_unread {
-            rgb(theme.bg_hover)
+        let seam = if modern {
+            oxideterm_gpui_ui::hairline_divider_color(&self.tokens, self.has_background)
         } else {
-            rgb(theme.bg)
+            rgb(theme.border)
+        };
+        let row_hover = if modern {
+            oxideterm_gpui_ui::control_soft_hover_color(&self.tokens)
+        } else {
+            rgb(theme.bg_hover)
+        };
+        let unread_bg = if modern {
+            rgba((theme.accent << 8) | 0x0C)
+        } else {
+            rgba((theme.accent << 8) | 0x0A)
+        };
+        let dismiss_radius = if modern {
+            self.tokens.radii.modern_capsule(22.0)
+        } else {
+            self.tokens.radii.sm
+        };
+        let action_radius = if modern {
+            self.tokens
+                .radii
+                .modern_capsule(self.tokens.metrics.ui_button_sm_height)
+        } else {
+            self.tokens.radii.md
         };
 
         div()
             .w_full()
-            .mb_2()
-            .p(px(if modern { 10.0 } else { 8.0 }))
-            .rounded(px(if modern {
-                self.tokens.radii.lg
-            } else {
-                self.tokens.radii.md
-            }))
-            .bg(row_bg)
-            .border_1()
-            .border_color(if modern {
-                oxideterm_gpui_ui::control_border_color(&self.tokens)
-            } else {
-                rgb(theme.border)
-            })
+            .px(px(14.0))
+            .py(px(10.0))
+            .border_b_1()
+            .border_color(seam)
+            .when(status_unread, |row| row.bg(unread_bg))
+            .hover(move |row| row.bg(row_hover))
+            .cursor_pointer()
             .child(
                 div()
                     .flex()
                     .items_start()
-                    .gap(px(8.0))
-                    .child(div().mt(px(1.0)).child(Self::render_lucide_icon(
+                    .gap(px(10.0))
+                    .child(div().mt(px(2.0)).child(Self::render_lucide_icon(
                         icon,
-                        14.0,
+                        15.0,
                         rgb(accent),
                     )))
                     .child(
@@ -676,11 +836,11 @@ impl NotificationFrame {
                                             .min_w(px(0.0))
                                             .flex_1()
                                             .truncate()
-                                            .text_size(px(12.0))
+                                            .text_size(px(self.tokens.metrics.ui_text_sm))
                                             .font_weight(if status_unread {
                                                 gpui::FontWeight::SEMIBOLD
                                             } else {
-                                                gpui::FontWeight::NORMAL
+                                                gpui::FontWeight::MEDIUM
                                             })
                                             .text_color(rgb(theme.text_heading))
                                             .child(entry.title.clone()),
@@ -690,7 +850,8 @@ impl NotificationFrame {
                                         |row| {
                                             row.child(
                                                 div()
-                                                    .size(px(6.0))
+                                                    .flex_shrink_0()
+                                                    .size(px(7.0))
                                                     .rounded_full()
                                                     .bg(rgb(theme.accent)),
                                             )
@@ -701,7 +862,8 @@ impl NotificationFrame {
                                 body.child(
                                     div()
                                         .mt_1()
-                                        .text_size(px(11.0))
+                                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                                        .line_height(px(17.0))
                                         .text_color(rgb(theme.text_muted))
                                         .child(detail),
                                 )
@@ -710,29 +872,32 @@ impl NotificationFrame {
                                 div()
                                     .mt_1()
                                     .truncate()
-                                    .text_size(px(10.0))
+                                    .text_size(px(self.tokens.metrics.ui_text_2xs))
                                     .text_color(rgb(theme.text_muted))
-                                    .child(format!("{timestamp} | {kind} | {scope}")),
+                                    .child(format!("{timestamp} · {kind} · {scope}")),
                             ),
                     )
                     .when_some(action, |row, label| {
-                        row.child(oxideterm_gpui_ui::button::toolbar_action_button(
-                            &self.tokens,
-                            self.i18n.t(label),
-                            None,
-                            oxideterm_gpui_ui::button::ToolbarButtonOptions::default(),
-                            self.listener(NotificationRequest::InvokeAction(id)),
-                        ))
+                        row.child(
+                            oxideterm_gpui_ui::button::toolbar_action_button(
+                                &self.tokens,
+                                self.i18n.t(label),
+                                None,
+                                oxideterm_gpui_ui::button::ToolbarButtonOptions::default(),
+                                self.listener(NotificationRequest::InvokeAction(id)),
+                            )
+                            .rounded(px(action_radius)),
+                        )
                     })
                     .child(
                         div()
-                            .size(px(20.0))
+                            .size(px(22.0))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded(px(self.tokens.radii.sm))
+                            .rounded(px(dismiss_radius))
                             .cursor_pointer()
-                            .hover(move |button| button.bg(rgb(theme.bg_hover)))
+                            .hover(move |button| button.bg(row_hover))
                             .child(Self::render_lucide_icon(
                                 LucideIcon::X,
                                 12.0,
