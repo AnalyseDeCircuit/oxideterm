@@ -43,51 +43,9 @@ pub(crate) struct GraphemeAnchor {
     pub expected_needs_wrap: bool,
 }
 
-/// Stack-first UTF-8 buffer for evaluating grapheme boundaries without heap
-/// allocation on ordinary clusters, spilling to a `String` for very long
-/// sequences (up to `MAX_ZEROWIDTH_CHARS`).
-enum ClusterBuf {
-    Stack { bytes: [u8; 128], len: usize },
-    Heap(String),
-}
-
-impl ClusterBuf {
-    #[inline]
-    fn new() -> Self {
-        Self::Stack { bytes: [0; 128], len: 0 }
-    }
-
-    #[inline]
-    fn push(&mut self, c: char) {
-        match self {
-            Self::Stack { bytes, len } => {
-                let mut encoded = [0u8; 4];
-                let slice = c.encode_utf8(&mut encoded).as_bytes();
-                if *len + slice.len() <= bytes.len() {
-                    bytes[*len..*len + slice.len()].copy_from_slice(slice);
-                    *len += slice.len();
-                    return;
-                }
-                let mut owned = String::with_capacity(*len + slice.len() + 32);
-                // Only valid UTF-8 sequences from `char::encode_utf8` are written.
-                if let Ok(existing) = std::str::from_utf8(&bytes[..*len]) {
-                    owned.push_str(existing);
-                }
-                owned.push(c);
-                *self = Self::Heap(owned);
-            },
-            Self::Heap(owned) => owned.push(c),
-        }
-    }
-
-    #[inline]
-    fn as_str(&self) -> &str {
-        match self {
-            Self::Stack { bytes, len } => std::str::from_utf8(&bytes[..*len]).unwrap_or(""),
-            Self::Heap(owned) => owned.as_str(),
-        }
-    }
-}
+// The grid caps appended scalars. ArrayString exposes the UTF-8 we just
+// encoded without validating it again or spilling long clusters to the heap.
+type ClusterBuf = arrayvec::ArrayString<{ (crate::screen::cell::MAX_ZEROWIDTH_CHARS + 2) * 4 }>;
 
 #[inline]
 pub(crate) fn is_regional_indicator(c: char) -> bool {
@@ -169,7 +127,7 @@ pub(crate) fn is_prepend(c: char) -> bool {
     if is_grapheme_fast_path_safe(c) {
         return false;
     }
-    let mut buf = ClusterBuf::new();
+    let mut buf = arrayvec::ArrayString::<5>::new();
     buf.push(c);
     buf.push('a');
     let sample = buf.as_str();
@@ -195,12 +153,43 @@ pub(crate) fn grapheme_continuation_width(prev_cell: CellRef<'_>, next: char) ->
     if !may_continue_grapheme(prev_cell, next) {
         return None;
     }
+    // Common non-spacing accents are GB9 extensions and cannot change
+    // presentation. Keep long accent runs linear, even across PTY reads.
+    let extra = prev_cell.zerowidth().unwrap_or_default();
+    if matches!(next, '\u{0300}'..='\u{036f}')
+        && (extra
+            .last()
+            .is_some_and(|c| matches!(*c, '\u{0300}'..='\u{036f}'))
+            || (extra.is_empty() && is_grapheme_fast_path_safe(prev_cell.c)))
+    {
+        return Some(
+            1 + usize::from(
+                prev_cell
+                    .flags
+                    .contains(crate::screen::cell::Flags::WIDE_CHAR),
+            ),
+        );
+    }
+    // A positive boundary at the last scalar needs no reconstruction. Rules
+    // requiring lookbehind (RI, ZWJ and Indic) fall through with full context.
+    if extra.len() >= 2
+        && let Some(&last) = extra.last()
+    {
+        let mut tail = arrayvec::ArrayString::<8>::new();
+        tail.push(last);
+        tail.push(next);
+        // Reserve an unknown prefix so the cursor requests context rather
+        // than treating this suffix as the beginning of the stream.
+        if GraphemeCursor::new(1 + last.len_utf8(), 1 + tail.len(), true).is_boundary(&tail, 1)
+            == Ok(true)
+        {
+            return None;
+        }
+    }
     let mut buf = ClusterBuf::new();
     buf.push(prev_cell.c);
-    if let Some(zerowidth) = prev_cell.zerowidth() {
-        for &zw in zerowidth {
-            buf.push(zw);
-        }
+    for &zw in extra {
+        buf.push(zw);
     }
     buf.push(next);
 

@@ -116,10 +116,11 @@ impl<T> Term<T> {
         );
     }
 
-    pub(in crate::screen) fn address_status(&mut self, active: bool) {
+    pub(in crate::screen) fn address_status(&mut self, active: bool) where T: EventListener {
         if self.dec.writing_status == active || self.dec.status != 2 {
             return;
         }
+        self.flush_pending_grapheme_prepend();
         self.clear_grapheme_state();
         let mut other = self.dec.status_cursor.take().unwrap_or_default();
         mem::swap(&mut *other, &mut self.grid.cursor);

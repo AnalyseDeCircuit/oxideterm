@@ -43,6 +43,10 @@ impl<T: EventListener> Term<T> {
         if col + 2 >= cols {
             return None;
         }
+        // A single retained tail cell must never resurrect a cut OSC 66 block.
+        if row[cols - 2].extra.as_ref().is_some_and(|e| e.sized.is_some()) {
+            return None;
+        }
         if cols >= 3 && cols - 3 >= col && row[cols - 3].flags.contains(Flags::WIDE_CHAR) {
             // A wide pair at `cols - 3..=cols - 2` gets orphaned at `cols - 1` by a 2-column
             // shift, but fits intact at `cols - 2..=cols - 1` if narrowed back to 1 column.
@@ -209,6 +213,14 @@ impl<T: EventListener> Term<T> {
 
         match (old_width, new_width) {
             (1, 2) if anchor.cell_col.0 + 1 < cols => {
+                if self.has_sizing() {
+                    let next = anchor.cell_col.0 + 1;
+                    if self.mode.contains(TermMode::INSERT) && next + 1 < cols {
+                        self.edit_sizing(1, true);
+                    } else {
+                        self.erase_sized(anchor.line, next, next + 1);
+                    }
+                }
                 let (fg, bg, base_flags) = {
                     let cell = self.grid[anchor.line].cell_mut(anchor.cell_col);
                     cell.flags.insert(Flags::WIDE_CHAR);
@@ -277,8 +289,17 @@ impl<T: EventListener> Term<T> {
                 // Forward wrap onto the next row; never rolls back history or scroll state.
                 let wrapped_source_line = self.wrapline();
                 let new_line = self.grid.cursor.point.line;
+                let cols = self.write_limit();
                 self.insert_evicted_tail = None;
                 let left = self.grid.cursor.point.column.0;
+                let fits = left + 1 < cols;
+                if self.has_sizing() {
+                    if fits && self.mode.contains(TermMode::INSERT) && left + 2 < cols {
+                        self.edit_sizing(2, true);
+                    } else {
+                        self.erase_sized(new_line, left, (left + 2).min(cols));
+                    }
+                }
                 if self.mode.contains(TermMode::INSERT) && left + 2 < cols {
                     self.shift_sixel_columns(new_line.0, left, 2, true);
                     let row = self.grid[new_line].as_mut_slice();
@@ -299,28 +320,29 @@ impl<T: EventListener> Term<T> {
                         c: moved_c,
                         fg: moved_fg,
                         bg: moved_bg,
-                        flags: base_flags | Flags::WIDE_CHAR,
+                        flags: if fits { base_flags | Flags::WIDE_CHAR } else { base_flags },
                         extra: moved_extra,
                     },
                 );
                 self.write_at_cursor(moved_c);
-
-                self.grid.cursor.point.column = Column(left + 1);
-                self.grid.cursor.template = Cell {
-                    c: ' ',
-                    fg: moved_fg,
-                    bg: moved_bg,
-                    flags: base_flags | Flags::WIDE_CHAR_SPACER,
-                    extra: None,
-                };
-                self.write_at_cursor(' ');
+                if fits {
+                    self.grid.cursor.point.column = Column(left + 1);
+                    self.grid.cursor.template = Cell {
+                        c: ' ',
+                        fg: moved_fg,
+                        bg: moved_bg,
+                        flags: base_flags | Flags::WIDE_CHAR_SPACER,
+                        extra: None,
+                    };
+                    self.write_at_cursor(' ');
+                }
                 self.grid.cursor.template = saved_template;
 
                 // Install LEADING_WIDE_CHAR_SPACER only when wrap actually preserved the source
                 // row above the cursor, and after writing the wide pair so clearing a pre-existing
                 // wide char at (new_line, 0) cannot strip our new leading spacer flag.
                 if let Some(source_line) = wrapped_source_line {
-                    let last_col = self.last_column();
+                    let last_col = Column(self.line_columns(source_line) - 1);
                     self.grid[source_line]
                         .cell_mut(last_col)
                         .flags
@@ -334,7 +356,7 @@ impl<T: EventListener> Term<T> {
                     self.grid.cursor.point.column = Column(cols - 1);
                     self.grid.cursor.input_needs_wrap = true;
                 }
-                let damage_right = if self.mode.contains(TermMode::INSERT) { cols - 1 } else { left + 1 };
+                let damage_right = if self.mode.contains(TermMode::INSERT) { cols - 1 } else { (left + 1).min(cols - 1) };
                 self.damage.damage_line(new_line.0 as usize, left, damage_right);
                 self.record_grapheme_anchor(new_line, Column(left));
             },
@@ -349,6 +371,9 @@ impl<T: EventListener> Term<T> {
                 // so a shifted Sixel slice at `spacer_col` is not immediately erased.
                 self.erase_sixel(anchor.line.0, anchor.line.0 + 1, anchor.cell_col.0, anchor.cell_col.0 + 2);
                 if self.mode.contains(TermMode::INSERT) && spacer_col + 1 < cols {
+                    if self.has_sizing() {
+                        self.edit_sizing_at(anchor.line, spacer_col, cols, 1, false);
+                    }
                     self.shift_sixel_columns(anchor.line.0, spacer_col, 1, false);
                     let row = self.grid[anchor.line].as_mut_slice();
                     for col in spacer_col..(cols - 1) {
@@ -403,6 +428,7 @@ impl<T: EventListener> Term<T> {
         };
         if let StandardCharset::Soft(slot) = charset {
             if let Some(glyph) = self.soft_glyph(slot, code) {
+                self.flush_pending_grapheme_prepend();
                 let old = self.grid.cursor.template.extra.clone();
                 Arc::make_mut(self.grid.cursor.template.extra.get_or_insert_default()).raster = Some(glyph);
                 self.write_grapheme_sequence(&[code], 1);
@@ -647,6 +673,9 @@ impl<T: EventListener> Term<T> {
 
     // Keep placeholder bookkeeping out of the ordinary scalar writer.
     pub(super) fn input_graphics_character(&mut self, c: char) {
+        if c == '\u{10eeee}' {
+            self.flush_pending_grapheme_prepend();
+        }
         if let Some(events) = &self.damage.graphics { events.dirty_row(self.grid.cursor.point.line.0); }
         self.input_character(c);
         if c == '\u{10eeee}' && let Some(events) = &self.graphics_events {

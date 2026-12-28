@@ -441,6 +441,7 @@ impl<T: EventListener> Handler for Term<T> {
 
     #[inline]
     fn insert_blank(&mut self, count: usize) {
+        self.flush_pending_grapheme_prepend();
         if self.has_sizing() {
             self.edit_sizing(count, true);
         }
@@ -835,6 +836,7 @@ impl<T: EventListener> Handler for Term<T> {
 
     #[inline]
     fn scroll_up(&mut self, lines: usize) {
+        self.flush_pending_grapheme_prepend();
         if self.dec.writing_status { return; }
         let origin = self.scroll_region.start;
         self.scroll_up_relative(origin, lines);
@@ -842,6 +844,7 @@ impl<T: EventListener> Handler for Term<T> {
 
     #[inline]
     fn scroll_down(&mut self, lines: usize) {
+        self.flush_pending_grapheme_prepend();
         if self.dec.writing_status { return; }
         let origin = self.scroll_region.start;
         self.scroll_down_relative(origin, lines);
@@ -849,6 +852,7 @@ impl<T: EventListener> Handler for Term<T> {
 
     #[inline]
     fn insert_blank_lines(&mut self, lines: usize) {
+        self.flush_pending_grapheme_prepend();
         trace!("Inserting blank {lines} lines");
 
         let origin = self.grid.cursor.point.line;
@@ -859,6 +863,7 @@ impl<T: EventListener> Handler for Term<T> {
 
     #[inline]
     fn delete_lines(&mut self, lines: usize) {
+        self.flush_pending_grapheme_prepend();
         let origin = self.grid.cursor.point.line;
         let lines = cmp::min(self.screen_lines() - origin.0 as usize, lines);
 
@@ -871,6 +876,7 @@ impl<T: EventListener> Handler for Term<T> {
 
     #[inline]
     fn erase_chars(&mut self, count: usize) {
+        self.flush_pending_grapheme_prepend();
         if self.has_sizing() {
             let p = self.grid.cursor.point;
             self.erase_sized(
@@ -896,6 +902,7 @@ impl<T: EventListener> Handler for Term<T> {
 
     #[inline]
     fn delete_chars(&mut self, count: usize) {
+        self.flush_pending_grapheme_prepend();
         if self.has_sizing() {
             self.edit_sizing(count, false);
         }
@@ -1003,6 +1010,7 @@ impl<T: EventListener> Handler for Term<T> {
 
     #[inline]
     fn clear_line(&mut self, mode: ansi::LineClearMode) {
+        self.flush_pending_grapheme_prepend();
         self.clear_grapheme_state();
         trace!("Clearing line: {mode:?}");
 
@@ -1119,6 +1127,7 @@ impl<T: EventListener> Handler for Term<T> {
 
     #[inline]
     fn clear_screen(&mut self, mode: ansi::ClearMode) {
+        self.flush_pending_grapheme_prepend();
         if self.dec.status != 0 && !matches!(mode, ansi::ClearMode::Saved) {
             self.clear_page(mode);
             return;
@@ -1286,6 +1295,7 @@ impl<T: EventListener> Handler for Term<T> {
     /// Reset all important fields in the term struct.
     #[inline]
     fn reset_state(&mut self) {
+        self.clear_grapheme_state();
         self.restore_first_page();
         self.dec = dec::State::default();
         self.sized_bottom = [0; 2];

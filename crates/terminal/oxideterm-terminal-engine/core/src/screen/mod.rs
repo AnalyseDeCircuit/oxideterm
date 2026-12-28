@@ -701,6 +701,7 @@ impl<T> Term<T> {
         }
 
         if self.config.unicode_width_policy != old_config.unicode_width_policy {
+            self.flush_pending_grapheme_prepend();
             self.apply_unicode_width_policy(self.config.unicode_width_policy);
         }
 
@@ -709,10 +710,11 @@ impl<T> Term<T> {
     }
 
     /// Update the Unicode grapheme width policy without resetting other terminal state.
-    pub fn set_unicode_width_policy(&mut self, policy: UnicodeWidthPolicy) {
+    pub fn set_unicode_width_policy(&mut self, policy: UnicodeWidthPolicy) where T: EventListener {
         if self.config.unicode_width_policy == policy {
             return;
         }
+        self.flush_pending_grapheme_prepend();
         self.config.unicode_width_policy = policy;
         self.apply_unicode_width_policy(policy);
     }
@@ -810,7 +812,16 @@ impl<T> Term<T> {
         let mut text = String::new();
 
         let grid_line = &self.grid[line];
-        let line_length = cmp::min(grid_line.line_length(), cols.end + 1);
+        let columns = self.line_columns(line);
+        let last = Column(columns - 1);
+        let limit = if columns == self.columns() {
+            grid_line.line_length()
+        } else if grid_line.cell(last).flags.contains(Flags::WRAPLINE) {
+            Column(columns)
+        } else {
+            grid_line.line_length().min(Column(columns))
+        };
+        let line_length = cmp::min(limit, cols.end + 1);
 
         // Include wide char when trailing spacer is selected.
         if grid_line.cell(cols.start).flags.contains(Flags::WIDE_CHAR_SPACER) {
@@ -847,7 +858,7 @@ impl<T> Term<T> {
             }
         }
 
-        if cols.end >= self.columns() - 1
+        if cols.end >= last
             && (line_length.0 == 0
                 || !self.grid[line].cell(line_length - 1).flags.contains(Flags::WRAPLINE))
         {
@@ -855,12 +866,16 @@ impl<T> Term<T> {
         }
 
         // If wide char is not part of the selection, but leading spacer is, include it.
-        if line_length == self.columns()
-            && line_length.0 >= 2
+        if line_length.0 == columns
             && grid_line.cell(line_length - 1).flags.contains(Flags::LEADING_WIDE_CHAR_SPACER)
             && include_wrapped_wide
+            && line < self.bottommost_line()
         {
-            text.push(self.grid[line - 1i32].cell(Column(0)).c);
+            let next = self.grid[line + 1i32].cell(Column(0));
+            text.push(next.c);
+            if let Some(extra) = next.zerowidth() {
+                text.extend(extra.iter().copied());
+            }
         }
 
         text
@@ -955,6 +970,7 @@ impl<T> Term<T> {
     where
         T: EventListener,
     {
+        self.clear_grapheme_state();
         if self.mode.contains(TermMode::ALT_SCREEN) {
             self.swap_alt();
         }
@@ -1008,6 +1024,10 @@ impl<T> Term<T> {
         let num_cols = size.columns();
         let num_lines = size.screen_lines();
 
+        if old_cols != num_cols || old_lines != num_lines {
+            self.flush_pending_grapheme_prepend();
+            self.clear_grapheme_state();
+        }
         let old_pixels = mem::replace(&mut self.cell_pixels, size.cell_pixels());
         if old_cols == num_cols && old_lines == num_lines {
             if old_pixels != self.cell_pixels || old_area != self.area_pixels {
@@ -1016,8 +1036,6 @@ impl<T> Term<T> {
             debug!("Term::resize dimensions unchanged");
             return;
         }
-        self.clear_grapheme_state();
-
         debug!("New num_cols is {num_cols} and num_lines is {num_lines}");
         let status = self.dec.status;
         let writing_status = self.dec.writing_status;
@@ -1126,7 +1144,7 @@ impl<T> Term<T> {
     }
 
     /// Swap primary and alternate screen buffer.
-    pub fn swap_alt(&mut self) {
+    pub fn swap_alt(&mut self) where T: EventListener {
         self.switch_screen(NamedPrivateMode::SwapScreenAndSetRestoreCursor);
     }
 
@@ -1151,7 +1169,8 @@ impl<T> Term<T> {
         }
     }
 
-    fn switch_screen(&mut self, request: NamedPrivateMode) {
+    fn switch_screen(&mut self, request: NamedPrivateMode) where T: EventListener {
+        self.flush_pending_grapheme_prepend();
         self.address_status(false);
         mem::swap(&mut self.dec.pages, &mut self.dec.inactive);
         self.clear_grapheme_state();

@@ -79,20 +79,29 @@ impl<T> Term<T> {
 
     pub(super) fn edit_sizing(&mut self, count: usize, insert: bool) {
         let p = self.grid.cursor.point;
-        let start = p.column.0;
-        let end = self.write_limit();
+        self.edit_sizing_at(p.line, p.column.0, self.write_limit(), count, insert);
+    }
+
+    pub(super) fn edit_sizing_at(
+        &mut self,
+        line: Line,
+        start: usize,
+        end: usize,
+        count: usize,
+        insert: bool,
+    ) {
         let cut = if insert {
             end.saturating_sub(count)
         } else {
             start.saturating_add(count)
         };
         for x in start..end {
-            if let Some(block) = self.grid[p.line].cell(Column(x)).sized()
+            if let Some(block) = self.grid[line].cell(Column(x)).sized()
                 && (block.scale > 1
                     || x == start && block.x != 0
                     || if insert { x >= cut } else { x < cut })
             {
-                self.erase_sized(p.line, x, x + 1);
+                self.erase_sized(line, x, x + 1);
             }
         }
     }

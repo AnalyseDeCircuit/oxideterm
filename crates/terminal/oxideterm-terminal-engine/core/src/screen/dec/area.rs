@@ -24,6 +24,7 @@ impl<T: EventListener> Term<T> {
         insert: bool,
         count: usize,
     ) {
+        self.flush_pending_grapheme_prepend();
         let cursor = self.grid.cursor.point;
         if from_cursor
             && (!self.scroll_region.contains(&cursor.line)
@@ -55,6 +56,7 @@ impl<T: EventListener> Term<T> {
     }
 
     pub(in crate::screen) fn selective_erase(&mut self, line_only: bool, mode: u16) {
+        self.flush_pending_grapheme_prepend();
         let p = self.grid.cursor.point;
         self.clear_grapheme_state();
         let start = if self.dec.writing_status || line_only || mode == 0 {
@@ -140,6 +142,7 @@ impl<T: EventListener> Term<T> {
         if top >= bottom || left >= x1 || (left >= right && (!stream || top + 1 == bottom)) {
             return;
         }
+        self.flush_pending_grapheme_prepend();
         self.clear_grapheme_state();
         if action == 'v' {
             let from = self.page_number(value(p, 4, 1));
