@@ -165,7 +165,7 @@ impl TerminalInputBroadcastRoute {
         let mut recipients = self.line_targets(cx);
         Box::new(move |bytes, cx| {
             let ids = recipients.remaining(route.line_targets(cx));
-            route.deliver(TerminalBroadcastInputKind::PasteLine, bytes, ids, cx)
+            route.deliver(TerminalBroadcastInputKind::PasteLine, bytes, None, ids, cx)
         })
     }
 
@@ -173,9 +173,25 @@ impl TerminalInputBroadcastRoute {
         &self,
         kind: TerminalBroadcastInputKind,
         bytes: &[u8],
+        key: Option<oxideterm_gpui_terminal::BroadcastKey<'_>>,
         targets: Vec<BroadcastRecipient>,
         cx: &mut App,
     ) -> bool {
+        if key.is_some_and(|event| event.is_release()) {
+            // A release completes an already authorized press. It does not
+            // start a command, invalidate an agent lease, or create an audit.
+            let Some(host) = self.tab_host.upgrade() else {
+                return false;
+            };
+            for (id, _) in targets {
+                if let Some(pane) = host.read(cx).panes().get(&id).cloned() {
+                    pane.update(cx, |pane, cx| {
+                        pane.send_routed_input(kind, bytes, key, None, cx)
+                    });
+                }
+            }
+            return true;
+        }
         if let Some(runtime) = self.ai_runtime.upgrade() {
             if let Some(key) = runtime.read(cx).terminal_resource_key(self.session_id) {
                 if self.agent_resources.has_owner(&key) {
@@ -226,7 +242,7 @@ impl TerminalInputBroadcastRoute {
             if pane.update(cx, |pane, cx| {
                 // Borrowed input is delivered synchronously and never retained
                 // outside the target pane's existing zeroizing write path.
-                pane.send_broadcast_input_with_parent(kind, bytes, parent_id.as_deref(), cx)
+                pane.send_routed_input(kind, bytes, key, parent_id.as_deref(), cx)
             }) {
                 sent_count += 1;
             }
@@ -280,15 +296,18 @@ impl WorkspaceApp {
             terminal: self.terminal.downgrade(),
         };
         let live_route = route.clone();
-        let broadcaster: TerminalInputBroadcaster = Rc::new(move |kind, bytes, cx| {
-            let targets = live_route.targets(cx);
-            live_route.deliver(kind, bytes, targets, cx);
-        });
+        let broadcaster: oxideterm_gpui_terminal::RoutedInputBroadcaster =
+            Rc::new(move |kind, bytes, key, cx| {
+                let targets = live_route.targets(cx);
+                let routed = !targets.is_empty();
+                live_route.deliver(kind, bytes, key, targets, cx);
+                routed
+            });
         pane.update(cx, |pane, _cx| {
             // Weak routing endpoints follow pane remounts without taking
             // ownership of the pane, its SSH channel, or the physical node.
             if !is_sftp_console {
-                pane.set_input_broadcaster(Some(broadcaster));
+                pane.set_routed_input_broadcaster(Some(broadcaster));
                 pane.set_line_paste_broadcast_factory(Rc::new(move |cx| {
                     route.capture_line_paste(cx)
                 }));

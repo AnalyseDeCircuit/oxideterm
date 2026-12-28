@@ -556,13 +556,41 @@ impl<T: EventListener> Handler for Term<T> {
 
     fn set_modify_other_keys(&mut self, mode: ansi::ModifyOtherKeys) {
         use ansi::ModifyOtherKeys::*;
-        self.mode.set(TermMode::MODIFY_OTHER_KEYS, mode == EnableExceptWellDefined);
-        self.mode.set(TermMode::MODIFY_OTHER_KEYS_ALL, mode == EnableAll);
+        self.mode
+            .set(TermMode::MODIFY_OTHER_KEYS, mode == EnableExceptWellDefined);
+        self.mode
+            .set(TermMode::MODIFY_OTHER_KEYS_ALL, mode == EnableAll);
+        self.mode.set(
+            TermMode::MODIFY_OTHER_KEYS_UNMODIFIED,
+            mode == IncludeUnmodified,
+        );
+        self.mode.remove(TermMode::OTHER_KEYS_MASK);
+    }
+
+    fn set_other_keys_mask(&mut self, mask: u8) {
+        self.mode.remove(TermMode::OTHER_KEYS_MASK);
+        self.mode.insert(TermMode::from_bits_retain(
+            u64::from(mask) << TermMode::OTHER_KEYS_MASK.bits().trailing_zeros(),
+        ));
+    }
+
+    fn set_other_keys_format(&mut self, csi_u: bool) {
+        self.mode.set(TermMode::FORMAT_OTHER_KEYS_CSI_U, csi_u);
+    }
+
+    fn report_other_keys_format(&mut self) {
+        let format = u8::from(self.mode.contains(TermMode::FORMAT_OTHER_KEYS_CSI_U));
+        self.send_dec_reply(format!("\x1b[>4;{format}f"));
     }
 
     fn report_modify_other_keys(&mut self) {
         let level = self.modify_other_keys_level();
-        self.send_dec_reply(format!("\x1b[>4;{level}m"));
+        let mask = self.mode.other_keys_mask();
+        self.send_dec_reply(if mask == 0 {
+            format!("\x1b[>4;{level}m")
+        } else {
+            format!("\x1b[>4:{mask};{level}m")
+        });
     }
 
     #[inline]
@@ -572,8 +600,11 @@ impl<T: EventListener> Handler for Term<T> {
         }
 
         trace!("Reporting active keyboard mode");
-        let current_mode =
-            self.keyboard_mode_stack.last().unwrap_or(&KeyboardModes::NO_MODE).bits();
+        let current_mode = self
+            .keyboard_mode_stack
+            .last()
+            .unwrap_or(&KeyboardModes::NO_MODE)
+            .bits();
         let text = format!("\x1b[?{current_mode}u");
         self.send_dec_reply(text);
     }
@@ -595,7 +626,7 @@ impl<T: EventListener> Handler for Term<T> {
         }
 
         self.keyboard_mode_stack.push(mode);
-        self.set_keyboard_mode(mode.into(), KeyboardModesApplyBehavior::Replace);
+        self.refresh_keyboard_mode();
     }
 
     #[inline]
@@ -605,12 +636,13 @@ impl<T: EventListener> Handler for Term<T> {
         }
 
         trace!("Attempting to pop {to_pop} keyboard modes from the stack");
-        let new_len = self.keyboard_mode_stack.len().saturating_sub(to_pop as usize);
+        let new_len = self
+            .keyboard_mode_stack
+            .len()
+            .saturating_sub(to_pop as usize);
         self.keyboard_mode_stack.truncate(new_len);
 
-        // Reload active mode.
-        let mode = self.keyboard_mode_stack.last().copied().unwrap_or(KeyboardModes::NO_MODE);
-        self.set_keyboard_mode(mode.into(), KeyboardModesApplyBehavior::Replace);
+        self.refresh_keyboard_mode();
     }
 
     #[inline]
@@ -619,7 +651,18 @@ impl<T: EventListener> Handler for Term<T> {
             return;
         }
 
-        self.set_keyboard_mode(mode.into(), apply);
+        let current = self.keyboard_mode_stack.last().copied().unwrap_or_default();
+        let next = match apply {
+            KeyboardModesApplyBehavior::Replace => mode,
+            KeyboardModesApplyBehavior::Union => current.union(mode),
+            KeyboardModesApplyBehavior::Difference => current.difference(mode),
+        };
+        if let Some(top) = self.keyboard_mode_stack.last_mut() {
+            *top = next;
+        } else if !next.is_empty() {
+            self.keyboard_mode_stack.push(next);
+        }
+        self.refresh_keyboard_mode();
     }
 
     #[inline]

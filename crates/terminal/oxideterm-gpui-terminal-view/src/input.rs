@@ -453,7 +453,10 @@ pub fn application_keypad(key: &gpui::Keystroke, mode: TermMode) -> Option<&'sta
         return None;
     }
     let name = key.key.as_str();
-    let explicit = name
+    let native = gpui::NativeKey::current();
+    let explicit = native
+        .name
+        .unwrap_or(name)
         .strip_prefix("kp_")
         .or_else(|| name.strip_prefix("numpad"))
         .or_else(|| name.strip_prefix("kp"));
@@ -466,29 +469,6 @@ pub fn application_keypad(key: &gpui::Keystroke, mode: TermMode) -> Option<&'sta
         {
             name
         }
-        #[cfg(target_os = "macos")]
-        None => {
-            use objc2_app_kit::{NSApplication, NSEventType};
-            let app = NSApplication::sharedApplication(objc2::MainThreadMarker::new()?);
-            let event = app.currentEvent()?;
-            if event.r#type() != NSEventType::KeyDown {
-                return None;
-            }
-            match (event.keyCode(), name) {
-                (82..=89, "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7")
-                | (91, "8")
-                | (92, "9") => name,
-                (65, "." | ",") => "decimal",
-                (67, "*") => "multiply",
-                (69, "+") => "add",
-                (75, "/") => "divide",
-                (76, "enter" | "\u{3}") => "enter",
-                (78, "-") => "subtract",
-                (81, "=") => "equal",
-                _ => return None,
-            }
-        }
-        #[cfg(not(target_os = "macos"))]
         None => return None,
     };
     if mode.contains(TermMode::VT52) {
@@ -546,31 +526,25 @@ pub(crate) fn key_escape_sequence(
     delete_sequence: TerminalDeleteSequence,
     event_type: KittyKeyEventType,
 ) -> Option<Cow<'static, str>> {
+    encode_key(
+        keystroke,
+        *mode,
+        alt_sends_escape,
+        backspace_sequence,
+        delete_sequence,
+        event_type,
+    )
+    .map(|encoded| encoded.bytes)
+}
+
+fn legacy_sequence(
+    keystroke: &gpui::Keystroke,
+    mode: &TermMode,
+    alt_sends_escape: bool,
+    backspace_sequence: TerminalBackspaceSequence,
+    delete_sequence: TerminalDeleteSequence,
+) -> Option<Cow<'static, str>> {
     let modifiers = TerminalKeyModifiers::from_keystroke(keystroke);
-
-    // ConPTY translates these events into the inner application's input mode.
-    // Printable/IME text still arrives through the platform commit callback.
-    if mode.contains(TermMode::WIN32_INPUT) {
-        if event_type != KittyKeyEventType::Release
-            && modifiers.control
-            && modifiers.alt
-            && keystroke.key_char.is_some()
-        {
-            return None;
-        }
-        if let Some(sequence) = win32_key_sequence(keystroke, event_type) {
-            return Some(sequence);
-        }
-    }
-
-    // Kitty keyboard mode owns its key encodings; compatibility settings only affect legacy mode.
-    if let Some(sequence) = kitty_keyboard_escape_sequence(keystroke, mode, event_type) {
-        return Some(sequence);
-    }
-
-    if event_type == KittyKeyEventType::Release {
-        return None;
-    }
 
     if modifiers.is_none() {
         if mode.contains(TermMode::LINE_FEED_NEW_LINE)
@@ -608,13 +582,12 @@ pub(crate) fn key_escape_sequence(
     if let Some(sequence) = application_keypad(keystroke, *mode) {
         return Some(Cow::Borrowed(sequence));
     }
-    if mode.intersects(TermMode::MODIFY_OTHER_KEYS | TermMode::MODIFY_OTHER_KEYS_ALL)
-        && !mode.intersects(TermMode::KITTY_KEYBOARD_PROTOCOL | TermMode::WIN32_INPUT)
-        && let Some(sequence) = modify_other_keys_sequence(
-            keystroke,
-            modifiers,
-            mode.contains(TermMode::MODIFY_OTHER_KEYS_ALL),
-        )
+    if mode.intersects(
+        TermMode::MODIFY_OTHER_KEYS
+            | TermMode::MODIFY_OTHER_KEYS_ALL
+            | TermMode::MODIFY_OTHER_KEYS_UNMODIFIED,
+    ) && !mode.intersects(TermMode::KITTY_KEYBOARD_PROTOCOL | TermMode::WIN32_INPUT)
+        && let Some(sequence) = modify_other_keys_sequence(keystroke, modifiers, *mode)
     {
         return Some(sequence);
     }
@@ -665,6 +638,37 @@ fn win32_key_sequence(
     event_type: KittyKeyEventType,
 ) -> Option<Cow<'static, str>> {
     let modifiers = TerminalKeyModifiers::from_keystroke(keystroke);
+    if let Some(info) = gpui::NativeKey::current().windows {
+        let uc = match keystroke.key.as_str() {
+            "enter" if modifiers.control => 10,
+            "enter" => 13,
+            "escape" => 27,
+            "tab" => 9,
+            "backspace" if modifiers.control => 127,
+            "backspace" => 8,
+            "space" if modifiers.control => 0,
+            _ if modifiers.control && (0x41..=0x5a).contains(&info.virtual_key) => {
+                info.virtual_key & 31
+            }
+            _ => {
+                let mut units = keystroke
+                    .key_char
+                    .as_deref()
+                    .unwrap_or_default()
+                    .encode_utf16();
+                let unit = units.next().unwrap_or_default();
+                if units.next().is_some() {
+                    return None;
+                }
+                unit
+            }
+        };
+        let down = u8::from(event_type != KittyKeyEventType::Release);
+        return Some(Cow::Owned(format!(
+            "\x1b[{};{};{};{};{};{}_",
+            info.virtual_key, info.scan, uc, down, info.state, info.repeat
+        )));
+    }
     if modifiers.platform {
         return None;
     }
@@ -729,10 +733,16 @@ fn win32_key_sequence(
 
 fn modify_other_keys_sequence(
     key: &gpui::Keystroke,
-    modifiers: TerminalKeyModifiers,
-    all: bool,
+    mut modifiers: TerminalKeyModifiers,
+    mode: TermMode,
 ) -> Option<Cow<'static, str>> {
-    if modifiers.is_none() || modifiers.platform {
+    let unmodified = mode.contains(TermMode::MODIFY_OTHER_KEYS_UNMODIFIED);
+    let all = unmodified || mode.contains(TermMode::MODIFY_OTHER_KEYS_ALL);
+    let mask = mode.other_keys_mask();
+    modifiers.shift = (modifiers.shift || gpui::NativeKey::current().shift) && mask & 1 == 0;
+    modifiers.alt &= mask & 2 == 0;
+    modifiers.control &= mask & 4 == 0;
+    if (modifiers.is_none() && !unmodified) || modifiers.platform {
         return None;
     }
 
@@ -741,12 +751,12 @@ fn modify_other_keys_sequence(
         "tab" if !all && modifiers.is_shift_only() => return None,
         "tab" => 9,
         "escape" if all || modifiers.alt => 27,
-        "backspace" | "back" if all && !modifiers.is_ctrl_only() => 127,
+        "backspace" | "back" if unmodified || (all && !modifiers.is_ctrl_only()) => 127,
         "space" | " " if all || modifiers.alt => 32,
         // Shift alone produces text through the keyboard layout / IME, not a shortcut.
         name if name.len() == 1
             && name.as_bytes()[0].is_ascii_graphic()
-            && !modifiers.is_shift_only() =>
+            && (unmodified || !modifiers.is_shift_only()) =>
         {
             let byte = name.as_bytes()[0];
             if !all && !modifiers.alt {
@@ -781,10 +791,36 @@ fn modify_other_keys_sequence(
                 }
             })
         }
+        name if !name.is_ascii()
+            && (modifiers.alt || all)
+            && (unmodified || !modifiers.is_shift_only())
+            && name.chars().count() == 1 =>
+        {
+            let scalar = key.key_char.as_deref().unwrap_or(&key.key);
+            let mut chars = scalar.chars();
+            let first = chars.next()?;
+            if first.is_control() || chars.next().is_some() {
+                return None;
+            }
+            let mut out = String::with_capacity(18);
+            keyboard::append_xterm(
+                &mut out,
+                mode,
+                xterm_modifier_parameter(modifiers),
+                first as u32,
+            );
+            return Some(Cow::Owned(out));
+        }
         _ => return None,
     };
-    let modifier = xterm_modifier_parameter(modifiers);
-    Some(Cow::Owned(format!("\x1b[27;{modifier};{code}~")))
+    let mut out = String::with_capacity(16);
+    keyboard::append_xterm(
+        &mut out,
+        mode,
+        xterm_modifier_parameter(modifiers),
+        u32::from(code),
+    );
+    Some(Cow::Owned(out))
 }
 
 pub fn legacy_keys(
@@ -902,21 +938,21 @@ fn control_key_sequence(key: &str, modifiers: TerminalKeyModifiers) -> Option<Co
     }
 
     if ch.is_ascii_alphabetic() {
-        let byte = (ch.to_ascii_lowercase() as u8) & 0x1f;
-        return Some(Cow::Owned(String::from_utf8(vec![byte]).ok()?));
+        const CTRL: &str = "\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a";
+        let i = (ch.to_ascii_lowercase() as u8 - b'a') as usize;
+        return Some(Cow::Borrowed(&CTRL[i..=i]));
     }
 
-    let byte = match ch {
-        '@' | ' ' => 0x00,
-        '[' => 0x1b,
-        '\\' => 0x1c,
-        ']' => 0x1d,
-        '^' => 0x1e,
-        '_' => 0x1f,
-        '?' => 0x7f,
+    Some(Cow::Borrowed(match ch {
+        '@' | ' ' => "\0",
+        '[' => "\x1b",
+        '\\' => "\x1c",
+        ']' => "\x1d",
+        '^' => "\x1e",
+        '_' => "\x1f",
+        '?' => "\x7f",
         _ => return None,
-    };
-    Some(Cow::Owned(String::from_utf8(vec![byte]).ok()?))
+    }))
 }
 
 fn modified_key_sequence(key: &str, modifiers: TerminalKeyModifiers) -> Option<Cow<'static, str>> {
@@ -1000,205 +1036,5 @@ fn xterm_modifier_parameter(modifiers: TerminalKeyModifiers) -> u32 {
     bits + 1
 }
 
-pub fn modifier_code(keystroke: &gpui::Keystroke) -> u32 {
-    xterm_modifier_parameter(TerminalKeyModifiers::from_keystroke(keystroke))
-}
-
-pub fn kitty_keyboard_escape_sequence(
-    keystroke: &gpui::Keystroke,
-    mode: &TermMode,
-    event_type: KittyKeyEventType,
-) -> Option<Cow<'static, str>> {
-    if !mode.intersects(TermMode::KITTY_KEYBOARD_PROTOCOL) {
-        return None;
-    }
-
-    let has_reportable_modifier =
-        keystroke.modifiers.shift || keystroke.modifiers.alt || keystroke.modifiers.control;
-    let reports_event = mode.contains(TermMode::REPORT_EVENT_TYPES);
-    if event_type != KittyKeyEventType::Press && !reports_event {
-        return None;
-    }
-    if event_type != KittyKeyEventType::Press
-        && keystroke.key_char.is_some()
-        && !mode.contains(TermMode::REPORT_ALL_KEYS_AS_ESC)
-    {
-        return None;
-    }
-
-    if event_type == KittyKeyEventType::Press
-        && !mode.contains(TermMode::REPORT_ALL_KEYS_AS_ESC)
-        && keystroke.modifiers.shift
-        && !keystroke.modifiers.alt
-        && !keystroke.modifiers.control
-        && !keystroke.modifiers.platform
-        && !keystroke.modifiers.function
-        && keystroke
-            .key_char
-            .as_deref()
-            .is_some_and(|text| !text.is_empty() && text.chars().all(|ch| !ch.is_control()))
-    {
-        // Shift-only printable keys still produce text unless the application
-        // explicitly requests that all keys use Kitty escape sequences.
-        return None;
-    }
-
-    if !has_reportable_modifier
-        && !mode.contains(TermMode::REPORT_ALL_KEYS_AS_ESC)
-        && event_type == KittyKeyEventType::Press
-    {
-        return None;
-    }
-
-    if let Some(sequence) = kitty_keyboard_legacy_functional_sequence(keystroke, mode, event_type) {
-        return Some(sequence);
-    }
-
-    let codepoint = kitty_keyboard_codepoint(keystroke)?;
-    let alternate = mode
-        .contains(TermMode::REPORT_ALTERNATE_KEYS)
-        .then(|| kitty_keyboard_alternate_codepoint(keystroke, codepoint))
-        .flatten();
-    let associated_text = mode
-        .contains(TermMode::REPORT_ASSOCIATED_TEXT)
-        .then(|| kitty_keyboard_associated_text(keystroke))
-        .flatten();
-
-    let mut key_field = codepoint.to_string();
-    if let Some(alternate) = alternate {
-        key_field.push(':');
-        key_field.push_str(&alternate.to_string());
-    }
-    let mut modifier_field = modifier_code(keystroke).to_string();
-    if reports_event {
-        modifier_field.push(':');
-        modifier_field.push_str(&(event_type as u32).to_string());
-    }
-
-    if let Some(associated_text) = associated_text {
-        return Some(Cow::Owned(format!(
-            "\x1b[{};{};{}u",
-            key_field, modifier_field, associated_text
-        )));
-    }
-
-    Some(Cow::Owned(format!(
-        "\x1b[{};{}u",
-        key_field, modifier_field
-    )))
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum KittyKeyEventType {
-    Press = 1,
-    Repeat = 2,
-    Release = 3,
-}
-
-pub fn kitty_keyboard_codepoint(keystroke: &gpui::Keystroke) -> Option<u32> {
-    // Some backends attach LF to Shift+Enter; Kitty identifies the key, not the resulting text.
-    if keystroke.key == "enter" {
-        return Some(13);
-    }
-    if let Some(text) = keystroke.key_char.as_deref()
-        && text.chars().count() == 1
-    {
-        return text.chars().next().map(|ch| ch as u32);
-    }
-
-    match keystroke.key.as_str() {
-        "tab" => Some(9),
-        "backspace" | "back" => Some(127),
-        "escape" => Some(27),
-        "space" => Some(32),
-        key if key.starts_with('f') => key
-            .strip_prefix('f')?
-            .parse::<u32>()
-            .ok()
-            .and_then(|n| (13..=35).contains(&n).then_some(57376 + n - 13)),
-        _ => None,
-    }
-}
-
-pub fn kitty_keyboard_legacy_functional_sequence(
-    keystroke: &gpui::Keystroke,
-    mode: &TermMode,
-    event_type: KittyKeyEventType,
-) -> Option<Cow<'static, str>> {
-    let suffix = match keystroke.key.as_str() {
-        "up" => Some("A"),
-        "down" => Some("B"),
-        "right" => Some("C"),
-        "left" => Some("D"),
-        "end" => Some("F"),
-        "home" => Some("H"),
-        "f1" => Some("P"),
-        "f2" => Some("Q"),
-        "f3" => Some("R"),
-        "f4" => Some("S"),
-        _ => None,
-    };
-    if let Some(suffix) = suffix {
-        let modifier = kitty_modifier_field(keystroke, mode, event_type);
-        return Some(Cow::Owned(format!("\x1b[1;{}{}", modifier, suffix)));
-    }
-
-    let number = match keystroke.key.as_str() {
-        "insert" => Some(2),
-        "delete" => Some(3),
-        "pageup" => Some(5),
-        "pagedown" => Some(6),
-        "f5" => Some(15),
-        "f6" => Some(17),
-        "f7" => Some(18),
-        "f8" => Some(19),
-        "f9" => Some(20),
-        "f10" => Some(21),
-        "f11" => Some(23),
-        "f12" => Some(24),
-        _ => None,
-    }?;
-    let modifier = kitty_modifier_field(keystroke, mode, event_type);
-    Some(Cow::Owned(format!("\x1b[{};{}~", number, modifier)))
-}
-
-pub fn kitty_modifier_field(
-    keystroke: &gpui::Keystroke,
-    mode: &TermMode,
-    event_type: KittyKeyEventType,
-) -> String {
-    let mut modifier = modifier_code(keystroke).to_string();
-    if mode.contains(TermMode::REPORT_EVENT_TYPES) {
-        modifier.push(':');
-        modifier.push_str(&(event_type as u32).to_string());
-    }
-    modifier
-}
-
-pub fn kitty_keyboard_alternate_codepoint(
-    keystroke: &gpui::Keystroke,
-    codepoint: u32,
-) -> Option<u32> {
-    let text = keystroke.key_char.as_deref()?;
-    if text.chars().count() != 1 {
-        return None;
-    }
-
-    let key = keystroke.key.chars().next()?;
-    let typed = text.chars().next()?;
-    let key_codepoint = key as u32;
-    (key_codepoint != codepoint && typed as u32 != key_codepoint).then_some(key_codepoint)
-}
-
-pub fn kitty_keyboard_associated_text(keystroke: &gpui::Keystroke) -> Option<String> {
-    let text = keystroke.key_char.as_deref()?;
-    let mut codepoints = Vec::new();
-    for ch in text.chars() {
-        let codepoint = ch as u32;
-        if codepoint < 0x20 || (0x80..=0x9f).contains(&codepoint) {
-            return None;
-        }
-        codepoints.push(codepoint.to_string());
-    }
-    (!codepoints.is_empty()).then(|| codepoints.join(":"))
-}
+mod keyboard;
+pub use keyboard::*;

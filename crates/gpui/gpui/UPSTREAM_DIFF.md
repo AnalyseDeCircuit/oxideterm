@@ -12,7 +12,7 @@ from the workspace so each native adapter uses the same tree types as GPUI.
 
 - **Changed**, **Added** and **Omitted** refer to byte differences, local-only
   files and archive-only files. Across `src/`, 100 published files differ,
-  19 files are local additions (including two font fixtures), and none are
+  20 files are local additions (including two font fixtures), and none are
   missing. Manifests, build scripts and other non-example files are listed
   separately from that count in the same tables.
 - **Local** identifies a contract maintained in OxideTerm, not authorship
@@ -94,6 +94,7 @@ already modified file affect its maintenance contract.
 | `gpui/src/path_builder.rs` | Changed | Local: translated and pivoted paths |
 | `gpui/src/platform.rs` | Changed | Mixed: secure input, display metrics, capture and platform services |
 | `gpui/src/platform/keystroke.rs` | Changed | Review: keystroke parsing API |
+| `gpui/src/platform/native_key.rs` | Added | Local: scoped physical key identity and Windows key fields |
 | `gpui/src/platform/test/window.rs` | Changed | Local: atlas state and update tracking for tests |
 | `gpui/src/profiler.rs` | Changed | Review: trace serialization in tests and cold path helper |
 | `gpui/src/profiler/actions.rs` | Changed | Integration: profiler cold path calls |

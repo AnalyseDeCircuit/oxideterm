@@ -57,6 +57,26 @@ impl InputEvent for KeyUpEvent {
 }
 impl KeyEvent for KeyUpEvent {}
 
+/// An actual modifier key transition, separate from aggregate modifier changes
+/// synthesized on focus changes. Never participates in shortcut matching.
+#[derive(Clone, Copy, Debug)]
+pub struct PhysicalModifierEvent {
+    /// Platform-reported side-specific name.
+    pub key: &'static str,
+    /// Modifier state at the transition.
+    pub modifiers: Modifiers,
+    /// Whether this key was pressed rather than released.
+    pub pressed: bool,
+}
+
+impl Sealed for PhysicalModifierEvent {}
+impl InputEvent for PhysicalModifierEvent {
+    fn to_platform_input(self) -> PlatformInput {
+        PlatformInput::PhysicalModifier(self)
+    }
+}
+impl KeyEvent for PhysicalModifierEvent {}
+
 /// The modifiers changed event equivalent for the platform.
 #[derive(Clone, Debug, Default)]
 pub struct ModifiersChangedEvent {
@@ -877,6 +897,8 @@ pub enum PlatformInput {
     KeyUp(KeyUpEvent),
     /// The keyboard modifiers were changed.
     ModifiersChanged(ModifiersChangedEvent),
+    /// A platform-reported modifier key, including its side.
+    PhysicalModifier(PhysicalModifierEvent),
     /// The mouse was pressed.
     MouseDown(MouseDownEvent),
     /// The mouse was released.
@@ -910,6 +932,7 @@ impl PlatformInput {
             PlatformInput::KeyDown { .. } => None,
             PlatformInput::KeyUp { .. } => None,
             PlatformInput::ModifiersChanged { .. } => None,
+            PlatformInput::PhysicalModifier(_) => None,
             PlatformInput::MouseDown(event) => Some(event),
             PlatformInput::MouseUp(event) => Some(event),
             PlatformInput::MouseMove(event) => Some(event),
@@ -930,6 +953,7 @@ impl PlatformInput {
             PlatformInput::KeyDown(event) => Some(event),
             PlatformInput::KeyUp(event) => Some(event),
             PlatformInput::ModifiersChanged(event) => Some(event),
+            PlatformInput::PhysicalModifier(event) => Some(event),
             PlatformInput::MouseDown(_) => None,
             PlatformInput::MouseUp(_) => None,
             PlatformInput::MouseMove(_) => None,
@@ -952,6 +976,7 @@ impl PlatformInput {
             PlatformInput::KeyDown(_) => "key_down",
             PlatformInput::KeyUp(_) => "key_up",
             PlatformInput::ModifiersChanged(_) => "modifiers_changed",
+            PlatformInput::PhysicalModifier(_) => "physical_modifier",
             PlatformInput::MouseDown(_) => "mouse_down",
             PlatformInput::MouseUp(_) => "mouse_up",
             PlatformInput::MousePressure(_) => "mouse_pressure",

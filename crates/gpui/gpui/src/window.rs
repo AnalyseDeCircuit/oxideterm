@@ -7926,7 +7926,9 @@ impl Window {
                 self.mouse_position = back.start_position;
                 PlatformInput::BackGesture(back)
             }
-            PlatformInput::KeyDown(_) | PlatformInput::KeyUp(_) => event,
+            PlatformInput::KeyDown(_)
+            | PlatformInput::KeyUp(_)
+            | PlatformInput::PhysicalModifier(_) => event,
         };
 
         if let Some(any_mouse_event) = event.mouse_event() {
@@ -8225,6 +8227,11 @@ impl Window {
 
         let node_id = self.focus_node_id_in_rendered_frame(self.focus);
         let dispatch_path = self.rendered_frame.dispatch_tree.dispatch_path(node_id);
+
+        if event.is::<crate::PhysicalModifierEvent>() {
+            self.dispatch_key_down_up_event(event, &dispatch_path, cx);
+            return;
+        }
 
         let mut keystroke: Option<Keystroke> = None;
 

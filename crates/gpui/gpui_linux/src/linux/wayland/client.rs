@@ -408,6 +408,7 @@ pub(crate) struct WaylandClientState {
     click: ClickState,
     repeat: KeyRepeat,
     pub modifiers: Modifiers,
+    physical_sides: std::cell::Cell<u16>,
     pub capslock: Capslock,
     axis_source: AxisSource,
     pub mouse_location: Option<Point<Pixels>>,
@@ -1260,6 +1261,7 @@ impl WaylandConnection {
                 current_id: 0,
                 current_keycode: None,
             },
+            physical_sides: Default::default(),
             modifiers: Modifiers {
                 shift: false,
                 control: false,
@@ -2316,6 +2318,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
             wl_keyboard::Event::Leave { surface, .. } => {
                 let keyboard_focused_window = get_window(&mut state, &surface.id());
                 state.keyboard_focused_window = None;
+                state.physical_sides.set(0);
                 state.enter_token.take();
                 // Prevent keyboard events from repeating after opening e.g. a file chooser and closing it quickly
                 state.repeat.current_id += 1;
@@ -2388,6 +2391,30 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                 let keymap_state = state.keymap_state.as_ref().unwrap();
                 let keycode = Keycode::from(key + MIN_KEYCODE);
                 let keysym = keymap_state.key_get_one_sym(keycode);
+                let mut native =
+                    crate::linux::physical_key(keymap_state, keycode, keysym, state.modifiers);
+                let pressed = key_state == wl_keyboard::KeyState::Pressed;
+                let modifiers = crate::linux::physical_modifiers(
+                    &state.physical_sides,
+                    &mut native,
+                    state.modifiers,
+                    pressed,
+                );
+                if keysym.is_modifier_key()
+                    && let Some(key) = native.name
+                {
+                    drop(state);
+                    native.dispatch(|| {
+                        focused_window.handle_input(PlatformInput::PhysicalModifier(
+                            gpui::PhysicalModifierEvent {
+                                key,
+                                modifiers,
+                                pressed,
+                            },
+                        ))
+                    });
+                    return;
+                }
 
                 match key_state {
                     wl_keyboard::KeyState::Pressed if !keysym.is_modifier_key() => {
@@ -2474,7 +2501,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                                         state.keyboard_focused_window.as_ref().unwrap().clone();
 
                                     drop(state);
-                                    focused_window.handle_input(input.clone());
+                                    native.dispatch(|| focused_window.handle_input(input.clone()));
 
                                     // If the new scheduled time is in the past the event will repeat as soon as possible
                                     TimeoutAction::ToInstant(event_timestamp + repeat_interval)
@@ -2483,7 +2510,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                             .unwrap();
 
                         drop(state);
-                        focused_window.handle_input(input);
+                        native.dispatch(|| focused_window.handle_input(input));
                     }
                     wl_keyboard::KeyState::Released if !keysym.is_modifier_key() => {
                         let input = PlatformInput::KeyUp(KeyUpEvent {
@@ -2495,7 +2522,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                         }
 
                         drop(state);
-                        focused_window.handle_input(input);
+                        native.dispatch(|| focused_window.handle_input(input));
                     }
                     _ => {}
                 }

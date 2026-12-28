@@ -102,6 +102,10 @@ impl TerminalPane {
         let key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
 
+        let repeated = event.is_held || gpui::NativeKey::current().repeat;
+        if !repeated {
+            self.reported_keys.forget(&event.keystroke, None);
+        }
         if self.stop_line_paste() {
             cx.notify();
             if key == "escape" {
@@ -234,7 +238,8 @@ impl TerminalPane {
                 .as_deref()
                 .is_some_and(|text| !text.is_empty() && !text.chars().any(char::is_control));
         if !self.modem_transfer_active()
-            && (printable_altgr
+            && (self.marked_text.is_some()
+                || printable_altgr
                 || (event.prefer_character_input
                     && oxideterm_gpui_terminal_view::input::application_keypad(
                         &event.keystroke,
@@ -309,9 +314,6 @@ impl TerminalPane {
         }
 
         let mode = self.terminal.lock().mode();
-        if !mode.contains(TermMode::WIN32_INPUT) {
-            self.win32_pressed_keys.clear();
-        }
         if self.modem_transfer_active()
             && key.eq_ignore_ascii_case("c")
             && modifiers.control
@@ -377,7 +379,14 @@ impl TerminalPane {
         // Shells may enable application cursor mode too; only alternate-screen applications
         // and negotiated keyboard protocols bypass these shell editing shortcuts.
         if !self.modem_transfer_active()
-            && !mode.intersects(TermMode::ALT_SCREEN | TermMode::KITTY_KEYBOARD_PROTOCOL)
+            && !mode.intersects(
+                TermMode::ALT_SCREEN
+                    | TermMode::KITTY_KEYBOARD_PROTOCOL
+                    | TermMode::WIN32_INPUT
+                    | TermMode::MODIFY_OTHER_KEYS
+                    | TermMode::MODIFY_OTHER_KEYS_ALL
+                    | TermMode::MODIFY_OTHER_KEYS_UNMODIFIED,
+            )
         {
             let sequence: Option<&[u8]> = match configured {
                 Some(TerminalShortcut::WordBackward) => Some(b"\x1bb"),
@@ -493,61 +502,101 @@ impl TerminalPane {
                 return true;
             }
         }
-        let key_event_type = if event.is_held {
+        let kind = if repeated {
             KittyKeyEventType::Repeat
         } else {
             KittyKeyEventType::Press
         };
-        if let Some(sequence) = configurable_key_escape_sequence(
-            &event.keystroke,
-            &mode,
-            false,
+        let stroke = &event.keystroke;
+        let Some(encoded) = encode_key(
+            stroke,
+            mode,
+            !cfg!(target_os = "macos"),
             self.settings.backspace_sequence,
             self.settings.delete_sequence,
-            key_event_type,
-        ) {
-            if mode.contains(TermMode::WIN32_INPUT)
-                && sequence.starts_with("\x1b[")
-                && sequence.ends_with('_')
-            {
-                let legacy_mode = mode & !TermMode::WIN32_INPUT;
-                let semantic_sequence = configurable_key_escape_sequence(
-                    &event.keystroke,
-                    &legacy_mode,
-                    false,
-                    self.settings.backspace_sequence,
-                    self.settings.delete_sequence,
-                    key_event_type,
-                );
-                let semantic_bytes = semantic_sequence
-                    .as_deref()
-                    .unwrap_or(if event.keystroke.key == "enter" {
-                        "\n"
-                    } else {
-                        ""
-                    })
-                    .as_bytes();
-                let secret_entry = self.input_answers_privilege_prompt(semantic_bytes);
-                if self.send_user_encoded_key_without_broadcast(
-                    semantic_bytes,
-                    Some((&event.keystroke.key, sequence.as_bytes())),
-                    cx,
-                ) && !secret_entry
-                {
-                    // Other panes can use SSH or a different keyboard protocol.
-                    self.broadcast_user_input(
+            kind,
+        ) else {
+            return false;
+        };
+        let logical = encoded.logical(
+            stroke,
+            mode,
+            self.settings.backspace_sequence,
+            self.settings.delete_sequence,
+        );
+        let semantic = logical.as_bytes();
+        let secret = self.input_answers_privilege_prompt(semantic);
+        if self.send_user_encoded_key_without_broadcast(
+            semantic,
+            Some(encoded.bytes.as_bytes()),
+            cx,
+        ) == Some(true)
+        {
+            let forwarded = !secret
+                && self.input_broadcaster.as_ref().is_some_and(|send| {
+                    let key = super::BroadcastKey {
+                        stroke,
+                        event: kind,
+                        source: cx.entity_id(),
+                    };
+                    send(
                         super::TerminalBroadcastInputKind::Protocol,
-                        semantic_bytes,
+                        semantic,
+                        Some(key),
                         cx,
-                    );
-                }
-            } else {
-                self.send_user_protocol_bytes(sequence.as_bytes(), cx);
-            }
-            return true;
+                    )
+                });
+            self.reported_keys
+                .delivered(stroke, mode, &encoded, None, forwarded);
         }
+        true
+    }
 
-        false
+    pub(super) fn deliver_broadcast_key(
+        &mut self,
+        key: super::BroadcastKey<'_>,
+        semantic: &[u8],
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.modem_transfer_active() || !self.terminal_accepts_input() {
+            return false;
+        }
+        let source = Some(key.source);
+        if key.event == KittyKeyEventType::Press {
+            self.reported_keys.forget(key.stroke, source);
+        }
+        let mode = self.terminal.lock().mode();
+        if let Some(encoded) = encode_key(
+            key.stroke,
+            mode,
+            !cfg!(target_os = "macos"),
+            self.settings.backspace_sequence,
+            self.settings.delete_sequence,
+            key.event,
+        ) {
+            let result = self.send_user_encoded_key_without_broadcast(
+                semantic,
+                Some(encoded.bytes.as_bytes()),
+                cx,
+            );
+            if result == Some(true) {
+                self.reported_keys
+                    .delivered(key.stroke, mode, &encoded, source, false);
+            }
+            return result.is_some();
+        }
+        // A plain target can accept text, never the source's negotiated envelope.
+        if let Some(text) = key
+            .stroke
+            .key_char
+            .as_deref()
+            .filter(|text| !text.is_empty() && !text.chars().any(char::is_control))
+        {
+            return self.commit_text_without_broadcast(text, cx);
+        }
+        !semantic.is_empty()
+            && !semantic.starts_with(b"\x1b[")
+            && self.send_user_protocol_bytes_without_broadcast(semantic, cx)
     }
 
     fn handle_terminal_autosuggest_key(
@@ -726,26 +775,41 @@ impl TerminalPane {
     }
 
     pub(crate) fn handle_key_up(&mut self, event: &KeyUpEvent, cx: &mut Context<Self>) {
+        self.release_key(&event.keystroke, None, cx);
+    }
+
+    pub(super) fn release_key(
+        &mut self,
+        stroke: &gpui::Keystroke,
+        source: Option<gpui::EntityId>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.reported_keys.is_empty() {
+            return false;
+        }
+        if self.modem_transfer_active() || !self.terminal_accepts_input() {
+            self.reported_keys.forget(stroke, source);
+            return false;
+        }
         let mode = self.terminal.lock().mode();
-        if mode.contains(TermMode::WIN32_INPUT) {
-            // Modifiers may have changed since key-down. The delivered key identity,
-            // not the current chord, determines whether ConPTY needs a release.
-            if !self.win32_pressed_keys.remove(&event.keystroke.key) {
-                return;
-            }
-        } else {
-            self.win32_pressed_keys.clear();
+        let (wire, forwarded) = self.reported_keys.release(stroke, mode, source);
+        if forwarded
+            && source.is_none()
+            && let Some(send) = &self.input_broadcaster
+        {
+            let key = super::BroadcastKey {
+                stroke,
+                event: KittyKeyEventType::Release,
+                source: cx.entity_id(),
+            };
+            send(
+                super::TerminalBroadcastInputKind::Protocol,
+                &[],
+                Some(key),
+                cx,
+            );
         }
-        if let Some(sequence) = configurable_key_escape_sequence(
-            &event.keystroke,
-            &mode,
-            false,
-            self.settings.backspace_sequence,
-            self.settings.delete_sequence,
-            KittyKeyEventType::Release,
-        ) {
-            self.send_protocol_bytes(sequence.as_bytes(), cx);
-        }
+        wire.is_some_and(|wire| self.send_protocol_bytes(wire.as_bytes(), cx))
     }
 
     pub(crate) fn handle_scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {

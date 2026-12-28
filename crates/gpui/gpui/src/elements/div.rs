@@ -1350,6 +1350,15 @@ pub trait InteractiveElement: Sized {
         self
     }
 
+    /// Subscribe to physical modifier transitions without binding a shortcut.
+    fn on_physical_modifier(
+        mut self,
+        listener: impl Fn(&crate::PhysicalModifierEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.interactivity().keyboard_mut().physical_modifier = Some(Box::new(listener));
+        self
+    }
+
     /// Bind the given callback to key up events during the capture phase.
     /// The fluent API equivalent to [`Interactivity::capture_key_up`].
     ///
@@ -2296,6 +2305,7 @@ struct KeyboardInteractivity {
     key_context: Option<KeyContext>,
     key_down_listeners: Vec<KeyDownListener>,
     key_up_listeners: Vec<KeyUpListener>,
+    physical_modifier: Option<Box<dyn Fn(&crate::PhysicalModifierEvent, &mut Window, &mut App)>>,
     modifiers_changed_listeners: Vec<ModifiersChangedListener>,
     action_listeners: Vec<(TypeId, ActionListener)>,
 }
@@ -3477,6 +3487,16 @@ impl Interactivity {
             window.on_key_event(move |event: &KeyUpEvent, phase, window, cx| {
                 listener(event, phase, window, cx);
             })
+        }
+
+        if let Some(listener) = keyboard.physical_modifier.take() {
+            window.on_key_event(
+                move |event: &crate::PhysicalModifierEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Bubble {
+                        listener(event, window, cx);
+                    }
+                },
+            )
         }
 
         for listener in keyboard.modifiers_changed_listeners.drain(..) {

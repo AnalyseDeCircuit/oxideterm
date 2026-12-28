@@ -317,6 +317,24 @@ the actual WGPU uniform.
 
 ## Local Patch Inventory
 
+### Physical keyboard identity for terminal protocols
+
+The terminal needs the key before GPUI normalizes it for shortcut matching.
+`platform/native_key.rs` lends physical identity, layout levels, keypad and
+lock state to synchronous keyboard callbacks. Nested dispatch restores the
+outer value on return. No committed text or native event handle is retained.
+Keep `Keystroke` equality, shortcut lookup and platform text composition separate.
+
+`interactive.rs`, `window.rs` and `elements/div.rs` route physical modifier
+transitions to opt-in listeners on the focused path. These events do not
+participate in key bindings or replace aggregate modifier notifications.
+macOS reuses the layout translation from `events.rs`; X11 and Wayland retain
+XKB identity before keypad normalization; Web uses DOM code and lock state.
+Windows carries the original virtual key, scan, enhanced bit, sided control
+state and repeat count. Text composition stays on the normal IME path.
+When refreshing GPUI, keep physical key-up paired with the corresponding
+down even after Shift or Ctrl changes, and do not synthesize events on focus.
+
 ### Password input and paste ownership (#962)
 
 - `gpui/src/platform.rs` and `gpui/src/window.rs`: keep

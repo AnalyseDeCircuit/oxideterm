@@ -115,6 +115,22 @@ pub type SharedTerminalSession = Arc<Mutex<TerminalSession>>;
 pub type TerminalInputInterceptor =
     Arc<dyn Fn(&[u8], Option<&str>) -> TerminalInputInterceptorResult + Send + Sync>;
 pub type TerminalInputBroadcaster = Rc<dyn Fn(TerminalBroadcastInputKind, &[u8], &mut App)>;
+pub type RoutedInputBroadcaster =
+    Rc<dyn Fn(TerminalBroadcastInputKind, &[u8], Option<BroadcastKey<'_>>, &mut App) -> bool>;
+
+/// Only valid during synchronous fan-out. No queued input or pane ownership.
+#[derive(Clone, Copy)]
+pub struct BroadcastKey<'a> {
+    stroke: &'a gpui::Keystroke,
+    event: KittyKeyEventType,
+    source: gpui::EntityId,
+}
+
+impl BroadcastKey<'_> {
+    pub fn is_release(self) -> bool {
+        self.event == KittyKeyEventType::Release
+    }
+}
 pub type LinePasteBroadcast = Box<dyn FnMut(&[u8], &mut App) -> bool>;
 pub type LinePasteBroadcastFactory = Rc<dyn Fn(&mut App) -> LinePasteBroadcast>;
 const PRIVILEGE_PROMPT_DEBUG_ENV: &str = "OXIDETERM_PRIVILEGE_DEBUG";
@@ -651,8 +667,8 @@ pub struct TerminalPane {
     // Owning terminal session id, stamped by the workspace at pane
     // registration; interceptors use it to attribute input to a session.
     plugin_session_id: Option<String>,
-    win32_pressed_keys: HashSet<String>,
-    input_broadcaster: Option<TerminalInputBroadcaster>,
+    reported_keys: ReportedKeys,
+    input_broadcaster: Option<RoutedInputBroadcaster>,
     line_paste_broadcast_factory: Option<LinePasteBroadcastFactory>,
     #[cfg(test)]
     test_accepts_input: bool,
@@ -1792,7 +1808,7 @@ impl TerminalPane {
             pending_trigger_matches: VecDeque::new(),
             plugin_input_interceptor: None,
             plugin_session_id: None,
-            win32_pressed_keys: HashSet::new(),
+            reported_keys: Default::default(),
             input_broadcaster: None,
             line_paste_broadcast_factory: None,
             #[cfg(test)]
@@ -3395,6 +3411,7 @@ impl TerminalPane {
             next.lock().set_manual_recording(Some(recorder.feed()))?;
         }
         self.shell_properties.clear();
+        self.reported_keys.clear();
         self.command_fact_ledger.interrupt_audit_commands();
         self.reset_command_marks_for_terminal_reset();
         self.terminal = next.clone();
@@ -4654,6 +4671,16 @@ impl TerminalPane {
     }
 
     pub fn set_input_broadcaster(&mut self, broadcaster: Option<TerminalInputBroadcaster>) {
+        self.input_broadcaster = broadcaster.map(|send| {
+            let route: RoutedInputBroadcaster = Rc::new(move |kind, bytes, _, cx| {
+                send(kind, bytes, cx);
+                false
+            });
+            route
+        });
+    }
+
+    pub fn set_routed_input_broadcaster(&mut self, broadcaster: Option<RoutedInputBroadcaster>) {
         self.input_broadcaster = broadcaster;
         self.line_paste_broadcast_factory = None;
     }
@@ -4678,24 +4705,42 @@ impl TerminalPane {
         parent_id: Option<&str>,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.send_routed_input(kind, bytes, None, parent_id, cx)
+    }
+
+    pub fn send_routed_input(
+        &mut self,
+        kind: TerminalBroadcastInputKind,
+        bytes: &[u8],
+        key: Option<BroadcastKey<'_>>,
+        parent_id: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if let Some(key) = key.filter(|key| key.is_release()) {
+            return self.release_key(key.stroke, Some(key.source), cx);
+        }
         // Mirrored input uses the target pane's normal interception and PTY
         // path, but never re-enters the broadcaster and creates a loop.
         self.broadcast_parent_id = Some(parent_id.unwrap_or_default().to_string());
         self.last_broadcast_mark_id = None;
-        let sent = match kind {
-            TerminalBroadcastInputKind::Protocol => {
-                self.send_user_protocol_bytes_without_broadcast(bytes, cx)
-            }
-            TerminalBroadcastInputKind::Text => std::str::from_utf8(bytes)
-                .is_ok_and(|text| self.commit_text_without_broadcast(text, cx)),
-            TerminalBroadcastInputKind::Paste | TerminalBroadcastInputKind::PasteLine => {
-                std::str::from_utf8(bytes).is_ok_and(|text| {
-                    self.paste_text_without_broadcast(
-                        text,
-                        kind == TerminalBroadcastInputKind::PasteLine,
-                        cx,
-                    )
-                })
+        let sent = if let Some(key) = key {
+            self.deliver_broadcast_key(key, bytes, cx)
+        } else {
+            match kind {
+                TerminalBroadcastInputKind::Protocol => {
+                    self.send_user_protocol_bytes_without_broadcast(bytes, cx)
+                }
+                TerminalBroadcastInputKind::Text => std::str::from_utf8(bytes)
+                    .is_ok_and(|text| self.commit_text_without_broadcast(text, cx)),
+                TerminalBroadcastInputKind::Paste | TerminalBroadcastInputKind::PasteLine => {
+                    std::str::from_utf8(bytes).is_ok_and(|text| {
+                        self.paste_text_without_broadcast(
+                            text,
+                            kind == TerminalBroadcastInputKind::PasteLine,
+                            cx,
+                        )
+                    })
+                }
             }
         };
         let command_id = self.last_broadcast_mark_id.take();
@@ -4748,6 +4793,9 @@ impl TerminalPane {
             self.stop_line_paste();
         }
         self.input_locked = locked;
+        if locked {
+            self.reported_keys.clear();
+        }
         cx.notify();
     }
 
@@ -5674,7 +5722,7 @@ impl TerminalPane {
                 self.shell_properties.clear();
                 self.terminal_exited = false;
                 self.ssh_reconnect_state = SshReconnectState::Idle;
-                self.win32_pressed_keys.clear();
+                self.reported_keys.clear();
                 self.tmux_prompt = None;
                 self.paste_editor = None;
                 self.stop_line_paste();
@@ -6146,7 +6194,7 @@ impl TerminalPane {
         }
         self.focused = focused;
         if !focused {
-            self.win32_pressed_keys.clear();
+            self.reported_keys.clear();
             self.left_mouse_gesture = None;
             self.tracked_right_application_modifiers = None;
             self.last_mouse_report_point = None;
@@ -6284,40 +6332,35 @@ impl TerminalPane {
         cx: &mut Context<Self>,
     ) -> bool {
         self.send_user_encoded_key_without_broadcast(bytes, None, cx)
+            .is_some()
     }
 
     fn send_user_encoded_key_without_broadcast(
         &mut self,
         semantic_bytes: &[u8],
-        encoded_key: Option<(&str, &[u8])>,
+        encoded_key: Option<&[u8]>,
         cx: &mut Context<Self>,
-    ) -> bool {
+    ) -> Option<bool> {
         if !self.terminal_accepts_input() {
-            return false;
+            return None;
         }
-        let Some(bytes) = self.apply_plugin_input_interceptor(semantic_bytes, cx) else {
-            return false;
-        };
+        let bytes = self.apply_plugin_input_interceptor(semantic_bytes, cx)?;
         // Command/secret tracking and plugins consume the logical input. Only
-        // the PTY sees the negotiated Windows envelope; plugin replacements
+        // the PTY sees the negotiated keyboard envelope; plugin replacements
         // remain literal input, matching the existing hook contract.
         let unchanged =
             matches!(&bytes, InterceptedInput::Original(_)) || &*bytes == semantic_bytes;
         let wire_bytes = if unchanged {
-            encoded_key.map_or(semantic_bytes, |(_, encoded)| encoded)
+            encoded_key.unwrap_or(semantic_bytes)
         } else {
             &bytes
         };
         if let Some(mode) = self.send_terminal_bytes(wire_bytes, unchanged, None, cx) {
-            if unchanged && let Some((key, _)) = encoded_key {
-                // Only delivered Win32 presses own a future release, including repeats.
-                self.win32_pressed_keys.insert(key.to_owned());
-            }
             self.observe_user_input("protocol", &bytes, mode, cx);
             self.restore_live_output_after_user_input();
-            return true;
+            return Some(unchanged);
         }
-        false
+        None
     }
 
     fn broadcast_user_input(
@@ -6326,12 +6369,12 @@ impl TerminalPane {
         bytes: &[u8],
         cx: &mut Context<Self>,
     ) {
-        let Some(broadcaster) = self.input_broadcaster.clone() else {
+        let Some(broadcaster) = &self.input_broadcaster else {
             return;
         };
         // The callback is synchronous and receives borrowed input so commands
         // are never retained in pane events, logs, or background tasks.
-        broadcaster(kind, bytes, cx);
+        broadcaster(kind, bytes, None, cx);
     }
 
     fn send_text(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
@@ -6631,7 +6674,16 @@ impl TerminalPane {
         // Plugin substitutions are already wire bytes; only unchanged committed
         // text is encoded according to the receiving terminal's character set.
         let original = (&*bytes == text.as_bytes()).then_some(text);
-        if let Some(mode) = self.send_terminal_bytes(&bytes, original.is_some(), original, cx) {
+        let encoded = original
+            .and_then(|text| encoded_commit(mode, text))
+            .map(Zeroizing::new);
+        let wire = encoded.as_ref().map_or(&*bytes, |s| s.as_bytes());
+        if let Some(mode) = self.send_terminal_bytes(
+            wire,
+            original.is_some(),
+            original.filter(|_| encoded.is_none()),
+            cx,
+        ) {
             self.observe_user_input("text", &bytes, mode, cx);
             self.restore_live_output_after_user_input();
             return true;

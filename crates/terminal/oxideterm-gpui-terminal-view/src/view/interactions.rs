@@ -10,8 +10,8 @@ use super::{TerminalView, TerminalViewEvent};
 use crate::{
     input::{
         KittyKeyEventType, TerminalKeybindings, TerminalScrollAction, TerminalShortcut, alt_scroll,
-        key_escape_sequence, mouse_button_report, mouse_mode, mouse_moved_report,
-        mouse_scroll_report, oxideterm_terminal_scroll_action,
+        encode_key, mouse_button_report, mouse_mode, mouse_moved_report, mouse_scroll_report,
+        oxideterm_terminal_scroll_action,
     },
     links::{
         TerminalLinkKind, TerminalLinkRange, is_link_interactive_cell,
@@ -35,6 +35,10 @@ pub(super) struct PointerState {
 
 impl TerminalView {
     pub(super) fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        let repeated = event.is_held || gpui::NativeKey::current().repeat;
+        if !repeated {
+            self.reported_keys.forget(&event.keystroke, None);
+        }
         if self.menu.is_some() {
             if event.keystroke.key == "escape" {
                 if self.menu.as_ref().is_some_and(|m| m.edit) {
@@ -125,10 +129,14 @@ impl TerminalView {
         } else if matches!(
             configured,
             Some(TerminalShortcut::WordBackward | TerminalShortcut::WordForward)
-        ) && !self
-            .mode()
-            .intersects(TermMode::ALT_SCREEN | TermMode::KITTY_KEYBOARD_PROTOCOL)
-        {
+        ) && !self.mode().intersects(
+            TermMode::ALT_SCREEN
+                | TermMode::KITTY_KEYBOARD_PROTOCOL
+                | TermMode::WIN32_INPUT
+                | TermMode::MODIFY_OTHER_KEYS
+                | TermMode::MODIFY_OTHER_KEYS_ALL
+                | TermMode::MODIFY_OTHER_KEYS_UNMODIFIED,
+        ) {
             let byte = if configured == Some(TerminalShortcut::WordBackward) {
                 b'b'
             } else {
@@ -137,14 +145,14 @@ impl TerminalView {
             self.send_user_bytes(vec![0x1b, byte], cx);
         } else {
             let mode = self.mode();
-            let kind = if event.is_held {
+            let kind = if repeated {
                 KittyKeyEventType::Repeat
             } else {
                 KittyKeyEventType::Press
             };
-            let Some(sequence) = key_escape_sequence(
+            let Some(sequence) = encode_key(
                 key,
-                &mode,
+                mode,
                 self.alt_sends_escape,
                 self.backspace,
                 self.delete,
@@ -153,10 +161,9 @@ impl TerminalView {
                 // Printable text is delivered exactly once, by the platform input handler.
                 return false;
             };
-            if mode.intersects(TermMode::WIN32_INPUT | TermMode::REPORT_EVENT_TYPES) {
-                self.reported_keys.insert(key.key.clone());
-            }
-            self.send_user_bytes(sequence.as_bytes().to_vec(), cx);
+            self.reported_keys
+                .delivered(key, mode, &sequence, None, false);
+            self.send_user_bytes(sequence.bytes.into_owned().into_bytes(), cx);
         }
         true
     }
@@ -189,17 +196,13 @@ impl TerminalView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.reported_keys.remove(&event.keystroke.key)
-            && let Some(bytes) = key_escape_sequence(
-                &event.keystroke,
-                &self.mode(),
-                self.alt_sends_escape,
-                self.backspace,
-                self.delete,
-                KittyKeyEventType::Release,
-            )
+        if let (Some(bytes), _) = self
+            .reported_keys
+            .release(&event.keystroke, self.mode(), None)
         {
-            cx.emit(TerminalViewEvent::SendBytes(bytes.as_bytes().to_vec()));
+            cx.emit(TerminalViewEvent::SendBytes(
+                bytes.into_owned().into_bytes(),
+            ));
             window.prevent_default();
             cx.stop_propagation();
         }

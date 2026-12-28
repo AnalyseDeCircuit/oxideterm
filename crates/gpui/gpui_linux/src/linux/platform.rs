@@ -1859,6 +1859,158 @@ fn guess_ascii(keycode: Keycode, shift: bool) -> Option<char> {
 }
 
 #[cfg(any(feature = "wayland", feature = "x11"))]
+pub(super) fn physical_modifiers(
+    sides: &std::cell::Cell<u16>,
+    native: &mut gpui::NativeKey,
+    mut modifiers: gpui::Modifiers,
+    pressed: bool,
+) -> gpui::Modifiers {
+    // XKB key events precede the corresponding aggregate state notification.
+    // Track just the side bits; shortcuts still use the original XKB state.
+    let mut held = sides.get();
+    if let Some(index) = match native.name {
+        Some("shift_l") => Some(0),
+        Some("shift_r") => Some(1),
+        Some("control_l") => Some(2),
+        Some("control_r") => Some(3),
+        Some("alt_l") => Some(4),
+        Some("alt_r") => Some(5),
+        Some("super_l") => Some(6),
+        Some("super_r") => Some(7),
+        Some("hyper_l") => Some(8),
+        Some("hyper_r") => Some(9),
+        Some("meta_l") => Some(10),
+        Some("meta_r") => Some(11),
+        _ => None,
+    } {
+        let bit = 1u16 << index;
+        if pressed {
+            held |= bit;
+        } else {
+            held &= !bit;
+        }
+        sides.set(held);
+        let active = held & (3u16 << (index & !1)) != 0;
+        match index {
+            0 | 1 => {
+                modifiers.shift = active;
+                native.shift = active;
+            }
+            2 | 3 => modifiers.control = active,
+            4 | 5 => modifiers.alt = active,
+            6 | 7 => modifiers.platform = active,
+            _ => (),
+        }
+    }
+    native.hyper = held & 0x300 != 0;
+    native.meta = held & 0xc00 != 0;
+    modifiers
+}
+
+#[cfg(any(feature = "wayland", feature = "x11"))]
+pub(super) fn physical_key(
+    state: &State,
+    code: Keycode,
+    keysym: Keysym,
+    modifiers: gpui::Modifiers,
+) -> gpui::NativeKey {
+    let symbol = keysym.raw();
+    // Preserve the keypad and left/right identity before normalization for bindings.
+    let name = match symbol {
+        0xffe1..=0xffee => Some(
+            [
+                "shift_l",
+                "shift_r",
+                "control_l",
+                "control_r",
+                "capslock",
+                "shiftlock",
+                "meta_l",
+                "meta_r",
+                "alt_l",
+                "alt_r",
+                "super_l",
+                "super_r",
+                "hyper_l",
+                "hyper_r",
+            ][(symbol - 0xffe1) as usize],
+        ),
+        0xfe03 => Some("iso_level3_shift"),
+        0xfe11 => Some("iso_level5_shift"),
+        0xff7f => Some("numlock"),
+        0xff14 => Some("scrolllock"),
+        0xff8d => Some("kp_enter"),
+        0xffbd => Some("kp_equal"),
+        0xff95..=0xff9f => Some(
+            [
+                "kp_home",
+                "kp_left",
+                "kp_up",
+                "kp_right",
+                "kp_down",
+                "kp_pageup",
+                "kp_pagedown",
+                "kp_end",
+                "kp_begin",
+                "kp_insert",
+                "kp_delete",
+            ][(symbol - 0xff95) as usize],
+        ),
+        0xffaa..=0xffaf => Some(
+            [
+                "kp_multiply",
+                "kp_add",
+                "kp_separator",
+                "kp_subtract",
+                "kp_decimal",
+                "kp_divide",
+            ][(symbol - 0xffaa) as usize],
+        ),
+        0xffb0..=0xffb9 => Some(
+            [
+                "kp_0", "kp_1", "kp_2", "kp_3", "kp_4", "kp_5", "kp_6", "kp_7", "kp_8", "kp_9",
+            ][(symbol - 0xffb0) as usize],
+        ),
+        _ => None,
+    };
+    let base = code
+        .raw()
+        .checked_sub(8)
+        .and_then(|code| gpui::NativeKey::pc_base(code as u16));
+    // XKB core modifier bits are Lock and Mod2. Read both at once, without
+    // converting the two modifier names to C strings on every key repeat.
+    let effective = state.serialize_mods(xkb::STATE_MODS_EFFECTIVE);
+    let mut native = gpui::NativeKey {
+        physical: code.raw(),
+        name,
+        base,
+        shift: modifiers.shift,
+        caps_lock: effective & 2 != 0,
+        num_lock: effective & 16 != 0,
+        ..Default::default()
+    };
+    if base.is_some()
+        && (modifiers.shift
+            || modifiers.control
+            || modifiers.alt
+            || native.caps_lock
+            || symbol > 127)
+    {
+        let map = state.get_keymap();
+        let group = state.key_get_layout(code);
+        let at = |level| {
+            let sym = map.key_get_syms_by_level(code, group, level).first()?;
+            char::from_u32(xkb::keysym_to_utf32(*sym)).filter(|c| !c.is_control())
+        };
+        native.unshifted = at(0);
+        if modifiers.shift {
+            native.shifted = at(1);
+        }
+    }
+    native
+}
+
+#[cfg(any(feature = "wayland", feature = "x11"))]
 pub(super) fn keystroke_from_xkb(
     state: &State,
     mut modifiers: gpui::Modifiers,

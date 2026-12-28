@@ -42,8 +42,8 @@ use objc2_app_kit::NSFilenamesPboardType;
 use objc2_app_kit::{
     NSAlert, NSAlertStyle, NSAppearance, NSAutoresizingMaskOptions, NSBackingStoreType, NSBeep,
     NSButton, NSColor, NSCursor, NSDragOperation, NSDraggingContext, NSDraggingImageComponent,
-    NSDraggingImageComponentIconKey, NSDraggingItem, NSEventModifierFlags, NSEventType, NSImage,
-    NSPasteboardWriting, NSRequestUserAttentionType, NSScreen, NSTrackingArea,
+    NSDraggingImageComponentIconKey, NSDraggingItem, NSEvent, NSEventModifierFlags, NSEventType,
+    NSImage, NSPasteboardWriting, NSRequestUserAttentionType, NSScreen, NSTrackingArea,
     NSTrackingAreaOptions, NSView, NSViewLayerContentsRedrawPolicy, NSVisualEffectBlendingMode,
     NSVisualEffectMaterial, NSVisualEffectState, NSWindow, NSWindowAnimationBehavior,
     NSWindowButton, NSWindowCollectionBehavior, NSWindowOcclusionState, NSWindowOrderingMode,
@@ -3202,17 +3202,26 @@ extern "C" fn handle_key_event(
     let window_state = unsafe { get_window_state(this) };
     let mut lock = window_state.as_ref().lock();
 
-    let window_height = lock.content_size().height;
-    let event = unsafe { platform_input_from_native(native_event, Some(window_height)) };
-
-    let Some(event) = event else {
+    // This callback only receives key events, never pointer or composition events.
+    let Some(ns) = (unsafe { native_event.cast::<NSEvent>().as_ref() }) else {
         return Bool::NO;
+    };
+    let mut physical = crate::events::native_key(ns);
+    let keystroke = crate::events::parse_key(ns, &mut physical);
+    let event = if ns.r#type() == NSEventType::KeyUp {
+        PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke })
+    } else {
+        PlatformInput::KeyDown(KeyDownEvent {
+            keystroke,
+            is_held: ns.isARepeat(),
+            prefer_character_input: false,
+        })
     };
 
     let run_callback = |event: PlatformInput| -> Bool {
         let mut callback = window_state.as_ref().lock().event_callback.take();
         let handled: Bool = if let Some(callback) = callback.as_mut() {
-            (!callback(event).propagate).to_objc()
+            physical.dispatch(|| (!callback(event).propagate).to_objc())
         } else {
             Bool::NO
         };
@@ -3509,6 +3518,39 @@ extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_event: *mut Any
                 modifiers,
                 capslock,
             }) => {
+                // Device-specific bits distinguish the second Shift/Ctrl even
+                // when the aggregate modifier state does not change.
+                if let Some(ns) = unsafe { native_event.cast::<NSEvent>().as_ref() } {
+                    let native = crate::events::native_key(ns);
+                    if let Some(key) = native.name {
+                        let bits = ns.modifierFlags().0;
+                        let pressed = match ns.keyCode() {
+                            54 => bits & 0x10 != 0,
+                            55 => bits & 0x08 != 0,
+                            56 => bits & 0x02 != 0,
+                            60 => bits & 0x04 != 0,
+                            58 => bits & 0x20 != 0,
+                            61 => bits & 0x40 != 0,
+                            59 => bits & 0x01 != 0,
+                            62 => bits & 0x2000 != 0,
+                            _ => native.caps_lock,
+                        };
+                        if let Some(mut callback) = lock.event_callback.take() {
+                            drop(lock);
+                            native.dispatch(|| {
+                                callback(PlatformInput::PhysicalModifier(
+                                    gpui::PhysicalModifierEvent {
+                                        key,
+                                        pressed,
+                                        modifiers: *modifiers,
+                                    },
+                                ))
+                            });
+                            lock = window_state.as_ref().lock();
+                            lock.event_callback = Some(callback);
+                        }
+                    }
+                }
                 // Only raise modifiers changed event when they have actually changed
                 if let Some(PlatformInput::ModifiersChanged(ModifiersChangedEvent {
                     modifiers: prev_modifiers,

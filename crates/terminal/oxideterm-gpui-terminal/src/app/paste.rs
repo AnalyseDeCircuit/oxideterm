@@ -159,7 +159,12 @@ impl TerminalPane {
                                 return false;
                             }
                         } else if let Some(send) = &observer {
-                            send(TerminalBroadcastInputKind::PasteLine, line.as_bytes(), cx);
+                            send(
+                                TerminalBroadcastInputKind::PasteLine,
+                                line.as_bytes(),
+                                None,
+                                cx,
+                            );
                         }
                     }
                     pane.line_paste_submitted += 1;

@@ -215,6 +215,8 @@ pub struct X11ClientState {
     pub(crate) windows: FxHashMap<xproto::Window, WindowRef>,
     pub(crate) mouse_focused_window: Option<xproto::Window>,
     pub(crate) keyboard_focused_window: Option<xproto::Window>,
+    physical_sides: std::cell::Cell<u16>,
+    held_codes: [u64; 4],
     pub(crate) xkb: xkbc::State,
     keyboard_layout: LinuxKeyboardLayout,
     pub(crate) ximc: Option<X11rbClient<Rc<XCBConnection>>>,
@@ -718,6 +720,8 @@ impl X11Connection {
                 windows: FxHashMap::default(),
                 mouse_focused_window: None,
                 keyboard_focused_window: None,
+                physical_sides: Default::default(),
+                held_codes: [0; 4],
                 xkb: xkb_state,
                 keyboard_layout,
                 ximc,
@@ -1277,6 +1281,8 @@ impl X11Client {
                 // Set last scroll values to `None` so that a large delta isn't created if scrolling is done outside the window (the valuator is global)
                 reset_all_pointer_device_scroll_positions(&mut state.pointer_device_states);
                 state.keyboard_focused_window = None;
+                state.physical_sides.set(0);
+                state.held_codes = [0; 4];
                 state.release_relative_mouse();
                 if let Some(compose_state) = state.compose_state.as_mut() {
                     compose_state.reset();
@@ -1353,13 +1359,41 @@ impl X11Client {
                 state.modifiers = modifiers;
                 state.pre_key_char_down.take();
                 let key_event_state = xkb_state_for_key_event(&state.xkb, event.state);
+                let keysym = key_event_state.key_get_one_sym(event.detail.into());
+                let mut native = crate::linux::physical_key(
+                    &key_event_state,
+                    event.detail.into(),
+                    keysym,
+                    modifiers,
+                );
+                let slot = &mut state.held_codes[usize::from(event.detail / 64)];
+                let bit = 1u64 << (event.detail % 64);
+                native.repeat = *slot & bit != 0;
+                *slot |= bit;
+                let physical_modifiers = crate::linux::physical_modifiers(
+                    &state.physical_sides,
+                    &mut native,
+                    modifiers,
+                    true,
+                );
 
                 let keystroke = {
                     let code = event.detail.into();
                     let mut keystroke = keystroke_from_xkb(&key_event_state, modifiers, code);
-                    let keysym = key_event_state.key_get_one_sym(code);
 
                     if keysym.is_modifier_key() {
+                        drop(state);
+                        if let Some(key) = native.name {
+                            native.dispatch(|| {
+                                window.handle_input(PlatformInput::PhysicalModifier(
+                                    gpui::PhysicalModifierEvent {
+                                        key,
+                                        modifiers: physical_modifiers,
+                                        pressed: true,
+                                    },
+                                ))
+                            });
+                        }
                         return Some(());
                     }
 
@@ -1405,11 +1439,13 @@ impl X11Client {
                     keystroke
                 };
                 drop(state);
-                window.handle_input(PlatformInput::KeyDown(gpui::KeyDownEvent {
-                    keystroke,
-                    is_held: false,
-                    prefer_character_input: false,
-                }));
+                native.dispatch(|| {
+                    window.handle_input(PlatformInput::KeyDown(gpui::KeyDownEvent {
+                        keystroke,
+                        is_held: false,
+                        prefer_character_input: false,
+                    }))
+                });
             }
             Event::KeyRelease(event) => {
                 let window = self.get_window(event.event)?;
@@ -1418,20 +1454,49 @@ impl X11Client {
                 let modifiers = modifiers_from_state(event.state);
                 state.modifiers = modifiers;
                 let key_event_state = xkb_state_for_key_event(&state.xkb, event.state);
+                let keysym = key_event_state.key_get_one_sym(event.detail.into());
+                let mut native = crate::linux::physical_key(
+                    &key_event_state,
+                    event.detail.into(),
+                    keysym,
+                    modifiers,
+                );
+                let slot = &mut state.held_codes[usize::from(event.detail / 64)];
+                let bit = 1u64 << (event.detail % 64);
+                *slot &= !bit;
+                let physical_modifiers = crate::linux::physical_modifiers(
+                    &state.physical_sides,
+                    &mut native,
+                    modifiers,
+                    false,
+                );
 
                 let keystroke = {
                     let code = event.detail.into();
                     let keystroke = keystroke_from_xkb(&key_event_state, modifiers, code);
-                    let keysym = key_event_state.key_get_one_sym(code);
 
                     if keysym.is_modifier_key() {
+                        drop(state);
+                        if let Some(key) = native.name {
+                            native.dispatch(|| {
+                                window.handle_input(PlatformInput::PhysicalModifier(
+                                    gpui::PhysicalModifierEvent {
+                                        key,
+                                        modifiers: physical_modifiers,
+                                        pressed: false,
+                                    },
+                                ))
+                            });
+                        }
                         return Some(());
                     }
 
                     keystroke
                 };
                 drop(state);
-                window.handle_input(PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }));
+                native.dispatch(|| {
+                    window.handle_input(PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }))
+                });
             }
             Event::XinputButtonPress(event) => {
                 let window = self.get_window(event.event)?;

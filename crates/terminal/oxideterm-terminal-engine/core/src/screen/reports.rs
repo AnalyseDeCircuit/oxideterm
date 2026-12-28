@@ -75,7 +75,13 @@ impl<T: EventListener> Term<T> {
                 };
                 write!(reply, "{} q", steady - u8::from(style.blinking)).unwrap();
             }
-            b">4m" => write!(reply, ">4;{}m", self.modify_other_keys_level()).unwrap(),
+            b">4m" => {
+                let mask = self.mode.other_keys_mask();
+                reply.push_str(">4");
+                if mask != 0 { write!(reply, ":{mask}").unwrap(); }
+                write!(reply, ";{}m", self.modify_other_keys_level()).unwrap();
+            },
+            b">4f" => write!(reply, ">4;{}f", u8::from(self.mode.contains(TermMode::FORMAT_OTHER_KEYS_CSI_U))).unwrap(),
             _ => return "\x1bP0$r\x1b\\".into(),
         }
         reply.push_str("\x1b\\");
@@ -83,7 +89,9 @@ impl<T: EventListener> Term<T> {
     }
 
     pub(super) fn modify_other_keys_level(&self) -> u8 {
-        if self.mode.contains(TermMode::MODIFY_OTHER_KEYS_ALL) {
+        if self.mode.contains(TermMode::MODIFY_OTHER_KEYS_UNMODIFIED) {
+            3
+        } else if self.mode.contains(TermMode::MODIFY_OTHER_KEYS_ALL) {
             2
         } else {
             u8::from(self.mode.contains(TermMode::MODIFY_OTHER_KEYS))

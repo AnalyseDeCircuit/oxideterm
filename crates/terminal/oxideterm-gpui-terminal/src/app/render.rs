@@ -271,6 +271,15 @@ fn cursor_trail_active(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
 }
 
 impl TerminalSurfaceHost for TerminalPane {
+    fn reports_physical_modifiers(&self) -> bool {
+        self.marked_text.is_none()
+            && self.tmux_prompt.is_none()
+            && !self.modem_transfer_active()
+            && self.terminal.lock().mode().intersects(
+                oxideterm_terminal::TermMode::REPORT_ALL_KEYS_AS_ESC
+                    | oxideterm_terminal::TermMode::WIN32_INPUT,
+            )
+    }
     fn pointer_event(
         &mut self,
         event: TerminalPointer<'_>,

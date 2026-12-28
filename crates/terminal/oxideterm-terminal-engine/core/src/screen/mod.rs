@@ -78,6 +78,9 @@ bitflags! {
     pub struct TermMode: u64 {
         const VT52 = 1 << 32;
         const X10_MOUSE = 1 << 36;
+        const MODIFY_OTHER_KEYS_UNMODIFIED = 1 << 37;
+        const FORMAT_OTHER_KEYS_CSI_U = 1 << 38;
+        const OTHER_KEYS_MASK = 15 << 39;
         const REVERSE_VIDEO = 1 << 33;
         const REVERSE_WRAP = 1 << 34;
         const BACKARROW = 1 << 35;
@@ -121,6 +124,12 @@ bitflags! {
                                       | Self::REPORT_ALL_KEYS_AS_ESC.bits()
                                       | Self::REPORT_ASSOCIATED_TEXT.bits();
          const ANY                    = u64::MAX;
+    }
+}
+
+impl TermMode {
+    pub fn other_keys_mask(self) -> u8 {
+        ((self & Self::OTHER_KEYS_MASK).bits() >> Self::OTHER_KEYS_MASK.bits().trailing_zeros()) as u8
     }
 }
 
@@ -1225,9 +1234,7 @@ impl<T> Term<T> {
         }
 
         mem::swap(&mut self.keyboard_mode_stack, &mut self.inactive_keyboard_mode_stack);
-        let keyboard_mode =
-            self.keyboard_mode_stack.last().copied().unwrap_or(KeyboardModes::NO_MODE).into();
-        self.set_keyboard_mode(keyboard_mode, KeyboardModesApplyBehavior::Replace);
+        self.refresh_keyboard_mode();
 
         mem::swap(&mut self.grid, &mut self.inactive_grid);
         self.refresh_line_modes();
@@ -1640,16 +1647,11 @@ impl<T> Term<T> {
     }
 
     #[inline]
-    fn set_keyboard_mode(&mut self, mode: TermMode, apply: KeyboardModesApplyBehavior) {
-        let active_mode = self.mode & TermMode::KITTY_KEYBOARD_PROTOCOL;
-        self.mode &= !TermMode::KITTY_KEYBOARD_PROTOCOL;
-        let new_mode = match apply {
-            KeyboardModesApplyBehavior::Replace => mode,
-            KeyboardModesApplyBehavior::Union => active_mode.union(mode),
-            KeyboardModesApplyBehavior::Difference => active_mode.difference(mode),
-        };
-        trace!("Setting keyboard mode to {new_mode:?}");
-        self.mode |= new_mode;
+    fn refresh_keyboard_mode(&mut self) {
+        // The stack owns the flags. Input readers only need the existing mode word.
+        let flags = self.keyboard_mode_stack.last().copied().unwrap_or_default();
+        self.mode.remove(TermMode::KITTY_KEYBOARD_PROTOCOL);
+        self.mode.insert(flags.into());
     }
 }
 

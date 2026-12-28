@@ -529,12 +529,13 @@ impl WindowsWindowInner {
     }
 
     fn handle_syskeyup_msg(&self, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {
-        let input = handle_key_event(wparam, lparam, &self.state, |keystroke, _| {
+        let mut native = native_key(wparam, lparam);
+        let input = handle_key_event(wparam, lparam, &self.state, &mut native, |keystroke, _| {
             PlatformInput::KeyUp(KeyUpEvent { keystroke })
         })?;
         let mut func = self.state.callbacks.input.take()?;
 
-        func(input);
+        native.dispatch(|| func(input));
         self.state.callbacks.input.set(Some(func));
 
         // Always return 0 to indicate that the message was handled, so we could properly handle `ModifiersChanged` event.
@@ -544,10 +545,12 @@ impl WindowsWindowInner {
     // It's a known bug that you can't trigger `ctrl-shift-0`. See:
     // https://superuser.com/questions/1455762/ctrl-shift-number-key-combination-has-stopped-working-for-a-few-numbers
     pub(crate) fn handle_keydown_msg(&self, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {
+        let mut native = native_key(wparam, lparam);
         let Some(input) = handle_key_event(
             wparam,
             lparam,
             &self.state,
+            &mut native,
             |keystroke, prefer_character_input| {
                 PlatformInput::KeyDown(KeyDownEvent {
                     keystroke,
@@ -563,7 +566,7 @@ impl WindowsWindowInner {
             return Some(1);
         };
 
-        let handled = !func(input).propagate;
+        let handled = !native.dispatch(|| func(input)).propagate;
 
         self.state.callbacks.input.set(Some(func));
 
@@ -571,9 +574,12 @@ impl WindowsWindowInner {
     }
 
     fn handle_keyup_msg(&self, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {
-        let Some(input) = handle_key_event(wparam, lparam, &self.state, |keystroke, _| {
-            PlatformInput::KeyUp(KeyUpEvent { keystroke })
-        }) else {
+        let mut native = native_key(wparam, lparam);
+        let Some(input) =
+            handle_key_event(wparam, lparam, &self.state, &mut native, |keystroke, _| {
+                PlatformInput::KeyUp(KeyUpEvent { keystroke })
+            })
+        else {
             return Some(1);
         };
 
@@ -581,7 +587,7 @@ impl WindowsWindowInner {
             return Some(1);
         };
 
-        let handled = !func(input).propagate;
+        let handled = !native.dispatch(|| func(input)).propagate;
         self.state.callbacks.input.set(Some(func));
 
         if handled { Some(0) } else { Some(1) }
@@ -1766,10 +1772,91 @@ impl Drop for ImeContext {
     }
 }
 
+fn native_key(w: WPARAM, l: LPARAM) -> gpui::NativeKey {
+    let vk = w.loword();
+    let scan = l.hiword() & 0xff;
+    let extended = l.hiword() & 0x100 != 0;
+    let name = match (VIRTUAL_KEY(vk), extended) {
+        (VK_SHIFT, _) => Some(if scan == 54 { "shift_r" } else { "shift_l" }),
+        (VK_CONTROL, _) => Some(if extended { "control_r" } else { "control_l" }),
+        (VK_MENU | VK_LMENU | VK_RMENU, _) => Some(if extended || vk == VK_RMENU.0 {
+            "alt_r"
+        } else {
+            "alt_l"
+        }),
+        (VK_LWIN, _) => Some("super_l"),
+        (VK_RWIN, _) => Some("super_r"),
+        (VK_CAPITAL, _) => Some("capslock"),
+        (VK_RETURN, true) => Some("kp_enter"),
+        (VK_INSERT, false) => Some("kp_insert"),
+        (VK_DELETE, false) => Some("kp_delete"),
+        (VK_UP, false) => Some("kp_up"),
+        (VK_DOWN, false) => Some("kp_down"),
+        (VK_LEFT, false) => Some("kp_left"),
+        (VK_RIGHT, false) => Some("kp_right"),
+        (VK_PRIOR, false) => Some("kp_pageup"),
+        (VK_NEXT, false) => Some("kp_pagedown"),
+        (VK_HOME, false) => Some("kp_home"),
+        (VK_END, false) => Some("kp_end"),
+        (VK_CLEAR, _) => Some("kp_begin"),
+        (VK_DIVIDE, _) => Some("kp_divide"),
+        (VK_MULTIPLY, _) => Some("kp_multiply"),
+        (VK_DECIMAL, _) => Some("kp_decimal"),
+        (VK_ADD, _) => Some("kp_add"),
+        (VK_SUBTRACT, _) => Some("kp_subtract"),
+        (VK_SEPARATOR, _) => Some("kp_separator"),
+        _ if (0x60..=0x69).contains(&vk) => Some(
+            [
+                "kp_0", "kp_1", "kp_2", "kp_3", "kp_4", "kp_5", "kp_6", "kp_7", "kp_8", "kp_9",
+            ][(vk - 0x60) as usize],
+        ),
+        _ => None,
+    };
+    gpui::NativeKey {
+        physical: if scan == 0 {
+            0x10000 + u32::from(vk)
+        } else {
+            u32::from(l.hiword() & 0x1ff)
+        },
+        base: if extended {
+            None
+        } else {
+            gpui::NativeKey::pc_base(scan)
+        },
+        windows: Some(gpui::WindowsKey {
+            virtual_key: vk,
+            scan,
+            state: u16::from(extended) << 8,
+            repeat: (l.0 as u16).max(1),
+        }),
+        name,
+        ..Default::default()
+    }
+}
+
+fn native_state(native: &mut gpui::NativeKey, keys: &[u8; 256]) {
+    let down = |v: VIRTUAL_KEY| keys[v.0 as usize] & 128 != 0;
+    native.shift = down(VK_SHIFT);
+    native.caps_lock = keys[VK_CAPITAL.0 as usize] & 1 != 0;
+    native.num_lock = keys[VK_NUMLOCK.0 as usize] & 1 != 0;
+    if let Some(info) = &mut native.windows {
+        for (i, v) in [VK_RMENU, VK_LMENU, VK_RCONTROL, VK_LCONTROL, VK_SHIFT]
+            .into_iter()
+            .enumerate()
+        {
+            info.state |= u16::from(down(v)) << i;
+        }
+        info.state |= (u16::from(native.num_lock) << 5)
+            | (u16::from(keys[VK_SCROLL.0 as usize] & 1) << 6)
+            | (u16::from(native.caps_lock) << 7);
+    }
+}
+
 fn handle_key_event<F>(
     wparam: WPARAM,
     lparam: LPARAM,
     state: &WindowsWindowState,
+    native: &mut gpui::NativeKey,
     f: F,
 ) -> Option<PlatformInput>
 where
@@ -1778,6 +1865,28 @@ where
     let virtual_key = VIRTUAL_KEY(wparam.loword());
     let modifiers = current_modifiers();
 
+    if matches!(
+        virtual_key,
+        VK_SHIFT | VK_CONTROL | VK_MENU | VK_LMENU | VK_RMENU | VK_LWIN | VK_RWIN | VK_CAPITAL
+    ) && let Some(key) = native.name
+        && let Some(mut send) = state.callbacks.input.take()
+    {
+        let mut keys = [0u8; 256];
+        if unsafe { GetKeyboardState(&mut keys) }.is_ok() {
+            native_state(native, &keys);
+        }
+        let pressed = lparam.hiword() & 0x8000 == 0;
+        native.dispatch(|| {
+            send(PlatformInput::PhysicalModifier(
+                gpui::PhysicalModifierEvent {
+                    key,
+                    modifiers,
+                    pressed,
+                },
+            ))
+        });
+        state.callbacks.input.set(Some(send));
+    }
     match virtual_key {
         VK_SHIFT | VK_CONTROL | VK_MENU | VK_LMENU | VK_RMENU | VK_LWIN | VK_RWIN => {
             if state
@@ -1810,7 +1919,7 @@ where
             }))
         }
         vkey => {
-            let keystroke = parse_normal_key(vkey, lparam, modifiers)?;
+            let keystroke = parse_normal_key(vkey, lparam, modifiers, native)?;
             Some(f(keystroke.0, keystroke.1))
         }
     }
@@ -1837,6 +1946,17 @@ fn parse_immutable(vkey: VIRTUAL_KEY) -> Option<String> {
             VK_INSERT => "insert",
             VK_DELETE => "delete",
             VK_APPS => "menu",
+            VK_SNAPSHOT => "printscreen",
+            VK_NUMLOCK => "numlock",
+            VK_SCROLL => "scrolllock",
+            VK_PAUSE => "pause",
+            VK_VOLUME_UP => "volumeup",
+            VK_VOLUME_DOWN => "volumedown",
+            VK_VOLUME_MUTE => "mute",
+            VK_MEDIA_NEXT_TRACK => "medianext",
+            VK_MEDIA_PREV_TRACK => "mediaprevious",
+            VK_MEDIA_PLAY_PAUSE => "mediaplaypause",
+            VK_MEDIA_STOP => "mediastop",
             VK_F1 => "f1",
             VK_F2 => "f2",
             VK_F3 => "f3",
@@ -1871,13 +1991,16 @@ fn parse_normal_key(
     vkey: VIRTUAL_KEY,
     lparam: LPARAM,
     mut modifiers: Modifiers,
+    native: &mut gpui::NativeKey,
 ) -> Option<(Keystroke, bool)> {
-    let (key_char, prefer_character_input) = process_key(vkey, lparam.hiword());
+    let (key_char, prefer_character_input) = process_key(vkey, lparam.hiword(), native);
 
-    let key = parse_immutable(vkey).or_else(|| {
-        let scan_code = lparam.hiword() & 0xFF;
-        get_keystroke_key(vkey, scan_code as u32, &mut modifiers)
-    })?;
+    let key = parse_immutable(vkey)
+        .or_else(|| {
+            let scan_code = lparam.hiword() & 0xFF;
+            get_keystroke_key(vkey, scan_code as u32, &mut modifiers)
+        })
+        .or_else(|| native.name.map(str::to_owned))?;
 
     Some((
         Keystroke {
@@ -1889,7 +2012,11 @@ fn parse_normal_key(
     ))
 }
 
-fn process_key(vkey: VIRTUAL_KEY, scan_code: u16) -> (Option<String>, bool) {
+fn process_key(
+    vkey: VIRTUAL_KEY,
+    scan_code: u16,
+    native: &mut gpui::NativeKey,
+) -> (Option<String>, bool) {
     let mut keyboard_state = [0u8; 256];
     unsafe {
         if GetKeyboardState(&mut keyboard_state).is_err() {
@@ -1897,6 +2024,13 @@ fn process_key(vkey: VIRTUAL_KEY, scan_code: u16) -> (Option<String>, bool) {
         }
     }
 
+    native_state(native, &keyboard_state);
+    if native.shift && native.base.is_some() {
+        let raw = unsafe { MapVirtualKeyW(vkey.0.into(), MAPVK_VK_TO_CHAR) };
+        native.unshifted = char::from_u32(raw & 0xffff)
+            .filter(|c| !c.is_control())
+            .map(|c| c.to_ascii_lowercase());
+    }
     let mut buffer_c = [0u16; 8];
     let result_c = unsafe {
         ToUnicode(

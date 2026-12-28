@@ -135,12 +135,12 @@ use oxideterm_gpui_terminal::{
     BackgroundImageRenderCache, PrivilegePromptMatch, SemanticShellDialect,
     SharedTerminalCommandHistory, SharedTerminalSession, TerminalBackgroundPreferences,
     TerminalBroadcastInputKind, TerminalContextAction, TerminalHighlightRule as UiHighlightRule,
-    TerminalHighlightRuleSetOverride, TerminalHistoryStore, TerminalInputBroadcaster,
-    TerminalInputInterceptor, TerminalNotice, TerminalNoticeVariant, TerminalOutputProcessor,
-    TerminalPane, TerminalPaneEvent, TerminalRecordingState, TerminalRecordingStatus,
-    TerminalSearchStatus, TerminalSessionLogContext, TerminalSessionLogState,
-    TerminalSessionLogStatus, TerminalUiPreferenceOverrides, TerminalUiPreferences,
-    TerminalUiTheme, TerminalWorkingDirectorySource, prune_terminal_session_logs,
+    TerminalHighlightRuleSetOverride, TerminalHistoryStore, TerminalInputInterceptor,
+    TerminalNotice, TerminalNoticeVariant, TerminalOutputProcessor, TerminalPane,
+    TerminalPaneEvent, TerminalRecordingState, TerminalRecordingStatus, TerminalSearchStatus,
+    TerminalSessionLogContext, TerminalSessionLogState, TerminalSessionLogStatus,
+    TerminalUiPreferenceOverrides, TerminalUiPreferences, TerminalUiTheme,
+    TerminalWorkingDirectorySource, prune_terminal_session_logs,
 };
 use oxideterm_gpui_ui::scroll::ScrollableElement;
 use oxideterm_gpui_ui::{

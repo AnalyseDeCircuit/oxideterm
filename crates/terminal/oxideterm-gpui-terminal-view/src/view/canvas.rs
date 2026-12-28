@@ -190,6 +190,10 @@ impl TerminalView {
 }
 
 impl TerminalSurfaceHost for TerminalView {
+    fn reports_physical_modifiers(&self) -> bool {
+        self.mode()
+            .intersects(TermMode::REPORT_ALL_KEYS_AS_ESC | TermMode::WIN32_INPUT)
+    }
     fn pointer_event(
         &mut self,
         event: TerminalPointer<'_>,

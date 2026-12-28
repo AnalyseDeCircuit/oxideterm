@@ -24,6 +24,7 @@ pub trait TerminalSurfaceHost: TerminalCanvasHost + Focusable {
         cx: &mut Context<Self>,
     ) -> bool;
     fn terminal_key_up(&mut self, event: &KeyUpEvent, window: &mut Window, cx: &mut Context<Self>);
+    fn reports_physical_modifiers(&self) -> bool;
 }
 
 pub struct TerminalSurface<'a> {
@@ -200,6 +201,31 @@ impl TerminalSurface<'_> {
             }
         }))
         .on_key_up(cx.listener(H::terminal_key_up))
+        .on_physical_modifier(
+            cx.listener(|host, event: &PhysicalModifierEvent, window, cx| {
+                if !host.reports_physical_modifiers() {
+                    return;
+                }
+                let keystroke = Keystroke {
+                    key: event.key.into(),
+                    modifiers: event.modifiers,
+                    key_char: None,
+                };
+                if event.pressed {
+                    host.terminal_key_down(
+                        &KeyDownEvent {
+                            keystroke,
+                            is_held: false,
+                            prefer_character_input: false,
+                        },
+                        window,
+                        cx,
+                    );
+                } else {
+                    host.terminal_key_up(&KeyUpEvent { keystroke }, window, cx);
+                }
+            }),
+        )
         .on_scroll(cx.listener(|host, event, w, cx| {
             host.pointer_event(TerminalPointer::Scroll(event), w, cx);
         }))

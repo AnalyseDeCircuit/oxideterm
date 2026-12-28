@@ -386,6 +386,10 @@ pub trait Handler {
     /// Set XTerm's [`ModifyOtherKeys`] option.
     fn set_modify_other_keys(&mut self, _mode: ModifyOtherKeys) {}
 
+    fn set_other_keys_mask(&mut self, _mask: u8) {}
+    fn set_other_keys_format(&mut self, _csi_u: bool) {}
+    fn report_other_keys_format(&mut self) {}
+
     /// Report XTerm's [`ModifyOtherKeys`] state.
     ///
     /// The output is of form `CSI > 4 ; mode m`.

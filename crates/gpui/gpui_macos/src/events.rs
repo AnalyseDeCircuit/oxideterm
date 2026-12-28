@@ -357,6 +357,10 @@ pub(crate) unsafe fn platform_input_from_native(
 }
 
 pub(super) fn parse_keystroke(native_event: &NSEvent) -> Keystroke {
+    parse_key(native_event, &mut gpui::NativeKey::default())
+}
+
+pub(super) fn parse_key(native_event: &NSEvent, native: &mut gpui::NativeKey) -> Keystroke {
     let first_char = unsafe {
         let characters: *mut AnyObject = msg_send![native_event, charactersIgnoringModifiers];
         characters.to_str().chars().next().map(u32::from)
@@ -460,6 +464,12 @@ pub(super) fn parse_keystroke(native_event: &NSEvent) -> Keystroke {
             } else {
                 String::new()
             };
+            // Reuse the actual layout translations before shortcut normalization.
+            native.unshifted = chars_ignoring_modifiers
+                .chars()
+                .next()
+                .filter(|c| !c.is_control());
+            native.shifted = chars_with_shift.chars().next().filter(|c| !c.is_control());
             if !control && !command && !function {
                 key_char = Some(if alt {
                     translate(code, OPTION_MOD | if shift { SHIFT_MOD } else { NO_MOD })
@@ -513,6 +523,55 @@ pub(super) fn parse_keystroke(native_event: &NSEvent) -> Keystroke {
         },
         key,
         key_char,
+    }
+}
+
+pub(super) fn native_key(event: &NSEvent) -> gpui::NativeKey {
+    let code = event.keyCode();
+    let flags = event.modifierFlags();
+    let base = b"asdfhgzxcv\0bqwerty123465=97-80]ou[ip\0lj'k;\\,/nm.\0\0`"
+        .get(usize::from(code))
+        .copied()
+        .filter(|b| *b != 0)
+        .map(char::from);
+    let name = match code {
+        54 => Some("super_r"),
+        55 => Some("super_l"),
+        56 => Some("shift_l"),
+        57 => Some("capslock"),
+        58 => Some("alt_l"),
+        59 => Some("control_l"),
+        60 => Some("shift_r"),
+        61 => Some("alt_r"),
+        62 => Some("control_r"),
+        65 => Some("kp_decimal"),
+        67 => Some("kp_multiply"),
+        69 => Some("kp_add"),
+        71 => Some("numlock"),
+        75 => Some("kp_divide"),
+        76 => Some("kp_enter"),
+        78 => Some("kp_subtract"),
+        81 => Some("kp_equal"),
+        82..=89 => Some(
+            [
+                "kp_0", "kp_1", "kp_2", "kp_3", "kp_4", "kp_5", "kp_6", "kp_7",
+            ][usize::from(code - 82)],
+        ),
+        91 => Some("kp_8"),
+        92 => Some("kp_9"),
+        95 => Some("kp_separator"),
+        72 => Some("volumeup"),
+        73 => Some("volumedown"),
+        74 => Some("mute"),
+        _ => None,
+    };
+    gpui::NativeKey {
+        physical: u32::from(code) + 1,
+        shift: flags.contains(NSEventModifierFlags::Shift),
+        caps_lock: flags.contains(NSEventModifierFlags::CapsLock),
+        name,
+        base,
+        ..Default::default()
     }
 }
 

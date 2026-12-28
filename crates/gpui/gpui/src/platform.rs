@@ -1,6 +1,7 @@
 mod app_menu;
 mod keyboard;
 mod keystroke;
+mod native_key;
 mod platform_info;
 use image::AnimationDecoder;
 
@@ -91,6 +92,7 @@ use uuid::Uuid;
 pub use app_menu::*;
 pub use keyboard::*;
 pub use keystroke::*;
+pub use native_key::*;
 
 /// Whether the platform is presenting a window's frames.
 ///

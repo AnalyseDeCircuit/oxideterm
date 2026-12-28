@@ -77,6 +77,8 @@ pub enum ModifyOtherKeys {
     ///
     /// [`example`]: https://github.com/alacritty/vte/blob/master/doc/modifyOtherKeys-example.txt
     EnableAll,
+    /// Level 3 also encodes ordinary text keys.
+    IncludeUnmodified,
 }
 
 /// Describes how the new [`KeyboardModes`] should be applied.

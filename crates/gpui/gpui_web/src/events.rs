@@ -782,8 +782,20 @@ impl WebWindowInner {
             }
 
             let key = dom_key_to_gpui_key(&event);
+            let native = physical_key(&event, capslock);
 
             if is_modifier_only_key(&key) {
+                if let Some(key) = native.name {
+                    native.dispatch(|| {
+                        this.dispatch_input(PlatformInput::PhysicalModifier(
+                            gpui::PhysicalModifierEvent {
+                                key,
+                                modifiers,
+                                pressed: true,
+                            },
+                        ))
+                    });
+                }
                 return;
             }
 
@@ -817,11 +829,13 @@ impl WebWindowInner {
                 key_char: key_char.clone(),
             };
 
-            let result = this.dispatch_input(PlatformInput::KeyDown(KeyDownEvent {
-                keystroke,
-                is_held,
-                prefer_character_input: false,
-            }));
+            let result = native.dispatch(|| {
+                this.dispatch_input(PlatformInput::KeyDown(KeyDownEvent {
+                    keystroke,
+                    is_held,
+                    prefer_character_input: false,
+                }))
+            });
 
             if let Some(result) = result {
                 if !result.propagate {
@@ -868,8 +882,20 @@ impl WebWindowInner {
             }
 
             let key = dom_key_to_gpui_key(&event);
+            let native = physical_key(&event, capslock);
 
             if is_modifier_only_key(&key) {
+                if let Some(key) = native.name {
+                    native.dispatch(|| {
+                        this.dispatch_input(PlatformInput::PhysicalModifier(
+                            gpui::PhysicalModifierEvent {
+                                key,
+                                modifiers,
+                                pressed: false,
+                            },
+                        ))
+                    });
+                }
                 return;
             }
 
@@ -881,7 +907,8 @@ impl WebWindowInner {
                 key_char,
             };
 
-            let result = this.dispatch_input(PlatformInput::KeyUp(KeyUpEvent { keystroke }));
+            let result = native
+                .dispatch(|| this.dispatch_input(PlatformInput::KeyUp(KeyUpEvent { keystroke })));
             if let Some(result) = result {
                 if !result.propagate {
                     event.prevent_default();
@@ -1443,6 +1470,67 @@ fn modifiers_from_wheel_event(event: &web_sys::MouseEvent, _is_mac: bool) -> Mod
         shift: event.shift_key(),
         platform: event.meta_key(),
         function: false,
+    }
+}
+
+fn physical_key(event: &web_sys::KeyboardEvent, caps: Capslock) -> gpui::NativeKey {
+    let code = event.code();
+    let base = match code.as_str() {
+        "Minus" => Some('-'),
+        "Equal" => Some('='),
+        "BracketLeft" => Some('['),
+        "BracketRight" => Some(']'),
+        "Backslash" => Some('\\'),
+        "Semicolon" => Some(';'),
+        "Quote" => Some('\''),
+        "Backquote" => Some('`'),
+        "Comma" => Some(','),
+        "Period" => Some('.'),
+        "Slash" => Some('/'),
+        _ => code
+            .strip_prefix("Key")
+            .or_else(|| code.strip_prefix("Digit"))
+            .filter(|s| s.len() == 1)
+            .and_then(|s| s.chars().next())
+            .map(|c| c.to_ascii_lowercase()),
+    };
+    let name = match code.as_str() {
+        "ControlLeft" => Some("control_l"),
+        "ControlRight" => Some("control_r"),
+        "ShiftLeft" => Some("shift_l"),
+        "ShiftRight" => Some("shift_r"),
+        "AltLeft" => Some("alt_l"),
+        "AltRight" => Some("alt_r"),
+        "MetaLeft" => Some("super_l"),
+        "MetaRight" => Some("super_r"),
+        "CapsLock" => Some("capslock"),
+        "NumpadEnter" => Some("kp_enter"),
+        "NumpadDecimal" => Some("kp_decimal"),
+        "NumpadAdd" => Some("kp_add"),
+        "NumpadSubtract" => Some("kp_subtract"),
+        "NumpadMultiply" => Some("kp_multiply"),
+        "NumpadDivide" => Some("kp_divide"),
+        "NumpadEqual" => Some("kp_equal"),
+        "NumpadComma" => Some("kp_separator"),
+        _ => code
+            .strip_prefix("Numpad")
+            .and_then(|s| s.parse::<usize>().ok())
+            .and_then(|i| {
+                [
+                    "kp_0", "kp_1", "kp_2", "kp_3", "kp_4", "kp_5", "kp_6", "kp_7", "kp_8", "kp_9",
+                ]
+                .get(i)
+                .copied()
+            }),
+    };
+    gpui::NativeKey {
+        base,
+        name,
+        physical: base.map_or(0, u32::from),
+        shift: event.shift_key(),
+        caps_lock: caps.on,
+        num_lock: event.get_modifier_state("NumLock"),
+        ..Default::default()
     }
 }
 
