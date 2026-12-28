@@ -5,10 +5,10 @@ pub mod visual;
 use gpui::{prelude::*, *};
 use oxideterm_theme::ThemeTokens;
 use std::time::Instant;
-const APP_LOCK_CONSOLE_WIDE_WIDTH: f32 = 780.0;
+const APP_LOCK_CONSOLE_WIDE_WIDTH: f32 = 820.0;
 const APP_LOCK_CONSOLE_NARROW_WIDTH: f32 = 420.0;
-const APP_LOCK_CONSOLE_WIDE_BREAKPOINT: f32 = 780.0;
-const APP_LOCK_CHAMBER_WIDE_RATIO: f32 = 0.46;
+const APP_LOCK_CONSOLE_WIDE_BREAKPOINT: f32 = 820.0;
+const APP_LOCK_CHAMBER_WIDE_RATIO: f32 = 0.42;
 pub const APP_LOCK_BRAND_ICON_SIZE: f32 = 22.0;
 
 // The window keeps the credential and IME owners, even while the exit animation runs.
@@ -54,20 +54,37 @@ impl LockScreen<'_> {
         } else {
             visual::APP_LOCK_CHAMBER_SIZE_NARROW
         };
+        let modern = self.tokens.is_modern_shell();
+        let card_radius = if modern {
+            self.tokens.radii.modern_modal()
+        } else if self.tokens.radii.lg > 0.0 {
+            self.tokens.radii.lg + 4.0
+        } else {
+            0.0
+        };
+        let seam_color = if modern {
+            oxideterm_gpui_ui::hairline_divider_color(&self.tokens, false)
+        } else {
+            rgb(self.tokens.ui.border)
+        };
         let chamber = div()
-            .bg(rgb(self.tokens.ui.bg_panel))
+            .bg(if modern {
+                oxideterm_gpui_ui::control_field_fill_color(&self.tokens)
+            } else {
+                rgb(self.tokens.ui.bg_panel)
+            })
             .when(wide, |chamber| {
                 chamber
                     .w(relative(APP_LOCK_CHAMBER_WIDE_RATIO))
                     .flex_none()
                     .border_r_1()
-                    .border_color(rgb(self.tokens.ui.border))
+                    .border_color(seam_color)
             })
             .when(!wide, |chamber| {
                 chamber
                     .w_full()
                     .border_b_1()
-                    .border_color(rgb(self.tokens.ui.border))
+                    .border_color(seam_color)
             })
             .px(px(28.0))
             .py(px(28.0))
@@ -123,16 +140,24 @@ impl LockScreen<'_> {
                     .child(self.i18n.t(description_key)),
             );
 
+        let actions_row = div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(10.0))
+            .child(unlock_button)
+            .when_some(biometric_button, |row, button| row.child(button));
+
         let form_panel = div()
             .flex_1()
             .min_w(px(0.0))
-            .bg(rgb(self.tokens.ui.bg_card))
-            .px(px(if wide { 40.0 } else { 28.0 }))
+            .px(px(if wide { 36.0 } else { 26.0 }))
             .py(px(if wide { 36.0 } else { 26.0 }))
             .flex()
             .flex_col()
             .justify_center()
-            .gap(px(20.0))
+            .gap(px(18.0))
             .child(
                 div()
                     .text_size(px(20.0))
@@ -146,7 +171,7 @@ impl LockScreen<'_> {
                     .w_full()
                     .flex()
                     .flex_col()
-                    .gap(px(12.0))
+                    .gap(px(14.0))
                     .child(div().w_full().child(password))
                     .when_some(self.error.map(str::to_owned), |form, error| {
                         form.child(crate::app_lock_page::render_app_lock_error(
@@ -155,13 +180,8 @@ impl LockScreen<'_> {
                             error,
                         ))
                     })
-                    .child(unlock_button),
-            )
-            .when_some(biometric_button, |panel, button| {
-                panel
-                    .child(div().w_full().h(px(1.0)).bg(rgb(self.tokens.ui.border)))
-                    .child(button)
-            });
+                    .child(actions_row),
+            );
 
         let light = self.tokens.ui.is_light();
         let console_shadows = vec![
@@ -196,12 +216,19 @@ impl LockScreen<'_> {
                 APP_LOCK_CONSOLE_NARROW_WIDTH
             }))
             .when(wide, |card| card.min_h(px(412.0)))
-            .rounded(px(self.tokens.radii.lg + 6.0))
+            .rounded(px(card_radius))
             .bg(rgb(self.tokens.ui.bg_card))
             .border_1()
-            .border_color(rgb(self.tokens.ui.border))
+            .border_color(if modern {
+                oxideterm_gpui_ui::modern_popover_border_color(&self.tokens)
+            } else {
+                rgb(self.tokens.ui.border)
+            })
             .shadow(console_shadows)
             .overflow_hidden()
+            // Clip child panels (especially the tinted left chamber) to the card's
+            // rounded silhouette; GPUI's overflow_hidden only applies a rectangular mask.
+            .when(card_radius > 0.0, |card| card.clip_rounded())
             .flex()
             .when(wide, |card| card.flex_row())
             .when(!wide, |card| card.flex_col())

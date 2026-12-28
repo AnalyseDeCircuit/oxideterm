@@ -1038,7 +1038,13 @@ impl WorkspaceApp {
             self.settings_store.settings().appearance.app_icon,
             APP_LOCK_BRAND_ICON_SIZE,
         );
-        let action_height = 36.0;
+        let modern = self.tokens.is_modern_shell();
+        let action_height = if modern { 38.0 } else { 36.0 };
+        let control_radius = if modern {
+            self.tokens.radii.modern_scaled(10.0, 12.0)
+        } else {
+            self.tokens.radii.md
+        };
         let unlock_button = self
             .standard_footer_action_button(
                 if self.app_lock.pending {
@@ -1055,18 +1061,22 @@ impl WorkspaceApp {
                 |this, _event, _window, cx| this.submit_app_unlock(cx),
                 cx,
             )
-            .w_full()
+            .flex_1()
+            .min_w(px(110.0))
             .h(px(action_height))
-            .justify_center();
+            .justify_center()
+            .when(modern, |button| button.rounded(px(control_radius)));
 
         let biometric_button = (interactive && self.app_lock.biometric_available).then(|| {
             let group_id: SharedString = "app-lock-biometric-action".into();
             let idle_color = if self.app_lock.pending {
                 self.tokens.ui.text_muted
+            } else if modern {
+                self.tokens.ui.text_heading
             } else {
                 self.tokens.ui.text_secondary
             };
-            let hover_color = self.tokens.ui.text;
+            let hover_color = self.tokens.ui.text_heading;
             let mut icon = svg()
                 .path(LucideIcon::ShieldCheck.path())
                 .size(px(14.0))
@@ -1090,7 +1100,11 @@ impl WorkspaceApp {
                 Some(icon.into_any_element()),
                 ToolbarButtonOptions {
                     button: ButtonOptions {
-                        variant: ButtonVariant::Outline,
+                        variant: if modern {
+                            ButtonVariant::Secondary
+                        } else {
+                            ButtonVariant::Outline
+                        },
                         size: ButtonSize::Default,
                         radius: ButtonRadius::Md,
                         disabled: self.app_lock.pending,
@@ -1107,22 +1121,57 @@ impl WorkspaceApp {
                     cx.stop_propagation();
                 }),
             )
-            .w_full()
+            .flex_none()
             .justify_center()
+            .when(modern, |button| button.rounded(px(control_radius)))
             .id(group_id.clone())
             .group(group_id)
         });
-        let password = self.portable_password_input_with_placeholder(
-            SettingsInput::AppLockCurrentPassword,
-            if interactive {
-                &self.app_lock.current_password
-            } else {
-                ""
-            },
-            self.i18n
-                .t("settings_view.general.app_lock_unlock_placeholder"),
-            cx,
-        );
+        let password_focused =
+            self.focused_settings_input == Some(SettingsInput::AppLockCurrentPassword);
+        let password_value = if password_focused {
+            self.settings_input_draft.as_str()
+        } else if interactive {
+            self.app_lock.current_password.as_str()
+        } else {
+            ""
+        };
+        let password_target = WorkspaceImeTarget::Settings(SettingsInput::AppLockCurrentPassword);
+        let password = self
+            .text_input_with_workspace_ime(
+                password_target,
+                self.workspace_text_input(
+                    password_target,
+                    TextInputView {
+                        value: password_value,
+                        placeholder: self
+                            .i18n
+                            .t("settings_view.general.app_lock_unlock_placeholder"),
+                        focused: password_focused,
+                        caret_visible: self.input_caret.visible(),
+                        secret: true,
+                        selected_all: false,
+                        selected_range: self.ime_selected_range_for_target(password_target, cx),
+                        marked_text: self.marked_text_for_target(password_target, cx),
+                    },
+                )
+                .w_full()
+                .when(modern, |input| {
+                    input
+                        .h(px(action_height))
+                        .px(px(14.0))
+                        .rounded(px(control_radius))
+                }),
+                move |this, cx| {
+                    this.focus_settings_input(
+                        SettingsInput::AppLockCurrentPassword,
+                        String::new(),
+                        cx,
+                    );
+                },
+                cx,
+            )
+            .into_any_element();
         LockControls {
             password,
             unlock_button: unlock_button.into_any_element(),
