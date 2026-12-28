@@ -438,6 +438,23 @@ fn ssh_search_refreshes_during_output(cx: &mut TestAppContext) {
     });
     cx.simulate_visibility_change(gpui::WindowVisibility::Visible);
     cx.run_until_parked();
+    // A busy SSH parser can defer the first visible snapshot. Publishing it
+    // invalidates the search cache, so start the debounce assertion after paint.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !pane.read_with(cx, |pane, _| {
+        pane.snapshot
+            .lines
+            .iter()
+            .any(|line| line.text().contains("hidden late-hit"))
+    }) {
+        assert!(
+            Instant::now() < deadline,
+            "restored SSH output was not presented"
+        );
+        cx.update(|window, app| window.draw(app).clear(app));
+        cx.run_until_parked();
+        std::thread::yield_now();
+    }
     cx.executor().advance_clock(TERMINAL_SEARCH_DEBOUNCE);
     cx.run_until_parked();
     pane.read_with(cx, |pane, _| {
