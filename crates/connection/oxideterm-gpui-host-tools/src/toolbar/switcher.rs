@@ -21,41 +21,56 @@ impl HostToolsToolbar {
         let active_tool = self.host.read(cx).active_tool();
         let open = self.tool_switcher_open;
         let radius = if modern {
-            tokens.radii.modern_scaled(6.0, 8.0)
+            tokens.radii.modern_capsule(24.0)
         } else {
             tokens.radii.sm
         };
-        let bg = if open {
-            if modern {
-                oxideterm_gpui_ui::control_soft_hover_color(tokens)
+        let bg = if modern {
+            if open {
+                rgba((theme.accent << 8) | 0x22)
             } else {
-                rgb(theme.bg_hover)
+                oxideterm_gpui_ui::control_soft_fill_color(tokens)
+            }
+        } else if open {
+            rgb(theme.bg_hover)
+        } else {
+            rgba(0x00000000)
+        };
+        let border = if modern {
+            if open {
+                rgba((theme.accent << 8) | 0x55)
+            } else {
+                oxideterm_gpui_ui::control_border_color(tokens)
             }
         } else {
             rgba(0x00000000)
         };
         let hover_bg = if modern {
-            oxideterm_gpui_ui::control_soft_hover_color(tokens)
+            if open {
+                rgba((theme.accent << 8) | 0x2b)
+            } else {
+                oxideterm_gpui_ui::control_soft_hover_color(tokens)
+            }
         } else {
             rgb(theme.bg_hover)
         };
         div()
             .id("host-tools-group-switcher-trigger")
-            .h(px(26.0))
+            .h(px(24.0))
             .min_w(px(0.0))
             .max_w_full()
-            .px(px(6.0))
-            .ml(px(-4.0))
+            .px(px(if modern { 8.0 } else { 6.0 }))
             .rounded(px(radius))
             .bg(bg)
+            .when(modern, |d| d.border_1().border_color(border))
             .hover(move |d| d.bg(hover_bg))
             .cursor_pointer()
             .flex()
             .items_center()
-            .gap(px(6.0))
+            .gap(px(5.0))
             .child(div().flex_none().child(render_lucide_icon(
                 active_tool.icon().path(),
-                tokens.metrics.tab_icon_size,
+                13.0,
                 rgb(if open {
                     theme.accent
                 } else {
@@ -64,24 +79,31 @@ impl HostToolsToolbar {
             )))
             .child(
                 div()
-                    .flex_1()
                     .min_w(px(0.0))
                     .truncate()
                     .whitespace_nowrap()
-                    .text_size(px(tokens.metrics.sidebar_title_font_size))
+                    .text_size(px(tokens.metrics.titlebar_label_font_size))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(rgb(if open {
-                        theme.text_heading
+                        theme.accent
                     } else {
-                        theme.text_secondary
+                        theme.text_heading
                     }))
                     .child(i18n.t(active_tool.label_key())),
             )
-            .child(div().flex_none().child(render_lucide_icon(
-                LucideIcon::ChevronDown.path(),
-                12.0,
-                rgb(theme.text_muted),
-            )))
+            .child(
+                div().flex_none().child(
+                    svg()
+                        .path(LucideIcon::ChevronDown.path())
+                        .size(px(11.0))
+                        .text_color(rgb(if open { theme.accent } else { theme.text_muted }))
+                        .when(open, |icon| {
+                            icon.with_transformation(gpui::Transformation::rotate(gpui::radians(
+                                std::f32::consts::PI,
+                            )))
+                        }),
+                ),
+            )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _event, _window, cx| {

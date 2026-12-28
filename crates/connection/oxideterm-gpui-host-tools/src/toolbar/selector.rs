@@ -155,6 +155,12 @@ impl HostToolsToolbar {
             .map_or_else(|| label.clone(), |endpoint| format!("{label}\n{endpoint}"));
         let tokens = *tokens;
         let theme = tokens.ui;
+        let modern = tokens.is_modern_shell();
+        let hover_bg = if modern {
+            oxideterm_gpui_ui::control_soft_hover_color(&tokens)
+        } else {
+            rgb(theme.bg_hover)
+        };
         let trigger = div()
             .id(host_tools_row_id(
                 "host-tools-connection",
@@ -162,14 +168,18 @@ impl HostToolsToolbar {
                 "trigger",
             ))
             .debug_selector(|| "host-tools-connection".into())
-            .w_full()
+            .max_w_full()
             .min_w_0()
             .h(px(24.))
-            .px_1()
+            .px(px(if modern { 7.0 } else { 5.0 }))
             .flex()
             .items_center()
-            .gap_1()
-            .rounded(px(tokens.radii.md))
+            .gap(px(5.0))
+            .rounded(px(if modern {
+                tokens.radii.modern_capsule(24.0)
+            } else {
+                tokens.radii.md
+            }))
             .text_size(px(tokens.metrics.titlebar_label_font_size))
             .text_color(rgb(theme.text))
             .tooltip(move |_, cx| tooltip_view(tokens, tooltip.clone(), None, cx))
@@ -182,20 +192,26 @@ impl HostToolsToolbar {
                     theme.text_muted
                 }),
             )))
-            .child(div().flex_1().min_w_0().truncate().child(label.clone()))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .whitespace_nowrap()
+                    .child(label.clone()),
+            )
             .when(can_open, |trigger| {
                 trigger
                     .role(gpui::Role::Button)
                     .aria_label(label.clone())
                     .track_focus(&self.selector_focus)
                     .cursor_pointer()
-                    .hover(move |hover| hover.bg(rgb(theme.bg_hover)))
-                    .when(open || focused, |trigger| trigger.bg(rgb(theme.bg_hover)))
+                    .hover(move |hover| hover.bg(hover_bg))
+                    .when(open || focused, |trigger| trigger.bg(hover_bg))
                     .child(
                         div().flex_none().child(
                             svg()
                                 .path(LucideIcon::ChevronDown.path())
-                                .size(px(12.))
+                                .size(px(11.))
                                 .text_color(rgb(theme.text_muted))
                                 .when(open, |icon| {
                                     icon.with_transformation(gpui::Transformation::rotate(

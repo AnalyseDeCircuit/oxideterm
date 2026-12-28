@@ -40,8 +40,9 @@ pub fn panel(
         div()
             .h_full()
             .flex()
+            .items_center()
             .min_w_0()
-            .max_w(relative(0.45))
+            .max_w(relative(0.48))
             .child(title)
             .into_any_element()
     } else {

@@ -752,14 +752,23 @@ impl Render for HostToolsToolbar {
             window,
             cx,
         );
+        let divider = oxideterm_gpui_ui::hairline_divider_color(&tokens, false);
         div()
             .flex_1()
             .min_w_0()
             .flex()
             .items_center()
-            .gap_1()
-            .pl_2()
-            .child(div().flex_1().min_w(px(44.)).flex().child(selector))
+            .gap(px(6.0))
+            .pl(px(6.0))
+            .child(div().w(px(1.0)).h(px(12.0)).flex_none().bg(divider))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(44.))
+                    .flex()
+                    .items_center()
+                    .child(selector),
+            )
             .child(bar)
     }
 }
