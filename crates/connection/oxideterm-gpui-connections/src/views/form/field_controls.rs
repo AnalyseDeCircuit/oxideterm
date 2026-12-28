@@ -5047,47 +5047,92 @@ impl ConnectionFormView {
                     .form
                     .as_ref()
                     .and_then(|form| form.remote_desktop_session_options.video_decode);
-                let mut options = div().flex().flex_wrap().items_center().gap(px(4.0));
-                for choice in std::iter::once(None)
-                    .chain(oxideterm_remote_desktop::VideoDecodePreference::ALL.map(Some))
-                {
-                    let key =
-                        choice.map_or("remote_desktop.decode_inherit", |mode| mode.label_key());
-                    options = options.child(
-                        oxideterm_gpui_ui::segmented_control_item(
-                            &self.tokens,
-                            self.i18n.t(key),
-                            selected == choice,
-                        )
-                        .flex_none()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
-                                this.update_connection_form_state(cx, |state| {
-                                    if let Some(form) = state.form.as_mut() {
-                                        form.remote_desktop_session_options.video_decode = choice;
-                                    }
-                                });
-                                cx.notify();
-                            }),
-                        ),
-                    );
-                }
+                let choices: Vec<Option<oxideterm_remote_desktop::VideoDecodePreference>> =
+                    std::iter::once(None)
+                        .chain(oxideterm_remote_desktop::VideoDecodePreference::ALL.map(Some))
+                        .collect();
+                let active_index = choices.iter().position(|choice| *choice == selected);
+                let control = oxideterm_gpui_ui::tabs::spring_tabs_list_fill(
+                    &self.tokens,
+                    "connection-form-remote-desktop-decode",
+                    active_index,
+                    choices
+                        .into_iter()
+                        .map(|choice| {
+                            let key = choice
+                                .map_or("remote_desktop.decode_inherit", |mode| mode.label_key());
+                            oxideterm_gpui_ui::tabs::spring_tabs_trigger(
+                                &self.tokens,
+                                self.i18n.t(key),
+                                selected == choice,
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.update_connection_form_state(cx, |state| {
+                                        if let Some(form) = state.form.as_mut() {
+                                            form.remote_desktop_session_options.video_decode =
+                                                choice;
+                                        }
+                                    });
+                                    cx.notify();
+                                    cx.stop_propagation();
+                                }),
+                            )
+                            .into_any_element()
+                        })
+                        .collect(),
+                );
                 column.child(form_field(
                     &self.tokens,
                     self.i18n.t("remote_desktop.decode_mode"),
-                    options,
+                    control,
                 ))
             })
             .child(self.form_hairline())
             .child({
                 use oxideterm_remote_desktop::RemoteDesktopModifierPreset;
+                let modern = self.tokens.is_modern_shell();
+                let theme = self.tokens.ui;
                 let selected = self
                     .connection_form_state(cx)
                     .form
                     .as_ref()
                     .and_then(|f| f.remote_desktop_session_options.keyboard.modifier_preset);
-                let mut options = div().flex().flex_wrap().items_center().gap(px(4.0));
+                let chip_radius = if modern {
+                    self.tokens.radii.modern_row()
+                } else {
+                    self.tokens.radii.md
+                };
+                let idle_border = if modern {
+                    oxideterm_gpui_ui::control_border_color(&self.tokens)
+                } else {
+                    rgb(theme.border)
+                };
+                let idle_bg = if modern {
+                    oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
+                } else {
+                    rgb(theme.bg_secondary)
+                };
+                let hover_bg = if modern {
+                    oxideterm_gpui_ui::control_soft_hover_color(&self.tokens)
+                } else {
+                    rgb(theme.bg_hover)
+                };
+                let active_border = if modern {
+                    rgba((theme.accent << 8) | 0x66)
+                } else {
+                    rgb(theme.accent)
+                };
+                let active_bg = rgba(
+                    (theme.accent << 8)
+                        | if modern && !theme.is_light() {
+                            0x26
+                        } else {
+                            0x1a
+                        },
+                );
+                let mut options = div().w_full().flex().flex_wrap().items_center().gap(px(6.0));
                 for (choice, label_key) in [
                     (None, "remote_desktop.keys_mapping_inherit"),
                     (
@@ -5107,42 +5152,58 @@ impl ConnectionFormView {
                         "remote_desktop.keys_mapping_swap_alt_meta",
                     ),
                 ] {
+                    let active = selected == choice;
                     options = options.child(
-                        oxideterm_gpui_ui::segmented_control_item(
-                            &self.tokens,
-                            self.i18n.t(label_key),
-                            selected == choice,
-                        )
-                        .flex_none()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _event, _window, cx| {
-                                this.update_connection_form_state(cx, |state| {
-                                    if let Some(form) = state.form.as_mut() {
-                                        form.remote_desktop_session_options
-                                            .keyboard
-                                            .modifier_preset = choice;
-                                    }
-                                });
-                                cx.notify();
-                                cx.stop_propagation();
-                            }),
-                        ),
+                        div()
+                            .h(px(28.0))
+                            .px(px(10.0))
+                            .rounded(px(chip_radius))
+                            .border_1()
+                            .border_color(if active { active_border } else { idle_border })
+                            .bg(if active { active_bg } else { idle_bg })
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .whitespace_nowrap()
+                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                            .font_weight(if active {
+                                gpui::FontWeight::SEMIBOLD
+                            } else {
+                                gpui::FontWeight::MEDIUM
+                            })
+                            .text_color(if active {
+                                rgb(theme.accent)
+                            } else {
+                                rgb(theme.text_secondary)
+                            })
+                            .cursor_pointer()
+                            .when(!active, |chip| {
+                                chip.hover(move |style| {
+                                    style.bg(hover_bg).text_color(rgb(theme.text))
+                                })
+                            })
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _event, _window, cx| {
+                                    this.update_connection_form_state(cx, |state| {
+                                        if let Some(form) = state.form.as_mut() {
+                                            form.remote_desktop_session_options
+                                                .keyboard
+                                                .modifier_preset = choice;
+                                        }
+                                    });
+                                    cx.notify();
+                                    cx.stop_propagation();
+                                }),
+                            )
+                            .child(self.i18n.t(label_key)),
                     );
                 }
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .px(px(2.0))
-                            .text_size(px(self.tokens.metrics.ui_text_xs))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(rgb(self.tokens.ui.text_muted))
-                            .child(self.i18n.t("remote_desktop.keys_mapping_title")),
-                    )
-                    .child(options)
+                form_field(
+                    &self.tokens,
+                    self.i18n.t("remote_desktop.keys_mapping_title"),
+                    options,
+                )
             })
             .children(folder_control)
             .when(

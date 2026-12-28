@@ -69,6 +69,15 @@ pub trait Handler {
     /// A character to be displayed.
     fn input(&mut self, _c: char) {}
 
+    /// Capture the designation before a single shift is consumed.
+    fn graphic(&self, c: char, _single: bool) -> (StandardCharset, char) {
+        (StandardCharset::Ascii, c)
+    }
+
+    fn repeat_graphic(&mut self, (set, c): (StandardCharset, char), count: usize) {
+        self.repeat_character(set.map(c), count);
+    }
+
     /// REP replays a graphic character, not new bytes on the input stream.
     fn repeat_character(&mut self, c: char, count: usize) {
         for _ in 0..count {
@@ -140,6 +149,7 @@ pub trait Handler {
     fn report_version(&mut self) {}
     fn request_status_string(&mut self, _selector: &[u8]) {}
     fn request_termcap(&mut self, _names: &[u8]) {}
+    fn request_resources(&mut self, _names: &[u8]) {}
 
     /// Report device status.
     fn device_status(&mut self, _: usize) {}

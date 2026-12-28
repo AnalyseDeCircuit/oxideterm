@@ -8,6 +8,7 @@ use gpui::{
     MouseUpEvent, Render, ScrollEvent, WeakEntity, anchored, deferred, svg,
 };
 use oxideterm_gpui_ui::{
+    ScrollableElement,
     button::{
         ButtonOptions, ButtonRadius, ButtonSize, ButtonVariant, IconButtonOptions,
         ToolbarButtonOptions, icon_button, toolbar_button,
@@ -1057,16 +1058,67 @@ impl DesktopChrome<'_> {
                         session.spice_display_tuning_available() || session.decode_available(),
                         |actions| {
                             let session_entity = cx.entity().downgrade();
-                            let trigger = self.remote_desktop_footer_action_button(
-                                format!("remote-desktop-spice-display-{}", tab_id.0),
-                                LucideIcon::Monitor,
-                                self.i18n.t("remote_desktop.spice_display_tuning"),
-                                false,
-                                false,
-                                cx.listener(move |this, _event, _window, cx| {
-                                    this.toggle_display_menu(cx);
-                                }),
-                            );
+                            let menu_open = session.decode.menu_open;
+                            let decode_override = session.decode.choice().is_some();
+                            let decode_attention = session.decode.needs_attention();
+                            let icon_color = if decode_attention {
+                                theme.warning
+                            } else if decode_override || menu_open {
+                                theme.accent
+                            } else {
+                                theme.text_secondary
+                            };
+                            let text_color = if menu_open {
+                                theme.text_heading
+                            } else {
+                                theme.text_secondary
+                            };
+                            let trigger = self
+                                .workspace_toolbar_action_button(
+                                    self.i18n.t("remote_desktop.spice_display_tuning"),
+                                    Some(Self::render_lucide_icon(
+                                        LucideIcon::Monitor,
+                                        12.0,
+                                        rgb(icon_color),
+                                    )),
+                                    ToolbarButtonOptions {
+                                        button: ButtonOptions {
+                                            variant: ButtonVariant::Ghost,
+                                            size: ButtonSize::Sm,
+                                            radius: ButtonRadius::Md,
+                                            disabled: false,
+                                        },
+                                        height: Some(24.0),
+                                        padding_x: Some(8.0),
+                                        font_size: Some(self.tokens.metrics.ui_text_xs),
+                                        text_color: Some(rgb(text_color)),
+                                        hover_text_color: Some(rgb(theme.text)),
+                                        hover_background: menu_open.then(|| {
+                                            if self.tokens.is_modern_shell() {
+                                                oxideterm_gpui_ui::control_soft_hover_color(
+                                                    self.tokens,
+                                                )
+                                            } else {
+                                                rgba((theme.bg_hover << 8) | 0xcc)
+                                            }
+                                        }),
+                                        ..ToolbarButtonOptions::default()
+                                    },
+                                    cx.listener(move |this, _event, _window, cx| {
+                                        this.toggle_display_menu(cx);
+                                    }),
+                                )
+                                .when(menu_open, |btn| {
+                                    btn.bg(if self.tokens.is_modern_shell() {
+                                        oxideterm_gpui_ui::control_soft_fill_color(self.tokens)
+                                    } else {
+                                        rgba((theme.bg_hover << 8) | 0xaa)
+                                    })
+                                })
+                                .id(SharedString::from(format!(
+                                    "remote-desktop-spice-display-{}",
+                                    tab_id.0
+                                )));
                             actions.child(select_anchor_probe(
                                 SelectAnchorId::RemoteDesktopSpiceDisplayMenu(tab_id.0),
                                 trigger,
@@ -1341,17 +1393,33 @@ impl DesktopChrome<'_> {
         let spice = session.spice_display_tuning_available();
         let decode = session.decode_available();
         let menu_width = if decode { 300.0 } else { 220.0 };
-        let diagnostics = session.decode.diagnostic(self.i18n);
+        let diagnostic = decode.then(|| session.decode.diagnostic(self.i18n));
         let item_count = if spice {
             2 + compressions.len() + codecs.len()
         } else {
             0
-        } + if decode { 5 + diagnostics.len() } else { 0 };
+        } + if decode { 5 } else { 0 };
+        let diagnostic_height = match &diagnostic {
+            Some(diag) if diag.counters.is_some() => 58.0,
+            Some(_) => 38.0,
+            None => 0.0,
+        };
+        let separator_count = if decode && spice {
+            2.0
+        } else if spice {
+            1.0
+        } else {
+            0.0
+        };
+        let menu_padding = self.tokens.metrics.ui_menu_padding * 2.0;
         let menu_height = context_menu_item_height_estimate(self.tokens) * item_count as f32
-            + context_menu_separator_height_estimate(self.tokens)
-            + self.tokens.metrics.ui_menu_padding * 2.0;
+            + context_menu_separator_height_estimate(self.tokens) * separator_count
+            + diagnostic_height
+            + menu_padding;
         let viewport = window.viewport_size();
-        let menu_height = menu_height.min((f32::from(viewport.height) - 72.0).max(80.0));
+        let max_menu_height = (f32::from(viewport.height) - 72.0).max(120.0);
+        let menu_height = menu_height.min(max_menu_height);
+        let max_inner_height = (max_menu_height - menu_padding).max(80.0);
         let (preferred_y, slide_y, origin) =
             self.bar_popover_layout(anchor, menu_height, REMOTE_DESKTOP_RESIZE_MENU_GAP);
         let placement = clamp_context_menu_position(
@@ -1363,10 +1431,19 @@ impl DesktopChrome<'_> {
             menu_height,
             REMOTE_DESKTOP_RESIZE_MENU_VIEWPORT_PADDING,
         );
-        let mut menu = dropdown_menu_content(self.tokens).w(px(menu_width));
+        let modern = self.tokens.is_modern_shell();
+        let theme = self.tokens.ui;
+        let mut items = div()
+            .id("desktop-display-scroll")
+            .w_full()
+            .max_h(px(max_inner_height))
+            .overflow_y_scrollbar()
+            .stop_scroll_propagation()
+            .flex()
+            .flex_col();
         if decode {
             use oxideterm_remote_desktop::VideoDecodePreference as Mode;
-            menu = menu.child(dropdown_menu_label(
+            items = items.child(dropdown_menu_label(
                 self.tokens,
                 self.i18n.t("remote_desktop.decode_mode"),
                 false,
@@ -1383,7 +1460,7 @@ impl DesktopChrome<'_> {
                     false,
                     false,
                 );
-                menu = menu.child(menu_action(
+                items = items.child(menu_action(
                     item,
                     false,
                     false,
@@ -1391,15 +1468,77 @@ impl DesktopChrome<'_> {
                     cx.listener(move |this, _, _, cx| this.choose_decode(choice, cx)),
                 ));
             }
-            for label in diagnostics {
-                menu = menu.child(dropdown_menu_label(self.tokens, label, false));
+            if let Some(diag) = diagnostic {
+                let card = div()
+                    .w_full()
+                    .mt(px(4.0))
+                    .mb(px(2.0))
+                    .px(px(9.0))
+                    .py(px(7.0))
+                    .rounded(px(if modern {
+                        self.tokens.radii.modern_row()
+                    } else {
+                        self.tokens.radii.sm
+                    }))
+                    .border_1()
+                    .border_color(if modern {
+                        oxideterm_gpui_ui::hairline_divider_color(self.tokens, false)
+                    } else {
+                        rgb(theme.border)
+                    })
+                    .bg(if modern {
+                        oxideterm_gpui_ui::control_field_fill_color(self.tokens)
+                    } else {
+                        rgb(theme.bg_sunken)
+                    })
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.0))
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
+                            .child(oxideterm_gpui_ui::status_pill(
+                                self.tokens,
+                                diag.state_label,
+                                oxideterm_gpui_ui::StatusPillOptions::new(diag.tone).compact(),
+                            ))
+                            .when_some(diag.backend_codec, |row, backend_codec| {
+                                row.child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(rgb(theme.text_secondary))
+                                        .child(backend_codec),
+                                )
+                            }),
+                    )
+                    .when_some(diag.counters, |card, counters| {
+                        card.child(
+                            div()
+                                .w_full()
+                                .truncate()
+                                .font_family(SharedString::from(
+                                    self.tokens.metrics.markdown_code_font_family,
+                                ))
+                                .text_size(px(self.tokens.metrics.ui_text_2xs))
+                                .text_color(rgb(theme.text_muted))
+                                .child(counters),
+                        )
+                    });
+                items = items.child(div().w_full().px(px(4.0)).child(card));
             }
             if spice {
-                menu = menu.child(dropdown_menu_separator(self.tokens));
+                items = items.child(dropdown_menu_separator(self.tokens));
             }
         }
         if spice {
-            menu = menu.child(dropdown_menu_label(
+            items = items.child(dropdown_menu_label(
                 self.tokens,
                 self.i18n.t("remote_desktop.spice_image_compression"),
                 false,
@@ -1412,7 +1551,7 @@ impl DesktopChrome<'_> {
                     false,
                     false,
                 );
-                menu = menu.child(menu_action(
+                items = items.child(menu_action(
                     item,
                     false,
                     false,
@@ -1423,7 +1562,7 @@ impl DesktopChrome<'_> {
                     }),
                 ));
             }
-            menu = menu
+            items = items
                 .child(dropdown_menu_separator(self.tokens))
                 .child(dropdown_menu_label(
                     self.tokens,
@@ -1438,7 +1577,7 @@ impl DesktopChrome<'_> {
                     false,
                     false,
                 );
-                menu = menu.child(menu_action(
+                items = items.child(menu_action(
                     item,
                     false,
                     false,
@@ -1450,14 +1589,11 @@ impl DesktopChrome<'_> {
                 ));
             }
         }
+        // Keep scrolling inside the menu frame so its rounded border, blur, and drop shadow stay intact.
         let menu = context_menu_event_boundary(
-            div().child(
-                div()
-                    .id("desktop-display-scroll")
-                    .max_h(px(menu_height))
-                    .overflow_y_scroll()
-                    .child(menu),
-            ),
+            dropdown_menu_content(self.tokens)
+                .w(px(menu_width))
+                .child(items),
         );
         deferred(
             anchored()

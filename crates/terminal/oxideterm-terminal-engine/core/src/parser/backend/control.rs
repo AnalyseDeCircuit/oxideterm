@@ -230,6 +230,17 @@ impl ByteParser {
         let mut value = self.value;
         for (i, &byte) in bytes.iter().enumerate() {
             match byte {
+                0x9c if DCS && sink.c1_controls() => {
+                    self.state = State::Ground;
+                    return i + 1;
+                },
+                0x80..=0xff if DCS && sink.c1_controls() => {
+                    // A non-ASCII header cannot introduce a device query. Keep
+                    // a split UTF-8 continuation out of the ST recovery path.
+                    self.string_pending = crate::stream::utf8_tail_pending(&bytes[..=i], 0);
+                    self.state = State::IgnoreString;
+                    return i + 1;
+                },
                 0x18 | 0x1a | 0x1b => {
                     self.cancel_or_escape(sink, byte);
                     return i + 1;

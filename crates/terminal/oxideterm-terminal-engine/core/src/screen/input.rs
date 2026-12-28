@@ -419,13 +419,8 @@ impl<T: EventListener> Term<T> {
     /// A character to be displayed.
     #[inline(never)]
     pub(super) fn input_character(&mut self, c: char) {
-        let shift = self.dec.shift.take();
-        let (charset, code) = if self.dec.legacy && ('\u{a0}'..='ÿ').contains(&c) {
-            let set = shift.or(self.dec.gr).map_or(StandardCharset::Latin1, |i| self.grid.cursor.charsets[i]);
-            (set, char::from(c as u8 - 128))
-        } else {
-            (self.grid.cursor.charsets[shift.unwrap_or(self.active_charset)], c)
-        };
+        let (charset, code) = self.graphic(c, true);
+        self.dec.shift = None;
         if let StandardCharset::Soft(slot) = charset {
             if let Some(glyph) = self.soft_glyph(slot, code) {
                 self.flush_pending_grapheme_prepend();

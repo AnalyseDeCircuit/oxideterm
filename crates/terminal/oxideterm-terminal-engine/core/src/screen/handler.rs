@@ -203,6 +203,30 @@ impl<T: EventListener> Handler for Term<T> {
         }
     }
 
+    #[inline]
+    fn graphic(&self, c: char, single: bool) -> (StandardCharset, char) {
+        let shift = if single { self.dec.shift } else { None };
+        if self.dec.legacy && ('\u{a0}'..='ÿ').contains(&c) {
+            let set = shift.or(self.dec.gr).map_or(StandardCharset::Latin1, |i| self.grid.cursor.charsets[i]);
+            (set, char::from(c as u8 - 128))
+        } else {
+            (self.grid.cursor.charsets[shift.unwrap_or(self.active_charset)], c)
+        }
+    }
+
+    fn repeat_graphic(&mut self, (set, c): (StandardCharset, char), count: usize) {
+        // Both the bulk writer and scalar fallback must see the original
+        // designation. REP must not consume a pending SS2/SS3.
+        let shift = self.dec.shift.take();
+        let legacy = std::mem::take(&mut self.dec.legacy);
+        let active = self.active_charset;
+        let old = std::mem::replace(&mut self.grid.cursor.charsets[active], set);
+        self.repeat_character(c, count);
+        self.grid.cursor.charsets[active] = old;
+        self.dec.legacy = legacy;
+        self.dec.shift = shift;
+    }
+
     fn repeat_character(&mut self, c: char, mut count: usize) {
         let mapped = self.grid.cursor.charsets[self.active_charset].map(c);
         let width = mapped.width().unwrap_or(0);
@@ -716,7 +740,11 @@ impl<T: EventListener> Handler for Term<T> {
     }
 
     fn request_termcap(&mut self, names: &[u8]) {
-        self.send_dec_reply(self.termcap_reply(names));
+        self.send_dec_reply(self.termcap_reply(names, false));
+    }
+
+    fn request_resources(&mut self, names: &[u8]) {
+        self.send_dec_reply(self.termcap_reply(names, true));
     }
 
     #[inline]

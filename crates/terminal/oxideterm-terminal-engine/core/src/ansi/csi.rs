@@ -40,7 +40,7 @@ impl<H: Handler, T: Timeout, O: crate::stream::TextObserver> Performer<'_, H, T,
         match (action, intermediates) {
             ('J' | 'K' | 's' | 'r', [b'?'])
             | ('p' | 'q', [b'"'])
-            | ('v' | 'z' | 'x' | '{' | 'r' | 't' | '}' | '~', [b'$'])
+            | ('v' | 'w' | 'z' | 'x' | '{' | 'r' | 't' | '}' | '~', [b'$'])
             | ('P' | 'Q' | 'R', [b' '])
             | ('U' | 'V', [])
             | ('x', [b'*'])
@@ -56,7 +56,7 @@ impl<H: Handler, T: Timeout, O: crate::stream::TextObserver> Performer<'_, H, T,
             ('B', []) | ('e', []) => handler.move_down(count),
             ('b', []) => {
                 if let Some(c) = self.state.preceding_char {
-                    handler.repeat_character(c, count);
+                    handler.repeat_graphic(c, count);
                 } else {
                     debug!("tried to repeat with no preceding char");
                 }

@@ -92,8 +92,14 @@ impl<T> Term<T> {
         font.cells.get((code as usize).checked_sub(32)?)?.clone()
     }
 
-    pub(in crate::screen) fn download_dec(&mut self, kind: char, p: &[u16], data: &[u8]) {
+    pub(in crate::screen) fn download_dec(&mut self, kind: char, p: &[u16], data: &[u8])
+    where
+        T: EventListener,
+    {
         match kind {
+            't' if !self.dec.writing_status && p.len() == 1 => {
+                self.restore_presentation(p[0], data);
+            }
             '|' => {
                 self.dec.keys.load(p, data);
             }
@@ -211,16 +217,21 @@ impl<T> Term<T> {
             b'*' | b'.' => CharsetIndex::G2,
             _ => CharsetIndex::G3,
         };
-        let latin = inter[0] >= b'-';
-        let prefix = &inter[1..];
+        if let Some(charset) = self.designation(inter[0] >= b'-', &inter[1..], byte) {
+            self.grid.cursor.charsets[set] = charset;
+        }
+    }
+
+    pub(super) fn designation(&self, latin: bool, prefix: &[u8], byte: u8) -> Option<StandardCharset> {
         let soft = self.dec.fonts.iter().position(|f| {
             f.as_ref()
                 .is_some_and(|f| f.latin == latin && f.name.split_last() == Some((&byte, prefix)))
         });
-        self.grid.cursor.charsets[set] = match (soft, latin, prefix, byte) {
+        Some(match (soft, latin, prefix, byte) {
             (Some(i), ..) => StandardCharset::Soft(i as u8),
             (_, true, [], b'A' | b'<') => StandardCharset::Latin1,
-            (_, true, ..) => return,
+            (_, true, [], b'B' | b'F' | b'H' | b'L' | b'M') => StandardCharset::IsoSupplemental(byte),
+            (_, true, ..) => return None,
             (_, _, [], b'A') => StandardCharset::British,
             (_, _, [], b'B' | b'1') => StandardCharset::Ascii,
             (_, _, [], b'0' | b'2') => StandardCharset::SpecialCharacterAndLineDrawing,
@@ -236,7 +247,12 @@ impl<T> Term<T> {
             (_, _, b"%", b'2') => StandardCharset::National(b'T'),
             (_, _, b"%", b'=') => StandardCharset::National(b'h'),
             (_, _, b"\"", b'>') => StandardCharset::National(b'g'),
-            _ => return,
-        };
+            _ => return None,
+        })
+    }
+
+    pub(super) fn soft_designation(&self, slot: u8) -> Option<(bool, &str)> {
+        let font = self.dec.fonts.get(usize::from(slot))?.as_ref()?;
+        Some((font.latin, std::str::from_utf8(&font.name).ok()?))
     }
 }

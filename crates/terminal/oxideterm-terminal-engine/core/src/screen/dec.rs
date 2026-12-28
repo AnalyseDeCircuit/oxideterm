@@ -3,6 +3,7 @@ use super::*;
 mod area;
 mod download;
 mod pages;
+mod presentation;
 
 /// Local DEC/xterm emulation profile applied to the terminal state machine.
 ///
@@ -161,15 +162,18 @@ impl<T: EventListener> Term<T> {
             self.event_proxy.send_event(Event::PtyWrite(text));
             return;
         }
-        let mut bytes = Vec::with_capacity(text.len());
-        let mut it = text.bytes().peekable();
-        while let Some(b) = it.next() {
-            if b == 27 && matches!(it.peek(), Some(b'[' | b'P' | b'\\' | b']')) {
-                bytes.push(it.next().unwrap() + 64);
-            } else {
-                bytes.push(b)
-            }
+        let mut bytes = text.into_bytes();
+        let (mut read, mut written) = (0, 0);
+        while read < bytes.len() {
+            let b = bytes[read];
+            read += 1;
+            bytes[written] = if b == 27 && matches!(bytes.get(read), Some(b'[' | b'P' | b'\\' | b']')) {
+                read += 1;
+                bytes[read - 1] + 64
+            } else { b };
+            written += 1;
         }
+        bytes.truncate(written);
         self.event_proxy.send_event(Event::PtyWriteC1(bytes));
     }
     pub(super) fn set_dec_mode(&mut self, n: u16, on: bool) -> bool {
@@ -228,7 +232,7 @@ impl<T: EventListener> Term<T> {
                 b'F' | b'G' => self.configure_charset(
                     CharsetIndex::G0,
                     if byte == b'F' {
-                        StandardCharset::SpecialCharacterAndLineDrawing
+                        StandardCharset::Vt52Graphics
                     } else {
                         StandardCharset::Ascii
                     },
@@ -336,6 +340,7 @@ impl<T: EventListener> Term<T> {
             ('x', []) if n <= 1 => self.send_dec_reply(format!("\x1b[{};1;1;112;112;1;0x", n + 2)),
             ('@' | 'A', [b' ']) => self.shift_columns(false, action == 'A', n.max(1) as usize),
             ('}' | '~', [b'\'']) => self.shift_columns(true, action == '}', n.max(1) as usize),
+            ('w', [b'$']) if p.len() == 1 && !self.dec.writing_status => self.report_presentation(n),
             ('~', [b'$']) if n <= 2 => self.status_display(n),
             ('}', [b'$']) if n <= 1 => self.address_status(n == 1),
             ('P' | 'Q' | 'R', [b' ']) | ('U' | 'V', []) if !self.dec.writing_status => {

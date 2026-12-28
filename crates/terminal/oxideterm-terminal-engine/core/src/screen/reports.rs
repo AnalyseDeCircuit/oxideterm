@@ -28,6 +28,9 @@ impl<T: EventListener> Term<T> {
     pub(super) fn status_string(&self, selector: &[u8]) -> String {
         let mut reply = String::from("\x1bP1$r");
         match selector {
+            b"t" => write!(reply, "{}t", self.page_lines()).unwrap(),
+            b"$|" => write!(reply, "{}$|", self.columns()).unwrap(),
+            b"*|" => write!(reply, "{}*|", self.screen_lines()).unwrap(),
             b"$~" => write!(reply, "{}$~", self.dec.status).unwrap(),
             b"$}" => write!(reply, "{}$}}", u8::from(self.dec.writing_status)).unwrap(),
             b"\"q" => write!(
@@ -98,7 +101,7 @@ impl<T: EventListener> Term<T> {
         }
     }
 
-    pub(super) fn termcap_reply(&self, names: &[u8]) -> String {
+    pub(super) fn termcap_reply(&self, names: &[u8], resources: bool) -> String {
         // xterm stops at the first unknown name. Only echo validated hex,
         // with all successful results in a single, bounded response.
         let mut reply = String::new();
@@ -106,8 +109,17 @@ impl<T: EventListener> Term<T> {
             let Some(name) = decode_name(encoded) else {
                 break;
             };
+            let terminal = self.terminal_name.as_deref().unwrap_or("xterm-256color");
+            let mut number = arrayvec::ArrayString::<24>::new();
             let value = match name.as_str() {
-                "TN" | "name" => self.terminal_name.as_deref().unwrap_or("xterm-256color"),
+                "termName" if resources => terminal,
+                "saveLines" if resources => {
+                    write!(number, "{}", self.config.scrolling_history).unwrap();
+                    number.as_str()
+                }
+                "cursorBlink" if resources => if self.config.default_cursor_style.blinking { "true" } else { "false" },
+                _ if resources => break,
+                "TN" | "name" => terminal,
                 "kb" | "kbs" => {
                     if self.mode.contains(TermMode::BACKARROW) {
                         "\x08"
@@ -133,7 +145,11 @@ impl<T: EventListener> Term<T> {
                     value
                 }
             };
-            reply.push_str(if reply.is_empty() { "\x1bP1+r" } else { ";" });
+            if reply.is_empty() {
+                reply.push_str(if resources { "\x1bP1+R" } else { "\x1bP1+r" });
+            } else {
+                reply.push(';');
+            }
             reply.push_str(std::str::from_utf8(encoded).unwrap());
             reply.push('=');
             for byte in value.bytes() {
@@ -141,7 +157,7 @@ impl<T: EventListener> Term<T> {
             }
         }
         if reply.is_empty() {
-            reply.push_str("\x1bP0+r");
+            reply.push_str(if resources { "\x1bP0+R" } else { "\x1bP0+r" });
         }
         reply.push_str("\x1b\\");
         reply
@@ -214,6 +230,11 @@ fn capability(name: &str, app_cursor: bool) -> Option<&'static str> {
         "Co" | "colors" => "256",
         "RGB" => "8/8/8",
         "Tc" => "1",
+        "setrgbf" => "\x1b[38;2;%p1%d;%p2%d;%p3%dm",
+        "setrgbb" => "\x1b[48;2;%p1%d;%p2%d;%p3%dm",
+        "Sync" => "\x1b[?2026%?%p1%{1}%-%tl%eh%;",
+        "Su" => "1",
+        "Setulc" => "\x1b[58:2::%p1%{65536}%/%d:%p1%{256}%/%{255}%&%d:%p1%{255}%&%dm",
         "Ss" => "\x1b[%p1%d q",
         "Se" => "\x1b[0 q",
         "Smulx" => "\x1b[4:%p1%dm",

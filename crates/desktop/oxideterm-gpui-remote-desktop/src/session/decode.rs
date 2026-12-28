@@ -17,6 +17,13 @@ pub(super) struct DecodeSession {
     pub(super) anchor: Option<oxideterm_gpui_ui::select::OverlayAnchor>,
 }
 
+pub(super) struct DecodeDiagnostic {
+    pub(super) state_label: String,
+    pub(super) tone: oxideterm_gpui_ui::StatusTone,
+    pub(super) backend_codec: Option<String>,
+    pub(super) counters: Option<String>,
+}
+
 impl DecodeSession {
     pub(super) fn accept(&mut self, status: Status) -> bool {
         if status.request_id != self.request
@@ -33,47 +40,85 @@ impl DecodeSession {
         self.temporary
     }
 
-    pub(super) fn diagnostic(&self, i18n: &oxideterm_i18n::I18n) -> Vec<String> {
+    pub(super) fn needs_attention(&self) -> bool {
+        matches!(
+            self.status.state,
+            State::Unavailable | State::ResourceLimit | State::Failed | State::ReconnectRequired
+        )
+    }
+
+    pub(super) fn diagnostic(&self, i18n: &oxideterm_i18n::I18n) -> DecodeDiagnostic {
         let s = self.status;
-        let state = match s.state {
-            State::Idle => "remote_desktop.decode_idle",
-            State::WaitingForKeyframe => "remote_desktop.decode_wait",
-            State::Unavailable => "remote_desktop.decode_unavailable",
-            State::ResourceLimit => "remote_desktop.decode_limit",
-            State::Failed => "remote_desktop.decode_failed",
-            State::ReconnectRequired => "remote_desktop.decode_reconnect",
-            State::Active => "remote_desktop.decode_active",
+        let (state_key, tone) = match s.state {
+            State::Idle => ("remote_desktop.decode_idle", oxideterm_gpui_ui::StatusTone::Neutral),
+            State::WaitingForKeyframe => (
+                "remote_desktop.decode_wait",
+                oxideterm_gpui_ui::StatusTone::Warning,
+            ),
+            State::Unavailable => (
+                "remote_desktop.decode_unavailable",
+                oxideterm_gpui_ui::StatusTone::Error,
+            ),
+            State::ResourceLimit => (
+                "remote_desktop.decode_limit",
+                oxideterm_gpui_ui::StatusTone::Error,
+            ),
+            State::Failed => (
+                "remote_desktop.decode_failed",
+                oxideterm_gpui_ui::StatusTone::Error,
+            ),
+            State::ReconnectRequired => (
+                "remote_desktop.decode_reconnect",
+                oxideterm_gpui_ui::StatusTone::Warning,
+            ),
+            State::Active => (
+                "remote_desktop.decode_active",
+                oxideterm_gpui_ui::StatusTone::Success,
+            ),
         };
-        let mut labels = vec![i18n.t(state)];
-        if s.backend != Backend::Idle {
+        let (backend_codec, counters) = if s.backend != Backend::Idle {
+            // Use the actual decoder engine name (matching VideoToolbox/D3D11/VA-API)
+            // rather than the "Software only" policy label, since CPU decoding can also
+            // be active as a fallback under Automatic or Prefer hardware policies.
             let backend = match s.backend {
                 Backend::VideoToolbox => "VideoToolbox".to_owned(),
                 Backend::D3d11 => "D3D11".to_owned(),
                 Backend::Vaapi => "VA-API".to_owned(),
                 Backend::Nvdec => "NVDEC".to_owned(),
                 Backend::V4l2 => "V4L2".to_owned(),
-                Backend::Software => i18n.t("remote_desktop.decode_software"),
+                Backend::Software => "CPU".to_owned(),
                 Backend::Mixed => i18n.t("remote_desktop.decode_mixed"),
                 Backend::Idle => unreachable!(),
             };
             let codec = match s.codec {
-                Some(VideoCodec::H264) => "H.264",
-                Some(VideoCodec::Mjpeg) => "MJPEG",
-                Some(VideoCodec::Vp8) => "VP8",
-                Some(VideoCodec::Vp9) => "VP9",
-                Some(VideoCodec::H265) => "H.265",
-                None => "",
+                Some(VideoCodec::H264) => Some("H.264"),
+                Some(VideoCodec::Mjpeg) => Some("MJPEG"),
+                Some(VideoCodec::Vp8) => Some("VP8"),
+                Some(VideoCodec::Vp9) => Some("VP9"),
+                Some(VideoCodec::H265) => Some("H.265"),
+                None => None,
             };
-            labels.push(format!("{backend}  {codec}"));
-            labels.push(format!(
-                "GPU {}  ·  CPU {}  ·  {} {}",
+            let backend_codec = match codec {
+                Some(codec) => format!("{backend} · {codec}"),
+                None => backend,
+            };
+            let counters = format!(
+                "GPU {} · CPU {} · {} {}",
                 s.hardware_frames,
                 s.software_frames,
                 i18n.t("remote_desktop.decode_fallbacks"),
                 s.fallbacks
-            ));
+            );
+            (Some(backend_codec), Some(counters))
+        } else {
+            (None, None)
+        };
+        DecodeDiagnostic {
+            state_label: i18n.t(state_key),
+            tone,
+            backend_codec,
+            counters,
         }
-        labels
     }
 }
 

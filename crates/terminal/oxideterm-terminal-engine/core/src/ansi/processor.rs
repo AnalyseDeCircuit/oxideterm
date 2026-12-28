@@ -15,7 +15,7 @@ use super::{Handler, StdSyncHandler, Timeout, control, esc, osc};
 #[derive(Debug, Default)]
 pub(super) struct ProcessorState<T: Timeout> {
     /// Last processed character for repetition.
-    pub(super) preceding_char: Option<char>,
+    pub(super) preceding_char: Option<(super::StandardCharset, char)>,
 
     // Only recognized queries allocate storage. Never retain opaque DCS
     // data or include untrusted payloads in diagnostic output.
@@ -125,26 +125,26 @@ where
     #[inline]
     fn print(&mut self, c: char) {
         self.observer.text(c.encode_utf8(&mut [0; 4]), c.is_ascii());
+        self.state.preceding_char = Some(self.handler.graphic(c, true));
         self.handler.input(c);
-        self.state.preceding_char = Some(c);
     }
 
     #[inline]
     fn print_text(&mut self, text: &str) {
         self.observer.text(text, false);
-        self.handler.input_text(text);
-        if let Some(character) = text.chars().next_back() {
-            self.state.preceding_char = Some(character);
+        if let Some(c) = text.chars().next_back() {
+            self.state.preceding_char = Some(self.handler.graphic(c, text.len() == c.len_utf8()));
         }
+        self.handler.input_text(text);
     }
 
     #[inline]
     fn print_ascii(&mut self, text: &str) {
         self.observer.text(text, true);
-        self.handler.input_ascii(text);
         if let Some(&last) = text.as_bytes().last() {
-            self.state.preceding_char = Some(char::from(last));
+            self.state.preceding_char = Some(self.handler.graphic(char::from(last), text.len() == 1));
         }
+        self.handler.input_ascii(text);
     }
 
     #[inline]
@@ -155,7 +155,7 @@ where
             self.handler.input_sgr_lines(lines)
         };
         if let Some(c) = last {
-            self.state.preceding_char = Some(c);
+            self.state.preceding_char = Some(self.handler.graphic(c, false));
         }
     }
 
@@ -167,7 +167,8 @@ where
         let mut end = text.len();
         for &previous in ends.iter().rev().skip(1).chain(core::iter::once(&0)) {
             if end > previous + 2 {
-                self.state.preceding_char = text[previous..end - 2].chars().next_back();
+                self.state.preceding_char = text[previous..end - 2].chars().next_back()
+                    .map(|c| self.handler.graphic(c, false));
                 break;
             }
             end = previous;
@@ -187,20 +188,22 @@ where
         let kind = match (action, intermediates) {
             ('q', b"$") if fields == [0] => '$',
             ('q', b"+") if fields == [0] => '+',
+            ('Q', b"+") if fields == [0] => 'Q',
+            ('t', b"$") if matches!(fields, [1] | [2]) => 't',
             ('{', []) if fields.len() <= 8 => '{',
             ('|', []) if fields.len() <= 3 => '|',
             _ => return,
         };
         self.state.query = Some(Box::new(DeviceQuery {
             kind,
-            params: if action == 'q' { Vec::new() } else { fields.to_vec() },
+            params: if matches!(action, 'q' | 'Q') { Vec::new() } else { fields.to_vec() },
             data: zeroize::Zeroizing::new(Vec::new()),
         }));
     }
 
     fn put(&mut self, byte: u8) {
         let Some(query) = self.state.query.as_mut() else { return };
-        let limit = match query.kind { '{' => 8192, '|' => 4096, _ => 1024 };
+        let limit = match query.kind { '{' | 't' => 8192, '|' => 4096, _ => 1024 };
         if query.data.len() == limit || !(b' '..=b'~').contains(&byte) {
             self.state.query = None;
             return;
@@ -214,6 +217,7 @@ where
         match query.kind {
             '$' => self.handler.request_status_string(&query.data),
             '+' => self.handler.request_termcap(&query.data),
+            'Q' => self.handler.request_resources(&query.data),
             kind => self.handler.download(kind, &query.params, &query.data),
         }
     }
@@ -231,7 +235,7 @@ where
                         self.observer.text(written, written.is_ascii());
                     }
                     if let Some(ch) = written.chars().next_back() {
-                        self.state.preceding_char = Some(ch);
+                        self.state.preceding_char = Some((super::StandardCharset::Ascii, ch));
                     }
                 });
             }

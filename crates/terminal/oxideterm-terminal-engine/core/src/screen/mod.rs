@@ -224,7 +224,7 @@ pub struct Term<T> {
     inactive_grid: Grid<Cell>,
     // Cursor positions and templates live in their respective grids. DECSC
     // also saves the selected charset, origin and wrap modes for each grid.
-    saved_modes: [Option<(CharsetIndex, TermMode)>; 2],
+    saved_modes: [Option<(CharsetIndex, Option<CharsetIndex>, TermMode)>; 2],
     history_identity: u64,
     history_switches: u64,
     full_damage_revision: u64,
@@ -1192,16 +1192,18 @@ impl<T> Term<T> {
 
     fn save_cursor_modes(&mut self) {
         let index = usize::from(self.mode.contains(TermMode::ALT_SCREEN));
-        self.saved_modes[index] = Some((self.active_charset, self.mode));
+        self.saved_modes[index] = Some((self.active_charset, self.dec.gr, self.mode));
     }
 
     fn restore_cursor_modes(&mut self) {
         let index = usize::from(self.mode.contains(TermMode::ALT_SCREEN));
-        if let Some((charset, modes)) = self.saved_modes[index] {
-            self.active_charset = charset;
-            let mask = TermMode::ORIGIN | TermMode::LINE_WRAP;
-            self.mode = (self.mode & !mask) | (modes & mask);
-        }
+        let (gl, gr, modes) = self.saved_modes[index]
+            .unwrap_or((CharsetIndex::G0, None, TermMode::LINE_WRAP));
+        self.active_charset = gl;
+        self.dec.gr = gr;
+        self.dec.shift = None;
+        let mask = TermMode::ORIGIN | TermMode::LINE_WRAP;
+        self.mode = (self.mode & !mask) | (modes & mask);
         // Margins may have changed while the cursor was saved, including
         // during an alternate-screen session.
         if self.mode.contains(TermMode::ORIGIN) {

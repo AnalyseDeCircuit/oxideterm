@@ -230,10 +230,15 @@ impl ByteParser {
         i + 1
     }
 
-    pub(super) fn dcs_bytes(&mut self, sink: &mut impl EventSink, bytes: &[u8]) -> usize {
+    pub(super) fn dcs_bytes<S: EventSink>(&mut self, sink: &mut S, bytes: &[u8]) -> usize {
         for (i, &byte) in bytes.iter().enumerate() {
             match byte {
+                0x9c if S::DISPLAY_STRINGS && (!sink.c1_controls()
+                    || utf8_tail_pending(&bytes[..i], self.string_pending) != 0) => {
+                    sink.put(byte);
+                },
                 0x18 | 0x1a | 0x1b | 0x9c => {
+                    self.string_pending = 0;
                     sink.unhook();
                     if byte == 0x1b {
                         self.start_escape();
@@ -248,12 +253,12 @@ impl ByteParser {
                     }
                     return i + 1;
                 },
-                0..=0x7e => sink.put(byte),
-                // A non-ASCII byte must not turn a malformed query into
-                // a recognized name by silently joining its two halves.
-                _ => sink.finish_dcs(false),
+                0x7f => (),
+                0x80..=0xff if !S::DISPLAY_STRINGS => sink.finish_dcs(false),
+                _ => sink.put(byte),
             }
         }
+        self.string_pending = utf8_tail_pending(bytes, self.string_pending);
         bytes.len()
     }
 

@@ -346,6 +346,8 @@ mod national;
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum StandardCharset {
     National(u8),
+    IsoSupplemental(u8),
+    Vt52Graphics,
     Latin1,
     Supplemental,
     Soft(u8),
@@ -362,6 +364,17 @@ impl StandardCharset {
     pub fn map(self, c: char) -> char {
         match self {
             StandardCharset::National(code) => national::map(code, c),
+            StandardCharset::IsoSupplemental(code) => national::supplemental(code, c),
+            StandardCharset::Vt52Graphics => match c {
+                '_' | '\x60' => ' ',
+                'a'..='s' => [
+                    '█', '⅟', '³', '⁵', '⁷', '°', '±', '→', '…', '÷', '↓',
+                    '⎺', '⎺', '⎻', '⎻', '⎼', '⎼', '⎽', '⎽',
+                ][c as usize - 'a' as usize],
+                't'..='}' => char::from_u32('₀' as u32 + (c as u32 - 't' as u32)).unwrap(),
+                '~' => '¶',
+                _ => c,
+            },
             StandardCharset::Soft(_) => c,
             StandardCharset::Latin1 | StandardCharset::Supplemental
                 if (' '..='\u{7f}').contains(&c) =>
