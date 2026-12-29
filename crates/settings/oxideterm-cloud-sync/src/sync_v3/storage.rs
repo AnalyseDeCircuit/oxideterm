@@ -268,6 +268,10 @@ impl ReplicaStore {
     }
 
     pub fn save(&self, record: &LocalReplica) -> Result<()> {
+        self.persist_encoded(&self.encode_record(record)?)
+    }
+
+    pub(crate) fn encode_record(&self, record: &LocalReplica) -> Result<Vec<u8>> {
         validate_record(record)?;
         let plaintext = Zeroizing::new(
             rmp_serde::to_vec_named(record)
@@ -275,7 +279,11 @@ impl ReplicaStore {
         );
         let bytes =
             seal_local_oxide_document(OxideDocumentKind::LocalReplica, &plaintext, &self.key)?;
-        durable_write(&self.directory.join("replica.oxide"), &bytes)
+        Ok(bytes)
+    }
+
+    pub(crate) fn persist_encoded(&self, bytes: &[u8]) -> Result<()> {
+        durable_write(&self.directory.join("replica.oxide"), bytes)
             .context("Cannot persist cloud sync replica")
     }
 

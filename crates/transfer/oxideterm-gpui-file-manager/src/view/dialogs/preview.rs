@@ -2,19 +2,6 @@ mod code;
 mod media;
 use super::*;
 use gpui::StyledText;
-
-fn file_manager_archive_entry_signature(entry: &LocalArchiveEntry) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    // Archive rows expose every field below either as text or as row structure.
-    entry.path.hash(&mut hasher);
-    entry.name.hash(&mut hasher);
-    entry.is_dir.hash(&mut hasher);
-    entry.size.hash(&mut hasher);
-    entry.compressed_size.hash(&mut hasher);
-    entry.modified.hash(&mut hasher);
-    hasher.finish()
-}
-
 fn render_file_manager_archive_row(
     entry: &LocalArchiveEntry,
     index: usize,
@@ -704,55 +691,61 @@ impl FileManagerView {
                     )),
             )
             .child(self.render_file_manager_archive_header(has_background, cx));
-        let state = self
-            .file_manager
-            .read(cx)
-            .preview_archive_list_state
-            .clone();
-        let spec = self.file_manager_archive_entry_list_spec();
+        // Use the enclosing document's clip, not a second list as tall as the archive.
         let tokens = self.tokens;
-        let has_background_for_rows = has_background;
-        let list_height = info.entries.len() as f32 * FILE_MANAGER_ARCHIVE_ROW_HEIGHT;
-        body = body.child(div().h(px(list_height)).child(tauri_virtual_list(
-            state,
-            spec,
-            move |index, _window, _cx| {
-                let LocalPreview::Archive { info } = owner.as_ref() else {
-                    unreachable!()
-                };
-                let Some(entry) = info.entries.get(index) else {
-                    return div().into_any_element();
-                };
-                render_file_manager_archive_row(entry, index, has_background_for_rows, &tokens)
-            },
-        )));
-        body.into_any_element()
-    }
-
-    pub(in crate::view) fn sync_file_manager_archive_entry_list_state(
-        &self,
-        entries: &[LocalArchiveEntry],
-        cx: &App,
-    ) {
-        let signatures = entries
-            .iter()
-            .map(file_manager_archive_entry_signature)
-            .collect::<Vec<_>>();
-        let file_manager = self.file_manager.read(cx);
-        sync_tauri_variable_list_state_by_signatures(
-            &file_manager.preview_archive_list_state,
-            &mut file_manager.preview_archive_list_cache.borrow_mut(),
-            "file-manager-archive-preview",
-            &signatures,
-            self.file_manager_archive_entry_list_spec(),
+        let row_height = FILE_MANAGER_ARCHIVE_ROW_HEIGHT;
+        let height = px(info.entries.len() as f32 * row_height);
+        body = body.child(
+            gpui::canvas(
+                move |bounds, window, cx| {
+                    let LocalPreview::Archive { info } = owner.as_ref() else {
+                        unreachable!()
+                    };
+                    let clip = window.content_mask().bounds;
+                    let first =
+                        (f32::from(clip.origin.y - bounds.origin.y) / row_height).floor() as usize;
+                    let end =
+                        (f32::from(clip.bottom() - bounds.origin.y) / row_height).ceil() as usize;
+                    let range = first.saturating_sub(FILE_MANAGER_ARCHIVE_LIST_OVERSCAN)
+                        ..end
+                            .saturating_add(FILE_MANAGER_ARCHIVE_LIST_OVERSCAN)
+                            .min(info.entries.len());
+                    range
+                        .map(|index| {
+                            let mut row = render_file_manager_archive_row(
+                                &info.entries[index],
+                                index,
+                                has_background,
+                                &tokens,
+                            );
+                            row.layout_as_root(
+                                gpui::size(
+                                    gpui::AvailableSpace::Definite(bounds.size.width),
+                                    gpui::AvailableSpace::Definite(px(row_height)),
+                                ),
+                                window,
+                                cx,
+                            );
+                            row.prepaint_at(
+                                bounds.origin + gpui::point(px(0.), px(index as f32 * row_height)),
+                                window,
+                                cx,
+                            );
+                            row
+                        })
+                        .collect::<Vec<_>>()
+                },
+                |_, rows, window, cx| {
+                    for mut row in rows {
+                        row.paint(window, cx);
+                    }
+                },
+            )
+            .w_full()
+            .h(height)
+            .flex_none(),
         );
-    }
-
-    fn file_manager_archive_entry_list_spec(&self) -> TauriVirtualListSpec {
-        TauriVirtualListSpec::new(
-            px(FILE_MANAGER_ARCHIVE_ROW_HEIGHT),
-            FILE_MANAGER_ARCHIVE_LIST_OVERSCAN,
-        )
+        body.into_any_element()
     }
 
     fn render_file_manager_archive_header(

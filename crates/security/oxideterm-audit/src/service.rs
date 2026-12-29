@@ -46,7 +46,7 @@ use crate::model::PendingRecord;
 enum Request {
     RecordingSinkOpened,
     Record(PendingRecord),
-    Query(AuditQuery, Sender<Result<AuditPage, AuditError>>),
+    Query(Arc<AuditQuery>, Sender<Result<AuditPage, AuditError>>),
     Sessions(
         AuditSessionQuery,
         Sender<Result<AuditSessionPage, AuditError>>,
@@ -173,6 +173,13 @@ impl AuditClient {
         self.health.lock().unwrap_or_else(|e| e.into_inner()).status
     }
 
+    pub fn health_changes(&self, revisions: bool) -> async_channel::Receiver<()> {
+        self.health
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .subscribe(revisions)
+    }
+
     pub async fn list_recordings(
         &self,
         before: Option<(i64, String)>,
@@ -227,6 +234,10 @@ impl AuditClient {
     }
 
     pub async fn query(&self, query: AuditQuery) -> Result<AuditPage, AuditError> {
+        self.query_shared(Arc::new(query)).await
+    }
+
+    pub async fn query_shared(&self, query: Arc<AuditQuery>) -> Result<AuditPage, AuditError> {
         let (sender, receiver) = async_channel::bounded(1);
         self.sender
             .send(Box::new(Request::Query(query, sender)))
@@ -422,11 +433,11 @@ fn prepare_recordings(
     {
         let mut status = health.lock().unwrap_or_else(|e| e.into_inner());
         match result {
-            Ok(count) => status.status.expired += count as u64,
-            Err(error) => status.status.error = Some(error),
+            Ok(count) => status.change().expired += count as u64,
+            Err(error) => status.change().error = Some(error),
         }
         if let Err(error) = release {
-            status.status.error.get_or_insert(error);
+            status.change().error.get_or_insert(error);
         }
     }
     match policy.and_then(|policy| {
@@ -441,7 +452,7 @@ fn prepare_recordings(
             health
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .status
+                .change()
                 .error = Some(error);
             None
         }
@@ -466,15 +477,15 @@ fn run(
     }
     {
         let mut health = health.lock().unwrap_or_else(|e| e.into_inner());
-        health.status.ready = store.is_ok();
-        health.status.error = store.as_ref().err().copied();
+        health.change().ready = store.is_ok();
+        health.change().error = store.as_ref().err().copied();
     }
     if let Ok(store) = &mut store {
         let result = store.prune(crate::model::now_ms());
         let mut status = health.lock().unwrap_or_else(|e| e.into_inner());
         match result {
-            Ok(count) => status.status.expired = count as u64,
-            Err(error) => status.status.error = Some(error),
+            Ok(count) => status.change().expired = count as u64,
+            Err(error) => status.change().error = Some(error),
         }
     }
     let mut reader = None;
@@ -519,7 +530,7 @@ fn run(
                         health
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
-                            .status
+                            .change()
                             .error = Some(error);
                         indexing = false;
                     }
@@ -540,7 +551,7 @@ fn run(
                 lost += discard_at_shutdown(*pending);
             }
             let mut status = health.lock().unwrap_or_else(|e| e.into_inner());
-            status.status.error = Some(AuditError::Closed);
+            status.change().error = Some(AuditError::Closed);
             status.missed(AuditError::Closed, lost);
             break;
         }
@@ -557,8 +568,8 @@ fn run(
             }
             {
                 let mut status = health.lock().unwrap_or_else(|e| e.into_inner());
-                status.status.ready = store.is_ok();
-                status.status.error = store.as_ref().err().copied();
+                status.change().ready = store.is_ok();
+                status.change().error = store.as_ref().err().copied();
             }
             retry_delay = (retry_delay * 2).min(Duration::from_secs(30));
             retry_after = Instant::now() + retry_delay;
@@ -578,7 +589,7 @@ fn run(
                     health
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .status
+                        .change()
                         .error = Some(error)
                 }
             }
@@ -661,8 +672,9 @@ fn run(
                         let result = store.prune_batch(crate::model::now_ms());
                         let mut status = health.lock().unwrap_or_else(|e| e.into_inner());
                         match result {
-                            Ok(count) => status.status.expired += count as u64,
-                            Err(error) => status.status.error = Some(error),
+                            Ok(0) => {}
+                            Ok(count) => status.notify(false).expired += count as u64,
+                            Err(error) => status.change().error = Some(error),
                         }
                     }
                 }
@@ -703,13 +715,13 @@ fn run(
                     health
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .status
+                        .change()
                         .maintenance_revision += 1;
                     let removed = store.prune(crate::model::now_ms())?;
                     health
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .status
+                        .change()
                         .expired += removed as u64;
                     Ok(())
                 });
@@ -729,7 +741,7 @@ fn run(
                         health
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
-                            .status
+                            .change()
                             .error = Some(error);
                         result = result.and(Err(error));
                     }
@@ -759,7 +771,7 @@ fn run(
                     health
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .status
+                        .change()
                         .maintenance_revision += 1;
                     operation.summary(&format!("before_ms={before}, removed={count}"));
                 }
@@ -818,8 +830,8 @@ fn run(
                                 if count > 0 {
                                     let mut state =
                                         health.lock().unwrap_or_else(|e| e.into_inner());
-                                    state.status.revision += count as u64;
-                                    state.status.maintenance_revision += 1;
+                                    state.change().revision += count as u64;
+                                    state.change().maintenance_revision += 1;
                                 }
                             },
                         )
@@ -847,8 +859,8 @@ fn run(
                                 if count > 0 {
                                     let mut state =
                                         health.lock().unwrap_or_else(|e| e.into_inner());
-                                    state.status.revision += count as u64;
-                                    state.status.maintenance_revision += 1;
+                                    state.change().revision += count as u64;
+                                    state.change().maintenance_revision += 1;
                                 }
                             },
                         )
@@ -880,14 +892,14 @@ fn run(
                 health
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .status
+                    .change()
                     .revision += count as u64
             }
             Err(error) => {
                 health
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .status
+                    .change()
                     .error = Some(error)
             }
         }

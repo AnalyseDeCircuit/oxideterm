@@ -258,6 +258,10 @@ fn classify_disk(disk: &sysinfo::Disk) -> &'static str {
 }
 
 pub fn directory_stats(path: &Path) -> (u64, u64, u64) {
+    directory_stats_until(path, &|| false)
+}
+
+pub(crate) fn directory_stats_until(path: &Path, cancelled: &impl Fn() -> bool) -> (u64, u64, u64) {
     let mut files = 0;
     let mut dirs = 0;
     let mut size = 0;
@@ -265,12 +269,15 @@ pub fn directory_stats(path: &Path) -> (u64, u64, u64) {
         return (files, dirs, size);
     };
     for entry in entries.flatten() {
+        if cancelled() {
+            break;
+        }
         let Ok(metadata) = std::fs::symlink_metadata(entry.path()) else {
             continue;
         };
         if metadata.is_dir() {
             dirs += 1;
-            let nested = directory_stats(&entry.path());
+            let nested = directory_stats_until(&entry.path(), cancelled);
             files += nested.0;
             dirs += nested.1;
             size += nested.2;

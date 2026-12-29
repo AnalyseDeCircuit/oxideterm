@@ -1,11 +1,12 @@
 use super::*;
 use crate::bridge::knowledge::AiKnowledgeHost;
 use oxideterm_ai::RagDocumentResponse as Document;
+use parking_lot::Mutex;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::{
-        OnceLock,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Weak,
+        atomic::{AtomicBool, Ordering},
     },
 };
 
@@ -14,39 +15,68 @@ const BODY_BUDGET: usize = 64 * 1024 * 1024;
 struct Row {
     doc: Arc<Document>,
     title: String,
-    body: OnceLock<String>,
-    bytes: Arc<AtomicUsize>,
+    body: Mutex<Option<String>>,
 }
 
-impl Drop for Row {
-    fn drop(&mut self) {
-        if let Some(body) = self.body.get() {
-            self.bytes.fetch_sub(body.capacity(), Ordering::Relaxed);
-        }
-    }
+#[derive(Default)]
+struct BodyCache {
+    bytes: usize,
+    entries: VecDeque<(Weak<Row>, usize)>,
 }
 
 impl Row {
-    fn matches(&self, host: &dyn AiKnowledgeHost, terms: &[String]) -> Result<bool, String> {
+    fn cached_match(&self, terms: &[String]) -> Option<bool> {
         if terms.iter().all(|term| self.title.contains(term)) {
-            return Ok(true);
+            return Some(true);
         }
-        if let Some(body) = self.body.get() {
-            return Ok(matches_terms(&self.title, body, terms));
-        }
-        let body = host.get_document_content(&self.doc.id)?.to_lowercase();
+        self.body
+            .lock()
+            .as_ref()
+            .map(|body| matches_terms(&self.title, body, terms))
+    }
+
+    fn match_content(
+        self: &Arc<Self>,
+        body: String,
+        terms: &[String],
+        cache: &Mutex<BodyCache>,
+    ) -> bool {
+        let body = if body.is_ascii() {
+            let mut body = body;
+            body.make_ascii_lowercase();
+            body
+        } else {
+            body.to_lowercase()
+        };
         let found = matches_terms(&self.title, &body, terms);
-        let len = body.capacity();
-        if self
-            .bytes
-            .fetch_add(len, Ordering::Relaxed)
-            .saturating_add(len)
-            > BODY_BUDGET
-            || self.body.set(body).is_err()
-        {
-            self.bytes.fetch_sub(len, Ordering::Relaxed);
+        let len = body.capacity().max(1);
+        if len > BODY_BUDGET {
+            return found;
         }
-        Ok(found)
+        let mut cache = cache.lock();
+        if self.body.lock().is_some() {
+            return found;
+        }
+        // A broad scan must not evict the previous working set for every miss.
+        // Matching rows get priority because narrower queries revisit them.
+        while cache.bytes + len > BODY_BUDGET {
+            let Some((old, size)) = cache.entries.front() else {
+                break;
+            };
+            let size = *size;
+            if let Some(row) = old.upgrade() {
+                if !found {
+                    return false;
+                }
+                row.body.lock().take();
+            }
+            cache.bytes -= size;
+            cache.entries.pop_front();
+        }
+        cache.bytes += len;
+        cache.entries.push_back((Arc::downgrade(self), len));
+        *self.body.lock() = Some(body);
+        found
     }
 }
 
@@ -60,7 +90,7 @@ fn matches_terms(title: &str, body: &str, terms: &[String]) -> bool {
 pub(super) struct Index {
     rows: Vec<Arc<Row>>,
     positions: HashMap<String, usize>,
-    bytes: Arc<AtomicUsize>,
+    cache: Arc<Mutex<BodyCache>>,
 }
 
 impl Index {
@@ -72,8 +102,7 @@ impl Index {
         let row = Arc::new(Row {
             title: doc.title.to_lowercase(),
             doc,
-            body: OnceLock::new(),
-            bytes: self.bytes.clone(),
+            body: Mutex::default(),
         });
         if pos == self.rows.len() {
             self.rows.push(row);
@@ -109,7 +138,15 @@ impl KnowledgeNavigatorSnapshot {
         let terms: Vec<_> = query.split_whitespace().map(str::to_lowercase).collect();
         if let Some(doc) = single {
             let row = &self.index.rows[self.index.positions[&doc.id]];
-            if !row.matches(store, &terms)? {
+            let matches = match row.cached_match(&terms) {
+                Some(matches) => matches,
+                None => row.match_content(
+                    store.get_document_content(&doc.id)?,
+                    &terms,
+                    &self.index.cache,
+                ),
+            };
+            if !matches {
                 let index = &self.index;
                 let pos = index.positions[&doc.id];
                 if let Ok(i) = self
@@ -132,19 +169,49 @@ impl KnowledgeNavigatorSnapshot {
             } else {
                 self.index.rows.len()
             };
-            for i in 0..candidates {
-                let pos = if narrowed {
-                    self.index.positions[&self.documents[i].id]
-                } else {
-                    i
-                };
-                let row = &self.index.rows[pos];
+            for start in (0..candidates).step_by(64) {
                 if cancel.load(Ordering::Relaxed) {
                     return Err(String::new());
                 }
-                if row.matches(store, &terms)? {
-                    visible.push(row.doc.clone());
+                let mut batch = Vec::new();
+                let mut pending = Vec::new();
+                let mut ids = Vec::new();
+                for i in start..(start + 64).min(candidates) {
+                    let pos = if narrowed {
+                        self.index.positions[&self.documents[i].id]
+                    } else {
+                        i
+                    };
+                    let row = &self.index.rows[pos];
+                    match row.cached_match(&terms) {
+                        Some(false) => continue,
+                        Some(true) => batch.push((row, true)),
+                        None => {
+                            pending.push(batch.len());
+                            ids.push(row.doc.id.as_str());
+                            batch.push((row, false));
+                        }
+                    }
                 }
+                if !ids.is_empty() {
+                    store.visit_contents(&ids, &mut |i, body| {
+                        if cancel.load(Ordering::Relaxed) {
+                            return false;
+                        }
+                        let (row, found) = &mut batch[pending[i]];
+                        *found = row.match_content(body, &terms, &self.index.cache);
+                        true
+                    })?;
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err(String::new());
+                    }
+                }
+                visible.extend(
+                    batch
+                        .into_iter()
+                        .filter(|(_, found)| *found)
+                        .map(|(row, _)| row.doc.clone()),
+                );
             }
             self.documents = Arc::new(visible);
         }
@@ -171,7 +238,7 @@ impl KnowledgeNavigatorSnapshot {
                 return Err(String::new());
             }
             let docs = store.list_documents(&collection.id, None, None)?.documents;
-            index.bytes = self.index.bytes.clone();
+            index.cache = self.index.cache.clone();
             for doc in docs {
                 if cancel.load(Ordering::Relaxed) {
                     return Err(String::new());

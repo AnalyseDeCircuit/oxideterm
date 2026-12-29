@@ -669,7 +669,8 @@ impl CloudSyncRuntime<'_> {
     }
 
     pub fn finish_delivery_batch(&mut self, disconnected: bool, cx: &mut App) {
-        if disconnected {
+        // A delivered plan may already have started its commit or publication.
+        if disconnected && self.cloud_sync.read(cx).controller.delivery_rx.is_none() {
             self.cloud_sync.update(cx, |cloud_sync, _cx| {
                 cloud_sync.controller.active_action = None;
             });
@@ -699,9 +700,19 @@ impl CloudSyncRuntime<'_> {
                 });
                 match action.result {
                     Ok(plan) => self.receive_causal_plan(plan, automatic, cx),
-                    Err(error) => self.finish_cloud_sync_error("sync", error, cx),
+                    Err(error) => {
+                        self.cancel_causal_sync(cx);
+                        self.finish_cloud_sync_error("sync", error, cx)
+                    }
                 }
             }
+            CloudSyncDelivery::CausalPlanned(result) => match result {
+                Ok(plan) => self.commit_causal_plan(*plan, cx),
+                Err(error) => {
+                    self.cancel_causal_sync(cx);
+                    self.finish_cloud_sync_error("sync", error, cx);
+                }
+            },
             CloudSyncDelivery::CausalFinished(action) => {
                 self.cloud_sync.update(cx, |cloud_sync, _| {
                     cloud_sync

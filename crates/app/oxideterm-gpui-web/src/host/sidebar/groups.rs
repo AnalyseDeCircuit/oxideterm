@@ -42,9 +42,10 @@ impl Workspace {
             return;
         }
         let mut live = HashSet::new();
+        let nodes: HashSet<_> = self.sessions.values().map(|s| s.node.as_str()).collect();
         for profile in &self.catalog_data.items {
             if matches!(profile.target, SessionManagerOpenTarget::Connection(_))
-                && self.sessions.values().any(|s| s.node == profile.id())
+                && nodes.contains(profile.id())
             {
                 let host = profile.host.trim().to_lowercase();
                 live.insert(host_id(&host));
@@ -116,17 +117,16 @@ impl Workspace {
             .settings(cx)
             .sidebar_ui
             .session_sort_order;
-        let compare = |a: &str, b: &str, ready_a: bool, ready_b: bool| {
-            let names = || a.to_lowercase().cmp(&b.to_lowercase());
-            match order {
-                SessionSortOrder::NameAscending => names(),
-                SessionSortOrder::NameDescending => names().reverse(),
-                SessionSortOrder::ConnectedFirst => ready_b.cmp(&ready_a).then_with(names),
-                SessionSortOrder::Default => std::cmp::Ordering::Equal,
-            }
+        let key = |label: &str, connected: bool| {
+            (
+                order == SessionSortOrder::ConnectedFirst && !connected,
+                label.to_lowercase(),
+            )
         };
-        if order != SessionSortOrder::Default {
-            roots.sort_by(|a, b| compare(a.label(), b.label(), a.connected(), b.connected()));
+        if order == SessionSortOrder::NameDescending {
+            roots.sort_by_cached_key(|root| std::cmp::Reverse(root.label().to_lowercase()));
+        } else if order != SessionSortOrder::Default {
+            roots.sort_by_cached_key(|root| key(root.label(), root.connected()));
         }
         for root in roots {
             let mut host = match root {
@@ -153,15 +153,12 @@ impl Workspace {
             if !expanded {
                 continue;
             }
-            if order != SessionSortOrder::Default {
-                host.users.sort_by(|a, b| {
-                    compare(
-                        &a.label,
-                        &b.label,
-                        a.members.iter().any(|n| n.connected),
-                        b.members.iter().any(|n| n.connected),
-                    )
-                });
+            if order == SessionSortOrder::NameDescending {
+                host.users
+                    .sort_by_cached_key(|u| std::cmp::Reverse(u.label.to_lowercase()));
+            } else if order != SessionSortOrder::Default {
+                host.users
+                    .sort_by_cached_key(|u| key(&u.label, u.members.iter().any(|n| n.connected)));
             }
             let count = host.users.len();
             for (i, user) in host.users.into_iter().enumerate() {

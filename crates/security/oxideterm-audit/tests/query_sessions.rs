@@ -257,6 +257,22 @@ fn sessions_count_logical_operations_across_results_and_transports() {
     ] {
         store.append(&record).unwrap();
     }
+    let timed = AuditSessionQuery {
+        after_ms: Some(10),
+        until_ms: Some(13),
+        limit: 1,
+        ..Default::default()
+    };
+    let page = store.list_sessions(&timed).unwrap();
+    assert_eq!(page.sessions[0].session_id, "session-one");
+    let page = store
+        .list_sessions(&AuditSessionQuery {
+            before: page.next_cursor,
+            ..timed
+        })
+        .unwrap();
+    assert_eq!(page.sessions[0].session_id, "session-two");
+    assert_eq!(page.sessions[0].last_event_at_ms, 14);
     let first = store
         .list_sessions(&AuditSessionQuery {
             limit: 1,
@@ -404,6 +420,49 @@ fn service_reader_returns_sessions_after_queued_write() {
             .collect::<Vec<_>>(),
         [("queued-session", 1)]
     );
+    let query = std::sync::Arc::new(AuditQuery {
+        latest_only: true,
+        outcome: Some(AuditOutcome::Started),
+        limit: 1,
+        ..Default::default()
+    });
+    let read = || {
+        futures::executor::block_on(client.query_shared(query.clone()))
+            .unwrap()
+            .records
+    };
+    assert!(read().is_empty());
+    let hidden = client.health_changes(false);
+    let visible = client.health_changes(true);
+    hidden.try_recv().unwrap();
+    visible.try_recv().unwrap();
+    for (phase, time) in [(AuditPhase::Start, 21), (AuditPhase::Result, 22)] {
+        client
+            .record(event(
+                "next",
+                AuditCategory::Command,
+                "queued-session",
+                "next-operation",
+                phase,
+                time,
+                "transport",
+                None,
+            ))
+            .unwrap();
+        let records = read();
+        visible
+            .try_recv()
+            .expect("a visible session needs its revision");
+        assert!(
+            hidden.is_empty(),
+            "ordinary events must not wake a hidden view"
+        );
+        if phase == AuditPhase::Start {
+            assert_eq!(records[0].details.title.as_str(), "next");
+        } else {
+            assert!(records.is_empty(), "a result supersedes the cached start");
+        }
+    }
 }
 
 #[test]

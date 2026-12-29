@@ -237,6 +237,17 @@ impl CloudSyncBackend {
         let Some(value) = self.fetch_gist_value(config, secrets).await? else {
             return Ok(None);
         };
+        self.read_gist_file(config, secrets, relative_path, &value)
+            .await
+    }
+
+    pub(super) async fn read_gist_file(
+        &self,
+        config: &CloudSyncSettings,
+        secrets: &CloudSyncSecrets,
+        relative_path: &str,
+        value: &Value,
+    ) -> Result<Option<RemoteObject>> {
         let filename = gist_object_filename(config, relative_path);
         let Some(file) = value
             .get("files")
@@ -264,7 +275,7 @@ impl CloudSyncBackend {
         )?;
         Ok(Some(RemoteObject {
             bytes,
-            etag: gist_revision_from_response(&value),
+            etag: gist_revision_from_response(value),
             last_modified: value
                 .get("updated_at")
                 .and_then(Value::as_str)

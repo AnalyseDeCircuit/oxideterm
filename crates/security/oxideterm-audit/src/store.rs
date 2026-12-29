@@ -26,9 +26,26 @@ use zeroize::Zeroizing;
 const FORMAT_VERSION: i64 = 1;
 pub(crate) const MAX_RECORD_BYTES: usize = 64 * 1024;
 
+#[derive(Default)]
+struct EventMatches {
+    owner: std::sync::Weak<AuditQuery>,
+    epoch: i64,
+    high: i64,
+    sequences: Vec<i64>,
+}
+
+enum Scan<'a> {
+    All,
+    After(i64),
+    Matches(&'a [i64]),
+    Before(i64),
+}
+
 pub struct AuditStore {
     db: Connection,
     session_cache: std::cell::RefCell<sessions::SessionCache>,
+    event_matches: std::cell::RefCell<EventMatches>,
+    timed_sessions: std::cell::RefCell<Option<sessions::TimeWindow>>,
     cipher: XChaCha20Poly1305,
     key_id: String,
     index_key: Zeroizing<Vec<u8>>,
@@ -174,6 +191,8 @@ impl AuditStore {
         Ok(Self {
             db,
             session_cache: Default::default(),
+            event_matches: Default::default(),
+            timed_sessions: Default::default(),
             cipher,
             key_id,
             index_key,
@@ -193,6 +212,8 @@ impl AuditStore {
         Ok(Self {
             db,
             session_cache: Default::default(),
+            event_matches: Default::default(),
+            timed_sessions: Default::default(),
             cipher: self.cipher.clone(),
             key_id: self.key_id.clone(),
             index_key: self.index_key.clone(),
@@ -214,6 +235,8 @@ impl AuditStore {
         Ok(Self {
             db,
             session_cache: Default::default(),
+            event_matches: Default::default(),
+            timed_sessions: Default::default(),
             cipher: self.cipher.clone(),
             key_id: self.key_id.clone(),
             index_key: self.index_key.clone(),
@@ -442,6 +465,76 @@ impl AuditStore {
         Ok(true)
     }
 
+    fn history_version(&self) -> Result<(i64, i64), AuditError> {
+        self.db.query_row("SELECT revision,(SELECT coalesce(max(sequence),0) FROM audit_events) FROM audit_history_epoch WHERE id=1", [], |r| Ok((r.get(0)?,r.get(1)?))).map_err(|_|AuditError::Storage)
+    }
+
+    // Retain only sequence numbers, never query text or decrypted records. The
+    // weak owner makes a filter change an unconditional cache miss.
+    pub(crate) fn refresh_query(
+        &self,
+        query: &std::sync::Arc<AuditQuery>,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<AuditPage, AuditError> {
+        if query.before_sequence.is_some()
+            || (query.source.is_none()
+                && query.outcome.is_none()
+                && query.search.is_none()
+                && query.protocol.is_none()
+                && query.connection_id.is_none()
+                && query.local_account.is_none()
+                && query.remote_account.is_none())
+        {
+            return self.query_until_cancelled(query, cancelled);
+        }
+        let _snapshot = self.read_snapshot()?;
+        let (epoch, high) = self.history_version()?;
+        let owner = std::sync::Arc::downgrade(query);
+        let old = self.event_matches.take();
+        let limit = query.limit.clamp(1, 200);
+        let mut sequences = Vec::new();
+        let mut records = Vec::new();
+        let mut scan = |range| {
+            if cancelled() {
+                return Err(AuditError::Closed);
+            }
+            if sequences.len() <= limit {
+                self.scan_events(query, range, cancelled, |seq, record| {
+                    sequences.push(seq);
+                    if sequences.len() > limit {
+                        return Ok(false);
+                    }
+                    records.push(record);
+                    Ok(true)
+                })?;
+            }
+            Ok(())
+        };
+        if old.owner.ptr_eq(&owner) && old.epoch == epoch && old.high <= high {
+            scan(Scan::After(old.high))?;
+            // Recheck authentication and latest-operation fences on every hit.
+            if !old.sequences.is_empty() {
+                scan(Scan::Matches(&old.sequences))?;
+            }
+            if old.sequences.len() > limit {
+                scan(Scan::Before(old.sequences[limit]))?;
+            }
+        } else {
+            scan(Scan::All)?;
+        }
+        let next_cursor = (sequences.len() > limit).then(|| sequences[limit - 1]);
+        self.event_matches.replace(EventMatches {
+            owner,
+            epoch,
+            high,
+            sequences,
+        });
+        Ok(AuditPage {
+            records,
+            next_cursor,
+        })
+    }
+
     pub fn query(&self, query: &AuditQuery) -> Result<AuditPage, AuditError> {
         self.query_until_cancelled(query, &|| false)
     }
@@ -477,6 +570,16 @@ impl AuditStore {
         &self,
         query: &AuditQuery,
         cancelled: &impl Fn() -> bool,
+        visit: impl FnMut(i64, AuditRecord) -> Result<bool, AuditError>,
+    ) -> Result<(), AuditError> {
+        self.scan_events(query, Scan::All, cancelled, visit)
+    }
+
+    fn scan_events(
+        &self,
+        query: &AuditQuery,
+        range: Scan<'_>,
+        cancelled: &impl Fn() -> bool,
         mut visit: impl FnMut(i64, AuditRecord) -> Result<bool, AuditError>,
     ) -> Result<(), AuditError> {
         // Only fixed predicates are interpolated. Optional ORs prevent SQLite from seeking
@@ -490,6 +593,11 @@ impl AuditStore {
             sql.push_str(predicate);
             values.push(value);
         };
+        match range {
+            Scan::After(seq) => bind("sequence>?", seq.into()),
+            Scan::Before(seq) => bind("sequence<?", seq.into()),
+            _ => {}
+        }
         if let Some(category) = query.category {
             bind("category=?", category.key().to_owned().into());
         }
@@ -531,6 +639,16 @@ impl AuditStore {
                 values.push(ceiling.into());
             }
             sql.push_str("))");
+        }
+        if let Scan::Matches(ids) = range {
+            sql.push_str(" AND sequence IN (");
+            sql.push_str(
+                &std::iter::repeat_n("?", ids.len())
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
+            sql.push(')');
+            values.extend(ids.iter().copied().map(rusqlite::types::Value::Integer));
         }
         sql.push_str(" ORDER BY sequence DESC");
         let mut stmt = self

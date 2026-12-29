@@ -87,4 +87,4 @@ pub use preview::{
     read_local_preview, read_local_preview_range,
 };
 #[cfg(not(target_family = "wasm"))]
-pub use properties::local_file_properties;
+pub use properties::{local_file_properties, local_file_properties_until};

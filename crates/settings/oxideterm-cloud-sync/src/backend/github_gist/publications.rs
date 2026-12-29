@@ -8,8 +8,10 @@ impl CloudSyncBackend {
         &self,
         config: &CloudSyncSettings,
         secrets: &CloudSyncSecrets,
+        reads: &mut PublicationReads,
     ) -> Result<Vec<String>> {
-        let Some(gist) = self.fetch_gist_value(config, secrets).await? else {
+        reads.gist = self.fetch_gist_value(config, secrets).await?;
+        let Some(gist) = &reads.gist else {
             return Ok(Vec::new());
         };
         if gist.get("truncated").and_then(Value::as_bool) == Some(true) {

@@ -156,7 +156,7 @@ impl AuditRecord {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct AuditQuery {
     pub latest_only: bool,
     /// Exclusive snapshot fence, retained when pagination advances.

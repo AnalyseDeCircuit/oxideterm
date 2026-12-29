@@ -880,6 +880,7 @@ impl Recorder {
             self.last_prune = Instant::now();
             if let Ok(store) = store {
                 match store.prune_recordings(crate::model::now_ms()) {
+                    Ok(0) => {}
                     Ok(count) => {
                         if count == crate::store::PRUNE_BATCH_CHUNKS {
                             self.last_prune = Instant::now() - PRUNE_INTERVAL;
@@ -887,14 +888,14 @@ impl Recorder {
                         self.health
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
-                            .status
+                            .notify(false)
                             .expired += count as u64
                     }
                     Err(error) => {
                         self.health
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
-                            .status
+                            .change()
                             .error = Some(error)
                     }
                 }
@@ -927,7 +928,7 @@ impl Recorder {
                         self.health
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
-                            .status
+                            .notify(false)
                             .recording_revision += 1;
                         let _ = store.finish_recording(
                             &recording_id,
@@ -1136,7 +1137,7 @@ impl Recorder {
                     self.health
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .status
+                        .notify(false)
                         .recording_revision += 1;
                 }
                 Err(error) => {

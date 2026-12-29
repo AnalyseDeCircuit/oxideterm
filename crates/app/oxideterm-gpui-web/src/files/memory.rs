@@ -226,15 +226,17 @@ impl FileSystemBridge for MemoryFs {
         &self,
         path: &str,
         _: &App,
-    ) -> FileIo<Result<Vec<PathCompletionCandidate>, String>> {
+    ) -> FileIo<Result<oxideterm_local_files::PathCompletionIndex, String>> {
         FileIo::Ready(self.files.borrow().list(path).map(|rows| {
-            rows.into_iter()
-                .map(|(path, entry)| PathCompletionCandidate {
-                    name: name(path).into(),
-                    path: path.into(),
-                    is_directory: entry.data.is_none(),
-                })
-                .collect()
+            oxideterm_local_files::PathCompletionIndex::new(
+                rows.into_iter()
+                    .map(|(path, entry)| PathCompletionCandidate {
+                        name: name(path).into(),
+                        path: path.into(),
+                        is_directory: entry.data.is_none(),
+                    })
+                    .collect(),
+            )
         }))
     }
     fn mutate(

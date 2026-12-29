@@ -1584,11 +1584,11 @@ printf '%s\n' '{"protocolVersion":1,"requestId":"activate","payload":{"requestId
                 &mut runtime,
                 id.into(),
                 permissions.clone(),
-                Arc::new(move |sender, _, mut call, waiting| {
+                Arc::new(move |sender, _, mut call, context| {
                     assert_eq!(sender, id);
                     call.zeroize_args();
                     if id == "owner" {
-                        waiting(true);
+                        (context.on_waiting)(true);
                     }
                     // The process must see the first frame before authentication returns.
                     let deadline = Instant::now() + Duration::from_secs(3);
@@ -1597,7 +1597,7 @@ printf '%s\n' '{"protocolVersion":1,"requestId":"activate","payload":{"requestId
                         std::thread::sleep(Duration::from_millis(10));
                     }
                     if id == "owner" {
-                        waiting(false);
+                        (context.on_waiting)(false);
                     }
                     Some(PluginResponse::sensitive_ok(call.request_id, Value::Null))
                 }),

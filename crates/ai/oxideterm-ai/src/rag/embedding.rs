@@ -4,8 +4,7 @@
 use crate::rag::error::RagError;
 use crate::rag::store::RagStore;
 use crate::rag::types::EmbeddingRecord;
-use std::collections::HashSet;
-use tracing::{debug, warn};
+use tracing::warn;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Vector Search
@@ -34,82 +33,44 @@ pub fn search_vector(
     if query_vector.is_empty() {
         return Ok(Vec::new());
     }
-
-    // Match BM25 semantics: an empty collection filter means search across all collections.
-    let chunk_ids = if collection_ids.is_empty() {
-        let all_collection_ids = store.get_all_collection_ids()?;
-        store.get_chunk_ids_in_collections(&all_collection_ids)?
-    } else {
-        store.get_chunk_ids_in_collections(collection_ids)?
-    };
-    if chunk_ids.is_empty() {
+    if top_k == 0 {
         return Ok(Vec::new());
     }
-
-    // Try HNSW path first
-    if let Some(index) = store.ensure_hnsw_loaded()? {
-        if index.is_compatible(query_vector.len()) {
-            let allowed: HashSet<String> = chunk_ids.iter().cloned().collect();
-            let results = index.search(query_vector, top_k, Some(&allowed));
-            debug!(
-                "HNSW search returned {} results (allowed set: {}, top_k: {})",
-                results.len(),
-                allowed.len(),
-                top_k
-            );
-            if !results.is_empty() {
-                return Ok(results);
-            }
-            // If HNSW returned nothing (all filtered out), fall through to brute-force
+    if let Some(index) = store.ensure_hnsw_loaded()?
+        && index.is_compatible(query_vector.len())
+    {
+        let hits = store.indexed_hits(&index, query_vector, collection_ids, top_k)?;
+        if !hits.is_empty() {
+            return Ok(hits);
         }
     }
-
-    // Brute-force fallback
-    search_vector_bruteforce(store, query_vector, &chunk_ids, top_k)
-}
-
-/// Brute-force cosine similarity scan (original O(n) path).
-fn search_vector_bruteforce(
-    store: &RagStore,
-    query_vector: &[f32],
-    chunk_ids: &[String],
-    top_k: usize,
-) -> Result<Vec<VectorHit>, RagError> {
-    // Fetch embeddings for these chunks
-    let embeddings = store.get_embeddings_for_chunks(chunk_ids)?;
-    if embeddings.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    // Pre-compute query norm
     let query_norm = l2_norm(query_vector);
     if query_norm == 0.0 {
         return Ok(Vec::new());
     }
 
-    // Score each embedding
-    let mut hits: Vec<VectorHit> = embeddings
-        .iter()
-        .filter_map(|emb| {
-            if emb.vector.len() != query_vector.len() {
-                return None; // dimension mismatch
+    // Keep equal scores in traversal order, as in the original stable full sort.
+    let mut hits = Vec::<VectorHit>::new();
+    store.visit_embeddings(collection_ids, |emb| {
+        if emb.vector.len() != query_vector.len() {
+            return;
+        }
+        let score = cosine_similarity(query_vector, &emb.vector, query_norm);
+        let at = hits
+            .partition_point(|hit| hit.score.partial_cmp(&score) != Some(std::cmp::Ordering::Less));
+        if at < top_k {
+            if hits.len() == top_k {
+                hits.pop();
             }
-            let score = cosine_similarity(query_vector, &emb.vector, query_norm);
-            Some(VectorHit {
-                chunk_id: emb.chunk_id.clone(),
-                score,
-            })
-        })
-        .collect();
-
-    // Sort descending by score
-    hits.sort_by(|a, b| {
-        b.score
-            .partial_cmp(&a.score)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    hits.truncate(top_k);
-
+            hits.insert(
+                at,
+                VectorHit {
+                    chunk_id: emb.chunk_id,
+                    score,
+                },
+            );
+        }
+    })?;
     Ok(hits)
 }
 

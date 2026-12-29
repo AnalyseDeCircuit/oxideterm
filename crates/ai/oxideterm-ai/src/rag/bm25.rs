@@ -132,19 +132,20 @@ pub fn search_bm25(
         },
     )?;
 
-    // Sort by score descending
-    let mut hits: Vec<Bm25Hit> = scores
+    let mut hits: Vec<_> = scores
         .into_iter()
         .map(|(chunk_id, score)| Bm25Hit { chunk_id, score })
+        .enumerate()
         .collect();
-    hits.sort_by(|a, b| {
-        b.score
-            .partial_cmp(&a.score)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    hits.truncate(top_k);
-
-    Ok(hits)
+    let order = |(i, a): &(usize, Bm25Hit), (j, b): &(usize, Bm25Hit)| {
+        b.score.total_cmp(&a.score).then(i.cmp(j))
+    };
+    if hits.len() > top_k {
+        hits.select_nth_unstable_by(top_k, order);
+        hits.truncate(top_k);
+    }
+    hits.sort_unstable_by(order);
+    Ok(hits.into_iter().map(|(_, hit)| hit).collect())
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

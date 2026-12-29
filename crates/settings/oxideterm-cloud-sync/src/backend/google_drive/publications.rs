@@ -20,6 +20,7 @@ impl CloudSyncBackend {
         &self,
         config: &CloudSyncSettings,
         secrets: &CloudSyncSecrets,
+        reads: &mut PublicationReads,
     ) -> Result<Vec<String>> {
         let prefix = google_drive_scoped_object_name(config, "sync-v3/");
         let mut token = None::<String>;
@@ -27,7 +28,7 @@ impl CloudSyncBackend {
         let mut paths = Vec::new();
         loop {
             let query = format!(
-                "name contains {} and trashed = false",
+                "name contains {} and 'appDataFolder' in parents and trashed = false",
                 google_drive_query_literal(&prefix)
             );
             let mut request = self
@@ -36,7 +37,10 @@ impl CloudSyncBackend {
                 .headers(google_drive_headers(secrets)?)
                 .query(&[
                     ("spaces", "appDataFolder"),
-                    ("fields", "nextPageToken,files(name)"),
+                    (
+                        "fields",
+                        "nextPageToken,files(id,name,headRevisionId,modifiedTime,mimeType)",
+                    ),
                     ("pageSize", "1000"),
                     ("q", &query),
                 ]);
@@ -61,7 +65,10 @@ impl CloudSyncBackend {
                     .and_then(Value::as_str)
                     .and_then(|name| name.strip_prefix(&prefix))
                 {
-                    paths.push(format!("sync-v3/{}", path.replacen("__", "/", 1)));
+                    let path = format!("sync-v3/{}", path.replacen("__", "/", 1));
+                    let metadata: GoogleDriveFile = serde_json::from_value(file.clone())?;
+                    reads.drive.entry(path.clone()).or_insert(metadata);
+                    paths.push(path);
                 }
             }
             let Some(next) = value

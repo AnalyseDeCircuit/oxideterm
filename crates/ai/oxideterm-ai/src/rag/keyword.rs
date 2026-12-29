@@ -371,11 +371,17 @@ pub fn search_documents<'a>(
             }
         }
     }
-    matches.sort_by(|a, b| {
+    let order = |a: &(f64, &DocumentResponse, &DocChunk),
+                 b: &(f64, &DocumentResponse, &DocChunk)| {
         b.0.total_cmp(&a.0)
             .then_with(|| a.1.id.cmp(&b.1.id))
             .then_with(|| a.2.offset.cmp(&b.2.offset))
-    });
+    };
+    if matches.len() > top_k {
+        matches.select_nth_unstable_by(top_k, order);
+        matches.truncate(top_k);
+    }
+    matches.sort_by(order);
     Ok(matches
         .into_iter()
         .take(top_k)

@@ -593,7 +593,7 @@ impl FileManagerView {
                 let entries = entries.unwrap_or_default();
                 state
                     .path_completion
-                    .apply_entries(generation, &parent_path, entries);
+                    .apply_index(generation, &parent_path, || entries);
                 cx.notify();
             });
         });
@@ -789,6 +789,7 @@ impl FileManagerView {
                 file_manager.sort_field = field;
                 file_manager.sort_direction = LocalSortDirection::Asc;
             }
+            file_manager.schedule_sort(cx);
             cx.notify();
         });
     }
@@ -865,7 +866,16 @@ impl FileManagerView {
             file_manager.properties_checksum = None;
             file_manager.properties_checksum_loading = false;
             file_manager.properties_checksum_task = None;
+            let work = file_manager.fs.property_details(&entry, cx);
             file_manager.dialog = Some(FileManagerDialog::Properties { entry, details });
+            file_manager.properties_task = work.and_then(|work| {
+                work.deliver(file_manager, cx, |state, result, cx| {
+                    if let Some(FileManagerDialog::Properties { details, .. }) = &mut state.dialog {
+                        *details = result;
+                        cx.notify();
+                    }
+                })
+            });
             file_manager.dialog_presence.reopen();
             file_manager.focused_dialog_footer_action = None;
             file_manager.clear_context_menu_immediately();
@@ -994,9 +1004,6 @@ impl FileManagerView {
                 self.load_file_manager_stream_page(0, cx);
             }
             _ => {}
-        }
-        if let LocalPreview::Archive { info } = &preview {
-            self.sync_file_manager_archive_entry_list_state(&info.entries, cx);
         }
         let preview_metadata = self.file_manager.read(cx).fs.metadata(&entry.path);
         self.file_manager.update(cx, |file_manager, cx| {

@@ -8,7 +8,7 @@ use crate::rag::hnsw::{HnswLoadOutcome, PersistedHnswIndex, hnsw_index_path};
 use crate::rag::types::*;
 use members::MEMBERS;
 use redb::{Database, ReadableTable, ReadableTableMetadata, TableDefinition};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 #[cfg(test)]
 use std::sync::atomic::AtomicBool;
@@ -149,7 +149,14 @@ impl HnswRuntime {
     }
 }
 
+struct SearchMembers {
+    revision: u64,
+    collections: Vec<String>,
+    ids: Arc<HashSet<String>>,
+}
+
 pub struct RagStore {
+    search_members: Arc<Mutex<Option<SearchMembers>>>,
     db: Arc<Database>,
     data_dir: PathBuf,
     hnsw_index: Arc<HnswRuntime>,
@@ -184,6 +191,7 @@ impl Clone for RagStore {
             data_dir: self.data_dir.clone(),
             hnsw_index: self.hnsw_index.clone(),
             hnsw_coordinator: self.hnsw_coordinator.clone(),
+            search_members: self.search_members.clone(),
             bm25_index: self.bm25_index.clone(),
             collection_stats_revision: self.collection_stats_revision.clone(),
         }
@@ -283,6 +291,7 @@ impl RagStore {
             data_dir: data_dir.to_path_buf(),
             hnsw_index: Arc::new(HnswRuntime::new()),
             hnsw_coordinator: Default::default(),
+            search_members: Default::default(),
             bm25_index: Arc::new(Bm25Runtime::new()),
             collection_stats_revision: Arc::new(AtomicU64::new(0)),
         };
@@ -901,6 +910,90 @@ impl RagStore {
         Ok(all_chunk_ids)
     }
 
+    // Both retrieval paths must see membership at the revision of their own read snapshot.
+    fn search_members(
+        &self,
+        txn: &redb::ReadTransaction,
+        collections: &[String],
+    ) -> Result<Arc<HashSet<String>>, RagError> {
+        if collections.is_empty() {
+            return Ok(Arc::default());
+        }
+        let meta = txn.open_table(BM25_META_TABLE)?;
+        let revision = meta
+            .get(BM25_CONTENT_REVISION_KEY)?
+            .map(|row| rmp_serde::from_slice::<u64>(row.value()))
+            .transpose()?
+            .unwrap_or_default();
+        if let Some(entry) = lock_with_diagnostics(&self.search_members, "search.members")?.as_ref()
+            && entry.revision == revision
+            && entry.collections == collections
+        {
+            return Ok(entry.ids.clone());
+        }
+        let ids: Arc<HashSet<_>> =
+            Arc::new(Self::chunk_ids_in(txn, collections)?.into_iter().collect());
+        *lock_with_diagnostics(&self.search_members, "search.members")? = Some(SearchMembers {
+            revision,
+            collections: collections.to_vec(),
+            ids: ids.clone(),
+        });
+        Ok(ids)
+    }
+
+    pub(super) fn indexed_hits(
+        &self,
+        index: &PersistedHnswIndex,
+        query: &[f32],
+        collections: &[String],
+        top_k: usize,
+    ) -> Result<Vec<super::embedding::VectorHit>, RagError> {
+        let txn = self.db.begin_read()?;
+        let allowed = self.search_members(&txn, collections)?;
+        let hits = index.search(query, top_k, (!collections.is_empty()).then_some(&*allowed));
+        // A saved index may outlive deleted chunks. Never return orphaned hits.
+        let chunks = txn.open_table(DOC_CHUNKS_TABLE)?;
+        for hit in &hits {
+            if chunks.get(hit.chunk_id.as_str())?.is_none() {
+                return Ok(Vec::new());
+            }
+        }
+        Ok(hits)
+    }
+
+    pub(super) fn visit_embeddings(
+        &self,
+        collections: &[String],
+        mut visit: impl FnMut(EmbeddingRecord),
+    ) -> Result<(), RagError> {
+        let txn = self.db.begin_read()?;
+        let members = txn.open_table(MEMBERS)?;
+        let chunks = txn.open_table(DOC_CHUNK_INDEX_TABLE)?;
+        let embeddings = txn.open_table(EMBEDDINGS_TABLE)?;
+        let mut scan = |id: &str| -> Result<(), RagError> {
+            for row in members.range((id, 0)..=(id, u64::MAX))? {
+                let (_, doc) = row?;
+                if let Some(ids) = chunks.get(doc.value())? {
+                    for chunk in rmp_serde::from_slice::<Vec<String>>(ids.value())? {
+                        if let Some(value) = embeddings.get(chunk.as_str())? {
+                            visit(rmp_serde::from_slice(value.value())?);
+                        }
+                    }
+                }
+            }
+            Ok(())
+        };
+        if collections.is_empty() {
+            for row in txn.open_table(COLLECTIONS_TABLE)?.iter()? {
+                scan(row?.0.value())?;
+            }
+        } else {
+            for id in collections {
+                scan(id)?;
+            }
+        }
+        Ok(())
+    }
     // ═══════════════════════════════════════════════════════════════════════
     // Embeddings
     // ═══════════════════════════════════════════════════════════════════════
@@ -1299,11 +1392,7 @@ impl RagStore {
         if stats.doc_count == 0 || stats.avg_dl <= 0.0 {
             return Ok(());
         }
-        let allowed = if collections.is_empty() {
-            std::collections::HashSet::new()
-        } else {
-            Self::chunk_ids_in(&txn, collections)?.into_iter().collect()
-        };
+        let allowed = self.search_members(&txn, collections)?;
         let postings = txn.open_table(BM25_POSTINGS_TABLE)?;
         for term in terms {
             if let Some(row) = postings.get(term.as_str())? {
@@ -1475,21 +1564,36 @@ impl RagStore {
     // Raw Document Content
     // ═══════════════════════════════════════════════════════════════════════
 
-    /// Retrieve the original raw content of a document.
-    pub fn get_raw_content(&self, doc_id: &str) -> Result<Option<String>, RagError> {
+    pub fn visit_raw_contents(
+        &self,
+        ids: &[&str],
+        mut visit: impl FnMut(usize, Option<String>) -> bool,
+    ) -> Result<(), RagError> {
         let txn = self.db.begin_read()?;
         let t = txn.open_table(DOC_RAW_CONTENT_TABLE)?;
-        match t.get(doc_id)? {
-            Some(guard) => {
-                let bytes = Self::decompress_bytes(guard.value())?;
-                Ok(Some(
-                    String::from_utf8(bytes).map_err(|e| RagError::Serialization(e.to_string()))?,
-                ))
+        for (i, &id) in ids.iter().enumerate() {
+            let content = match t.get(id)? {
+                Some(guard) => Some(
+                    String::from_utf8(Self::decompress_bytes(guard.value())?)
+                        .map_err(|e| RagError::Serialization(e.to_string()))?,
+                ),
+                None => None,
+            };
+            if !visit(i, content) {
+                break;
             }
-            None => Ok(None),
         }
+        Ok(())
     }
 
+    pub fn get_raw_content(&self, doc_id: &str) -> Result<Option<String>, RagError> {
+        let mut body = None;
+        self.visit_raw_contents(&[doc_id], |_, content| {
+            body = content;
+            true
+        })?;
+        Ok(body)
+    }
     /// Update a document's content: replace raw content, re-chunk, and update metadata.
     /// Returns the updated metadata. Caller is responsible for BM25 re-indexing.
     /// If `expected_version` is Some, performs optimistic locking check.

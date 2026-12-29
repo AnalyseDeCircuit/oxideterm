@@ -61,7 +61,7 @@ pub struct PreparedSync {
     _permit: CloudSyncOperationPermit,
     store: ReplicaStore,
     local: LocalReplica,
-    remote: Vec<PublishedReplica>,
+    remote: Option<crate::sync_v3::ReplicaSnapshot>,
     observed: Vec<PublicationId>,
     upgrade: Option<crate::sync_v3::ReplicaSnapshot>,
     backend: CloudSyncBackend,
@@ -199,10 +199,13 @@ impl CloudSyncOperationService {
 
         let new_gist = settings.backend_type == BackendType::GithubGist
             && settings.git_repository.trim().is_empty();
+        let mut reads = crate::backend::PublicationReads::default();
         let publications = if new_gist {
             Vec::new()
         } else {
-            self.backend.list_publications(&settings, &secrets).await?
+            self.backend
+                .list_for_read(&settings, &secrets, &mut reads)
+                .await?
         };
         let upgrade = if !new_gist
             && publications.is_empty()
@@ -234,7 +237,7 @@ impl CloudSyncOperationService {
         let password =
             required_sync_password(secrets.sync_password.as_deref().map(String::as_str))?;
         let mut decryption = OxideBatchDecryptionContext::new(password)?;
-        let mut remote = Vec::new();
+        let mut remote = SyncReplica::new(local.writer);
         let mut observed = Vec::new();
         for id in latest {
             if let Some(previous) = local.observed.get(&id.writer) {
@@ -250,23 +253,36 @@ impl CloudSyncOperationService {
                     "Cloud sync writer identity is already used by another copy of this data directory"
                 );
             }
-            let object = self
-                .backend
-                .read_remote_object(&settings, &secrets, &id.path())
-                .await?
-                .context("Published cloud sync snapshot is missing")?;
-            remote.push(PublishedReplica::decode(
-                &id,
-                &object.bytes,
-                &mut decryption,
-            )?);
             observed.push(id);
+        }
+        // Keep at most two network reads in flight. Decode and merge in canonical
+        // writer order, sharing only this operation's decryption context.
+        for pair in observed.chunks(2) {
+            let first = self
+                .backend
+                .read_listed(&settings, &secrets, &reads, &pair[0]);
+            let second = async {
+                match pair.get(1) {
+                    Some(id) => self
+                        .backend
+                        .read_listed(&settings, &secrets, &reads, id)
+                        .await
+                        .map(Some),
+                    None => Ok(None),
+                }
+            };
+            let (first, second) = tokio::try_join!(first, second)?;
+            for (id, object) in pair.iter().zip(std::iter::once(first).chain(second)) {
+                remote.merge(
+                    PublishedReplica::decode(id, &object.bytes, &mut decryption)?.snapshot,
+                )?;
+            }
         }
         Ok(PreparedSync {
             _permit: permit,
             store,
             local,
-            remote,
+            remote: (!observed.is_empty()).then(|| remote.snapshot()),
             upgrade,
             observed,
             backend: self.backend.clone(),
@@ -320,14 +336,14 @@ impl PreparedSync {
     }
 
     pub fn has_remote(&self) -> bool {
-        !self.remote.is_empty() || self.upgrade.is_some()
+        self.remote.is_some() || self.upgrade.is_some()
     }
 
     fn remote_replica(&self) -> Result<SyncReplica> {
-        let mut replica = SyncReplica::new(self.local.writer);
-        for remote in &self.remote {
-            replica.merge(remote.snapshot.clone())?;
-        }
+        let mut replica = match &self.remote {
+            Some(remote) => SyncReplica::load(remote.clone(), self.local.writer)?,
+            None => SyncReplica::new(self.local.writer),
+        };
         if let Some(upgrade) = &self.upgrade {
             replica.merge(upgrade.clone())?;
         }
@@ -336,7 +352,7 @@ impl PreparedSync {
 
     fn planned_replica(&self, values: &SyncValues, mut remote: SyncReplica) -> Result<SyncReplica> {
         if self.direction == SyncDirection::Download {
-            if self.remote.is_empty() && self.upgrade.is_none() {
+            if self.remote.is_none() && self.upgrade.is_none() {
                 bail!("sync_remote_empty");
             }
             for (conflict, index) in &self.resolutions {
@@ -553,7 +569,7 @@ impl PreparedSync {
         Ok(())
     }
     pub fn apply(
-        self,
+        mut self,
         connections: &mut ConnectionStore,
         forwards: &ForwardingRegistry,
         settings_store: &mut SettingsStore,
@@ -567,11 +583,19 @@ impl PreparedSync {
             &self.scope,
             &self.filter,
         )?;
+        self.preview_values = current.values.clone();
+        self.plan_apply()?
+            .commit_current(current, connections, forwards, settings_store)?
+            .finish()
+    }
+
+    pub fn plan_apply(self) -> Result<SyncApplyPlan> {
+        let values = &self.preview_values;
         let upgraded = self.upgrade.is_some();
         let first_sync = self.first_sync();
-        let mut replica = self.planned_replica(&current.values, self.remote_replica()?)?;
+        let mut replica = self.planned_replica(values, self.remote_replica()?)?;
         let resources = replica.resources()?;
-        let mut desired = replica.materialize(&current.values, &resources)?;
+        let mut desired = replica.materialize(values, &resources)?;
         let selected = ConfigurationView::select_values(
             &desired,
             resources.into_iter(),
@@ -583,15 +607,13 @@ impl PreparedSync {
             selected.contains(&field.resource) && field_enabled(field, &self.scope)
         });
         desired.extend(
-            current
-                .values
+            values
                 .iter()
                 .filter(|(field, _)| {
                     !selected.contains(&field.resource) && field_enabled(field, &self.scope)
                 })
                 .map(|(field, value)| (field.clone(), value.clone())),
         );
-        let changed = desired != current.values;
         let conflicts = replica
             .conflicts()?
             .into_iter()
@@ -618,19 +640,99 @@ impl PreparedSync {
             combined.replace_fields(&desired, &fields)?;
             replica = combined;
         }
-        let advance = |mut next: LocalReplica| {
-            next.legacy_imported |= upgraded;
-            next.observed
-                .extend(self.observed.into_iter().map(|id| (id.writer, id)));
-            next.snapshot = replica.snapshot();
-            update_effective(&mut next.effective, &desired, &selected, &self.scope);
-            // Legacy cloud data still needs a later normal sync to publish its converted history.
-            if self.direction == SyncDirection::Download && first_sync && !upgraded {
-                next.accept_download();
-            }
-            next
-        };
-        let next;
+        let mut next = self.local.clone();
+        next.legacy_imported |= upgraded;
+        next.observed
+            .extend(self.observed.iter().cloned().map(|id| (id.writer, id)));
+        next.snapshot = replica.snapshot();
+        update_effective(&mut next.effective, &desired, &selected, &self.scope);
+        // Legacy cloud data still needs a later normal sync to publish its converted history.
+        if self.direction == SyncDirection::Download && first_sync && !upgraded {
+            next.accept_download();
+        }
+
+        let encoded = self.store.encode_record(&next)?;
+        Ok(SyncApplyPlan {
+            prepared: self,
+            next,
+            encoded,
+            desired,
+            conflicts,
+        })
+    }
+}
+
+pub struct SyncApplyPlan {
+    prepared: PreparedSync,
+    next: LocalReplica,
+    encoded: Vec<u8>,
+    desired: SyncValues,
+    conflicts: Vec<SyncConflict>,
+}
+
+impl std::fmt::Debug for SyncApplyPlan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SyncApplyPlan").finish_non_exhaustive()
+    }
+}
+
+pub enum ApplyDecision {
+    Replan(PreparedSync),
+    Committed(SyncCommit),
+}
+
+pub struct SyncCommit {
+    applied: AppliedSync,
+    baseline: Option<Vec<u8>>,
+}
+
+impl SyncCommit {
+    pub fn finish(self) -> Result<AppliedSync> {
+        if let Some(encoded) = self.baseline {
+            self.applied.store.persist_encoded(&encoded)?;
+        }
+        Ok(self.applied)
+    }
+}
+
+impl SyncApplyPlan {
+    pub fn commit(
+        mut self,
+        connections: &mut ConnectionStore,
+        forwards: &ForwardingRegistry,
+        settings: &mut SettingsStore,
+    ) -> Result<ApplyDecision> {
+        let current = collect(
+            connections,
+            forwards,
+            settings,
+            &self.prepared.scope,
+            &self.prepared.filter,
+        )?;
+        // Originals always come from the owner, even if only excluded fields changed.
+        if current.values != self.prepared.preview_values {
+            self.prepared.preview_values = current.values;
+            return Ok(ApplyDecision::Replan(self.prepared));
+        }
+        self.commit_current(current, connections, forwards, settings)
+            .map(ApplyDecision::Committed)
+    }
+
+    fn commit_current(
+        self,
+        current: ConfigurationView,
+        connections: &mut ConnectionStore,
+        forwards: &ForwardingRegistry,
+        settings_store: &mut SettingsStore,
+    ) -> Result<SyncCommit> {
+        let Self {
+            prepared: plan,
+            next,
+            encoded,
+            desired,
+            conflicts,
+        } = self;
+        let changed = desired != current.values;
         let mut cleanup_pending = false;
         if changed {
             // All decoding and domain-independent validation precede checkpointing.
@@ -680,13 +782,12 @@ impl PreparedSync {
                 );
             }
             let mut journal = RecoveryJournal::begin(
-                &self.store,
-                &self.local,
+                &plan.store,
+                &plan.local,
                 connections,
                 forwards,
                 settings_store,
             )?;
-            next = advance(self.local);
             let audit = oxideterm_audit::AuditOperation::begin(
                 oxideterm_audit::AuditCategory::Configuration,
                 "cloud_sync_apply",
@@ -694,10 +795,10 @@ impl PreparedSync {
                 Some("causal"),
             );
             let result = (|| -> Result<()> {
-                journal.checkpoint_auxiliary(&self.store, &auxiliary)?;
+                journal.checkpoint_auxiliary(&plan.store, &auxiliary)?;
                 for key in managed {
                     if let Some(old) = connections.prepare_managed_key_sync(key, |reference| {
-                        journal.record_managed_creation(&self.store, reference)
+                        journal.record_managed_creation(&plan.store, reference)
                     })? {
                         journal.defer_managed_cleanup(old);
                     }
@@ -716,14 +817,14 @@ impl PreparedSync {
                     plugins,
                 )
                 .map_err(anyhow::Error::msg)?;
-                let credential_cleanup = if self.scope.sync_sensitive_credentials {
+                let credential_cleanup = if plan.scope.sync_sensitive_credentials {
                     let selection = crate::credentials::credential_selection(
                         connections,
-                        &self.scope,
-                        &self.filter,
+                        &plan.scope,
+                        &plan.filter,
                     );
                     let mut privilege_owners = selection.connection_ids.clone();
-                    if self.scope.sync_connections && self.filter.connection_ids.is_none() {
+                    if plan.scope.sync_connections && plan.filter.connection_ids.is_none() {
                         privilege_owners.insert(
                             oxideterm_connections::SSH_COMMON_PRIVILEGE_SCOPE_ID.to_string(),
                         );
@@ -731,7 +832,7 @@ impl PreparedSync {
                     let stale = connections.prepare_privilege_sync(
                         privileges,
                         &privilege_owners,
-                        |reference| journal.record_privilege_creation(&self.store, reference),
+                        |reference| journal.record_privilege_creation(&plan.store, reference),
                     )?;
                     journal.defer_privilege_cleanup(stale);
                     let mut proxy = crate::credentials::global_proxy(settings_store.settings());
@@ -739,7 +840,7 @@ impl PreparedSync {
                         &credentials,
                         &selection,
                         &mut proxy,
-                        |reference| journal.record_credential_creation(&self.store, reference),
+                        |reference| journal.record_credential_creation(&plan.store, reference),
                     )?;
                     let mut settings = settings_store.settings().clone();
                     crate::credentials::apply_global_proxy_reference(&mut settings, proxy.as_ref());
@@ -751,7 +852,7 @@ impl PreparedSync {
                 };
                 crate::sync_v3::auxiliary_secrets::apply(&auxiliary)?;
                 let cleanup = connections.commit_prepared_saved_connections_snapshot(prepared)?;
-                journal.commit(&self.store, &next, Some(cleanup), credential_cleanup)?;
+                journal.commit_encoded(&plan.store, &encoded, Some(cleanup), credential_cleanup)?;
                 Ok(())
             })();
             audit.result(&result);
@@ -759,43 +860,43 @@ impl PreparedSync {
                 zeroize::Zeroize::zeroize(&mut secret.secret);
             }
             if let Err(error) = result {
-                RecoveryJournal::recover(&self.store, connections, forwards, settings_store)
+                RecoveryJournal::recover(&plan.store, connections, forwards, settings_store)
                     .context("Cloud sync apply failed and recovery remains pending")?;
                 return Err(error);
             }
             cleanup_pending =
-                RecoveryJournal::recover(&self.store, connections, forwards, settings_store)
+                RecoveryJournal::recover(&plan.store, connections, forwards, settings_store)
                     .is_err();
-        } else {
-            next = advance(self.local);
-            self.store.save(&next)?;
         }
         let mut local_snapshot =
             build_local_snapshot(connections, forwards, settings_store, None, None)?;
-        local_snapshot.scope = self.scope.clone();
+        local_snapshot.scope = plan.scope.clone();
         local_snapshot.dirty.current_state =
-            crate::build_structured_local_state(&local_snapshot.metadata, &self.scope);
+            crate::build_structured_local_state(&local_snapshot.metadata, &plan.scope);
         let publication_pending = next.needs_publication();
-        Ok(AppliedSync {
-            _permit: self._permit,
-            store: self.store,
-            local: next,
-            backend: self.backend,
-            settings: self.settings,
-            secrets: self.secrets,
-            direction: self.direction,
-            outcome: SyncOutcome {
-                switched_settings: None,
-                applied: changed,
-                published: false,
-                downloaded: false,
-                publication_pending,
-                recovered: self.recovered,
-                cleanup_pending,
-                publication: None,
-                created_remote_id: None,
-                local_snapshot,
-                conflicts,
+        Ok(SyncCommit {
+            baseline: (!changed).then_some(encoded),
+            applied: AppliedSync {
+                _permit: plan._permit,
+                store: plan.store,
+                local: next,
+                backend: plan.backend,
+                settings: plan.settings,
+                secrets: plan.secrets,
+                direction: plan.direction,
+                outcome: SyncOutcome {
+                    switched_settings: None,
+                    applied: changed,
+                    published: false,
+                    downloaded: false,
+                    publication_pending,
+                    recovered: plan.recovered,
+                    cleanup_pending,
+                    publication: None,
+                    created_remote_id: None,
+                    local_snapshot,
+                    conflicts,
+                },
             },
         })
     }
@@ -1195,7 +1296,7 @@ mod tests {
                     .unwrap(),
                 store,
                 local,
-                remote: vec![published],
+                remote: Some(published.snapshot),
                 observed: vec![id],
                 upgrade: None,
                 backend: service.backend,
@@ -1388,7 +1489,7 @@ mod tests {
                 .unwrap(),
             store,
             local,
-            remote: vec![published],
+            remote: Some(published.snapshot),
             upgrade: None,
             observed: vec![id],
             backend: service.backend,
@@ -1561,7 +1662,8 @@ mod tests {
         let prepared =
             prepared_publication(store, local, &pending, scope.clone(), view.values.clone());
         assert_eq!(prepared.summary().unwrap().changed_fields, 1);
-        // This edit happens after preparation, while the network phase is away.
+        let plan = prepared.plan_apply().unwrap();
+        // The live owner changes after planning but before the commit.
         connections
             .upsert_local_terminal_profile(SaveLocalTerminalProfileRequest {
                 pre_connect_command: None,
@@ -1572,9 +1674,22 @@ mod tests {
             })
             .unwrap();
         let before_settings = serde_json::to_value(settings.settings()).unwrap();
-        let applied = prepared
-            .apply(&mut connections, &forwards, &mut settings)
-            .unwrap();
+        let ApplyDecision::Replan(prepared) = plan
+            .commit(&mut connections, &forwards, &mut settings)
+            .unwrap()
+        else {
+            panic!("stale plan overwrote a live edit");
+        };
+        assert!(!directory.join("replica/recovery.oxide").exists());
+        let ApplyDecision::Committed(commit) = prepared
+            .plan_apply()
+            .unwrap()
+            .commit(&mut connections, &forwards, &mut settings)
+            .unwrap()
+        else {
+            panic!("unchanged owner should commit the rebased plan");
+        };
+        let applied = commit.finish().unwrap();
         assert!(applied.outcome.applied);
         assert!(applied.outcome.conflicts.is_empty());
         let persisted = ConnectionStore::load(directory.join("connections.json")).unwrap();

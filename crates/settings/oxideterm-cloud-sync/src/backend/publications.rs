@@ -4,11 +4,47 @@
 use super::*;
 use crate::sync_v3::PendingPublication;
 
+// Read metadata belongs to one listing. Publication verification must always
+// bypass it and read fresh bytes after writing.
+#[derive(Default)]
+pub(crate) struct PublicationReads {
+    pub(super) gist: Option<Value>,
+    pub(super) drive: std::collections::HashMap<String, google_drive::GoogleDriveFile>,
+}
+
 impl CloudSyncBackend {
     pub async fn list_publications(
         &self,
         config: &CloudSyncSettings,
         secrets: &CloudSyncSecrets,
+    ) -> Result<Vec<PublicationId>> {
+        self.list_for_read(config, secrets, &mut PublicationReads::default())
+            .await
+    }
+
+    pub(crate) async fn read_listed(
+        &self,
+        config: &CloudSyncSettings,
+        secrets: &CloudSyncSecrets,
+        reads: &PublicationReads,
+        id: &PublicationId,
+    ) -> Result<RemoteObject> {
+        let path = id.path();
+        let object = if let Some(gist) = &reads.gist {
+            self.read_gist_file(config, secrets, &path, gist).await?
+        } else if let Some(file) = reads.drive.get(&path) {
+            self.read_drive_file(secrets, &path, file.clone()).await?
+        } else {
+            self.read_remote_object(config, secrets, &path).await?
+        };
+        object.context("Published cloud sync snapshot is missing")
+    }
+
+    pub(crate) async fn list_for_read(
+        &self,
+        config: &CloudSyncSettings,
+        secrets: &CloudSyncSecrets,
+        reads: &mut PublicationReads,
     ) -> Result<Vec<PublicationId>> {
         validate_namespace(config)?;
         let paths = match config.backend_type {
@@ -17,9 +53,10 @@ impl CloudSyncBackend {
             BackendType::Dropbox => self.list_dropbox_publications(config, secrets).await?,
             BackendType::OneDrive => self.list_onedrive_publications(config, secrets).await?,
             BackendType::GoogleDrive => {
-                self.list_google_drive_publications(config, secrets).await?
+                self.list_google_drive_publications(config, secrets, reads)
+                    .await?
             }
-            BackendType::GithubGist => self.list_gist_publications(config, secrets).await?,
+            BackendType::GithubGist => self.list_gist_publications(config, secrets, reads).await?,
             BackendType::Git => self.list_git_publications(config, secrets).await?,
             BackendType::HttpJson => self.list_http_json_publications(config, secrets).await?,
         };

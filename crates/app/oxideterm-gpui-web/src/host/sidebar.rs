@@ -974,18 +974,33 @@ impl Workspace {
     fn active_session_groups(&self, cx: &App) -> Vec<ActiveNodeGroup> {
         let mut by_node: Vec<ActiveNodeGroup> = Vec::new();
         let mut indices = HashMap::<&str, usize>::new();
+        let mut profiles = HashMap::new();
+        let mut needed: std::collections::HashSet<_> = self
+            .sessions
+            .values()
+            .filter(|s| !s.is_ble() && s.node != "local")
+            .map(|s| s.node.as_str())
+            .collect();
+        for row in &self.catalog_data.items {
+            if needed.is_empty() {
+                break;
+            }
+            if let SessionManagerOpenTarget::Connection(id) = &row.target
+                && needed.remove(id.as_str())
+            {
+                profiles.insert(id.as_str(), row);
+            }
+        }
         for (_, tab) in self.layout.unfiltered_main_tabs() {
             let Some(root) = &tab.root_pane else {
                 continue;
             };
-            let mut panes = Vec::new();
-            root.collect_pane_ids(&mut panes);
-            for pane in panes {
-                let Some(session_id) = root.session_id_for_pane(pane) else {
-                    continue;
+            root.visit_leaves(&mut |pane, session_id| {
+                let Some(session_id) = session_id else {
+                    return;
                 };
                 let Some(session) = self.sessions.get(&session_id) else {
-                    continue;
+                    return;
                 };
                 if let Some(&index) = indices.get(session.node.as_str()) {
                     let group = &mut by_node[index];
@@ -994,9 +1009,7 @@ impl Workspace {
                 } else {
                     let local_group = session.node == "local";
                     let ble_group = session.is_ble();
-                    let profile = self.catalog_data.items.iter().find(|row| {
-                        matches!(&row.target, SessionManagerOpenTarget::Connection(id) if id == &session.node)
-                    });
+                    let profile = profiles.get(session.node.as_str()).copied();
                     let title = if local_group {
                         self.i18n
                             .t("modals.new_connection.transport_local_terminal")
@@ -1034,7 +1047,7 @@ impl Workspace {
                         terminals: vec![(tab.id, pane, session_id)],
                     });
                 }
-            }
+            });
         }
         match self
             .settings
@@ -1045,18 +1058,14 @@ impl Workspace {
         {
             SessionSortOrder::Default => {}
             SessionSortOrder::NameAscending => {
-                by_node.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+                by_node.sort_by_cached_key(|n| n.title.to_lowercase());
             }
             SessionSortOrder::NameDescending => {
-                by_node.sort_by(|a, b| b.title.to_lowercase().cmp(&a.title.to_lowercase()));
+                by_node.sort_by_cached_key(|n| std::cmp::Reverse(n.title.to_lowercase()));
             }
             SessionSortOrder::ConnectedFirst => {
-                by_node.sort_by(|a, b| {
-                    b.connected
-                        .cmp(&a.connected)
-                        .then_with(|| a.local_group.cmp(&b.local_group))
-                        .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
-                });
+                by_node
+                    .sort_by_cached_key(|n| (!n.connected, n.local_group, n.title.to_lowercase()));
             }
         }
         by_node

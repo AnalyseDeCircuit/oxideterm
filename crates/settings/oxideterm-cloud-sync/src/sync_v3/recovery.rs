@@ -174,10 +174,25 @@ impl RecoveryJournal {
         connection_cleanup: Option<SavedConnectionsSyncCleanup>,
         credential_cleanup: Option<PreparedProfileCredentials>,
     ) -> Result<()> {
+        self.commit_encoded(
+            store,
+            &store.encode_record(next)?,
+            connection_cleanup,
+            credential_cleanup,
+        )
+    }
+
+    pub(crate) fn commit_encoded(
+        &mut self,
+        store: &ReplicaStore,
+        encoded: &[u8],
+        connection_cleanup: Option<SavedConnectionsSyncCleanup>,
+        credential_cleanup: Option<PreparedProfileCredentials>,
+    ) -> Result<()> {
         self.connection_cleanup = connection_cleanup;
         self.credential_cleanup = credential_cleanup;
         self.persist(store)?;
-        store.save(next)?;
+        store.persist_encoded(encoded)?;
         self.committed = true;
         self.persist(store)
     }

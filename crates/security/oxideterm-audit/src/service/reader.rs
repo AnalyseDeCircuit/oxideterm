@@ -17,7 +17,7 @@ use std::{
 const READ_QUEUE_CAPACITY: usize = 8;
 
 pub(super) enum ReadRequest {
-    Query(AuditQuery, Sender<Result<AuditPage, AuditError>>),
+    Query(Arc<AuditQuery>, Sender<Result<AuditPage, AuditError>>),
     Sessions(
         AuditSessionQuery,
         Sender<Result<AuditSessionPage, AuditError>>,
@@ -118,7 +118,7 @@ impl AuditReader {
                         }
                         ReadRequest::Query(query, sender) => {
                             let cancelled = || stop.load(Ordering::Acquire) || sender.is_closed();
-                            let result = store.query_until_cancelled(&query, &cancelled);
+                            let result = store.refresh_query(&query, &cancelled);
                             let _ = sender.try_send(result);
                         }
                         ReadRequest::Sessions(query, sender) => {

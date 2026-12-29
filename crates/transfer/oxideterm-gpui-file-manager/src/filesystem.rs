@@ -121,7 +121,7 @@ pub trait FileSystemBridge {
         &self,
         path: &str,
         cx: &App,
-    ) -> FileIo<Result<Vec<oxideterm_local_files::PathCompletionCandidate>, String>>;
+    ) -> FileIo<Result<oxideterm_local_files::PathCompletionIndex, String>>;
     fn mutate(&self, dir: &str, action: FileMutation, cx: &App) -> FileIo<Result<(), String>>;
     #[cfg(not(target_family = "wasm"))]
     fn resolve_drop(&self, paths: &[PathBuf]) -> Vec<String>;
@@ -137,6 +137,13 @@ pub trait FileSystemBridge {
     }
     fn extract(&self, archive: &str, destination: &str, cx: &App) -> FileIo<Result<(), String>>;
     fn properties(&self, entry: &LocalFileEntry) -> LocalFileProperties;
+    fn property_details(
+        &self,
+        _entry: &LocalFileEntry,
+        _cx: &App,
+    ) -> Option<FileIo<LocalFileProperties>> {
+        None
+    }
     fn checksum(&self, path: String, cx: &App) -> Task<Result<LocalChecksumResult, String>>;
     fn metadata(&self, path: &str) -> Option<LocalPreviewMetadata>;
     fn font_bytes(&self, path: &str) -> Result<Vec<u8>, String>;

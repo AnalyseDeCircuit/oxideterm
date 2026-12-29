@@ -70,7 +70,7 @@ impl BlockHeights {
         Self { sums, gap }
     }
 
-    fn update(&mut self, index: usize, delta: f32) {
+    pub(crate) fn update(&mut self, index: usize, delta: f32) {
         let mut slot = index + 1;
         while slot < self.sums.len() {
             self.sums[slot] += delta as f64;
@@ -145,9 +145,64 @@ struct MeasuredGeometry {
     sizes: Option<Rc<Vec<Size<Pixels>>>>,
 }
 
+#[derive(Debug, PartialEq)]
+pub(crate) struct RowLayout {
+    pub heights: RefCell<BlockHeights>,
+    pub widths: std::cell::OnceCell<Vec<f32>>,
+    pub header: f32,
+}
+
+impl RowLayout {
+    fn for_block(block: &Block, opts: &MarkdownOptions) -> Option<Self> {
+        const MIN_ROWS: usize = 96;
+        let (sizes, gap, header): (Vec<_>, _, _) = match block.unlocated() {
+            Block::Table { headers, rows, .. } if rows.len() >= MIN_ROWS => {
+                let height = |cells: &[Vec<Block>]| {
+                    cells
+                        .iter()
+                        .map(|cell| estimate_blocks_height(cell, opts))
+                        .fold(opts.base_font_size * BODY_LINE_HEIGHT, f32::max)
+                        + TABLE_ROW_EXTRA
+                };
+                (
+                    rows.iter()
+                        .map(|row| size(px(0.), px(height(row))))
+                        .collect(),
+                    0.,
+                    height(headers),
+                )
+            }
+            Block::UnorderedList { items } | Block::OrderedList { items, .. }
+                if items.len() >= MIN_ROWS =>
+            {
+                (
+                    items
+                        .iter()
+                        .map(|item| {
+                            size(
+                                px(0.),
+                                px(estimate_list_height(std::slice::from_ref(item), opts)),
+                            )
+                        })
+                        .collect(),
+                    crate::render::list_item_gap(opts),
+                    0.,
+                )
+            }
+            _ => return None,
+        };
+        Some(Self {
+            heights: RefCell::new(BlockHeights::new(&sizes, gap)),
+            widths: Default::default(),
+            header,
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct MarkdownBlockLayout {
     document: Option<MarkdownDocument>,
+    pub(crate) rows: Rc<std::collections::HashMap<usize, Rc<RowLayout>>>,
     footnotes: bool,
     item_sizes: Rc<Vec<Size<Pixels>>>,
     top_spacings: Rc<Vec<f32>>,
@@ -304,6 +359,7 @@ impl MarkdownBlockLayout {
     pub fn from_document(document: &MarkdownDocument, opts: &MarkdownOptions) -> Self {
         let mut layout = Self {
             document: Some(document.clone()),
+            rows: Default::default(),
             footnotes: opts.enable_footnotes,
             item_sizes: Rc::new(Vec::new()),
             top_spacings: Rc::new(Vec::new()),
@@ -315,6 +371,7 @@ impl MarkdownBlockLayout {
             measured: false,
             disclosures: Default::default(),
         };
+        let mut row_layouts = std::collections::HashMap::new();
         let mut top_spacings = Vec::with_capacity(layout.len());
         let sizes = layout
             .items()
@@ -330,12 +387,21 @@ impl MarkdownBlockLayout {
                     MarkdownLayoutItem::Footnotes(_) => 0.0,
                 };
                 top_spacings.push(spacing);
-                size(
-                    px(ESTIMATED_CONTENT_WIDTH),
-                    px(estimate_item_height(&item, opts) + spacing),
-                )
+                let height = if let MarkdownLayoutItem::Block(block) = item
+                    && let Some(rows) = RowLayout::for_block(block, opts)
+                {
+                    let height = rows.heights.borrow().total()
+                        + rows.header
+                        + if rows.header > 0.0 { 2.0 } else { 0.0 };
+                    row_layouts.insert(index, Rc::new(rows));
+                    height
+                } else {
+                    estimate_item_height(&item, opts)
+                };
+                size(px(ESTIMATED_CONTENT_WIDTH), px(height + spacing))
             })
             .collect::<Vec<_>>();
+        layout.rows = Rc::new(row_layouts);
         layout.geometry.borrow_mut().index = BlockHeights::new(&sizes, 0.0);
         layout.item_sizes = Rc::new(sizes);
         layout.top_spacings = Rc::new(top_spacings);

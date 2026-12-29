@@ -200,6 +200,10 @@ impl AuditView {
     }
 
     pub fn hide_audit_page(&mut self, cx: &mut Context<Self>) {
+        self.audit.active_query = None;
+        if self.audit.observing_revisions {
+            self.start_audit_delivery(false, cx);
+        }
         self.blur_input(cx);
         let filter_closed = self.audit.open_filter.take().is_some();
         if self.audit.recordings.playback_task.is_none() && self.audit.task.is_none() {

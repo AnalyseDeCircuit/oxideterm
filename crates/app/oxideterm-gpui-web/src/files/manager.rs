@@ -132,7 +132,7 @@ impl FileSystemBridge for DeviceManager {
         &self,
         path: &str,
         _: &App,
-    ) -> FileIo<Result<Vec<PathCompletionCandidate>, String>> {
+    ) -> FileIo<Result<oxideterm_local_files::PathCompletionIndex, String>> {
         let (root, path) = (self.root.clone(), path.to_owned());
         FileIo::Pending(Box::pin(async move {
             root.child_kinds(&path)
@@ -146,7 +146,8 @@ impl FileSystemBridge for DeviceManager {
                         is_directory,
                     })
                 })
-                .collect()
+                .collect::<Result<Vec<_>, String>>()
+                .map(oxideterm_local_files::PathCompletionIndex::new)
         }))
     }
     fn mutate(

@@ -187,9 +187,17 @@ fn apply_mmr(
     let embeddings = store.get_embeddings_for_chunks(&chunk_ids)?;
 
     // Build map: chunk_id → vector
-    let emb_map: HashMap<String, &[f32]> = embeddings
+    let emb_map: HashMap<&str, (&[f32], f64)> = embeddings
         .iter()
-        .map(|e| (e.chunk_id.clone(), e.vector.as_slice()))
+        .map(|e| {
+            let length = e
+                .vector
+                .iter()
+                .map(|&v| f64::from(v).powi(2))
+                .sum::<f64>()
+                .sqrt();
+            (e.chunk_id.as_str(), (e.vector.as_slice(), length))
+        })
         .collect();
 
     // If few embeddings available, fall back to simple truncation
@@ -207,27 +215,20 @@ fn apply_mmr(
     let mut selected: Vec<(String, f64, SearchSource)> = Vec::with_capacity(top_k);
     let mut remaining: Vec<usize> = (0..candidates.len()).collect();
 
+    let mut similarities = vec![0.0_f64; candidates.len()];
+    let vectors: Vec<_> = candidates
+        .iter()
+        .map(|(id, _, _)| emb_map.get(id.as_str()).copied())
+        .collect();
     while selected.len() < top_k && !remaining.is_empty() {
         let mut best_idx_in_remaining = 0;
         let mut best_mmr = f64::NEG_INFINITY;
 
         for (ri, &ci) in remaining.iter().enumerate() {
-            let (ref cand_id, cand_score, _) = candidates[ci];
+            let (_, cand_score, _) = candidates[ci];
             let relevance = cand_score / norm;
 
-            // Max cosine similarity to already selected items
-            let max_sim = if selected.is_empty() {
-                0.0
-            } else if let Some(cand_vec) = emb_map.get(cand_id) {
-                selected
-                    .iter()
-                    .filter_map(|(sel_id, _, _)| emb_map.get(sel_id))
-                    .map(|sel_vec| cosine_sim(cand_vec, sel_vec))
-                    .fold(0.0_f64, f64::max)
-            } else {
-                0.0 // No embedding for this chunk — assume zero similarity
-            };
-
+            let max_sim = similarities[ci];
             let mmr_score = MMR_LAMBDA * relevance - (1.0 - MMR_LAMBDA) * max_sim;
 
             if mmr_score > best_mmr {
@@ -238,25 +239,26 @@ fn apply_mmr(
 
         let ci = remaining.remove(best_idx_in_remaining);
         selected.push(candidates[ci].clone());
+        if selected.len() < top_k
+            && let Some((a, na)) = vectors[ci]
+        {
+            for &other in &remaining {
+                if let Some((b, nb)) = vectors[other]
+                    && a.len() == b.len()
+                    && na * nb != 0.0
+                {
+                    let dot = a
+                        .iter()
+                        .zip(b)
+                        .map(|(&x, &y)| f64::from(x) * f64::from(y))
+                        .sum::<f64>();
+                    similarities[other] = similarities[other].max(dot / (na * nb));
+                }
+            }
+        }
     }
 
     Ok(selected)
-}
-
-/// Fast cosine similarity between two vectors (for MMR inter-chunk diversity).
-fn cosine_sim(a: &[f32], b: &[f32]) -> f64 {
-    if a.len() != b.len() || a.is_empty() {
-        return 0.0;
-    }
-    let (mut dot, mut na, mut nb) = (0.0_f64, 0.0_f64, 0.0_f64);
-    for (x, y) in a.iter().zip(b.iter()) {
-        let (xf, yf) = (*x as f64, *y as f64);
-        dot += xf * yf;
-        na += xf * xf;
-        nb += yf * yf;
-    }
-    let denom = na.sqrt() * nb.sqrt();
-    if denom == 0.0 { 0.0 } else { dot / denom }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

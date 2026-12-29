@@ -23,6 +23,18 @@ pub trait AiKnowledgeHost: Send + Sync {
         limit: Option<usize>,
     ) -> Result<ai::RagPaginatedDocuments, String>;
     fn get_document_content(&self, doc_id: &str) -> Result<String, String>;
+    fn visit_contents(
+        &self,
+        ids: &[&str],
+        visit: &mut dyn FnMut(usize, String) -> bool,
+    ) -> Result<(), String> {
+        for (i, id) in ids.iter().enumerate() {
+            if !visit(i, self.get_document_content(id)?) {
+                break;
+            }
+        }
+        Ok(())
+    }
     fn create_collection(
         &self,
         request: ai::RagCreateCollectionRequest,
@@ -98,6 +110,25 @@ impl AiKnowledgeHost for ai::RagStore {
     }
     fn get_document_content(&self, doc_id: &str) -> Result<String, String> {
         ai::rag_get_document_content(self, doc_id)
+    }
+    fn visit_contents(
+        &self,
+        ids: &[&str],
+        visit: &mut dyn FnMut(usize, String) -> bool,
+    ) -> Result<(), String> {
+        let mut missing = None;
+        self.visit_raw_contents(ids, |i, body| match body {
+            Some(body) => visit(i, body),
+            None => {
+                missing = Some(ids[i]);
+                false
+            }
+        })
+        .map_err(|e| e.to_string())?;
+        if let Some(id) = missing {
+            return Err(format!("No raw content stored for document {id}"));
+        }
+        Ok(())
     }
     fn create_collection(
         &self,

@@ -352,6 +352,7 @@ mod google_drive;
 mod http_json;
 mod onedrive;
 mod publications;
+pub(crate) use publications::PublicationReads;
 mod s3;
 mod webdav;
 

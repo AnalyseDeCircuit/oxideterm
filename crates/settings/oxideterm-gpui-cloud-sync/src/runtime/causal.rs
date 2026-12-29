@@ -113,13 +113,18 @@ impl CloudSyncRuntime<'_> {
             scope,
             Default::default(),
             automatic,
+            self.cloud_sync
+                .read(cx)
+                .controller
+                .password_change
+                .is_some(),
             direction,
         ));
     }
 
     pub(super) fn receive_causal_plan(
         &mut self,
-        mut prepared: PreparedSync,
+        preview: CausalPreview,
         automatic: bool,
         cx: &mut App,
     ) {
@@ -129,22 +134,16 @@ impl CloudSyncRuntime<'_> {
             .controller
             .password_change
             .is_some();
-        if !changing_password && !prepared.has_remote() {
-            prepared.set_direction(SyncDirection::Upload);
-        } else if !changing_password && prepared.first_sync() {
-            prepared.set_direction(SyncDirection::Download);
-        }
-        let (summary, previews) = match prepared.preview() {
-            Ok(summary) => summary,
-            Err(error) => {
-                self.finish_cloud_sync_error("sync", error.to_string(), cx);
-                return;
-            }
-        };
+        let CausalPreview {
+            prepared,
+            summary,
+            previews,
+        } = preview;
         let apply_now =
             automatic && (!summary.first_sync || changing_password) && summary.conflicts.is_empty();
         self.cloud_sync.update(cx, |cloud_sync, cx| {
             cloud_sync.controller.causal_pending = Some(prepared);
+            cloud_sync.view.causal_choices.clear();
             cloud_sync.view.causal_summary = Some(summary);
             cloud_sync.view.causal_conflicts = previews;
             cloud_sync.controller.active_action = None;
@@ -176,47 +175,34 @@ impl CloudSyncRuntime<'_> {
     }
 
     pub(super) fn choose_cloud_sync_direction(&mut self, direction: SyncDirection, cx: &mut App) {
-        let result = self
-            .cloud_sync
-            .update(cx, |cloud_sync, cx| -> anyhow::Result<()> {
-                if cloud_sync.operation_in_flight() {
-                    return Ok(());
-                }
-                if cloud_sync.controller.password_change.is_some() {
-                    return Ok(());
-                }
-                if cloud_sync
+        let Some((mut prepared, tx, secret_hints)) = self.cloud_sync.update(cx, |cloud, cx| {
+            if cloud.operation_in_flight()
+                || cloud.controller.password_change.is_some()
+                || cloud
                     .view
                     .causal_summary
                     .as_ref()
-                    .is_some_and(|summary| summary.direction == direction)
-                {
-                    return Ok(());
-                }
-                let Some(prepared) = cloud_sync.controller.causal_pending.as_mut() else {
-                    return Ok(());
-                };
-                prepared.set_direction(direction);
-                let (summary, previews) = prepared.preview()?;
-                cloud_sync.view.causal_summary = Some(summary);
-                cloud_sync.view.causal_conflicts = previews;
-                cloud_sync.view.causal_choices.clear();
-                cloud_sync.controller.store.state_mut().status = if cloud_sync
-                    .view
-                    .causal_summary
-                    .as_ref()
-                    .is_some_and(|summary| !summary.conflicts.is_empty())
-                {
-                    CloudSyncStatus::Conflict
-                } else {
-                    CloudSyncStatus::RemoteUpdate
-                };
-                cx.notify();
-                Ok(())
+                    .is_some_and(|s| s.direction == direction)
+            {
+                return None;
+            }
+            let prepared = cloud.controller.causal_pending.take()?;
+            let hints = cloud.controller.store.state().secret_hints.clone();
+            Some((prepared, cloud.begin_delivery("sync", cx), hints))
+        }) else {
+            return;
+        };
+        self.forwarding_runtime.spawn_blocking(move || {
+            prepared.set_direction(direction);
+            let result = CausalPreview::build(prepared).map_err(|e| e.to_string());
+            let _ = tx.send(CloudSyncDelivery::CausalPrepared {
+                action: CloudSyncActionResult {
+                    result,
+                    secret_hints,
+                },
+                automatic: false,
             });
-        if let Err(error) = result {
-            self.finish_cloud_sync_error("sync", error.to_string(), cx);
-        }
+        });
     }
 
     pub fn apply_causal_sync(&mut self, cx: &mut App) {
@@ -233,10 +219,6 @@ impl CloudSyncRuntime<'_> {
                 state.view.causal_choices.clone(),
             )
         };
-        let direction = summary
-            .as_ref()
-            .map(|summary| summary.direction)
-            .unwrap_or_default();
         if let Some(summary) = summary {
             for (index, candidate) in choices {
                 if let Some(conflict) = summary.conflicts.get(index)
@@ -247,13 +229,44 @@ impl CloudSyncRuntime<'_> {
                 }
             }
         }
+        self.schedule_apply(prepared, cx);
+    }
+
+    fn schedule_apply(&mut self, prepared: PreparedSync, cx: &mut App) {
+        let tx = self
+            .cloud_sync
+            .update(cx, |cloud, cx| cloud.begin_delivery("sync", cx));
+        self.forwarding_runtime.spawn_blocking(move || {
+            let result = prepared
+                .plan_apply()
+                .map(Box::new)
+                .map_err(|e| e.to_string());
+            let _ = tx.send(CloudSyncDelivery::CausalPlanned(result));
+        });
+    }
+
+    pub(super) fn commit_causal_plan(
+        &mut self,
+        plan: oxideterm_cloud_sync::operation::SyncApplyPlan,
+        cx: &mut App,
+    ) {
+        use oxideterm_cloud_sync::operation::ApplyDecision;
+        let direction = self
+            .cloud_sync
+            .read(cx)
+            .view
+            .causal_summary
+            .as_ref()
+            .map(|s| s.direction)
+            .unwrap_or_default();
         let previous = self.settings_store.settings().clone();
-        let applied = match prepared.apply(
+        let commit = match plan.commit(
             self.connection_store,
             self.forwarding_registry,
             self.settings_store,
         ) {
-            Ok(applied) => applied,
+            Ok(ApplyDecision::Committed(commit)) => commit,
+            Ok(ApplyDecision::Replan(prepared)) => return self.schedule_apply(prepared, cx),
             Err(error) => {
                 self.cancel_causal_sync(cx);
                 self.finish_cloud_sync_error("sync", error.to_string(), cx);
@@ -283,13 +296,17 @@ impl CloudSyncRuntime<'_> {
         let settings_path = self.settings_store.path().to_path_buf();
         self.forwarding_runtime.spawn(async move {
             let mut provider = CloudSyncKeychainSecretProvider::new(hints);
-            let result = if let Some(password) = password {
-                applied
-                    .change_password(password, &mut provider, &settings_path)
-                    .await
-            } else {
-                applied.publish().await
+            let result = async {
+                let applied = commit.finish()?;
+                if let Some(password) = password {
+                    applied
+                        .change_password(password, &mut provider, &settings_path)
+                        .await
+                } else {
+                    applied.publish().await
+                }
             }
+            .await
             .map_err(|error| error.to_string());
             let _ = tx.send(CloudSyncDelivery::CausalFinished(
                 crate::CloudSyncActionResult {

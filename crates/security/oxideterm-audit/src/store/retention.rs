@@ -10,6 +10,15 @@ pub(super) fn install(tx: &Connection) -> Result<(), AuditError> {
             .map_err(|_| AuditError::Storage)?;
     }
     tx.execute_batch("
+        CREATE TABLE IF NOT EXISTS audit_history_epoch(id INTEGER PRIMARY KEY, revision INTEGER NOT NULL);
+        INSERT OR IGNORE INTO audit_history_epoch VALUES(1,0);
+        CREATE TRIGGER IF NOT EXISTS audit_history_update AFTER UPDATE ON audit_events BEGIN
+            UPDATE audit_history_epoch SET revision=revision+1 WHERE id=1;
+        END;
+        CREATE TRIGGER IF NOT EXISTS audit_history_delete AFTER DELETE ON audit_events BEGIN
+            UPDATE audit_history_epoch SET revision=revision+1 WHERE id=1;
+        END;
+        CREATE INDEX IF NOT EXISTS audit_session_transport ON audit_events(session_key,transport_id,sequence DESC) WHERE transport_id IS NOT NULL;
         CREATE INDEX IF NOT EXISTS audit_parent ON audit_events(parent_key,sequence DESC);
         CREATE INDEX IF NOT EXISTS audit_category_order ON audit_events(category,sequence DESC);
         CREATE INDEX IF NOT EXISTS audit_severity_order ON audit_events(severity,sequence DESC);

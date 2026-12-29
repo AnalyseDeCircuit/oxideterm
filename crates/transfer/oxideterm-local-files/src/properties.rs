@@ -1,40 +1,51 @@
-use super::{
-    LocalFileEntry, LocalFileProperties, LocalFileType, directory_stats, local_preview_metadata,
-};
+use super::{LocalFileEntry, LocalFileProperties, LocalFileType, local_preview_metadata};
 
 pub fn local_file_properties(entry: &LocalFileEntry) -> LocalFileProperties {
-    let metadata = local_preview_metadata(&entry.path);
-    let accessed = metadata.as_ref().and_then(|metadata| metadata.accessed);
-    let created = metadata.as_ref().and_then(|metadata| metadata.created);
-    let mode = metadata.as_ref().and_then(|metadata| metadata.mode);
-    let mime_type = metadata
-        .as_ref()
-        .and_then(|metadata| metadata.mime_type.clone());
-    let is_symlink = metadata
-        .as_ref()
-        .is_some_and(|metadata| metadata.is_symlink);
-    let (dir_files, dir_dirs, total_size) = if entry.file_type == LocalFileType::Directory {
-        let stats = directory_stats(std::path::Path::new(&entry.path));
-        (Some(stats.0), Some(stats.1), Some(stats.2))
-    } else {
-        (None, None, None)
-    };
-    let location = std::path::Path::new(&entry.path)
-        .parent()
-        .map(|parent| parent.to_string_lossy().to_string())
-        .unwrap_or_default();
-    LocalFileProperties {
-        location,
-        size: entry.size,
-        modified: entry.modified,
-        accessed,
-        readonly: entry.readonly,
-        dir_files,
-        dir_dirs,
-        total_size,
-        created,
-        mode,
-        mime_type,
-        is_symlink,
+    local_file_properties_until(entry, &|| false)
+}
+
+impl LocalFileProperties {
+    pub fn from_entry(entry: &LocalFileEntry) -> Self {
+        Self {
+            location: std::path::Path::new(&entry.path)
+                .parent()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            size: entry.size,
+            modified: entry.modified,
+            readonly: entry.readonly,
+            accessed: None,
+            created: None,
+            mode: None,
+            mime_type: None,
+            is_symlink: entry.symlink_target.is_some(),
+            dir_files: None,
+            dir_dirs: None,
+            total_size: None,
+        }
     }
+}
+
+pub fn local_file_properties_until(
+    entry: &LocalFileEntry,
+    cancelled: &impl Fn() -> bool,
+) -> LocalFileProperties {
+    let mut details = LocalFileProperties::from_entry(entry);
+    if !cancelled()
+        && let Some(metadata) = local_preview_metadata(&entry.path)
+    {
+        details.accessed = metadata.accessed;
+        details.created = metadata.created;
+        details.mode = metadata.mode;
+        details.mime_type = metadata.mime_type;
+        details.is_symlink = metadata.is_symlink;
+    }
+    if entry.file_type == LocalFileType::Directory && !cancelled() {
+        let (files, dirs, size) =
+            super::drives::directory_stats_until(std::path::Path::new(&entry.path), cancelled);
+        details.dir_files = Some(files);
+        details.dir_dirs = Some(dirs);
+        details.total_size = Some(size);
+    }
+    details
 }

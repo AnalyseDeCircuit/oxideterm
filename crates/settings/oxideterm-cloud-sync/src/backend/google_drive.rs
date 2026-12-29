@@ -82,6 +82,15 @@ impl CloudSyncBackend {
         else {
             return Ok(None);
         };
+        self.read_drive_file(secrets, relative_path, file).await
+    }
+
+    pub(super) async fn read_drive_file(
+        &self,
+        secrets: &CloudSyncSecrets,
+        relative_path: &str,
+        file: GoogleDriveFile,
+    ) -> Result<Option<RemoteObject>> {
         let response = execute_cloud_request(
             self.client
                 .get(google_drive_media_url(&file.id))
@@ -370,7 +379,7 @@ struct GoogleDriveFileList {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct GoogleDriveFile {
+pub(super) struct GoogleDriveFile {
     id: String,
     name: Option<String>,
     head_revision_id: Option<String>,

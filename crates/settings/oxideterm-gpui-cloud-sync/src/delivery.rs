@@ -47,12 +47,38 @@ use crate::{
     cloud_sync_apply_total_units, non_empty_secret,
 };
 
+pub struct CausalPreview {
+    pub(crate) prepared: oxideterm_cloud_sync::operation::PreparedSync,
+    pub(crate) summary: oxideterm_cloud_sync::operation::SyncPlanSummary,
+    pub(crate) previews: Vec<oxideterm_cloud_sync::operation::SyncConflictPreview>,
+}
+
+impl fmt::Debug for CausalPreview {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CausalPreview").finish_non_exhaustive()
+    }
+}
+
+impl CausalPreview {
+    pub(crate) fn build(
+        prepared: oxideterm_cloud_sync::operation::PreparedSync,
+    ) -> anyhow::Result<Self> {
+        let (summary, previews) = prepared.preview()?;
+        Ok(Self {
+            prepared,
+            summary,
+            previews,
+        })
+    }
+}
+
 #[derive(Debug)]
 pub enum CloudSyncDelivery {
     CausalPrepared {
-        action: CloudSyncActionResult<oxideterm_cloud_sync::operation::PreparedSync>,
+        action: CloudSyncActionResult<CausalPreview>,
         automatic: bool,
     },
+    CausalPlanned(Result<Box<oxideterm_cloud_sync::operation::SyncApplyPlan>, String>),
     CausalFinished(CloudSyncActionResult<oxideterm_cloud_sync::operation::SyncOutcome>),
     Progress(CloudSyncProgress),
     RollbackBackupCreated(CloudSyncRollbackBackup),
@@ -84,6 +110,7 @@ pub async fn deliver_causal_sync(
     scope: oxideterm_cloud_sync::SyncScope,
     filter: oxideterm_cloud_sync::operation::StructuredUploadItemFilter,
     automatic: bool,
+    changing_password: bool,
     direction: oxideterm_cloud_sync::operation::SyncDirection,
 ) {
     let mut provider = CloudSyncKeychainSecretProvider::new(hints);
@@ -100,9 +127,16 @@ pub async fn deliver_causal_sync(
             oxideterm_cloud_sync::operation::SyncDirection::Download,
         )
         .await
-        .map(|mut prepared| {
-            prepared.set_direction(direction);
-            prepared
+        .and_then(|mut prepared| {
+            use oxideterm_cloud_sync::operation::SyncDirection;
+            prepared.set_direction(if !changing_password && !prepared.has_remote() {
+                SyncDirection::Upload
+            } else if !changing_password && prepared.first_sync() {
+                SyncDirection::Download
+            } else {
+                direction
+            });
+            CausalPreview::build(prepared)
         })
         .map_err(|error| error.to_string());
     let _ = tx.send(CloudSyncDelivery::CausalPrepared {

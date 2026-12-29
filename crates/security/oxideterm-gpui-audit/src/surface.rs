@@ -123,6 +123,7 @@ pub struct AuditState {
     sessions: AuditSessions,
     selected: Option<Arc<AuditRecord>>,
     query: AuditQuery,
+    active_query: Option<Arc<AuditQuery>>,
     cursors: Vec<Option<i64>>,
     next_cursor: Option<i64>,
     error: Option<AuditError>,
@@ -140,7 +141,9 @@ pub struct AuditState {
     task: Option<gpui::Task<()>>,
     generation: u64,
     observer: Option<gpui::Task<()>>,
+    observing_revisions: bool,
     last_health: Option<AuditHealth>,
+    refresh_pending: bool,
     requested_health: Option<AuditHealth>,
     scroll: UniformListScrollHandle,
     // Cancel page tasks and pending view operations before stopping collection.
@@ -179,6 +182,7 @@ impl AuditState {
                 limit: 100,
                 ..Default::default()
             },
+            active_query: None,
             cursors: vec![None],
             next_cursor: None,
             loading: false,
@@ -195,7 +199,9 @@ impl AuditState {
             task: None,
             generation: 0,
             observer: None,
+            observing_revisions: false,
             last_health: None,
+            refresh_pending: false,
             requested_health: None,
             scroll: UniformListScrollHandle::new(),
         }
@@ -226,9 +232,21 @@ impl std::ops::Deref for AuditView {
 }
 
 impl gpui::Render for AuditView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.audit.observing_revisions && (self.bindings.is_showing)(cx) {
+            self.start_audit_delivery(true, cx);
+        }
         if let Some(frame) = (self.bindings.frame)(cx) {
             self.frame = frame;
+        }
+        if self.audit.refresh_pending && !self.audit.loading && (self.bindings.is_showing)(cx) {
+            self.audit.refresh_pending = false;
+            let generation = self.audit.generation;
+            cx.defer_in(window, move |this, _, cx| {
+                if this.audit.generation == generation && (this.bindings.is_showing)(cx) {
+                    this.refresh_audit(false, cx);
+                }
+            });
         }
         let content = self.render_audit_content(cx);
         let filter_menu = self.render_audit_filter_menu(cx);
@@ -292,7 +310,7 @@ impl AuditView {
             frame,
             select_anchors: Default::default(),
         };
-        view.start_audit_delivery(cx);
+        view.start_audit_delivery(false, cx);
         view
     }
 
@@ -378,11 +396,22 @@ impl AuditView {
             .into_any_element()
     }
 
-    fn start_audit_delivery(&mut self, cx: &mut Context<Self>) {
+    fn start_audit_delivery(&mut self, revisions: bool, cx: &mut Context<Self>) {
+        self.audit.observer = None;
+        self.audit.observing_revisions = revisions;
+        let Some(changes) = self
+            .audit
+            .client
+            .as_ref()
+            .map(|c| c.health_changes(revisions))
+        else {
+            return;
+        };
         self.audit.observer = Some(cx.spawn(async move |weak, cx| {
-            loop {
-                // Keep foreground wakeups on GPUI's scheduler, including its test clock.
+            while changes.recv().await.is_ok() {
+                // Coalesce bursts without scheduling any timer while idle.
                 cx.background_executor().timer(Duration::from_secs(1)).await;
+                let _ = changes.try_recv();
                 if weak
                     .update(cx, |this, cx| {
                         let Some(client) = &this.audit.client else {
@@ -395,8 +424,7 @@ impl AuditView {
                         {
                             this.dispatch(AuditWindowRequest::StorageUnavailable, cx);
                         }
-                        // Compare against the version at query start, not the last timer
-                        // tick: writes that arrived during a slow read still need delivery.
+                        // Compare against the query start, including writes during a slow read.
                         let dirty = this.audit.requested_health.is_none_or(|old| {
                             old.ready != health.ready
                                 || old.expired != health.expired
@@ -425,12 +453,12 @@ impl AuditView {
                                     && this.audit.recordings.player.is_none()
                             }
                         };
-                        if dirty
-                            && first_page
-                            && !this.audit.loading
-                            && (this.bindings.is_showing)(cx)
-                        {
-                            this.refresh_audit(false, cx);
+                        if dirty && first_page {
+                            if this.audit.loading || !(this.bindings.is_showing)(cx) {
+                                this.audit.refresh_pending = true;
+                            } else {
+                                this.refresh_audit(false, cx);
+                            }
                         } else if previous.is_none_or(|old| {
                             old.error != health.error
                                 || old.unrecorded != health.unrecorded
@@ -448,6 +476,10 @@ impl AuditView {
     }
 
     fn refresh_audit(&mut self, reset: bool, cx: &mut Context<Self>) {
+        self.audit.refresh_pending = false;
+        if reset {
+            self.audit.active_query = None;
+        }
         if self.audit.view == AuditPage::Recordings {
             self.refresh_audit_recordings(reset, cx);
             return;
@@ -465,8 +497,18 @@ impl AuditView {
         self.audit.requested_health = Some(client.health());
         self.audit.generation += 1;
         let generation = self.audit.generation;
-        let mut query = self.audit.query.clone();
-        query.before_sequence = self.audit.cursors.last().copied().flatten();
+        let before = self.audit.cursors.last().copied().flatten();
+        if self
+            .audit
+            .active_query
+            .as_deref()
+            .is_none_or(|old| old.before_sequence != before || old != &self.audit.query)
+        {
+            let mut query = self.audit.query.clone();
+            query.before_sequence = before;
+            self.audit.active_query = Some(Arc::new(query));
+        }
+        let query = self.audit.active_query.clone().expect("active query");
         self.audit.loading = true;
         if reset {
             self.audit.selected = None;
@@ -474,7 +516,7 @@ impl AuditView {
         self.audit.error = None;
         self.audit.task = Some(cx.spawn(async move |weak, cx| {
             let policy = client.policy().await;
-            let result = client.query(query).await;
+            let result = client.query_shared(query).await;
             let _ = weak.update(cx, |this, cx| {
                 if this.audit.generation != generation {
                     return;

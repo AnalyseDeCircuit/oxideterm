@@ -4,7 +4,7 @@ use oxideterm_local_files::{
     LocalPreviewReader, calculate_local_checksum, compress_local_files_audited,
     copy_dropped_local_files, create_local_file, create_local_folder, delete_local_entries,
     duplicate_local_files, extract_local_archive_audited, home_path, load_local_bookmarks,
-    local_drives, local_file_audit_context, local_file_operation, local_file_properties,
+    local_drives, local_file_audit_context, local_file_operation, local_file_properties_until,
     local_sidebar_locations, open_local_preview, open_path_external, paste_local_files,
     rename_local_entry, reveal_path_external, save_local_bookmarks, unique_copy_path,
 };
@@ -68,7 +68,7 @@ impl FileSystemBridge for DesktopFileSystem {
         &self,
         path: &str,
         cx: &App,
-    ) -> FileIo<Result<Vec<oxideterm_local_files::PathCompletionCandidate>, String>> {
+    ) -> FileIo<Result<oxideterm_local_files::PathCompletionIndex, String>> {
         let path = path.to_owned();
         FileIo::probe(cx, move || {
             let mut entries = Vec::new();
@@ -83,7 +83,7 @@ impl FileSystemBridge for DesktopFileSystem {
                     is_directory: kind.is_dir(),
                 });
             }
-            Ok(entries)
+            Ok(oxideterm_local_files::PathCompletionIndex::new(entries))
         })
     }
 
@@ -130,7 +130,24 @@ impl FileSystemBridge for DesktopFileSystem {
     }
 
     fn properties(&self, entry: &LocalFileEntry) -> LocalFileProperties {
-        local_file_properties(entry)
+        LocalFileProperties::from_entry(entry)
+    }
+
+    fn property_details(
+        &self,
+        entry: &LocalFileEntry,
+        cx: &App,
+    ) -> Option<FileIo<LocalFileProperties>> {
+        let entry = entry.clone();
+        let owner = std::sync::Arc::new(());
+        let live = std::sync::Arc::downgrade(&owner);
+        let task = cx.background_executor().spawn(async move {
+            local_file_properties_until(&entry, &|| live.strong_count() == 0)
+        });
+        Some(FileIo::Pending(Box::pin(async move {
+            let _owner = owner;
+            task.await
+        })))
     }
 
     fn checksum(&self, path: String, cx: &App) -> Task<Result<LocalChecksumResult, String>> {
