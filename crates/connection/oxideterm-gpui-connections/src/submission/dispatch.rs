@@ -786,6 +786,49 @@ mod batch_edit_tests {
         let i18n = I18n::default();
         let flow = cx.new(ConnectionFlowEntity::new);
         flow.update(cx, |flow, cx| {
+            // Discovery can still list the original pod after a different window
+            // retargets the saved profile. Neither selection may overwrite it.
+            let concurrent_path = dir.path().join("concurrent.json");
+            for field in ["engine", "name", "namespace", "pin"] {
+                let mut changed = profiles.clone();
+                let other = &mut changed[1];
+                match field {
+                    "engine" => {
+                        other.engine = EngineTarget::Kube {
+                            context: Some("other".into()),
+                            namespace: "prod".into(),
+                        }
+                    }
+                    "name" => other.container_name = "worker".into(),
+                    "namespace" => other.namespace = Some("test".into()),
+                    _ => other.pod_container = Some("worker".into()),
+                }
+                std::fs::write(
+                    &concurrent_path,
+                    json!({"connections":[], "container_profiles":changed}).to_string(),
+                )
+                .unwrap();
+                let live = ConnectionStore::load_read_only(&concurrent_path).unwrap();
+                for key in ["container.selection", "container.pod_container"] {
+                    let mut draft = open(&store, targets.clone(), &i18n).unwrap();
+                    draft.container.reset_listing(vec![entry.clone()]);
+                    draft.assign(key);
+                    draft.container.pod_container = Some("sidecar".into());
+                    let result = draft.batch_edit.as_ref().unwrap().merge(
+                        &live,
+                        &targets[1],
+                        &draft,
+                        &draft.batch_changes(),
+                        &mut Default::default(),
+                        &i18n,
+                    );
+                    assert_eq!(
+                        result.unwrap_err().to_string(),
+                        i18n.t("sessionManager.batch.conflict"),
+                        "{field}: {key}"
+                    );
+                }
+            }
             for explicit in [false, true] {
                 let mut draft = open(&store, targets.clone(), &i18n).unwrap();
                 draft.container.reset_listing(vec![entry.clone()]);

@@ -689,6 +689,24 @@ impl BatchEdit {
             .iter()
             .any(|key| AUTH.contains(key) || ENDPOINT.contains(key));
         match target {
+            Target::Container(id)
+                if keys.contains("container.selection")
+                    || keys.contains("container.pod_container") =>
+            {
+                let a = self
+                    .snapshot
+                    .get_container_profile(id)
+                    .with_context(conflict)?;
+                let b = store.get_container_profile(id).with_context(conflict)?;
+                ensure!(
+                    a.engine == b.engine
+                        && a.container_name == b.container_name
+                        && a.namespace == b.namespace
+                        && a.pod_container == b.pod_container,
+                    "{}",
+                    conflict()
+                );
+            }
             Target::Et(id) => {
                 let a = self.snapshot.get_et_profile(id).with_context(conflict)?;
                 let b = store.get_et_profile(id).with_context(conflict)?;
@@ -769,6 +787,17 @@ impl BatchEdit {
             );
         }
         copy_fields(&mut merged, draft, keys);
+        if keys.contains("ssh_channel_strategy")
+            && merged.ssh_channel_strategy.requires_dedicated_consumers()
+        {
+            ensure!(
+                !delta.contains("agent_forwarding") && !delta.contains("x11_forwarding.enabled"),
+                "{}",
+                conflict()
+            );
+            merged.agent_forwarding = false;
+            merged.x11_forwarding.enabled = false;
+        }
         if keys.contains("ble.selection") {
             ensure!(
                 draft.ble.selected_device_id.is_some() && draft.ble.selected_service_uuid.is_some(),
@@ -1246,6 +1275,141 @@ mod tests {
         assert!(merge(&load(&updated), &draft).unwrap().is_empty());
         row.secondary_endpoint.as_mut().unwrap().upstream_proxy = proxy("rotated");
         assert!(merge(&load(&row), &draft).is_err());
+    }
+
+    #[test]
+    fn batch_edit_channel_undo_preserves_forwarding_on_a_later_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("catalog.json");
+        let connections = ["a", "b"].map(|id| {
+            serde_json::json!({
+                "id": id, "name": id, "host": "ssh.test", "port": 22, "username": "ops",
+                "created_at":"2026-01-01T00:00:00Z", "auth":{"type":"agent"},
+                "options":{"agent_forwarding":true, "x11_forwarding":{"enabled":true}}
+            })
+        });
+        std::fs::write(
+            &path,
+            serde_json::json!({"connections":connections}).to_string(),
+        )
+        .unwrap();
+        let store = ConnectionStore::load_read_only(&path).unwrap();
+        let targets = vec![
+            Target::Connection("a".into()),
+            Target::Connection("b".into()),
+        ];
+        let i18n = I18n::default();
+        let mut draft = open(&store, targets.clone(), &i18n).unwrap();
+        let merge = |draft: &Form| {
+            draft
+                .batch_edit
+                .as_ref()
+                .unwrap()
+                .merge(
+                    &store,
+                    &targets[1],
+                    draft,
+                    &draft.batch_changes(),
+                    &mut Fields::new(),
+                    &i18n,
+                )
+                .unwrap()
+                .unwrap()
+        };
+        draft.notes = "keep".into();
+        draft.toggle_ssh_channel_strategy();
+        let dedicated = merge(&draft);
+        assert!(
+            dedicated
+                .ssh_channel_strategy
+                .requires_dedicated_consumers()
+        );
+        assert!(!dedicated.agent_forwarding && !dedicated.x11_forwarding.enabled);
+        draft.undo_batch("ssh_channel_strategy");
+        let restored = merge(&draft);
+        assert_eq!(restored.notes, "keep");
+        assert!(!restored.ssh_channel_strategy.requires_dedicated_consumers());
+        assert!(restored.agent_forwarding && restored.x11_forwarding.enabled);
+
+        draft.agent_forwarding = false;
+        draft.toggle_ssh_channel_strategy();
+        draft.undo_batch("ssh_channel_strategy");
+        let edited = merge(&draft);
+        assert!(!edited.agent_forwarding && edited.x11_forwarding.enabled);
+    }
+
+    #[test]
+    fn batch_edit_remote_desktop_explicit_inherit_clears_only_selected_overrides() {
+        use oxideterm_connections::RemoteDesktopProfile;
+        use oxideterm_remote_desktop::{
+            RemoteDesktopModifierPreset, RemoteDesktopProtocol, VideoDecodePreference,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("catalog.json");
+        let profiles = ["a", "b"].map(|id| {
+            let mut row =
+                RemoteDesktopProfile::new(id, RemoteDesktopProtocol::Rdp, "rdp.test", 3389);
+            row.id = id.into();
+            if id == "b" {
+                row.session_options.video_decode = Some(VideoDecodePreference::Software);
+                row.session_options.keyboard.modifier_preset =
+                    Some(RemoteDesktopModifierPreset::Passthrough);
+            }
+            row
+        });
+        std::fs::write(
+            &path,
+            serde_json::json!({"connections":[], "remote_desktop_profiles":profiles}).to_string(),
+        )
+        .unwrap();
+        let store = ConnectionStore::load_read_only(&path).unwrap();
+        let targets = vec![
+            Target::RemoteDesktop("a".into()),
+            Target::RemoteDesktop("b".into()),
+        ];
+        let i18n = I18n::default();
+        let mut draft = open(&store, targets.clone(), &i18n).unwrap();
+        let merge = |draft: &Form| {
+            draft
+                .batch_edit
+                .as_ref()
+                .unwrap()
+                .merge(
+                    &store,
+                    &targets[1],
+                    draft,
+                    &draft.batch_changes(),
+                    &mut Fields::new(),
+                    &i18n,
+                )
+                .unwrap()
+                .unwrap()
+        };
+        assert!(draft.mixed(Form::VIDEO_DECODE) && draft.mixed(Form::MODIFIER_PRESET));
+        draft.select_video_decode(None);
+        let video = merge(&draft);
+        assert_eq!(video.remote_desktop_session_options.video_decode, None);
+        assert_eq!(
+            video
+                .remote_desktop_session_options
+                .keyboard
+                .modifier_preset,
+            Some(RemoteDesktopModifierPreset::Passthrough)
+        );
+        draft.undo_batch(Form::VIDEO_DECODE);
+        assert!(draft.mixed(Form::VIDEO_DECODE));
+        draft.select_modifier_preset(None);
+        let keys = merge(&draft);
+        assert_eq!(
+            keys.remote_desktop_session_options.keyboard.modifier_preset,
+            None
+        );
+        assert_eq!(
+            keys.remote_desktop_session_options.video_decode,
+            Some(VideoDecodePreference::Software)
+        );
+        draft.undo_batch(Form::MODIFIER_PRESET);
+        assert!(draft.batch_changes().is_empty() && draft.mixed(Form::MODIFIER_PRESET));
     }
 
     #[test]

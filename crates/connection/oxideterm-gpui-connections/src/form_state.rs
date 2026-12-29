@@ -2047,6 +2047,22 @@ pub(crate) fn is_container_transport(transport: NewConnectionTransport) -> bool 
 }
 
 impl NewConnectionForm {
+    pub(crate) fn toggle_ssh_channel_strategy(&mut self) {
+        if self.ssh_channel_strategy.requires_dedicated_consumers() {
+            self.ssh_channel_strategy = SshChannelStrategy::Multiplexed;
+            return;
+        }
+        self.ssh_channel_strategy = SshChannelStrategy::DedicatedPerConsumer;
+        // A batch applies this policy to each merged row. Keep independent
+        // forwarding edits intact in the draft so undoing the strategy is lossless.
+        #[cfg(not(target_family = "wasm"))]
+        if self.batch_edit.is_some() {
+            return;
+        }
+        self.agent_forwarding = false;
+        self.x11_forwarding.enabled = false;
+    }
+
     pub(crate) fn apply_serial_ports(&mut self, ports: Vec<form_model::SerialPortInfo>) {
         // An empty batch field can stand for several different saved devices.
         #[cfg(not(target_family = "wasm"))]

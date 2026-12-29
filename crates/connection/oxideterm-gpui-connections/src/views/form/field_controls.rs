@@ -1,7 +1,6 @@
 use super::*;
 use crate::form_model::{
-    ConnectionSftpOnConnectPolicy, ConnectionTerminalBellPolicy,
-    ConnectionTerminalSessionLogPolicy, SshChannelStrategy,
+    ConnectionSftpOnConnectPolicy, ConnectionTerminalBellPolicy, ConnectionTerminalSessionLogPolicy,
 };
 use gpui::{App, CursorStyle, InteractiveElement};
 use oxideterm_remote_desktop::RemoteDesktopRdpNetworkProfile;
@@ -5205,11 +5204,12 @@ impl ConnectionFormView {
                     .form
                     .as_ref()
                     .and_then(|form| form.remote_desktop_session_options.video_decode);
+                let mixed = self.mixed(NewConnectionForm::VIDEO_DECODE, cx);
                 let choices: Vec<Option<oxideterm_remote_desktop::VideoDecodePreference>> =
                     std::iter::once(None)
                         .chain(oxideterm_remote_desktop::VideoDecodePreference::ALL.map(Some))
                         .collect();
-                let active_index = choices.iter().position(|choice| *choice == selected);
+                let active_index = choices.iter().position(|choice| !mixed && *choice == selected);
                 let control = oxideterm_gpui_ui::tabs::spring_tabs_list_fill(
                     &self.tokens,
                     "connection-form-remote-desktop-decode",
@@ -5222,15 +5222,14 @@ impl ConnectionFormView {
                             oxideterm_gpui_ui::tabs::spring_tabs_trigger(
                                 &self.tokens,
                                 self.i18n.t(key),
-                                selected == choice,
+                                !mixed && selected == choice,
                             )
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, _, _, cx| {
                                     this.update_connection_form_state(cx, |state| {
                                         if let Some(form) = state.form.as_mut() {
-                                            form.remote_desktop_session_options.video_decode =
-                                                choice;
+                                            form.select_video_decode(choice);
                                         }
                                     });
                                     cx.notify();
@@ -5243,7 +5242,7 @@ impl ConnectionFormView {
                 );
                 form_field(
                     &self.tokens,
-                    self.i18n.t("remote_desktop.decode_mode"),
+                    self.batch_segmented_label(NewConnectionForm::VIDEO_DECODE, self.i18n.t("remote_desktop.decode_mode"), cx),
                     control,
                 )
             })
@@ -5257,6 +5256,7 @@ impl ConnectionFormView {
                     .form
                     .as_ref()
                     .and_then(|f| f.remote_desktop_session_options.keyboard.modifier_preset);
+                let mixed = self.mixed(NewConnectionForm::MODIFIER_PRESET, cx);
                 let chip_radius = if modern {
                     self.tokens.radii.modern_row()
                 } else {
@@ -5315,7 +5315,7 @@ impl ConnectionFormView {
                         "remote_desktop.keys_mapping_swap_alt_meta",
                     ),
                 ] {
-                    let active = selected == choice;
+                    let active = !mixed && selected == choice;
                     options = options.child(
                         div()
                             .h(px(28.0))
@@ -5350,9 +5350,7 @@ impl ConnectionFormView {
                                 cx.listener(move |this, _event, _window, cx| {
                                     this.update_connection_form_state(cx, |state| {
                                         if let Some(form) = state.form.as_mut() {
-                                            form.remote_desktop_session_options
-                                                .keyboard
-                                                .modifier_preset = choice;
+                                            form.select_modifier_preset(choice);
                                         }
                                     });
                                     cx.notify();
@@ -5364,7 +5362,7 @@ impl ConnectionFormView {
                 }
                 form_field(
                     &self.tokens,
-                    self.i18n.t("remote_desktop.keys_mapping_title"),
+                    self.batch_segmented_label(NewConnectionForm::MODIFIER_PRESET, self.i18n.t("remote_desktop.keys_mapping_title"), cx),
                     options,
                 )
             })
@@ -10076,17 +10074,7 @@ impl ConnectionFormView {
                 "ssh.form.single_channel_mode_hint",
                 ssh_channel_strategy.requires_dedicated_consumers(),
                 false,
-                |form| {
-                    form.ssh_channel_strategy =
-                        if form.ssh_channel_strategy.requires_dedicated_consumers() {
-                            SshChannelStrategy::Multiplexed
-                        } else {
-                            // Unsupported shared consumers are disabled at the policy boundary.
-                            form.agent_forwarding = false;
-                            form.x11_forwarding.enabled = false;
-                            SshChannelStrategy::DedicatedPerConsumer
-                        };
-                },
+                NewConnectionForm::toggle_ssh_channel_strategy,
                 cx,
             ))
             .child(self.form_hairline())
@@ -10133,7 +10121,7 @@ impl ConnectionFormView {
                 "new-connection-agent-forwarding",
                 "ssh.form.agent_forwarding",
                 "ssh.form.agent_forwarding_hint",
-                agent_forwarding,
+                agent_forwarding && !ssh_channel_strategy.requires_dedicated_consumers(),
                 ssh_channel_strategy.requires_dedicated_consumers(),
                 |form| form.agent_forwarding = !form.agent_forwarding,
                 cx,
@@ -10145,7 +10133,7 @@ impl ConnectionFormView {
                 "new-connection-x11-forwarding",
                 "ssh.form.x11_forwarding",
                 "ssh.form.x11_forwarding_hint",
-                x11_forwarding.enabled,
+                x11_forwarding.enabled && !ssh_channel_strategy.requires_dedicated_consumers(),
                 ssh_channel_strategy.requires_dedicated_consumers(),
                 |form| {
                     form.x11_forwarding.enabled = !form.x11_forwarding.enabled;

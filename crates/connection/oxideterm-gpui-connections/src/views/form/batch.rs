@@ -183,6 +183,28 @@ impl NewConnectionForm {
     pub(crate) fn undo_batch(&mut self, _: &str) {}
 }
 
+impl NewConnectionForm {
+    pub(crate) const VIDEO_DECODE: &str = "remote_desktop_session_options.video_decode";
+    pub(crate) const MODIFIER_PRESET: &str =
+        "remote_desktop_session_options.keyboard.modifier_preset";
+
+    pub(crate) fn select_video_decode(
+        &mut self,
+        choice: Option<oxideterm_remote_desktop::VideoDecodePreference>,
+    ) {
+        self.assign(Self::VIDEO_DECODE);
+        self.remote_desktop_session_options.video_decode = choice;
+    }
+
+    pub(crate) fn select_modifier_preset(
+        &mut self,
+        choice: Option<oxideterm_remote_desktop::RemoteDesktopModifierPreset>,
+    ) {
+        self.assign(Self::MODIFIER_PRESET);
+        self.remote_desktop_session_options.keyboard.modifier_preset = choice;
+    }
+}
+
 impl ConnectionFormView {
     pub(super) fn batch_mode(&self, cx: &App) -> bool {
         #[cfg(not(target_family = "wasm"))]
