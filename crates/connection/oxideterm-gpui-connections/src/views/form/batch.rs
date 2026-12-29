@@ -188,6 +188,15 @@ impl NewConnectionForm {
     pub(crate) const MODIFIER_PRESET: &str =
         "remote_desktop_session_options.keyboard.modifier_preset";
 
+    pub(crate) fn select_appearance_icon(&mut self, icon: &str) {
+        self.assign("icon");
+        icon.clone_into(&mut self.icon);
+        if self.transport == NewConnectionTransport::Ssh {
+            self.icon_picker_expanded = false;
+        }
+        clear_connection_selection(self);
+    }
+
     pub(crate) fn select_video_decode(
         &mut self,
         choice: Option<oxideterm_remote_desktop::VideoDecodePreference>,
@@ -272,6 +281,7 @@ impl ConnectionFormView {
         let owner = self.flow.clone();
         Some(
             div()
+                .debug_selector(move || format!("batch-reset-{key}"))
                 .flex_none()
                 .flex()
                 .items_center()

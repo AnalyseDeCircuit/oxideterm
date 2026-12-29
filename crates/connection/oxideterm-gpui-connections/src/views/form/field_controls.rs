@@ -3526,6 +3526,7 @@ impl ConnectionFormView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let swatch = parse_rgb24_hex(value).unwrap_or(TAURI_EDIT_COLOR_FALLBACK);
+        let can_clear = !value.is_empty() || self.mixed(field.batch_key(), cx);
         form_field(
             &self.tokens,
             label,
@@ -3548,13 +3549,14 @@ impl ConnectionFormView {
                     false,
                     cx,
                 )))
-                .when(!value.is_empty(), |row| {
+                .when(can_clear, |row| {
                     row.child(
                         button(
                             &self.tokens,
                             self.i18n.t("sessionManager.edit_properties.clear_color"),
                             ButtonTone::Secondary,
                         )
+                        .debug_selector(move || format!("appearance-clear-{}", field.batch_key()))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, _event, _window, cx| {
@@ -3590,6 +3592,10 @@ impl ConnectionFormView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
+        let mixed = self.mixed("icon", cx);
+        let has_icon = !icon_value.trim().is_empty();
+        let show_default = mixed || supports_auto_icon || has_icon;
+        let automatic = supports_auto_icon && !mixed && !has_icon;
         let preview_color = parse_rgb24_hex(color_value).unwrap_or(theme.accent);
         let preview_bg_rgb = parse_rgb24_hex(background_color_value);
         let preview_background = preview_bg_rgb
@@ -3662,11 +3668,7 @@ impl ConnectionFormView {
                         cx.listener(move |this, _event, _window, cx| {
                             this.update_connection_form_state(cx, |state| {
                                 if let Some(form) = state.form.as_mut() {
-                                    form.icon = icon_id.clone();
-                                    if supports_auto_icon {
-                                        form.icon_picker_expanded = false;
-                                    }
-                                    clear_connection_selection(form);
+                                    form.select_appearance_icon(&icon_id);
                                 }
                             });
                             cx.notify();
@@ -3677,7 +3679,11 @@ impl ConnectionFormView {
 
         form_field(
             &self.tokens,
-            self.i18n.t("sessionManager.edit_properties.icon"),
+            self.batch_segmented_label(
+                "icon",
+                self.i18n.t("sessionManager.edit_properties.icon"),
+                cx,
+            ),
             div()
                 .flex()
                 .flex_col()
@@ -3688,7 +3694,12 @@ impl ConnectionFormView {
                         .flex_wrap()
                         .items_center()
                         .gap(px(self.tokens.spacing.three))
-                        .child(
+                        .child(if mixed {
+                            div()
+                                .text_size(px(self.tokens.metrics.ui_text_sm))
+                                .text_color(rgb(theme.text_muted))
+                                .child(self.i18n.t("sessionManager.batch.mixed"))
+                        } else {
                             div()
                                 .size(px(self.tokens.metrics.form_input_height))
                                 .rounded(px(self.tokens.radii.md))
@@ -3703,8 +3714,8 @@ impl ConnectionFormView {
                                     rgb(preview_color),
                                     true,
                                     preview_dark_surface,
-                                )),
-                        )
+                                ))
+                        })
                         .child(
                             button(
                                 &self.tokens,
@@ -3715,7 +3726,7 @@ impl ConnectionFormView {
                                 } else {
                                     self.i18n.t("sessionManager.edit_properties.choose_icon")
                                 },
-                                if supports_auto_icon && !icon_value.trim().is_empty() {
+                                if supports_auto_icon && has_icon {
                                     ButtonTone::Primary
                                 } else {
                                     ButtonTone::Secondary
@@ -3734,7 +3745,7 @@ impl ConnectionFormView {
                                 }),
                             ),
                         )
-                        .when(supports_auto_icon || !icon_value.trim().is_empty(), |row| {
+                        .when(show_default, |row| {
                             row.child(
                                 button(
                                     &self.tokens,
@@ -3743,23 +3754,19 @@ impl ConnectionFormView {
                                     } else {
                                         "sessionManager.edit_properties.default_icon"
                                     }),
-                                    if supports_auto_icon && icon_value.trim().is_empty() {
+                                    if automatic {
                                         ButtonTone::Primary
                                     } else {
                                         ButtonTone::Secondary
                                     },
                                 )
+                                .debug_selector(|| "appearance-default-icon".into())
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(move |this, _event, _window, cx| {
                                         this.update_connection_form_state(cx, |state| {
                                             if let Some(form) = state.form.as_mut() {
-                                                form.assign("icon");
-                                                form.icon.clear();
-                                                if supports_auto_icon {
-                                                    form.icon_picker_expanded = false;
-                                                }
-                                                clear_connection_selection(form);
+                                                form.select_appearance_icon("");
                                             }
                                         });
                                         cx.notify();
@@ -3768,14 +3775,11 @@ impl ConnectionFormView {
                             )
                         }),
                 )
-                .when(
-                    supports_auto_icon && icon_value.trim().is_empty(),
-                    |content| {
-                        content.child(self.render_connection_hint(
-                            self.i18n.t("sessionManager.edit_properties.auto_icon_hint"),
-                        ))
-                    },
-                )
+                .when(automatic, |content| {
+                    content.child(self.render_connection_hint(
+                        self.i18n.t("sessionManager.edit_properties.auto_icon_hint"),
+                    ))
+                })
                 .when(matches!(active_icon, SessionIcon::Distro(_)), |content| {
                     content.child(
                         self.render_connection_hint(
