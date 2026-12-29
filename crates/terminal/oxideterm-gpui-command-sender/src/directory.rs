@@ -12,6 +12,7 @@ use oxideterm_gpui_ui::{
     command_panel,
     context_menu::context_menu_pointer_event_boundary,
     icons::LucideIcon,
+    scroll::Scrollbar,
     virtual_list::{TauriVirtualListSpec, tauri_virtual_list},
 };
 use oxideterm_i18n::I18n;
@@ -212,24 +213,40 @@ pub fn directory_list(
     total: usize,
     item: impl Fn(usize, &mut App) -> AnyElement + 'static,
 ) -> AnyElement {
+    directory_list_with_max_height(state, spec, total, TERMINAL_CWD_MENU_MAX_HEIGHT, item)
+}
+
+pub fn directory_list_with_max_height(
+    state: ListState,
+    spec: TauriVirtualListSpec,
+    total: usize,
+    max_height: f32,
+    item: impl Fn(usize, &mut App) -> AnyElement + 'static,
+) -> AnyElement {
     let estimated_row_height = f32::from(spec.row_height);
-    let list_height = (total as f32 * estimated_row_height)
-        .clamp(estimated_row_height, TERMINAL_CWD_MENU_MAX_HEIGHT);
+    let max_height = max_height.max(estimated_row_height);
+    let list_height = (total as f32 * estimated_row_height).clamp(estimated_row_height, max_height);
     div()
+        .relative()
         .min_h(px(0.0))
         .h(px(list_height))
-        .max_h(px(TERMINAL_CWD_MENU_MAX_HEIGHT))
+        .max_h(px(max_height))
         .overflow_hidden()
         .on_scroll(|_, _, cx| cx.stop_propagation())
-        .child(tauri_virtual_list(state, spec, move |index, _, cx| {
-            if index >= total {
-                return div().into_any_element();
-            }
-            div()
-                .when(index + 1 < total, |item| item.pb(px(1.)))
-                .child(item(index, cx))
-                .into_any_element()
-        }))
+        .child(tauri_virtual_list(
+            state.clone(),
+            spec,
+            move |index, _, cx| {
+                if index >= total {
+                    return div().into_any_element();
+                }
+                div()
+                    .when(index + 1 < total, |item| item.pb(px(1.)))
+                    .child(item(index, cx))
+                    .into_any_element()
+            },
+        ))
+        .child(Scrollbar::for_list(&state))
         .into_any_element()
 }
 

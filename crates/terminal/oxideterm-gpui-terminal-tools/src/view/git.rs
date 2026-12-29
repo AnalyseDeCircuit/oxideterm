@@ -65,13 +65,22 @@ impl PanelView {
                 self.render_terminal_git_resolve_section(operation, cx)
             }
         };
-        panel = panel.child(
-            command_panel_body(&self.tokens)
-                .min_h(px(0.0))
-                .max_h(px(TERMINAL_GIT_BRANCH_MENU_BODY_MAX_HEIGHT))
+        let body = command_panel_body(&self.tokens)
+            .min_h(px(0.0))
+            .max_h(px(TERMINAL_GIT_BRANCH_MENU_BODY_MAX_HEIGHT));
+        // Changes and Branches embed a virtualized list with its own Scrollbar::for_list.
+        // Wrapping them in an outer overflow_y_scrollbar creates a second scroll container
+        // whose thumb stays frozen while wheel events are consumed by the inner list.
+        let body_element: AnyElement = match active_section {
+            TerminalGitPanelSection::Changes | TerminalGitPanelSection::Branches => {
+                body.overflow_hidden().child(section).into_any_element()
+            }
+            TerminalGitPanelSection::More | TerminalGitPanelSection::Resolve => body
                 .overflow_y_scrollbar()
-                .child(section),
-        );
+                .child(section)
+                .into_any_element(),
+        };
+        panel = panel.child(body_element);
 
         panel.into_any_element()
     }
@@ -389,10 +398,11 @@ impl PanelView {
             if has_visible_branches {
                 let owner = cx.entity();
                 let state = self.terminal.read(cx).git_list_state();
-                section = section.child(directory::directory_list(
+                section = section.child(directory::directory_list_with_max_height(
                     state,
                     directory::list_spec(),
                     visible_branches.len(),
+                    260.0,
                     move |i, cx| {
                         owner.update(cx, |view, cx| {
                             view.render_terminal_git_branch_row(

@@ -1,6 +1,6 @@
 use gpui::{
-    div, point, prelude::FluentBuilder, px, relative, rgb, rgba, BoxShadow, CursorStyle, Div,
-    ElementId, InteractiveElement, ParentElement, SharedString, Stateful, Styled,
+    BoxShadow, CursorStyle, Div, ElementId, InteractiveElement, ParentElement, SharedString,
+    Stateful, Styled, div, point, prelude::FluentBuilder, px, relative, rgb, rgba,
 };
 use oxideterm_theme::ThemeTokens;
 
@@ -133,18 +133,14 @@ pub fn slider(tokens: &ThemeTokens, view: SliderView) -> Div {
     } else {
         div().absolute().inset_0().child(thumb)
     };
-    div()
+    // Keep the track and thumb inside a fixed-height core so callers that expand
+    // the returned outer Div's `.h(...)` for a taller pointer hitbox never stretch
+    // the track thickness or thumb height.
+    let core = div()
         .relative()
         .w_full()
         .h(px(thumb_height))
         .rounded_full()
-        .cursor(if view.disabled {
-            CursorStyle::OperationNotAllowed
-        } else {
-            CursorStyle::PointingHand
-        })
-        .opacity(if view.disabled { 0.5 } else { 1.0 })
-        .focus_visible(move |style| style.shadow(focus_ring))
         .child(
             div()
                 .absolute()
@@ -169,7 +165,22 @@ pub fn slider(tokens: &ThemeTokens, view: SliderView) -> Div {
                         ),
                 ),
         )
-        .child(thumb_layer)
+        .child(thumb_layer);
+    div()
+        .relative()
+        .w_full()
+        .h(px(thumb_height))
+        .flex()
+        .items_center()
+        .rounded_full()
+        .cursor(if view.disabled {
+            CursorStyle::OperationNotAllowed
+        } else {
+            CursorStyle::PointingHand
+        })
+        .opacity(if view.disabled { 0.5 } else { 1.0 })
+        .focus_visible(move |style| style.shadow(focus_ring))
+        .child(core)
 }
 
 /// Renders a stateful slider with `Role::Slider` and numeric accessibility metadata.

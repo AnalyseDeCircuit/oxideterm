@@ -196,10 +196,11 @@ impl PanelView {
         let state = cache.as_ref().unwrap();
         let rows = state.rows.clone();
         let owner = cx.entity();
-        directory::directory_list(
+        directory::directory_list_with_max_height(
             state.scroll.clone(),
             directory::list_spec(),
             rows.len(),
+            256.0,
             move |i, cx| {
                 let (group, index, count) = rows[i];
                 owner.update(cx, |view, cx| {

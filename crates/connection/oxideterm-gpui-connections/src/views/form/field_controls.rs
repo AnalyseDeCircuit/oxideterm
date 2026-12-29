@@ -8466,6 +8466,7 @@ impl ConnectionFormView {
                 .border_color(rgb(self.tokens.ui.border))
                 .bg(rgb(self.tokens.ui.bg_sunken))
                 .overflow_hidden()
+                .when(self.tokens.radii.md > 0.0, |el| el.clip_rounded())
                 .child(header)
                 .child(body),
             move |bounds, _window, cx| {
@@ -11234,6 +11235,7 @@ impl ConnectionFormView {
             .rounded(px(self.tokens.radii.md))
             .bg(bg)
             .overflow_hidden()
+            .when(self.tokens.radii.md > 0.0, |el| el.clip_rounded())
             .flex()
             .flex_row()
             .items_center()
