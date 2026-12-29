@@ -515,66 +515,151 @@ impl AiAssistantSidebarView {
 
     pub fn render_ai_sidebar_empty_chat(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.tokens.ui;
-        // Keep the empty state quiet and anchored near the composer so it never
-        // competes visually with the terminal or duplicates the header emblem.
-        div()
+        let modern = self.tokens.is_modern_shell();
+        let border = oxideterm_gpui_ui::surface::control_border_color(&self.tokens);
+        let seam = oxideterm_gpui_ui::chrome_seam_color(&self.tokens, false);
+        let card_alpha: u32 = if self.frame().panel_background.a < 0.99 {
+            0xcc
+        } else {
+            0xff
+        };
+        let card_bg = rgba((theme.bg_card << 8) | card_alpha);
+        let card_radius = if modern {
+            self.tokens.radii.lg
+        } else {
+            self.tokens.radii.md
+        };
+        let prompts = [
+            (
+                LucideIcon::HelpCircle,
+                self.i18n.t("ai.quick_prompts.explain_command"),
+                self.i18n.t("ai.quick_prompts.explain_command_prompt"),
+            ),
+            (
+                LucideIcon::Terminal,
+                self.i18n.t("ai.quick_prompts.find_files"),
+                self.i18n.t("ai.quick_prompts.find_files_prompt"),
+            ),
+            (
+                LucideIcon::FileCode,
+                self.i18n.t("ai.quick_prompts.write_script"),
+                self.i18n.t("ai.quick_prompts.write_script_prompt"),
+            ),
+            (
+                LucideIcon::Zap,
+                self.i18n.t("ai.quick_prompts.optimize_command"),
+                self.i18n.t("ai.quick_prompts.optimize_command_prompt"),
+            ),
+        ];
+
+        let mut prompt_card = div()
             .w_full()
             .min_w_0()
-            .h_full()
+            .rounded(px(card_radius))
+            .border_1()
+            .border_color(border)
+            .bg(card_bg)
+            .overflow_hidden()
+            .flex()
+            .flex_col();
+        for (index, (icon, label, prompt)) in prompts.into_iter().enumerate() {
+            if index > 0 {
+                prompt_card = prompt_card.child(div().w_full().h(px(1.0)).bg(seam));
+            }
+            prompt_card = prompt_card.child(self.render_ai_quick_prompt(icon, label, prompt, cx));
+        }
+
+        let content = div()
+            .w_full()
+            .max_w(px(300.0))
+            .min_w_0()
             .flex()
             .flex_col()
-            .justify_end()
-            .px(px(14.0))
-            .pb(px(12.0))
-            .pt(px(24.0))
+            .items_center()
+            .gap(px(18.0))
             .child(
                 div()
                     .w_full()
-                    .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap(px(2.0))
+                    .items_center()
+                    .gap(px(8.0))
                     .child(
                         div()
-                            .px(px(8.0))
-                            .pb(px(4.0))
-                            .text_size(px(12.0))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(rgb(theme.text_muted))
+                            .size(px(36.0))
+                            .rounded(px(if modern {
+                                self.tokens.radii.lg
+                            } else {
+                                self.tokens.radii.md
+                            }))
+                            .border_1()
+                            .border_color(border)
+                            .bg(card_bg)
+                            .when(modern, |badge| {
+                                badge.shadow(oxideterm_gpui_ui::modern_pill_shadow(&self.tokens))
+                            })
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(Self::render_lucide_icon(
+                                LucideIcon::Sparkles,
+                                17.0,
+                                rgb(theme.accent),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .pt(px(2.0))
+                            .text_size(px(14.5))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(theme.text_heading))
                             .child(self.render_display_text_with_role(
                                 SelectableTextRole::NonSelectable,
                                 "ai-chat-empty",
                                 "get-started",
                                 self.i18n.t("ai.chat.get_started"),
-                                theme.text_muted,
+                                theme.text_heading,
                                 cx,
                             )),
                     )
-                    .child(self.render_ai_quick_prompt(
-                        LucideIcon::HelpCircle,
-                        self.i18n.t("ai.quick_prompts.explain_command"),
-                        self.i18n.t("ai.quick_prompts.explain_command_prompt"),
-                        cx,
-                    ))
-                    .child(self.render_ai_quick_prompt(
-                        LucideIcon::Terminal,
-                        self.i18n.t("ai.quick_prompts.find_files"),
-                        self.i18n.t("ai.quick_prompts.find_files_prompt"),
-                        cx,
-                    ))
-                    .child(self.render_ai_quick_prompt(
-                        LucideIcon::FileCode,
-                        self.i18n.t("ai.quick_prompts.write_script"),
-                        self.i18n.t("ai.quick_prompts.write_script_prompt"),
-                        cx,
-                    ))
-                    .child(self.render_ai_quick_prompt(
-                        LucideIcon::Zap,
-                        self.i18n.t("ai.quick_prompts.optimize_command"),
-                        self.i18n.t("ai.quick_prompts.optimize_command_prompt"),
-                        cx,
-                    )),
+                    .child(
+                        div()
+                            .max_w(px(252.0))
+                            .text_center()
+                            .text_size(px(12.0))
+                            .line_height(gpui::relative(1.45))
+                            .text_color(rgb(theme.text_muted))
+                            .child(self.render_display_text_with_role(
+                                SelectableTextRole::NonSelectable,
+                                "ai-chat-empty",
+                                "hint",
+                                self.i18n.t("ai.chat.start_conversation_hint"),
+                                theme.text_muted,
+                                cx,
+                            )),
+                    ),
             )
+            .child(prompt_card);
+
+        div()
+            .flex_1()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .px(px(16.0))
+            .pt(px(16.0))
+            .pb(px(24.0))
+            .child(oxideterm_gpui_ui::motion::slide_fade_in_y(
+                &self.tokens,
+                "ai-empty-chat-enter",
+                content,
+                8.0,
+                oxideterm_gpui_ui::motion::MotionDuration::Control,
+            ))
             .into_any_element()
     }
 
@@ -586,12 +671,6 @@ impl AiAssistantSidebarView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
-        let modern = self.tokens.is_modern_shell();
-        let radius = if modern {
-            self.tokens.radii.md
-        } else {
-            self.tokens.radii.sm
-        };
         let hover_bg = oxideterm_gpui_ui::surface::control_soft_hover_color(&self.tokens);
         div()
             .w_full()
@@ -599,19 +678,23 @@ impl AiAssistantSidebarView {
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(8.0))
-            .rounded(px(radius))
-            .px(px(8.0))
-            .py(px(6.0))
+            .gap(px(10.0))
+            .px(px(11.0))
+            .py(px(9.0))
             .text_size(px(12.5))
-            .text_color(rgb(theme.text_muted))
+            .text_color(rgb(theme.text))
             .cursor_pointer()
-            .hover(move |style| style.bg(hover_bg).text_color(rgb(theme.text)))
+            .hover(move |style| style.bg(hover_bg))
             .child(
                 div()
+                    .size(px(24.0))
                     .flex_none()
-                    .opacity(0.75)
-                    .child(Self::render_lucide_icon(icon, 13.5, rgb(theme.text_muted))),
+                    .rounded(px(self.tokens.radii.sm))
+                    .bg(rgba((theme.bg_hover << 8) | 0xb3))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Self::render_lucide_icon(icon, 13.0, rgb(theme.text_muted))),
             )
             .child(div().flex_1().min_w_0().truncate().child(
                 // Quick prompts are clickable commands; label text must not steal the row click.
@@ -620,10 +703,20 @@ impl AiAssistantSidebarView {
                     "ai-quick-prompt",
                     label.clone(),
                     label,
-                    theme.text_muted,
+                    theme.text,
                     cx,
                 ),
             ))
+            .child(
+                div()
+                    .flex_none()
+                    .opacity(0.4)
+                    .child(Self::render_lucide_icon(
+                        LucideIcon::CornerDownLeft,
+                        11.5,
+                        rgb(theme.text_muted),
+                    )),
+            )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _event, window, cx| {

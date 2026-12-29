@@ -15,14 +15,19 @@ impl AiAssistantSidebarView {
                         .min_w_0()
                         .flex_1()
                         .min_h_0()
+                        .flex()
+                        .flex_col()
                         .overflow_hidden()
                         .child(
                             div()
                                 .id("ai-sidebar-scroll")
                                 .w_full()
                                 .min_w_0()
+                                .flex_1()
                                 .h_full()
                                 .min_h_0()
+                                .flex()
+                                .flex_col()
                                 .child(self.body.clone()),
                         ),
                 )
