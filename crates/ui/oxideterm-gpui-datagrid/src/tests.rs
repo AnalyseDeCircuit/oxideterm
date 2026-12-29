@@ -16,6 +16,8 @@ fn column(key: &'static str, width: f32) -> DataGridColumn {
         max_width: 240.,
         align: DataGridAlign::Left,
         sortable: true,
+        fk_target: None,
+        editable: false,
     }
 }
 
@@ -171,6 +173,53 @@ fn resized_width_follows_its_key_until_reset_and_scroll_tracks_the_viewport() {
     assert_eq!(state.scroll_x, 60.);
     state.ensure_cell_visible_x(2);
     assert_eq!(state.scroll_x, 120.);
+}
+
+#[test]
+fn hidden_columns_keep_snapshot_coordinates_across_scrolling_and_reordering() {
+    let snapshot = |columns| {
+        Arc::new(DataGridSnapshot {
+            columns,
+            rows: vec![vec![], vec![]],
+            ..Default::default()
+        })
+    };
+    let mut state = DataGridState::new(
+        snapshot(vec![
+            column("a", 80.),
+            column("b", 90.),
+            column("c", 60.),
+            column("d", 100.),
+        ]),
+        20.,
+    );
+    state.viewport_width = 100.;
+    state.begin_resize(1, 0.);
+    state.update_resize(20.);
+    state.selection = Some(SelectionRange {
+        anchor: coord(0, 0),
+        focus: coord(1, 1),
+    });
+    state.set_hidden_columns(["b".into(), "d".into()].into());
+    assert_eq!(state.visible_column_indices(), [0, 2]);
+    assert_eq!(state.selection.unwrap().focus, coord(1, 2));
+    assert_eq!(state.move_focus(coord(0, 0), 1, 1), Some(coord(1, 2)));
+    assert_eq!(state.move_focus(coord(1, 2), 0, -1), Some(coord(1, 0)));
+    assert_eq!(state.column_x_offset(2), Some(80.));
+    assert_eq!(state.max_scroll_x(), 40.);
+    state.ensure_cell_visible_x(2);
+    assert_eq!(state.scroll_x, 40.);
+    assert_eq!(state.hit_test(39.), Some(0));
+    assert_eq!(state.hit_test(40.), Some(2));
+    state.set_snapshot(snapshot(vec![column("b", 90.), column("c", 60.)]));
+    assert_eq!(state.scroll_x, 0.);
+    assert_eq!(state.hit_test(0.), Some(1));
+    state.set_hidden_columns(["b".into(), "c".into()].into());
+    assert_eq!(state.selection, None);
+    assert_eq!(state.hit_test(0.), None);
+    assert_eq!(state.move_focus(coord(0, 0), 0, 1), None);
+    state.set_hidden_columns(Default::default());
+    assert_eq!(state.column_widths, [110., 60.]);
 }
 
 #[test]

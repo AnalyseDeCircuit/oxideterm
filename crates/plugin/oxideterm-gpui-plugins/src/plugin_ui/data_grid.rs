@@ -58,6 +58,8 @@ fn grid_column(
             _ => DataGridAlign::Left,
         },
         sortable: enabled && definition.and_then(|d| d.sortable).unwrap_or(true),
+        fk_target: None,
+        editable: false,
     }
 }
 
@@ -188,7 +190,11 @@ impl GridSource {
             DataGridEvent::RowSelected { row, key } => self
                 .selectable
                 .then(|| ("select", key.clone().unwrap_or_else(|| json!(row)))),
-            DataGridEvent::CellSelected { .. } => None,
+            DataGridEvent::CellSelected { .. }
+            | DataGridEvent::CellEdited { .. }
+            | DataGridEvent::ForeignKeyJump { .. }
+            | DataGridEvent::UndoRequested
+            | DataGridEvent::RedoRequested => None,
         }
     }
 }

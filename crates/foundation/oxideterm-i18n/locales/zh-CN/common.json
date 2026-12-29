@@ -1767,6 +1767,224 @@
     }
   },
   "sqlite": {
+    "tools": {
+      "title": "工具",
+      "er_diagram": "实体关系图",
+      "global_search": "全库搜索",
+      "schema_diff": "结构对比",
+      "data_compare": "数据对比",
+      "transfer": "数据传输",
+      "mock_data": "生成模拟数据",
+      "codegen": "数据字典与代码生成",
+      "diagnostics": "数据库诊断",
+      "dashboard": "仪表板",
+      "create_trigger": "创建触发器"
+    },
+    "er": {
+      "title": "实体关系图",
+      "refresh": "刷新",
+      "reset_view": "重置视图",
+      "export_svg": "导出 SVG",
+      "empty": "暂无可显示的表",
+      "tables_count": "{{count}} 张表",
+      "relations_count": "{{count}} 个关联",
+      "double_click_hint": "双击表即可打开"
+    },
+    "search": {
+      "title": "全库搜索",
+      "placeholder": "搜索名称或数据值",
+      "mode_objects": "对象",
+      "mode_data": "数据",
+      "run": "搜索",
+      "empty": "未找到匹配项",
+      "hits_count": "找到 {{count}} 项",
+      "searching": "正在搜索…"
+    },
+    "compare": {
+      "title": "对比与传输",
+      "pick_target": "选择目标…",
+      "select_target": "选择目标数据库",
+      "no_target": "请先选择目标数据库。",
+      "same_db_error": "源数据库和目标数据库不能是同一个文件。",
+      "mode_schema": "结构",
+      "mode_data": "数据",
+      "mode_transfer": "传输",
+      "table": "表",
+      "create_if_missing": "目标表不存在时创建",
+      "run": "执行",
+      "copy_sql": "复制 SQL",
+      "apply_sql": "在目标库执行 SQL",
+      "applied": "已在目标库执行 SQL。",
+      "no_diff": "未发现差异",
+      "added": "新增",
+      "removed": "删除",
+      "modified": "修改",
+      "identical": "相同",
+      "only_source": "仅源库有",
+      "only_target": "仅目标库有",
+      "copied_rows": "已复制 {{count}} 行"
+    },
+    "mock": {
+      "title": "生成模拟数据",
+      "table": "表",
+      "rows": "行数",
+      "seed": "随机种子",
+      "preset": "预设",
+      "preview": "SQL 预览",
+      "generate": "生成并插入",
+      "inserted": "已插入 {{count}} 行",
+      "empty": "没有可用的表"
+    },
+    "codegen": {
+      "title": "数据字典与代码生成",
+      "copy": "复制",
+      "export": "导出",
+      "copied": "已复制到剪贴板。",
+      "empty": "没有可导出的表"
+    },
+    "diagnostics": {
+      "title": "数据库诊断",
+      "refresh": "刷新",
+      "checkpoint": "执行 WAL 检查点",
+      "checkpoint_done": "WAL 检查点：已写回 {{checkpointed}} / {{log}} 页 · 忙碌状态：{{busy}}",
+      "journal_mode": "日志模式",
+      "page_size": "页大小",
+      "page_count": "总页数",
+      "freelist": "空闲页数",
+      "cache_size": "缓存大小",
+      "wal_autocheckpoint": "WAL 自动检查点",
+      "objects_summary": "表 {{tables}} · 视图 {{views}} · 索引 {{indexes}} · 触发器 {{triggers}}",
+      "table_storage": "表统计",
+      "rows": "行数",
+      "indexes": "索引数",
+      "columns": "列数"
+    },
+    "chart": {
+      "tab": "图表",
+      "type": "类型",
+      "dimension": "维度",
+      "measure": "度量",
+      "aggregation": "聚合方式",
+      "pin": "固定到仪表板",
+      "pinned": "图表已固定到仪表板。",
+      "pin_query_only": "只能固定不含参数的只读查询。",
+      "export_svg": "导出 SVG",
+      "export_png": "导出 PNG",
+      "clear_filter": "清除筛选",
+      "filtered_by": "筛选：{{column}} = {{value}}",
+      "empty": "暂无可绘制的数据",
+      "no_numeric": "没有数值。请选择其他度量或使用 COUNT。"
+    },
+    "dashboard": {
+      "title": "仪表板",
+      "refresh_all": "全部刷新",
+      "empty": "将查询图表固定到这里即可查看。",
+      "unpin": "取消固定",
+      "cross_filter": "联动筛选：{{column}} = {{value}}",
+      "clear_filter": "清除筛选",
+      "cards_count": "{{count}} 张图表"
+    },
+    "ddl": {
+      "create_trigger": "创建触发器",
+      "drop_trigger": "删除触发器",
+      "trigger_name": "触发器名称",
+      "trigger_timing": "触发时机",
+      "trigger_event": "触发事件",
+      "trigger_body": "触发器主体",
+      "replace_trigger": "替换已有触发器",
+      "create_table": "新建表",
+      "alter_table": "修改表结构",
+      "rename_table": "重命名表",
+      "add_column": "添加列",
+      "rename_column": "重命名列",
+      "drop_column": "删除列",
+      "create_index": "新建索引",
+      "drop_index": "删除索引",
+      "create_view": "新建视图",
+      "drop_view": "删除视图",
+      "table_name": "表名",
+      "column_name": "列名",
+      "index_name": "索引名",
+      "view_name": "视图名",
+      "type": "数据类型",
+      "default": "默认值",
+      "check": "检查表达式",
+      "not_null": "非空",
+      "primary_key": "主键",
+      "auto_increment": "自增",
+      "unique": "唯一",
+      "without_rowid": "不使用 ROWID",
+      "add_fk": "添加外键",
+      "ref_table": "引用表",
+      "ref_column": "引用列",
+      "on_delete": "删除时",
+      "on_update": "更新时",
+      "add_check": "添加检查约束",
+      "unique_index": "唯一索引",
+      "replace_view": "替换已有视图",
+      "select_sql": "SELECT 语句",
+      "execute": "应用更改",
+      "unsupported": "设计器无法保留此表的部分约束，请使用 SQL 编辑器。"
+    },
+    "filter": {
+      "title": "组合筛选",
+      "add_rule": "添加条件",
+      "value": "值",
+      "and": "满足全部条件",
+      "or": "满足任一条件"
+    },
+    "columns": {
+      "title": "显示列",
+      "show_all": "显示全部"
+    },
+    "import": {
+      "title": "导入数据",
+      "table": "目标表",
+      "create_table": "新建表",
+      "mapping": "列映射",
+      "preview": "预览",
+      "run": "导入",
+      "progress": "{{done}} / {{total}} 行",
+      "done": "已插入 {{inserted}} 行，跳过 {{skipped}} 行。"
+    },
+    "restore": {
+      "title": "从 SQL 文件恢复",
+      "progress": "{{done}} / {{total}} 条语句",
+      "done": "恢复完成"
+    },
+    "export": {
+      "markdown": "Markdown",
+      "xlsx": "Excel (.xlsx)"
+    },
+    "params": {
+      "title": "查询参数",
+      "value": "输入值（文本加单引号，空值填 NULL）",
+      "ambiguous": "请勿混用带编号和匿名占位符。"
+    },
+    "risk": {
+      "title": "要执行可能导致数据丢失的 SQL 吗？",
+      "confirm": "仍然执行",
+      "drop": "DROP 会删除数据库对象。",
+      "truncate": "TRUNCATE 会清空表。",
+      "delete_no_where": "DELETE 未指定 WHERE，将删除所有行。",
+      "update_no_where": "UPDATE 未指定 WHERE，将更新所有行。",
+      "alter_drop": "ALTER TABLE … DROP 会删除部分表结构。"
+    },
+    "snippets": {
+      "title": "SQL 片段",
+      "name": "片段名称",
+      "save": "保存片段",
+      "load": "载入片段",
+      "delete": "删除片段",
+      "empty": "暂无已保存的片段",
+      "required": "请输入片段名称和 SQL。"
+    },
+    "ai": {
+      "generate": "AI 生成 SQL",
+      "fix": "AI 修复 SQL",
+      "prompt": "描述你想查询的内容",
+      "send": "发送给 AI"
+    },
     "work": {
       "rerun_cell": "重新查询此值",
       "all": "整张表",
@@ -1828,6 +2046,8 @@
       "copy_ddl": "复制 DDL"
     },
     "edits": {
+      "undo": "撤销",
+      "redo": "重做",
       "delete_row": "标记/取消删除行",
       "pending_count": "{{count}} 处未提交变更",
       "preview_sql": "预览 SQL",
@@ -1841,6 +2061,7 @@
       "mode_value": "显式文本（允许空字符串）"
     },
     "query": {
+      "format": "格式化 SQL",
       "run": "运行",
       "explain": "执行计划",
       "history": "历史",

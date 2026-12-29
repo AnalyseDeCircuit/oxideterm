@@ -1767,6 +1767,224 @@
     }
   },
   "sqlite": {
+    "tools": {
+      "title": "工具",
+      "er_diagram": "實體關聯圖",
+      "global_search": "全庫搜尋",
+      "schema_diff": "結構比對",
+      "data_compare": "資料比對",
+      "transfer": "資料傳輸",
+      "mock_data": "產生模擬資料",
+      "codegen": "資料字典與程式碼產生器",
+      "diagnostics": "資料庫診斷",
+      "dashboard": "儀表板",
+      "create_trigger": "建立觸發器"
+    },
+    "er": {
+      "title": "實體關聯圖",
+      "refresh": "重新整理",
+      "reset_view": "重設檢視",
+      "export_svg": "匯出 SVG",
+      "empty": "沒有可顯示的資料表",
+      "tables_count": "{{count}} 個資料表",
+      "relations_count": "{{count}} 個關聯",
+      "double_click_hint": "按兩下即可開啟資料表"
+    },
+    "search": {
+      "title": "全庫搜尋",
+      "placeholder": "搜尋名稱或資料值",
+      "mode_objects": "物件",
+      "mode_data": "資料",
+      "run": "搜尋",
+      "empty": "找不到相符項目",
+      "hits_count": "找到 {{count}} 項",
+      "searching": "搜尋中…"
+    },
+    "compare": {
+      "title": "比對與傳輸",
+      "pick_target": "選擇目標…",
+      "select_target": "選擇目標資料庫",
+      "no_target": "請先選擇目標資料庫。",
+      "same_db_error": "來源和目標不可為同一個資料庫。",
+      "mode_schema": "結構",
+      "mode_data": "資料",
+      "mode_transfer": "傳輸",
+      "table": "資料表",
+      "create_if_missing": "目標資料表不存在時建立",
+      "run": "執行",
+      "copy_sql": "複製 SQL",
+      "apply_sql": "在目標資料庫執行 SQL",
+      "applied": "已在目標資料庫執行 SQL。",
+      "no_diff": "找不到差異",
+      "added": "新增",
+      "removed": "移除",
+      "modified": "修改",
+      "identical": "相同",
+      "only_source": "僅來源有",
+      "only_target": "僅目標有",
+      "copied_rows": "已複製 {{count}} 列"
+    },
+    "mock": {
+      "title": "產生模擬資料",
+      "table": "資料表",
+      "rows": "列數",
+      "seed": "亂數種子",
+      "preset": "預設範本",
+      "preview": "預覽 SQL",
+      "generate": "產生並插入",
+      "inserted": "已插入 {{count}} 列",
+      "empty": "沒有可用的資料表"
+    },
+    "codegen": {
+      "title": "資料字典與程式碼產生器",
+      "copy": "複製",
+      "export": "匯出",
+      "copied": "已複製到剪貼簿。",
+      "empty": "沒有可匯出的資料表"
+    },
+    "diagnostics": {
+      "title": "資料庫診斷",
+      "refresh": "重新整理",
+      "checkpoint": "執行 WAL 檢查點",
+      "checkpoint_done": "WAL 檢查點：已寫回 {{checkpointed}} / {{log}} 頁 · 忙碌狀態：{{busy}}",
+      "journal_mode": "日誌模式",
+      "page_size": "頁面大小",
+      "page_count": "總頁數",
+      "freelist": "可用頁數",
+      "cache_size": "快取大小",
+      "wal_autocheckpoint": "WAL 自動檢查點",
+      "objects_summary": "資料表 {{tables}} · 檢視表 {{views}} · 索引 {{indexes}} · 觸發器 {{triggers}}",
+      "table_storage": "資料表統計",
+      "rows": "列數",
+      "indexes": "索引數",
+      "columns": "欄數"
+    },
+    "chart": {
+      "tab": "圖表",
+      "type": "類型",
+      "dimension": "維度",
+      "measure": "量值",
+      "aggregation": "彙總方式",
+      "pin": "釘選到儀表板",
+      "pinned": "已將圖表釘選到儀表板。",
+      "pin_query_only": "只能釘選不含參數的唯讀查詢。",
+      "export_svg": "匯出 SVG",
+      "export_png": "匯出 PNG",
+      "clear_filter": "清除篩選",
+      "filtered_by": "篩選：{{column}} = {{value}}",
+      "empty": "沒有可繪製的資料",
+      "no_numeric": "沒有數值。請改用 COUNT 或其他量值。"
+    },
+    "dashboard": {
+      "title": "儀表板",
+      "refresh_all": "全部重新整理",
+      "empty": "釘選查詢圖表即可在此檢視。",
+      "unpin": "取消釘選",
+      "cross_filter": "交叉篩選：{{column}} = {{value}}",
+      "clear_filter": "清除篩選",
+      "cards_count": "{{count}} 張圖表"
+    },
+    "ddl": {
+      "create_trigger": "建立觸發器",
+      "drop_trigger": "刪除觸發器",
+      "trigger_name": "觸發器名稱",
+      "trigger_timing": "觸發時機",
+      "trigger_event": "觸發事件",
+      "trigger_body": "觸發器內容",
+      "replace_trigger": "取代現有的觸發器",
+      "create_table": "建立資料表",
+      "alter_table": "修改資料表結構",
+      "rename_table": "重新命名資料表",
+      "add_column": "新增欄位",
+      "rename_column": "重新命名欄位",
+      "drop_column": "刪除欄位",
+      "create_index": "建立索引",
+      "drop_index": "刪除索引",
+      "create_view": "建立檢視表",
+      "drop_view": "刪除檢視表",
+      "table_name": "資料表名稱",
+      "column_name": "欄位名稱",
+      "index_name": "索引名稱",
+      "view_name": "檢視表名稱",
+      "type": "資料類型",
+      "default": "預設值",
+      "check": "檢查運算式",
+      "not_null": "不可為空值",
+      "primary_key": "主鍵",
+      "auto_increment": "自動遞增",
+      "unique": "唯一",
+      "without_rowid": "不使用 ROWID",
+      "add_fk": "新增外鍵",
+      "ref_table": "參照資料表",
+      "ref_column": "參照欄位",
+      "on_delete": "刪除時",
+      "on_update": "更新時",
+      "add_check": "新增檢查條件約束",
+      "unique_index": "唯一索引",
+      "replace_view": "取代現有檢視表",
+      "select_sql": "SELECT 陳述式",
+      "execute": "套用變更",
+      "unsupported": "設計工具無法保留此資料表的部分條件約束，請使用 SQL 編輯器。"
+    },
+    "filter": {
+      "title": "組合篩選條件",
+      "add_rule": "新增條件",
+      "value": "值",
+      "and": "符合所有條件",
+      "or": "符合任一條件"
+    },
+    "columns": {
+      "title": "顯示欄位",
+      "show_all": "全部顯示"
+    },
+    "import": {
+      "title": "匯入資料",
+      "table": "目標資料表",
+      "create_table": "建立新資料表",
+      "mapping": "欄位對應",
+      "preview": "預覽",
+      "run": "匯入",
+      "progress": "{{done}} / {{total}} 列",
+      "done": "已插入 {{inserted}} 列，略過 {{skipped}} 列。"
+    },
+    "restore": {
+      "title": "從 SQL 檔案還原",
+      "progress": "{{done}} / {{total}} 個陳述式",
+      "done": "還原完成"
+    },
+    "export": {
+      "markdown": "Markdown",
+      "xlsx": "Excel (.xlsx)"
+    },
+    "params": {
+      "title": "查詢參數",
+      "value": "輸入值（文字加單引號，空值填 NULL）",
+      "ambiguous": "請勿混用編號和匿名預留位置。"
+    },
+    "risk": {
+      "title": "要執行可能導致資料遺失的 SQL 嗎？",
+      "confirm": "仍要執行",
+      "drop": "DROP 會刪除資料庫物件。",
+      "truncate": "TRUNCATE 會清空資料表。",
+      "delete_no_where": "DELETE 未指定 WHERE，將刪除所有列。",
+      "update_no_where": "UPDATE 未指定 WHERE，將更新所有列。",
+      "alter_drop": "ALTER TABLE … DROP 會刪除部分資料表結構。"
+    },
+    "snippets": {
+      "title": "SQL 片段",
+      "name": "片段名稱",
+      "save": "儲存片段",
+      "load": "載入片段",
+      "delete": "刪除片段",
+      "empty": "尚無儲存的片段",
+      "required": "請輸入片段名稱和 SQL。"
+    },
+    "ai": {
+      "generate": "用 AI 產生 SQL",
+      "fix": "用 AI 修正 SQL",
+      "prompt": "描述想查詢的內容",
+      "send": "傳送給 AI"
+    },
     "work": {
       "rerun_cell": "重新查詢此值",
       "all": "整張表",
@@ -1828,6 +2046,8 @@
       "copy_ddl": "複製 DDL"
     },
     "edits": {
+      "undo": "復原",
+      "redo": "重做",
       "delete_row": "標記/取消刪除列",
       "pending_count": "{{count}} 處未提交變更",
       "preview_sql": "預覽 SQL",
@@ -1841,6 +2061,7 @@
       "mode_value": "明確文字（允許空字串）"
     },
     "query": {
+      "format": "格式化 SQL",
       "run": "執行",
       "explain": "執行計畫",
       "history": "歷史",

@@ -10,6 +10,7 @@ version = "0.1.0"
 [dependencies]
 gpui.workspace = true
 oxideterm-theme.workspace = true
+oxideterm-gpui-editor.workspace = true
 oxideterm-gpui-ui.workspace = true
 serde.workspace = true
 serde_json.workspace = true

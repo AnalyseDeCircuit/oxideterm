@@ -7,13 +7,24 @@ use crate::{
 };
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, TransactionBehavior, params_from_iter, types::Value};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    sync::Arc,
+};
 
 #[derive(Clone, Debug, Default)]
 pub struct PendingEditBatch {
     preview: std::sync::OnceLock<(String, Arc<str>)>,
-    rows: Vec<PendingRow>,
-    inserts: Vec<(Vec<String>, Vec<SqliteValue>)>,
+    current: EditSnapshot,
+    undo_stack: VecDeque<EditSnapshot>,
+    redo_stack: Vec<EditSnapshot>,
+}
+
+// Share unchanged rows and large insert payloads across history steps.
+#[derive(Clone, Debug, Default)]
+struct EditSnapshot {
+    rows: Vec<Arc<PendingRow>>,
+    inserts: Vec<Arc<(Vec<String>, Vec<SqliteValue>)>>,
     schema: Option<i64>,
 }
 #[derive(Clone, Debug)]
@@ -24,12 +35,45 @@ struct PendingRow {
 }
 
 impl PendingEditBatch {
+    fn checkpoint(&mut self) {
+        self.preview.take();
+        if self.undo_stack.len() == 100 {
+            self.undo_stack.pop_front();
+        }
+        self.undo_stack.push_back(self.current.clone());
+        self.redo_stack.clear();
+    }
+    pub fn can_undo(&self) -> bool {
+        !self.undo_stack.is_empty()
+    }
+    pub fn can_redo(&self) -> bool {
+        !self.redo_stack.is_empty()
+    }
+    pub fn undo(&mut self) -> bool {
+        self.preview.take();
+        let Some(previous) = self.undo_stack.pop_back() else {
+            return false;
+        };
+        self.redo_stack
+            .push(std::mem::replace(&mut self.current, previous));
+        true
+    }
+    pub fn redo(&mut self) -> bool {
+        self.preview.take();
+        let Some(next) = self.redo_stack.pop() else {
+            return false;
+        };
+        self.undo_stack
+            .push_back(std::mem::replace(&mut self.current, next));
+        true
+    }
     pub fn is_empty(&self) -> bool {
-        self.rows.is_empty() && self.inserts.is_empty()
+        self.current.rows.is_empty() && self.current.inserts.is_empty()
     }
     pub fn change_count(&self) -> usize {
-        self.inserts.len()
+        self.current.inserts.len()
             + self
+                .current
                 .rows
                 .iter()
                 .map(|r| if r.delete { 1 } else { r.changes.len() })
@@ -62,7 +106,7 @@ impl PendingEditBatch {
             h.finish()
         }
         let mut rows = std::collections::HashMap::<u64, Vec<&PendingRow>>::new();
-        for row in &self.rows {
+        for row in &self.current.rows {
             rows.entry(fingerprint(&row.identity))
                 .or_default()
                 .push(row);
@@ -90,12 +134,14 @@ impl PendingEditBatch {
         }
     }
     pub fn deleted(&self, key: &RowIdentity) -> bool {
-        self.rows
+        self.current
+            .rows
             .iter()
             .any(|r| r.identity.same_key(key) && r.delete)
     }
     pub fn update_for(&self, key: &RowIdentity, column: &str) -> Option<&SqliteValue> {
-        self.rows
+        self.current
+            .rows
             .iter()
             .find(|r| r.identity.same_key(key))?
             .changes
@@ -103,33 +149,36 @@ impl PendingEditBatch {
     }
     fn row(&mut self, identity: Arc<RowIdentity>) -> &mut PendingRow {
         if let Some(i) = self
+            .current
             .rows
             .iter()
             .position(|r| r.identity.same_key(&identity))
         {
-            return &mut self.rows[i];
+            return Arc::make_mut(&mut self.current.rows[i]);
         }
-        self.rows.push(PendingRow {
+        self.current.rows.push(Arc::new(PendingRow {
             identity,
             delete: false,
             changes: Default::default(),
-        });
-        self.rows.last_mut().unwrap()
+        }));
+        Arc::make_mut(self.current.rows.last_mut().unwrap())
     }
     pub fn stage_cell_update(&mut self, key: Arc<RowIdentity>, column: String, value: SqliteValue) {
-        self.preview.take();
+        self.checkpoint();
         self.row(key).changes.insert(column, value);
     }
     pub fn toggle_delete_row(&mut self, key: Arc<RowIdentity>) {
-        self.preview.take();
+        self.checkpoint();
         let row = self.row(key);
         row.delete = !row.delete;
-        self.rows.retain(|r| r.delete || !r.changes.is_empty());
+        self.current
+            .rows
+            .retain(|r| r.delete || !r.changes.is_empty());
     }
     pub fn stage_insert(&mut self, columns: Vec<String>, values: Vec<SqliteValue>, schema: i64) {
-        self.preview.take();
-        self.schema.get_or_insert(schema);
-        self.inserts.push((columns, values));
+        self.checkpoint();
+        self.current.schema.get_or_insert(schema);
+        self.current.inserts.push(Arc::new((columns, values)));
     }
 
     // A single builder keeps the displayed SQL and bound mutations in lockstep.
@@ -140,7 +189,8 @@ impl PendingEditBatch {
     ) -> Vec<(String, Vec<&SqliteValue>, Option<&PendingRow>)> {
         let table = qualified(table);
         let mut list = Vec::new();
-        for row in &self.rows {
+        for row in &self.current.rows {
+            let row = row.as_ref();
             let mut args = Vec::new();
             let action = if row.delete {
                 format!("DELETE FROM {table}")
@@ -159,7 +209,8 @@ impl PendingEditBatch {
             let filter = row.identity.condition(preview, &mut args);
             list.push((format!("{action} WHERE {filter}"), args, Some(row)));
         }
-        for (cols, values) in &self.inserts {
+        for insert in &self.current.inserts {
+            let (cols, values) = insert.as_ref();
             let tail = if cols.is_empty() {
                 "DEFAULT VALUES".into()
             } else {
@@ -286,7 +337,7 @@ impl SqliteDatabase {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let schema: i64 = tx.query_row("PRAGMA main.schema_version", [], |r| r.get(0))?;
         ensure!(
-            schema == structure.schema_version && batch.schema.is_none_or(|s| s == schema),
+            schema == structure.schema_version && batch.current.schema.is_none_or(|s| s == schema),
             "sqlite.work.conflict"
         );
         let mut affected = 0;

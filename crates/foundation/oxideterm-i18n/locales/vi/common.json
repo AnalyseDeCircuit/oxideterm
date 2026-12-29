@@ -1767,6 +1767,224 @@
     }
   },
   "sqlite": {
+    "tools": {
+      "title": "Công cụ",
+      "er_diagram": "Sơ đồ ER",
+      "global_search": "Tìm kiếm toàn cục",
+      "schema_diff": "So sánh lược đồ",
+      "data_compare": "So sánh dữ liệu",
+      "transfer": "Chuyển dữ liệu",
+      "mock_data": "Tạo dữ liệu mẫu",
+      "codegen": "Từ điển dữ liệu và tạo mã",
+      "diagnostics": "Chẩn đoán",
+      "dashboard": "Bảng điều khiển",
+      "create_trigger": "Tạo trình kích hoạt"
+    },
+    "er": {
+      "title": "Sơ đồ ER",
+      "refresh": "Làm mới",
+      "reset_view": "Đặt lại khung nhìn",
+      "export_svg": "Xuất SVG",
+      "empty": "Không có bảng để hiển thị",
+      "tables_count": "{{count}} bảng",
+      "relations_count": "{{count}} quan hệ",
+      "double_click_hint": "Nhấp đúp để mở bảng"
+    },
+    "search": {
+      "title": "Tìm kiếm toàn cục",
+      "placeholder": "Tìm tên hoặc giá trị",
+      "mode_objects": "Đối tượng",
+      "mode_data": "Dữ liệu",
+      "run": "Tìm kiếm",
+      "empty": "Không có kết quả",
+      "hits_count": "{{count}} kết quả",
+      "searching": "Đang tìm…"
+    },
+    "compare": {
+      "title": "So sánh và chuyển dữ liệu",
+      "pick_target": "Chọn đích…",
+      "select_target": "Chọn cơ sở dữ liệu đích",
+      "no_target": "Hãy chọn cơ sở dữ liệu đích trước.",
+      "same_db_error": "Cơ sở dữ liệu nguồn và đích phải khác nhau.",
+      "mode_schema": "Lược đồ",
+      "mode_data": "Dữ liệu",
+      "mode_transfer": "Chuyển",
+      "table": "Bảng",
+      "create_if_missing": "Tạo bảng nếu chưa có",
+      "run": "Chạy",
+      "copy_sql": "Sao chép SQL",
+      "apply_sql": "Áp dụng SQL cho cơ sở dữ liệu đích",
+      "applied": "Đã áp dụng SQL cho cơ sở dữ liệu đích.",
+      "no_diff": "Không có khác biệt",
+      "added": "Đã thêm",
+      "removed": "Đã xóa",
+      "modified": "Đã sửa",
+      "identical": "Giống nhau",
+      "only_source": "Chỉ có ở nguồn",
+      "only_target": "Chỉ có ở đích",
+      "copied_rows": "Đã sao chép {{count}} hàng"
+    },
+    "mock": {
+      "title": "Tạo dữ liệu mẫu",
+      "table": "Bảng",
+      "rows": "Số hàng",
+      "seed": "Hạt giống ngẫu nhiên",
+      "preset": "Mẫu có sẵn",
+      "preview": "Xem trước SQL",
+      "generate": "Tạo và chèn",
+      "inserted": "Đã chèn {{count}} hàng",
+      "empty": "Không có bảng nào"
+    },
+    "codegen": {
+      "title": "Từ điển dữ liệu và tạo mã",
+      "copy": "Sao chép",
+      "export": "Xuất",
+      "copied": "Đã sao chép vào bộ nhớ tạm.",
+      "empty": "Không có bảng để xuất"
+    },
+    "diagnostics": {
+      "title": "Chẩn đoán",
+      "refresh": "Làm mới",
+      "checkpoint": "Chạy điểm kiểm tra WAL",
+      "checkpoint_done": "Điểm kiểm tra WAL: {{checkpointed}} / {{log}} trang · Bận: {{busy}}",
+      "journal_mode": "Chế độ nhật ký",
+      "page_size": "Kích thước trang",
+      "page_count": "Số trang",
+      "freelist": "Trang trống",
+      "cache_size": "Kích thước bộ nhớ đệm",
+      "wal_autocheckpoint": "Điểm kiểm tra WAL tự động",
+      "objects_summary": "Bảng: {{tables}} · Khung nhìn: {{views}} · Chỉ mục: {{indexes}} · Trình kích hoạt: {{triggers}}",
+      "table_storage": "Thống kê bảng",
+      "rows": "Hàng",
+      "indexes": "Chỉ mục",
+      "columns": "Cột"
+    },
+    "chart": {
+      "tab": "Biểu đồ",
+      "type": "Loại",
+      "dimension": "Chiều dữ liệu",
+      "measure": "Chỉ số",
+      "aggregation": "Tổng hợp",
+      "pin": "Ghim vào bảng điều khiển",
+      "pinned": "Đã ghim biểu đồ vào bảng điều khiển.",
+      "pin_query_only": "Chỉ có thể ghim truy vấn chỉ đọc không có tham số.",
+      "export_svg": "Xuất SVG",
+      "export_png": "Xuất PNG",
+      "clear_filter": "Xóa bộ lọc",
+      "filtered_by": "Bộ lọc: {{column}} = {{value}}",
+      "empty": "Không có dữ liệu để vẽ biểu đồ",
+      "no_numeric": "Không có giá trị số. Hãy dùng COUNT hoặc chọn chỉ số khác."
+    },
+    "dashboard": {
+      "title": "Bảng điều khiển",
+      "refresh_all": "Làm mới tất cả",
+      "empty": "Ghim biểu đồ truy vấn để xem tại đây.",
+      "unpin": "Bỏ ghim",
+      "cross_filter": "Lọc chéo: {{column}} = {{value}}",
+      "clear_filter": "Xóa bộ lọc",
+      "cards_count": "{{count}} biểu đồ"
+    },
+    "ddl": {
+      "create_trigger": "Tạo trình kích hoạt",
+      "drop_trigger": "Xóa trình kích hoạt",
+      "trigger_name": "Tên trình kích hoạt",
+      "trigger_timing": "Thời điểm",
+      "trigger_event": "Sự kiện",
+      "trigger_body": "Nội dung trình kích hoạt",
+      "replace_trigger": "Thay thế trình kích hoạt hiện có",
+      "create_table": "Tạo bảng",
+      "alter_table": "Sửa bảng",
+      "rename_table": "Đổi tên bảng",
+      "add_column": "Thêm cột",
+      "rename_column": "Đổi tên cột",
+      "drop_column": "Xóa cột",
+      "create_index": "Tạo chỉ mục",
+      "drop_index": "Xóa chỉ mục",
+      "create_view": "Tạo khung nhìn",
+      "drop_view": "Xóa khung nhìn",
+      "table_name": "Tên bảng",
+      "column_name": "Tên cột",
+      "index_name": "Tên chỉ mục",
+      "view_name": "Tên khung nhìn",
+      "type": "Kiểu dữ liệu",
+      "default": "Giá trị mặc định",
+      "check": "Biểu thức kiểm tra",
+      "not_null": "Không cho phép NULL",
+      "primary_key": "Khóa chính",
+      "auto_increment": "Tự động tăng",
+      "unique": "Duy nhất",
+      "without_rowid": "Không dùng ROWID",
+      "add_fk": "Thêm khóa ngoại",
+      "ref_table": "Bảng được tham chiếu",
+      "ref_column": "Cột được tham chiếu",
+      "on_delete": "Khi xóa",
+      "on_update": "Khi cập nhật",
+      "add_check": "Thêm ràng buộc kiểm tra",
+      "unique_index": "Chỉ mục duy nhất",
+      "replace_view": "Thay thế khung nhìn hiện có",
+      "select_sql": "Câu lệnh SELECT",
+      "execute": "Áp dụng thay đổi",
+      "unsupported": "Trình thiết kế không thể giữ lại tất cả ràng buộc của bảng này. Hãy dùng trình soạn thảo SQL."
+    },
+    "filter": {
+      "title": "Trình tạo bộ lọc",
+      "add_rule": "Thêm điều kiện",
+      "value": "Giá trị",
+      "and": "Tất cả điều kiện",
+      "or": "Bất kỳ điều kiện nào"
+    },
+    "columns": {
+      "title": "Cột hiển thị",
+      "show_all": "Hiện tất cả"
+    },
+    "import": {
+      "title": "Nhập dữ liệu",
+      "table": "Bảng đích",
+      "create_table": "Tạo bảng mới",
+      "mapping": "Ánh xạ cột",
+      "preview": "Xem trước",
+      "run": "Nhập",
+      "progress": "{{done}} / {{total}} hàng",
+      "done": "Đã chèn {{inserted}} hàng, bỏ qua {{skipped}} hàng."
+    },
+    "restore": {
+      "title": "Khôi phục từ tệp SQL",
+      "progress": "{{done}} / {{total}} câu lệnh",
+      "done": "Đã khôi phục xong"
+    },
+    "export": {
+      "markdown": "Markdown",
+      "xlsx": "Excel (.xlsx)"
+    },
+    "params": {
+      "title": "Tham số truy vấn",
+      "value": "Giá trị (văn bản trong dấu nháy đơn hoặc NULL)",
+      "ambiguous": "Không dùng chung tham số đánh số và tham số ẩn danh."
+    },
+    "risk": {
+      "title": "Chạy SQL có thể gây mất dữ liệu?",
+      "confirm": "Vẫn chạy",
+      "drop": "DROP xóa một đối tượng cơ sở dữ liệu.",
+      "truncate": "TRUNCATE xóa tất cả các hàng.",
+      "delete_no_where": "DELETE không có WHERE sẽ xóa tất cả các hàng.",
+      "update_no_where": "UPDATE không có WHERE sẽ thay đổi tất cả các hàng.",
+      "alter_drop": "ALTER TABLE … DROP xóa một phần cấu trúc bảng."
+    },
+    "snippets": {
+      "title": "Đoạn mã SQL",
+      "name": "Tên đoạn mã",
+      "save": "Lưu đoạn mã",
+      "load": "Tải đoạn mã",
+      "delete": "Xóa đoạn mã",
+      "empty": "Chưa có đoạn mã nào được lưu",
+      "required": "Nhập tên và mã SQL để lưu đoạn mã."
+    },
+    "ai": {
+      "generate": "Tạo SQL bằng AI",
+      "fix": "Sửa SQL bằng AI",
+      "prompt": "Mô tả truy vấn bạn cần",
+      "send": "Gửi cho AI"
+    },
     "work": {
       "rerun_cell": "Truy vấn lại giá trị",
       "all": "Toàn bộ bảng",
@@ -1828,6 +2046,8 @@
       "copy_ddl": "Copy DDL"
     },
     "edits": {
+      "undo": "Hoàn tác",
+      "redo": "Làm lại",
       "delete_row": "Toggle Delete Row",
       "pending_count": "{{count}} uncommitted change(s)",
       "preview_sql": "Preview SQL",
@@ -1841,6 +2061,7 @@
       "mode_value": "Văn bản tường minh (cho phép chuỗi rỗng)"
     },
     "query": {
+      "format": "Định dạng SQL",
       "run": "Run",
       "explain": "Explain",
       "history": "History",

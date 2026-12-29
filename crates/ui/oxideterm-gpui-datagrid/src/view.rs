@@ -1,27 +1,82 @@
 use crate::{
     CellCoord, DataGridAlign, DataGridCellKind, DataGridEvent, DataGridSnapshot, DataGridSort,
     DataGridSortDirection, DataGridState, SelectionRange, extend_selection,
-    format_selection_for_clipboard, model::single_line, move_focus, select_all,
+    format_selection_for_clipboard, model::single_line, select_all,
 };
 use gpui::{prelude::*, *};
+use oxideterm_gpui_editor::line_edit::{FieldEvent, LineField};
 use oxideterm_gpui_ui::{
-    TauriTableMetrics, icons::LucideIcon, scroll::Scrollbar, surface,
-    virtual_list::tauri_virtual_list,
+    TauriTableMetrics, icons::LucideIcon, scroll::Scrollbar, surface, tooltip,
+    typography::tabular_nums_features, virtual_list::tauri_virtual_list,
 };
 use oxideterm_theme::ThemeTokens;
-use std::{ops::Range, sync::Arc};
+use std::{collections::BTreeSet, ops::Range, sync::Arc};
 
 const ROW_NUMBER_GUTTER_WIDTH: f32 = 48.0;
 const RESIZE_HANDLE_WIDTH: f32 = 8.0;
+const HEADER_TYPE_BADGE_MIN_COL_WIDTH: f32 = 116.0;
 const HORIZONTAL_SCROLLBAR_HEIGHT: f32 = 10.0;
 const HORIZONTAL_SCROLLBAR_THUMB_MIN_WIDTH: f32 = 36.0;
 const FOOTER_HEIGHT: f32 = 28.0;
+
+fn short_data_type(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let base = trimmed
+        .split('(')
+        .next()
+        .unwrap_or(trimmed)
+        .trim()
+        .to_ascii_lowercase();
+    let normalized = base.as_str();
+    match normalized {
+        "integer" | "int" | "int2" | "int4" | "int8" | "tinyint" | "smallint" | "mediumint"
+        | "bigint" | "unsigned big int" | "signed" => "int".to_string(),
+        "real" | "double" | "double precision" | "float" | "float4" | "float8" => {
+            "float".to_string()
+        }
+        "numeric" | "decimal" => "dec".to_string(),
+        "boolean" | "bool" => "bool".to_string(),
+        "text" | "clob" | "mediumtext" | "longtext" | "tinytext" => "text".to_string(),
+        "varchar" | "nvarchar" | "character varying" | "varying character" | "char"
+        | "character" | "nchar" | "native character" => "varchar".to_string(),
+        "blob" | "bytea" | "binary" | "varbinary" => "blob".to_string(),
+        "json" | "jsonb" => "json".to_string(),
+        "timestamp"
+        | "timestamp with time zone"
+        | "timestamp without time zone"
+        | "timestamptz"
+        | "datetime"
+        | "time" => "time".to_string(),
+        "date" => "date".to_string(),
+        "uuid" => "uuid".to_string(),
+        _ if normalized.contains("int") => "int".to_string(),
+        _ if normalized.contains("char") || normalized.contains("clob") => "text".to_string(),
+        _ if normalized.contains("time") => "time".to_string(),
+        _ if normalized.contains("bool") => "bool".to_string(),
+        _ if normalized.contains("json") => "json".to_string(),
+        _ if normalized.contains("blob") || normalized.contains("bin") => "blob".to_string(),
+        _ if normalized.contains("dec") || normalized.contains("num") => "dec".to_string(),
+        _ if normalized.contains("floa")
+            || normalized.contains("doub")
+            || normalized.contains("real") =>
+        {
+            "float".to_string()
+        }
+        _ => normalized.to_string(),
+    }
+}
 
 /// Host-supplied localized readouts; `selected` accepts a `{{count}}` placeholder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DataGridLabels {
     pub counts: SharedString,
     pub selected: SharedString,
+}
+
+struct InlineCellEdit {
+    coord: CellCoord,
+    field: Entity<LineField>,
+    _sub: Subscription,
 }
 
 pub struct DataGridView {
@@ -33,6 +88,7 @@ pub struct DataGridView {
     focus_handle: FocusHandle,
     resizing_col: Option<usize>,
     thumb_drag: Option<(f32, f32)>,
+    editing: Option<InlineCellEdit>,
     show_footer: bool,
 }
 
@@ -63,6 +119,7 @@ impl DataGridView {
             focus_handle: cx.focus_handle(),
             resizing_col: None,
             thumb_drag: None,
+            editing: None,
             show_footer: true,
         }
     }
@@ -70,6 +127,21 @@ impl DataGridView {
     pub fn with_footer(mut self, show: bool) -> Self {
         self.show_footer = show;
         self
+    }
+
+    pub fn set_hidden_columns(&mut self, hidden: BTreeSet<SharedString>, cx: &mut Context<Self>) {
+        if let Some(active) = &self.editing
+            && self
+                .state
+                .snapshot
+                .columns
+                .get(active.coord.col)
+                .is_some_and(|col| hidden.contains(&col.key))
+        {
+            self.editing = None;
+        }
+        self.state.set_hidden_columns(hidden);
+        cx.notify();
     }
 
     pub fn update_definition(
@@ -89,6 +161,13 @@ impl DataGridView {
         {
             return;
         }
+        if !Arc::ptr_eq(&self.state.snapshot, &snapshot) {
+            self.editing = None;
+        } else if let Some(edit) = &self.editing {
+            edit.field.update(cx, |field, cx| {
+                field.environment(tokens, String::new(), cx);
+            });
+        }
         self.state.set_snapshot(snapshot);
         self.state
             .set_row_height(TauriTableMetrics::from_tokens(&tokens).row_min_height);
@@ -99,6 +178,74 @@ impl DataGridView {
         self.resizing_col = None;
         self.thumb_drag = None;
         cx.notify();
+    }
+
+    fn begin_inline_edit(&mut self, coord: CellCoord, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(column) = self.state.snapshot.columns.get(coord.col) else {
+            return;
+        };
+        let Some(cell) = self
+            .state
+            .snapshot
+            .rows
+            .get(coord.row)
+            .and_then(|row| row.get(coord.col))
+        else {
+            return;
+        };
+        if !column.editable || cell.kind == DataGridCellKind::Binary {
+            return;
+        }
+        let initial = cell.raw.as_deref().unwrap_or("").to_string();
+        let tokens = self.tokens;
+        let field = cx.new(|cx| {
+            let mut f = LineField::new(tokens, String::new(), true, cx);
+            f.reset(&initial, true, cx);
+            f
+        });
+        let sub =
+            cx.subscribe_in(
+                &field,
+                window,
+                |this, _, event: &FieldEvent, window, cx| match event {
+                    FieldEvent::Submit => this.commit_inline_edit(false, window, cx),
+                    FieldEvent::Cancel => this.cancel_inline_edit(window, cx),
+                    FieldEvent::Changed => {}
+                },
+            );
+        let field_focus = field.read(cx).focus_handle(cx);
+        window.focus(&field_focus, cx);
+        self.editing = Some(InlineCellEdit {
+            coord,
+            field,
+            _sub: sub,
+        });
+        cx.notify();
+    }
+
+    fn commit_inline_edit(&mut self, as_null: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(edit) = self.editing.take() else {
+            return;
+        };
+        let value = if as_null {
+            None
+        } else {
+            Some(SharedString::from(edit.field.read(cx).text().to_string()))
+        };
+        window.focus(&self.focus_handle, cx);
+        cx.emit(DataGridEvent::CellEdited {
+            row: edit.coord.row,
+            col: edit.coord.col,
+            value,
+        });
+        cx.notify();
+    }
+
+    fn cancel_inline_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editing.take().is_some() {
+            window.focus(&self.focus_handle, cx);
+            cx.notify();
+        }
     }
 
     fn gutter_width(&self) -> f32 {
@@ -148,7 +295,10 @@ impl DataGridView {
         }
     }
 
-    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editing.is_some() {
+            return;
+        }
         let key = event.keystroke.key.as_str();
         let mods = event.keystroke.modifiers;
         let rows = self.state.snapshot.rows.len();
@@ -163,30 +313,65 @@ impl DataGridView {
                     cx.notify();
                 }
                 "c" => self.copy_selection(cx),
+                "z" if mods.shift => cx.emit(DataGridEvent::RedoRequested),
+                "z" => cx.emit(DataGridEvent::UndoRequested),
+                "y" if mods.control => cx.emit(DataGridEvent::RedoRequested),
                 _ => return,
             }
         } else {
-            let from = self.state.selection.map(|s| s.focus).unwrap_or_default();
+            let visible = self.state.visible_column_indices();
+            if visible.is_empty() {
+                return;
+            }
+            let from = self.state.selection.map(|s| s.focus).unwrap_or(CellCoord {
+                row: 0,
+                col: visible[0],
+            });
+            if matches!(key, "enter" | "f2")
+                && self
+                    .state
+                    .snapshot
+                    .columns
+                    .get(from.col)
+                    .is_some_and(|c| c.editable)
+                && self
+                    .state
+                    .snapshot
+                    .rows
+                    .get(from.row)
+                    .and_then(|r| r.get(from.col))
+                    .is_some_and(|c| c.kind != DataGridCellKind::Binary)
+            {
+                self.begin_inline_edit(from, window, cx);
+                cx.stop_propagation();
+                return;
+            }
             let page = (self.state.list_state.viewport_bounds().size.height
                 / self.state.spec.row_height)
                 .floor()
                 .max(1.0) as isize;
+            let first_visible = visible[0];
+            let last_visible = *visible.last().unwrap();
             let (dy, dx) = match key {
                 "up" | "arrowup" => (-1, 0),
                 "down" | "arrowdown" => (1, 0),
                 "left" | "arrowleft" => (0, -1),
                 "right" | "arrowright" => (0, 1),
-                "home" => (0, -(from.col as isize)),
-                "end" => (0, cols as isize),
+                "home" => (0, -(visible.len() as isize)),
+                "end" => (0, visible.len() as isize),
                 "pageup" | "page_up" => (-page, 0),
                 "pagedown" | "page_down" => (page, 0),
-                "tab" if mods.shift && from.col == 0 && from.row > 0 => (-1, cols as isize),
+                "tab" if mods.shift && from.col == first_visible && from.row > 0 => {
+                    (-1, visible.len() as isize)
+                }
                 "tab" if mods.shift => (0, -1),
-                "tab" if from.col + 1 == cols && from.row + 1 < rows => (1, -(from.col as isize)),
+                "tab" if from.col == last_visible && from.row + 1 < rows => {
+                    (1, -(visible.len() as isize))
+                }
                 "tab" => (0, 1),
                 _ => return,
             };
-            let Some(focus) = move_focus(from, dy, dx, rows, cols) else {
+            let Some(focus) = self.state.move_focus(from, dy, dx) else {
                 return;
             };
             self.select(focus, mods.shift && key != "tab", cx);
@@ -202,15 +387,8 @@ impl DataGridView {
         if !bounds.contains(&point) {
             return None;
         }
-        let mut x = f32::from(point.x - bounds.left()) - self.gutter_width();
-        if x < 0.0 {
-            return None;
-        }
-        x += self.state.scroll_x;
-        let col = self.state.column_widths.iter().position(|w| {
-            x -= w;
-            x < 0.0
-        })?;
+        let rel_x = f32::from(point.x - bounds.left()) - self.gutter_width();
+        let col = self.state.hit_test(rel_x)?;
         let top = list.logical_scroll_top();
         let delta_rows =
             ((point.y - bounds.top() + top.offset_in_item) / self.state.spec.row_height).floor();
@@ -222,6 +400,9 @@ impl DataGridView {
     }
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editing.is_some() {
+            self.cancel_inline_edit(window, cx);
+        }
         window.focus(&self.focus_handle, cx);
         if let Some(focus) = self.cell_at(event.position) {
             self.state.drag_selecting = true;
@@ -230,12 +411,18 @@ impl DataGridView {
             if event.click_count == 2
                 && let Some(cell) = self.state.snapshot.rows[row].get(col)
             {
-                cx.emit(DataGridEvent::CellActivated {
-                    row,
-                    col,
-                    column_key: self.state.snapshot.columns[col].key.clone(),
-                    cell: cell.clone(),
-                });
+                let column = &self.state.snapshot.columns[col];
+                if column.editable && cell.kind != DataGridCellKind::Binary {
+                    self.state.drag_selecting = false;
+                    self.begin_inline_edit(focus, window, cx);
+                } else {
+                    cx.emit(DataGridEvent::CellActivated {
+                        row,
+                        col,
+                        column_key: column.key.clone(),
+                        cell: cell.clone(),
+                    });
+                }
             }
         }
         cx.stop_propagation();
@@ -450,7 +637,61 @@ impl DataGridView {
             rgb(ui.text_secondary)
         };
 
+        let col_width = self.state.column_widths[col];
+        let show_type_badge = col_width >= HEADER_TYPE_BADGE_MIN_COL_WIDTH;
+        let short_type = column
+            .data_type
+            .as_deref()
+            .map(short_data_type)
+            .filter(|ty| !ty.is_empty());
+        let header_tooltip = column
+            .data_type
+            .as_deref()
+            .map(str::trim)
+            .filter(|ty| !ty.is_empty())
+            .map(|ty| format!("{} · {ty}", column.label));
+        let tooltip_tokens = self.tokens;
+
+        let title_group = div()
+            .flex()
+            .items_center()
+            .min_w_0()
+            .gap(px(5.0))
+            .when(column.align == DataGridAlign::Left, |el| el.flex_1())
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(label_color)
+                    .child(column.label.clone()),
+            )
+            .when(show_type_badge, |el| {
+                el.when_some(short_type, |el, ty| {
+                    el.child(
+                        div()
+                            .flex_none()
+                            .h(px(15.0))
+                            .max_w(px(52.0))
+                            .px(px(4.0))
+                            .rounded(px(3.0))
+                            .bg(surface::color_with_alpha(
+                                ui.text_muted,
+                                if ui.is_light() { 0x12 } else { 0x18 },
+                            ))
+                            .flex()
+                            .items_center()
+                            .font_family(self.mono_font.clone())
+                            .text_size(px(9.5))
+                            .line_height(px(12.0))
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(surface::color_with_alpha(ui.text_muted, 0xc8))
+                            .child(div().min_w_0().truncate().child(ty)),
+                    )
+                })
+            });
+
         let label_area = div()
+            .id(("datagrid-header-label", col))
             .flex()
             .items_center()
             .min_w_0()
@@ -462,6 +703,11 @@ impl DataGridView {
             .when(column.align == DataGridAlign::Right, |el| el.justify_end())
             .when(column.align == DataGridAlign::Center, |el| {
                 el.justify_center()
+            })
+            .when_some(header_tooltip, |el, tip| {
+                el.tooltip(move |_, cx| {
+                    tooltip::tooltip_view(tooltip_tokens, tip.clone(), None, cx)
+                })
             })
             .when(column.sortable, |el| {
                 el.cursor_pointer()
@@ -475,26 +721,7 @@ impl DataGridView {
                         }),
                     )
             })
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(label_color)
-                    .child(column.label.clone()),
-            )
-            .when_some(column.data_type.clone(), |el, ty| {
-                el.child(
-                    div()
-                        .flex_none()
-                        .max_w(px(64.0))
-                        .truncate()
-                        .text_size(px(10.0))
-                        .font_weight(FontWeight::NORMAL)
-                        .font_family(self.mono_font.clone())
-                        .text_color(surface::color_with_alpha(ui.text_muted, 0xb8))
-                        .child(ty),
-                )
-            })
+            .child(title_group)
             .when_some(sort_icon, |el, icon| {
                 el.child(
                     svg()
@@ -553,14 +780,15 @@ impl DataGridView {
             .child(resize_handle)
     }
 
-    fn cell(&self, row: usize, col: usize) -> Div {
+    fn cell(&self, row: usize, col: usize, cx: &Context<Self>) -> AnyElement {
         use DataGridCellKind::*;
         let ui = self.tokens.ui;
         let state = &self.state;
+        let column = &state.snapshot.columns[col];
         let cell = state.snapshot.rows[row].get(col);
         let kind = cell.map_or(Null, |c| c.kind);
         let text = cell.map_or_else(|| SharedString::from("NULL"), |c| c.display.clone());
-        let col_align = state.snapshot.columns[col].align;
+        let col_align = column.align;
         let divider = surface::hairline_divider_color(&self.tokens, false);
         let selected = state.selection.is_some_and(|s| s.contains(row, col));
         let active = state
@@ -569,16 +797,82 @@ impl DataGridView {
         let selected_bg =
             surface::color_with_alpha(ui.accent, if ui.is_light() { 0x1a } else { 0x24 });
 
+        if let Some(edit) = &self.editing
+            && edit.coord == (CellCoord { row, col })
+        {
+            return div()
+                .relative()
+                .flex()
+                .items_center()
+                .flex_none()
+                .h_full()
+                .w(px(state.column_widths[col]))
+                .pl(px(6.0))
+                .pr(px(4.0))
+                .gap(px(4.0))
+                .overflow_hidden()
+                .border_r_1()
+                .border_b_1()
+                .border_color(divider)
+                .bg(rgb(ui.bg_elevated))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(div().flex_1().min_w_0().h_full().child(edit.field.clone()))
+                .child(
+                    div()
+                        .id(("datagrid-inline-null", (row as u64) << 16 | col as u64))
+                        .flex_none()
+                        .h(px(18.0))
+                        .px(px(5.0))
+                        .rounded(px(3.0))
+                        .bg(surface::color_with_alpha(
+                            ui.warning,
+                            if ui.is_light() { 0x18 } else { 0x22 },
+                        ))
+                        .hover(move |s| {
+                            s.bg(surface::color_with_alpha(
+                                ui.warning,
+                                if ui.is_light() { 0x2a } else { 0x36 },
+                            ))
+                        })
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .font_family(self.mono_font.clone())
+                        .text_size(px(9.5))
+                        .line_height(px(12.0))
+                        .text_color(rgb(ui.warning))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                this.commit_inline_edit(true, window, cx);
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .child("NULL"),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .border_2()
+                        .border_color(rgb(ui.accent)),
+                )
+                .into_any_element();
+        }
+
         let content: AnyElement = match kind {
             Null => div()
                 .flex()
+                .items_center()
                 .w_full()
                 .when(col_align == DataGridAlign::Right, |el| el.justify_end())
                 .when(col_align == DataGridAlign::Center, |el| el.justify_center())
                 .child(
                     div()
+                        .h(px(18.0))
+                        .flex()
+                        .items_center()
                         .px(px(5.0))
-                        .py(px(1.0))
                         .rounded(px(4.0))
                         .bg(surface::color_with_alpha(
                             ui.text_muted,
@@ -586,6 +880,7 @@ impl DataGridView {
                         ))
                         .font_family(self.mono_font.clone())
                         .text_size(px(10.5))
+                        .line_height(px(14.0))
                         .italic()
                         .text_color(rgb(ui.text_muted))
                         .child("NULL"),
@@ -593,16 +888,18 @@ impl DataGridView {
                 .into_any_element(),
             Binary => div()
                 .flex()
+                .items_center()
                 .w_full()
                 .min_w_0()
                 .when(col_align == DataGridAlign::Right, |el| el.justify_end())
                 .when(col_align == DataGridAlign::Center, |el| el.justify_center())
                 .child(
                     div()
+                        .h(px(18.0))
                         .max_w_full()
-                        .truncate()
+                        .flex()
+                        .items_center()
                         .px(px(5.0))
-                        .py(px(1.0))
                         .rounded(px(4.0))
                         .bg(surface::color_with_alpha(
                             ui.info,
@@ -610,8 +907,9 @@ impl DataGridView {
                         ))
                         .font_family(self.mono_font.clone())
                         .text_size(px(10.5))
+                        .line_height(px(14.0))
                         .text_color(rgb(ui.info))
-                        .child(text),
+                        .child(div().min_w_0().truncate().child(text)),
                 )
                 .into_any_element(),
             Bool => {
@@ -640,6 +938,7 @@ impl DataGridView {
                     .min_w_0()
                     .truncate()
                     .font_family(self.mono_font.clone())
+                    .font_features(tabular_nums_features())
                     .text_color(rgb(color))
                     .child(text);
                 el = match col_align {
@@ -665,6 +964,56 @@ impl DataGridView {
             }
         };
 
+        let fk_jump = column
+            .fk_target
+            .as_ref()
+            .filter(|_| kind != Null)
+            .and_then(|target| {
+                let cell_clone = cell?.clone();
+                let column_key = column.key.clone();
+                let tip = format!("→ {target}");
+                let tooltip_tokens = self.tokens;
+                let fk_hover =
+                    surface::color_with_alpha(ui.accent, if ui.is_light() { 0x1e } else { 0x2b });
+                Some(
+                    div()
+                        .id(("datagrid-fk-jump", (row as u64) << 16 | col as u64))
+                        .flex_none()
+                        .size(px(18.0))
+                        .rounded(px(3.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .bg(surface::color_with_alpha(
+                            ui.accent,
+                            if ui.is_light() { 0x10 } else { 0x16 },
+                        ))
+                        .hover(move |s| s.bg(fk_hover))
+                        .tooltip(move |_, cx| {
+                            tooltip::tooltip_view(tooltip_tokens, tip.clone(), None, cx)
+                        })
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |_, _, _, cx| {
+                                cx.emit(DataGridEvent::ForeignKeyJump {
+                                    row,
+                                    col,
+                                    column_key: column_key.clone(),
+                                    cell: cell_clone.clone(),
+                                });
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .child(
+                            svg()
+                                .path(LucideIcon::ExternalLink.path())
+                                .size(px(10.5))
+                                .text_color(rgb(ui.accent)),
+                        ),
+                )
+            });
+
         div()
             .relative()
             .flex()
@@ -673,12 +1022,21 @@ impl DataGridView {
             .h_full()
             .w(px(state.column_widths[col]))
             .px(px(10.0))
+            .gap(px(4.0))
             .overflow_hidden()
             .border_r_1()
             .border_b_1()
             .border_color(divider)
             .when(selected, |el| el.bg(selected_bg))
-            .child(content)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .child(content),
+            )
+            .when_some(fk_jump, |el, btn| el.child(btn))
             // Paint the active focus ring as an inset overlay so cell text never
             // shifts by 1px when moving the selection cursor across cells.
             .when(active, |el| {
@@ -690,6 +1048,7 @@ impl DataGridView {
                         .border_color(rgb(ui.accent)),
                 )
             })
+            .into_any_element()
     }
 
     // Both header and body strips skip the exact same off-screen columns while
@@ -723,9 +1082,12 @@ impl DataGridView {
 
         let mut strip = div().absolute().left(px(x)).top_0().h_full().flex();
         for col in visible {
+            if self.state.is_column_hidden(col) {
+                continue;
+            }
             strip = strip.child(match row {
-                Some(row) => self.cell(row, col),
-                None => self.header_cell(col, cx),
+                Some(row) => self.cell(row, col, cx),
+                None => self.header_cell(col, cx).into_any_element(),
             });
         }
 
@@ -751,6 +1113,7 @@ impl DataGridView {
                 .border_color(divider)
                 .text_size(px(11.0))
                 .font_family(self.mono_font.clone())
+                .font_features(tabular_nums_features())
                 .text_color(if row_is_selected {
                     rgb(ui.accent)
                 } else {

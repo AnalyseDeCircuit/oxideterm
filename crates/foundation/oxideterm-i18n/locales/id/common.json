@@ -1767,6 +1767,224 @@
     }
   },
   "sqlite": {
+    "tools": {
+      "title": "Alat",
+      "er_diagram": "Diagram ER",
+      "global_search": "Pencarian global",
+      "schema_diff": "Bandingkan skema",
+      "data_compare": "Bandingkan data",
+      "transfer": "Transfer data",
+      "mock_data": "Buat data uji",
+      "codegen": "Kamus data dan pembuatan kode",
+      "diagnostics": "Diagnostik",
+      "dashboard": "Dasbor",
+      "create_trigger": "Buat pemicu"
+    },
+    "er": {
+      "title": "Diagram ER",
+      "refresh": "Muat ulang",
+      "reset_view": "Atur ulang tampilan",
+      "export_svg": "Ekspor SVG",
+      "empty": "Tidak ada tabel untuk ditampilkan",
+      "tables_count": "{{count}} tabel",
+      "relations_count": "{{count}} relasi",
+      "double_click_hint": "Klik dua kali untuk membuka tabel"
+    },
+    "search": {
+      "title": "Pencarian global",
+      "placeholder": "Cari nama atau nilai",
+      "mode_objects": "Objek",
+      "mode_data": "Data",
+      "run": "Cari",
+      "empty": "Tidak ada hasil",
+      "hits_count": "{{count}} hasil",
+      "searching": "Mencari…"
+    },
+    "compare": {
+      "title": "Perbandingan dan transfer",
+      "pick_target": "Pilih tujuan…",
+      "select_target": "Pilih basis data tujuan",
+      "no_target": "Pilih basis data tujuan terlebih dahulu.",
+      "same_db_error": "Basis data sumber dan tujuan harus berbeda.",
+      "mode_schema": "Skema",
+      "mode_data": "Data",
+      "mode_transfer": "Transfer",
+      "table": "Tabel",
+      "create_if_missing": "Buat tabel jika belum ada",
+      "run": "Jalankan",
+      "copy_sql": "Salin SQL",
+      "apply_sql": "Terapkan SQL ke tujuan",
+      "applied": "SQL diterapkan ke tujuan.",
+      "no_diff": "Tidak ada perbedaan",
+      "added": "Ditambahkan",
+      "removed": "Dihapus",
+      "modified": "Diubah",
+      "identical": "Identik",
+      "only_source": "Hanya di sumber",
+      "only_target": "Hanya di tujuan",
+      "copied_rows": "{{count}} baris disalin"
+    },
+    "mock": {
+      "title": "Buat data uji",
+      "table": "Tabel",
+      "rows": "Jumlah baris",
+      "seed": "Benih acak",
+      "preset": "Prasetel",
+      "preview": "Pratinjau SQL",
+      "generate": "Buat dan sisipkan",
+      "inserted": "{{count}} baris disisipkan",
+      "empty": "Tidak ada tabel yang tersedia"
+    },
+    "codegen": {
+      "title": "Kamus data dan pembuatan kode",
+      "copy": "Salin",
+      "export": "Ekspor",
+      "copied": "Hasil disalin ke papan klip.",
+      "empty": "Tidak ada tabel untuk diekspor"
+    },
+    "diagnostics": {
+      "title": "Diagnostik",
+      "refresh": "Muat ulang",
+      "checkpoint": "Jalankan checkpoint WAL",
+      "checkpoint_done": "Checkpoint WAL: {{checkpointed}} dari {{log}} halaman · Sibuk: {{busy}}",
+      "journal_mode": "Mode jurnal",
+      "page_size": "Ukuran halaman",
+      "page_count": "Jumlah halaman",
+      "freelist": "Halaman kosong",
+      "cache_size": "Ukuran cache",
+      "wal_autocheckpoint": "Checkpoint WAL otomatis",
+      "objects_summary": "Tabel: {{tables}} · Tampilan: {{views}} · Indeks: {{indexes}} · Pemicu: {{triggers}}",
+      "table_storage": "Statistik tabel",
+      "rows": "Baris",
+      "indexes": "Indeks",
+      "columns": "Kolom"
+    },
+    "chart": {
+      "tab": "Grafik",
+      "type": "Jenis",
+      "dimension": "Dimensi",
+      "measure": "Ukuran",
+      "aggregation": "Agregasi",
+      "pin": "Sematkan ke dasbor",
+      "pinned": "Grafik disematkan ke dasbor.",
+      "pin_query_only": "Hanya kueri baca-saja tanpa parameter yang dapat disematkan.",
+      "export_svg": "Ekspor SVG",
+      "export_png": "Ekspor PNG",
+      "clear_filter": "Hapus filter",
+      "filtered_by": "Filter: {{column}} = {{value}}",
+      "empty": "Tidak ada data untuk grafik",
+      "no_numeric": "Tidak ada nilai numerik. Gunakan COUNT atau pilih ukuran lain."
+    },
+    "dashboard": {
+      "title": "Dasbor",
+      "refresh_all": "Muat ulang semua",
+      "empty": "Sematkan grafik kueri untuk melihatnya di sini.",
+      "unpin": "Lepas sematan",
+      "cross_filter": "Filter silang: {{column}} = {{value}}",
+      "clear_filter": "Hapus filter",
+      "cards_count": "{{count}} grafik"
+    },
+    "ddl": {
+      "create_trigger": "Buat pemicu",
+      "drop_trigger": "Hapus pemicu",
+      "trigger_name": "Nama pemicu",
+      "trigger_timing": "Waktu eksekusi",
+      "trigger_event": "Peristiwa",
+      "trigger_body": "Isi pemicu",
+      "replace_trigger": "Ganti pemicu yang ada",
+      "create_table": "Buat tabel",
+      "alter_table": "Ubah tabel",
+      "rename_table": "Ganti nama tabel",
+      "add_column": "Tambah kolom",
+      "rename_column": "Ganti nama kolom",
+      "drop_column": "Hapus kolom",
+      "create_index": "Buat indeks",
+      "drop_index": "Hapus indeks",
+      "create_view": "Buat tampilan",
+      "drop_view": "Hapus tampilan",
+      "table_name": "Nama tabel",
+      "column_name": "Nama kolom",
+      "index_name": "Nama indeks",
+      "view_name": "Nama tampilan",
+      "type": "Tipe data",
+      "default": "Nilai bawaan",
+      "check": "Ekspresi pemeriksaan",
+      "not_null": "Tidak boleh NULL",
+      "primary_key": "Kunci utama",
+      "auto_increment": "Penambahan otomatis",
+      "unique": "Unik",
+      "without_rowid": "Tanpa ROWID",
+      "add_fk": "Tambah kunci asing",
+      "ref_table": "Tabel rujukan",
+      "ref_column": "Kolom rujukan",
+      "on_delete": "Saat dihapus",
+      "on_update": "Saat diperbarui",
+      "add_check": "Tambah batasan CHECK",
+      "unique_index": "Indeks unik",
+      "replace_view": "Ganti tampilan yang ada",
+      "select_sql": "Pernyataan SELECT",
+      "execute": "Terapkan perubahan",
+      "unsupported": "Perancang tidak dapat mempertahankan semua batasan tabel ini. Gunakan editor SQL."
+    },
+    "filter": {
+      "title": "Pembuat filter",
+      "add_rule": "Tambah kondisi",
+      "value": "Nilai",
+      "and": "Semua kondisi",
+      "or": "Salah satu kondisi"
+    },
+    "columns": {
+      "title": "Kolom yang terlihat",
+      "show_all": "Tampilkan semua"
+    },
+    "import": {
+      "title": "Impor data",
+      "table": "Tabel tujuan",
+      "create_table": "Buat tabel baru",
+      "mapping": "Pemetaan kolom",
+      "preview": "Pratinjau",
+      "run": "Impor",
+      "progress": "{{done}} dari {{total}} baris",
+      "done": "{{inserted}} baris ditambahkan, {{skipped}} dilewati."
+    },
+    "restore": {
+      "title": "Pulihkan dari file SQL",
+      "progress": "{{done}} dari {{total}} pernyataan",
+      "done": "Pemulihan selesai"
+    },
+    "export": {
+      "markdown": "Markdown",
+      "xlsx": "Excel (.xlsx)"
+    },
+    "params": {
+      "title": "Parameter kueri",
+      "value": "Nilai (teks dalam tanda petik tunggal atau NULL)",
+      "ambiguous": "Jangan gabungkan parameter bernomor dan anonim."
+    },
+    "risk": {
+      "title": "Jalankan SQL yang berisiko menghilangkan data?",
+      "confirm": "Tetap jalankan",
+      "drop": "DROP menghapus objek basis data.",
+      "truncate": "TRUNCATE menghapus semua baris.",
+      "delete_no_where": "DELETE tanpa WHERE menghapus semua baris.",
+      "update_no_where": "UPDATE tanpa WHERE mengubah semua baris.",
+      "alter_drop": "ALTER TABLE … DROP menghapus sebagian struktur tabel."
+    },
+    "snippets": {
+      "title": "Cuplikan SQL",
+      "name": "Nama cuplikan",
+      "save": "Simpan cuplikan",
+      "load": "Muat cuplikan",
+      "delete": "Hapus cuplikan",
+      "empty": "Belum ada cuplikan tersimpan",
+      "required": "Masukkan nama dan kode SQL untuk menyimpan cuplikan."
+    },
+    "ai": {
+      "generate": "Buat SQL dengan AI",
+      "fix": "Perbaiki SQL dengan AI",
+      "prompt": "Jelaskan kueri yang Anda perlukan",
+      "send": "Kirim ke AI"
+    },
     "work": {
       "rerun_cell": "Kueri ulang nilai",
       "all": "Seluruh tabel",
@@ -1828,6 +2046,8 @@
       "copy_ddl": "Copy DDL"
     },
     "edits": {
+      "undo": "Urungkan",
+      "redo": "Ulangi",
       "delete_row": "Toggle Delete Row",
       "pending_count": "{{count}} uncommitted change(s)",
       "preview_sql": "Preview SQL",
@@ -1841,6 +2061,7 @@
       "mode_value": "Teks eksplisit (mengizinkan string kosong)"
     },
     "query": {
+      "format": "Format SQL",
       "run": "Run",
       "explain": "Explain",
       "history": "History",

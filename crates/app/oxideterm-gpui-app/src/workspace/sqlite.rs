@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use oxideterm_gpui_ai::conversation::actions::AiChatActions as _;
 use oxideterm_gpui_settings_view::components::settings_mono_font_family;
 use oxideterm_gpui_sftp::{SftpPane, SftpRemoteId, native::SftpRoutes};
 use oxideterm_gpui_sqlite::{
@@ -34,7 +35,21 @@ impl SqliteWorkbenchHandle {
             mono_font,
             has_background: false,
         };
-        let entity = cx.new(|_| SqliteWorkbenchEntity::new(env));
+        let path = default_settings_path().with_file_name("sqlite-snippets.json");
+        let snippets = oxideterm_sqlite::SqlSnippetStore::load(path).unwrap_or_else(|_| {
+            tracing::warn!("SQLite snippets unavailable; using an in-memory library");
+            oxideterm_sqlite::SqlSnippetStore::in_memory()
+        });
+        let path = default_settings_path().with_file_name("sqlite-bi-dashboards.json");
+        let dashboards = oxideterm_sqlite::BiDashboardStore::load(path).unwrap_or_else(|_| {
+            tracing::warn!("SQLite dashboards unavailable; using in-memory dashboards");
+            oxideterm_sqlite::BiDashboardStore::in_memory()
+        });
+        let entity = cx.new(|_| {
+            SqliteWorkbenchEntity::new(env)
+                .with_snippet_store(snippets)
+                .with_dashboard_store(dashboards)
+        });
         let subscription =
             cx.subscribe(&entity, move |this, _, request: &SqliteHostRequest, cx| {
                 this.handle_sqlite_host_request(request.clone(), window_handle, cx);
@@ -705,6 +720,76 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         match request {
+            SqliteHostRequest::PickCompareDbFile { tab_id } => {
+                self.pick_sqlite_input(
+                    "sqlite.compare.select_target",
+                    move |state, path, cx| state.set_compare_target_db(tab_id, path, cx),
+                    cx,
+                );
+            }
+            SqliteHostRequest::SaveTextFile {
+                tab_id,
+                suggested_name,
+                content,
+            } => {
+                self.save_sqlite_output(
+                    tab_id,
+                    suggested_name,
+                    move |path| {
+                        Ok(oxideterm_atomic_file::durable_write(
+                            &path,
+                            content.as_bytes(),
+                        )?)
+                    },
+                    cx,
+                );
+            }
+            SqliteHostRequest::ExportChartPng {
+                tab_id,
+                suggested_name,
+                data,
+                config,
+            } => {
+                self.save_sqlite_output(
+                    tab_id,
+                    suggested_name,
+                    move |path| oxideterm_sqlite::export_chart_png(&data, &config, 960, 560, &path),
+                    cx,
+                );
+            }
+            SqliteHostRequest::PickImportFile {
+                tab_id,
+                default_table,
+            } => {
+                self.pick_sqlite_input(
+                    "sqlite.import.title",
+                    move |state, path, cx| {
+                        state.open_import_preview(tab_id, path, default_table, cx);
+                    },
+                    cx,
+                );
+            }
+            SqliteHostRequest::PickRestoreSqlFile { tab_id } => {
+                self.pick_sqlite_input(
+                    "sqlite.restore.title",
+                    move |state, path, cx| {
+                        state.run_restore_sql(tab_id, path, cx);
+                    },
+                    cx,
+                );
+            }
+            SqliteHostRequest::AskAiSql { tab_id, prompt } => {
+                if self.sqlite.entity.read(cx).session(tab_id).is_none()
+                    || !self.open_context_sidebar_panel(ContextSidebarPanel::Assistant, cx)
+                {
+                    return;
+                }
+                let sanitized = oxideterm_ai::sanitize_for_ai(&prompt);
+                self.ai
+                    .state
+                    .update(cx, |ai, _| ai.set_chat_draft(sanitized));
+                self.send_ai_chat_draft(cx);
+            }
             SqliteHostRequest::Notify { message, is_error } => {
                 self.push_sqlite_notice(
                     message,
@@ -750,5 +835,100 @@ impl WorkspaceApp {
                 .detach();
             }
         }
+    }
+
+    fn save_sqlite_output(
+        &self,
+        tab_id: TabId,
+        suggested_name: String,
+        write: impl FnOnce(PathBuf) -> anyhow::Result<()> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let receiver = cx.prompt_for_new_path(&dir, Some(&suggested_name));
+        cx.spawn(async move |workspace, cx| {
+            let result = match receiver.await {
+                Ok(Ok(Some(path))) => {
+                    let Ok(Some(databases)) = workspace.update(cx, |this, cx| {
+                        let state = this.sqlite.entity.read(cx);
+                        state.session(tab_id)?;
+                        Some(
+                            this.sqlite
+                                .views
+                                .keys()
+                                .filter_map(|id| state.session(*id))
+                                .map(|s| s.path.clone())
+                                .collect::<Vec<_>>(),
+                        )
+                    }) else {
+                        return;
+                    };
+                    cx.background_executor()
+                        .spawn(async move {
+                            if let Ok(dest) = path.canonicalize() {
+                                anyhow::ensure!(
+                                    !databases
+                                        .iter()
+                                        .any(|db| db.canonicalize().ok().as_ref() == Some(&dest)),
+                                    "sqlite.work.conflict"
+                                );
+                            }
+                            write(path)
+                        })
+                        .await
+                }
+                Ok(Err(err)) => Err(err.into()),
+                _ => return,
+            };
+            let _ = workspace.update(cx, |this, cx| {
+                let (message, variant) = match result {
+                    Ok(()) => (
+                        this.i18n.t("sqlite.notify.exported"),
+                        TerminalNoticeVariant::Success,
+                    ),
+                    Err(err) => {
+                        let msg = err.to_string();
+                        let msg = if msg.starts_with("sqlite.work.") {
+                            this.i18n.t(&msg)
+                        } else {
+                            msg
+                        };
+                        (msg, TerminalNoticeVariant::Error)
+                    }
+                };
+                this.push_sqlite_notice(message, variant, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn pick_sqlite_input(
+        &self,
+        title: &str,
+        picked: impl FnOnce(&mut SqliteWorkbenchEntity, PathBuf, &mut Context<SqliteWorkbenchEntity>)
+        + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(self.i18n.t(title).into()),
+        });
+        let entity = self.sqlite.entity.downgrade();
+        cx.spawn(async move |workspace, cx| match receiver.await {
+            Ok(Ok(Some(paths))) => {
+                if let Some(path) = paths.into_iter().next() {
+                    let _ = entity.update(cx, |state, cx| picked(state, path, cx));
+                }
+            }
+            Ok(Err(err)) => {
+                let _ = workspace.update(cx, |this, cx| {
+                    this.push_sqlite_notice(err.to_string(), TerminalNoticeVariant::Error, cx)
+                });
+            }
+            _ => {}
+        })
+        .detach();
     }
 }

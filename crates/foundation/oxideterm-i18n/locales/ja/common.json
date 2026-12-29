@@ -1767,6 +1767,224 @@
     }
   },
   "sqlite": {
+    "tools": {
+      "title": "ツール",
+      "er_diagram": "ER 図",
+      "global_search": "データベース内を検索",
+      "schema_diff": "スキーマを比較",
+      "data_compare": "データを比較",
+      "transfer": "データを転送",
+      "mock_data": "テストデータを生成",
+      "codegen": "データ辞書とコード生成",
+      "diagnostics": "データベース診断",
+      "dashboard": "ダッシュボード",
+      "create_trigger": "トリガーを作成"
+    },
+    "er": {
+      "title": "ER 図",
+      "refresh": "更新",
+      "reset_view": "表示をリセット",
+      "export_svg": "SVG をエクスポート",
+      "empty": "表示するテーブルがありません",
+      "tables_count": "テーブル数：{{count}}",
+      "relations_count": "リレーション数：{{count}}",
+      "double_click_hint": "テーブルをダブルクリックすると開きます"
+    },
+    "search": {
+      "title": "データベース内を検索",
+      "placeholder": "名前または値を検索",
+      "mode_objects": "オブジェクト",
+      "mode_data": "データ",
+      "run": "検索",
+      "empty": "一致する項目がありません",
+      "hits_count": "検索結果：{{count}} 件",
+      "searching": "検索中…"
+    },
+    "compare": {
+      "title": "比較と転送",
+      "pick_target": "対象を選択…",
+      "select_target": "対象のデータベースを選択",
+      "no_target": "対象のデータベースを選択してください。",
+      "same_db_error": "元のデータベースとは別のデータベースを選択してください。",
+      "mode_schema": "スキーマ",
+      "mode_data": "データ",
+      "mode_transfer": "転送",
+      "table": "テーブル",
+      "create_if_missing": "転送先にテーブルがなければ作成",
+      "run": "実行",
+      "copy_sql": "SQL をコピー",
+      "apply_sql": "対象に SQL を適用",
+      "applied": "対象に SQL を適用しました。",
+      "no_diff": "差分はありません",
+      "added": "追加",
+      "removed": "削除",
+      "modified": "変更",
+      "identical": "一致",
+      "only_source": "元にのみ存在",
+      "only_target": "対象にのみ存在",
+      "copied_rows": "{{count}} 行をコピーしました"
+    },
+    "mock": {
+      "title": "テストデータを生成",
+      "table": "テーブル",
+      "rows": "行数",
+      "seed": "乱数シード",
+      "preset": "プリセット",
+      "preview": "SQL プレビュー",
+      "generate": "生成して挿入",
+      "inserted": "{{count}} 行を挿入しました",
+      "empty": "利用できるテーブルがありません"
+    },
+    "codegen": {
+      "title": "データ辞書とコード生成",
+      "copy": "コピー",
+      "export": "エクスポート",
+      "copied": "クリップボードにコピーしました。",
+      "empty": "エクスポートするテーブルがありません"
+    },
+    "diagnostics": {
+      "title": "データベース診断",
+      "refresh": "更新",
+      "checkpoint": "WAL チェックポイントを実行",
+      "checkpoint_done": "WAL チェックポイント：{{checkpointed}} / {{log}} ページ · ビジー：{{busy}}",
+      "journal_mode": "ジャーナルモード",
+      "page_size": "ページサイズ",
+      "page_count": "ページ数",
+      "freelist": "空きページ数",
+      "cache_size": "キャッシュサイズ",
+      "wal_autocheckpoint": "WAL 自動チェックポイント",
+      "objects_summary": "テーブル {{tables}} · ビュー {{views}} · インデックス {{indexes}} · トリガー {{triggers}}",
+      "table_storage": "テーブル統計",
+      "rows": "行数",
+      "indexes": "インデックス数",
+      "columns": "列数"
+    },
+    "chart": {
+      "tab": "グラフ",
+      "type": "種類",
+      "dimension": "ディメンション",
+      "measure": "指標",
+      "aggregation": "集計方法",
+      "pin": "ダッシュボードに固定",
+      "pinned": "グラフをダッシュボードに固定しました。",
+      "pin_query_only": "固定できるのはパラメーターのない読み取り専用クエリだけです。",
+      "export_svg": "SVG をエクスポート",
+      "export_png": "PNG をエクスポート",
+      "clear_filter": "フィルターを解除",
+      "filtered_by": "フィルター：{{column}} = {{value}}",
+      "empty": "グラフに表示するデータがありません",
+      "no_numeric": "数値がありません。COUNT または別の指標を選択してください。"
+    },
+    "dashboard": {
+      "title": "ダッシュボード",
+      "refresh_all": "すべて更新",
+      "empty": "クエリのグラフを固定すると、ここに表示されます。",
+      "unpin": "固定を解除",
+      "cross_filter": "クロスフィルター：{{column}} = {{value}}",
+      "clear_filter": "フィルターを解除",
+      "cards_count": "グラフ数：{{count}}"
+    },
+    "ddl": {
+      "create_trigger": "トリガーを作成",
+      "drop_trigger": "トリガーを削除",
+      "trigger_name": "トリガー名",
+      "trigger_timing": "実行タイミング",
+      "trigger_event": "イベント",
+      "trigger_body": "トリガー本体",
+      "replace_trigger": "既存のトリガーを置き換える",
+      "create_table": "テーブルを作成",
+      "alter_table": "テーブルを変更",
+      "rename_table": "テーブル名を変更",
+      "add_column": "列を追加",
+      "rename_column": "列名を変更",
+      "drop_column": "列を削除",
+      "create_index": "インデックスを作成",
+      "drop_index": "インデックスを削除",
+      "create_view": "ビューを作成",
+      "drop_view": "ビューを削除",
+      "table_name": "テーブル名",
+      "column_name": "列名",
+      "index_name": "インデックス名",
+      "view_name": "ビュー名",
+      "type": "データ型",
+      "default": "既定値",
+      "check": "チェック式",
+      "not_null": "NULL 不可",
+      "primary_key": "主キー",
+      "auto_increment": "自動採番",
+      "unique": "一意",
+      "without_rowid": "ROWID なし",
+      "add_fk": "外部キーを追加",
+      "ref_table": "参照先テーブル",
+      "ref_column": "参照先の列",
+      "on_delete": "削除時",
+      "on_update": "更新時",
+      "add_check": "チェック制約を追加",
+      "unique_index": "一意インデックス",
+      "replace_view": "既存のビューを置換",
+      "select_sql": "SELECT 文",
+      "execute": "変更を適用",
+      "unsupported": "このテーブルにはデザイナーで保持できない制約があります。SQL エディターを使用してください。"
+    },
+    "filter": {
+      "title": "フィルターの設定",
+      "add_rule": "条件を追加",
+      "value": "値",
+      "and": "すべての条件に一致",
+      "or": "いずれかの条件に一致"
+    },
+    "columns": {
+      "title": "表示する列",
+      "show_all": "すべて表示"
+    },
+    "import": {
+      "title": "データをインポート",
+      "table": "インポート先のテーブル",
+      "create_table": "新しいテーブルを作成",
+      "mapping": "列の対応付け",
+      "preview": "プレビュー",
+      "run": "インポート",
+      "progress": "{{done}} / {{total}} 行",
+      "done": "{{inserted}} 行を挿入し、{{skipped}} 行をスキップしました。"
+    },
+    "restore": {
+      "title": "SQL ファイルから復元",
+      "progress": "{{done}} / {{total}} 文",
+      "done": "復元が完了しました"
+    },
+    "export": {
+      "markdown": "Markdown",
+      "xlsx": "Excel (.xlsx)"
+    },
+    "params": {
+      "title": "クエリパラメーター",
+      "value": "値（文字列は単一引用符で囲み、空値は NULL）",
+      "ambiguous": "番号付きと無名のプレースホルダーは併用できません。"
+    },
+    "risk": {
+      "title": "データが失われる可能性のある SQL を実行しますか？",
+      "confirm": "そのまま実行",
+      "drop": "DROP はデータベースオブジェクトを削除します。",
+      "truncate": "TRUNCATE はすべての行を削除します。",
+      "delete_no_where": "WHERE のない DELETE はすべての行を削除します。",
+      "update_no_where": "WHERE のない UPDATE はすべての行を更新します。",
+      "alter_drop": "ALTER TABLE … DROP はテーブル構造の一部を削除します。"
+    },
+    "snippets": {
+      "title": "SQL スニペット",
+      "name": "スニペット名",
+      "save": "スニペットを保存",
+      "load": "スニペットを読み込む",
+      "delete": "スニペットを削除",
+      "empty": "保存済みスニペットはありません",
+      "required": "スニペット名と SQL を入力してください。"
+    },
+    "ai": {
+      "generate": "AI で SQL を生成",
+      "fix": "AI で SQL を修正",
+      "prompt": "必要なクエリの内容を入力",
+      "send": "AI に送信"
+    },
     "work": {
       "rerun_cell": "再実行して値を取得",
       "all": "テーブル全体",
@@ -1828,6 +2046,8 @@
       "copy_ddl": "Copy DDL"
     },
     "edits": {
+      "undo": "元に戻す",
+      "redo": "やり直す",
       "delete_row": "Toggle Delete Row",
       "pending_count": "{{count}} uncommitted change(s)",
       "preview_sql": "Preview SQL",
@@ -1841,6 +2061,7 @@
       "mode_value": "明示テキスト（空文字を許可）"
     },
     "query": {
+      "format": "SQL を整形",
       "run": "Run",
       "explain": "Explain",
       "history": "History",

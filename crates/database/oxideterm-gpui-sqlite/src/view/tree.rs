@@ -234,6 +234,7 @@ impl SqliteWorkbenchView {
         let active_row_bg = rgba((theme.accent << 8) | 0x1a);
         let tab_id = self.tab_id;
         let entity = self.entity.clone();
+        let is_rw = session.mode() == oxideterm_sqlite::SqliteOpenMode::ReadWrite;
         let active_table_name = session.active_tab().and_then(|t| match &t.kind {
             InnerTabKind::Table(t) => Some(t.table_name.as_str()),
             _ => None,
@@ -252,6 +253,7 @@ impl SqliteWorkbenchView {
                     rows.visible[i].len(),
                     rows.open[i],
                     rows.forced[i],
+                    is_rw,
                     tokens,
                     mono_font,
                     cx,
@@ -427,13 +429,27 @@ impl SqliteWorkbenchView {
                                         } else {
                                             ("·", rgb(theme.text_muted))
                                         };
+                                        let ren_e = entity.clone();
+                                        let drop_e = entity.clone();
+                                        let tbl_for_ren = entry.name.clone();
+                                        let col_for_ren = col.name.clone();
+                                        let tbl_for_drop = entry.name.clone();
+                                        let col_for_drop = col.name.clone();
+                                        let col_group: SharedString = format!(
+                                            "sqlite-tree-col-{}-{}-{}",
+                                            tab_id.0, entry.name, col.name
+                                        )
+                                        .into();
                                         cols = cols.child(
                                             div()
+                                                .group(col_group.clone())
                                                 .h(px(22.0))
                                                 .px(px(4.0))
+                                                .rounded(px(tokens.radii.xs))
+                                                .hover(|s| s.bg(rgb(theme.bg_hover)))
                                                 .flex()
                                                 .items_center()
-                                                .gap(px(6.0))
+                                                .gap(px(5.0))
                                                 .font_family(mono_font.clone())
                                                 .text_size(px(tokens.metrics.ui_text_2xs))
                                                 .child(
@@ -457,7 +473,89 @@ impl SqliteWorkbenchView {
                                                         .flex_none()
                                                         .text_color(rgb(theme.text_muted))
                                                         .child(col.data_type.clone()),
-                                                ),
+                                                )
+                                                .when(is_rw, |row| {
+                                                    row.child(
+                                                        div()
+                                                            .id(SharedString::from(format!(
+                                                                "sqlite-col-ren-{}-{}-{}",
+                                                                tab_id.0, entry.name, col.name
+                                                            )))
+                                                            .size(px(16.0))
+                                                            .flex_none()
+                                                            .rounded(px(tokens.radii.xs))
+                                                            .cursor_pointer()
+                                                            .opacity(0.0)
+                                                            .group_hover(col_group.clone(), |s| {
+                                                                s.opacity(1.0)
+                                                            })
+                                                            .flex()
+                                                            .items_center()
+                                                            .justify_center()
+                                                            .on_mouse_down(
+                                                                MouseButton::Left,
+                                                                cx.listener(move |_, _, _, cx| {
+                                                                    ren_e.update(cx, |s, cx| {
+                                                                        s.open_rename_column_dialog(
+                                                                            tab_id,
+                                                                            tbl_for_ren.clone(),
+                                                                            col_for_ren.clone(),
+                                                                            cx,
+                                                                        );
+                                                                    });
+                                                                    cx.stop_propagation();
+                                                                }),
+                                                            )
+                                                            .child(
+                                                                svg()
+                                                                    .path(LucideIcon::Pencil.path())
+                                                                    .size(px(10.0))
+                                                                    .text_color(rgb(
+                                                                        theme.text_muted
+                                                                    )),
+                                                            ),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .id(SharedString::from(format!(
+                                                                "sqlite-col-drop-{}-{}-{}",
+                                                                tab_id.0, entry.name, col.name
+                                                            )))
+                                                            .size(px(16.0))
+                                                            .flex_none()
+                                                            .rounded(px(tokens.radii.xs))
+                                                            .cursor_pointer()
+                                                            .opacity(0.0)
+                                                            .group_hover(col_group, |s| {
+                                                                s.opacity(1.0)
+                                                            })
+                                                            .flex()
+                                                            .items_center()
+                                                            .justify_center()
+                                                            .on_mouse_down(
+                                                                MouseButton::Left,
+                                                                cx.listener(move |_, _, _, cx| {
+                                                                    drop_e.update(cx, |s, cx| {
+                                                                        s.open_drop_column_dialog(
+                                                                            tab_id,
+                                                                            tbl_for_drop.clone(),
+                                                                            col_for_drop.clone(),
+                                                                            cx,
+                                                                        );
+                                                                    });
+                                                                    cx.stop_propagation();
+                                                                }),
+                                                            )
+                                                            .child(
+                                                                svg()
+                                                                    .path(LucideIcon::Trash2.path())
+                                                                    .size(px(10.0))
+                                                                    .text_color(rgb(
+                                                                        theme.text_muted
+                                                                    )),
+                                                            ),
+                                                    )
+                                                }),
                                         );
                                     }
                                     container.child(
@@ -471,13 +569,18 @@ impl SqliteWorkbenchView {
                 1 => {
                     let is_active = active_table_name == Some(entry.name.as_str());
                     let name_open = entry.name.clone();
+                    let name_drop = entry.name.clone();
                     let open_entity = entity.clone();
+                    let drop_entity = entity.clone();
+                    let view_group: SharedString =
+                        format!("sqlite-tree-view-grp-{}-{}", tab_id.0, entry.name).into();
                     group_items = group_items.child(
                         div()
                             .id(SharedString::from(format!(
                                 "sqlite-tree-view-{}-{}",
                                 tab_id.0, entry.name
                             )))
+                            .group(view_group.clone())
                             .ml(px(14.0))
                             .h(px(24.0))
                             .px(px(6.0))
@@ -526,18 +629,60 @@ impl SqliteWorkbenchView {
                                     .text_size(px(tokens.metrics.ui_text_xs))
                                     .text_color(rgb(theme.text))
                                     .child(entry.name.clone()),
-                            ),
+                            )
+                            .when(is_rw, |row| {
+                                row.child(
+                                    div()
+                                        .id(SharedString::from(format!(
+                                            "sqlite-tree-view-drop-{}-{}",
+                                            tab_id.0, entry.name
+                                        )))
+                                        .size(px(16.0))
+                                        .flex_none()
+                                        .rounded(px(tokens.radii.xs))
+                                        .opacity(0.0)
+                                        .group_hover(view_group, |s| s.opacity(1.0))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |_, _, _, cx| {
+                                                drop_entity.update(cx, |s, cx| {
+                                                    s.open_drop_view_dialog(
+                                                        tab_id,
+                                                        name_drop.clone(),
+                                                        cx,
+                                                    );
+                                                });
+                                                cx.stop_propagation();
+                                            }),
+                                        )
+                                        .child(
+                                            svg()
+                                                .path(LucideIcon::Trash2.path())
+                                                .size(px(10.5))
+                                                .text_color(rgb(theme.text_muted)),
+                                        ),
+                                )
+                            }),
                     );
                 }
                 2 => {
                     let ddl = entry.ddl.clone();
+                    let name_drop = entry.name.clone();
                     let open_entity = entity.clone();
+                    let drop_entity = entity.clone();
+                    let idx_group: SharedString =
+                        format!("sqlite-tree-idx-grp-{}-{}", tab_id.0, entry.name).into();
+                    let can_drop = is_rw && !entry.name.starts_with("sqlite_autoindex_");
                     group_items = group_items.child(
                         div()
                             .id(SharedString::from(format!(
                                 "sqlite-tree-idx-{}-{}",
                                 tab_id.0, entry.name
                             )))
+                            .group(idx_group.clone())
                             .ml(px(14.0))
                             .h(px(23.0))
                             .px(px(6.0))
@@ -573,18 +718,61 @@ impl SqliteWorkbenchView {
                                     .text_size(px(tokens.metrics.ui_text_2xs))
                                     .text_color(rgb(theme.text_muted))
                                     .child(entry.name.clone()),
-                            ),
+                            )
+                            .when(can_drop, |row| {
+                                row.child(
+                                    div()
+                                        .id(SharedString::from(format!(
+                                            "sqlite-tree-idx-drop-{}-{}",
+                                            tab_id.0, entry.name
+                                        )))
+                                        .size(px(16.0))
+                                        .flex_none()
+                                        .rounded(px(tokens.radii.xs))
+                                        .opacity(0.0)
+                                        .group_hover(idx_group, |s| s.opacity(1.0))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |_, _, _, cx| {
+                                                drop_entity.update(cx, |s, cx| {
+                                                    s.open_drop_index_dialog(
+                                                        tab_id,
+                                                        name_drop.clone(),
+                                                        cx,
+                                                    );
+                                                });
+                                                cx.stop_propagation();
+                                            }),
+                                        )
+                                        .child(
+                                            svg()
+                                                .path(LucideIcon::Trash2.path())
+                                                .size(px(10.5))
+                                                .text_color(rgb(theme.text_muted)),
+                                        ),
+                                )
+                            }),
                     );
                 }
                 3 => {
                     let ddl = entry.ddl.clone();
                     let open_entity = entity.clone();
+                    let drop_entity = entity.clone();
+                    let name_drop = entry.name.clone();
+                    let trg_group = SharedString::from(format!(
+                        "sqlite-tree-trg-grp-{}-{}",
+                        tab_id.0, entry.name
+                    ));
                     group_items = group_items.child(
                         div()
                             .id(SharedString::from(format!(
                                 "sqlite-tree-trg-{}-{}",
                                 tab_id.0, entry.name
                             )))
+                            .group(trg_group.clone())
                             .ml(px(14.0))
                             .h(px(23.0))
                             .px(px(6.0))
@@ -620,7 +808,43 @@ impl SqliteWorkbenchView {
                                     .text_size(px(tokens.metrics.ui_text_2xs))
                                     .text_color(rgb(theme.text_muted))
                                     .child(entry.name.clone()),
-                            ),
+                            )
+                            .when(is_rw, |row| {
+                                row.child(
+                                    div()
+                                        .id(SharedString::from(format!(
+                                            "sqlite-tree-trg-drop-{}-{}",
+                                            tab_id.0, entry.name
+                                        )))
+                                        .size(px(16.0))
+                                        .flex_none()
+                                        .rounded(px(tokens.radii.xs))
+                                        .opacity(0.0)
+                                        .group_hover(trg_group, |s| s.opacity(1.0))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |_, _, _, cx| {
+                                                drop_entity.update(cx, |s, cx| {
+                                                    s.open_drop_trigger_dialog(
+                                                        tab_id,
+                                                        name_drop.clone(),
+                                                        cx,
+                                                    );
+                                                });
+                                                cx.stop_propagation();
+                                            }),
+                                        )
+                                        .child(
+                                            svg()
+                                                .path(LucideIcon::Trash2.path())
+                                                .size(px(10.5))
+                                                .text_color(rgb(theme.text_muted)),
+                                        ),
+                                )
+                            }),
                     );
                 }
                 _ => unreachable!(),
@@ -642,6 +866,7 @@ impl SqliteWorkbenchView {
         count: usize,
         expanded: bool,
         forced_open: bool,
+        is_rw: bool,
         tokens: &ThemeTokens,
         mono_font: &SharedString,
         cx: &Context<Self>,
@@ -649,7 +874,9 @@ impl SqliteWorkbenchView {
         let theme = tokens.ui;
         let tab_id = self.tab_id;
         let entity = self.entity.clone();
+        let add_entity = self.entity.clone();
         let tokens_copy = *tokens;
+        let can_add = is_rw && matches!(group_idx, 0 | 1 | 3);
         div()
             .id(("sqlite-tree-grp", (tab_id.0 << 3) | group_idx as u64))
             .h(px(26.0))
@@ -695,6 +922,41 @@ impl SqliteWorkbenchView {
                     .text_color(rgb(theme.text_muted))
                     .child(label),
             )
+            .when(can_add, |row| {
+                row.child(
+                    div()
+                        .id(("sqlite-tree-grp-add", (tab_id.0 << 3) | group_idx as u64))
+                        .size(px(18.0))
+                        .flex_none()
+                        .rounded(px(tokens.radii.xs))
+                        .hover(|s| s.bg(rgb(theme.bg_active)))
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |_, _, _, cx| {
+                                add_entity.update(cx, |s, cx| {
+                                    if group_idx == 0 {
+                                        s.open_create_table_dialog(tab_id, cx);
+                                    } else if group_idx == 1 {
+                                        s.open_create_view_dialog(tab_id, cx);
+                                    } else {
+                                        s.open_create_trigger_dialog(tab_id, None, cx);
+                                    }
+                                });
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .child(
+                            svg()
+                                .path(LucideIcon::Plus.path())
+                                .size(px(11.5))
+                                .text_color(rgb(theme.text_muted)),
+                        ),
+                )
+            })
             .child(
                 div()
                     .font_family(mono_font.clone())

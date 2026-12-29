@@ -1,10 +1,14 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod charts;
+mod er;
 mod inspector;
+mod modals;
 mod query;
 mod table;
 mod toolbar;
+mod tools;
 mod tree;
 
 use crate::session::{InnerTabKind, SqliteTabSession, TableViewMode};
@@ -31,19 +35,41 @@ pub(crate) const SQLITE_QUERY_EDITOR_MIN_HEIGHT: f32 = 96.0;
 pub(crate) const SQLITE_STRUCTURE_DETAIL_DEFAULT_HEIGHT: f32 = 196.0;
 pub(crate) const SQLITE_STRUCTURE_DETAIL_MIN_HEIGHT: f32 = 104.0;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum WorkbenchDrag {
-    Tree { start_x: f32, start_width: f32 },
-    Inspector { start_x: f32, start_width: f32 },
-    QuerySplit { start_y: f32, start_height: f32 },
-    StructureSplit { start_y: f32, start_height: f32 },
+    Tree {
+        start_x: f32,
+        start_width: f32,
+    },
+    Inspector {
+        start_x: f32,
+        start_width: f32,
+    },
+    QuerySplit {
+        start_y: f32,
+        start_height: f32,
+    },
+    StructureSplit {
+        start_y: f32,
+        start_height: f32,
+    },
+    ErPan {
+        last_mouse: (f32, f32),
+    },
+    ErNode {
+        table: String,
+        start_mouse: (f32, f32),
+        start_pos: (f32, f32),
+        zoom: f32,
+    },
 }
 
 impl WorkbenchDrag {
-    fn cursor(self) -> CursorStyle {
+    fn cursor(&self) -> CursorStyle {
         match self {
             Self::Tree { .. } | Self::Inspector { .. } => CursorStyle::ResizeColumn,
             Self::QuerySplit { .. } | Self::StructureSplit { .. } => CursorStyle::ResizeRow,
+            Self::ErPan { .. } | Self::ErNode { .. } => CursorStyle::ClosedHand,
         }
     }
 }
@@ -192,6 +218,33 @@ impl SqliteWorkbenchView {
         cx.notify();
     }
 
+    pub(crate) fn begin_er_pan(
+        &mut self,
+        mouse: (f32, f32),
+        _pan: (f32, f32),
+        cx: &mut Context<Self>,
+    ) {
+        self.active_drag = Some(WorkbenchDrag::ErPan { last_mouse: mouse });
+        cx.notify();
+    }
+
+    pub(crate) fn begin_er_node_drag(
+        &mut self,
+        table: String,
+        start_mouse: (f32, f32),
+        start_pos: (f32, f32),
+        zoom: f32,
+        cx: &mut Context<Self>,
+    ) {
+        self.active_drag = Some(WorkbenchDrag::ErNode {
+            table,
+            start_mouse,
+            start_pos,
+            zoom: zoom.max(0.1),
+        });
+        cx.notify();
+    }
+
     fn update_active_drag(
         &mut self,
         event: &MouseMoveEvent,
@@ -202,7 +255,7 @@ impl SqliteWorkbenchView {
             self.end_active_drag(cx);
             return;
         }
-        let Some(drag) = self.active_drag else {
+        let Some(drag) = self.active_drag.clone() else {
             return;
         };
         let viewport = window.viewport_size();
@@ -258,6 +311,29 @@ impl SqliteWorkbenchView {
                     self.structure_detail_height = next;
                     cx.notify();
                 }
+            }
+            WorkbenchDrag::ErPan { last_mouse } => {
+                let cur = (f32::from(event.position.x), f32::from(event.position.y));
+                let dx = cur.0 - last_mouse.0;
+                let dy = cur.1 - last_mouse.1;
+                if dx.abs() > 0.25 || dy.abs() > 0.25 {
+                    self.active_drag = Some(WorkbenchDrag::ErPan { last_mouse: cur });
+                    let tab_id = self.tab_id;
+                    self.entity
+                        .update(cx, |s, cx| s.pan_er_canvas(tab_id, dx, dy, cx));
+                }
+            }
+            WorkbenchDrag::ErNode {
+                table,
+                start_mouse,
+                start_pos,
+                zoom,
+            } => {
+                let nx = start_pos.0 + (f32::from(event.position.x) - start_mouse.0) / zoom;
+                let ny = start_pos.1 + (f32::from(event.position.y) - start_mouse.1) / zoom;
+                let tab_id = self.tab_id;
+                self.entity
+                    .update(cx, |s, cx| s.move_er_node(tab_id, &table, nx, ny, cx));
             }
         }
     }
@@ -373,12 +449,12 @@ impl SqliteWorkbenchView {
         for inner in &session.tabs {
             let inner_id = inner.id;
             let active = active_id == Some(inner_id);
-            let is_table = matches!(inner.kind, InnerTabKind::Table(_));
             let dirty = inner.dirty();
-            let icon = if is_table {
-                LucideIcon::Table
-            } else {
-                LucideIcon::Terminal
+            let icon = match &inner.kind {
+                InnerTabKind::Table(_) => LucideIcon::Table,
+                InnerTabKind::Query(_) => LucideIcon::Terminal,
+                InnerTabKind::ErDiagram(_) => LucideIcon::GitFork,
+                InnerTabKind::Dashboard(_) => LucideIcon::Layers,
             };
             let select_entity = entity.clone();
             let close_entity = entity.clone();
@@ -550,6 +626,26 @@ impl SqliteWorkbenchView {
                         (active.title.clone(), false)
                     }
                 }
+                InnerTabKind::ErDiagram(er) => {
+                    if let Some(ref err) = er.error {
+                        (err.clone(), true)
+                    } else if let Some(ref g) = er.graph {
+                        (
+                            format!(
+                                "{} · {} tables · {} FKs",
+                                active.title,
+                                g.nodes.len(),
+                                g.edges.len()
+                            ),
+                            false,
+                        )
+                    } else {
+                        (active.title.clone(), false)
+                    }
+                }
+                InnerTabKind::Dashboard(dash) => {
+                    (format!("{} · {}", active.title, dash.cards.len()), false)
+                }
             }
         } else {
             (session.display_name.clone(), false)
@@ -566,6 +662,7 @@ impl SqliteWorkbenchView {
         let can_export = session.active_tab().is_some_and(|tab| match &tab.kind {
             InnerTabKind::Table(t) => t.mode == TableViewMode::Data && t.result.is_some(),
             InnerTabKind::Query(q) => q.result.is_some(),
+            InnerTabKind::ErDiagram(_) | InnerTabKind::Dashboard(_) => false,
         });
         let table_paging = session.active_tab().and_then(|tab| match &tab.kind {
             InnerTabKind::Table(t) if t.mode == TableViewMode::Data => {
@@ -736,6 +833,8 @@ impl SqliteWorkbenchView {
             for (label, fmt) in [
                 ("CSV", ExportFormat::Csv),
                 ("JSON", ExportFormat::Json),
+                ("MD", ExportFormat::Markdown),
+                ("XLSX", ExportFormat::Xlsx),
                 ("SQL", ExportFormat::SqlInsert),
             ] {
                 let export_entity = entity.clone();
@@ -803,9 +902,68 @@ impl Render for SqliteWorkbenchView {
         };
 
         let top_bar = self.render_toolbar(session, &tokens, &i18n, &mono_font, has_background, cx);
+        let is_rw = session.mode() == SqliteOpenMode::ReadWrite;
         let pragma_popover = session
             .pragma_popover_open
             .then(|| self.render_pragma_popover(session, &tokens, &i18n, &mono_font, cx));
+        let tools_popover = session
+            .tools_menu_open
+            .then(|| self.render_tools_menu_popover(session, &tokens, &i18n, cx));
+        let active_query_inner = session.active_tab().and_then(|tab| match tab.kind {
+            InnerTabKind::Query(_) => Some(tab.id),
+            _ => None,
+        });
+        let ai_prompt_popover = session
+            .ai_prompt_open
+            .then(|| self.render_ai_prompt_popover(session, &tokens, &i18n, cx));
+        let snippets_popover = session.snippets_open.then(|| {
+            self.render_snippets_popover(
+                session,
+                active_query_inner,
+                &tokens,
+                &i18n,
+                &mono_font,
+                cx,
+            )
+        });
+        let ddl_modal = session.ddl_dialog.as_ref().map(|ddl| {
+            self.render_ddl_dialog(ddl, session.busy.is_some(), &tokens, &i18n, &mono_font, cx)
+        });
+        let import_modal = session
+            .import_modal
+            .as_ref()
+            .map(|modal| self.render_import_modal(modal, &tokens, &i18n, &mono_font, cx));
+        let restore_modal = session
+            .restore_progress
+            .as_ref()
+            .map(|restore| self.render_restore_progress(restore, &tokens, &i18n, &mono_font, cx));
+        let param_modal = session
+            .pending_param_prompt
+            .as_ref()
+            .map(|prompt| self.render_param_prompt(prompt, &tokens, &i18n, &mono_font, cx));
+        let risk_modal = session
+            .pending_risk_confirm
+            .as_ref()
+            .map(|risk| self.render_risk_confirm(risk, &tokens, &i18n, &mono_font, cx));
+        let global_search_modal = session
+            .global_search_modal
+            .as_ref()
+            .map(|modal| self.render_global_search_modal(modal, &tokens, &i18n, &mono_font, cx));
+        let compare_modal = session
+            .compare_modal
+            .as_ref()
+            .map(|modal| self.render_compare_modal(modal, &tokens, &i18n, &mono_font, cx));
+        let mock_modal = session
+            .mock_modal
+            .as_ref()
+            .map(|modal| self.render_mock_modal(modal, is_rw, &tokens, &i18n, &mono_font, cx));
+        let codegen_modal = session
+            .codegen_modal
+            .as_ref()
+            .map(|modal| self.render_codegen_modal(modal, &tokens, &i18n, &mono_font, cx));
+        let diagnostics_modal = session.diagnostics_modal.as_ref().map(|modal| {
+            self.render_diagnostics_modal(modal, is_rw, &tokens, &i18n, &mono_font, cx)
+        });
         let drop_entity = self.entity.clone();
         let drop_tab_id = self.tab_id;
         let tree_drawer = self.tree_motion.animate_drawer(
@@ -843,6 +1001,18 @@ impl Render for SqliteWorkbenchView {
                     &mono_font,
                     has_background,
                     window,
+                    cx,
+                ),
+                InnerTabKind::ErDiagram(er) => {
+                    self.render_er_tab(inner.id, er, &tokens, &i18n, &mono_font, has_background, cx)
+                }
+                InnerTabKind::Dashboard(dash) => self.render_dashboard_tab(
+                    inner.id,
+                    dash,
+                    &tokens,
+                    &i18n,
+                    &mono_font,
+                    has_background,
                     cx,
                 ),
             };
@@ -956,7 +1126,7 @@ impl Render for SqliteWorkbenchView {
                 )
         });
 
-        let drag_cursor = self.active_drag.map(WorkbenchDrag::cursor);
+        let drag_cursor = self.active_drag.as_ref().map(WorkbenchDrag::cursor);
         let drag_capture = self.active_drag.is_some().then(|| {
             let on_move = cx.listener(Self::update_active_drag);
             let on_up = cx.listener(|this, _: &MouseUpEvent, _, cx| {
@@ -1061,6 +1231,19 @@ impl Render for SqliteWorkbenchView {
                     .when_some(tree_resize_handle, |row, handle| row.child(handle)),
             )
             .when_some(pragma_popover, |root, popover| root.child(popover))
+            .when_some(tools_popover, |root, popover| root.child(popover))
+            .when_some(ai_prompt_popover, |root, popover| root.child(popover))
+            .when_some(snippets_popover, |root, popover| root.child(popover))
+            .when_some(ddl_modal, |root, modal| root.child(modal))
+            .when_some(import_modal, |root, modal| root.child(modal))
+            .when_some(restore_modal, |root, modal| root.child(modal))
+            .when_some(param_modal, |root, modal| root.child(modal))
+            .when_some(risk_modal, |root, modal| root.child(modal))
+            .when_some(global_search_modal, |root, modal| root.child(modal))
+            .when_some(compare_modal, |root, modal| root.child(modal))
+            .when_some(mock_modal, |root, modal| root.child(modal))
+            .when_some(codegen_modal, |root, modal| root.child(modal))
+            .when_some(diagnostics_modal, |root, modal| root.child(modal))
             .when_some(drag_capture, |root, capture| root.child(capture))
             .into_any_element()
     }

@@ -161,6 +161,8 @@ pub struct DataGridColumn {
     pub max_width: f32,
     pub align: DataGridAlign,
     pub sortable: bool,
+    pub fk_target: Option<SharedString>,
+    pub editable: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -212,4 +214,17 @@ pub enum DataGridEvent {
         column_key: SharedString,
         cell: DataGridCell,
     },
+    CellEdited {
+        row: usize,
+        col: usize,
+        value: Option<SharedString>,
+    },
+    ForeignKeyJump {
+        row: usize,
+        col: usize,
+        column_key: SharedString,
+        cell: DataGridCell,
+    },
+    UndoRequested,
+    RedoRequested,
 }

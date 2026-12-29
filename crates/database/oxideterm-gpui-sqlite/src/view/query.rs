@@ -38,11 +38,17 @@ impl SqliteWorkbenchView {
         let run_key_entity = entity.clone();
         let completion_key_entity = entity.clone();
         let explain_entity = entity.clone();
+        let format_entity = entity.clone();
+        let snippets_entity = entity.clone();
+        let ai_entity = entity.clone();
+        let fix_ai_entity = entity.clone();
         let history_entity = entity.clone();
         let res_entity = entity.clone();
+        let chart_entity = entity.clone();
         let msg_entity = entity.clone();
         let plan_entity = entity.clone();
         let completion_open = query.completion.is_some();
+        let snippet_count = self.entity.read(cx).snippets().len();
 
         let toolbar = div()
             .h(px(36.0))
@@ -103,6 +109,80 @@ impl SqliteWorkbenchView {
                                 cx.stop_propagation();
                             }),
                         ),
+                    )
+                    .child(
+                        button(tokens, i18n.t("sqlite.query.format"), ButtonTone::Secondary)
+                            .h(px(24.0))
+                            .px(px(8.0))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |_, _, _, cx| {
+                                    format_entity.update(cx, |s, cx| {
+                                        s.format_query_sql(tab_id, inner_id, cx)
+                                    });
+                                    cx.stop_propagation();
+                                }),
+                            ),
+                    )
+                    .child(
+                        button(
+                            tokens,
+                            if snippet_count > 0 {
+                                format!("{} ({snippet_count})", i18n.t("sqlite.snippets.title"))
+                            } else {
+                                i18n.t("sqlite.snippets.title")
+                            },
+                            if session.snippets_open {
+                                ButtonTone::Primary
+                            } else {
+                                ButtonTone::Secondary
+                            },
+                        )
+                        .h(px(24.0))
+                        .px(px(8.0))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |_, _, _, cx| {
+                                snippets_entity
+                                    .update(cx, |s, cx| s.toggle_snippets_drawer(tab_id, cx));
+                                cx.stop_propagation();
+                            }),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .id(("sqlite-query-ai-btn", inner_id))
+                            .h(px(24.0))
+                            .px(px(8.0))
+                            .rounded(px(tokens.radii.sm))
+                            .border_1()
+                            .border_color(surface::color_with_alpha(theme.accent, 0x55))
+                            .bg(surface::color_with_alpha(
+                                theme.accent,
+                                if session.ai_prompt_open { 0x26 } else { 0x14 },
+                            ))
+                            .hover(move |s| s.bg(surface::color_with_alpha(theme.accent, 0x24)))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap(px(5.0))
+                            .text_size(px(tokens.metrics.ui_text_xs))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(theme.accent))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |_, _, _, cx| {
+                                    ai_entity.update(cx, |s, cx| s.toggle_ai_prompt(tab_id, cx));
+                                    cx.stop_propagation();
+                                }),
+                            )
+                            .child(
+                                svg()
+                                    .path(LucideIcon::Sparkles.path())
+                                    .size(px(12.0))
+                                    .text_color(rgb(theme.accent)),
+                            )
+                            .child(i18n.t("sqlite.ai.generate")),
                     )
                     .when(!session.query_history.is_empty(), |row| {
                         row.child(
@@ -305,6 +385,15 @@ impl SqliteWorkbenchView {
                     })
                     .child(self.render_result_subtab(
                         inner_id,
+                        QueryResultViewMode::Chart,
+                        query.result_mode == QueryResultViewMode::Chart,
+                        i18n.t("sqlite.chart.tab"),
+                        tokens,
+                        chart_entity,
+                        cx,
+                    ))
+                    .child(self.render_result_subtab(
+                        inner_id,
                         QueryResultViewMode::Messages,
                         query.result_mode == QueryResultViewMode::Messages,
                         i18n.t("sqlite.query.messages"),
@@ -341,6 +430,15 @@ impl SqliteWorkbenchView {
                 .flex_col()
                 .child(query.result_grid.clone())
                 .into_any_element(),
+            QueryResultViewMode::Chart => self.render_query_chart_pane(
+                inner_id,
+                query,
+                tokens,
+                i18n,
+                mono_font,
+                has_background,
+                cx,
+            ),
             QueryResultViewMode::Messages => {
                 let mut box_div = div()
                     .id(("sqlite-query-msg", inner_id))
@@ -355,7 +453,48 @@ impl SqliteWorkbenchView {
                     .font_family(mono_font.clone())
                     .text_size(px(tokens.metrics.ui_text_xs));
                 if let Some(err) = &query.last_error {
-                    box_div = box_div.child(div().text_color(rgb(theme.error)).child(err.clone()));
+                    box_div = box_div
+                        .child(div().text_color(rgb(theme.error)).child(err.clone()))
+                        .child(
+                            div().pt(px(4.0)).child(
+                                div()
+                                    .id(("sqlite-query-ai-fix", inner_id))
+                                    .h(px(26.0))
+                                    .px(px(10.0))
+                                    .rounded(px(tokens.radii.sm))
+                                    .border_1()
+                                    .border_color(surface::color_with_alpha(theme.accent, 0x55))
+                                    .bg(surface::color_with_alpha(theme.accent, 0x16))
+                                    .hover(move |s| {
+                                        s.bg(surface::color_with_alpha(theme.accent, 0x26))
+                                    })
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(5.0))
+                                    .w(px(140.0))
+                                    .justify_center()
+                                    .text_size(px(tokens.metrics.ui_text_xs))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(theme.accent))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |_, _, _, cx| {
+                                            fix_ai_entity.update(cx, |s, cx| {
+                                                s.request_ai_fix_sql(tab_id, inner_id, cx);
+                                            });
+                                            cx.stop_propagation();
+                                        }),
+                                    )
+                                    .child(
+                                        svg()
+                                            .path(LucideIcon::Sparkles.path())
+                                            .size(px(12.0))
+                                            .text_color(rgb(theme.accent)),
+                                    )
+                                    .child(i18n.t("sqlite.ai.fix")),
+                            ),
+                        );
                 } else if let Some(msg) = &query.message {
                     box_div =
                         box_div.child(div().text_color(rgb(theme.success)).child(msg.clone()));

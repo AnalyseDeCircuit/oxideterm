@@ -1805,6 +1805,224 @@
     }
   },
   "sqlite": {
+    "tools": {
+      "title": "Narzędzia",
+      "er_diagram": "Diagram ER",
+      "global_search": "Wyszukiwanie globalne",
+      "schema_diff": "Porównaj schematy",
+      "data_compare": "Porównaj dane",
+      "transfer": "Kopiuj dane",
+      "mock_data": "Generuj dane testowe",
+      "codegen": "Słownik danych i generowanie kodu",
+      "diagnostics": "Diagnostyka",
+      "dashboard": "Pulpit",
+      "create_trigger": "Utwórz wyzwalacz"
+    },
+    "er": {
+      "title": "Diagram ER",
+      "refresh": "Odśwież",
+      "reset_view": "Resetuj widok",
+      "export_svg": "Eksportuj SVG",
+      "empty": "Brak tabel do wyświetlenia",
+      "tables_count": "Liczba tabel: {{count}}",
+      "relations_count": "Liczba relacji: {{count}}",
+      "double_click_hint": "Kliknij tabelę dwukrotnie, aby ją otworzyć"
+    },
+    "search": {
+      "title": "Wyszukiwanie globalne",
+      "placeholder": "Szukaj nazw lub wartości",
+      "mode_objects": "Obiekty",
+      "mode_data": "Dane",
+      "run": "Szukaj",
+      "empty": "Brak wyników",
+      "hits_count": "Liczba wyników: {{count}}",
+      "searching": "Wyszukiwanie…"
+    },
+    "compare": {
+      "title": "Porównywanie i transfer",
+      "pick_target": "Wybierz cel…",
+      "select_target": "Wybierz docelową bazę danych",
+      "no_target": "Najpierw wybierz docelową bazę danych.",
+      "same_db_error": "Bazy źródłowa i docelowa muszą być różne.",
+      "mode_schema": "Schemat",
+      "mode_data": "Dane",
+      "mode_transfer": "Transfer",
+      "table": "Tabela",
+      "create_if_missing": "Utwórz tabelę, jeśli nie istnieje",
+      "run": "Uruchom",
+      "copy_sql": "Kopiuj SQL",
+      "apply_sql": "Wykonaj SQL w bazie docelowej",
+      "applied": "Wykonano SQL w bazie docelowej.",
+      "no_diff": "Nie znaleziono różnic",
+      "added": "Dodane",
+      "removed": "Usunięte",
+      "modified": "Zmienione",
+      "identical": "Identyczne",
+      "only_source": "Tylko w źródle",
+      "only_target": "Tylko w bazie docelowej",
+      "copied_rows": "Skopiowane wiersze: {{count}}"
+    },
+    "mock": {
+      "title": "Generuj dane testowe",
+      "table": "Tabela",
+      "rows": "Liczba wierszy",
+      "seed": "Ziarno generatora",
+      "preset": "Ustawienie wstępne",
+      "preview": "Podgląd SQL",
+      "generate": "Generuj i wstaw",
+      "inserted": "Wstawione wiersze: {{count}}",
+      "empty": "Brak dostępnych tabel"
+    },
+    "codegen": {
+      "title": "Słownik danych i generowanie kodu",
+      "copy": "Kopiuj",
+      "export": "Eksportuj",
+      "copied": "Wynik skopiowano do schowka.",
+      "empty": "Brak tabel do eksportu"
+    },
+    "diagnostics": {
+      "title": "Diagnostyka",
+      "refresh": "Odśwież",
+      "checkpoint": "Wykonaj punkt kontrolny WAL",
+      "checkpoint_done": "Punkt kontrolny WAL: {{checkpointed}} z {{log}} stron · Zajętość: {{busy}}",
+      "journal_mode": "Tryb dziennika",
+      "page_size": "Rozmiar strony",
+      "page_count": "Liczba stron",
+      "freelist": "Wolne strony",
+      "cache_size": "Rozmiar pamięci podręcznej",
+      "wal_autocheckpoint": "Automatyczny punkt kontrolny WAL",
+      "objects_summary": "Tabele: {{tables}} · Widoki: {{views}} · Indeksy: {{indexes}} · Wyzwalacze: {{triggers}}",
+      "table_storage": "Statystyki tabel",
+      "rows": "Wiersze",
+      "indexes": "Indeksy",
+      "columns": "Kolumny"
+    },
+    "chart": {
+      "tab": "Wykres",
+      "type": "Typ",
+      "dimension": "Wymiar",
+      "measure": "Miara",
+      "aggregation": "Agregacja",
+      "pin": "Przypnij do pulpitu",
+      "pinned": "Przypięto wykres do pulpitu.",
+      "pin_query_only": "Można przypiąć tylko zapytania do odczytu bez parametrów.",
+      "export_svg": "Eksportuj SVG",
+      "export_png": "Eksportuj PNG",
+      "clear_filter": "Wyczyść filtr",
+      "filtered_by": "Filtr: {{column}} = {{value}}",
+      "empty": "Brak danych do wyświetlenia na wykresie",
+      "no_numeric": "Brak wartości liczbowych. Użyj COUNT lub wybierz inną miarę."
+    },
+    "dashboard": {
+      "title": "Pulpit",
+      "refresh_all": "Odśwież wszystko",
+      "empty": "Przypnij wykres z zapytania, aby go tutaj zobaczyć.",
+      "unpin": "Odepnij",
+      "cross_filter": "Filtr krzyżowy: {{column}} = {{value}}",
+      "clear_filter": "Wyczyść filtr",
+      "cards_count": "Liczba wykresów: {{count}}"
+    },
+    "ddl": {
+      "create_trigger": "Utwórz wyzwalacz",
+      "drop_trigger": "Usuń wyzwalacz",
+      "trigger_name": "Nazwa wyzwalacza",
+      "trigger_timing": "Moment wykonania",
+      "trigger_event": "Zdarzenie",
+      "trigger_body": "Treść wyzwalacza",
+      "replace_trigger": "Zastąp istniejący wyzwalacz",
+      "create_table": "Utwórz tabelę",
+      "alter_table": "Zmień strukturę tabeli",
+      "rename_table": "Zmień nazwę tabeli",
+      "add_column": "Dodaj kolumnę",
+      "rename_column": "Zmień nazwę kolumny",
+      "drop_column": "Usuń kolumnę",
+      "create_index": "Utwórz indeks",
+      "drop_index": "Usuń indeks",
+      "create_view": "Utwórz widok",
+      "drop_view": "Usuń widok",
+      "table_name": "Nazwa tabeli",
+      "column_name": "Nazwa kolumny",
+      "index_name": "Nazwa indeksu",
+      "view_name": "Nazwa widoku",
+      "type": "Typ danych",
+      "default": "Wartość domyślna",
+      "check": "Wyrażenie kontrolne",
+      "not_null": "Wymagana wartość",
+      "primary_key": "Klucz główny",
+      "auto_increment": "Automatyczna numeracja",
+      "unique": "Unikatowe wartości",
+      "without_rowid": "Bez ROWID",
+      "add_fk": "Dodaj klucz obcy",
+      "ref_table": "Tabela docelowa",
+      "ref_column": "Kolumna docelowa",
+      "on_delete": "Przy usuwaniu",
+      "on_update": "Przy aktualizacji",
+      "add_check": "Dodaj ograniczenie CHECK",
+      "unique_index": "Indeks unikatowy",
+      "replace_view": "Zastąp istniejący widok",
+      "select_sql": "Instrukcja SELECT",
+      "execute": "Zastosuj zmiany",
+      "unsupported": "Projektant nie może zachować wszystkich ograniczeń tej tabeli. Użyj edytora SQL."
+    },
+    "filter": {
+      "title": "Kreator filtrów",
+      "add_rule": "Dodaj warunek",
+      "value": "Wartość",
+      "and": "Wszystkie warunki",
+      "or": "Dowolny warunek"
+    },
+    "columns": {
+      "title": "Widoczne kolumny",
+      "show_all": "Pokaż wszystkie"
+    },
+    "import": {
+      "title": "Importuj dane",
+      "table": "Tabela docelowa",
+      "create_table": "Utwórz nową tabelę",
+      "mapping": "Mapowanie kolumn",
+      "preview": "Podgląd",
+      "run": "Importuj",
+      "progress": "Wiersze: {{done}} z {{total}}",
+      "done": "Wstawione wiersze: {{inserted}}. Pominięte wiersze: {{skipped}}."
+    },
+    "restore": {
+      "title": "Przywróć z pliku SQL",
+      "progress": "Instrukcje: {{done}} z {{total}}",
+      "done": "Przywracanie zakończone"
+    },
+    "export": {
+      "markdown": "Markdown",
+      "xlsx": "Excel (.xlsx)"
+    },
+    "params": {
+      "title": "Parametry zapytania",
+      "value": "Wartość (tekst w apostrofach lub NULL)",
+      "ambiguous": "Nie łącz parametrów numerowanych z anonimowymi."
+    },
+    "risk": {
+      "title": "Wykonać SQL, który może spowodować utratę danych?",
+      "confirm": "Wykonaj mimo to",
+      "drop": "DROP usuwa obiekt z bazy danych.",
+      "truncate": "TRUNCATE usuwa wszystkie wiersze.",
+      "delete_no_where": "DELETE bez WHERE usuwa wszystkie wiersze.",
+      "update_no_where": "UPDATE bez WHERE zmienia wszystkie wiersze.",
+      "alter_drop": "ALTER TABLE … DROP usuwa część struktury tabeli."
+    },
+    "snippets": {
+      "title": "Fragmenty SQL",
+      "name": "Nazwa fragmentu",
+      "save": "Zapisz fragment",
+      "load": "Wczytaj fragment",
+      "delete": "Usuń fragment",
+      "empty": "Brak zapisanych fragmentów",
+      "required": "Wpisz nazwę i kod SQL, aby zapisać fragment."
+    },
+    "ai": {
+      "generate": "Wygeneruj SQL za pomocą AI",
+      "fix": "Popraw SQL za pomocą AI",
+      "prompt": "Opisz potrzebne zapytanie",
+      "send": "Wyślij do AI"
+    },
     "work": {
       "rerun_cell": "Pobierz wartość ponownie",
       "all": "Cała tabela",
@@ -1866,6 +2084,8 @@
       "copy_ddl": "Copy DDL"
     },
     "edits": {
+      "undo": "Cofnij",
+      "redo": "Ponów",
       "delete_row": "Toggle Delete Row",
       "pending_count": "{{count}} uncommitted change(s)",
       "preview_sql": "Preview SQL",
@@ -1879,6 +2099,7 @@
       "mode_value": "Jawny tekst (pozwala na pusty ciąg)"
     },
     "query": {
+      "format": "Formatuj SQL",
       "run": "Run",
       "explain": "Explain",
       "history": "History",

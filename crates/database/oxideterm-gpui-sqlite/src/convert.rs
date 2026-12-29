@@ -72,31 +72,31 @@ fn format_blob_chip(bytes: usize) -> String {
     }
 }
 
-fn column_align(
-    decl_type: Option<&str>,
-    col_idx: usize,
-    rows: &[Arc<[SqliteValue]>],
-) -> DataGridAlign {
-    let decl = decl_type.unwrap_or("").to_ascii_uppercase();
-    if decl.contains("INT")
-        || decl.contains("REAL")
-        || decl.contains("FLOA")
-        || decl.contains("DOUB")
-        || decl.contains("NUM")
-        || decl.contains("DEC")
+fn column_align(decl_type: Option<&str>) -> DataGridAlign {
+    // Keep data columns left-aligned so adjacent numeric/ID and text columns
+    // never collide across vertical cell dividers; only explicit boolean flags center.
+    if decl_type
+        .unwrap_or("")
+        .to_ascii_uppercase()
+        .contains("BOOL")
     {
-        return DataGridAlign::Right;
-    }
-    if rows
-        .iter()
-        .take(16)
-        .filter_map(|r| r.get(col_idx))
-        .find(|v| !matches!(v, SqliteValue::Null))
-        .is_some_and(|v| matches!(v, SqliteValue::Integer(_) | SqliteValue::Real(_)))
-    {
-        return DataGridAlign::Right;
+        return DataGridAlign::Center;
     }
     DataGridAlign::Left
+}
+
+pub(super) fn foreign_key_target<'a>(
+    structure: &'a SqliteTableStructure,
+    column: &str,
+) -> Option<&'a oxideterm_sqlite::SqliteForeignKeyInfo> {
+    let keys = &structure.foreign_keys;
+    let mut matches = keys
+        .iter()
+        .filter(|fk| fk.from_column.eq_ignore_ascii_case(column));
+    let fk = matches.next()?;
+    // A single value cannot identify a composite or ambiguous relationship.
+    (matches.next().is_none() && keys.iter().filter(|key| key.id == fk.id).count() == 1)
+        .then_some(fk)
 }
 
 pub fn result_set_to_snapshot(
@@ -104,6 +104,8 @@ pub fn result_set_to_snapshot(
     sort: Option<(&str, SqliteSortDirection)>,
     pending: Option<&PendingEditBatch>,
     sortable: bool,
+    structure: Option<&SqliteTableStructure>,
+    editable: bool,
     empty_label: SharedString,
 ) -> Arc<DataGridSnapshot> {
     let columns: Vec<DataGridColumn> = result
@@ -112,7 +114,7 @@ pub fn result_set_to_snapshot(
         .enumerate()
         .map(|(idx, name)| {
             let decl_type = result.column_types.get(idx).and_then(|t| t.as_deref());
-            let align = column_align(decl_type, idx, &result.rows);
+            let align = column_align(decl_type);
             let width = estimate_column_width(name, decl_type, idx, &result.rows);
             DataGridColumn {
                 key: name.clone().into(),
@@ -125,6 +127,19 @@ pub fn result_set_to_snapshot(
                 max_width: 560.0,
                 align,
                 sortable,
+                fk_target: structure
+                    .and_then(|s| foreign_key_target(s, name))
+                    .map(|fk| {
+                        if fk.to_column.is_empty() {
+                            fk.to_table.clone().into()
+                        } else {
+                            format!("{}.{}", fk.to_table, fk.to_column).into()
+                        }
+                    }),
+                editable: editable
+                    && structure.is_some_and(|s| {
+                        !s.is_view && s.columns.iter().any(|c| c.name == *name && !c.generated)
+                    }),
             }
         })
         .collect();
@@ -189,6 +204,8 @@ pub fn structure_columns_snapshot(
             max_width: 400.0,
             align: DataGridAlign::Left,
             sortable: false,
+            fk_target: None,
+            editable: false,
         },
         DataGridColumn {
             key: "type".into(),
@@ -199,6 +216,8 @@ pub fn structure_columns_snapshot(
             max_width: 240.0,
             align: DataGridAlign::Left,
             sortable: false,
+            fk_target: None,
+            editable: false,
         },
         DataGridColumn {
             key: "key".into(),
@@ -209,6 +228,8 @@ pub fn structure_columns_snapshot(
             max_width: 320.0,
             align: DataGridAlign::Left,
             sortable: false,
+            fk_target: None,
+            editable: false,
         },
         DataGridColumn {
             key: "nullable".into(),
@@ -219,6 +240,8 @@ pub fn structure_columns_snapshot(
             max_width: 160.0,
             align: DataGridAlign::Center,
             sortable: false,
+            fk_target: None,
+            editable: false,
         },
         DataGridColumn {
             key: "default".into(),
@@ -229,6 +252,8 @@ pub fn structure_columns_snapshot(
             max_width: 360.0,
             align: DataGridAlign::Left,
             sortable: false,
+            fk_target: None,
+            editable: false,
         },
     ];
 
@@ -312,7 +337,13 @@ fn estimate_column_width(
     col_idx: usize,
     rows: &[Arc<[SqliteValue]>],
 ) -> f32 {
-    let header_chars = name.chars().count() + decl_type.map_or(0, |t| t.chars().count() + 2);
+    // Header renders a compact normalized type chip (at most ~6 chars), so
+    // verbose SQL declarations like `TIMESTAMP WITH TIME ZONE` should not bloat width.
+    let type_chars = decl_type
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map_or(0, |t| t.chars().count().min(6) + 2);
+    let header_chars = name.chars().count() + type_chars;
     let sample_chars = rows
         .iter()
         .take(24)

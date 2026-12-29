@@ -64,8 +64,15 @@ impl SqliteWorkbenchView {
         let divider = || div().w(px(1.0)).h(px(14.0)).flex_none().bg(seam);
 
         let refresh_tip = i18n.t("fileManager.refresh");
+        let search_tip = i18n.t("sqlite.tools.global_search");
+        let import_tip = i18n.t("sqlite.import.title");
+        let restore_tip = i18n.t("sqlite.restore.title");
         let pragma_tip = i18n.t("sqlite.pragma.title");
         let inspector_tip = i18n.t("sqlite.inspector.title");
+        let search_entity = entity.clone();
+        let tools_entity = entity.clone();
+        let import_entity = entity.clone();
+        let restore_entity = entity.clone();
 
         div()
             .h(px(38.0))
@@ -354,6 +361,161 @@ impl SqliteWorkbenchView {
                         )
                     })
                     .child(divider())
+                    .child(
+                        div()
+                            .id(("sqlite-toolbar-search", tab_id.0))
+                            .size(px(26.0))
+                            .rounded(px(tokens.radii.sm))
+                            .hover(move |s| s.bg(hover_bg))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .tooltip(move |_window, cx| {
+                                oxideterm_gpui_ui::tooltip::tooltip_view(
+                                    tokens_copy,
+                                    search_tip.clone(),
+                                    None,
+                                    cx,
+                                )
+                            })
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |_, _, _, cx| {
+                                    search_entity
+                                        .update(cx, |s, cx| s.open_global_search(tab_id, cx));
+                                    cx.stop_propagation();
+                                }),
+                            )
+                            .child(
+                                svg()
+                                    .path(LucideIcon::Search.path())
+                                    .size(px(13.5))
+                                    .text_color(rgb(theme.text_muted)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id(("sqlite-toolbar-tools", tab_id.0))
+                            .h(px(26.0))
+                            .px(px(8.0))
+                            .rounded(px(tokens.radii.sm))
+                            .bg(if session.tools_menu_open {
+                                hover_bg
+                            } else {
+                                rgba(0x00000000).into()
+                            })
+                            .hover(move |s| s.bg(hover_bg))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |_, _, _, cx| {
+                                    tools_entity
+                                        .update(cx, |s, cx| s.toggle_tools_menu(tab_id, cx));
+                                    cx.stop_propagation();
+                                }),
+                            )
+                            .child(
+                                svg()
+                                    .path(LucideIcon::Wrench.path())
+                                    .size(px(12.5))
+                                    .text_color(if session.tools_menu_open {
+                                        rgb(theme.accent)
+                                    } else {
+                                        rgb(theme.text_muted)
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(tokens.metrics.ui_text_xs))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(if session.tools_menu_open {
+                                        rgb(theme.accent)
+                                    } else {
+                                        rgb(theme.text)
+                                    })
+                                    .child(i18n.t("sqlite.tools.title")),
+                            )
+                            .child(
+                                svg()
+                                    .path(LucideIcon::ChevronDown.path())
+                                    .size(px(11.0))
+                                    .text_color(rgb(theme.text_muted)),
+                            ),
+                    )
+                    .when(!is_remote && !is_ro, |row| {
+                        row.child(
+                            div()
+                                .id(("sqlite-toolbar-import", tab_id.0))
+                                .size(px(26.0))
+                                .rounded(px(tokens.radii.sm))
+                                .hover(move |s| s.bg(hover_bg))
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .tooltip(move |_window, cx| {
+                                    oxideterm_gpui_ui::tooltip::tooltip_view(
+                                        tokens_copy,
+                                        import_tip.clone(),
+                                        None,
+                                        cx,
+                                    )
+                                })
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |_, _, _, cx| {
+                                        import_entity.update(cx, |s, cx| {
+                                            s.request_import_file(tab_id, None, cx);
+                                        });
+                                        cx.stop_propagation();
+                                    }),
+                                )
+                                .child(
+                                    svg()
+                                        .path(LucideIcon::Upload.path())
+                                        .size(px(13.5))
+                                        .text_color(rgb(theme.text_muted)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id(("sqlite-toolbar-restore", tab_id.0))
+                                .size(px(26.0))
+                                .rounded(px(tokens.radii.sm))
+                                .hover(move |s| s.bg(hover_bg))
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .tooltip(move |_window, cx| {
+                                    oxideterm_gpui_ui::tooltip::tooltip_view(
+                                        tokens_copy,
+                                        restore_tip.clone(),
+                                        None,
+                                        cx,
+                                    )
+                                })
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |_, _, _, cx| {
+                                        restore_entity.update(cx, |s, cx| {
+                                            s.request_restore_sql(tab_id, cx);
+                                        });
+                                        cx.stop_propagation();
+                                    }),
+                                )
+                                .child(
+                                    svg()
+                                        .path(LucideIcon::FileCode.path())
+                                        .size(px(13.5))
+                                        .text_color(rgb(theme.text_muted)),
+                                ),
+                        )
+                    })
                     .child(
                         div()
                             .id(("sqlite-refresh", tab_id.0))

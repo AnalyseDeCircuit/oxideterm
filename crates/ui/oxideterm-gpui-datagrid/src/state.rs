@@ -1,7 +1,10 @@
-use crate::{DataGridSnapshot, DataGridSort, SelectionRange};
-use gpui::{ListAlignment, ListState, px};
+use crate::{CellCoord, DataGridSnapshot, DataGridSort, SelectionRange};
+use gpui::{ListAlignment, ListState, SharedString, px};
 use oxideterm_gpui_ui::virtual_list::{TauriVirtualListSpec, tauri_virtual_list_state};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::Arc,
+};
 
 pub struct ColumnResizeDrag {
     col: usize,
@@ -12,6 +15,8 @@ pub struct ColumnResizeDrag {
 pub struct DataGridState {
     pub snapshot: Arc<DataGridSnapshot>,
     pub column_widths: Vec<f32>,
+    pub hidden_columns: BTreeSet<SharedString>,
+    hidden_widths: HashMap<usize, f32>,
     pub list_state: ListState,
     pub scroll_x: f32,
     /// Width of the scrolling strip, excluding the frozen gutter.
@@ -29,6 +34,8 @@ impl DataGridState {
         let list_state = tauri_virtual_list_state(snapshot.rows.len(), ListAlignment::Top, spec)
             .with_uniform_item_height(spec.row_height);
         Self {
+            hidden_columns: BTreeSet::new(),
+            hidden_widths: HashMap::new(),
             column_widths: snapshot
                 .columns
                 .iter()
@@ -52,6 +59,7 @@ impl DataGridState {
         }
         self.finish_resize();
         self.drag_selecting = false;
+        self.restore_widths();
         let resized: HashMap<_, _> = self
             .snapshot
             .columns
@@ -98,7 +106,85 @@ impl DataGridState {
             .and_then(|range| range.clamped(rows, snapshot.columns.len()));
         self.sort = snapshot.sort.clone();
         self.snapshot = snapshot;
+        self.apply_visibility();
+    }
+
+    pub fn set_hidden_columns(&mut self, hidden: BTreeSet<SharedString>) {
+        self.finish_resize();
+        self.drag_selecting = false;
+        self.restore_widths();
+        self.hidden_columns = hidden;
+        self.apply_visibility();
+    }
+
+    fn restore_widths(&mut self) {
+        for (col, width) in self.hidden_widths.drain() {
+            self.column_widths[col] = width;
+        }
+    }
+
+    fn apply_visibility(&mut self) {
+        // Keep the width strip indexed by snapshot column for pointer hit testing.
+        for col in 0..self.column_widths.len() {
+            if self.is_column_hidden(col) {
+                self.hidden_widths
+                    .insert(col, std::mem::take(&mut self.column_widths[col]));
+            }
+        }
+        self.selection = self.selection.and_then(|range| {
+            Some(SelectionRange {
+                anchor: self.move_focus(range.anchor, 0, 0)?,
+                focus: self.move_focus(range.focus, 0, 0)?,
+            })
+        });
         self.set_scroll_x(self.scroll_x);
+    }
+
+    pub fn is_column_hidden(&self, col: usize) -> bool {
+        self.snapshot
+            .columns
+            .get(col)
+            .is_some_and(|column| self.hidden_columns.contains(&column.key))
+    }
+
+    pub fn visible_column_indices(&self) -> Vec<usize> {
+        (0..self.snapshot.columns.len())
+            .filter(|&col| !self.is_column_hidden(col))
+            .collect()
+    }
+
+    /// x is relative to the scrolling viewport, excluding the frozen gutter.
+    pub fn hit_test(&self, x: f32) -> Option<usize> {
+        if x < 0.0 || (self.viewport_width > 0.0 && x >= self.viewport_width) {
+            return None;
+        }
+        let mut remaining = x + self.scroll_x;
+        self.column_widths.iter().position(|width| {
+            remaining -= width;
+            remaining < 0.0
+        })
+    }
+
+    pub fn column_x_offset(&self, col: usize) -> Option<f32> {
+        (col < self.column_widths.len() && !self.is_column_hidden(col))
+            .then(|| self.column_widths[..col].iter().sum())
+    }
+
+    pub fn move_focus(&self, from: CellCoord, dy: isize, dx: isize) -> Option<CellCoord> {
+        let rows = self.snapshot.rows.len();
+        if self.hidden_columns.is_empty() {
+            return crate::move_focus(from, dy, dx, rows, self.snapshot.columns.len());
+        }
+        let visible = self.visible_column_indices();
+        let (pos, dx) = match visible.binary_search(&from.col) {
+            Ok(index) => (index, dx),
+            Err(index) if dx > 0 => (index, dx - 1),
+            Err(index) => (index, dx),
+        };
+        let mut next =
+            crate::move_focus(CellCoord { col: pos, ..from }, dy, dx, rows, visible.len())?;
+        next.col = visible[next.col];
+        Some(next)
     }
 
     pub(crate) fn set_row_height(&mut self, height: f32) {
@@ -115,6 +201,7 @@ impl DataGridState {
         self.active_resize = self
             .column_widths
             .get(col)
+            .filter(|_| !self.is_column_hidden(col))
             .map(|&origin_width| ColumnResizeDrag {
                 col,
                 origin_x: pointer_x,
@@ -137,7 +224,12 @@ impl DataGridState {
 
     pub fn reset_column_width(&mut self, col: usize) {
         if let Some(column) = self.snapshot.columns.get(col) {
-            self.column_widths[col] = column.width.clamp(column.min_width, column.max_width);
+            let width = column.width.clamp(column.min_width, column.max_width);
+            if let Some(saved) = self.hidden_widths.get_mut(&col) {
+                *saved = width;
+            } else {
+                self.column_widths[col] = width;
+            }
             self.set_scroll_x(self.scroll_x);
         }
     }
@@ -159,10 +251,10 @@ impl DataGridState {
     }
 
     pub fn ensure_cell_visible_x(&mut self, col: usize) {
-        if let Some(width) = self.column_widths.get(col) {
-            let left: f32 = self.column_widths[..col].iter().sum();
+        if let Some(left) = self.column_x_offset(col) {
+            let width = self.column_widths[col];
             let right = left + width;
-            if left < self.scroll_x || *width > self.viewport_width {
+            if left < self.scroll_x || width > self.viewport_width {
                 self.set_scroll_x(left);
             } else if right > self.scroll_x + self.viewport_width {
                 self.set_scroll_x(right - self.viewport_width);

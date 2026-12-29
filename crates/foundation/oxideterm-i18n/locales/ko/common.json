@@ -1767,6 +1767,224 @@
     }
   },
   "sqlite": {
+    "tools": {
+      "title": "도구",
+      "er_diagram": "ER 다이어그램",
+      "global_search": "전체 검색",
+      "schema_diff": "스키마 비교",
+      "data_compare": "데이터 비교",
+      "transfer": "데이터 전송",
+      "mock_data": "테스트 데이터 생성",
+      "codegen": "데이터 사전 및 코드 생성",
+      "diagnostics": "데이터베이스 진단",
+      "dashboard": "대시보드",
+      "create_trigger": "트리거 만들기"
+    },
+    "er": {
+      "title": "ER 다이어그램",
+      "refresh": "새로 고침",
+      "reset_view": "보기 초기화",
+      "export_svg": "SVG로 내보내기",
+      "empty": "표시할 테이블이 없습니다",
+      "tables_count": "테이블 {{count}}개",
+      "relations_count": "관계 {{count}}개",
+      "double_click_hint": "테이블을 두 번 클릭하면 열립니다"
+    },
+    "search": {
+      "title": "전체 검색",
+      "placeholder": "이름 또는 값 검색",
+      "mode_objects": "개체",
+      "mode_data": "데이터",
+      "run": "검색",
+      "empty": "일치하는 항목이 없습니다",
+      "hits_count": "검색 결과 {{count}}개",
+      "searching": "검색 중…"
+    },
+    "compare": {
+      "title": "비교 및 전송",
+      "pick_target": "대상 선택…",
+      "select_target": "대상 데이터베이스 선택",
+      "no_target": "먼저 대상 데이터베이스를 선택하세요.",
+      "same_db_error": "원본과 대상은 서로 다른 데이터베이스여야 합니다.",
+      "mode_schema": "스키마",
+      "mode_data": "데이터",
+      "mode_transfer": "전송",
+      "table": "테이블",
+      "create_if_missing": "대상 테이블이 없으면 만들기",
+      "run": "실행",
+      "copy_sql": "SQL 복사",
+      "apply_sql": "대상에 SQL 적용",
+      "applied": "대상에 SQL을 적용했습니다.",
+      "no_diff": "차이가 없습니다",
+      "added": "추가됨",
+      "removed": "삭제됨",
+      "modified": "수정됨",
+      "identical": "동일함",
+      "only_source": "원본에만 있음",
+      "only_target": "대상에만 있음",
+      "copied_rows": "{{count}}개 행을 복사했습니다"
+    },
+    "mock": {
+      "title": "테스트 데이터 생성",
+      "table": "테이블",
+      "rows": "행 수",
+      "seed": "난수 시드",
+      "preset": "프리셋",
+      "preview": "SQL 미리 보기",
+      "generate": "생성 후 삽입",
+      "inserted": "{{count}}개 행을 삽입했습니다",
+      "empty": "사용 가능한 테이블이 없습니다"
+    },
+    "codegen": {
+      "title": "데이터 사전 및 코드 생성",
+      "copy": "복사",
+      "export": "내보내기",
+      "copied": "클립보드에 복사했습니다.",
+      "empty": "내보낼 테이블이 없습니다"
+    },
+    "diagnostics": {
+      "title": "데이터베이스 진단",
+      "refresh": "새로 고침",
+      "checkpoint": "WAL 체크포인트 실행",
+      "checkpoint_done": "WAL 체크포인트: {{checkpointed}} / {{log}}페이지 · 사용 중: {{busy}}",
+      "journal_mode": "저널 모드",
+      "page_size": "페이지 크기",
+      "page_count": "페이지 수",
+      "freelist": "빈 페이지 수",
+      "cache_size": "캐시 크기",
+      "wal_autocheckpoint": "WAL 자동 체크포인트",
+      "objects_summary": "테이블 {{tables}} · 뷰 {{views}} · 인덱스 {{indexes}} · 트리거 {{triggers}}",
+      "table_storage": "테이블 통계",
+      "rows": "행 수",
+      "indexes": "인덱스 수",
+      "columns": "열 수"
+    },
+    "chart": {
+      "tab": "차트",
+      "type": "유형",
+      "dimension": "차원",
+      "measure": "측정값",
+      "aggregation": "집계",
+      "pin": "대시보드에 고정",
+      "pinned": "차트를 대시보드에 고정했습니다.",
+      "pin_query_only": "매개변수가 없는 읽기 전용 쿼리만 고정할 수 있습니다.",
+      "export_svg": "SVG로 내보내기",
+      "export_png": "PNG로 내보내기",
+      "clear_filter": "필터 지우기",
+      "filtered_by": "필터: {{column}} = {{value}}",
+      "empty": "차트에 표시할 데이터가 없습니다",
+      "no_numeric": "숫자 값이 없습니다. COUNT 또는 다른 측정값을 선택하세요."
+    },
+    "dashboard": {
+      "title": "대시보드",
+      "refresh_all": "모두 새로 고침",
+      "empty": "쿼리 차트를 고정하면 여기에 표시됩니다.",
+      "unpin": "고정 해제",
+      "cross_filter": "교차 필터: {{column}} = {{value}}",
+      "clear_filter": "필터 지우기",
+      "cards_count": "차트 {{count}}개"
+    },
+    "ddl": {
+      "create_trigger": "트리거 만들기",
+      "drop_trigger": "트리거 삭제",
+      "trigger_name": "트리거 이름",
+      "trigger_timing": "실행 시점",
+      "trigger_event": "이벤트",
+      "trigger_body": "트리거 본문",
+      "replace_trigger": "기존 트리거 바꾸기",
+      "create_table": "테이블 만들기",
+      "alter_table": "테이블 수정",
+      "rename_table": "테이블 이름 변경",
+      "add_column": "열 추가",
+      "rename_column": "열 이름 변경",
+      "drop_column": "열 삭제",
+      "create_index": "인덱스 만들기",
+      "drop_index": "인덱스 삭제",
+      "create_view": "뷰 만들기",
+      "drop_view": "뷰 삭제",
+      "table_name": "테이블 이름",
+      "column_name": "열 이름",
+      "index_name": "인덱스 이름",
+      "view_name": "뷰 이름",
+      "type": "데이터 형식",
+      "default": "기본값",
+      "check": "검사 표현식",
+      "not_null": "NULL 허용 안 함",
+      "primary_key": "기본 키",
+      "auto_increment": "자동 증가",
+      "unique": "고유 값",
+      "without_rowid": "ROWID 사용 안 함",
+      "add_fk": "외래 키 추가",
+      "ref_table": "참조 테이블",
+      "ref_column": "참조 열",
+      "on_delete": "삭제 시",
+      "on_update": "업데이트 시",
+      "add_check": "검사 제약 조건 추가",
+      "unique_index": "고유 인덱스",
+      "replace_view": "기존 뷰 바꾸기",
+      "select_sql": "SELECT 문",
+      "execute": "변경 사항 적용",
+      "unsupported": "디자이너에서 유지할 수 없는 제약 조건이 있습니다. SQL 편집기를 사용하세요."
+    },
+    "filter": {
+      "title": "필터 설정",
+      "add_rule": "조건 추가",
+      "value": "값",
+      "and": "모든 조건 충족",
+      "or": "하나 이상의 조건 충족"
+    },
+    "columns": {
+      "title": "표시할 열",
+      "show_all": "모두 표시"
+    },
+    "import": {
+      "title": "데이터 가져오기",
+      "table": "대상 테이블",
+      "create_table": "새 테이블 만들기",
+      "mapping": "열 매핑",
+      "preview": "미리 보기",
+      "run": "가져오기",
+      "progress": "{{done}} / {{total}}행",
+      "done": "{{inserted}}행을 삽입하고 {{skipped}}행을 건너뛰었습니다."
+    },
+    "restore": {
+      "title": "SQL 파일에서 복원",
+      "progress": "{{done}} / {{total}}개 문",
+      "done": "복원 완료"
+    },
+    "export": {
+      "markdown": "Markdown",
+      "xlsx": "Excel (.xlsx)"
+    },
+    "params": {
+      "title": "쿼리 매개변수",
+      "value": "값(문자열은 작은따옴표로 묶고 빈 값은 NULL)",
+      "ambiguous": "번호가 있는 자리표시자와 익명 자리표시자를 함께 사용할 수 없습니다."
+    },
+    "risk": {
+      "title": "데이터가 손실될 수 있는 SQL을 실행할까요?",
+      "confirm": "계속 실행",
+      "drop": "DROP은 데이터베이스 개체를 삭제합니다.",
+      "truncate": "TRUNCATE는 모든 행을 삭제합니다.",
+      "delete_no_where": "WHERE 없는 DELETE는 모든 행을 삭제합니다.",
+      "update_no_where": "WHERE 없는 UPDATE는 모든 행을 변경합니다.",
+      "alter_drop": "ALTER TABLE … DROP은 테이블 구조의 일부를 삭제합니다."
+    },
+    "snippets": {
+      "title": "SQL 스니펫",
+      "name": "스니펫 이름",
+      "save": "스니펫 저장",
+      "load": "스니펫 불러오기",
+      "delete": "스니펫 삭제",
+      "empty": "저장된 스니펫 없음",
+      "required": "스니펫 이름과 SQL을 입력하세요."
+    },
+    "ai": {
+      "generate": "AI로 SQL 생성",
+      "fix": "AI로 SQL 수정",
+      "prompt": "원하는 쿼리를 설명하세요",
+      "send": "AI에 보내기"
+    },
     "work": {
       "rerun_cell": "다시 실행해 값 가져오기",
       "all": "전체 테이블",
@@ -1828,6 +2046,8 @@
       "copy_ddl": "Copy DDL"
     },
     "edits": {
+      "undo": "실행 취소",
+      "redo": "다시 실행",
       "delete_row": "Toggle Delete Row",
       "pending_count": "{{count}} uncommitted change(s)",
       "preview_sql": "Preview SQL",
@@ -1841,6 +2061,7 @@
       "mode_value": "명시적 텍스트 (빈 문자열 허용)"
     },
     "query": {
+      "format": "SQL 서식 지정",
       "run": "Run",
       "explain": "Explain",
       "history": "History",

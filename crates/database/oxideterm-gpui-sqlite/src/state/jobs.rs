@@ -3,11 +3,18 @@
 
 use super::*;
 use gpui::Window;
-use oxideterm_sqlite::{SqliteQueryOutcome, current_statement};
+use oxideterm_sqlite::{
+    ImportOptions, ImportProgress, SqliteQueryOutcome, SqliteResultSet, current_statement,
+};
 
-fn failure(error: anyhow::Error, i18n: &I18n) -> String {
+pub(super) fn failure(error: anyhow::Error, i18n: &I18n) -> String {
     let root = error.root_cause().to_string();
-    if root.starts_with("sqlite.work.") {
+    if root.starts_with("sqlite.work.")
+        || matches!(
+            root.as_str(),
+            "sqlite.ddl.unsupported" | "sqlite.compare.same_db_error" | "sqlite.mock.empty"
+        )
+    {
         i18n.t(&root)
     } else {
         format!("{error:#}")
@@ -35,6 +42,25 @@ impl SqliteWorkbenchEntity {
         id: TabId,
         job: impl FnOnce(&mut SqliteDatabase) -> Result<T> + Send + 'static,
         done: impl FnOnce(&mut Self, TabId, T, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.submit_result(
+            id,
+            job,
+            move |this, id, result, cx| {
+                if let Ok(value) = result {
+                    done(this, id, value, cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn submit_result<T: Send + 'static>(
+        &mut self,
+        id: TabId,
+        job: impl FnOnce(&mut SqliteDatabase) -> Result<T> + Send + 'static,
+        done: impl FnOnce(&mut Self, TabId, Result<T, String>, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
         let Some(session) = self.sessions.get_mut(&id) else {
@@ -68,22 +94,22 @@ impl SqliteWorkbenchEntity {
                     session.mode = mode;
                     result
                 });
-                match result {
-                    Ok(value) => {
-                        done(this, id, value, cx);
-                        this.load_expanded_columns(id, cx);
+                let result = result.map_err(|error| {
+                    let message = if session.stopped {
+                        this.env.i18n.t("sqlite.work.stopped")
+                    } else {
+                        failure(error, &this.env.i18n)
+                    };
+                    session.status_notice = Some((message.clone(), true));
+                    if session.pragma_popover_open {
+                        session.pragma_feedback = Some((message.clone(), true));
                     }
-                    Err(error) => {
-                        let message = if session.stopped {
-                            this.env.i18n.t("sqlite.work.stopped")
-                        } else {
-                            failure(error, &this.env.i18n)
-                        };
-                        session.status_notice = Some((message.clone(), true));
-                        if session.pragma_popover_open {
-                            session.pragma_feedback = Some((message, true));
-                        }
-                    }
+                    message
+                });
+                let success = result.is_ok();
+                done(this, id, result, cx);
+                if success {
+                    this.load_expanded_columns(id, cx);
                 }
                 cx.notify();
             });
@@ -117,6 +143,19 @@ impl SqliteWorkbenchEntity {
             let msg = self.env.i18n.t(key);
             session.status_notice = Some((msg.clone(), true));
             session.pragma_feedback = Some((msg, true));
+            cx.notify();
+            return false;
+        }
+        true
+    }
+
+    pub(super) fn write_allowed(&mut self, id: TabId, cx: &mut Context<Self>) -> bool {
+        if !self.maintenance_allowed(id, cx) {
+            return false;
+        }
+        let s = self.sessions.get_mut(&id).unwrap();
+        if s.mode != SqliteOpenMode::ReadWrite || s.remote_source_label.is_some() {
+            s.status_notice = Some((self.env.i18n.t("sqlite.work.readonly"), true));
             cx.notify();
             return false;
         }
@@ -307,6 +346,412 @@ impl SqliteWorkbenchEntity {
         )
     }
 
+    // Schema changes can affect every open tab, including views and FK targets.
+    // Read their pages in one worker job so the session's busy guard never skips a tab.
+    pub(super) fn refresh_after_write(&mut self, id: TabId, cx: &mut Context<Self>) {
+        self.invalidate_tables(id, cx);
+        let s = &self.sessions[&id];
+        let expanded = s.expanded_tables.clone();
+        let requests = s
+            .tabs
+            .iter()
+            .filter_map(|t| match &t.kind {
+                InnerTabKind::Table(table) => Some((t.id, table.request())),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        self.submit(
+            id,
+            move |db| {
+                db.invalidate();
+                let mut schema = db.load_catalog()?;
+                for t in &mut schema.tables {
+                    if expanded.contains(&t.name) {
+                        t.columns = db.table_structure(&t.name)?.columns.clone();
+                    }
+                }
+                let mut pages = vec![];
+                for (inner, req) in requests {
+                    if !schema
+                        .tables
+                        .iter()
+                        .chain(&schema.views)
+                        .any(|e| e.name == req.table)
+                    {
+                        continue;
+                    }
+                    let page = db
+                        .browse_table(&req)
+                        .and_then(|page| Ok((page, db.table_structure(&req.table)?)));
+                    pages.push((inner, page));
+                }
+                Ok((schema, db.pragma_info()?, pages))
+            },
+            |this, id, (schema, pragma, pages), cx| {
+                let s = this.sessions.get_mut(&id).unwrap();
+                s.columns_loaded = false;
+                s.schema_epoch += 1;
+                s.pragma = Some(pragma);
+                s.expanded_tables
+                    .retain(|name| schema.tables.iter().any(|t| &t.name == name));
+                s.schema = schema;
+                s.tabs.retain(|t| {
+                    !matches!(t.kind, InnerTabKind::Table(_))
+                        || pages.iter().any(|(inner, _)| *inner == t.id)
+                });
+                if !s.tabs.iter().any(|t| Some(t.id) == s.active_inner_tab) {
+                    s.active_inner_tab = s.tabs.first().map(|t| t.id);
+                }
+                if s.tabs.is_empty() {
+                    this.open_query_tab(id, None, cx);
+                }
+                for (inner, page) in pages {
+                    match page {
+                        Ok((page, info)) => this.publish_table_page(id, inner, page, info, cx),
+                        Err(err) => {
+                            let message = failure(err, &this.env.i18n);
+                            if let Some(table) = this.table_mut(id, inner) {
+                                table.last_error = Some(message);
+                            }
+                        }
+                    }
+                }
+            },
+            cx,
+        );
+    }
+
+    pub fn execute_ddl_dialog(&mut self, id: TabId, cx: &mut Context<Self>) {
+        if !self.write_allowed(id, cx) {
+            return;
+        }
+        let Some(dialog) = self
+            .sessions
+            .get_mut(&id)
+            .and_then(|s| s.ddl_dialog.as_mut())
+        else {
+            return;
+        };
+        let sql = match dialog.preview_sql(cx) {
+            Ok(sql) => sql,
+            Err(err) => {
+                dialog.error = Some(failure(err, &self.env.i18n));
+                cx.notify();
+                return;
+            }
+        };
+        dialog.error = None;
+        let kind = dialog.kind.clone();
+        let new_name = dialog.primary_name_field.read(cx).text().to_owned();
+        let original = dialog.current_structure.clone();
+        self.submit_result(
+            id,
+            move |db| {
+                if let Some(original) = original {
+                    anyhow::ensure!(
+                        db.table_structure(&original.name)?.as_ref() == original.as_ref(),
+                        "sqlite.work.conflict"
+                    );
+                }
+                db.execute_ddl_script(&sql)
+            },
+            move |this, id, result, cx| {
+                let s = this.sessions.get_mut(&id).unwrap();
+                if let Err(message) = result {
+                    if let Some(dialog) = &mut s.ddl_dialog {
+                        dialog.error = Some(message);
+                    }
+                    return;
+                }
+                s.ddl_dialog = None;
+                use DdlDialogKind::*;
+                let affected = match &kind {
+                    RenameTable { old_name }
+                    | AlterTable {
+                        original_table: old_name,
+                    } => {
+                        if s.expanded_tables.remove(old_name) {
+                            s.expanded_tables.insert(new_name.clone());
+                        }
+                        Some(old_name)
+                    }
+                    RenameColumn { table, .. } | DropColumn { table, .. } => Some(table),
+                    _ => None,
+                };
+                for tab in &mut s.tabs {
+                    let InnerTabKind::Table(t) = &mut tab.kind else {
+                        continue;
+                    };
+                    t.pending_edits.clear();
+                    if affected != Some(&t.table_name) {
+                        continue;
+                    }
+                    if matches!(kind, RenameTable { .. } | AlterTable { .. }) {
+                        tab.title = new_name.clone();
+                        t.table_name = new_name.clone();
+                    }
+                    if !matches!(kind, RenameTable { .. }) {
+                        t.sort_column = None;
+                        t.page_index = 0;
+                        t.applied_where.clear();
+                        t.where_field
+                            .update(cx, |field, cx| field.sync_value("", cx));
+                        t.filter_rules.clear();
+                        t.hidden_columns.clear();
+                        t.data_grid
+                            .update(cx, |grid, cx| grid.set_hidden_columns(BTreeSet::new(), cx));
+                    }
+                }
+                this.refresh_after_write(id, cx);
+            },
+            cx,
+        );
+    }
+
+    pub fn request_import_file(
+        &mut self,
+        id: TabId,
+        default_table: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.write_allowed(id, cx) {
+            cx.emit(SqliteHostRequest::PickImportFile {
+                tab_id: id,
+                default_table,
+            });
+        }
+    }
+
+    pub fn open_import_preview(
+        &mut self,
+        id: TabId,
+        path: PathBuf,
+        default_table: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.write_allowed(id, cx) {
+            return;
+        }
+        self.submit(
+            id,
+            move |_| {
+                let preview = oxideterm_sqlite::preview_import_file(&path)?;
+                Ok((path, preview))
+            },
+            move |this, id, (path, preview), cx| {
+                let create_table = default_table.is_none();
+                let name = default_table
+                    .as_deref()
+                    .or_else(|| path.file_stem()?.to_str())
+                    .unwrap_or_default();
+                let table_field = this.new_field("sqlite.ddl.table_name", name, cx);
+                let mappings = preview
+                    .headers
+                    .iter()
+                    .enumerate()
+                    .map(
+                        |(source_index, name)| oxideterm_sqlite::ImportColumnMapping {
+                            source_index,
+                            target_column: name.clone(),
+                        },
+                    )
+                    .collect();
+                this.sessions.get_mut(&id).unwrap().import_modal = Some(ImportModalState {
+                    path,
+                    preview,
+                    table_field,
+                    create_table,
+                    mappings,
+                    progress: None,
+                    running: false,
+                    error: None,
+                });
+            },
+            cx,
+        );
+    }
+
+    pub fn toggle_import_create_table(&mut self, id: TabId, cx: &mut Context<Self>) {
+        if let Some(modal) = self
+            .sessions
+            .get_mut(&id)
+            .and_then(|s| s.import_modal.as_mut())
+            .filter(|m| !m.running)
+        {
+            modal.create_table = !modal.create_table;
+            cx.notify();
+        }
+    }
+
+    pub fn close_import_modal(&mut self, id: TabId, cx: &mut Context<Self>) {
+        if let Some(s) = self.sessions.get_mut(&id)
+            && s.import_modal.as_ref().is_some_and(|m| !m.running)
+        {
+            s.import_modal = None;
+            cx.notify();
+        }
+    }
+
+    pub fn execute_import(&mut self, id: TabId, cx: &mut Context<Self>) {
+        if !self.write_allowed(id, cx) {
+            return;
+        }
+        let Some(m) = self
+            .sessions
+            .get_mut(&id)
+            .and_then(|s| s.import_modal.as_mut())
+        else {
+            return;
+        };
+        let options = ImportOptions {
+            table: m.table_field.read(cx).text().to_owned(),
+            create_table: m.create_table,
+            mappings: m.mappings.clone(),
+            batch_size: 500,
+        };
+        let path = m.path.clone();
+        m.running = true;
+        m.error = None;
+        m.progress = Some(ImportProgress {
+            processed: 0,
+            total: m.preview.total_rows,
+        });
+        let progress = Arc::new(std::sync::Mutex::new(None));
+        let sender = progress.clone();
+        self.submit_result(
+            id,
+            move |db| db.import_file(&path, &options, |p| *sender.lock().unwrap() = Some(p)),
+            |this, id, result, cx| {
+                let s = this.sessions.get_mut(&id).unwrap();
+                match result {
+                    Ok(summary) => {
+                        s.import_modal = None;
+                        cx.emit(SqliteHostRequest::Notify {
+                            message: this
+                                .env
+                                .i18n
+                                .t("sqlite.import.done")
+                                .replace("{{inserted}}", &summary.inserted.to_string())
+                                .replace("{{skipped}}", &summary.skipped.to_string()),
+                            is_error: false,
+                        });
+                        this.refresh_after_write(id, cx);
+                    }
+                    Err(message) => {
+                        if let Some(m) = &mut s.import_modal {
+                            m.running = false;
+                            m.error = Some(message);
+                        }
+                    }
+                }
+            },
+            cx,
+        );
+        self.watch_progress(id, progress, cx);
+    }
+
+    pub fn request_restore_sql(&mut self, id: TabId, cx: &mut Context<Self>) {
+        if self.write_allowed(id, cx) {
+            cx.emit(SqliteHostRequest::PickRestoreSqlFile { tab_id: id });
+        }
+    }
+
+    pub fn run_restore_sql(&mut self, id: TabId, path: PathBuf, cx: &mut Context<Self>) {
+        if !self.write_allowed(id, cx) {
+            return;
+        }
+        let s = self.sessions.get_mut(&id).unwrap();
+        s.restore_progress = Some(RestoreProgressState {
+            path: path.clone(),
+            done: 0,
+            total: 0,
+            running: true,
+            error: None,
+        });
+        let progress = Arc::new(std::sync::Mutex::new(None));
+        let sender = progress.clone();
+        let last = progress.clone();
+        self.submit_result(
+            id,
+            move |db| {
+                db.restore_sql_file(&path, |processed, total| {
+                    *sender.lock().unwrap() = Some(ImportProgress { processed, total });
+                })
+            },
+            move |this, id, result, cx| {
+                if let Some(p) = &mut this.sessions.get_mut(&id).unwrap().restore_progress {
+                    p.running = false;
+                    if let Some(latest) = *last.lock().unwrap() {
+                        p.done = latest.processed;
+                        p.total = latest.total;
+                    }
+                    match result {
+                        Ok(done) => {
+                            p.done = done;
+                            p.total = done;
+                        }
+                        Err(message) => p.error = Some(message),
+                    }
+                }
+                // A script with explicit transactions may have committed before an error.
+                this.refresh_after_write(id, cx);
+            },
+            cx,
+        );
+        self.watch_progress(id, progress, cx);
+    }
+
+    pub fn dismiss_restore_progress(&mut self, id: TabId, cx: &mut Context<Self>) {
+        if let Some(s) = self.sessions.get_mut(&id)
+            && s.restore_progress.as_ref().is_some_and(|p| !p.running)
+        {
+            s.restore_progress = None;
+            cx.notify();
+        }
+    }
+
+    // Coalesce statement callbacks rather than enqueueing one UI event per row.
+    fn watch_progress(
+        &self,
+        id: TabId,
+        progress: Arc<std::sync::Mutex<Option<ImportProgress>>>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ticket) = self.sessions[&id].busy.clone() else {
+            return;
+        };
+        cx.spawn(async move |owner, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(80))
+                    .await;
+                let latest = progress.lock().unwrap().take();
+                let active = owner.update(cx, |this, cx| {
+                    let Some(s) = this.sessions.get_mut(&id) else {
+                        return false;
+                    };
+                    if !s.busy.as_ref().is_some_and(|t| Arc::ptr_eq(t, &ticket)) {
+                        return false;
+                    }
+                    if let Some(p) = latest {
+                        if let Some(m) = s.import_modal.as_mut().filter(|m| m.running) {
+                            m.progress = Some(p);
+                        } else if let Some(r) = s.restore_progress.as_mut().filter(|r| r.running) {
+                            r.done = p.processed;
+                            r.total = p.total;
+                        }
+                        cx.notify();
+                    }
+                    true
+                });
+                if !matches!(active, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     pub fn run_integrity_check(&mut self, id: TabId, cx: &mut Context<Self>) {
         self.submit(
             id,
@@ -384,67 +829,76 @@ impl SqliteWorkbenchEntity {
                 Ok((page, db.table_structure(&req.table)?))
             },
             move |this, id, (page, info), cx| {
-                let labels = this.grid_labels();
-                let empty: SharedString = this.env.i18n.t("sqlite.table.empty").into();
-                let session = this.sessions.get_mut(&id).unwrap();
-                let Some(InnerTab {
-                    kind: InnerTabKind::Table(table),
-                    ..
-                }) = session.tabs.iter_mut().find(|t| t.id == inner)
-                else {
-                    return;
-                };
-                table.is_view = info.is_view;
-                if let Some(t) = session
-                    .schema
-                    .tables
-                    .iter_mut()
-                    .find(|t| t.name == info.name)
-                    && t.columns != info.columns
-                {
-                    t.columns = info.columns.clone();
-                    session.schema_epoch += 1;
-                }
-                if table.applied_where.is_empty()
-                    && let Some(entry) = session
-                        .schema
-                        .tables
-                        .iter_mut()
-                        .find(|entry| entry.name == info.name)
-                {
-                    entry.row_count = page.total_rows;
-                }
-                if page.truncated {
-                    table.last_error = Some(this.env.i18n.t("sqlite.work.limit"));
-                }
-                table.result = Some(Arc::new(page));
-                if !table
-                    .structure
-                    .as_ref()
-                    .is_some_and(|old| Arc::ptr_eq(old, &info))
-                {
-                    let snapshot = structure_columns_snapshot(&info, empty);
-                    table.structure_grid.update(cx, |grid, cx| {
-                        grid.update_definition(
-                            snapshot,
-                            this.env.tokens,
-                            this.env.mono_font.clone(),
-                            None,
-                            labels,
-                            cx,
-                        )
-                    });
-                    table.ddl_editor.update(cx, |editor, cx| {
-                        editor.set_read_only(false);
-                        editor.replace_text_external(info.ddl.clone(), cx);
-                        editor.set_read_only(true);
-                    });
-                    table.structure = Some(info);
-                }
-                this.refresh_table_grid_snapshot(id, inner, cx);
+                this.publish_table_page(id, inner, page, info, cx);
             },
             cx,
         );
+    }
+
+    fn publish_table_page(
+        &mut self,
+        id: TabId,
+        inner: u64,
+        page: SqliteResultSet,
+        info: Arc<SqliteTableStructure>,
+        cx: &mut Context<Self>,
+    ) {
+        let labels = self.grid_labels();
+        let empty: SharedString = self.env.i18n.t("sqlite.table.empty").into();
+        let session = self.sessions.get_mut(&id).unwrap();
+        let Some(InnerTab {
+            kind: InnerTabKind::Table(table),
+            ..
+        }) = session.tabs.iter_mut().find(|t| t.id == inner)
+        else {
+            return;
+        };
+        table.is_view = info.is_view;
+        if let Some(t) = session
+            .schema
+            .tables
+            .iter_mut()
+            .find(|t| t.name == info.name)
+            && t.columns != info.columns
+        {
+            t.columns = info.columns.clone();
+            session.schema_epoch += 1;
+        }
+        if table.applied_where.is_empty()
+            && let Some(entry) = session
+                .schema
+                .tables
+                .iter_mut()
+                .find(|entry| entry.name == info.name)
+        {
+            entry.row_count = page.total_rows;
+        }
+        table.last_error = page.truncated.then(|| self.env.i18n.t("sqlite.work.limit"));
+        table.result = Some(Arc::new(page));
+        if !table
+            .structure
+            .as_ref()
+            .is_some_and(|old| Arc::ptr_eq(old, &info))
+        {
+            let snapshot = structure_columns_snapshot(&info, empty);
+            table.structure_grid.update(cx, |grid, cx| {
+                grid.update_definition(
+                    snapshot,
+                    self.env.tokens,
+                    self.env.mono_font.clone(),
+                    None,
+                    labels,
+                    cx,
+                )
+            });
+            table.ddl_editor.update(cx, |editor, cx| {
+                editor.set_read_only(false);
+                editor.replace_text_external(info.ddl.clone(), cx);
+                editor.set_read_only(true);
+            });
+            table.structure = Some(info);
+        }
+        self.refresh_table_grid_snapshot(id, inner, cx);
     }
 
     pub fn commit_pending_edits(&mut self, id: TabId, inner: u64, cx: &mut Context<Self>) {
@@ -525,8 +979,12 @@ impl SqliteWorkbenchEntity {
             return;
         };
         q.executed_text = None;
+        q.result_has_params = false;
         q.result = None;
         q.results.clear();
+        q.chart_filter = None;
+        q.chart_data = None;
+        q.chart_error = None;
         q.explain_rows.clear();
         q.message = None;
         q.last_error = None;
@@ -562,6 +1020,161 @@ impl SqliteWorkbenchEntity {
         if s.busy.is_some() {
             return;
         }
+        if s.pending_param_prompt.is_some() || s.pending_risk_confirm.is_some() {
+            return;
+        }
+        let Some(InnerTab {
+            kind: InnerTabKind::Query(q),
+            ..
+        }) = s.tabs.iter().find(|t| t.id == inner)
+        else {
+            return;
+        };
+        let editor = q.editor.read(cx);
+        let text = editor.buffer().text_snapshot();
+        let selection = editor.cursor().selection();
+        let (a, b) = (selection.anchor.0, selection.head.0);
+        let sql = if a != b {
+            &text[a.min(b)..a.max(b)]
+        } else if explain || current {
+            current_statement(&text, b)
+        } else {
+            &text
+        }
+        .trim()
+        .to_owned();
+        if explain {
+            self.execute_query(id, inner, sql, true, None, cx);
+            return;
+        }
+        let specs = oxideterm_sqlite::extract_sql_params(&sql);
+        if !specs.is_empty() {
+            let params = specs
+                .into_iter()
+                .map(|spec| (spec, self.new_field("sqlite.params.value", "", cx)))
+                .collect();
+            self.sessions.get_mut(&id).unwrap().pending_param_prompt = Some(PendingParamPrompt {
+                inner_id: inner,
+                sql,
+                params,
+                error: None,
+            });
+            cx.notify();
+            return;
+        }
+        self.check_query_risk(id, inner, sql, None, cx);
+    }
+
+    pub fn submit_param_prompt(&mut self, id: TabId, cx: &mut Context<Self>) {
+        let Some(s) = self.sessions.get_mut(&id).filter(|s| s.busy.is_none()) else {
+            return;
+        };
+        let Some(p) = s.pending_param_prompt.as_mut() else {
+            return;
+        };
+        let mut values = HashMap::new();
+        for (spec, field) in &p.params {
+            let text = field.read(cx).text();
+            let value = if text.eq_ignore_ascii_case("NULL") {
+                SqliteValue::Null
+            } else if let Some(quoted) = text.strip_prefix('\'').and_then(|v| v.strip_suffix('\''))
+            {
+                SqliteValue::Text(quoted.replace("''", "'"))
+            } else if let Ok(n) = text.parse::<i64>() {
+                SqliteValue::Integer(n)
+            } else if text.contains(['.', 'e', 'E']) {
+                parse_edited_value(text, Some("REAL"))
+            } else {
+                SqliteValue::Text(text.to_owned())
+            };
+            // Named sigils are distinct; bare question marks have synthetic names.
+            let key = if spec.kind == oxideterm_sqlite::SqlParamKind::PositionalQuestion {
+                &spec.name
+            } else {
+                &spec.token
+            };
+            if values.insert(key.clone(), value).is_some() {
+                p.error = Some(self.env.i18n.t("sqlite.params.ambiguous"));
+                cx.notify();
+                return;
+            }
+        }
+        match oxideterm_sqlite::substitute_sql_params(&p.sql, &values) {
+            Ok(sql) => {
+                let prompt = s.pending_param_prompt.take().unwrap();
+                self.check_query_risk(id, prompt.inner_id, sql, Some(prompt.sql), cx);
+            }
+            Err(err) => {
+                p.error = Some(failure(err, &self.env.i18n));
+                cx.notify();
+            }
+        }
+    }
+
+    pub fn cancel_param_prompt(&mut self, id: TabId, cx: &mut Context<Self>) {
+        if let Some(s) = self.sessions.get_mut(&id) {
+            s.pending_param_prompt = None;
+            cx.notify();
+        }
+    }
+
+    fn check_query_risk(
+        &mut self,
+        id: TabId,
+        inner: u64,
+        sql: String,
+        history_sql: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let findings = oxideterm_sqlite::classify_sql_risk(&sql);
+        if !findings.is_empty() {
+            self.sessions.get_mut(&id).unwrap().pending_risk_confirm = Some(PendingRiskConfirm {
+                inner_id: inner,
+                sql,
+                findings,
+                history_sql,
+            });
+            cx.notify();
+            return;
+        }
+        self.execute_query(id, inner, sql, false, history_sql, cx);
+    }
+
+    pub fn confirm_risk_execution(&mut self, id: TabId, cx: &mut Context<Self>) {
+        if let Some(prompt) = self
+            .sessions
+            .get_mut(&id)
+            .filter(|s| s.busy.is_none())
+            .and_then(|s| s.pending_risk_confirm.take())
+        {
+            self.execute_query(
+                id,
+                prompt.inner_id,
+                prompt.sql,
+                false,
+                prompt.history_sql,
+                cx,
+            );
+        }
+    }
+
+    pub fn cancel_risk_execution(&mut self, id: TabId, cx: &mut Context<Self>) {
+        if let Some(s) = self.sessions.get_mut(&id) {
+            s.pending_risk_confirm = None;
+            cx.notify();
+        }
+    }
+
+    fn execute_query(
+        &mut self,
+        id: TabId,
+        inner: u64,
+        sql: String,
+        explain: bool,
+        history_sql: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let s = &self.sessions[&id];
         let pending = s.pending();
         // Keep up to three other result grids; never evict SQL text or staged changes.
         let expired = s
@@ -586,23 +1199,12 @@ impl SqliteWorkbenchEntity {
         else {
             return;
         };
-        let editor = q.editor.read(cx);
-        let text = editor.buffer().text_snapshot();
-        let selection = editor.cursor().selection();
-        let (a, b) = (selection.anchor.0, selection.head.0);
         q.show_history = false;
-        q.executed_text = Some(text.clone());
+        q.executed_text = Some(q.editor.read(cx).buffer().text_snapshot());
+        q.result_has_params = history_sql.is_some();
         self.submit(
             id,
             move |db| {
-                let sql = if a != b {
-                    &text[a.min(b)..a.max(b)]
-                } else if explain || current {
-                    current_statement(&text, b)
-                } else {
-                    &text
-                };
-                let sql = sql.trim().to_owned();
                 if explain {
                     let plan = db.explain_query_plan(&sql)?;
                     return Ok((None, plan, sql));
@@ -612,7 +1214,7 @@ impl SqliteWorkbenchEntity {
             },
             move |this, id, (outcome, plan, sql), cx| {
                 let s = this.sessions.get_mut(&id).unwrap();
-                s.push_query_history(&sql);
+                s.push_query_history(history_sql.as_deref().unwrap_or(&sql));
                 let Some(InnerTab {
                     kind: InnerTabKind::Query(q),
                     ..
@@ -686,7 +1288,6 @@ impl SqliteWorkbenchEntity {
     }
 
     pub fn select_result(&mut self, id: TabId, inner: u64, index: usize, cx: &mut Context<Self>) {
-        let labels = self.grid_labels();
         let Some(s) = self.sessions.get_mut(&id) else {
             return;
         };
@@ -697,12 +1298,34 @@ impl SqliteWorkbenchEntity {
         else {
             return;
         };
-        let Some(result) = q.results.get(index).cloned() else {
+        if index >= q.results.len() {
+            return;
+        }
+        q.result_index = index;
+        q.result_mode = QueryResultViewMode::Result;
+        q.chart_filter = None;
+        dba::recompute_query_chart(q, &self.env.i18n);
+        s.selected_cell = None;
+        self.update_query_grid(id, inner, cx);
+    }
+
+    pub(super) fn update_query_grid(&self, id: TabId, inner: u64, cx: &mut Context<Self>) {
+        let Some(InnerTab {
+            kind: InnerTabKind::Query(q),
+            ..
+        }) = self
+            .sessions
+            .get(&id)
+            .and_then(|s| s.tabs.iter().find(|t| t.id == inner))
+        else {
             return;
         };
+        let Some(result) = &q.result else { return };
         let snap = result_set_to_snapshot(
-            &result,
+            result,
             None,
+            None,
+            false,
             None,
             false,
             self.env.i18n.t("sqlite.query.empty_result").into(),
@@ -713,14 +1336,10 @@ impl SqliteWorkbenchEntity {
                 self.env.tokens,
                 self.env.mono_font.clone(),
                 None,
-                labels,
+                self.grid_labels(),
                 cx,
             )
         });
-        q.result = Some(result);
-        q.result_index = index;
-        q.result_mode = QueryResultViewMode::Result;
-        s.selected_cell = None;
         cx.notify();
     }
 
@@ -785,6 +1404,7 @@ impl SqliteWorkbenchEntity {
                 }
                 "query_result".into()
             }
+            InnerTabKind::ErDiagram(_) | InnerTabKind::Dashboard(_) => return,
         };
         if options.is_empty() {
             cx.emit(SqliteHostRequest::Notify {
@@ -816,6 +1436,8 @@ impl SqliteWorkbenchEntity {
                             ExportFormat::Csv => "csv",
                             ExportFormat::Json => "json",
                             ExportFormat::SqlInsert => "sql",
+                            ExportFormat::Markdown => "md",
+                            ExportFormat::Xlsx => "xlsx",
                         };
                         let base = name.replace(['/', '\\', ':'], "_");
                         cx.emit(SqliteHostRequest::ExportFile {
@@ -879,9 +1501,25 @@ impl SqliteWorkbenchEntity {
             return;
         };
         let (inner, row, col) = (cell.inner_tab_id, cell.row_index, cell.col_index);
+        // The grid indexes the filtered page; a rerun indexes the original SQL result.
+        let source_row = if q.chart_filter.is_some() {
+            let Some(visible) = q.result.as_ref().and_then(|r| r.rows.get(row)) else {
+                return;
+            };
+            let Some(index) = q.results[q.result_index]
+                .rows
+                .iter()
+                .position(|r| Arc::ptr_eq(r, visible))
+            else {
+                return;
+            };
+            index
+        } else {
+            row
+        };
         self.submit(
             id,
-            move |db| db.rerun_cell(&sql, row, col),
+            move |db| db.rerun_cell(&sql, source_row, col),
             move |this, id, value, _| {
                 if let Some(sel) = this
                     .sessions

@@ -1786,6 +1786,224 @@
     }
   },
   "sqlite": {
+    "tools": {
+      "title": "Tools",
+      "er_diagram": "ER diagram",
+      "global_search": "Global search",
+      "schema_diff": "Compare schemas",
+      "data_compare": "Compare data",
+      "transfer": "Transfer data",
+      "mock_data": "Generate mock data",
+      "codegen": "Data dictionary & code generation",
+      "diagnostics": "Diagnostics",
+      "dashboard": "Dashboard",
+      "create_trigger": "Create trigger"
+    },
+    "er": {
+      "title": "ER diagram",
+      "refresh": "Refresh",
+      "reset_view": "Reset view",
+      "export_svg": "Export SVG",
+      "empty": "No tables to display",
+      "tables_count": "Tables: {{count}}",
+      "relations_count": "Relationships: {{count}}",
+      "double_click_hint": "Double-click a table to open it"
+    },
+    "search": {
+      "title": "Global search",
+      "placeholder": "Search names or values",
+      "mode_objects": "Objects",
+      "mode_data": "Data",
+      "run": "Search",
+      "empty": "No matches",
+      "hits_count": "Matches: {{count}}",
+      "searching": "Searching…"
+    },
+    "compare": {
+      "title": "Compare & transfer",
+      "pick_target": "Choose target…",
+      "select_target": "Select target database",
+      "no_target": "Choose a target database first.",
+      "same_db_error": "Source and target must be different databases.",
+      "mode_schema": "Schema",
+      "mode_data": "Data",
+      "mode_transfer": "Transfer",
+      "table": "Table",
+      "create_if_missing": "Create missing table",
+      "run": "Run",
+      "copy_sql": "Copy SQL",
+      "apply_sql": "Apply SQL to target",
+      "applied": "SQL applied to target.",
+      "no_diff": "No differences found",
+      "added": "Added",
+      "removed": "Removed",
+      "modified": "Modified",
+      "identical": "Identical",
+      "only_source": "Source only",
+      "only_target": "Target only",
+      "copied_rows": "Rows copied: {{count}}"
+    },
+    "mock": {
+      "title": "Generate mock data",
+      "table": "Table",
+      "rows": "Rows",
+      "seed": "Random seed",
+      "preset": "Preset",
+      "preview": "SQL preview",
+      "generate": "Generate and insert",
+      "inserted": "Rows inserted: {{count}}",
+      "empty": "No tables available"
+    },
+    "codegen": {
+      "title": "Data dictionary & code generation",
+      "copy": "Copy",
+      "export": "Export",
+      "copied": "Output copied to clipboard.",
+      "empty": "No tables to export"
+    },
+    "diagnostics": {
+      "title": "Diagnostics",
+      "refresh": "Refresh",
+      "checkpoint": "Run WAL checkpoint",
+      "checkpoint_done": "WAL checkpoint: {{checkpointed}} of {{log}} pages · Busy: {{busy}}",
+      "journal_mode": "Journal mode",
+      "page_size": "Page size",
+      "page_count": "Pages",
+      "freelist": "Free pages",
+      "cache_size": "Cache size",
+      "wal_autocheckpoint": "Automatic WAL checkpoint",
+      "objects_summary": "Tables: {{tables}} · Views: {{views}} · Indexes: {{indexes}} · Triggers: {{triggers}}",
+      "table_storage": "Table statistics",
+      "rows": "Rows",
+      "indexes": "Indexes",
+      "columns": "Columns"
+    },
+    "chart": {
+      "tab": "Chart",
+      "type": "Type",
+      "dimension": "Dimension",
+      "measure": "Measure",
+      "aggregation": "Aggregation",
+      "pin": "Pin to dashboard",
+      "pinned": "Chart pinned to dashboard.",
+      "pin_query_only": "Only read-only queries without parameters can be pinned.",
+      "export_svg": "Export SVG",
+      "export_png": "Export PNG",
+      "clear_filter": "Clear filter",
+      "filtered_by": "Filter: {{column}} = {{value}}",
+      "empty": "No data to plot",
+      "no_numeric": "No numeric values. Try COUNT or choose another measure."
+    },
+    "dashboard": {
+      "title": "Dashboard",
+      "refresh_all": "Refresh all",
+      "empty": "Pin a query chart to see it here.",
+      "unpin": "Unpin",
+      "cross_filter": "Cross-filter: {{column}} = {{value}}",
+      "clear_filter": "Clear filter",
+      "cards_count": "Charts: {{count}}"
+    },
+    "ddl": {
+      "create_trigger": "Create trigger",
+      "drop_trigger": "Drop trigger",
+      "trigger_name": "Trigger name",
+      "trigger_timing": "Timing",
+      "trigger_event": "Event",
+      "trigger_body": "Trigger body",
+      "replace_trigger": "Replace existing trigger",
+      "create_table": "Create table",
+      "alter_table": "Alter table",
+      "rename_table": "Rename table",
+      "add_column": "Add column",
+      "rename_column": "Rename column",
+      "drop_column": "Drop column",
+      "create_index": "Create index",
+      "drop_index": "Drop index",
+      "create_view": "Create view",
+      "drop_view": "Drop view",
+      "table_name": "Table name",
+      "column_name": "Column name",
+      "index_name": "Index name",
+      "view_name": "View name",
+      "type": "Data type",
+      "default": "Default value",
+      "check": "Check expression",
+      "not_null": "Not null",
+      "primary_key": "Primary key",
+      "auto_increment": "Auto-increment",
+      "unique": "Unique",
+      "without_rowid": "Without ROWID",
+      "add_fk": "Add foreign key",
+      "ref_table": "Referenced table",
+      "ref_column": "Referenced column",
+      "on_delete": "On delete",
+      "on_update": "On update",
+      "add_check": "Add check constraint",
+      "unique_index": "Unique index",
+      "replace_view": "Replace existing view",
+      "select_sql": "SELECT statement",
+      "execute": "Apply changes",
+      "unsupported": "This table has constraints the designer cannot preserve. Use the SQL editor."
+    },
+    "filter": {
+      "title": "Filter builder",
+      "add_rule": "Add condition",
+      "value": "Value",
+      "and": "All conditions",
+      "or": "Any condition"
+    },
+    "columns": {
+      "title": "Visible columns",
+      "show_all": "Show all"
+    },
+    "import": {
+      "title": "Import data",
+      "table": "Target table",
+      "create_table": "Create new table",
+      "mapping": "Column mapping",
+      "preview": "Preview",
+      "run": "Import",
+      "progress": "{{done}} of {{total}} rows",
+      "done": "Inserted {{inserted}} rows, skipped {{skipped}}."
+    },
+    "restore": {
+      "title": "Restore from SQL file",
+      "progress": "{{done}} of {{total}} statements",
+      "done": "Restore complete"
+    },
+    "export": {
+      "markdown": "Markdown",
+      "xlsx": "Excel (.xlsx)"
+    },
+    "params": {
+      "title": "Query parameters",
+      "value": "Value (quote text, or enter NULL)",
+      "ambiguous": "Use either numbered or anonymous placeholders, not both."
+    },
+    "risk": {
+      "title": "Run potentially destructive SQL?",
+      "confirm": "Run anyway",
+      "drop": "DROP removes a database object.",
+      "truncate": "TRUNCATE removes all rows.",
+      "delete_no_where": "DELETE without WHERE deletes all rows.",
+      "update_no_where": "UPDATE without WHERE affects all rows.",
+      "alter_drop": "ALTER TABLE … DROP removes part of the table structure."
+    },
+    "snippets": {
+      "title": "SQL snippets",
+      "name": "Snippet name",
+      "save": "Save snippet",
+      "load": "Load snippet",
+      "delete": "Delete snippet",
+      "empty": "No saved snippets",
+      "required": "Enter a name and SQL to save a snippet."
+    },
+    "ai": {
+      "generate": "Generate SQL with AI",
+      "fix": "Fix SQL with AI",
+      "prompt": "Describe the query you need",
+      "send": "Send to AI"
+    },
     "work": {
       "rerun_cell": "Rerun to load value",
       "all": "Entire table",
@@ -1847,6 +2065,8 @@
       "copy_ddl": "Copy DDL"
     },
     "edits": {
+      "undo": "Undo",
+      "redo": "Redo",
       "delete_row": "Toggle Delete Row",
       "pending_count": "{{count}} uncommitted change(s)",
       "preview_sql": "Preview SQL",
@@ -1860,6 +2080,7 @@
       "mode_value": "Explicit text value (allows empty string)"
     },
     "query": {
+      "format": "Format SQL",
       "run": "Run",
       "explain": "Explain",
       "history": "History",

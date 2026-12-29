@@ -7971,6 +7971,7 @@ name = "oxideterm-gpui-datagrid"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "oxideterm-gpui-editor",
  "oxideterm-gpui-ui",
  "oxideterm-theme",
  "serde",
@@ -9253,10 +9254,13 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "futures",
+ "image",
  "oxideterm-atomic-file",
+ "quick-xml 0.39.4",
  "rusqlite",
  "serde",
  "serde_json",
+ "zip",
 ]
 
 [[package]]

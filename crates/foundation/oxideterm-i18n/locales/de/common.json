@@ -1786,6 +1786,224 @@
     }
   },
   "sqlite": {
+    "tools": {
+      "title": "Werkzeuge",
+      "er_diagram": "ER-Diagramm",
+      "global_search": "Globale Suche",
+      "schema_diff": "Schemata vergleichen",
+      "data_compare": "Daten vergleichen",
+      "transfer": "Daten übertragen",
+      "mock_data": "Testdaten erzeugen",
+      "codegen": "Datenwörterbuch und Codegenerierung",
+      "diagnostics": "Diagnose",
+      "dashboard": "Dashboard",
+      "create_trigger": "Trigger erstellen"
+    },
+    "er": {
+      "title": "ER-Diagramm",
+      "refresh": "Aktualisieren",
+      "reset_view": "Ansicht zurücksetzen",
+      "export_svg": "SVG exportieren",
+      "empty": "Keine Tabellen vorhanden",
+      "tables_count": "Tabellen: {{count}}",
+      "relations_count": "Beziehungen: {{count}}",
+      "double_click_hint": "Tabelle per Doppelklick öffnen"
+    },
+    "search": {
+      "title": "Globale Suche",
+      "placeholder": "Namen oder Werte suchen",
+      "mode_objects": "Objekte",
+      "mode_data": "Daten",
+      "run": "Suchen",
+      "empty": "Keine Treffer",
+      "hits_count": "Treffer: {{count}}",
+      "searching": "Suche läuft…"
+    },
+    "compare": {
+      "title": "Vergleich und Übertragung",
+      "pick_target": "Ziel wählen…",
+      "select_target": "Zieldatenbank wählen",
+      "no_target": "Wählen Sie zuerst eine Zieldatenbank.",
+      "same_db_error": "Quell- und Zieldatenbank müssen verschieden sein.",
+      "mode_schema": "Schema",
+      "mode_data": "Daten",
+      "mode_transfer": "Übertragung",
+      "table": "Tabelle",
+      "create_if_missing": "Fehlende Tabelle erstellen",
+      "run": "Ausführen",
+      "copy_sql": "SQL kopieren",
+      "apply_sql": "SQL auf Zieldatenbank anwenden",
+      "applied": "SQL auf Zieldatenbank angewendet.",
+      "no_diff": "Keine Unterschiede gefunden",
+      "added": "Hinzugefügt",
+      "removed": "Entfernt",
+      "modified": "Geändert",
+      "identical": "Identisch",
+      "only_source": "Nur in Quelle",
+      "only_target": "Nur im Ziel",
+      "copied_rows": "Kopierte Zeilen: {{count}}"
+    },
+    "mock": {
+      "title": "Testdaten erzeugen",
+      "table": "Tabelle",
+      "rows": "Zeilenanzahl",
+      "seed": "Zufallsstartwert",
+      "preset": "Vorgabe",
+      "preview": "SQL-Vorschau",
+      "generate": "Erzeugen und einfügen",
+      "inserted": "Eingefügte Zeilen: {{count}}",
+      "empty": "Keine Tabellen verfügbar"
+    },
+    "codegen": {
+      "title": "Datenwörterbuch und Codegenerierung",
+      "copy": "Kopieren",
+      "export": "Exportieren",
+      "copied": "Ausgabe in die Zwischenablage kopiert.",
+      "empty": "Keine Tabellen zum Exportieren"
+    },
+    "diagnostics": {
+      "title": "Diagnose",
+      "refresh": "Aktualisieren",
+      "checkpoint": "WAL-Checkpoint ausführen",
+      "checkpoint_done": "WAL-Checkpoint: {{checkpointed}} von {{log}} Seiten · Belegt: {{busy}}",
+      "journal_mode": "Journalmodus",
+      "page_size": "Seitengröße",
+      "page_count": "Seitenanzahl",
+      "freelist": "Freie Seiten",
+      "cache_size": "Cache-Größe",
+      "wal_autocheckpoint": "Automatischer WAL-Checkpoint",
+      "objects_summary": "Tabellen: {{tables}} · Ansichten: {{views}} · Indizes: {{indexes}} · Trigger: {{triggers}}",
+      "table_storage": "Tabellenstatistik",
+      "rows": "Zeilen",
+      "indexes": "Indizes",
+      "columns": "Spalten"
+    },
+    "chart": {
+      "tab": "Diagramm",
+      "type": "Typ",
+      "dimension": "Dimension",
+      "measure": "Kennzahl",
+      "aggregation": "Aggregation",
+      "pin": "An Dashboard anheften",
+      "pinned": "Diagramm an Dashboard angeheftet.",
+      "pin_query_only": "Nur schreibgeschützte Abfragen ohne Parameter können angeheftet werden.",
+      "export_svg": "SVG exportieren",
+      "export_png": "PNG exportieren",
+      "clear_filter": "Filter löschen",
+      "filtered_by": "Filter: {{column}} = {{value}}",
+      "empty": "Keine Daten für das Diagramm",
+      "no_numeric": "Keine Zahlenwerte. Verwenden Sie COUNT oder eine andere Kennzahl."
+    },
+    "dashboard": {
+      "title": "Dashboard",
+      "refresh_all": "Alle aktualisieren",
+      "empty": "Heften Sie ein Abfragediagramm an, um es hier zu sehen.",
+      "unpin": "Loslösen",
+      "cross_filter": "Kreuzfilter: {{column}} = {{value}}",
+      "clear_filter": "Filter löschen",
+      "cards_count": "Diagramme: {{count}}"
+    },
+    "ddl": {
+      "create_trigger": "Trigger erstellen",
+      "drop_trigger": "Trigger löschen",
+      "trigger_name": "Triggername",
+      "trigger_timing": "Zeitpunkt",
+      "trigger_event": "Ereignis",
+      "trigger_body": "Trigger-Anweisungen",
+      "replace_trigger": "Vorhandenen Trigger ersetzen",
+      "create_table": "Tabelle erstellen",
+      "alter_table": "Tabelle ändern",
+      "rename_table": "Tabelle umbenennen",
+      "add_column": "Spalte hinzufügen",
+      "rename_column": "Spalte umbenennen",
+      "drop_column": "Spalte löschen",
+      "create_index": "Index erstellen",
+      "drop_index": "Index löschen",
+      "create_view": "Sicht erstellen",
+      "drop_view": "Sicht löschen",
+      "table_name": "Tabellenname",
+      "column_name": "Spaltenname",
+      "index_name": "Indexname",
+      "view_name": "Name der Sicht",
+      "type": "Datentyp",
+      "default": "Standardwert",
+      "check": "Prüfausdruck",
+      "not_null": "Kein NULL",
+      "primary_key": "Primärschlüssel",
+      "auto_increment": "Automatisch erhöhen",
+      "unique": "Eindeutig",
+      "without_rowid": "Ohne ROWID",
+      "add_fk": "Fremdschlüssel hinzufügen",
+      "ref_table": "Referenzierte Tabelle",
+      "ref_column": "Referenzierte Spalte",
+      "on_delete": "Beim Löschen",
+      "on_update": "Beim Aktualisieren",
+      "add_check": "Prüfbedingung hinzufügen",
+      "unique_index": "Eindeutiger Index",
+      "replace_view": "Vorhandene Sicht ersetzen",
+      "select_sql": "SELECT-Anweisung",
+      "execute": "Änderungen anwenden",
+      "unsupported": "Der Designer kann nicht alle Einschränkungen dieser Tabelle erhalten. Verwenden Sie den SQL-Editor."
+    },
+    "filter": {
+      "title": "Filter erstellen",
+      "add_rule": "Bedingung hinzufügen",
+      "value": "Wert",
+      "and": "Alle Bedingungen",
+      "or": "Mindestens eine Bedingung"
+    },
+    "columns": {
+      "title": "Sichtbare Spalten",
+      "show_all": "Alle anzeigen"
+    },
+    "import": {
+      "title": "Daten importieren",
+      "table": "Zieltabelle",
+      "create_table": "Neue Tabelle erstellen",
+      "mapping": "Spaltenzuordnung",
+      "preview": "Vorschau",
+      "run": "Importieren",
+      "progress": "{{done}} von {{total}} Zeilen",
+      "done": "Eingefügte Zeilen: {{inserted}}, übersprungene Zeilen: {{skipped}}."
+    },
+    "restore": {
+      "title": "Aus SQL-Datei wiederherstellen",
+      "progress": "{{done}} von {{total}} Anweisungen",
+      "done": "Wiederherstellung abgeschlossen"
+    },
+    "export": {
+      "markdown": "Markdown",
+      "xlsx": "Excel (.xlsx)"
+    },
+    "params": {
+      "title": "Abfrageparameter",
+      "value": "Wert (Text in einfachen Anführungszeichen oder NULL)",
+      "ambiguous": "Verwenden Sie entweder nummerierte oder anonyme Platzhalter."
+    },
+    "risk": {
+      "title": "Potenziell destruktives SQL ausführen?",
+      "confirm": "Trotzdem ausführen",
+      "drop": "DROP löscht ein Datenbankobjekt.",
+      "truncate": "TRUNCATE entfernt alle Zeilen.",
+      "delete_no_where": "DELETE ohne WHERE löscht alle Zeilen.",
+      "update_no_where": "UPDATE ohne WHERE ändert alle Zeilen.",
+      "alter_drop": "ALTER TABLE … DROP entfernt einen Teil der Tabellenstruktur."
+    },
+    "snippets": {
+      "title": "SQL-Snippets",
+      "name": "Snippet-Name",
+      "save": "Snippet speichern",
+      "load": "Snippet laden",
+      "delete": "Snippet löschen",
+      "empty": "Keine gespeicherten Snippets",
+      "required": "Geben Sie einen Namen und SQL-Code ein."
+    },
+    "ai": {
+      "generate": "SQL mit KI generieren",
+      "fix": "SQL mit KI korrigieren",
+      "prompt": "Beschreiben Sie die gewünschte Abfrage",
+      "send": "An KI senden"
+    },
     "work": {
       "rerun_cell": "Wert erneut abfragen",
       "all": "Ganze Tabelle",
@@ -1847,6 +2065,8 @@
       "copy_ddl": "Copy DDL"
     },
     "edits": {
+      "undo": "Rückgängig",
+      "redo": "Wiederholen",
       "delete_row": "Toggle Delete Row",
       "pending_count": "{{count}} uncommitted change(s)",
       "preview_sql": "Preview SQL",
@@ -1860,6 +2080,7 @@
       "mode_value": "Expliziter Text (erlaubt leere Zeichenkette)"
     },
     "query": {
+      "format": "SQL formatieren",
       "run": "Run",
       "explain": "Explain",
       "history": "History",

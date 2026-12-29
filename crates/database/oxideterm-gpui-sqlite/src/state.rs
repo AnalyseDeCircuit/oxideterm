@@ -1,8 +1,9 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod dba;
 mod jobs;
-use crate::convert::{result_set_to_snapshot, structure_columns_snapshot};
+use crate::convert::{foreign_key_target, result_set_to_snapshot, structure_columns_snapshot};
 use crate::session::*;
 use anyhow::Result;
 use gpui::{AppContext, ClipboardItem, Context, Entity, EventEmitter, SharedString};
@@ -14,8 +15,9 @@ use oxideterm_gpui_editor::{
 };
 use oxideterm_i18n::I18n;
 use oxideterm_sqlite::{
-    ExportFormat, ExportSource, OpenedDatabase, PendingEditBatch, SqliteDatabase, SqliteOpenMode,
-    SqliteSortDirection, SqliteTableBrowseRequest, SqliteValue, complete_sql,
+    ExportFormat, ExportSource, FilterCombinator, FilterOp, OpenedDatabase, PendingEditBatch,
+    SqlSnippet, SqlSnippetStore, SqliteDatabase, SqliteOpenMode, SqliteSortDirection,
+    SqliteTableBrowseRequest, SqliteTableStructure, SqliteValue, WhereFilterRule, complete_sql,
 };
 use oxideterm_theme::ThemeTokens;
 use oxideterm_workspace::TabId;
@@ -35,6 +37,31 @@ pub struct SqliteWorkspaceEnvironment {
 
 #[derive(Clone)]
 pub enum SqliteHostRequest {
+    PickCompareDbFile {
+        tab_id: TabId,
+    },
+    SaveTextFile {
+        tab_id: TabId,
+        suggested_name: String,
+        content: String,
+    },
+    ExportChartPng {
+        tab_id: TabId,
+        suggested_name: String,
+        data: oxideterm_sqlite::ChartSeriesData,
+        config: oxideterm_sqlite::ChartConfig,
+    },
+    PickImportFile {
+        tab_id: TabId,
+        default_table: Option<String>,
+    },
+    PickRestoreSqlFile {
+        tab_id: TabId,
+    },
+    AskAiSql {
+        tab_id: TabId,
+        prompt: String,
+    },
     ExportFile {
         suggested_name: String,
         tab_id: TabId,
@@ -54,6 +81,8 @@ pub enum SqliteHostRequest {
 }
 
 pub struct SqliteWorkbenchEntity {
+    pub(crate) dashboard_store: oxideterm_sqlite::BiDashboardStore,
+    pub(crate) snippet_store: SqlSnippetStore,
     pub(crate) sessions: HashMap<TabId, SqliteTabSession>,
     pub(crate) env: SqliteWorkspaceEnvironment,
 }
@@ -64,8 +93,32 @@ impl SqliteWorkbenchEntity {
     pub fn new(env: SqliteWorkspaceEnvironment) -> Self {
         Self {
             sessions: HashMap::new(),
+            snippet_store: SqlSnippetStore::in_memory(),
+            dashboard_store: oxideterm_sqlite::BiDashboardStore::in_memory(),
             env,
         }
+    }
+
+    pub fn with_snippet_store(mut self, store: SqlSnippetStore) -> Self {
+        self.snippet_store = store;
+        self
+    }
+
+    pub fn with_dashboard_store(mut self, store: oxideterm_sqlite::BiDashboardStore) -> Self {
+        self.dashboard_store = store;
+        self
+    }
+
+    pub fn snippets(&self) -> &[SqlSnippet] {
+        self.snippet_store.entries()
+    }
+
+    fn new_field(&self, key: &str, value: &str, cx: &mut Context<Self>) -> Entity<LineField> {
+        cx.new(|cx| {
+            let mut field = LineField::new(self.env.tokens, self.env.i18n.t(key), false, cx);
+            field.sync_value(value, cx);
+            field
+        })
     }
 
     pub fn sync_environment(&mut self, env: SqliteWorkspaceEnvironment, cx: &mut Context<Self>) {
@@ -77,10 +130,6 @@ impl SqliteWorkbenchEntity {
             return;
         }
         self.env = env;
-        if !visual_changed {
-            cx.notify();
-            return;
-        }
         let tokens = self.env.tokens;
         let mono_font = self.env.mono_font.clone();
         let i18n = self.env.i18n.clone();
@@ -90,16 +139,69 @@ impl SqliteWorkbenchEntity {
         let where_placeholder = i18n.t("sqlite.table.where_placeholder");
         let edit_placeholder = i18n.t("sqlite.inspector.edit_placeholder");
 
-        for session in self.sessions.values() {
+        for session in self.sessions.values_mut() {
+            let mut sync = |field: &Entity<LineField>, key: &str| {
+                field.update(cx, |f, cx| f.environment(tokens, i18n.t(key), cx));
+            };
+            sync(&session.snippet_title_field, "sqlite.snippets.name");
+            sync(&session.ai_prompt_field, "sqlite.ai.prompt");
+            if let Some(search) = &session.global_search_modal {
+                sync(&search.query_field, "sqlite.search.placeholder");
+            }
+            if let Some(mock) = &session.mock_modal {
+                sync(&mock.row_count_field, "sqlite.mock.rows");
+                sync(&mock.seed_field, "sqlite.mock.seed");
+            }
+            if let Some(import) = &session.import_modal {
+                sync(&import.table_field, "sqlite.ddl.table_name");
+            }
+            if let Some(prompt) = &session.pending_param_prompt {
+                for (_, field) in &prompt.params {
+                    sync(field, "sqlite.params.value");
+                }
+            }
+            if let Some(d) = &session.ddl_dialog {
+                sync(&d.primary_name_field, d.kind.name_key());
+                sync(&d.secondary_field, "sqlite.table.where_placeholder");
+                for col in &d.columns {
+                    sync(&col.name_field, "sqlite.ddl.column_name");
+                    sync(&col.type_field, "sqlite.ddl.type");
+                    sync(&col.default_field, "sqlite.ddl.default");
+                    sync(&col.check_field, "sqlite.ddl.check");
+                }
+                for check in &d.table_checks {
+                    sync(check, "sqlite.ddl.check");
+                }
+                d.select_sql_field.update(cx, |editor, cx| {
+                    editor.set_context_menu_labels(editor_labels.clone());
+                    editor.apply_runtime_settings(
+                        &tokens,
+                        mono_font.to_string(),
+                        tokens.metrics.markdown_body_font_size
+                            * tokens.metrics.markdown_code_font_scale,
+                        1.5,
+                        true,
+                        self.env.has_background,
+                        cx,
+                    );
+                });
+            }
             session.tree_filter_field.update(cx, |field, cx| {
                 field.environment(tokens, filter_placeholder.clone(), cx);
             });
             session.inspector_edit_field.update(cx, |field, cx| {
                 field.environment(tokens, edit_placeholder.clone(), cx);
             });
-            for tab in &session.tabs {
+            for tab in &mut session.tabs {
                 match &tab.kind {
+                    InnerTabKind::ErDiagram(_) => tab.title = i18n.t("sqlite.er.title"),
+                    InnerTabKind::Dashboard(_) => tab.title = i18n.t("sqlite.dashboard.title"),
                     InnerTabKind::Table(table) => {
+                        for rule in &table.filter_rules {
+                            rule.value_field.update(cx, |f, cx| {
+                                f.environment(tokens, i18n.t("sqlite.filter.value"), cx)
+                            });
+                        }
                         table.where_field.update(cx, |field, cx| {
                             field.environment(tokens, where_placeholder.clone(), cx);
                         });
@@ -120,6 +222,8 @@ impl SqliteWorkbenchEntity {
                                     .map(|c| (c, table.sort_direction)),
                                 Some(&table.pending_edits),
                                 true,
+                                table.structure.as_deref(),
+                                session.mode == SqliteOpenMode::ReadWrite && !table.is_view,
                                 i18n.t("sqlite.table.empty").into(),
                             );
                             table.data_grid.update(cx, |grid, cx| {
@@ -181,6 +285,8 @@ impl SqliteWorkbenchEntity {
                             let snap = result_set_to_snapshot(
                                 result,
                                 None,
+                                None,
+                                false,
                                 None,
                                 false,
                                 i18n.t("sqlite.table.empty").into(),
@@ -305,6 +411,21 @@ impl SqliteWorkbenchEntity {
             pragma_popover_open: false,
             pragma_feedback: None,
             export_menu_open: false,
+            tools_menu_open: false,
+            global_search_modal: None,
+            compare_modal: None,
+            mock_modal: None,
+            codegen_modal: None,
+            diagnostics_modal: None,
+            ddl_dialog: None,
+            import_modal: None,
+            restore_progress: None,
+            pending_param_prompt: None,
+            pending_risk_confirm: None,
+            snippets_open: false,
+            snippet_title_field: self.new_field("sqlite.snippets.name", "", cx),
+            ai_prompt_open: false,
+            ai_prompt_field: self.new_field("sqlite.ai.prompt", "", cx),
             status_notice: None,
         };
         self.sessions.insert(tab_id, session);
@@ -371,8 +492,9 @@ impl SqliteWorkbenchEntity {
 
     pub fn toggle_pragma_popover(&mut self, tab_id: TabId, cx: &mut Context<Self>) {
         if let Some(session) = self.sessions.get_mut(&tab_id) {
-            session.pragma_popover_open = !session.pragma_popover_open;
-            session.export_menu_open = false;
+            let open = !session.pragma_popover_open;
+            session.close_popovers();
+            session.pragma_popover_open = open;
             if session.pragma_popover_open && session.busy.is_none() {
                 self.submit(
                     tab_id,
@@ -389,8 +511,9 @@ impl SqliteWorkbenchEntity {
 
     pub fn toggle_export_menu(&mut self, tab_id: TabId, cx: &mut Context<Self>) {
         if let Some(session) = self.sessions.get_mut(&tab_id) {
-            session.export_menu_open = !session.export_menu_open;
-            session.pragma_popover_open = false;
+            let open = !session.export_menu_open;
+            session.close_popovers();
+            session.export_menu_open = open;
             cx.notify();
         }
     }
@@ -400,6 +523,17 @@ impl SqliteWorkbenchEntity {
         tab_id: TabId,
         table_name: String,
         is_view: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_table_filtered(tab_id, table_name, is_view, None, cx);
+    }
+
+    fn open_table_filtered(
+        &mut self,
+        tab_id: TabId,
+        table_name: String,
+        is_view: bool,
+        filter: Option<String>,
         cx: &mut Context<Self>,
     ) {
         if self.sessions.get(&tab_id).is_some_and(|s| s.busy.is_some()) {
@@ -412,6 +546,19 @@ impl SqliteWorkbenchEntity {
             })
         });
         if let Some(inner_id) = existing {
+            if let Some(filter) = filter {
+                let session = self.sessions.get_mut(&tab_id).unwrap();
+                session.active_inner_tab = Some(inner_id);
+                session.close_popovers();
+                if let Some(table) = self.table_mut(tab_id, inner_id) {
+                    table.mode = TableViewMode::Data;
+                    table
+                        .where_field
+                        .update(cx, |f, cx| f.sync_value(&filter, cx));
+                    self.apply_table_where(tab_id, inner_id, cx);
+                }
+                return;
+            }
             self.select_inner_tab(tab_id, inner_id, cx);
             return;
         }
@@ -430,6 +577,8 @@ impl SqliteWorkbenchEntity {
         let empty_label: SharedString = self.env.i18n.t("sqlite.table.empty").into();
         let where_placeholder = self.env.i18n.t("sqlite.table.where_placeholder");
         let where_field = cx.new(|cx| LineField::new(tokens, where_placeholder, false, cx));
+        let applied_where = filter.unwrap_or_default();
+        where_field.update(cx, |f, cx| f.sync_value(&applied_where, cx));
         let where_sub = cx.subscribe(&where_field, move |this, _field, event: &FieldEvent, cx| {
             if matches!(event, FieldEvent::Submit) {
                 this.apply_table_where(tab_id, inner_id, cx);
@@ -472,7 +621,12 @@ impl SqliteWorkbenchEntity {
                 structure_detail_tab: StructureDetailTab::Ddl,
                 where_field,
                 _where_sub: where_sub,
-                applied_where: String::new(),
+                applied_where,
+                hidden_columns: BTreeSet::new(),
+                column_picker_open: false,
+                filter_builder_open: false,
+                filter_combinator: FilterCombinator::And,
+                filter_rules: Vec::new(),
                 sort_column: None,
                 sort_direction: SqliteSortDirection::Asc,
                 page_size: DEFAULT_PAGE_SIZE,
@@ -583,12 +737,17 @@ impl SqliteWorkbenchEntity {
                 results: Vec::new(),
                 result_index: 0,
                 executed_text: None,
+                result_has_params: false,
                 editor,
                 _editor_observer: editor_observer,
                 completion: None,
                 completion_index: 0,
                 completion_location: None,
                 result_mode: QueryResultViewMode::Result,
+                chart_config: None,
+                chart_data: None,
+                chart_filter: None,
+                chart_error: None,
                 result: None,
                 result_grid,
                 _result_grid_sub: result_grid_sub,
@@ -615,8 +774,7 @@ impl SqliteWorkbenchEntity {
         if let Some(session) = self.sessions.get_mut(&tab_id) {
             session.selected_cell = None;
             session.active_inner_tab = Some(inner_id);
-            session.export_menu_open = false;
-            session.pragma_popover_open = false;
+            session.close_popovers();
             session.status_notice = None;
             if session
                 .active_tab()
@@ -636,6 +794,20 @@ impl SqliteWorkbenchEntity {
             return;
         }
         if let Some(pos) = session.tabs.iter().position(|t| t.id == inner_id) {
+            if session
+                .pending_param_prompt
+                .as_ref()
+                .is_some_and(|p| p.inner_id == inner_id)
+            {
+                session.pending_param_prompt = None;
+            }
+            if session
+                .pending_risk_confirm
+                .as_ref()
+                .is_some_and(|p| p.inner_id == inner_id)
+            {
+                session.pending_risk_confirm = None;
+            }
             session.tabs.remove(pos);
             if session.active_inner_tab == Some(inner_id) {
                 let next_idx = pos.saturating_sub(1);
@@ -874,6 +1046,144 @@ impl SqliteWorkbenchEntity {
             });
             cx.notify();
         }
+    }
+
+    fn query_sql(&self, id: TabId, inner: u64, cx: &gpui::App) -> Option<Arc<str>> {
+        let tab = self
+            .sessions
+            .get(&id)?
+            .tabs
+            .iter()
+            .find(|t| t.id == inner)?;
+        let InnerTabKind::Query(q) = &tab.kind else {
+            return None;
+        };
+        Some(q.editor.read(cx).buffer().text_snapshot())
+    }
+
+    pub fn format_query_sql(&mut self, id: TabId, inner: u64, cx: &mut Context<Self>) {
+        if let Some(sql) = self.query_sql(id, inner, cx) {
+            self.load_query_sql(id, inner, oxideterm_sqlite::format_sql(&sql), cx);
+        }
+    }
+
+    pub fn toggle_snippets_drawer(&mut self, id: TabId, cx: &mut Context<Self>) {
+        if let Some(s) = self.sessions.get_mut(&id) {
+            let open = !s.snippets_open;
+            s.close_popovers();
+            s.snippets_open = open;
+            cx.notify();
+        }
+    }
+
+    pub fn save_query_snippet(&mut self, id: TabId, inner: u64, cx: &mut Context<Self>) {
+        let Some(sql) = self.query_sql(id, inner, cx) else {
+            return;
+        };
+        let s = self.sessions.get_mut(&id).unwrap();
+        let title = s.snippet_title_field.read(cx).text().trim().to_owned();
+        if title.is_empty() || sql.trim().is_empty() {
+            s.status_notice = Some((self.env.i18n.t("sqlite.snippets.required"), true));
+            cx.notify();
+            return;
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        let snippet = SqlSnippet {
+            id: now.as_nanos().to_string(),
+            title,
+            sql: sql.to_string(),
+            folder: None,
+            updated_at: now.as_millis() as i64,
+        };
+        match self.snippet_store.upsert(snippet) {
+            Ok(()) => {
+                s.snippet_title_field
+                    .update(cx, |field, cx| field.sync_value("", cx));
+                s.status_notice = None;
+            }
+            Err(error) => s.status_notice = Some((error.to_string(), true)),
+        }
+        cx.notify();
+    }
+
+    pub fn load_snippet_into_query(
+        &mut self,
+        id: TabId,
+        inner: u64,
+        snippet_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(entry) = self.snippets().iter().find(|s| s.id == snippet_id) {
+            self.load_query_sql(id, inner, entry.sql.clone(), cx);
+            if let Some(s) = self.sessions.get_mut(&id) {
+                s.snippets_open = false;
+            }
+        }
+    }
+
+    pub fn delete_snippet(&mut self, id: TabId, snippet_id: &str, cx: &mut Context<Self>) {
+        if let Some(s) = self.sessions.get_mut(&id) {
+            if let Err(error) = self.snippet_store.delete(snippet_id) {
+                s.status_notice = Some((error.to_string(), true));
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_ai_prompt(&mut self, id: TabId, cx: &mut Context<Self>) {
+        if let Some(s) = self.sessions.get_mut(&id) {
+            let open = !s.ai_prompt_open;
+            s.close_popovers();
+            s.ai_prompt_open = open;
+            cx.notify();
+        }
+    }
+
+    fn ai_schema(s: &SqliteTabSession) -> String {
+        let structures = s
+            .tabs
+            .iter()
+            .filter_map(|t| match &t.kind {
+                InnerTabKind::Table(table) => table.structure.clone(),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        oxideterm_sqlite::format_schema_for_ai(&s.schema, &structures)
+    }
+
+    pub fn submit_ai_generate_sql(&mut self, id: TabId, cx: &mut Context<Self>) {
+        let Some(s) = self.sessions.get_mut(&id) else {
+            return;
+        };
+        let question = s.ai_prompt_field.read(cx).text().trim();
+        if question.is_empty() {
+            return;
+        }
+        let prompt = oxideterm_sqlite::build_ai_generate_sql_prompt(&Self::ai_schema(s), question);
+        s.ai_prompt_open = false;
+        s.ai_prompt_field
+            .update(cx, |field, cx| field.sync_value("", cx));
+        cx.emit(SqliteHostRequest::AskAiSql { tab_id: id, prompt });
+        cx.notify();
+    }
+
+    pub fn request_ai_fix_sql(&mut self, id: TabId, inner: u64, cx: &mut Context<Self>) {
+        let Some(sql) = self.query_sql(id, inner, cx) else {
+            return;
+        };
+        if sql.trim().is_empty() {
+            return;
+        }
+        // SQLite diagnostics can contain actual values (including trigger output).
+        // Only send editor source, never substituted SQL, errors or result cells.
+        let prompt = oxideterm_sqlite::build_ai_fix_sql_prompt(
+            &Self::ai_schema(&self.sessions[&id]),
+            &sql,
+            "",
+        );
+        cx.emit(SqliteHostRequest::AskAiSql { tab_id: id, prompt });
     }
 
     pub fn refresh_query_completion(
@@ -1215,6 +1525,16 @@ impl SqliteWorkbenchEntity {
             .get(&tab_id)
             .map(|s| s.inspector_edit_field.read(cx).text().to_string())
             .unwrap_or_default();
+        self.stage_selected_edit(tab_id, edit_text, set_null, cx);
+    }
+
+    fn stage_selected_edit(
+        &mut self,
+        tab_id: TabId,
+        edit_text: String,
+        set_null: bool,
+        cx: &mut Context<Self>,
+    ) {
         let Some(session) = self.sessions.get_mut(&tab_id) else {
             return;
         };
@@ -1277,6 +1597,10 @@ impl SqliteWorkbenchEntity {
             if let Some(sel_mut) = session.selected_cell.as_mut() {
                 sel_mut.formatted.get_mut().take();
                 sel_mut.value = new_value;
+                let raw = inspector_edit_text(&sel_mut.value);
+                session
+                    .inspector_edit_field
+                    .update(cx, |field, cx| field.sync_value(&raw, cx));
             }
             self.refresh_table_grid_snapshot(tab_id, inner_id, cx);
         }
@@ -1370,6 +1694,8 @@ impl SqliteWorkbenchEntity {
                     .map(|c| (c, table.sort_direction)),
                 Some(&table.pending_edits),
                 true,
+                table.structure.as_deref(),
+                session.mode == SqliteOpenMode::ReadWrite && !table.is_view,
                 empty_label,
             );
             table.data_grid.update(cx, |grid, cx| {
@@ -1377,6 +1703,327 @@ impl SqliteWorkbenchEntity {
             });
         }
         cx.notify();
+    }
+
+    fn table_mut(&mut self, id: TabId, inner: u64) -> Option<&mut TableTabState> {
+        let session = self.sessions.get_mut(&id)?;
+        let InnerTabKind::Table(table) = &mut session.tabs.iter_mut().find(|t| t.id == inner)?.kind
+        else {
+            return None;
+        };
+        Some(table)
+    }
+
+    pub fn stage_inline_cell_edit(
+        &mut self,
+        id: TabId,
+        inner: u64,
+        row: usize,
+        col: usize,
+        value: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.sessions.get(&id).is_some_and(|s| {
+            s.busy.is_none()
+                && s.mode == SqliteOpenMode::ReadWrite
+                && s.active_inner_tab == Some(inner)
+        }) {
+            return;
+        }
+        self.select_cell_from_table(id, inner, row, col, false, cx);
+        let session = &self.sessions[&id];
+        if session.busy.is_none()
+            && session.selected_cell.as_ref().is_some_and(|s| {
+                (s.inner_tab_id, s.row_index, s.col_index) == (inner, row, col) && s.editable
+            })
+        {
+            self.stage_selected_edit(
+                id,
+                value.unwrap_or_default().to_owned(),
+                value.is_none(),
+                cx,
+            );
+        }
+    }
+
+    pub fn jump_to_foreign_key(
+        &mut self,
+        id: TabId,
+        inner: u64,
+        row: usize,
+        col: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.sessions.get(&id).filter(|s| s.busy.is_none()) else {
+            return;
+        };
+        let Some(InnerTab {
+            kind: InnerTabKind::Table(table),
+            ..
+        }) = session.tabs.iter().find(|t| t.id == inner)
+        else {
+            return;
+        };
+        let (Some(page), Some(info)) = (&table.result, &table.structure) else {
+            return;
+        };
+        let (Some(name), Some(raw)) = (
+            page.columns.get(col),
+            page.rows.get(row).and_then(|r| r.get(col)),
+        ) else {
+            return;
+        };
+        let Some(fk) = foreign_key_target(info, name) else {
+            return;
+        };
+        let value = page
+            .identities
+            .get(row)
+            .and_then(Option::as_deref)
+            .and_then(|key| table.pending_edits.update_for(key, name))
+            .unwrap_or(raw);
+        if matches!(value, SqliteValue::Null | SqliteValue::Deferred { .. }) {
+            return;
+        }
+        let target = session
+            .schema
+            .tables
+            .iter()
+            .find(|t| t.name.eq_ignore_ascii_case(&fk.to_table))
+            .map_or(&fk.to_table, |t| &t.name)
+            .clone();
+        let literal = match value {
+            SqliteValue::Text(s) if s.contains('\0') => format!(
+                "CAST({} AS TEXT)",
+                SqliteValue::Blob(s.as_bytes().to_vec()).sql_literal()
+            ),
+            _ => value.sql_literal(),
+        };
+        let column = fk.to_column.clone();
+        let parent = target.clone();
+        let open = move |this: &mut Self, id, column: String, cx: &mut Context<Self>| {
+            let filter = format!(
+                "{} = {literal}",
+                oxideterm_sqlite::quote_sqlite_ident(&column)
+            );
+            this.open_table_filtered(id, target, false, Some(filter), cx);
+        };
+        if column.is_empty() {
+            self.submit(
+                id,
+                move |db| {
+                    let info = db.table_structure(&parent)?;
+                    anyhow::ensure!(info.key_columns.len() == 1, "sqlite.work.conflict");
+                    Ok(info.key_columns[0].clone())
+                },
+                open,
+                cx,
+            );
+        } else {
+            open(self, id, column, cx);
+        }
+    }
+
+    pub fn undo_pending_edits(&mut self, id: TabId, inner: u64, cx: &mut Context<Self>) {
+        self.move_edit_history(id, inner, PendingEditBatch::undo, cx);
+    }
+
+    pub fn redo_pending_edits(&mut self, id: TabId, inner: u64, cx: &mut Context<Self>) {
+        self.move_edit_history(id, inner, PendingEditBatch::redo, cx);
+    }
+
+    fn move_edit_history(
+        &mut self,
+        id: TabId,
+        inner: u64,
+        step: fn(&mut PendingEditBatch) -> bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self
+            .sessions
+            .get(&id)
+            .filter(|s| s.busy.is_none() && s.mode == SqliteOpenMode::ReadWrite)
+        else {
+            return;
+        };
+        let selected = session
+            .selected_cell
+            .as_ref()
+            .filter(|c| c.inner_tab_id == inner)
+            .map(|c| (c.row_index, c.col_index));
+        if let Some(table) = self.table_mut(id, inner)
+            && step(&mut table.pending_edits)
+        {
+            self.refresh_table_grid_snapshot(id, inner, cx);
+            if let Some((row, col)) = selected {
+                self.select_cell_from_table(id, inner, row, col, false, cx);
+            }
+        }
+    }
+
+    pub fn toggle_column_picker(&mut self, id: TabId, inner: u64, cx: &mut Context<Self>) {
+        if let Some(t) = self.table_mut(id, inner) {
+            t.column_picker_open = !t.column_picker_open;
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_column_visibility(
+        &mut self,
+        id: TabId,
+        inner: u64,
+        key: impl AsRef<str>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(t) = self.table_mut(id, inner) {
+            let key: SharedString = key.as_ref().to_owned().into();
+            if !t.hidden_columns.remove(&key) {
+                t.hidden_columns.insert(key);
+            }
+            t.data_grid.update(cx, |grid, cx| {
+                grid.set_hidden_columns(t.hidden_columns.clone(), cx)
+            });
+            cx.notify();
+        }
+    }
+
+    pub fn show_all_columns(&mut self, id: TabId, inner: u64, cx: &mut Context<Self>) {
+        if let Some(t) = self.table_mut(id, inner) {
+            t.hidden_columns.clear();
+            t.data_grid
+                .update(cx, |grid, cx| grid.set_hidden_columns(BTreeSet::new(), cx));
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_filter_builder(&mut self, id: TabId, inner: u64, cx: &mut Context<Self>) {
+        if let Some(t) = self.table_mut(id, inner) {
+            t.filter_builder_open = !t.filter_builder_open;
+            if t.filter_builder_open && t.filter_rules.is_empty() {
+                self.add_filter_rule(id, inner, cx);
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn add_filter_rule(&mut self, id: TabId, inner: u64, cx: &mut Context<Self>) {
+        let Some(column) = self.table_mut(id, inner).and_then(|t| {
+            t.structure
+                .as_ref()?
+                .columns
+                .first()
+                .map(|c| c.name.clone())
+        }) else {
+            return;
+        };
+        let value_field = self.new_field("sqlite.filter.value", "", cx);
+        let sub = cx.subscribe(&value_field, move |this, _, event: &FieldEvent, cx| {
+            if matches!(event, FieldEvent::Submit) {
+                this.apply_filter_builder(id, inner, cx);
+            }
+        });
+        if let Some(t) = self.table_mut(id, inner) {
+            t.filter_rules.push(FilterRuleDraft {
+                column,
+                op: FilterOp::Eq,
+                value_field,
+                _sub: sub,
+            });
+            cx.notify();
+        }
+    }
+
+    pub fn remove_filter_rule(
+        &mut self,
+        id: TabId,
+        inner: u64,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(t) = self.table_mut(id, inner)
+            && index < t.filter_rules.len()
+        {
+            t.filter_rules.remove(index);
+            cx.notify();
+        }
+    }
+
+    pub fn cycle_filter_rule_column(
+        &mut self,
+        id: TabId,
+        inner: u64,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(t) = self.table_mut(id, inner)
+            && let Some(rule) = t.filter_rules.get_mut(index)
+            && let Some(info) = &t.structure
+        {
+            cycle_name(
+                &mut rule.column,
+                info.columns.iter().map(|c| c.name.as_str()),
+            );
+            cx.notify();
+        }
+    }
+
+    pub fn cycle_filter_rule_op(
+        &mut self,
+        id: TabId,
+        inner: u64,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        use FilterOp::*;
+        if let Some(rule) = self
+            .table_mut(id, inner)
+            .and_then(|t| t.filter_rules.get_mut(index))
+        {
+            rule.op = match rule.op {
+                Eq => Ne,
+                Ne => Gt,
+                Gt => Gte,
+                Gte => Lt,
+                Lt => Lte,
+                Lte => Like,
+                Like => NotLike,
+                NotLike => In,
+                In => IsNull,
+                IsNull => IsNotNull,
+                IsNotNull => Eq,
+            };
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_filter_combinator(&mut self, id: TabId, inner: u64, cx: &mut Context<Self>) {
+        if let Some(t) = self.table_mut(id, inner) {
+            t.filter_combinator = match t.filter_combinator {
+                FilterCombinator::And => FilterCombinator::Or,
+                FilterCombinator::Or => FilterCombinator::And,
+            };
+            cx.notify();
+        }
+    }
+
+    pub fn apply_filter_builder(&mut self, id: TabId, inner: u64, cx: &mut Context<Self>) {
+        if self.sessions.get(&id).is_some_and(|s| s.busy.is_some()) {
+            return;
+        }
+        if let Some(t) = self.table_mut(id, inner) {
+            let rules = t
+                .filter_rules
+                .iter()
+                .map(|r| WhereFilterRule {
+                    column: r.column.clone(),
+                    op: r.op,
+                    value: r.value_field.read(cx).text().to_string(),
+                })
+                .collect::<Vec<_>>();
+            let clause = oxideterm_sqlite::build_where_clause(&rules, t.filter_combinator);
+            t.where_field.update(cx, |f, cx| f.sync_value(&clause, cx));
+            self.apply_table_where(id, inner, cx);
+        }
     }
 
     fn handle_table_grid_event(
@@ -1417,6 +2064,14 @@ impl SqliteWorkbenchEntity {
                 self.select_cell_from_table(tab_id, inner_id, *row, *col, true, cx);
             }
             DataGridEvent::RowSelected { .. } => {}
+            DataGridEvent::CellEdited { row, col, value } => {
+                self.stage_inline_cell_edit(tab_id, inner_id, *row, *col, value.as_deref(), cx)
+            }
+            DataGridEvent::ForeignKeyJump { row, col, .. } => {
+                self.jump_to_foreign_key(tab_id, inner_id, *row, *col, cx)
+            }
+            DataGridEvent::UndoRequested => self.undo_pending_edits(tab_id, inner_id, cx),
+            DataGridEvent::RedoRequested => self.redo_pending_edits(tab_id, inner_id, cx),
         }
     }
 
@@ -1622,6 +2277,539 @@ impl SqliteWorkbenchEntity {
             cut: i18n.t("fileManager.cut"),
             paste: i18n.t("menu.paste"),
             select_all: i18n.t("fileManager.selectAll"),
+        }
+    }
+}
+
+fn cycle_name<'a>(value: &mut String, options: impl Iterator<Item = &'a str>) {
+    let mut options = options.peekable();
+    let Some(&first) = options.peek() else { return };
+    let _ = options.find(|name| *name == value.as_str());
+    *value = options.next().unwrap_or(first).to_owned();
+}
+
+impl DdlDialogKind {
+    pub(crate) fn title_key(&self) -> &'static str {
+        match self {
+            Self::CreateTable => "sqlite.ddl.create_table",
+            Self::AlterTable { .. } => "sqlite.ddl.alter_table",
+            Self::RenameTable { .. } => "sqlite.ddl.rename_table",
+            Self::AddColumn { .. } => "sqlite.ddl.add_column",
+            Self::RenameColumn { .. } => "sqlite.ddl.rename_column",
+            Self::DropColumn { .. } => "sqlite.ddl.drop_column",
+            Self::CreateIndex { .. } => "sqlite.ddl.create_index",
+            Self::DropIndex { .. } => "sqlite.ddl.drop_index",
+            Self::CreateView => "sqlite.ddl.create_view",
+            Self::DropView { .. } => "sqlite.ddl.drop_view",
+            Self::CreateTrigger { .. } => "sqlite.ddl.create_trigger",
+            Self::DropTrigger { .. } => "sqlite.ddl.drop_trigger",
+        }
+    }
+
+    pub(crate) fn name_key(&self) -> &'static str {
+        match self {
+            Self::CreateTrigger { .. } | Self::DropTrigger { .. } => "sqlite.ddl.trigger_name",
+            Self::CreateView | Self::DropView { .. } => "sqlite.ddl.view_name",
+            Self::CreateIndex { .. } | Self::DropIndex { .. } => "sqlite.ddl.index_name",
+            Self::RenameColumn { .. } | Self::DropColumn { .. } | Self::AddColumn { .. } => {
+                "sqlite.ddl.column_name"
+            }
+            _ => "sqlite.ddl.table_name",
+        }
+    }
+}
+
+impl SqliteWorkbenchEntity {
+    fn ddl_field(&self, key: &str, text: &str, cx: &mut Context<Self>) -> Entity<LineField> {
+        let field = self.new_field(key, text, cx);
+        // The preview belongs to the workbench, not the line editor.
+        cx.subscribe(&field, |_, _, event: &FieldEvent, cx| {
+            if matches!(event, FieldEvent::Changed) {
+                cx.notify();
+            }
+        })
+        .detach();
+        field
+    }
+
+    fn ddl_column(
+        &self,
+        existing: Option<&oxideterm_sqlite::SqliteColumnInfo>,
+        cx: &mut Context<Self>,
+    ) -> DdlColumnDraft {
+        DdlColumnDraft {
+            original_name: existing.map(|c| c.name.clone()),
+            name_field: self.ddl_field(
+                "sqlite.ddl.column_name",
+                existing.map_or("", |c| &c.name),
+                cx,
+            ),
+            type_field: self.ddl_field(
+                "sqlite.ddl.type",
+                existing.map_or("TEXT", |c| &c.data_type),
+                cx,
+            ),
+            default_field: self.ddl_field(
+                "sqlite.ddl.default",
+                existing
+                    .and_then(|c| c.default_value.as_deref())
+                    .unwrap_or_default(),
+                cx,
+            ),
+            check_field: self.ddl_field("sqlite.ddl.check", "", cx),
+            not_null: existing.is_some_and(|c| c.not_null),
+            primary_key: existing.is_some_and(|c| c.primary_key > 0),
+            auto_increment: false,
+            unique: false,
+        }
+    }
+
+    fn open_ddl(&mut self, id: TabId, kind: DdlDialogKind, cx: &mut Context<Self>) {
+        if !self.write_allowed(id, cx) {
+            return;
+        }
+        match &kind {
+            DdlDialogKind::AlterTable {
+                original_table: table,
+            }
+            | DdlDialogKind::CreateIndex { table } => {
+                let table = table.clone();
+                self.submit(
+                    id,
+                    move |db| db.table_structure(&table),
+                    move |this, id, info, cx| {
+                        this.show_ddl(id, kind, Some(info), cx);
+                    },
+                    cx,
+                );
+            }
+            _ => self.show_ddl(id, kind, None, cx),
+        }
+    }
+
+    fn show_ddl(
+        &mut self,
+        id: TabId,
+        kind: DdlDialogKind,
+        current_structure: Option<Arc<SqliteTableStructure>>,
+        cx: &mut Context<Self>,
+    ) {
+        use DdlDialogKind::*;
+        let name = match &kind {
+            AlterTable { original_table } => original_table.as_str(),
+            RenameTable { old_name } | RenameColumn { old_name, .. } => old_name,
+            _ => "",
+        };
+        let primary_name_field = self.ddl_field(kind.name_key(), name, cx);
+        let select_sql_field = self.new_sql_editor(String::new(), false, cx);
+        if matches!(kind, CreateView | CreateTrigger { .. }) {
+            cx.observe(&select_sql_field, |_, _, cx| cx.notify())
+                .detach();
+        }
+        let mut dialog = DdlDialogState {
+            kind,
+            primary_name_field,
+            secondary_field: self.ddl_field("sqlite.table.where_placeholder", "", cx),
+            select_sql_field,
+            columns: vec![],
+            foreign_keys: vec![],
+            table_checks: vec![],
+            unique_index: false,
+            without_rowid: false,
+            replace_view: false,
+            trigger_timing: "AFTER".into(),
+            trigger_event: "INSERT".into(),
+            selected_columns: vec![],
+            current_structure,
+            error: None,
+        };
+        match &dialog.kind {
+            CreateTable | AddColumn { .. } => dialog.columns.push(self.ddl_column(None, cx)),
+            AlterTable { .. } => {
+                let Some(info) = &dialog.current_structure else {
+                    return;
+                };
+                let ddl = info.ddl.to_ascii_uppercase();
+                dialog.without_rowid = info.rowid_alias.is_none()
+                    && ddl.split_whitespace().any(|word| word.ends_with("WITHOUT"));
+                let auto = ddl
+                    .split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .any(|word| word == "AUTOINCREMENT");
+                for c in &info.columns {
+                    let mut draft = self.ddl_column(Some(c), cx);
+                    draft.auto_increment = auto && draft.primary_key;
+                    draft.unique = info
+                        .indexes
+                        .iter()
+                        .any(|i| i.origin == "u" && i.columns.len() == 1 && i.columns[0] == c.name);
+                    dialog.columns.push(draft);
+                }
+                dialog.foreign_keys = info
+                    .foreign_keys
+                    .iter()
+                    .map(|fk| DdlFkDraft {
+                        column: fk.from_column.clone(),
+                        ref_table: fk.to_table.clone(),
+                        ref_column: fk.to_column.clone(),
+                        on_delete: Some(fk.on_delete.clone()),
+                        on_update: Some(fk.on_update.clone()),
+                    })
+                    .collect();
+            }
+            _ => {}
+        }
+        if let Some(s) = self.sessions.get_mut(&id) {
+            s.close_popovers();
+            s.ddl_dialog = Some(dialog);
+            cx.notify();
+        }
+    }
+
+    pub fn open_create_table_dialog(&mut self, id: TabId, cx: &mut Context<Self>) {
+        self.open_ddl(id, DdlDialogKind::CreateTable, cx);
+    }
+
+    pub fn open_alter_table_dialog(
+        &mut self,
+        id: TabId,
+        original_table: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_ddl(
+            id,
+            DdlDialogKind::AlterTable {
+                original_table: original_table.into(),
+            },
+            cx,
+        );
+    }
+
+    pub fn open_rename_table_dialog(
+        &mut self,
+        id: TabId,
+        old_name: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_ddl(
+            id,
+            DdlDialogKind::RenameTable {
+                old_name: old_name.into(),
+            },
+            cx,
+        );
+    }
+
+    pub fn open_add_column_dialog(
+        &mut self,
+        id: TabId,
+        table: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_ddl(
+            id,
+            DdlDialogKind::AddColumn {
+                table: table.into(),
+            },
+            cx,
+        );
+    }
+
+    pub fn open_rename_column_dialog(
+        &mut self,
+        id: TabId,
+        table: impl Into<String>,
+        old_name: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_ddl(
+            id,
+            DdlDialogKind::RenameColumn {
+                table: table.into(),
+                old_name: old_name.into(),
+            },
+            cx,
+        );
+    }
+
+    pub fn open_drop_column_dialog(
+        &mut self,
+        id: TabId,
+        table: impl Into<String>,
+        column: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_ddl(
+            id,
+            DdlDialogKind::DropColumn {
+                table: table.into(),
+                column: column.into(),
+            },
+            cx,
+        );
+    }
+
+    pub fn open_create_index_dialog(
+        &mut self,
+        id: TabId,
+        table: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_ddl(
+            id,
+            DdlDialogKind::CreateIndex {
+                table: table.into(),
+            },
+            cx,
+        );
+    }
+
+    pub fn open_drop_index_dialog(
+        &mut self,
+        id: TabId,
+        name: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_ddl(id, DdlDialogKind::DropIndex { name: name.into() }, cx);
+    }
+
+    pub fn open_create_view_dialog(&mut self, id: TabId, cx: &mut Context<Self>) {
+        self.open_ddl(id, DdlDialogKind::CreateView, cx);
+    }
+
+    pub fn open_drop_view_dialog(
+        &mut self,
+        id: TabId,
+        name: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_ddl(id, DdlDialogKind::DropView { name: name.into() }, cx);
+    }
+
+    pub fn close_ddl_dialog(&mut self, id: TabId, cx: &mut Context<Self>) {
+        if let Some(s) = self.sessions.get_mut(&id).filter(|s| s.busy.is_none()) {
+            s.ddl_dialog = None;
+            cx.notify();
+        }
+    }
+
+    fn ddl_mut(&mut self, id: TabId) -> Option<&mut DdlDialogState> {
+        self.sessions
+            .get_mut(&id)
+            .filter(|s| s.busy.is_none())?
+            .ddl_dialog
+            .as_mut()
+    }
+
+    pub fn ddl_add_column(&mut self, id: TabId, cx: &mut Context<Self>) {
+        let column = self.ddl_column(None, cx);
+        if let Some(d) = self.ddl_mut(id) {
+            d.columns.push(column);
+            cx.notify();
+        }
+    }
+
+    pub fn ddl_toggle_column_flag(
+        &mut self,
+        id: TabId,
+        index: usize,
+        flag: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(c) = self.ddl_mut(id).and_then(|d| d.columns.get_mut(index)) {
+            match flag {
+                "pk" => c.primary_key = !c.primary_key,
+                "not_null" => c.not_null = !c.not_null,
+                "unique" => c.unique = !c.unique,
+                "auto_increment" => c.auto_increment = !c.auto_increment,
+                _ => return,
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn ddl_add_fk(&mut self, id: TabId, cx: &mut Context<Self>) {
+        let Some(s) = self.sessions.get_mut(&id).filter(|s| s.busy.is_none()) else {
+            return;
+        };
+        let Some(d) = s.ddl_dialog.as_mut() else {
+            return;
+        };
+        let column = d
+            .columns
+            .first()
+            .map(|c| c.name_field.read(cx).text().to_owned())
+            .unwrap_or_default();
+        let ref_table = s
+            .schema
+            .tables
+            .first()
+            .map(|t| t.name.clone())
+            .unwrap_or_default();
+        d.foreign_keys.push(DdlFkDraft {
+            column,
+            ref_table,
+            ref_column: String::new(),
+            on_delete: None,
+            on_update: None,
+        });
+        cx.notify();
+    }
+
+    pub fn ddl_cycle_fk_field(
+        &mut self,
+        id: TabId,
+        index: usize,
+        field: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(s) = self.sessions.get_mut(&id).filter(|s| s.busy.is_none()) else {
+            return;
+        };
+        let Some(d) = s.ddl_dialog.as_mut() else {
+            return;
+        };
+        let Some(fk) = d.foreign_keys.get_mut(index) else {
+            return;
+        };
+        match field {
+            "column" => {
+                let app: &gpui::App = cx;
+                cycle_name(
+                    &mut fk.column,
+                    d.columns.iter().map(|c| c.name_field.read(app).text()),
+                );
+            }
+            "ref_table" => {
+                cycle_name(
+                    &mut fk.ref_table,
+                    s.schema.tables.iter().map(|t| t.name.as_str()),
+                );
+                fk.ref_column.clear();
+            }
+            "ref_column" => {
+                if let Some(t) = s
+                    .schema
+                    .tables
+                    .iter()
+                    .find(|t| t.name.eq_ignore_ascii_case(&fk.ref_table))
+                {
+                    if t.columns.is_empty() {
+                        let table = t.name.clone();
+                        self.submit(
+                            id,
+                            move |db| db.table_structure(&table),
+                            move |this, id, info, cx| {
+                                if !info.columns.is_empty()
+                                    && let Some(s) = this.sessions.get_mut(&id)
+                                    && let Some(t) =
+                                        s.schema.tables.iter_mut().find(|t| t.name == info.name)
+                                {
+                                    t.columns = info.columns.clone();
+                                    s.schema_epoch += 1;
+                                    this.ddl_cycle_fk_field(id, index, "ref_column", cx);
+                                }
+                            },
+                            cx,
+                        );
+                        return;
+                    }
+                    cycle_name(
+                        &mut fk.ref_column,
+                        std::iter::once("").chain(t.columns.iter().map(|c| c.name.as_str())),
+                    );
+                }
+            }
+            "on_delete" | "on_update" => {
+                let action = if field == "on_delete" {
+                    &mut fk.on_delete
+                } else {
+                    &mut fk.on_update
+                };
+                *action = match action.as_deref() {
+                    None => Some("NO ACTION"),
+                    Some("NO ACTION") => Some("RESTRICT"),
+                    Some("RESTRICT") => Some("CASCADE"),
+                    Some("CASCADE") => Some("SET NULL"),
+                    Some("SET NULL") => Some("SET DEFAULT"),
+                    _ => None,
+                }
+                .map(str::to_owned);
+            }
+            _ => return,
+        }
+        cx.notify();
+    }
+
+    pub fn ddl_add_check(&mut self, id: TabId, cx: &mut Context<Self>) {
+        let check = self.ddl_field("sqlite.ddl.check", "", cx);
+        if let Some(d) = self.ddl_mut(id) {
+            d.table_checks.push(check);
+            cx.notify();
+        }
+    }
+
+    pub fn ddl_remove_column(&mut self, id: TabId, index: usize, cx: &mut Context<Self>) {
+        if let Some(d) = self.ddl_mut(id)
+            && index < d.columns.len()
+        {
+            d.columns.remove(index);
+            cx.notify();
+        }
+    }
+
+    pub fn ddl_remove_fk(&mut self, id: TabId, index: usize, cx: &mut Context<Self>) {
+        if let Some(d) = self.ddl_mut(id)
+            && index < d.foreign_keys.len()
+        {
+            d.foreign_keys.remove(index);
+            cx.notify();
+        }
+    }
+
+    pub fn ddl_remove_check(&mut self, id: TabId, index: usize, cx: &mut Context<Self>) {
+        if let Some(d) = self.ddl_mut(id)
+            && index < d.table_checks.len()
+        {
+            d.table_checks.remove(index);
+            cx.notify();
+        }
+    }
+
+    pub fn ddl_toggle_unique_index(&mut self, id: TabId, cx: &mut Context<Self>) {
+        if let Some(d) = self.ddl_mut(id) {
+            d.unique_index = !d.unique_index;
+            cx.notify();
+        }
+    }
+
+    pub fn ddl_toggle_without_rowid(&mut self, id: TabId, cx: &mut Context<Self>) {
+        if let Some(d) = self.ddl_mut(id) {
+            d.without_rowid = !d.without_rowid;
+            cx.notify();
+        }
+    }
+
+    pub fn ddl_toggle_replace_view(&mut self, id: TabId, cx: &mut Context<Self>) {
+        if let Some(d) = self.ddl_mut(id) {
+            d.replace_view = !d.replace_view;
+            cx.notify();
+        }
+    }
+
+    pub fn ddl_toggle_index_column(
+        &mut self,
+        id: TabId,
+        name: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(d) = self.ddl_mut(id) {
+            let name = name.into();
+            if let Some(index) = d.selected_columns.iter().position(|c| *c == name) {
+                d.selected_columns.remove(index);
+            } else {
+                d.selected_columns.push(name);
+            }
+            cx.notify();
         }
     }
 }
