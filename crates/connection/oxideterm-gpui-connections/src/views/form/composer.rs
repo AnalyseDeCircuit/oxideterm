@@ -314,16 +314,7 @@ impl ConnectionFormView {
                 }
                 #[cfg(not(target_family = "wasm"))]
                 if transport != NewConnectionTransport::Ble {
-                    form.ble.scan_generation += 1;
-                    form.ble.scanning = false;
-                    form.ble.scan_started = false;
-                    form.ble.inspecting = false;
-                    form.ble.devices.clear();
-                    form.ble.adapter_guard = None;
-                    form.ble.selected_device_id = None;
-                    form.ble.device_details = None;
-                    form.ble.inspect_error = None;
-                    form.ble.selected_service_uuid = None;
+                    form.ble.clear_discovery();
                 }
                 #[cfg(not(target_family = "wasm"))]
                 if transport != NewConnectionTransport::Container {

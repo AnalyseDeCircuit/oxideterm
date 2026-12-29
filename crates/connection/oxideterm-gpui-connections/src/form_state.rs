@@ -1179,17 +1179,21 @@ pub struct BleFormState {
     pub instance_id: uuid::Uuid,
     #[cfg(not(target_family = "wasm"))]
     pub open_cancel: Option<tokio_util::sync::DropGuard>,
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) discovery_cancel: Option<tokio_util::sync::DropGuard>,
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) scan_gate: std::sync::Arc<tokio::sync::Mutex<()>>,
     pub discovery_section_expanded: Option<bool>,
     pub profile_name: String,
     // Set only when the form edits an existing BLE profile; the save request
     // reuses the stored device identity when no live scan selection is made.
     pub profile_id: Option<String>,
     #[cfg(not(target_family = "wasm"))]
-    pub adapters: Vec<oxideterm_ble::BleAdapterInfo>,
+    pub adapters: std::sync::Arc<Vec<oxideterm_ble::BleAdapterInfo>>,
     pub adapters_loading: bool,
     pub selected_adapter_index: usize,
     #[cfg(not(target_family = "wasm"))]
-    pub devices: Vec<oxideterm_ble::BleDeviceInfo>,
+    pub devices: std::sync::Arc<Vec<oxideterm_ble::BleDeviceInfo>>,
     #[cfg(target_family = "wasm")]
     pub web_device_id: Option<String>,
     #[cfg(target_family = "wasm")]
@@ -1210,7 +1214,9 @@ pub struct BleFormState {
     #[cfg(not(target_family = "wasm"))]
     pub selected_device_id: Option<oxideterm_ble::BlePeripheralId>,
     #[cfg(not(target_family = "wasm"))]
-    pub device_details: Option<oxideterm_ble::BleDeviceDetails>,
+    pub device_details: Option<std::sync::Arc<oxideterm_ble::BleDeviceDetails>>,
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) service_captions: std::sync::Arc<Vec<(String, String)>>,
     pub inspecting: bool,
     // Inspection failure is scoped to the selected device's expanded row, not
     // the whole form, so switching devices drops it instead of leaking across rows.
@@ -1241,15 +1247,21 @@ impl Default for BleFormState {
             instance_id: uuid::Uuid::new_v4(),
             #[cfg(not(target_family = "wasm"))]
             open_cancel: None,
+            #[cfg(not(target_family = "wasm"))]
+            discovery_cancel: None,
+            #[cfg(not(target_family = "wasm"))]
+            scan_gate: Default::default(),
+            #[cfg(not(target_family = "wasm"))]
+            service_captions: Default::default(),
             discovery_section_expanded: None,
             profile_name: String::new(),
             profile_id: None,
             #[cfg(not(target_family = "wasm"))]
-            adapters: Vec::new(),
+            adapters: Default::default(),
             adapters_loading: false,
             selected_adapter_index: 0,
             #[cfg(not(target_family = "wasm"))]
-            devices: Vec::new(),
+            devices: Default::default(),
             #[cfg(target_family = "wasm")]
             web_device_id: None,
             #[cfg(target_family = "wasm")]
@@ -1277,6 +1289,29 @@ impl Default for BleFormState {
             write_without_response: true,
             transport_section_expanded: None,
         }
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl BleFormState {
+    pub(crate) fn clear_inspection(&mut self) {
+        self.scan_generation += 1;
+        self.discovery_cancel = None;
+        self.inspecting = false;
+        self.device_details = None;
+        self.service_captions = Default::default();
+        self.inspect_error = None;
+        self.selected_service_uuid = None;
+    }
+
+    pub(crate) fn clear_discovery(&mut self) {
+        self.clear_inspection();
+        self.adapters_loading = false;
+        self.scanning = false;
+        self.scan_started = false;
+        self.devices = Default::default();
+        self.adapter_guard = None;
+        self.selected_device_id = None;
     }
 }
 

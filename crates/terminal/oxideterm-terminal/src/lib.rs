@@ -143,7 +143,8 @@ pub use session::{
     TelnetLineEndings, TelnetLoginCredentials, TelnetSessionConfig, TerminalDrainBudget,
     TerminalDrainReport, TerminalMagicKind, TerminalOutputProcessor, TerminalResize,
     TerminalSession, TerminalSessionBackend, TerminalSessionKind, TerminalSessionStatus,
-    ble_device_reservation_label, ble_resolve_profile_to_session, serial_list_ports,
+    ble_device_reservation_label, ble_inspect_discovered_device, ble_resolve_profile_to_session,
+    serial_list_ports,
 };
 pub use shell_completion::{
     LocalShellHistoryFile, TerminalShellParseResult, TerminalShellToken,
