@@ -1786,6 +1786,32 @@
     }
   },
   "sqlite": {
+    "work": {
+      "rerun_cell": "Rerun to load value",
+      "all": "Entire table",
+      "filtered": "All filtered rows",
+      "page": "Current results",
+      "rerun": "Rerun read-only query and export all",
+      "scope": "Which data should be exported?",
+      "blob_in": "Import binary",
+      "blob_out": "Export binary",
+      "copy": "Save copy",
+      "snapshot": "Read-only SFTP copy · Stop remote writes before copying",
+      "current": "Current statement",
+      "stop": "Stop",
+      "stopped": "Stopped",
+      "busy": "Database busy",
+      "conflict": "Data or destination conflict. Refresh and retry.",
+      "discard": "Close and discard unsaved work and uncommitted transactions?",
+      "empty": "No SQL to run",
+      "finish_tx": "Commit or roll back the transaction first.",
+      "hex": "Enter pairs of hexadecimal digits.",
+      "limit": "Row or size limit reached.",
+      "pending": "Commit or discard pending edits first.",
+      "readonly": "Write access required.",
+      "in_tx": "In transaction",
+      "rollback": "Rollback"
+    },
     "tab_title": "SQLite",
     "open_database": "Open SQLite Database",
     "empty_session": "No SQLite database loaded in this tab.",
@@ -1829,7 +1855,9 @@
       "committed": "Committed {{count}} change(s).",
       "insert_row": "Insert Row",
       "stage_insert": "Stage Insert",
-      "insert_empty_error": "Enter at least one column value to insert a row"
+      "insert_empty_error": "Enter at least one column value to insert a row",
+      "mode_auto": "Auto (leave blank to use default)",
+      "mode_value": "Explicit text value (allows empty string)"
     },
     "query": {
       "run": "Run",
@@ -1872,7 +1900,10 @@
       "path_placeholder": "/path/to/database.db",
       "path_required": "Please select or enter a SQLite database file path",
       "read_only_label": "Open in Read-Only Mode",
-      "read_only_hint": "Prevents accidental writes by default; can be switched to Read-Write anytime in the workbench toolbar."
+      "read_only_hint": "Prevents accidental writes by default; can be switched to Read-Write anytime in the workbench toolbar.",
+      "path_is_directory": "Selected path is a directory, not a SQLite database file.",
+      "path_not_found": "File not found. Select an existing file or use New Database.",
+      "invalid_sqlite_file": "Selected file is not a valid SQLite 3 database."
     }
   }
 }

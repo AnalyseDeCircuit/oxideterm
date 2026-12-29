@@ -1767,6 +1767,32 @@
     }
   },
   "sqlite": {
+    "work": {
+      "rerun_cell": "再実行して値を取得",
+      "all": "テーブル全体",
+      "filtered": "絞り込み後の全行",
+      "page": "現在の結果",
+      "rerun": "読み取りクエリを再実行してすべて出力",
+      "scope": "エクスポートするデータ",
+      "blob_in": "バイナリ取込",
+      "blob_out": "バイナリ出力",
+      "copy": "コピーを保存",
+      "snapshot": "SFTP 読み取り専用コピー · コピー前にリモートの書き込みを停止してください",
+      "current": "現在の文",
+      "stop": "停止",
+      "stopped": "停止しました",
+      "busy": "データベースは使用中です",
+      "conflict": "データまたは保存先が競合しています。更新して再試行してください。",
+      "discard": "未保存の変更と未確定のトランザクションを破棄して閉じますか？",
+      "empty": "実行する SQL がありません",
+      "finish_tx": "先にコミットまたはロールバックしてください。",
+      "hex": "16 進数を 2 桁ずつ入力してください。",
+      "limit": "行数またはサイズの上限に達しました。",
+      "pending": "先に保留中の変更を確定または破棄してください。",
+      "readonly": "書き込み権限が必要です。",
+      "in_tx": "トランザクション中",
+      "rollback": "ロールバック"
+    },
     "tab_title": "SQLite",
     "open_database": "Open SQLite Database",
     "empty_session": "No SQLite database loaded in this tab.",
@@ -1810,7 +1836,9 @@
       "committed": "Committed {{count}} change(s).",
       "insert_row": "行を挿入",
       "stage_insert": "挿入をステージ",
-      "insert_empty_error": "行を挿入するには少なくとも1つの列に値を入力してください"
+      "insert_empty_error": "行を挿入するには少なくとも1つの列に値を入力してください",
+      "mode_auto": "自動（空欄で既定値を使用）",
+      "mode_value": "明示テキスト（空文字を許可）"
     },
     "query": {
       "run": "Run",
@@ -1853,7 +1881,10 @@
       "path_placeholder": "/path/to/database.db",
       "path_required": "SQLite データベースファイルのパスを選択または入力してください",
       "read_only_label": "読み取り専用モードで開く",
-      "read_only_hint": "誤った書き込みを防ぎます。ワークベンチのツールバーからいつでも読み書きに切り替えられます。"
+      "read_only_hint": "誤った書き込みを防ぎます。ワークベンチのツールバーからいつでも読み書きに切り替えられます。",
+      "path_is_directory": "選択したパスはディレクトリであり、SQLite データベースファイルではありません。",
+      "path_not_found": "ファイルがありません。既存のファイルを選択するか、新規作成してください。",
+      "invalid_sqlite_file": "選択したファイルは有効な SQLite 3 データベースではありません。"
     }
   }
 }

@@ -244,7 +244,7 @@ fn sqlite_snapshot_unavailable() -> PreviewContent {
 }
 
 impl SftpSession {
-    async fn sqlite_snapshot_ready(&self, path: &str) -> Result<bool, SftpError> {
+    pub async fn sqlite_snapshot_ready(&self, path: &str) -> Result<bool, SftpError> {
         for suffix in ["-wal", "-journal"] {
             let sidecar = format!("{path}{suffix}");
             match self.sftp.metadata(&sidecar).await {

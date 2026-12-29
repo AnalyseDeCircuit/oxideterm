@@ -1786,6 +1786,32 @@
     }
   },
   "sqlite": {
+    "work": {
+      "rerun_cell": "Wert erneut abfragen",
+      "all": "Ganze Tabelle",
+      "filtered": "Alle gefilterten Zeilen",
+      "page": "Aktuelle Ergebnisse",
+      "rerun": "Leseabfrage erneut ausführen und alles exportieren",
+      "scope": "Welche Daten exportieren?",
+      "blob_in": "Binär importieren",
+      "blob_out": "Binär exportieren",
+      "copy": "Kopie speichern",
+      "snapshot": "SFTP-Lesekopie · Vor dem Kopieren Schreibzugriffe anhalten",
+      "current": "Aktuelle Anweisung",
+      "stop": "Stoppen",
+      "stopped": "Gestoppt",
+      "busy": "Datenbank belegt",
+      "conflict": "Daten- oder Zielkonflikt. Aktualisieren und erneut versuchen.",
+      "discard": "Schließen und ungespeicherte Änderungen sowie offene Transaktionen verwerfen?",
+      "empty": "Keine SQL-Anweisung",
+      "finish_tx": "Zuerst die Transaktion bestätigen oder zurückrollen.",
+      "hex": "Hexadezimalziffern paarweise eingeben.",
+      "limit": "Zeilen- oder Größenlimit erreicht.",
+      "pending": "Änderungen zuerst übernehmen oder verwerfen.",
+      "readonly": "Schreibzugriff erforderlich.",
+      "in_tx": "In Transaktion",
+      "rollback": "Zurückrollen"
+    },
     "tab_title": "SQLite",
     "open_database": "Open SQLite Database",
     "empty_session": "No SQLite database loaded in this tab.",
@@ -1829,7 +1855,9 @@
       "committed": "Committed {{count}} change(s).",
       "insert_row": "Zeile einfügen",
       "stage_insert": "Einfügen vormerken",
-      "insert_empty_error": "Mindestens einen Spaltenwert zum Einfügen eingeben"
+      "insert_empty_error": "Mindestens einen Spaltenwert zum Einfügen eingeben",
+      "mode_auto": "Automatisch (leer nutzt Standardwert)",
+      "mode_value": "Expliziter Text (erlaubt leere Zeichenkette)"
     },
     "query": {
       "run": "Run",
@@ -1872,7 +1900,10 @@
       "path_placeholder": "/pfad/zur/datenbank.db",
       "path_required": "Bitte einen Pfad zur SQLite-Datenbankdatei auswählen oder eingeben",
       "read_only_label": "Schreibgeschützt öffnen",
-      "read_only_hint": "Verhindert versehentliche Schreibvorgänge; kann jederzeit in der Werkzeugleiste umgeschaltet werden."
+      "read_only_hint": "Verhindert versehentliche Schreibvorgänge; kann jederzeit in der Werkzeugleiste umgeschaltet werden.",
+      "path_is_directory": "Der ausgewählte Pfad ist ein Verzeichnis, keine SQLite-Datenbankdatei.",
+      "path_not_found": "Datei nicht gefunden. Datei auswählen oder „Neue Datenbank“ verwenden.",
+      "invalid_sqlite_file": "Die ausgewählte Datei ist keine gültige SQLite-3-Datenbank."
     }
   }
 }

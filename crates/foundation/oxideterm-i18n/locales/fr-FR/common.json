@@ -1786,6 +1786,32 @@
     }
   },
   "sqlite": {
+    "work": {
+      "rerun_cell": "Relancer pour lire la valeur",
+      "all": "Table entière",
+      "filtered": "Toutes les lignes filtrées",
+      "page": "Résultats actuels",
+      "rerun": "Relancer la requête en lecture et tout exporter",
+      "scope": "Quelles données exporter ?",
+      "blob_in": "Importer le binaire",
+      "blob_out": "Exporter le binaire",
+      "copy": "Enregistrer une copie",
+      "snapshot": "Copie SFTP en lecture seule · Arrêtez les écritures avant la copie",
+      "current": "Instruction active",
+      "stop": "Arrêter",
+      "stopped": "Arrêté",
+      "busy": "Base occupée",
+      "conflict": "Conflit de données ou de destination. Actualisez et réessayez.",
+      "discard": "Fermer et abandonner les modifications et transactions non validées ?",
+      "empty": "Aucune instruction SQL",
+      "finish_tx": "Validez ou annulez d’abord la transaction.",
+      "hex": "Saisissez des paires de chiffres hexadécimaux.",
+      "limit": "Limite de lignes ou de taille atteinte.",
+      "pending": "Validez ou abandonnez les modifications en attente.",
+      "readonly": "Accès en écriture requis.",
+      "in_tx": "Transaction active",
+      "rollback": "Annuler"
+    },
     "tab_title": "SQLite",
     "open_database": "Open SQLite Database",
     "empty_session": "No SQLite database loaded in this tab.",
@@ -1829,7 +1855,9 @@
       "committed": "Committed {{count}} change(s).",
       "insert_row": "Insérer une ligne",
       "stage_insert": "Préparer l'insertion",
-      "insert_empty_error": "Saisissez au moins une valeur de colonne pour insérer une ligne"
+      "insert_empty_error": "Saisissez au moins une valeur de colonne pour insérer une ligne",
+      "mode_auto": "Auto (vide utilise la valeur par défaut)",
+      "mode_value": "Texte explicite (autorise une chaîne vide)"
     },
     "query": {
       "run": "Run",
@@ -1872,7 +1900,10 @@
       "path_placeholder": "/chemin/vers/database.db",
       "path_required": "Veuillez sélectionner ou saisir le chemin du fichier SQLite",
       "read_only_label": "Ouvrir en lecture seule",
-      "read_only_hint": "Empêche toute écriture accidentelle par défaut ; modifiable à tout moment dans la barre d'outils."
+      "read_only_hint": "Empêche toute écriture accidentelle par défaut ; modifiable à tout moment dans la barre d'outils.",
+      "path_is_directory": "Le chemin sélectionné est un dossier et non un fichier de base de données SQLite.",
+      "path_not_found": "Fichier introuvable. Sélectionnez un fichier existant ou utilisez Nouvelle base de données.",
+      "invalid_sqlite_file": "Le fichier sélectionné n'est pas une base de données SQLite 3 valide."
     }
   }
 }

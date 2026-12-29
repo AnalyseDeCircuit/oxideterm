@@ -1767,6 +1767,32 @@
     }
   },
   "sqlite": {
+    "work": {
+      "rerun_cell": "다시 실행해 값 가져오기",
+      "all": "전체 테이블",
+      "filtered": "필터링된 모든 행",
+      "page": "현재 결과",
+      "rerun": "읽기 전용 쿼리를 다시 실행하고 모두 내보내기",
+      "scope": "어떤 데이터를 내보낼까요?",
+      "blob_in": "바이너리 가져오기",
+      "blob_out": "바이너리 내보내기",
+      "copy": "사본 저장",
+      "snapshot": "SFTP 읽기 전용 사본 · 복사 전에 원격 쓰기를 중지하세요",
+      "current": "현재 구문",
+      "stop": "중지",
+      "stopped": "중지됨",
+      "busy": "데이터베이스 사용 중",
+      "conflict": "데이터 또는 대상 충돌입니다. 새로 고침 후 다시 시도하세요.",
+      "discard": "저장하지 않은 변경 사항과 미커밋 트랜잭션을 버리고 닫을까요?",
+      "empty": "실행할 SQL이 없습니다",
+      "finish_tx": "먼저 트랜잭션을 커밋하거나 롤백하세요.",
+      "hex": "16진수를 두 자리씩 입력하세요.",
+      "limit": "행 수 또는 크기 제한에 도달했습니다.",
+      "pending": "먼저 보류 중인 편집을 커밋하거나 버리세요.",
+      "readonly": "쓰기 권한이 필요합니다.",
+      "in_tx": "트랜잭션 진행 중",
+      "rollback": "롤백"
+    },
     "tab_title": "SQLite",
     "open_database": "Open SQLite Database",
     "empty_session": "No SQLite database loaded in this tab.",
@@ -1810,7 +1836,9 @@
       "committed": "Committed {{count}} change(s).",
       "insert_row": "행 삽입",
       "stage_insert": "삽입 스테이징",
-      "insert_empty_error": "행을 삽입하려면 최소 한 개의 열 값을 입력하세요"
+      "insert_empty_error": "행을 삽입하려면 최소 한 개의 열 값을 입력하세요",
+      "mode_auto": "자동 (비워두면 기본값 사용)",
+      "mode_value": "명시적 텍스트 (빈 문자열 허용)"
     },
     "query": {
       "run": "Run",
@@ -1853,7 +1881,10 @@
       "path_placeholder": "/path/to/database.db",
       "path_required": "SQLite 데이터베이스 파일 경로를 선택하거나 입력하세요",
       "read_only_label": "읽기 전용 모드로 열기",
-      "read_only_hint": "실수로 쓰기 작업을 방지하며, 워크벤치 도구 모음에서 언제든 읽기/쓰기로 전환할 수 있습니다."
+      "read_only_hint": "실수로 쓰기 작업을 방지하며, 워크벤치 도구 모음에서 언제든 읽기/쓰기로 전환할 수 있습니다.",
+      "path_is_directory": "선택한 경로는 디렉터리이며 SQLite 데이터베이스 파일이 아닙니다.",
+      "path_not_found": "파일이 없습니다. 기존 파일을 선택하거나 새 데이터베이스를 만드세요.",
+      "invalid_sqlite_file": "선택한 파일은 올바른 SQLite 3 데이터베이스가 아닙니다."
     }
   }
 }

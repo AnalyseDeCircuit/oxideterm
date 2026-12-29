@@ -53,15 +53,16 @@ pub struct SqliteLibraryStore {
 }
 
 impl SqliteLibraryStore {
-    pub fn load(storage_path: PathBuf) -> Self {
-        let data = std::fs::read_to_string(&storage_path)
-            .ok()
-            .and_then(|raw| serde_json::from_str::<SqliteLibraryData>(&raw).ok())
-            .unwrap_or_default();
-        Self {
+    pub fn load(storage_path: PathBuf) -> Result<Self> {
+        let data = match std::fs::read(&storage_path) {
+            Ok(bytes) => serde_json::from_slice(&bytes)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => SqliteLibraryData::default(),
+            Err(e) => return Err(e.into()),
+        };
+        Ok(Self {
             storage_path: Some(storage_path),
             data,
-        }
+        })
     }
 
     pub fn in_memory() -> Self {
@@ -90,6 +91,7 @@ impl SqliteLibraryStore {
         display_name: Option<String>,
         mode: SqliteOpenMode,
     ) -> Result<()> {
+        let previous = self.data.clone();
         let now = unix_now();
         let read_only = mode == SqliteOpenMode::ReadOnly;
         let fallback_name = path
@@ -114,7 +116,7 @@ impl SqliteLibraryStore {
             });
         }
         self.sort_and_trim();
-        self.save()
+        self.save(previous)
     }
 
     pub fn toggle_pin(
@@ -123,6 +125,7 @@ impl SqliteLibraryStore {
         display_name: Option<String>,
         default_read_only: bool,
     ) -> Result<bool> {
+        let previous = self.data.clone();
         let now = unix_now();
         let pinned_now =
             if let Some(existing) = self.data.entries.iter_mut().find(|e| e.path == path) {
@@ -146,16 +149,17 @@ impl SqliteLibraryStore {
                 true
             };
         self.sort_and_trim();
-        self.save()?;
+        self.save(previous)?;
         Ok(pinned_now)
     }
 
     pub fn remove(&mut self, path: &Path) -> Result<bool> {
+        let previous = self.data.clone();
         let before = self.data.entries.len();
         self.data.entries.retain(|e| e.path != path);
         let removed = self.data.entries.len() != before;
         if removed {
-            self.save()?;
+            self.save(previous)?;
         }
         Ok(removed)
     }
@@ -177,7 +181,15 @@ impl SqliteLibraryStore {
         });
     }
 
-    fn save(&self) -> Result<()> {
+    fn save(&mut self, previous: SqliteLibraryData) -> Result<()> {
+        if let Err(e) = self.persist() {
+            self.data = previous;
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    fn persist(&self) -> Result<()> {
         let Some(path) = &self.storage_path else {
             return Ok(());
         };
@@ -185,9 +197,7 @@ impl SqliteLibraryStore {
             std::fs::create_dir_all(parent)?;
         }
         let payload = serde_json::to_string_pretty(&self.data)?;
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, payload)?;
-        std::fs::rename(&tmp, path)?;
+        oxideterm_atomic_file::durable_write(path, payload.as_bytes())?;
         Ok(())
     }
 }

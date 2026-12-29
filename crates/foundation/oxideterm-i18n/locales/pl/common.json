@@ -1805,6 +1805,32 @@
     }
   },
   "sqlite": {
+    "work": {
+      "rerun_cell": "Pobierz wartość ponownie",
+      "all": "Cała tabela",
+      "filtered": "Wszystkie przefiltrowane wiersze",
+      "page": "Bieżące wyniki",
+      "rerun": "Ponów zapytanie odczytu i eksportuj wszystko",
+      "scope": "Które dane eksportować?",
+      "blob_in": "Import binarny",
+      "blob_out": "Eksport binarny",
+      "copy": "Zapisz kopię",
+      "snapshot": "Kopia SFTP tylko do odczytu · Przed kopiowaniem wstrzymaj zapisy",
+      "current": "Bieżąca instrukcja",
+      "stop": "Zatrzymaj",
+      "stopped": "Zatrzymano",
+      "busy": "Baza zajęta",
+      "conflict": "Konflikt danych lub celu. Odśwież i spróbuj ponownie.",
+      "discard": "Zamknąć i odrzucić niezapisane zmiany oraz niezatwierdzone transakcje?",
+      "empty": "Brak SQL do wykonania",
+      "finish_tx": "Najpierw zatwierdź lub wycofaj transakcję.",
+      "hex": "Wpisz pary cyfr szesnastkowych.",
+      "limit": "Osiągnięto limit wierszy lub rozmiaru.",
+      "pending": "Najpierw zatwierdź lub odrzuć zmiany.",
+      "readonly": "Wymagane prawo zapisu.",
+      "in_tx": "W transakcji",
+      "rollback": "Wycofaj"
+    },
     "tab_title": "SQLite",
     "open_database": "Open SQLite Database",
     "empty_session": "No SQLite database loaded in this tab.",
@@ -1848,7 +1874,9 @@
       "committed": "Committed {{count}} change(s).",
       "insert_row": "Wstaw wiersz",
       "stage_insert": "Przygotuj wstawienie",
-      "insert_empty_error": "Wprowadź wartość co najmniej jednej kolumny, aby wstawić wiersz"
+      "insert_empty_error": "Wprowadź wartość co najmniej jednej kolumny, aby wstawić wiersz",
+      "mode_auto": "Auto (puste pole używa wartości domyślnej)",
+      "mode_value": "Jawny tekst (pozwala na pusty ciąg)"
     },
     "query": {
       "run": "Run",
@@ -1891,7 +1919,10 @@
       "path_placeholder": "/sciezka/do/database.db",
       "path_required": "Wybierz lub wpisz ścieżkę do pliku bazy danych SQLite",
       "read_only_label": "Otwórz w trybie tylko do odczytu",
-      "read_only_hint": "Chroni przed przypadkowym zapisem; można przełączyć na odczyt/zapis w pasku narzędzi."
+      "read_only_hint": "Chroni przed przypadkowym zapisem; można przełączyć na odczyt/zapis w pasku narzędzi.",
+      "path_is_directory": "Wybrana ścieżka jest katalogiem, a nie plikiem bazy danych SQLite.",
+      "path_not_found": "Nie znaleziono pliku. Wybierz istniejący plik lub utwórz nową bazę danych.",
+      "invalid_sqlite_file": "Wybrany plik nie jest prawidłową bazą danych SQLite 3."
     }
   }
 }

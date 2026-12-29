@@ -1786,6 +1786,32 @@
     }
   },
   "sqlite": {
+    "work": {
+      "rerun_cell": "Consultar valor novamente",
+      "all": "Tabela inteira",
+      "filtered": "Todas as linhas filtradas",
+      "page": "Resultados atuais",
+      "rerun": "Repetir consulta de leitura e exportar tudo",
+      "scope": "Quais dados exportar?",
+      "blob_in": "Importar binário",
+      "blob_out": "Exportar binário",
+      "copy": "Salvar cópia",
+      "snapshot": "Cópia SFTP somente leitura · Pare as gravações antes de copiar",
+      "current": "Instrução atual",
+      "stop": "Parar",
+      "stopped": "Interrompido",
+      "busy": "Banco de dados ocupado",
+      "conflict": "Conflito de dados ou destino. Atualize e tente de novo.",
+      "discard": "Fechar e descartar alterações não salvas e transações não confirmadas?",
+      "empty": "Nenhum SQL para executar",
+      "finish_tx": "Confirme ou reverta a transação primeiro.",
+      "hex": "Digite pares de dígitos hexadecimais.",
+      "limit": "Limite de linhas ou tamanho atingido.",
+      "pending": "Confirme ou descarte as edições pendentes primeiro.",
+      "readonly": "É preciso acesso de gravação.",
+      "in_tx": "Em transação",
+      "rollback": "Reverter"
+    },
     "tab_title": "SQLite",
     "open_database": "Open SQLite Database",
     "empty_session": "No SQLite database loaded in this tab.",
@@ -1829,7 +1855,9 @@
       "committed": "Committed {{count}} change(s).",
       "insert_row": "Inserir linha",
       "stage_insert": "Preparar inserção",
-      "insert_empty_error": "Informe ao menos um valor de coluna para inserir uma linha"
+      "insert_empty_error": "Informe ao menos um valor de coluna para inserir uma linha",
+      "mode_auto": "Automático (em branco usa padrão)",
+      "mode_value": "Texto explícito (permite string vazia)"
     },
     "query": {
       "run": "Run",
@@ -1872,7 +1900,10 @@
       "path_placeholder": "/caminho/para/database.db",
       "path_required": "Selecione ou informe o caminho do arquivo SQLite",
       "read_only_label": "Abrir em modo somente leitura",
-      "read_only_hint": "Evita gravações acidentais por padrão; pode ser alterado para leitura/gravação na barra do workbench."
+      "read_only_hint": "Evita gravações acidentais por padrão; pode ser alterado para leitura/gravação na barra do workbench.",
+      "path_is_directory": "O caminho selecionado é um diretório, não um arquivo de banco de dados SQLite.",
+      "path_not_found": "Arquivo não encontrado. Selecione um existente ou use Novo banco de dados.",
+      "invalid_sqlite_file": "O arquivo selecionado não é um banco de dados SQLite 3 válido."
     }
   }
 }

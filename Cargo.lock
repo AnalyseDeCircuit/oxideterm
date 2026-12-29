@@ -7950,6 +7950,7 @@ dependencies = [
  "oxideterm-session-adapter",
  "oxideterm-settings",
  "oxideterm-settings-model",
+ "oxideterm-sqlite",
  "oxideterm-ssh",
  "oxideterm-terminal",
  "oxideterm-terminal-triggers",
@@ -9250,6 +9251,8 @@ name = "oxideterm-sqlite"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "futures",
+ "oxideterm-atomic-file",
  "rusqlite",
  "serde",
  "serde_json",

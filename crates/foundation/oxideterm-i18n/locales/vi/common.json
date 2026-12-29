@@ -1767,6 +1767,32 @@
     }
   },
   "sqlite": {
+    "work": {
+      "rerun_cell": "Truy vấn lại giá trị",
+      "all": "Toàn bộ bảng",
+      "filtered": "Tất cả hàng đã lọc",
+      "page": "Kết quả hiện tại",
+      "rerun": "Chạy lại truy vấn chỉ đọc và xuất tất cả",
+      "scope": "Xuất dữ liệu nào?",
+      "blob_in": "Nhập nhị phân",
+      "blob_out": "Xuất nhị phân",
+      "copy": "Lưu bản sao",
+      "snapshot": "Bản sao SFTP chỉ đọc · Dừng ghi từ xa trước khi sao chép",
+      "current": "Câu lệnh hiện tại",
+      "stop": "Dừng",
+      "stopped": "Đã dừng",
+      "busy": "Cơ sở dữ liệu đang bận",
+      "conflict": "Xung đột dữ liệu hoặc đích. Làm mới và thử lại.",
+      "discard": "Đóng và bỏ các thay đổi chưa lưu cùng giao dịch chưa xác nhận?",
+      "empty": "Không có SQL để chạy",
+      "finish_tx": "Hãy xác nhận hoặc hoàn tác giao dịch trước.",
+      "hex": "Nhập từng cặp chữ số thập lục phân.",
+      "limit": "Đã đạt giới hạn số hàng hoặc kích thước.",
+      "pending": "Hãy áp dụng hoặc bỏ các thay đổi đang chờ trước.",
+      "readonly": "Cần quyền ghi.",
+      "in_tx": "Đang trong giao dịch",
+      "rollback": "Hoàn tác"
+    },
     "tab_title": "SQLite",
     "open_database": "Open SQLite Database",
     "empty_session": "No SQLite database loaded in this tab.",
@@ -1810,7 +1836,9 @@
       "committed": "Committed {{count}} change(s).",
       "insert_row": "Chèn hàng",
       "stage_insert": "Tạm lưu chèn",
-      "insert_empty_error": "Nhập ít nhất một giá trị cột để chèn hàng mới"
+      "insert_empty_error": "Nhập ít nhất một giá trị cột để chèn hàng mới",
+      "mode_auto": "Tự động (để trống để dùng mặc định)",
+      "mode_value": "Văn bản tường minh (cho phép chuỗi rỗng)"
     },
     "query": {
       "run": "Run",
@@ -1853,7 +1881,10 @@
       "path_placeholder": "/path/to/database.db",
       "path_required": "Vui lòng chọn hoặc nhập đường dẫn tệp SQLite",
       "read_only_label": "Mở ở chế độ chỉ đọc",
-      "read_only_hint": "Tránh ghi nhầm mặc định; có thể chuyển sang đọc-ghi bất cứ lúc nào trên thanh công cụ."
+      "read_only_hint": "Tránh ghi nhầm mặc định; có thể chuyển sang đọc-ghi bất cứ lúc nào trên thanh công cụ.",
+      "path_is_directory": "Đường dẫn đã chọn là thư mục, không phải tệp cơ sở dữ liệu SQLite.",
+      "path_not_found": "Không tìm thấy tệp. Chọn tệp có sẵn hoặc tạo cơ sở dữ liệu mới.",
+      "invalid_sqlite_file": "Tệp đã chọn không phải là cơ sở dữ liệu SQLite 3 hợp lệ."
     }
   }
 }

@@ -33,6 +33,7 @@ pub struct DataGridView {
     focus_handle: FocusHandle,
     resizing_col: Option<usize>,
     thumb_drag: Option<(f32, f32)>,
+    show_footer: bool,
 }
 
 impl Focusable for DataGridView {
@@ -62,7 +63,13 @@ impl DataGridView {
             focus_handle: cx.focus_handle(),
             resizing_col: None,
             thumb_drag: None,
+            show_footer: true,
         }
+    }
+
+    pub fn with_footer(mut self, show: bool) -> Self {
+        self.show_footer = show;
+        self
     }
 
     pub fn update_definition(
@@ -1071,7 +1078,7 @@ impl Render for DataGridView {
                 state.viewport_width > 0.0 && state.max_scroll_x() > 0.0,
                 |el| el.child(self.horizontal_scrollbar(cx)),
             )
-            .child(self.footer(cx))
+            .when(self.show_footer, |el| el.child(self.footer(cx)))
             .child(self.viewport_probe(cx))
     }
 }

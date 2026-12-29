@@ -1767,6 +1767,32 @@
     }
   },
   "sqlite": {
+    "work": {
+      "rerun_cell": "重新查詢此值",
+      "all": "整張表",
+      "filtered": "篩選後的所有列",
+      "page": "目前結果",
+      "rerun": "重新執行唯讀查詢並匯出全部",
+      "scope": "要匯出哪些資料？",
+      "blob_in": "匯入二進位",
+      "blob_out": "匯出二進位",
+      "copy": "儲存副本",
+      "snapshot": "SFTP 唯讀副本 · 請在遠端停止寫入後複製",
+      "current": "目前陳述式",
+      "stop": "停止",
+      "stopped": "已停止",
+      "busy": "資料庫忙碌中",
+      "conflict": "資料或目標檔案有衝突，請重新整理後再試。",
+      "discard": "關閉並捨棄未儲存的內容和未提交的交易？",
+      "empty": "沒有可執行的 SQL",
+      "finish_tx": "請先提交或回復目前的交易。",
+      "hex": "請輸入成對的十六進位數字。",
+      "limit": "已達列數或大小上限。",
+      "pending": "請先提交或捨棄待處理的編輯。",
+      "readonly": "此操作需要寫入權限。",
+      "in_tx": "交易中",
+      "rollback": "復原"
+    },
     "tab_title": "SQLite",
     "open_database": "開啟 SQLite 資料庫",
     "empty_session": "目前分頁未載入 SQLite 資料庫。",
@@ -1810,7 +1836,9 @@
       "committed": "已提交 {{count}} 處變更。",
       "insert_row": "插入列",
       "stage_insert": "暫存插入",
-      "insert_empty_error": "請至少填寫一個欄位值再插入新列"
+      "insert_empty_error": "請至少填寫一個欄位值再插入新列",
+      "mode_auto": "自動（留空使用預設值）",
+      "mode_value": "明確文字（允許空字串）"
     },
     "query": {
       "run": "執行",
@@ -1853,7 +1881,10 @@
       "path_placeholder": "/path/to/database.db",
       "path_required": "請選擇或輸入 SQLite 資料庫檔案路徑",
       "read_only_label": "預設以唯讀模式開啟",
-      "read_only_hint": "防止誤寫入，開啟後可隨時在工作台頂欄切換為讀寫模式。"
+      "read_only_hint": "防止誤寫入，開啟後可隨時在工作台頂欄切換為讀寫模式。",
+      "path_is_directory": "所選路徑是資料夾，不是 SQLite 資料庫檔案。",
+      "path_not_found": "檔案不存在。請選擇現有檔案或使用「新增資料庫」。",
+      "invalid_sqlite_file": "所選檔案不是有效的 SQLite 3 資料庫。"
     }
   }
 }

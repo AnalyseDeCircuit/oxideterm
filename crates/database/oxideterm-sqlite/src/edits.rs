@@ -1,180 +1,296 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::engine::{SqliteDatabase, SqliteOpenMode};
-use crate::model::SqliteValue;
-use crate::query::quote_sqlite_ident;
-use anyhow::{Result, bail};
-use rusqlite::types::Value as SqlParam;
-use std::collections::BTreeSet;
+use crate::{
+    RowIdentity, SqliteDatabase, SqliteOpenMode, SqliteValue,
+    query::{qualified, quote_sqlite_ident as ident},
+};
+use anyhow::{Result, ensure};
+use rusqlite::{Connection, TransactionBehavior, params_from_iter, types::Value};
+use std::{collections::BTreeMap, sync::Arc};
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct PendingCellUpdate {
-    pub rowid: i64,
-    pub column: String,
-    pub value: SqliteValue,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct PendingRowInsert {
-    pub columns: Vec<String>,
-    pub values: Vec<SqliteValue>,
-}
-
-/// Staged table mutations accumulated before explicit atomic commit.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct PendingEditBatch {
-    pub updates: Vec<PendingCellUpdate>,
-    pub inserts: Vec<PendingRowInsert>,
-    pub deletes: BTreeSet<i64>,
+    rows: Vec<PendingRow>,
+    inserts: Vec<(Vec<String>, Vec<SqliteValue>)>,
+    schema: Option<i64>,
+}
+#[derive(Clone, Debug)]
+struct PendingRow {
+    identity: Arc<RowIdentity>,
+    changes: BTreeMap<String, SqliteValue>,
+    delete: bool,
 }
 
 impl PendingEditBatch {
     pub fn is_empty(&self) -> bool {
-        self.updates.is_empty() && self.inserts.is_empty() && self.deletes.is_empty()
+        self.rows.is_empty() && self.inserts.is_empty()
     }
-
     pub fn change_count(&self) -> usize {
-        self.updates.len() + self.inserts.len() + self.deletes.len()
+        self.inserts.len()
+            + self
+                .rows
+                .iter()
+                .map(|r| if r.delete { 1 } else { r.changes.len() })
+                .sum::<usize>()
     }
-
-    pub fn stage_cell_update(&mut self, rowid: i64, column: String, value: SqliteValue) {
-        if let Some(existing) = self
-            .updates
-            .iter_mut()
-            .find(|u| u.rowid == rowid && u.column == column)
-        {
-            existing.value = value;
-        } else {
-            self.updates.push(PendingCellUpdate {
-                rowid,
-                column,
-                value,
-            });
-        }
-    }
-
-    pub fn toggle_delete_row(&mut self, rowid: i64) {
-        if !self.deletes.remove(&rowid) {
-            self.deletes.insert(rowid);
-        }
-    }
-
-    pub fn stage_insert(&mut self, columns: Vec<String>, values: Vec<SqliteValue>) {
-        self.inserts.push(PendingRowInsert { columns, values });
-    }
-
     pub fn clear(&mut self) {
-        self.updates.clear();
-        self.inserts.clear();
-        self.deletes.clear();
+        *self = Self::default();
+    }
+    pub fn deleted(&self, key: &RowIdentity) -> bool {
+        self.rows
+            .iter()
+            .any(|r| r.identity.same_key(key) && r.delete)
+    }
+    pub fn update_for(&self, key: &RowIdentity, column: &str) -> Option<&SqliteValue> {
+        self.rows
+            .iter()
+            .find(|r| r.identity.same_key(key))?
+            .changes
+            .get(column)
+    }
+    fn row(&mut self, identity: Arc<RowIdentity>) -> &mut PendingRow {
+        if let Some(i) = self
+            .rows
+            .iter()
+            .position(|r| r.identity.same_key(&identity))
+        {
+            return &mut self.rows[i];
+        }
+        self.rows.push(PendingRow {
+            identity,
+            delete: false,
+            changes: Default::default(),
+        });
+        self.rows.last_mut().unwrap()
+    }
+    pub fn stage_cell_update(&mut self, key: Arc<RowIdentity>, column: String, value: SqliteValue) {
+        self.row(key).changes.insert(column, value);
+    }
+    pub fn toggle_delete_row(&mut self, key: Arc<RowIdentity>) {
+        let row = self.row(key);
+        row.delete = !row.delete;
+        self.rows.retain(|r| r.delete || !r.changes.is_empty());
+    }
+    pub fn stage_insert(&mut self, columns: Vec<String>, values: Vec<SqliteValue>, schema: i64) {
+        self.schema.get_or_insert(schema);
+        self.inserts.push((columns, values));
     }
 
+    // A single builder keeps the displayed SQL and bound mutations in lockstep.
+    fn statements(
+        &self,
+        table: &str,
+        preview: bool,
+    ) -> Vec<(String, Vec<&SqliteValue>, Option<&PendingRow>)> {
+        let table = qualified(table);
+        let mut list = Vec::new();
+        for row in &self.rows {
+            let mut args = Vec::new();
+            let action = if row.delete {
+                format!("DELETE FROM {table}")
+            } else {
+                let assignments = row
+                    .changes
+                    .iter()
+                    .map(|(k, v)| {
+                        args.push(v);
+                        format!("{} = {}", ident(k), param(v, preview))
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("UPDATE {table} SET {assignments}")
+            };
+            let filter = row.identity.condition(preview, &mut args);
+            list.push((format!("{action} WHERE {filter}"), args, Some(row)));
+        }
+        for (cols, values) in &self.inserts {
+            let tail = if cols.is_empty() {
+                "DEFAULT VALUES".into()
+            } else {
+                let names = cols.iter().map(|c| ident(c)).collect::<Vec<_>>().join(", ");
+                let placeholders = values
+                    .iter()
+                    .map(|v| param(v, preview))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("({names}) VALUES ({placeholders})")
+            };
+            list.push((
+                format!("INSERT INTO {table} {tail}"),
+                values.iter().collect(),
+                None,
+            ));
+        }
+        list
+    }
     pub fn preview_sql(&self, table: &str) -> String {
         if self.is_empty() {
             return String::new();
         }
-        let quoted_table = quote_sqlite_ident(table);
-        let mut lines = vec!["BEGIN TRANSACTION;".to_string()];
-        for update in &self.updates {
-            if self.deletes.contains(&update.rowid) {
-                continue;
-            }
-            lines.push(format!(
-                "UPDATE {quoted_table} SET {} = {} WHERE _rowid_ = {};",
-                quote_sqlite_ident(&update.column),
-                update.value.sql_literal(),
-                update.rowid
-            ));
+        let mut sql = "BEGIN IMMEDIATE;\n".to_owned();
+        for (line, _, _) in self.statements(table, true) {
+            sql.push_str(&line);
+            sql.push_str(";\n");
         }
-        for insert in &self.inserts {
-            let cols = insert
-                .columns
-                .iter()
-                .map(|c| quote_sqlite_ident(c))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let vals = insert
-                .values
-                .iter()
-                .map(SqliteValue::sql_literal)
-                .collect::<Vec<_>>()
-                .join(", ");
-            lines.push(format!(
-                "INSERT INTO {quoted_table} ({cols}) VALUES ({vals});"
-            ));
-        }
-        for &rowid in &self.deletes {
-            lines.push(format!(
-                "DELETE FROM {quoted_table} WHERE _rowid_ = {rowid};"
-            ));
-        }
-        lines.push("COMMIT;".to_string());
-        lines.join("\n")
+        sql.push_str("COMMIT;");
+        sql
     }
 }
 
-fn to_sql_param(value: &SqliteValue) -> SqlParam {
-    match value {
-        SqliteValue::Null => SqlParam::Null,
-        SqliteValue::Integer(v) => SqlParam::Integer(*v),
-        SqliteValue::Real(v) => SqlParam::Real(*v),
-        SqliteValue::Text(v) => SqlParam::Text(v.clone()),
-        SqliteValue::Blob(v) => SqlParam::Blob(v.clone()),
+fn param(value: &SqliteValue, preview: bool) -> String {
+    if preview {
+        value.sql_literal()
+    } else {
+        "?".into()
+    }
+}
+
+fn bind(value: &SqliteValue) -> Result<Value> {
+    Ok(match value {
+        SqliteValue::Null => Value::Null,
+        SqliteValue::Integer(v) => Value::Integer(*v),
+        SqliteValue::Real(v) => Value::Real(*v),
+        SqliteValue::Text(v) => Value::Text(v.clone()),
+        SqliteValue::Blob(v) => Value::Blob(v.clone()),
+        SqliteValue::Deferred { .. } => anyhow::bail!("sqlite.work.limit"),
+    })
+}
+
+impl RowIdentity {
+    fn condition<'a>(&'a self, preview: bool, args: &mut Vec<&'a SqliteValue>) -> String {
+        self.keys
+            .iter()
+            .map(|(k, v)| {
+                args.push(v);
+                format!("{} = {}", ident(k), param(v, preview))
+            })
+            .collect::<Vec<_>>()
+            .join(" AND ")
+    }
+    fn fetch(&self, conn: &Connection) -> Result<Vec<SqliteValue>> {
+        let mut args = Vec::new();
+        let sql = format!(
+            "SELECT * FROM {} WHERE {}",
+            qualified(&self.table.name),
+            self.condition(false, &mut args)
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let len = stmt.column_count();
+        let params = args.into_iter().map(bind).collect::<Result<Vec<_>>>()?;
+        let mut cursor = stmt.query(params_from_iter(params))?;
+        let row = cursor
+            .next()?
+            .ok_or_else(|| anyhow::anyhow!("sqlite.work.conflict"))?;
+        let mut out = Vec::with_capacity(len);
+        for i in 0..len {
+            let v = row.get_ref(i)?;
+            if let rusqlite::types::ValueRef::Text(bytes) = v {
+                std::str::from_utf8(bytes)?;
+            }
+            out.push(SqliteValue::from_value_ref(v));
+        }
+        ensure!(cursor.next()?.is_none(), "sqlite.work.conflict");
+        Ok(out)
     }
 }
 
 impl SqliteDatabase {
+    pub fn read_cell(&self, key: &RowIdentity, index: usize) -> Result<SqliteValue> {
+        let read = if self.in_transaction() {
+            None
+        } else {
+            Some(self.conn().unchecked_transaction()?)
+        };
+        ensure!(
+            self.table_structure(&key.table.name)?.schema_version == key.table.schema_version
+                && self.data_version()? == key.version,
+            "sqlite.work.conflict"
+        );
+        let mut row = key.fetch(self.conn())?;
+        ensure!(index < row.len(), "sqlite.work.conflict");
+        if let Some(tx) = read {
+            tx.commit()?;
+        }
+        Ok(row.swap_remove(index))
+    }
+
     pub fn commit_edits(&mut self, table: &str, batch: &PendingEditBatch) -> Result<usize> {
         if batch.is_empty() {
             return Ok(0);
         }
-        if self.mode() == SqliteOpenMode::ReadOnly {
-            bail!("Database is open in read-only mode; switch to read-write to commit changes");
-        }
-        let quoted_table = quote_sqlite_ident(table);
-        let tx = self.conn_mut().transaction()?;
-        let mut affected = 0usize;
-
-        for update in &batch.updates {
-            if batch.deletes.contains(&update.rowid) {
-                continue;
+        ensure!(
+            self.mode() == SqliteOpenMode::ReadWrite,
+            "sqlite.work.readonly"
+        );
+        ensure!(!self.in_transaction(), "sqlite.work.finish_tx");
+        let structure = self.table_structure(table)?;
+        ensure!(!structure.is_view, "sqlite.work.readonly");
+        let tx = self
+            .conn_mut()
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let schema: i64 = tx.query_row("PRAGMA main.schema_version", [], |r| r.get(0))?;
+        ensure!(
+            schema == structure.schema_version && batch.schema.is_none_or(|s| s == schema),
+            "sqlite.work.conflict"
+        );
+        let mut affected = 0;
+        for (sql, params, edit) in batch.statements(table, false) {
+            if let Some(row) = edit {
+                let key = &row.identity;
+                ensure!(
+                    key.table.name == table && key.table.schema_version == schema,
+                    "sqlite.work.conflict"
+                );
+                let live = key.fetch(&tx)?;
+                ensure!(
+                    live.len() == key.original.len() && live.len() == structure.columns.len(),
+                    "sqlite.work.conflict"
+                );
+                // DELETE consumes all columns. For a declared key an independent
+                // edit to a different column can be kept without overwriting it.
+                // Deferred columns compare storage class and byte length so editing
+                // a sibling column on a row with a large BLOB/TEXT still works.
+                for (i, column) in structure.columns.iter().enumerate() {
+                    if row.delete
+                        || key
+                            .keys
+                            .first()
+                            .is_some_and(|(k, _)| Some(k) == structure.rowid_alias.as_ref())
+                        || column.primary_key > 0
+                        || row.changes.contains_key(&column.name)
+                    {
+                        let matches = match &key.original[i] {
+                            SqliteValue::Deferred { bytes, blob } => {
+                                matches!(live[i], SqliteValue::Blob(_)) == *blob
+                                    && matches!(
+                                        live[i],
+                                        SqliteValue::Text(_) | SqliteValue::Blob(_)
+                                    )
+                                    && live[i].byte_len() == *bytes
+                            }
+                            original => live[i] == *original,
+                        };
+                        ensure!(matches, "sqlite.work.conflict");
+                    }
+                }
+                ensure!(
+                    row.changes
+                        .iter()
+                        .all(|(col, v)| key.editable(col)
+                            && !matches!(v, SqliteValue::Deferred { .. })),
+                    "sqlite.work.readonly"
+                );
             }
-            let sql = format!(
-                "UPDATE {quoted_table} SET {} = ?1 WHERE _rowid_ = ?2",
-                quote_sqlite_ident(&update.column)
+            let args = params.into_iter().map(bind).collect::<Result<Vec<_>>>()?;
+            ensure!(
+                tx.execute(&sql, params_from_iter(args))? == 1,
+                "sqlite.work.conflict"
             );
-            affected += tx.execute(
-                &sql,
-                rusqlite::params![to_sql_param(&update.value), update.rowid],
-            )?;
+            affected += 1;
         }
-
-        for insert in &batch.inserts {
-            if insert.columns.is_empty() || insert.columns.len() != insert.values.len() {
-                bail!("Invalid staged row insert column/value count");
-            }
-            let cols = insert
-                .columns
-                .iter()
-                .map(|c| quote_sqlite_ident(c))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let placeholders = (1..=insert.values.len())
-                .map(|i| format!("?{i}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let sql = format!("INSERT INTO {quoted_table} ({cols}) VALUES ({placeholders})");
-            let params: Vec<SqlParam> = insert.values.iter().map(to_sql_param).collect();
-            affected += tx.execute(&sql, rusqlite::params_from_iter(params))?;
-        }
-
-        for &rowid in &batch.deletes {
-            let sql = format!("DELETE FROM {quoted_table} WHERE _rowid_ = ?1");
-            affected += tx.execute(&sql, [rowid])?;
-        }
-
         tx.commit()?;
+        self.invalidate();
         Ok(affected)
     }
 }

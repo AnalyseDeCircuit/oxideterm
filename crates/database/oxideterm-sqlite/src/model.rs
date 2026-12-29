@@ -3,7 +3,7 @@
 
 use rusqlite::types::ValueRef;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 /// Typed SQLite value preserving exact storage class without lossy JSON coercion.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -13,6 +13,7 @@ pub enum SqliteValue {
     Real(f64),
     Text(String),
     Blob(Vec<u8>),
+    Deferred { bytes: usize, blob: bool },
 }
 
 impl SqliteValue {
@@ -33,7 +34,8 @@ impl SqliteValue {
             Self::Real(_) => "REAL",
             Self::Text(text) if looks_like_json(text) => "JSON",
             Self::Text(_) => "TEXT",
-            Self::Blob(_) => "BLOB",
+            Self::Blob(_) | Self::Deferred { blob: true, .. } => "BLOB",
+            Self::Deferred { .. } => "TEXT",
         }
     }
 
@@ -43,6 +45,7 @@ impl SqliteValue {
             Self::Integer(_) | Self::Real(_) => 8,
             Self::Text(text) => text.len(),
             Self::Blob(bytes) => bytes.len(),
+            Self::Deferred { bytes, .. } => *bytes,
         }
     }
 
@@ -53,11 +56,13 @@ impl SqliteValue {
             Self::Real(v) => v.to_string(),
             Self::Text(text) => text.clone(),
             Self::Blob(bytes) => format_bytes_hex(bytes),
+            Self::Deferred { bytes, .. } => format!("⟨{} · {bytes} B⟩", self.type_name()),
         }
     }
 
     pub fn sql_literal(&self) -> String {
         match self {
+            Self::Deferred { .. } => "/* … */".to_string(),
             Self::Null => "NULL".to_string(),
             Self::Integer(v) => v.to_string(),
             Self::Real(v) => {
@@ -103,6 +108,7 @@ pub fn format_value_pretty_json(value: &SqliteValue) -> String {
 
 pub fn format_value_hex(value: &SqliteValue) -> String {
     match value {
+        SqliteValue::Deferred { .. } => value.display_raw(),
         SqliteValue::Null => "NULL".to_string(),
         SqliteValue::Blob(bytes) => format_bytes_hex(bytes),
         SqliteValue::Text(text) => format_bytes_hex(text.as_bytes()),
@@ -180,6 +186,7 @@ pub struct SqliteColumnInfo {
     pub not_null: bool,
     pub default_value: Option<String>,
     pub primary_key: i64,
+    pub generated: bool,
     pub foreign_key: Option<String>,
 }
 
@@ -207,8 +214,9 @@ pub struct SqliteForeignKeyInfo {
 pub struct SqliteTableStructure {
     pub name: String,
     pub is_view: bool,
-    pub has_rowid: bool,
-    pub row_count: u64,
+    pub rowid_alias: Option<String>,
+    pub key_columns: Vec<String>,
+    pub schema_version: i64,
     pub columns: Vec<SqliteColumnInfo>,
     pub indexes: Vec<SqliteIndexInfo>,
     pub foreign_keys: Vec<SqliteForeignKeyInfo>,
@@ -254,13 +262,32 @@ pub struct SqliteTableBrowseRequest {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct RowIdentity {
+    pub(crate) table: Arc<SqliteTableStructure>,
+    pub(crate) keys: Vec<(String, SqliteValue)>,
+    pub(crate) original: Arc<[SqliteValue]>,
+    pub(crate) version: (i64, u64),
+}
+
+impl RowIdentity {
+    pub fn same_key(&self, other: &Self) -> bool {
+        self.table.name == other.table.name && self.keys == other.keys
+    }
+    pub fn editable(&self, column: &str) -> bool {
+        self.table
+            .columns
+            .iter()
+            .any(|c| c.name == column && !c.generated)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct SqliteResultSet {
+    pub rerun_sql: Option<String>,
     pub columns: Vec<String>,
     pub column_types: Vec<Option<String>>,
-    pub rows: Vec<Vec<SqliteValue>>,
-    /// When browsing a table with an implicit or explicit rowid, stores each row's `_rowid_`
-    /// so inline cell edits and deletes target the exact row safely.
-    pub rowids: Vec<Option<i64>>,
+    pub rows: Vec<Arc<[SqliteValue]>>,
+    pub identities: Vec<Option<Arc<RowIdentity>>>,
     pub total_rows: Option<u64>,
     pub duration_ms: f64,
     pub truncated: bool,
@@ -275,7 +302,8 @@ pub struct SqliteExplainRow {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SqliteQueryOutcome {
-    pub result_set: Option<SqliteResultSet>,
+    pub results: Vec<SqliteResultSet>,
+    pub changed: bool,
     pub rows_affected: usize,
     pub statements_executed: usize,
     pub duration_ms: f64,

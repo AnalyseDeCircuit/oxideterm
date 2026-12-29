@@ -1767,6 +1767,32 @@
     }
   },
   "sqlite": {
+    "work": {
+      "rerun_cell": "Kueri ulang nilai",
+      "all": "Seluruh tabel",
+      "filtered": "Semua baris tersaring",
+      "page": "Hasil saat ini",
+      "rerun": "Jalankan ulang kueri baca dan ekspor semua",
+      "scope": "Data mana yang akan diekspor?",
+      "blob_in": "Impor biner",
+      "blob_out": "Ekspor biner",
+      "copy": "Simpan salinan",
+      "snapshot": "Salinan SFTP hanya baca · Hentikan penulisan sebelum menyalin",
+      "current": "Pernyataan aktif",
+      "stop": "Hentikan",
+      "stopped": "Dihentikan",
+      "busy": "Basis data sibuk",
+      "conflict": "Konflik data atau tujuan. Segarkan dan coba lagi.",
+      "discard": "Tutup dan buang perubahan yang belum disimpan serta transaksi yang belum dikomit?",
+      "empty": "Tidak ada SQL untuk dijalankan",
+      "finish_tx": "Komit atau batalkan transaksi dahulu.",
+      "hex": "Masukkan pasangan digit heksadesimal.",
+      "limit": "Batas baris atau ukuran tercapai.",
+      "pending": "Komit atau buang perubahan tertunda dahulu.",
+      "readonly": "Akses tulis diperlukan.",
+      "in_tx": "Dalam transaksi",
+      "rollback": "Rollback"
+    },
     "tab_title": "SQLite",
     "open_database": "Open SQLite Database",
     "empty_session": "No SQLite database loaded in this tab.",
@@ -1810,7 +1836,9 @@
       "committed": "Committed {{count}} change(s).",
       "insert_row": "Sisipkan Baris",
       "stage_insert": "Siapkan Penyisipan",
-      "insert_empty_error": "Masukkan minimal satu nilai kolom untuk menyisipkan baris"
+      "insert_empty_error": "Masukkan minimal satu nilai kolom untuk menyisipkan baris",
+      "mode_auto": "Otomatis (kosong menggunakan nilai bawaan)",
+      "mode_value": "Teks eksplisit (mengizinkan string kosong)"
     },
     "query": {
       "run": "Run",
@@ -1853,7 +1881,10 @@
       "path_placeholder": "/path/to/database.db",
       "path_required": "Pilih atau masukkan jalur file database SQLite",
       "read_only_label": "Buka dalam Mode Hanya-Baca",
-      "read_only_hint": "Mencegah penulisan tidak sengaja; dapat dialihkan ke Baca-Tulis kapan saja di bilah alat."
+      "read_only_hint": "Mencegah penulisan tidak sengaja; dapat dialihkan ke Baca-Tulis kapan saja di bilah alat.",
+      "path_is_directory": "Jalur yang dipilih adalah direktori, bukan file basis data SQLite.",
+      "path_not_found": "Berkas tidak ditemukan. Pilih berkas yang ada atau buat basis data baru.",
+      "invalid_sqlite_file": "File yang dipilih bukan basis data SQLite 3 yang valid."
     }
   }
 }

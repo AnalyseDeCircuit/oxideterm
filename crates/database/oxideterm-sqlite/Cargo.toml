@@ -9,6 +9,8 @@ version = "0.1.0"
 
 [dependencies]
 anyhow.workspace = true
-rusqlite = { version = "0.37", features = ["bundled", "column_decltype"] }
+rusqlite = { version = "0.37", features = ["bundled", "column_decltype", "hooks", "limits"] }
+futures.workspace = true
+oxideterm-atomic-file.workspace = true
 serde.workspace = true
 serde_json.workspace = true
