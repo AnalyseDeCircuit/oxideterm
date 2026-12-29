@@ -116,6 +116,7 @@ impl ConnectionStore {
 
         let mut store = Self {
             revision,
+            staged_edits: None,
             path,
             data: StoreSnapshot(loaded.data.into()),
             storage_format: loaded.format,
@@ -333,6 +334,7 @@ impl ConnectionStore {
         Box::new(Self {
             data: StoreSnapshot(data.into()),
             revision: self.revision.clone(),
+            staged_edits: None,
             path: self.path.clone(),
             storage_format: self.storage_format,
             keychain: self.keychain.clone(),
@@ -342,6 +344,17 @@ impl ConnectionStore {
     }
 
     pub fn save(&self) -> Result<()> {
+        if self.staged_edits.is_some() {
+            return Ok(());
+        }
+        self.publish_catalog()?
+            .into_result()
+            .context("Failed to sync connection store directory")
+    }
+
+    fn publish_catalog(&self) -> Result<oxideterm_atomic_file::Published> {
+        use std::io::Write as _;
+
         self.revision.invalidate_catalog();
         let generation = self.revision.gate.lock();
         if generation.get() != self.revision.observed() {
@@ -359,15 +372,18 @@ impl ConnectionStore {
             &self.data,
             self.storage_format,
         )?);
-        if let Err(error) = atomic_write_file(&self.path, &data) {
+        let published = oxideterm_atomic_file::publish_stream(&self.path, |file| {
+            file.write_all(&data)?;
+            fail_before_atomic_replace_for_tests()
+        })
+        .inspect_err(|error| {
             tracing::warn!(
                 path = %self.path.display(),
                 error = %format!("{error:#}"),
                 "failed to replace connection store file"
             );
-            return Err(error)
-                .with_context(|| format!("failed to replace {}", self.path.display()));
-        }
+        })
+        .with_context(|| format!("failed to replace {}", self.path.display()))?;
         generation.observe_file(Some(&data));
         if !self.data.managed_ssh_keys.is_empty()
             && validate_connection_store_version(&self.data).is_ok()
@@ -380,7 +396,7 @@ impl ConnectionStore {
             connections = self.data.connections.len(),
             "saved connection store"
         );
-        Ok(())
+        Ok(published)
     }
 
     fn data_dir(&self) -> Result<&Path> {
@@ -446,6 +462,9 @@ impl ConnectionStore {
     }
 
     fn retry_persisted_keychain_cleanup(&mut self) -> Result<()> {
+        if self.staged_edits.is_some() {
+            return Ok(());
+        }
         if self.cleanup_queued_keychain_entries() {
             self.save()?;
         }
@@ -749,7 +768,7 @@ impl ConnectionStore {
                 .iter()
                 .filter(|keychain_id| !next_keychain_ids.contains(*keychain_id))
             {
-                let _ = self.keychain.delete(keychain_id);
+                self.retire_profile_secret(keychain_id);
             }
             Ok((
                 ConnectionInfo::from(self.get(&id).expect("connection saved")),
@@ -2512,7 +2531,7 @@ impl ConnectionStore {
                 .iter()
                 .filter(|keychain_id| !next_keychain_ids.contains(*keychain_id))
             {
-                let _ = self.keychain.delete(stale_keychain_id);
+                self.retire_profile_secret(stale_keychain_id);
             }
             Ok((
                 profile,
@@ -3150,7 +3169,7 @@ impl ConnectionStore {
                 .iter()
                 .filter(|keychain_id| !next_keychain_ids.contains(*keychain_id))
             {
-                let _ = self.keychain.delete(stale_keychain_id);
+                self.retire_profile_secret(stale_keychain_id);
             }
             Ok((
                 profile,
@@ -3354,7 +3373,11 @@ impl ConnectionStore {
                 (request.credential.as_ref(), credential_ref.as_deref())
             {
                 // Validation runs first; only the protected backend receives a valid asset's secret.
-                self.keychain.store(reference, credential)?;
+                let fresh = self.write_profile_secret(reference.to_owned(), credential, || {
+                    remote_desktop_credential_ref(&Uuid::new_v4().to_string())
+                })?;
+                profile.credential_ref = Some(fresh.clone());
+                credential_ref = Some(fresh);
             }
 
             if let Some(existing) = self
@@ -3541,6 +3564,10 @@ impl ConnectionStore {
     }
 
     fn delete_or_queue_connection_keychain_entry(&mut self, reference: String) -> Result<()> {
+        if self.staged_edits.is_some() {
+            self.data.pending_keychain_cleanup.push(reference);
+            return Ok(());
+        }
         if self.keychain.delete(&reference).is_err()
             && !self.data.pending_keychain_cleanup.contains(&reference)
         {
@@ -4822,7 +4849,11 @@ impl ConnectionStore {
                     let keychain_id = existing_password_keychain_id(existing_auth)
                         .or(keychain_id)
                         .unwrap_or_else(new_password_keychain_id);
-                    self.keychain.store(&keychain_id, &password)?;
+                    let keychain_id = self.write_profile_secret(
+                        keychain_id,
+                        &password,
+                        new_password_keychain_id,
+                    )?;
                     Ok((
                         SavedAuth::Password {
                             empty_password: false,
@@ -4855,7 +4886,11 @@ impl ConnectionStore {
                     let keychain_id = retained_id
                         .or(passphrase_keychain_id)
                         .unwrap_or_else(new_key_passphrase_keychain_id);
-                    self.keychain.store(&keychain_id, &passphrase)?;
+                    let keychain_id = self.write_profile_secret(
+                        keychain_id,
+                        &passphrase,
+                        new_key_passphrase_keychain_id,
+                    )?;
                     Ok((
                         SavedAuth::Key {
                             key_path,
@@ -4903,7 +4938,11 @@ impl ConnectionStore {
                     let keychain_id = retained_id
                         .or(passphrase_keychain_id)
                         .unwrap_or_else(new_key_passphrase_keychain_id);
-                    self.keychain.store(&keychain_id, &passphrase)?;
+                    let keychain_id = self.write_profile_secret(
+                        keychain_id,
+                        &passphrase,
+                        new_key_passphrase_keychain_id,
+                    )?;
                     Ok((
                         SavedAuth::Certificate {
                             key_path,
@@ -4951,7 +4990,11 @@ impl ConnectionStore {
                     let keychain_id = retained_id
                         .or(passphrase_keychain_id)
                         .unwrap_or_else(new_key_passphrase_keychain_id);
-                    self.keychain.store(&keychain_id, &passphrase)?;
+                    let keychain_id = self.write_profile_secret(
+                        keychain_id,
+                        &passphrase,
+                        new_key_passphrase_keychain_id,
+                    )?;
                     Ok((
                         SavedAuth::ManagedKey {
                             key_id,
@@ -5079,7 +5122,11 @@ impl ConnectionStore {
                     let keychain_id = existing_upstream_proxy_password_keychain_id(existing_policy)
                         .or(keychain_id)
                         .unwrap_or_else(new_upstream_proxy_password_keychain_id);
-                    self.keychain.store(&keychain_id, &password)?;
+                    let keychain_id = self.write_profile_secret(
+                        keychain_id,
+                        &password,
+                        new_upstream_proxy_password_keychain_id,
+                    )?;
                     Ok((
                         SavedUpstreamProxyAuth::Password {
                             username,
@@ -5114,7 +5161,11 @@ impl ConnectionStore {
             let keychain_id = existing_proxy_command_keychain_id(existing_command)
                 .or(command.keychain_id)
                 .unwrap_or_else(new_proxy_command_keychain_id);
-            self.keychain.store(&keychain_id, &plaintext_command)?;
+            let keychain_id = self.write_profile_secret(
+                keychain_id,
+                &plaintext_command,
+                new_proxy_command_keychain_id,
+            )?;
             return Ok((
                 Some(SavedProxyCommand {
                     keychain_id: Some(keychain_id),

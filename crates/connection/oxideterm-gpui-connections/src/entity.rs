@@ -894,6 +894,9 @@ impl ConnectionFlowEntity {
     }
 
     pub(crate) fn clear_form_after_submit(&mut self, cx: &mut Context<Self>) {
+        if self.form.staging_profile {
+            return;
+        }
         let was_open = self.form.form.is_some();
         self.form.clear();
         if was_open {

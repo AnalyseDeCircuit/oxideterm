@@ -72,6 +72,8 @@ impl PluginWorkspaceEntity {
             return None;
         }
         Some(PluginConnectionForm {
+            batch: None,
+            failed_target: None,
             profile,
             definition,
             error: false,
@@ -192,6 +194,201 @@ impl PluginConnectionForm {
                 },
             );
         }
+        if let Some(batch) = &self.batch {
+            fn mask(
+                controls: &mut [plugin_host::NativePluginDeclarativeUiControl],
+                section: &str,
+                batch: &PluginBatch,
+                hint: &str,
+            ) {
+                for control in controls {
+                    if control.kind != "password"
+                        && control
+                            .id
+                            .as_ref()
+                            .is_some_and(|id| batch.mixed.contains(&format!("{section}/{id}")))
+                    {
+                        control.value = None;
+                        control.placeholder = Some(hint.to_owned());
+                    }
+                    mask(&mut control.children, section, batch, hint);
+                }
+            }
+            for section in &mut schema.sections {
+                mask(
+                    &mut section.controls,
+                    &section.id,
+                    batch,
+                    &i18n.t("sessionManager.batch.mixed"),
+                );
+            }
+        }
         Some(schema)
+    }
+}
+
+impl PluginConnectionForm {
+    pub fn begin_batch(&mut self, store: &ConnectionStore, ids: &[String]) -> bool {
+        let Some(originals) = ids
+            .iter()
+            .map(|id| {
+                store
+                    .plugin_profiles()
+                    .iter()
+                    .find(|p| {
+                        &p.id == id
+                            && p.plugin_id == self.profile.plugin_id
+                            && p.type_id == self.profile.type_id
+                    })
+                    .cloned()
+            })
+            .collect::<Option<Vec<_>>>()
+        else {
+            return false;
+        };
+        let mut mixed = std::collections::BTreeSet::new();
+        for profile in &originals {
+            if self.profile.name != profile.name {
+                mixed.insert("__profile/name".to_owned());
+            }
+            if self.profile.group != profile.group {
+                mixed.insert("__profile/group".to_owned());
+            }
+            for key in self.profile.config.keys().chain(profile.config.keys()) {
+                if self.profile.config.get(key) != profile.config.get(key) {
+                    mixed.insert(key.clone());
+                }
+            }
+        }
+        self.batch = Some(Arc::new(PluginBatch { originals, mixed }));
+        true
+    }
+}
+
+impl PluginWorkspaceEntity {
+    pub fn batch_dirty(&self) -> bool {
+        self.connections
+            .form
+            .as_ref()
+            .is_some_and(|f| !self.ui_state().connection_changes(&f.profile.id).is_empty())
+    }
+
+    // Ok(false) requests confirmation before dropping a credential. No
+    // store guard is kept by the caller while the prompt is visible.
+    pub fn save_plugin_batch(
+        &self,
+        store: &mut ConnectionStore,
+        confirmed: bool,
+    ) -> Result<bool, String> {
+        let form = self.connections.form.as_ref().ok_or_else(String::new)?;
+        let batch = form.batch.as_ref().ok_or_else(String::new)?;
+        let current = self.connection_form(
+            store,
+            &form.profile.plugin_id,
+            &form.profile.type_id,
+            Some(form.profile.id.clone()),
+        );
+        if current
+            .as_ref()
+            .and_then(|f| f.definition.as_ref())
+            .map(|d| &d.form)
+            != form.definition.as_ref().map(|d| &d.form)
+        {
+            return Err(form.profile.name.clone());
+        }
+        let changes = self.ui_state().connection_changes(&form.profile.id);
+        let (values, mut secrets) = self
+            .ui_state()
+            .connection_values(&form.profile.plugin_id, &form.profile.id);
+        secrets.retain(|key, value| changes.contains(key) && !value.is_empty());
+        let clear = values
+            .get("__profile/clearCredentials")
+            .and_then(|v| v.as_bool())
+            == Some(true);
+        let mut failed = None;
+        let mut removes = false;
+        let committed = store.edit_profiles(|candidate| {
+            let mut any = false;
+            for before in &batch.originals {
+                failed = Some(before.name.clone());
+                let Some(old) = candidate
+                    .plugin_profiles()
+                    .iter()
+                    .find(|p| p.id == before.id)
+                else {
+                    return Ok(false);
+                };
+                if old.plugin_id != before.plugin_id
+                    || old.type_id != before.type_id
+                    || clear && before.credential_refs != old.credential_refs
+                    || secrets
+                        .keys()
+                        .any(|key| before.credential_refs.get(key) != old.credential_refs.get(key))
+                {
+                    return Ok(false);
+                }
+                let mut next = old.clone();
+                for key in &changes {
+                    let Some(value) = values.get(key) else {
+                        continue;
+                    };
+                    match key.as_str() {
+                        "__profile/name" => {
+                            if before.name != old.name {
+                                return Ok(false);
+                            }
+                            next.name = value.as_str().unwrap_or_default().trim().to_owned();
+                        }
+                        "__profile/group" => {
+                            if before.group != old.group {
+                                return Ok(false);
+                            }
+                            next.group = value
+                                .as_str()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_owned);
+                        }
+                        "__profile/clearCredentials" => {}
+                        _ => {
+                            if before.config.get(key) != old.config.get(key) {
+                                return Ok(false);
+                            }
+                            next.config.insert(key.clone(), value.clone());
+                        }
+                    }
+                }
+                if clear {
+                    for (key, reference) in &mut next.credential_refs {
+                        if !secrets.contains_key(key) && reference.take().is_some() {
+                            removes = true;
+                        }
+                    }
+                }
+                if next.name != old.name
+                    || next.group != old.group
+                    || next.config != old.config
+                    || next.credential_refs != old.credential_refs
+                    || !secrets.is_empty()
+                {
+                    candidate.save_plugin_profile_credentials(
+                        next,
+                        secrets
+                            .iter()
+                            .map(|(key, value)| (key.clone(), SecretString::from(value.as_str())))
+                            .collect(),
+                    )?;
+                    any = true;
+                }
+            }
+            failed = None;
+            Ok(any && (!removes || confirmed))
+        });
+        if let Some(name) = failed {
+            return Err(name);
+        }
+        committed
+            .map(|_| !removes || confirmed)
+            .map_err(|_| String::new())
     }
 }

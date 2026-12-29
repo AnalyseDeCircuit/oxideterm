@@ -857,6 +857,7 @@ impl ConnectionFormView {
             })
             .child(self.form_hairline())
             .child(self.render_connection_switch_row_with_help(
+                "ble.write_without_response",
                 "new-connection-ble-wwr-help",
                 "new-connection-ble-wwr",
                 "modals.new_connection.ble_write_without_response",
@@ -1188,6 +1189,7 @@ impl ConnectionFormView {
     ) {
         self.update_connection_form_state(cx, |state| {
             if let Some(form) = state.form.as_mut() {
+                form.assign("ble.selection");
                 form.ble.selected_service_uuid = Some(service_uuid);
                 form.ble.inspect_error = None;
                 form.error = None;

@@ -57,6 +57,7 @@ mod surface;
 
 #[derive(Clone)]
 pub struct CatalogEnvironment {
+    pub edit_targets: Option<Arc<Vec<SessionManagerOpenTarget>>>,
     pub items: SharedRows,
     pub groups: Arc<GroupTree>,
     pub group_counts: Arc<HashMap<String, usize>>,
@@ -82,6 +83,7 @@ pub struct CatalogEnvironment {
 impl Default for CatalogEnvironment {
     fn default() -> Self {
         Self {
+            edit_targets: None,
             items: Default::default(),
             groups: Default::default(),
             group_counts: Default::default(),
@@ -132,6 +134,7 @@ pub enum CatalogAction {
     },
     OpenSftpConsole(SessionManagerOpenTarget),
     Edit(SessionManagerOpenTarget),
+    EditSelected(Vec<SessionManagerOpenTarget>),
     Delete(SessionManagerRowActionTarget),
     DeleteSelected,
     Duplicate(String),

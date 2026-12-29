@@ -147,3 +147,118 @@ fn connection_views_route_by_instance_and_stop_with_the_provider() {
     assert_eq!(connections.sessions["other"].status, "connected");
     assert!(!connections.sessions["other"].cancel.is_cancelled());
 }
+
+#[gpui::test]
+fn batch_edit_plugin_preserves_unknown_fields_and_rejects_provider_changes(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::plugin_ui::{NativePluginUiControlContext, native_plugin_ui_control_context};
+    use gpui::AppContext;
+    let runtime = Arc::new(
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap(),
+    );
+    let entity = cx.new(|cx| {
+        PluginWorkspaceEntity::new(runtime, plugin_host::NativePluginRegistry::default(), cx)
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("connections.json");
+    let mut store = ConnectionStore::load(&path).unwrap();
+    for (id, provider) in [("a", "example"), ("b", "example"), ("c", "another")] {
+        let now = chrono::Utc::now();
+        store
+            .save_plugin_profile(PluginConnectionProfile {
+                id: id.into(),
+                plugin_id: provider.into(),
+                type_id: "shell".into(),
+                name: id.into(),
+                group: None,
+                config: ["root/unknown", "root/mode", "root/note", "root/untouched"]
+                    .map(|key| (key.into(), serde_json::json!(id)))
+                    .into(),
+                credential_refs: Default::default(),
+                created_at: now,
+                updated_at: now,
+                last_used_at: None,
+            })
+            .unwrap();
+    }
+    entity.update(cx, |plugins, _| {
+        let mut f = plugins
+            .connection_form(&store, "example", "shell", Some("a".into()))
+            .unwrap();
+        assert!(!f.begin_batch(&store, &["a".into(), "c".into()]));
+        assert!(f.begin_batch(&store, &["a".into(), "b".into()]));
+        let schema = f.schema(&oxideterm_i18n::I18n::default()).unwrap();
+        plugins.connections.form = Some(f);
+        let mut group: Option<NativePluginUiControlContext> = None;
+        for control in &schema.sections[0].controls {
+            let context = native_plugin_ui_control_context(
+                "example",
+                "connectionForm",
+                "a",
+                "__profile",
+                control,
+            );
+            if context.control_id == "group" {
+                group = Some(context.clone());
+            }
+            plugins.ui_state_mut().sync_control(context, control, 1);
+        }
+        let context = |control| {
+            native_plugin_ui_control_context("example", "connectionForm", "a", "root", control)
+        };
+        let select = |id| {
+            serde_json::from_value(serde_json::json!({
+                "kind":"select", "id":id, "options":[{"label":"Default","value":null}]
+            }))
+            .unwrap()
+        };
+        let mode = select("mode");
+        let other = select("untouched");
+        let note =
+            serde_json::from_value(serde_json::json!({"kind":"textarea","id":"note"})).unwrap();
+        let ui = plugins.ui_state_mut();
+        let key = ui.sync_select(context(&mode), &mode, 1, true);
+        ui.sync_select(context(&other), &other, 1, true);
+        ui.sync_control(context(&note), &note, 1);
+        assert_eq!(ui.value(key), None);
+        assert!(!plugins.batch_dirty());
+        plugins
+            .ui_state_mut()
+            .set_context_value(&context(&note), serde_json::json!("a\nb"));
+        assert!(plugins.batch_dirty());
+        plugins
+            .ui_state_mut()
+            .set_context_value(&context(&note), serde_json::json!(""));
+        assert!(!plugins.batch_dirty());
+        let ui = plugins.ui_state_mut();
+        ui.commit_change(key, &serde_json::Value::Null).unwrap();
+        ui.sync_select(context(&mode), &mode, 2, true);
+        assert_eq!(ui.value(key), Some(serde_json::Value::Null));
+        assert!(plugins.batch_dirty());
+        plugins
+            .ui_state_mut()
+            .set_context_value(&context(&note), serde_json::json!("a\nb"));
+        plugins
+            .ui_state_mut()
+            .set_context_value(&group.unwrap(), serde_json::json!("Lab"));
+        assert!(plugins.save_plugin_batch(&mut store, false).unwrap());
+        let saved = ConnectionStore::load_read_only(&path).unwrap();
+        for p in saved.plugin_profiles() {
+            assert_eq!(p.name, p.id);
+            assert_eq!(p.config["root/unknown"], p.id);
+            assert_eq!(p.config["root/untouched"], p.id);
+            if p.id == "c" {
+                assert_eq!(p.config["root/mode"], "c");
+                assert_eq!(p.config["root/note"], "c");
+            } else {
+                assert_eq!(p.config["root/mode"], serde_json::Value::Null);
+                assert_eq!(p.config["root/note"], "a\nb");
+            }
+            assert_eq!(p.group.as_deref(), (p.id != "c").then_some("Lab"));
+        }
+    });
+}

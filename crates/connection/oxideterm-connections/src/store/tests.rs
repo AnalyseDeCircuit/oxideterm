@@ -1574,6 +1574,120 @@ mod tests {
     }
 
     #[test]
+    fn batch_edit_rolls_back_fresh_slots_and_defers_failed_cleanup() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("connections.json");
+        let mut store = ConnectionStore::load(&path).unwrap();
+        store.keychain = ConnectionKeychain::with_max_secret_bytes_for_tests("batch", 8);
+        let row = |id: &str, value: &str| {
+            request(
+                id,
+                SavedAuth::Password {
+                    empty_password: false,
+                    keychain_id: None,
+                    plaintext_password: Some(SecretString::from(value.to_owned())),
+                },
+            )
+        };
+        for id in ["a", "b"] {
+            store.upsert(row(id, "original")).unwrap();
+        }
+        let reference = |store: &ConnectionStore, id: &str| {
+            existing_password_keychain_id(Some(&store.get(id).unwrap().auth)).unwrap()
+        };
+        let old = reference(&store, "a");
+        let bytes = fs::read(&path).unwrap();
+        for (second, commit, fail_write) in [
+            ("next", false, false),
+            ("too-long-for-store", true, false),
+            ("next", true, true),
+        ] {
+            let mut fresh = String::new();
+            if fail_write {
+                inject_atomic_replace_failure();
+            }
+            let result = store.edit_profiles(|candidate| {
+                candidate.upsert(row("a", "first"))?;
+                fresh = reference(candidate, "a");
+                candidate.upsert(row("b", second))?;
+                Ok(commit)
+            });
+            if commit {
+                assert!(result.is_err());
+            } else {
+                assert!(!result.unwrap());
+            }
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+            assert_eq!(reference(&store, "a"), old);
+            assert_eq!(store.keychain.get(&old).unwrap(), "original");
+            assert_ne!(fresh, old);
+            assert!(store.keychain.get_optional(&fresh).unwrap().is_none());
+        }
+        // Model a vault that published the slot before reporting a write error.
+        let mut attempted = String::new();
+        store.keychain.fail_next_delete_for_tests();
+        let result = store.edit_profiles(|candidate| {
+            candidate.upsert(row("a", "too-long-for-store"))?;
+            attempted = reference(candidate, "a");
+            candidate
+                .keychain
+                .store(&attempted, &SecretString::from("partial".to_owned()))?;
+            Ok(true)
+        });
+        assert!(result.is_err());
+        let persisted = ConnectionStore::load_read_only(&path).unwrap();
+        assert_eq!(reference(&persisted, "a"), old);
+        assert!(persisted.data.pending_keychain_cleanup.contains(&attempted));
+        store.retry_persisted_keychain_cleanup().unwrap();
+        assert!(store.keychain.get_optional(&attempted).unwrap().is_none());
+        assert_eq!(store.keychain.get(&old).unwrap(), "original");
+
+        store.keychain.fail_next_delete_for_tests();
+        store
+            .edit_profiles(|candidate| {
+                candidate.upsert(row("a", "updated"))?;
+                Ok(true)
+            })
+            .unwrap();
+        let persisted = ConnectionStore::load_read_only(&path).unwrap();
+        let current = reference(&persisted, "a");
+        assert_ne!(current, old);
+        assert_eq!(store.keychain.get(&current).unwrap(), "updated");
+        assert!(persisted.data.pending_keychain_cleanup.contains(&old));
+        store.retry_persisted_keychain_cleanup().unwrap();
+        assert!(store.keychain.get_optional(&old).unwrap().is_none());
+        assert_eq!(
+            store.keychain.get(&reference(&store, "b")).unwrap(),
+            "original"
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            // Allow rename but deny opening the parent for fsync on unprivileged runs.
+            let permissions = fs::metadata(dir.path()).unwrap().permissions();
+            fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o300)).unwrap();
+            let sync_denied = fs::File::open(dir.path()).is_err();
+            let result = store.edit_profiles(|candidate| {
+                candidate.upsert(row("a", "latest"))?;
+                Ok(true)
+            });
+            fs::set_permissions(dir.path(), permissions).unwrap();
+            assert!(result.unwrap());
+            let persisted = ConnectionStore::load_read_only(&path).unwrap();
+            let published = reference(&persisted, "a");
+            assert_ne!(published, current);
+            assert_eq!(reference(&store, "a"), published);
+            assert_eq!(store.keychain.get(&published).unwrap(), "latest");
+            if sync_denied {
+                assert!(persisted.data.pending_keychain_cleanup.contains(&current));
+                assert_eq!(store.keychain.get(&current).unwrap(), "updated");
+            }
+        }
+    }
+
+    #[test]
     fn recent_batch_preserves_open_order_and_rolls_back_failed_repeated_touches() {
         let mut store = load_empty_store("recent-batch");
         for id in ["a", "b"] {

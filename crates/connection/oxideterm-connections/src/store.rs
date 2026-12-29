@@ -33,6 +33,7 @@ include!("store/privilege_sync.rs");
 #[cfg(test)]
 include!("store/tests.rs");
 
+mod batch_edit;
 mod credential_sync;
 mod deletion;
 pub use deletion::ProfileKind;

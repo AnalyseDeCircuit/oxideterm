@@ -260,13 +260,17 @@ impl ConnectionStore {
                 continue;
             }
             let reference = format!("plugin-connection-{}", Uuid::new_v4());
-            if let Err(error) = self.keychain.store(&reference, &secret) {
+            if let Some(batch) = &self.staged_edits {
+                batch.push(reference.clone(), &secret)?;
+            } else if let Err(error) = self.keychain.store(&reference, &secret) {
                 for reference in created {
                     let _ = self.keychain.delete(&reference);
                 }
                 return Err(error);
             }
-            created.push(reference.clone());
+            if self.staged_edits.is_none() {
+                created.push(reference.clone());
+            }
             profile.credential_refs.insert(field, Some(reference));
         }
         if let Err(error) = self.save_plugin_profile(profile) {

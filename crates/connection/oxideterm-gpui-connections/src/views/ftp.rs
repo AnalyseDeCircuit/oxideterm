@@ -63,26 +63,30 @@ impl ConnectionFlowEntity {
         let Some(form) = self.form.form.as_mut() else {
             return;
         };
-        apply_saved_upstream_proxy_to_form(form, &profile.upstream_proxy);
-        form.icon = profile.icon.unwrap_or_default();
-        form.color = profile.color.unwrap_or_default();
-        form.icon_background_color = profile.icon_background_color.unwrap_or_default();
-        form.transport = NewConnectionTransport::Ftp;
-        form.ftp_profile_id = Some(profile.id);
-        form.ftp_tls = profile.security == FtpSecurity::ExplicitTls;
-        form.ftp_passive_mode = profile.passive_mode;
-        form.name = profile.name;
-        form.host = profile.host;
-        form.port = profile.port.to_string();
-        form.username = profile.username;
-        form.group = profile.group.unwrap_or_default();
-        form.notes = profile.notes.unwrap_or_default();
-        form.sftp_initial_remote_path = profile.initial_path;
-        form.connect_timeout_seconds_text = profile.connect_timeout_seconds.to_string();
-        form.saved_password_keychain_id = profile.password_keychain_id;
-        form.save_password = form.saved_password_keychain_id.is_some();
+        populate_ftp_draft(form, profile);
         cx.notify();
     }
+}
+
+pub(crate) fn populate_ftp_draft(form: &mut crate::NewConnectionForm, profile: FtpProfile) {
+    apply_saved_upstream_proxy_to_form(form, &profile.upstream_proxy);
+    form.icon = profile.icon.unwrap_or_default();
+    form.color = profile.color.unwrap_or_default();
+    form.icon_background_color = profile.icon_background_color.unwrap_or_default();
+    form.transport = NewConnectionTransport::Ftp;
+    form.ftp_profile_id = Some(profile.id);
+    form.ftp_tls = profile.security == FtpSecurity::ExplicitTls;
+    form.ftp_passive_mode = profile.passive_mode;
+    form.name = profile.name;
+    form.host = profile.host;
+    form.port = profile.port.to_string();
+    form.username = profile.username;
+    form.group = profile.group.unwrap_or_default();
+    form.notes = profile.notes.unwrap_or_default();
+    form.sftp_initial_remote_path = profile.initial_path;
+    form.connect_timeout_seconds_text = profile.connect_timeout_seconds.to_string();
+    form.saved_password_keychain_id = profile.password_keychain_id;
+    form.save_password = form.saved_password_keychain_id.is_some();
 }
 
 impl ConnectionsViews {

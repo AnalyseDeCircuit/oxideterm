@@ -224,6 +224,37 @@ impl WorkspaceApp {
             Some(Effect::Preflight((config, title, intent))) => {
                 self.start_connection_preflight_plan(config, title, intent, false, window, cx);
             }
+            Some(Effect::ConfirmBatch {
+                generation,
+                details,
+            }) => {
+                let title = self.i18n.t("sessionManager.batch.confirm");
+                let cancel = self.i18n.t("common.actions.cancel");
+                let save = self.i18n.t("sessionManager.edit_properties.save");
+                let prompt = window.prompt(
+                    gpui::PromptLevel::Warning,
+                    &title,
+                    Some(&details),
+                    &[cancel.as_str(), save.as_str()],
+                    cx,
+                );
+                cx.spawn_in(window, async move |workspace, cx| {
+                    let accept = matches!(prompt.await, Ok(1));
+                    let _ = workspace.update_in(cx, |this, window, cx| {
+                        if this.connections.flow.update(cx, |flow, cx| {
+                            cx.notify();
+                            flow.confirm_batch(generation, accept)
+                        }) {
+                            this.submit_new_connection_form_with_action(
+                                NewConnectionSubmitAction::Save,
+                                window,
+                                cx,
+                            );
+                        }
+                    });
+                })
+                .detach();
+            }
             Some(Effect::CloseForm) => self.close_new_connection_form(window, cx),
             Some(Effect::ReportSaveError(error)) => self.report_saved_next_hop_message(error, cx),
         }

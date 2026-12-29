@@ -279,6 +279,47 @@ impl WorkspaceApp {
             CatalogAction::OpenSftpConsole(target) => {
                 self.open_sftp_console_from_catalog_target(target, window, cx)
             }
+            CatalogAction::EditSelected(targets) => {
+                let Some(first) = targets.first().cloned() else {
+                    return;
+                };
+                if targets.len() == 1 {
+                    return self.open_saved_target_editor(first, window, cx);
+                }
+                match first {
+                    SessionManagerOpenTarget::Tunnel(_) => {
+                        self.edit_tunnel_selection(targets, window, cx)
+                    }
+                    SessionManagerOpenTarget::Plugin(_) => {
+                        self.edit_plugin_selection(targets, window, cx)
+                    }
+                    _ => {
+                        let Some(form) = oxideterm_gpui_connections::batch_edit::open(
+                            &self.connection_store,
+                            targets,
+                            &self.i18n,
+                        ) else {
+                            return;
+                        };
+                        self.open_new_connection_form(window, cx);
+                        self.connections.flow.update(cx, |flow, cx| {
+                            flow.replace_form(form, cx);
+                            if let SessionManagerOpenTarget::Connection(id) = &first {
+                                flow.form.editing_saved_connection_id = Some(id.clone());
+                            }
+                        });
+                        match first {
+                            SessionManagerOpenTarget::Serial(_) => self.refresh_serial_ports(cx),
+                            SessionManagerOpenTarget::Ble(_) => self.refresh_ble_adapters(cx),
+                            SessionManagerOpenTarget::Container(_) => {
+                                self.refresh_container_engines(cx)
+                            }
+                            _ => {}
+                        }
+                        cx.notify();
+                    }
+                }
+            }
             CatalogAction::Edit(target) => self.open_saved_target_editor(target, window, cx),
             CatalogAction::Duplicate(id) => self.duplicate_connection(&id, window, cx),
             CatalogAction::Test(id) => self.test_connection(&id, window, cx),

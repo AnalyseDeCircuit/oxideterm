@@ -62,6 +62,7 @@ impl ConnectionFormView {
             .child(self.render_proxy_chain_section(false, cx))
             .child(self.form_hairline())
             .child(self.render_connection_switch_row(
+                "et_jumphost_enabled",
                 "et-jumphost-enabled",
                 self.i18n.t("et.form.jumphost_enabled"),
                 enabled,
@@ -111,21 +112,25 @@ impl ConnectionFormView {
                 ),
             ))
             .child(self.render_auth_selector(auth, AuthSelectorContext::EtJumphost, false, cx))
-            .when(auth == SshAuthTab::Password, |content| {
-                content.child(self.render_connection_secret_field(
-                    self.i18n.t("ssh.form.password"),
-                    if has_saved_password {
-                        self.i18n
-                            .t("sessionManager.edit_properties.password_placeholder")
-                    } else {
-                        String::new()
-                    },
-                    EtJumphostPassword,
-                    cx,
-                ))
-            })
             .when(
-                matches!(auth, SshAuthTab::SshKey | SshAuthTab::DefaultKey),
+                !self.mixed("et_jumphost_auth_tab", cx) && auth == SshAuthTab::Password,
+                |content| {
+                    content.child(self.render_connection_secret_field(
+                        self.i18n.t("ssh.form.password"),
+                        if has_saved_password {
+                            self.i18n
+                                .t("sessionManager.edit_properties.password_placeholder")
+                        } else {
+                            String::new()
+                        },
+                        EtJumphostPassword,
+                        cx,
+                    ))
+                },
+            )
+            .when(
+                !self.mixed("et_jumphost_auth_tab", cx)
+                    && matches!(auth, SshAuthTab::SshKey | SshAuthTab::DefaultKey),
                 |content| {
                     content
                         .when(auth == SshAuthTab::SshKey, |content| {
@@ -218,19 +223,20 @@ impl ConnectionFormView {
             ))
             .child(form_field(
                 &self.tokens,
-                self.i18n.t("et.form.ip_family"),
+                self.batch_segmented_label("et_ip_family", self.i18n.t("et.form.ip_family"), cx),
                 self.render_sunken_segmented_track()
                     .children(ip_options.into_iter().map(|(value, key)| {
                         self.render_sunken_segmented_tab(
                             SharedString::from(key),
                             self.i18n.t(key),
-                            ip_family == value,
+                            !self.mixed("et_ip_family", cx) && ip_family == value,
                         )
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, _event, _window, cx| {
                                 this.update_connection_form_state(cx, |state| {
                                     if let Some(form) = state.form.as_mut() {
+                                        form.assign("et_ip_family");
                                         form.et_ip_family = value;
                                     }
                                 });
@@ -285,6 +291,7 @@ impl ConnectionFormView {
                 cx,
             ))
             .child(self.render_connection_switch_row_with_help(
+                "legacy_ssh_compatibility",
                 "et-legacy-ssh-help",
                 "et-legacy-ssh-tooltip",
                 "ssh.form.legacy_ssh_compatibility",

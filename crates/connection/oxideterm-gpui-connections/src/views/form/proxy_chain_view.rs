@@ -61,6 +61,14 @@ struct ProxyHopSummarySnapshot {
 }
 
 impl ConnectionFormView {
+    fn assign_select(&self, select: NewConnectionSelect, cx: &mut Context<Self>) {
+        self.update_connection_form_state(cx, |state| {
+            if let Some(f) = state.form.as_mut() {
+                f.assign(select.batch_key());
+            }
+        });
+    }
+
     pub(in crate::views) fn render_new_connection_select_overlay(
         &self,
         window: &Window,
@@ -69,6 +77,10 @@ impl ConnectionFormView {
         // New-connection dropdowns mount and unmount with their logical state;
         // no render-only payload is retained for an exit transition.
         let select_id = self.connection_form_state(cx).open_select?;
+        let mixed = self.mixed(select_id.batch_key(), cx);
+        let select_option = |tokens: &ThemeTokens, label: String, selected: bool| {
+            select_option(tokens, label, !mixed && selected)
+        };
         let anchor_id = Self::new_connection_select_anchor_id(select_id);
         let anchor = self.flow.anchors(cx).get(anchor_id)?;
         let width =
@@ -141,6 +153,9 @@ impl ConnectionFormView {
                         false,
                         false,
                         cx.listener(move |this, _, _, cx| {
+                            if mixed {
+                                this.assign_select(select_id, cx);
+                            }
                             this.close_new_connection_select(cx);
                             this.update_connection_form_state(cx, |state| {
                                 if let Some(form) = &mut state.form {
@@ -187,6 +202,9 @@ impl ConnectionFormView {
                     false,
                     false,
                     cx.listener(move |this, _event, _window, cx| {
+                        if mixed {
+                            this.assign_select(select_id, cx);
+                        }
                         this.close_new_connection_select(cx);
                         this.set_new_connection_group(ungrouped_label.clone(), cx);
                         cx.stop_propagation();
@@ -201,6 +219,9 @@ impl ConnectionFormView {
                         false,
                         false,
                         cx.listener(move |this, _event, _window, cx| {
+                            if mixed {
+                                this.assign_select(select_id, cx);
+                            }
                             this.close_new_connection_select(cx);
                             this.set_new_connection_group(group.clone(), cx);
                             cx.stop_propagation();
@@ -252,6 +273,9 @@ impl ConnectionFormView {
                         false,
                         false,
                         cx.listener(move |this, _, _, cx| {
+                            if mixed {
+                                this.assign_select(select_id, cx);
+                            }
                             this.close_new_connection_select(cx);
                             this.request(FormAction::SelectTunnelHost(host_id.clone()), None, cx);
                             cx.stop_propagation();
@@ -276,7 +300,10 @@ impl ConnectionFormView {
                     ),
                     false,
                     false,
-                    cx.listener(|this, _event, _window, cx| {
+                    cx.listener(move |this, _event, _window, cx| {
+                        if mixed {
+                            this.assign_select(select_id, cx);
+                        }
                         this.close_new_connection_select(cx);
                         this.clear_new_connection_jump_saved_connection(cx);
                         cx.stop_propagation();
@@ -299,6 +326,9 @@ impl ConnectionFormView {
                         false,
                         false,
                         cx.listener(move |this, _event, _window, cx| {
+                            if mixed {
+                                this.assign_select(select_id, cx);
+                            }
                             this.close_new_connection_select(cx);
                             this.set_new_connection_jump_saved_connection(
                                 connection_id.clone(),
@@ -324,10 +354,14 @@ impl ConnectionFormView {
                     ),
                     false,
                     false,
-                    cx.listener(|this, _event, _window, cx| {
+                    cx.listener(move |this, _event, _window, cx| {
+                        if mixed {
+                            this.assign_select(select_id, cx);
+                        }
                         this.close_new_connection_select(cx);
                         this.update_connection_form_state(cx, |state| {
                             if let Some(form) = state.form.as_mut() {
+                                form.assign("remote_desktop_ssh_gateway_connection_id");
                                 form.remote_desktop_ssh_gateway_connection_id = None;
                             }
                         });
@@ -347,6 +381,9 @@ impl ConnectionFormView {
                         false,
                         false,
                         cx.listener(move |this, _event, _window, cx| {
+                            if mixed {
+                                this.assign_select(select_id, cx);
+                            }
                             this.close_new_connection_select(cx);
                             this.update_connection_form_state(cx, |state| {
                                 if let Some(form) = state.form.as_mut() {
@@ -397,6 +434,9 @@ impl ConnectionFormView {
                         false,
                         false,
                         cx.listener(move |this, _event, _window, cx| {
+                            if mixed {
+                                this.assign_select(select_id, cx);
+                            }
                             this.close_new_connection_select(cx);
                             this.set_new_connection_key_auth_source(select_id, source, cx);
                             cx.stop_propagation();
@@ -432,6 +472,9 @@ impl ConnectionFormView {
                         false,
                         false,
                         cx.listener(move |this, _event, _window, cx| {
+                            if mixed {
+                                this.assign_select(select_id, cx);
+                            }
                             this.close_new_connection_select(cx);
                             this.set_new_connection_managed_key(select_id, key_id.clone(), cx);
                             cx.stop_propagation();
@@ -474,6 +517,9 @@ impl ConnectionFormView {
                         false,
                         false,
                         cx.listener(move |this, _event, _window, cx| {
+                            if mixed {
+                                this.assign_select(select_id, cx);
+                            }
                             this.close_new_connection_select(cx);
                             this.set_new_connection_upstream_proxy_policy(policy, secondary, cx);
                             cx.stop_propagation();
@@ -526,6 +572,9 @@ impl ConnectionFormView {
                         false,
                         false,
                         cx.listener(move |this, _event, _window, cx| {
+                            if mixed {
+                                this.assign_select(select_id, cx);
+                            }
                             this.close_new_connection_select(cx);
                             this.set_new_connection_upstream_proxy_protocol(
                                 protocol, secondary, cx,
@@ -566,6 +615,9 @@ impl ConnectionFormView {
                         false,
                         false,
                         cx.listener(move |this, _event, _window, cx| {
+                            if mixed {
+                                this.assign_select(select_id, cx);
+                            }
                             this.close_new_connection_select(cx);
                             this.set_new_connection_upstream_proxy_auth(auth, secondary, cx);
                             cx.stop_propagation();
@@ -605,7 +657,10 @@ impl ConnectionFormView {
                     ),
                     false,
                     false,
-                    cx.listener(|this, _event, _window, cx| {
+                    cx.listener(move |this, _event, _window, cx| {
+                        if mixed {
+                            this.assign_select(select_id, cx);
+                        }
                         this.close_new_connection_select(cx);
                         this.select_terminal_term(None, cx);
                         cx.stop_propagation();
@@ -618,6 +673,9 @@ impl ConnectionFormView {
                         false,
                         false,
                         cx.listener(move |this, _event, _window, cx| {
+                            if mixed {
+                                this.assign_select(select_id, cx);
+                            }
                             this.close_new_connection_select(cx);
                             this.select_terminal_term(Some(term), cx);
                             cx.stop_propagation();
@@ -632,7 +690,10 @@ impl ConnectionFormView {
                     ),
                     false,
                     false,
-                    cx.listener(|this, _event, _window, cx| {
+                    cx.listener(move |this, _event, _window, cx| {
+                        if mixed {
+                            this.assign_select(select_id, cx);
+                        }
                         this.close_new_connection_select(cx);
                         this.select_custom_terminal_term(cx);
                         cx.stop_propagation();
@@ -653,7 +714,10 @@ impl ConnectionFormView {
                     select_option(&self.tokens, default_label, selected.is_none()),
                     false,
                     false,
-                    cx.listener(|this, _event, _window, cx| {
+                    cx.listener(move |this, _event, _window, cx| {
+                        if mixed {
+                            this.assign_select(select_id, cx);
+                        }
                         this.close_new_connection_select(cx);
                         this.set_new_connection_terminal_emulation_mode(None, cx);
                         cx.stop_propagation();
@@ -686,6 +750,9 @@ impl ConnectionFormView {
                         false,
                         false,
                         cx.listener(move |this, _event, _window, cx| {
+                            if mixed {
+                                this.assign_select(select_id, cx);
+                            }
                             this.close_new_connection_select(cx);
                             this.set_new_connection_terminal_emulation_mode(Some(mode), cx);
                             cx.stop_propagation();
@@ -710,7 +777,10 @@ impl ConnectionFormView {
                     select_option(&self.tokens, default_label, selected.is_none()),
                     false,
                     false,
-                    cx.listener(|this, _event, _window, cx| {
+                    cx.listener(move |this, _event, _window, cx| {
+                        if mixed {
+                            this.assign_select(select_id, cx);
+                        }
                         this.close_new_connection_select(cx);
                         this.set_new_connection_terminal_encoding(None, cx);
                         cx.stop_propagation();
@@ -735,6 +805,9 @@ impl ConnectionFormView {
                         false,
                         false,
                         cx.listener(move |this, _event, _window, cx| {
+                            if mixed {
+                                this.assign_select(select_id, cx);
+                            }
                             this.close_new_connection_select(cx);
                             this.set_new_connection_terminal_encoding(Some(encoding), cx);
                             cx.stop_propagation();
@@ -761,7 +834,10 @@ impl ConnectionFormView {
                     select_option(&self.tokens, default_label, selected.is_none()),
                     false,
                     false,
-                    cx.listener(|this, _event, _window, cx| {
+                    cx.listener(move |this, _event, _window, cx| {
+                        if mixed {
+                            this.assign_select(select_id, cx);
+                        }
                         this.close_new_connection_select(cx);
                         this.set_new_connection_terminal_backspace_sequence(None, cx);
                         cx.stop_propagation();
@@ -780,6 +856,9 @@ impl ConnectionFormView {
                         false,
                         false,
                         cx.listener(move |this, _event, _window, cx| {
+                            if mixed {
+                                this.assign_select(select_id, cx);
+                            }
                             this.close_new_connection_select(cx);
                             this.set_new_connection_terminal_backspace_sequence(Some(sequence), cx);
                             cx.stop_propagation();
@@ -804,7 +883,10 @@ impl ConnectionFormView {
                     select_option(&self.tokens, default_label, selected.is_none()),
                     false,
                     false,
-                    cx.listener(|this, _event, _window, cx| {
+                    cx.listener(move |this, _event, _window, cx| {
+                        if mixed {
+                            this.assign_select(select_id, cx);
+                        }
                         this.close_new_connection_select(cx);
                         this.set_new_connection_terminal_delete_sequence(None, cx);
                         cx.stop_propagation();
@@ -824,6 +906,9 @@ impl ConnectionFormView {
                         false,
                         false,
                         cx.listener(move |this, _event, _window, cx| {
+                            if mixed {
+                                this.assign_select(select_id, cx);
+                            }
                             this.close_new_connection_select(cx);
                             this.set_new_connection_terminal_delete_sequence(Some(sequence), cx);
                             cx.stop_propagation();
@@ -857,7 +942,10 @@ impl ConnectionFormView {
                     select_option(&self.tokens, default_label, selected.is_none()),
                     false,
                     false,
-                    cx.listener(|this, _event, _window, cx| {
+                    cx.listener(move |this, _event, _window, cx| {
+                        if mixed {
+                            this.assign_select(select_id, cx);
+                        }
                         this.close_new_connection_select(cx);
                         this.set_new_connection_terminal_semantic_scheme(None, cx);
                         cx.stop_propagation();
@@ -889,6 +977,9 @@ impl ConnectionFormView {
                         false,
                         false,
                         cx.listener(move |this, _event, _window, cx| {
+                            if mixed {
+                                this.assign_select(select_id, cx);
+                            }
                             this.close_new_connection_select(cx);
                             this.set_new_connection_terminal_semantic_scheme(Some(id.clone()), cx);
                             cx.stop_propagation();
@@ -918,7 +1009,10 @@ impl ConnectionFormView {
                     select_option(&self.tokens, default_label, selected.is_none()),
                     false,
                     false,
-                    cx.listener(|this, _event, _window, cx| {
+                    cx.listener(move |this, _event, _window, cx| {
+                        if mixed {
+                            this.assign_select(select_id, cx);
+                        }
                         this.close_new_connection_select(cx);
                         this.set_new_connection_terminal_highlight_rule_set(None, cx);
                         cx.stop_propagation();
@@ -932,6 +1026,9 @@ impl ConnectionFormView {
                         false,
                         false,
                         cx.listener(move |this, _event, _window, cx| {
+                            if mixed {
+                                this.assign_select(select_id, cx);
+                            }
                             this.close_new_connection_select(cx);
                             this.set_new_connection_terminal_highlight_rule_set(
                                 Some(id.clone()),
@@ -962,6 +1059,9 @@ impl ConnectionFormView {
                         false,
                         false,
                         cx.listener(move |this, _event, _window, cx| {
+                            if mixed {
+                                this.assign_select(select_id, cx);
+                            }
                             this.close_new_connection_select(cx);
                             this.update_connection_form_state(cx, |state| {
                                 if let Some(form) = state.form.as_mut() {
@@ -1012,6 +1112,9 @@ impl ConnectionFormView {
                         false,
                         false,
                         cx.listener(move |this, _event, _window, cx| {
+                            if mixed {
+                                this.assign_select(select_id, cx);
+                            }
                             this.close_new_connection_select(cx);
                             this.set_new_connection_terminal_session_log_policy(policy, cx);
                             cx.stop_propagation();
@@ -1082,6 +1185,9 @@ impl ConnectionFormView {
                         false,
                         false,
                         cx.listener(move |this, _event, _window, cx| {
+                            if mixed {
+                                this.assign_select(select_id, cx);
+                            }
                             this.close_new_connection_select(cx);
                             this.set_new_connection_terminal_bell_policy(policy, cx);
                             cx.stop_propagation();
@@ -1104,7 +1210,10 @@ impl ConnectionFormView {
                     ),
                     false,
                     false,
-                    cx.listener(|this, _event, _window, cx| {
+                    cx.listener(move |this, _event, _window, cx| {
+                        if mixed {
+                            this.assign_select(select_id, cx);
+                        }
                         this.close_new_connection_select(cx);
                         this.update_connection_form_state(cx, |state| {
                             if let Some(form) = state.form.as_mut() {
@@ -1137,6 +1246,9 @@ impl ConnectionFormView {
                         false,
                         false,
                         cx.listener(move |this, _event, _window, cx| {
+                            if mixed {
+                                this.assign_select(select_id, cx);
+                            }
                             this.close_new_connection_select(cx);
                             this.update_connection_form_state(cx, |state| {
                                 if let Some(form) = state.form.as_mut() {
@@ -1191,6 +1303,9 @@ impl ConnectionFormView {
                             false,
                             false,
                             cx.listener(move |this, _event, _window, cx| {
+                                if mixed {
+                                    this.assign_select(select_id, cx);
+                                }
                                 this.close_new_connection_select(cx);
                                 this.set_new_connection_ble_adapter(index, cx);
                                 cx.stop_propagation();
@@ -1233,6 +1348,9 @@ impl ConnectionFormView {
                             false,
                             false,
                             cx.listener(move |this, _event, _window, cx| {
+                                if mixed {
+                                    this.assign_select(select_id, cx);
+                                }
                                 this.close_new_connection_select(cx);
                                 this.set_new_connection_container_engine(index, cx);
                                 cx.stop_propagation();
@@ -1276,7 +1394,10 @@ impl ConnectionFormView {
                     ),
                     false,
                     false,
-                    cx.listener(|this, _event, _window, cx| {
+                    cx.listener(move |this, _event, _window, cx| {
+                        if mixed {
+                            this.assign_select(select_id, cx);
+                        }
                         this.close_new_connection_select(cx);
                         this.set_new_connection_container_namespace(
                             oxideterm_docker::KUBE_ALL_NAMESPACES.to_string(),
@@ -1311,6 +1432,9 @@ impl ConnectionFormView {
                         false,
                         false,
                         cx.listener(move |this, _event, _window, cx| {
+                            if mixed {
+                                this.assign_select(select_id, cx);
+                            }
                             this.close_new_connection_select(cx);
                             this.set_new_connection_container_namespace(
                                 target_namespace.clone(),
@@ -1397,6 +1521,9 @@ impl ConnectionFormView {
                         false,
                         false,
                         cx.listener(move |this, _event, _window, cx| {
+                            if mixed {
+                                this.assign_select(select_id, cx);
+                            }
                             this.close_new_connection_select(cx);
                             this.set_new_connection_pod_container(container_name.clone(), cx);
                             cx.stop_propagation();
@@ -1442,6 +1569,9 @@ impl ConnectionFormView {
                         false,
                         false,
                         cx.listener(move |this, _event, _window, cx| {
+                            if mixed {
+                                this.assign_select(select_id, cx);
+                            }
                             this.close_new_connection_select(cx);
                             this.set_new_connection_serial_port(port_path.clone(), cx);
                             cx.stop_propagation();
@@ -1473,6 +1603,9 @@ impl ConnectionFormView {
                         false,
                         false,
                         cx.listener(move |this, _event, _window, cx| {
+                            if mixed {
+                                this.assign_select(select_id, cx);
+                            }
                             this.close_new_connection_select(cx);
                             this.set_new_connection_serial_u8(select_id, value, cx);
                             cx.stop_propagation();
@@ -1501,6 +1634,9 @@ impl ConnectionFormView {
                         false,
                         false,
                         cx.listener(move |this, _event, _window, cx| {
+                            if mixed {
+                                this.assign_select(select_id, cx);
+                            }
                             this.close_new_connection_select(cx);
                             this.set_new_connection_serial_parity(parity, cx);
                             cx.stop_propagation();
@@ -1551,6 +1687,9 @@ impl ConnectionFormView {
                         false,
                         false,
                         cx.listener(move |this, _, _, cx| {
+                            if mixed {
+                                this.assign_select(select_id, cx);
+                            }
                             this.close_new_connection_select(cx);
                             this.update_connection_form_state(cx, |state| {
                                 if let Some(form) = state.form.as_mut() {
@@ -1586,6 +1725,9 @@ impl ConnectionFormView {
                         false,
                         false,
                         cx.listener(move |this, _, _, cx| {
+                            if mixed {
+                                this.assign_select(select_id, cx);
+                            }
                             this.close_new_connection_select(cx);
                             this.update_connection_form_state(cx, |state| {
                                 if let Some(form) = state.form.as_mut() {
@@ -1620,6 +1762,9 @@ impl ConnectionFormView {
                         false,
                         false,
                         cx.listener(move |this, _, _, cx| {
+                            if mixed {
+                                this.assign_select(select_id, cx);
+                            }
                             this.close_new_connection_select(cx);
                             this.update_connection_form_state(cx, |state| {
                                 if let Some(form) = state.form.as_mut() {
@@ -1653,6 +1798,9 @@ impl ConnectionFormView {
                         false,
                         false,
                         cx.listener(move |this, _event, _window, cx| {
+                            if mixed {
+                                this.assign_select(select_id, cx);
+                            }
                             this.close_new_connection_select(cx);
                             this.set_new_connection_serial_flow_control(flow, cx);
                             cx.stop_propagation();
@@ -1682,6 +1830,9 @@ impl ConnectionFormView {
                         false,
                         false,
                         cx.listener(move |this, _event, _window, cx| {
+                            if mixed {
+                                this.assign_select(select_id, cx);
+                            }
                             this.close_new_connection_select(cx);
                             this.update_connection_form_state(cx, |state| {
                                 if let Some(form) = state.form.as_mut() {
@@ -1712,6 +1863,9 @@ impl ConnectionFormView {
                         false,
                         false,
                         cx.listener(move |this, _event, _window, cx| {
+                            if mixed {
+                                this.assign_select(select_id, cx);
+                            }
                             this.close_new_connection_select(cx);
                             this.update_connection_form_state(cx, |state| {
                                 if let Some(form) = state.form.as_mut() {
@@ -1753,7 +1907,10 @@ impl ConnectionFormView {
                     select_option(&self.tokens, connect_label, false),
                     false,
                     false,
-                    cx.listener(|this, _event, window, cx| {
+                    cx.listener(move |this, _event, window, cx| {
+                        if mixed {
+                            this.assign_select(select_id, cx);
+                        }
                         this.close_new_connection_select(cx);
                         this.submit_new_connection_form_with_action(
                             NewConnectionSubmitAction::Connect,
@@ -1795,7 +1952,7 @@ impl ConnectionFormView {
             popover_backdrop()
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|this, _event, _window, cx| {
+                    cx.listener(move |this, _event, _window, cx| {
                         this.close_new_connection_select(cx);
                         cx.stop_propagation();
                         cx.notify();
@@ -1803,7 +1960,7 @@ impl ConnectionFormView {
                 )
                 .on_mouse_down(
                     MouseButton::Right,
-                    cx.listener(|this, _event, _window, cx| {
+                    cx.listener(move |this, _event, _window, cx| {
                         this.close_new_connection_select(cx);
                         cx.stop_propagation();
                         cx.notify();
@@ -2419,6 +2576,19 @@ impl ConnectionFormView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
+        let key = if secondary {
+            "standalone_sftp_secondary.proxy_hops"
+        } else {
+            "proxy_hops"
+        };
+        if self.mixed(key, cx) {
+            return self.replace_group(key, self.i18n.t("ssh.form.proxy_chain_title"), cx);
+        }
+        let replacing = self
+            .connection_form_state(cx)
+            .form
+            .as_ref()
+            .is_some_and(|f| f.batch_changed(key));
         let (hop_count, expanded, summaries) = self
             .connection_form_state(cx)
             .form
@@ -2617,6 +2787,10 @@ impl ConnectionFormView {
                             .when(hop_count > 0, |row| {
                                 row.child(self.render_proxy_chain_toggle(expanded, secondary, cx))
                             })
+                            .when(replacing && hop_count == 0, |row| {
+                                row.child(self.i18n.t("sessionManager.batch.remove_hops"))
+                            })
+                            .children(self.batch_reset(key, false, cx))
                             .child(self.render_add_jump_button(secondary, cx)),
                     ),
             )

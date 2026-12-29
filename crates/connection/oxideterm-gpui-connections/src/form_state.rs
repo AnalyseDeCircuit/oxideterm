@@ -442,7 +442,7 @@ pub fn toggle_remote_desktop_feature(
     }
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct NewConnectionProxyHop {
     pub shared_credential_id: Option<String>,
     pub(crate) login_credential_awaits_endpoint: bool,
@@ -942,6 +942,8 @@ pub enum TerminalLaunchOrigin {
 }
 
 pub struct NewConnectionForm {
+    #[cfg(not(target_family = "wasm"))]
+    pub batch_edit: Option<Box<crate::batch_edit::BatchEdit>>,
     pub terminal_origin: TerminalLaunchOrigin,
     #[cfg(not(target_family = "wasm"))]
     pub discovery_origin: Option<oxideterm_discovery::DiscoveryOrigin>,
@@ -951,6 +953,7 @@ pub struct NewConnectionForm {
     pub(crate) ssh_config_auth: Option<Box<oxideterm_connections::SshImportPolicy>>,
     #[cfg(not(target_family = "wasm"))]
     pub(crate) host_tool_source_node: Option<oxideterm_ssh::NodeId>,
+    pub tunnel_startup: bool,
     pub tunnel_target_host: String,
     pub tunnel_target_port: String,
     pub shared_credential_id: Option<String>,
@@ -1801,7 +1804,10 @@ impl fmt::Debug for NewConnectionForm {
 impl Default for NewConnectionForm {
     fn default() -> Self {
         Self {
+            #[cfg(not(target_family = "wasm"))]
+            batch_edit: None,
             terminal_origin: TerminalLaunchOrigin::Manual,
+            tunnel_startup: false,
             tunnel_target_host: String::new(),
             tunnel_target_port: String::new(),
             shared_credential_id: None,
@@ -2044,6 +2050,19 @@ impl NewConnectionForm {
     }
 
     pub fn unbind_credential_before_endpoint_edit(&mut self, field: NewConnectionField) {
+        // Batch drafts only express intent. Re-evaluate binding ownership on
+        // the merged endpoint, never on an intermediate empty input buffer.
+        #[cfg(not(target_family = "wasm"))]
+        if self.batch_edit.is_some()
+            && !matches!(
+                field,
+                NewConnectionField::JumpHost
+                    | NewConnectionField::JumpPort
+                    | NewConnectionField::JumpUsername
+            )
+        {
+            return;
+        }
         // A bound secret must not follow an edited endpoint without a new selection.
         match field {
             NewConnectionField::Host | NewConnectionField::Port | NewConnectionField::Username

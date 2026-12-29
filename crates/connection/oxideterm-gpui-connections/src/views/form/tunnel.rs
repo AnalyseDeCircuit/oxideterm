@@ -410,6 +410,7 @@ impl ConnectionFormView {
         let theme = self.tokens.ui;
         let modal_max_height = f32::from(window.viewport_size().height)
             * self.tokens.metrics.modal_max_viewport_height_ratio;
+        let batch = self.batch_footer(cx);
         let shows_transport_selector = !form.editing;
         let (modal_width, studio_height) = composer::studio_modal_size(
             window,
@@ -453,6 +454,9 @@ impl ConnectionFormView {
                     && (form.kind == TunnelKind::Dynamic
                         || (!target_host.trim().is_empty() && valid_port(&target_port)))));
 
+        let can_save = batch
+            .as_ref()
+            .map_or(can_save, |(_, _, disabled)| !*disabled);
         let name_input =
             self.tunnel_input("ssh_tunnel.name", &name, "", NewConnectionField::Name, cx);
         let group_input = super::super::select::group_select(
@@ -464,6 +468,7 @@ impl ConnectionFormView {
             &group,
             cx,
         );
+        let group_input = self.batch_input(group_input, NewConnectionField::Group, cx);
         let identity_row = if studio_layout.narrow_content {
             div()
                 .w_full()
@@ -489,16 +494,22 @@ impl ConnectionFormView {
             .flex_col()
             .gap(px(12.0))
             .child(identity_row)
-            .child(self.render_tunnel_host_select(form.host_id.as_deref(), form.editing, cx))
-            .child(self.render_tunnel_flow_card(
-                form.kind,
-                selected_host_name,
-                &bind_host,
-                &bind_port,
-                &target_host,
-                &target_port,
-                studio_layout.content_width,
-            ));
+            .when(batch.is_none(), |body| {
+                body.child(self.render_tunnel_host_select(
+                    form.host_id.as_deref(),
+                    form.editing,
+                    cx,
+                ))
+                .child(self.render_tunnel_flow_card(
+                    form.kind,
+                    selected_host_name,
+                    &bind_host,
+                    &bind_port,
+                    &target_host,
+                    &target_port,
+                    studio_layout.content_width,
+                ))
+            });
 
         if !form.editing {
             let remote = form.kind == TunnelKind::Remote;
@@ -621,45 +632,59 @@ impl ConnectionFormView {
         }
 
         let startup_enabled = form.startup;
-        body = body.child(self.form_hairline()).child(
-            div()
-                .id("ssh-tunnel-startup")
-                .w_full()
-                .min_h(px(34.0))
-                .py(px(4.0))
-                .px(px(2.0))
-                .rounded(px(self.tokens.radii.sm))
-                .cursor_pointer()
-                .hover(|el| el.bg(rgba((theme.bg_hover << 8) | 0x45)))
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(px(12.0))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(px(self.tokens.metrics.ui_text_sm))
-                        .text_color(rgb(theme.text))
-                        .child(self.i18n.t("ssh_tunnel.startup")),
-                )
-                .child(switch_with(
-                    &self.tokens,
-                    "track-ssh-tunnel-startup",
-                    "",
-                    startup_enabled,
-                    SwitchOptions::default(),
-                ))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.request(FormAction::ToggleTunnelStartup, None, cx);
-                        cx.stop_propagation();
-                        cx.notify();
-                    }),
-                ),
-        );
+        if batch.is_some() {
+            body = body
+                .child(self.form_hairline())
+                .child(self.render_connection_switch_row(
+                    "tunnel_startup",
+                    "ssh-tunnel-startup",
+                    self.i18n.t("ssh_tunnel.startup"),
+                    self.connection_form_state(cx).form.as_ref()?.tunnel_startup,
+                    false,
+                    |f| f.tunnel_startup = !f.tunnel_startup,
+                    cx,
+                ));
+        } else {
+            body = body.child(self.form_hairline()).child(
+                div()
+                    .id("ssh-tunnel-startup")
+                    .w_full()
+                    .min_h(px(34.0))
+                    .py(px(4.0))
+                    .px(px(2.0))
+                    .rounded(px(self.tokens.radii.sm))
+                    .cursor_pointer()
+                    .hover(|el| el.bg(rgba((theme.bg_hover << 8) | 0x45)))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(self.tokens.metrics.ui_text_sm))
+                            .text_color(rgb(theme.text))
+                            .child(self.i18n.t("ssh_tunnel.startup")),
+                    )
+                    .child(switch_with(
+                        &self.tokens,
+                        "track-ssh-tunnel-startup",
+                        "",
+                        startup_enabled,
+                        SwitchOptions::default(),
+                    ))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.request(FormAction::ToggleTunnelStartup, None, cx);
+                            cx.stop_propagation();
+                            cx.notify();
+                        }),
+                    ),
+            );
+        }
 
         if let Some(error) = error {
             body = body.child(self.render_prompt_feedback_box(error, false));
@@ -668,13 +693,18 @@ impl ConnectionFormView {
         let scroll = self.selectable_text_scroll_handle("ssh-tunnel-form-scroll");
         let dialog = self
             .studio_dialog(modal_width, Some(studio_height), modal_max_height)
-            .child(self.render_studio_top_chrome(
-                self.i18n.t("ssh_tunnel.title"),
-                Some(self.i18n.t("ssh_tunnel.description")),
-                shows_transport_selector,
-                false,
-                cx,
-            ))
+            .child(
+                self.render_studio_top_chrome(
+                    batch
+                        .as_ref()
+                        .map(|b| b.0.clone())
+                        .unwrap_or_else(|| self.i18n.t("ssh_tunnel.title")),
+                    Some(self.i18n.t("ssh_tunnel.description")),
+                    shows_transport_selector,
+                    false,
+                    cx,
+                ),
+            )
             .child(
                 div()
                     .flex_1()
@@ -735,7 +765,10 @@ impl ConnectionFormView {
                     .child(
                         button_with(
                             &self.tokens,
-                            self.i18n.t("ssh.form.save"),
+                            batch
+                                .as_ref()
+                                .map(|b| b.1.clone())
+                                .unwrap_or_else(|| self.i18n.t("ssh.form.save")),
                             ButtonOptions {
                                 disabled: !can_save,
                                 ..Default::default()
@@ -754,29 +787,31 @@ impl ConnectionFormView {
                             }),
                         ),
                     )
-                    .child(
-                        button_with(
-                            &self.tokens,
-                            self.i18n.t("forwards.form.save_and_start"),
-                            ButtonOptions {
-                                variant: ButtonVariant::Default,
-                                disabled: !can_save,
-                                ..Default::default()
-                            },
+                    .when(batch.is_none(), |row| {
+                        row.child(
+                            button_with(
+                                &self.tokens,
+                                self.i18n.t("forwards.form.save_and_start"),
+                                ButtonOptions {
+                                    variant: ButtonVariant::Default,
+                                    disabled: !can_save,
+                                    ..Default::default()
+                                },
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, window, cx| {
+                                    if can_save {
+                                        this.request(
+                                            FormAction::SaveTunnel { start: true },
+                                            Some(window),
+                                            cx,
+                                        );
+                                    }
+                                }),
+                            ),
                         )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, window, cx| {
-                                if can_save {
-                                    this.request(
-                                        FormAction::SaveTunnel { start: true },
-                                        Some(window),
-                                        cx,
-                                    );
-                                }
-                            }),
-                        ),
-                    ),
+                    }),
             );
         Some(dialog)
     }

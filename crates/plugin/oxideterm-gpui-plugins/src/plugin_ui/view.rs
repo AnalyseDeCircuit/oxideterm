@@ -184,7 +184,7 @@ impl ControlPanel {
         let style = ControlStyle {
             tokens: self.tokens,
         };
-        match control.kind.as_str() {
+        let element = match control.kind.as_str() {
             "textarea" => self.render_native_plugin_text_area(
                 native_plugin_ui_control_context(
                     plugin_id,
@@ -335,7 +335,73 @@ impl ControlPanel {
                 style.render_native_plugin_key_value_control(control)
             }
             _ => self.render_native_plugin_text_block_control(control, false, cx),
+        };
+        if surface_kind != "connectionForm"
+            || !matches!(
+                control.kind.as_str(),
+                "text" | "number" | "password" | "textarea" | "checkbox" | "select"
+            )
+        {
+            return element;
         }
+        let Some(batch) = self
+            .plugin_entity
+            .read(cx)
+            .connections
+            .form
+            .as_ref()
+            .and_then(|f| f.batch.as_ref())
+        else {
+            return element;
+        };
+        let context = native_plugin_ui_control_context(
+            plugin_id,
+            surface_kind,
+            surface_id,
+            section_id,
+            control,
+        );
+        let key = native_plugin_ui_control_key(&context);
+        let changed = self.plugin_ui_state(cx).connection_changed(key);
+        let clear = !control.disabled
+            && matches!(control.kind.as_str(), "text" | "textarea")
+            && batch
+                .mixed
+                .contains(&format!("{section_id}/{}", context.control_id))
+            && !changed;
+        if !changed && !clear {
+            return element;
+        }
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(div().flex_1().min_w_0().child(element))
+            .child(
+                div()
+                    .cursor_pointer()
+                    .text_color(rgb(self.tokens.ui.accent))
+                    .child(if clear { "×" } else { "↶" })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.update_plugin_ui_state(cx, |ui| {
+                                if clear {
+                                    if let Some(s) = ui.controls.get_mut(&key) {
+                                        s.explicit_assignment = true;
+                                    }
+                                } else {
+                                    ui.controls.remove(&key);
+                                    ui.text_areas.remove(&key);
+                                    ui.clear_stale_focus();
+                                }
+                            });
+                            this.host.refresh(cx);
+                            cx.stop_propagation();
+                        }),
+                    ),
+            )
+            .into_any_element()
     }
 
     fn render_native_plugin_text_area(
@@ -475,6 +541,22 @@ impl ControlPanel {
             button.into_any_element()
         }
     }
+    fn mixed_connection_field(&self, context: &NativePluginUiControlContext, cx: &App) -> bool {
+        context.surface_kind == "connectionForm"
+            && self
+                .plugin_entity
+                .read(cx)
+                .connections
+                .form
+                .as_ref()
+                .and_then(|form| form.batch.as_ref())
+                .is_some_and(|batch| {
+                    batch
+                        .mixed
+                        .contains(&format!("{}/{}", context.section_id, context.control_id))
+                })
+    }
+
     fn render_native_plugin_checkbox_control(
         &self,
         plugin_id: &str,
@@ -492,6 +574,7 @@ impl ControlPanel {
             section_id,
             control,
         );
+        let mixed = self.mixed_connection_field(&context, cx);
         let (key, checked) = self.update_plugin_ui_state(cx, |ui| {
             let key = ui.sync_control(context, control, render_generation);
             let checked = ui
@@ -501,11 +584,18 @@ impl ControlPanel {
                 .unwrap_or(false);
             (key, checked)
         });
-        let checkbox = oxideterm_gpui_ui::checkbox_with(
+        let mixed = mixed && !self.plugin_ui_state(cx).connection_changed(key);
+        let checkbox = oxideterm_gpui_ui::checkbox_with_state(
             &self.tokens,
             format!("plugin-checkbox-{key:?}"),
             native_plugin_control_label(control, ""),
-            checked,
+            if mixed {
+                oxideterm_gpui_ui::CheckboxState::Indeterminate
+            } else if checked {
+                oxideterm_gpui_ui::CheckboxState::Checked
+            } else {
+                oxideterm_gpui_ui::CheckboxState::Unchecked
+            },
             oxideterm_gpui_ui::CheckboxOptions {
                 focused: false,
                 disabled: control.disabled,
@@ -547,18 +637,15 @@ impl ControlPanel {
             section_id,
             control,
         );
+        let mixed = self.mixed_connection_field(&context, cx);
         let (key, value, open) = self.update_plugin_ui_state(cx, |ui| {
-            let key = ui.sync_control(context, control, render_generation);
-            (
-                key,
-                ui.value(key).unwrap_or(serde_json::Value::Null),
-                ui.open_select == Some(key),
-            )
+            let key = ui.sync_select(context, control, render_generation, mixed);
+            (key, ui.value(key), ui.open_select == Some(key))
         });
         let options = control.options.clone().unwrap_or_default();
         let selected_label = options
             .iter()
-            .find(|option| option.value == value)
+            .find(|option| Some(&option.value) == value.as_ref())
             .map(|option| option.label.clone());
         let trigger = oxideterm_gpui_ui::select::select_trigger_with_focus_visible(
             &self.tokens,

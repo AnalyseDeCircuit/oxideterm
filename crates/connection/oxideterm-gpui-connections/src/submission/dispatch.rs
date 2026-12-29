@@ -28,6 +28,7 @@ pub enum ConnectionSubmissionEffect {
     Duplicate { status: String },
     Preflight(SshFormOpen),
     CloseForm,
+    ConfirmBatch { generation: u64, details: String },
     ReportSaveError(String),
 }
 
@@ -214,6 +215,9 @@ impl ConnectionFlowEntity {
         reconnect_profile: impl FnOnce(&str) -> Option<&'a RemoteDesktopProfile>,
         cx: &mut Context<Self>,
     ) -> Option<ConnectionSubmission> {
+        if self.form.form.as_ref()?.batch_edit.is_some() {
+            return self.submit_batch(store, settings, i18n, cx);
+        }
         use ConnectionSubmissionEffect::*;
         if let Some(expected) = self.form.form.as_ref().and_then(|form| form.saved_identity)
             && let Some(id) = &self.form.editing_saved_connection_id
@@ -449,5 +453,530 @@ impl ConnectionsViews {
             cx.notify();
         });
         Some(result)
+    }
+}
+
+impl ConnectionFlowEntity {
+    pub fn confirm_batch(&mut self, generation: u64, accept: bool) -> bool {
+        if self.form.draft_generation != generation {
+            return false;
+        }
+        let Some(form) = self.form.form.as_mut() else {
+            return false;
+        };
+        let Some(batch) = form.batch_edit.as_mut() else {
+            return false;
+        };
+        form.pending = false;
+        batch.confirmed = accept;
+        accept
+    }
+
+    fn submit_batch(
+        &mut self,
+        store: &mut ConnectionStore,
+        settings: &PersistedSettings,
+        i18n: &I18n,
+        cx: &mut Context<Self>,
+    ) -> Option<ConnectionSubmission> {
+        use crate::batch_edit::Fields;
+        use crate::session_manager::SessionManagerOpenTarget as Target;
+        let draft = self.form.form.as_ref()?;
+        let keys = draft.batch_changes();
+        if draft.pending || keys.is_empty() {
+            return None;
+        }
+        // Single-profile validation can consume secret drafts. Only expose a
+        // transient merged form to it, leaving the editable draft intact.
+        let mut temporary =
+            crate::ConnectionFormState::new(self.form.ble_device_list_focus.clone());
+        temporary.staging_profile = true;
+        let mut shared = std::mem::replace(&mut self.form, temporary);
+        let draft = shared.form.as_ref().expect("active editor");
+        let batch = draft.batch_edit.as_ref().expect("batch editor");
+        let mut losses = Fields::new();
+        let mut message = None;
+        let mut warning = None;
+        let result = store.edit_profiles(|candidate| {
+            let mut changed = false;
+            for target in &batch.targets {
+                let merged = match batch.merge(candidate, target, draft, &keys, &mut losses, i18n) {
+                    Ok(Some(f)) => f,
+                    Ok(None) => continue,
+                    Err(e) => {
+                        message = Some(format!("{} · {e}", batch.name(target, i18n)));
+                        return Err(e);
+                    }
+                };
+                self.form.replace_with_new_form(merged);
+                if let Target::Connection(id) = target {
+                    self.form.editing_saved_connection_id = Some(id.clone());
+                    if keys.contains("proxy_hops") && draft.proxy_hops.is_empty() {
+                        candidate.clear_legacy_jump_host(id)?;
+                        self.form.form.as_mut().unwrap().saved_identity =
+                            candidate.saved_ssh_identity(id);
+                    }
+                }
+                if self
+                    .stage_profile(candidate, settings, i18n, &keys, &mut warning, cx)
+                    .is_none()
+                {
+                    let reason = self
+                        .form
+                        .form
+                        .as_ref()
+                        .and_then(|f| f.error.clone())
+                        .unwrap_or_else(|| i18n.t("sessionManager.batch.failed"));
+                    message = Some(format!("{} · {reason}", batch.name(target, i18n)));
+                    anyhow::bail!("Invalid profile");
+                }
+                changed = true;
+            }
+            Ok(changed
+                && (losses.is_empty()
+                    || batch.confirmed && batch.confirmation.as_ref() == Some(&losses)))
+        });
+        let generation = shared.draft_generation;
+        let form = shared.form.as_mut().unwrap();
+        let batch = form.batch_edit.as_mut().unwrap();
+        batch.confirmed = false;
+        let outcome = match result {
+            Ok(false) if !losses.is_empty() => {
+                let details = losses
+                    .iter()
+                    .map(|k| i18n.t(k))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                batch.confirmation = Some(losses);
+                form.pending = true;
+                Some(effect(ConnectionSubmissionEffect::ConfirmBatch {
+                    generation,
+                    details,
+                }))
+            }
+            Err(_) => {
+                form.error = Some(message.unwrap_or_else(|| i18n.t("sessionManager.batch.failed")));
+                None
+            }
+            Ok(persisted) => Some(ConnectionSubmission {
+                persisted,
+                warning,
+                effect: Some(ConnectionSubmissionEffect::CloseForm),
+            }),
+        };
+        self.form = shared;
+        cx.notify();
+        outcome
+    }
+
+    fn stage_profile(
+        &mut self,
+        store: &mut ConnectionStore,
+        settings: &PersistedSettings,
+        i18n: &I18n,
+        keys: &crate::batch_edit::Fields,
+        warning: &mut Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Option<()> {
+        use NewConnectionSubmitAction::Save;
+        match plan_form_submission(&mut self.form, Save, i18n)? {
+            FormSubmission::Edit => {
+                let f = self.form.form.as_mut()?;
+                if f.totp_credential_id
+                    .as_ref()
+                    .is_some_and(|id| !store.totp_credentials().iter().any(|c| &c.id == id))
+                    || f.shared_credential_id
+                        .as_ref()
+                        .is_some_and(|id| store.ssh_login_credential(id).is_none())
+                {
+                    f.error = Some(i18n.t("sessions.saved_next_hop.missing_credentials"));
+                    return None;
+                }
+                if f.host.trim().is_empty()
+                    || f.username.trim().is_empty()
+                    || !f.port.trim().parse::<u16>().is_ok_and(|p| p > 0)
+                {
+                    f.error = Some(i18n.t("ssh.form.validation_required"));
+                    return None;
+                }
+                if f.proxy_hops.iter().any(|hop| {
+                    hop.host.trim().is_empty()
+                        || hop.username.trim().is_empty()
+                        || !hop.port.trim().parse::<u16>().is_ok_and(|p| p > 0)
+                }) {
+                    f.error = Some(i18n.t("ssh.form.proxy_jump_required"));
+                    return None;
+                }
+                let id = self.form.editing_saved_connection_id.as_deref()?;
+                let source = store.get(id)?;
+                let actions = if keys.contains("login_editor") {
+                    let (plan, notice) = f
+                        .login_editor
+                        .save(i18n)
+                        .map_err(|message| f.error = Some(message))
+                        .ok()?;
+                    if notice.is_some() {
+                        *warning = notice;
+                    }
+                    Some(plan)
+                } else {
+                    None
+                };
+                // A metadata edit must not turn a legacy jump reference into
+                // a copied hop or read credentials for an unchanged route.
+                if !keys.contains("proxy_hops") {
+                    f.proxy_hops.clear();
+                }
+                let mut request = prepare_ssh_profile_update(f, store, id, false, i18n)
+                    .map_err(|_| f.error = Some(i18n.t("sessionManager.batch.failed")))
+                    .ok()?;
+                if !keys.contains("proxy_hops") {
+                    request.proxy_chain = source.proxy_chain.clone();
+                }
+                if !keys.iter().any(|k| k.starts_with("upstream_proxy_")) {
+                    request.upstream_proxy = source.upstream_proxy.clone();
+                }
+                if !keys.contains("proxy_command") && !keys.contains("proxy_command_enabled") {
+                    request.proxy_command = source.proxy_command.clone();
+                }
+                if !crate::batch_edit::auth_edited(keys)
+                    && f.shared_credential_id.as_deref() == source.auth.shared_credential_id()
+                {
+                    request.auth = source.auth.clone();
+                }
+                store
+                    .upsert_profile_with_login_actions(request, f.saved_identity, actions)
+                    .ok()?;
+            }
+            FormSubmission::Ftp => {
+                prepare_ftp_form(self.form.form.as_mut()?, store, i18n, Save, settings)?;
+            }
+            FormSubmission::LocalTerminal => {
+                let plan = self.prepare_local_form(Save, i18n, cx)?;
+                store.upsert_local_terminal_profile(plan.request).ok()?;
+            }
+            FormSubmission::Container => {
+                self.submit_container(store, i18n, Save, cx)?;
+            }
+            FormSubmission::Serial => {
+                self.submit_serial(store, i18n, Save, cx)?;
+            }
+            FormSubmission::Telnet => {
+                self.submit_telnet(store, i18n, Save, cx)?;
+            }
+            FormSubmission::Ble => {
+                self.submit_ble(store, i18n, Save, cx)?;
+            }
+            FormSubmission::Mosh => {
+                self.submit_mosh(store, i18n, Save, cx)?;
+            }
+            FormSubmission::Et => {
+                self.submit_et(store, i18n, Save, cx)?;
+            }
+            FormSubmission::RemoteDesktop => {
+                self.submit_desktop(store, settings, i18n, Save, None, cx)?;
+            }
+            FormSubmission::StandaloneSftp => {
+                self.submit_saved_sftp(store, settings, i18n, Save, cx)?;
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+}
+
+#[cfg(test)]
+mod batch_edit_tests {
+    use super::*;
+    use crate::batch_edit::open;
+    use crate::session_manager::SessionManagerOpenTarget::Connection;
+    use gpui::AppContext;
+    use serde_json::json;
+
+    fn fixture(path: &std::path::Path) -> ConnectionStore {
+        let date = "2026-01-01T00:00:00Z";
+        let connections=["a","b","outside"].map(|id|json!({
+            "id":id,"name":id,"host":format!("{id}.test"),"username":"ops","port":if id=="b"{2222}else{22},
+            "auth":{"type":if id=="a"{"agent"}else{"keyboard_interactive"}},"created_at":date,
+            "options":{
+                "totp_credential_id":if id=="b"{None}else{Some("shared")},
+                "login_actions":{"enabled":false,"timeout_secs":30,"steps":[{"expect":"Menu>","regex":false,"text":id,"enter":true}]}
+            },
+            "privilege_credentials":[{"id":format!("cred-{id}"),"connection_id":id,"label":"sudo","prompt_type":"sudo","created_at":date,"updated_at":date}]
+        }));
+        std::fs::write(path,json!({"connections":connections,"totp_credentials":[{"id":"shared","name":"Shared","parameters":{"algorithm":"Sha1","digits":6,"period":30},"prompt_pattern":"OTP","enabled":true,"updated_at":date,"secret_revision":"1"}]}).to_string()).unwrap();
+        ConnectionStore::load(path).unwrap()
+    }
+
+    #[gpui::test]
+    fn batch_edit_container_backfill_preserves_targets_until_explicit_selection(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::session_manager::SessionManagerOpenTarget::Container;
+        use oxideterm_connections::ContainerProfile;
+        use oxideterm_docker::{
+            ContainerEntry, ContainerLaunchMode, EngineInfo, EngineKind, EngineTarget,
+            PodContainerInfo,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("connections.json");
+        let profiles = [
+            ("api", "main", ContainerLaunchMode::Logs),
+            ("web", "proxy", ContainerLaunchMode::Attach),
+        ]
+        .map(|(name, pin, launch)| {
+            ContainerProfile::new(
+                name,
+                EngineTarget::Kube {
+                    context: Some("cluster".into()),
+                    namespace: "prod".into(),
+                },
+                name,
+                Some("prod".into()),
+                Some(pin.into()),
+                launch,
+            )
+        });
+        let targets = profiles
+            .iter()
+            .map(|p| Container(p.id.clone()))
+            .collect::<Vec<_>>();
+        std::fs::write(
+            &path,
+            json!({"connections":[], "container_profiles":profiles}).to_string(),
+        )
+        .unwrap();
+        let mut store = ConnectionStore::load(&path).unwrap();
+        let entry = ContainerEntry {
+            engine: EngineInfo {
+                kind: EngineKind::Kube,
+                label: "cluster".into(),
+                socket_path: None,
+                kube_context: Some("cluster".into()),
+                kube_context_namespace: None,
+            }
+            .into(),
+            pod_uid: None,
+            id: "api".into(),
+            name: "api".into(),
+            namespace: Some("prod".into()),
+            image: String::new(),
+            state: "Running".into(),
+            containers: ["main", "sidecar"]
+                .map(|name| PodContainerInfo {
+                    name: name.into(),
+                    image: String::new(),
+                    state: "Running".into(),
+                })
+                .into(),
+        };
+        let i18n = I18n::default();
+        let flow = cx.new(ConnectionFlowEntity::new);
+        flow.update(cx, |flow, cx| {
+            for explicit in [false, true] {
+                let mut draft = open(&store, targets.clone(), &i18n).unwrap();
+                draft.container.reset_listing(vec![entry.clone()]);
+                assert_eq!(draft.container.pod_container.as_deref(), Some("main"));
+                assert!(draft.batch_changes().is_empty());
+                if explicit {
+                    draft.assign("container.pod_container");
+                    draft.container.pod_container = Some("sidecar".into());
+                    draft.undo_batch("container.pod_container");
+                    assert_eq!(draft.container.pod_container.as_deref(), Some("main"));
+                    assert!(draft.batch_changes().is_empty());
+                    draft.assign("container.pod_container");
+                    draft.container.pod_container = Some("sidecar".into());
+                } else {
+                    draft.group = "Lab".into();
+                    draft.assign("container.launch_mode");
+                    assert!(!draft.mixed("container.launch_mode"));
+                    draft.undo_batch("container.launch_mode");
+                    assert!(draft.mixed("container.launch_mode"));
+                }
+                flow.replace_form(draft, cx);
+                flow.submit_batch(&mut store, &PersistedSettings::default(), &i18n, cx)
+                    .unwrap();
+                let saved = ConnectionStore::load_read_only(&path).unwrap();
+                for before in &profiles {
+                    let after = saved
+                        .container_profiles()
+                        .iter()
+                        .find(|p| p.id == before.id)
+                        .unwrap();
+                    assert_eq!(after.group.as_deref(), Some("Lab"));
+                    assert_eq!(after.launch, before.launch);
+                    if explicit {
+                        assert_eq!(after.container_name, "api");
+                        assert_eq!(after.pod_container.as_deref(), Some("sidecar"));
+                    } else {
+                        assert_eq!(after.container_name, before.container_name);
+                        assert_eq!(after.pod_container, before.pod_container);
+                    }
+                }
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn batch_edit_totp_preserves_other_auth_and_confirms_only_actual_removals(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("connections.json");
+        let mut store = fixture(&path);
+        let original = store.clone();
+        let i18n = I18n::default();
+        let settings = PersistedSettings::default();
+        let targets = vec![Connection("a".into()), Connection("b".into())];
+        let flow = cx.new(ConnectionFlowEntity::new);
+        flow.update(cx, |flow, cx| {
+            let mut draft = open(&store, targets.clone(), &i18n).unwrap();
+            assert!(
+                draft.mixed("login_editor")
+                    && draft.mixed("auth_tab")
+                    && draft.mixed("totp_credential_id")
+            );
+            draft.assign("login_editor");
+            draft.login_editor.enabled = true;
+            draft.totp_credential_id = Some("shared".into());
+            draft.undo_batch("login_editor");
+            assert!(draft.mixed("login_editor"));
+            flow.replace_form(draft, cx);
+            let result = flow.submit_batch(&mut store, &settings, &i18n, cx).unwrap();
+            assert!(matches!(
+                result.effect,
+                Some(ConnectionSubmissionEffect::CloseForm)
+            ));
+            let saved = ConnectionStore::load_read_only(&path).unwrap();
+            for id in ["a", "b", "outside"] {
+                let row = saved.get(id).unwrap();
+                let before = original.get(id).unwrap();
+                assert_eq!(row.options.totp_credential_id.as_deref(), Some("shared"));
+                assert_eq!(row.auth, before.auth);
+                assert_eq!(
+                    row.options.login_actions.as_ref().unwrap().steps[0].text,
+                    id
+                );
+                if id != "b" {
+                    assert_eq!(row.updated_at, before.updated_at);
+                }
+            }
+            let mut draft = open(&store, targets, &i18n).unwrap();
+            draft.assign("login_editor");
+            flow.replace_form(draft, cx);
+            let unchanged = std::fs::read(&path).unwrap();
+            for accept in [false, true] {
+                let result = flow.submit_batch(&mut store, &settings, &i18n, cx).unwrap();
+                let Some(ConnectionSubmissionEffect::ConfirmBatch { generation, .. }) =
+                    result.effect
+                else {
+                    panic!("expected removal confirmation")
+                };
+                assert_eq!(std::fs::read(&path).unwrap(), unchanged);
+                assert_eq!(flow.confirm_batch(generation, accept), accept);
+            }
+            flow.submit_batch(&mut store, &settings, &i18n, cx).unwrap();
+            let saved = ConnectionStore::load_read_only(&path).unwrap();
+            assert!(saved.get("a").unwrap().options.login_actions.is_none());
+            assert!(saved.get("b").unwrap().options.login_actions.is_none());
+            assert_eq!(
+                saved
+                    .get("outside")
+                    .unwrap()
+                    .options
+                    .login_actions
+                    .as_ref()
+                    .unwrap()
+                    .steps[0]
+                    .text,
+                "outside"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn batch_edit_login_step_checks_credential_ownership_and_other_window_writes(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("connections.json");
+        let mut store = fixture(&path);
+        let i18n = I18n::default();
+        let settings = PersistedSettings::default();
+        let targets = vec![Connection("a".into()), Connection("b".into())];
+        let flow = cx.new(ConnectionFlowEntity::new);
+        flow.update(cx, |flow, cx| {
+            let mut draft = open(&store, targets.clone(), &i18n).unwrap();
+            draft.assign("login_editor");
+            let step = draft.login_editor.current_mut();
+            step.expect = "Password:".into();
+            step.credential_id = Some(String::new());
+            for id in ["a", "b"] {
+                step.batch_credentials.insert(id.into(), "cred-a".into());
+            }
+            flow.replace_form(draft, cx);
+            let bytes = std::fs::read(&path).unwrap();
+            assert!(
+                flow.submit_batch(&mut store, &settings, &i18n, cx)
+                    .is_none()
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            flow.form
+                .form
+                .as_mut()
+                .unwrap()
+                .login_editor
+                .current_mut()
+                .batch_credentials
+                .insert("b".into(), "cred-b".into());
+            flow.submit_batch(&mut store, &settings, &i18n, cx).unwrap();
+            for id in ["a", "b"] {
+                let plan = store
+                    .get(id)
+                    .unwrap()
+                    .options
+                    .login_actions
+                    .as_ref()
+                    .unwrap();
+                assert!(!plan.enabled);
+                assert_eq!(plan.steps[0].credential_id, Some(format!("cred-{id}")));
+            }
+            let mut draft = open(&store, targets, &i18n).unwrap();
+            assert!(!draft.mixed("login_editor"));
+            draft.login_editor.timeout = "45".into();
+            flow.replace_form(draft, cx);
+            let mut other = ConnectionStore::load(&path).unwrap();
+            let mut edit =
+                crate::configuration::form_from_saved_connection(other.get("b").unwrap(), None);
+            edit.notes = "concurrent".into();
+            let request = prepare_ssh_profile_update(&mut edit, &other, "b", false, &i18n).unwrap();
+            other
+                .upsert_profile_with_login_actions(request, None, None)
+                .unwrap();
+            flow.submit_batch(&mut store, &settings, &i18n, cx).unwrap();
+            assert_eq!(store.get("b").unwrap().notes.as_deref(), Some("concurrent"));
+            let mut conflict = open(
+                &store,
+                vec![Connection("a".into()), Connection("b".into())],
+                &i18n,
+            )
+            .unwrap();
+            conflict.notes = "bulk".into();
+            flow.replace_form(conflict, cx);
+            edit.notes = "second change".into();
+            let request = prepare_ssh_profile_update(&mut edit, &store, "b", false, &i18n).unwrap();
+            store
+                .upsert_profile_with_login_actions(request, None, None)
+                .unwrap();
+            assert!(
+                flow.submit_batch(&mut store, &settings, &i18n, cx)
+                    .is_none()
+            );
+            assert_eq!(
+                store.get("b").unwrap().notes.as_deref(),
+                Some("second change")
+            );
+            assert_eq!(store.get("a").unwrap().notes, None);
+        });
     }
 }

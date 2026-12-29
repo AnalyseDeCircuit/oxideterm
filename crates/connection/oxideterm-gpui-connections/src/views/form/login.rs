@@ -99,6 +99,7 @@ impl ConnectionFormView {
                 .flex_col()
                 .gap(px(6.0))
                 .child(self.render_connection_switch_row(
+                    "",
                     "ssh-login-actions",
                     self.i18n.t("ssh.login_actions.title"),
                     editor.enabled,
@@ -512,7 +513,13 @@ impl ConnectionFormView {
                 .text_size(px(self.tokens.metrics.ui_text_xs))
                 .on_mouse_down(
                     MouseButton::Left,
-                    self.mutate_login_editor(|e| e.current_mut().credential_id = None, cx),
+                    self.mutate_login_editor(
+                        |e| {
+                            e.current_mut().credential_id = None;
+                            e.current_mut().batch_credentials.clear();
+                        },
+                        cx,
+                    ),
                 )
                 .into_any_element(),
                 oxideterm_gpui_ui::tabs::spring_tabs_trigger(
@@ -702,11 +709,32 @@ impl ConnectionFormView {
                         .text_color(rgb(theme.text_secondary))
                         .child(send_label),
                 );
-            if !editor.credentials.is_empty() {
+            let batch = self
+                .connection_form_state(cx)
+                .form
+                .as_ref()
+                .and_then(|f| f.batch_edit.as_ref().map(|b| b.credential_rows.clone()));
+            let rows = if let Some(batch) = &batch {
+                batch
+                    .iter()
+                    .map(|(id, name, credentials)| (Some(id.clone()), name.as_str(), credentials))
+                    .collect::<Vec<_>>()
+            } else {
+                vec![(None, "", &editor.credentials)]
+            };
+            for (owner, name, credentials) in rows {
                 let mut cred_list = div().w_full().flex().flex_wrap().gap(px(6.0));
-                for credential in &editor.credentials {
+                if owner.is_some() {
+                    cred_list = cred_list.child(div().w_full().truncate().child(name.to_string()));
+                }
+                for credential in credentials {
                     let key = credential.id.clone();
-                    let chosen = selected_cred_id == &key;
+                    let owner = owner.clone();
+                    let chosen = if let Some(id) = &owner {
+                        step.batch_credentials.get(id) == Some(&key)
+                    } else {
+                        selected_cred_id == &key
+                    };
                     cred_list = cred_list.child(
                         div()
                             .h(px(30.0))
@@ -762,7 +790,13 @@ impl ConnectionFormView {
                                 MouseButton::Left,
                                 self.mutate_login_editor(
                                     move |e| {
-                                        e.current_mut().credential_id = Some(key.clone());
+                                        if let Some(id) = &owner {
+                                            e.current_mut()
+                                                .batch_credentials
+                                                .insert(id.clone(), key.clone());
+                                        } else {
+                                            e.current_mut().credential_id = Some(key.clone());
+                                        }
                                     },
                                     cx,
                                 ),

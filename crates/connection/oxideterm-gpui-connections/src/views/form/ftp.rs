@@ -26,6 +26,7 @@ impl ConnectionFormView {
                     cx,
                 ))
                 .child(self.render_connection_switch_row(
+                    "empty_password",
                     "ftp-empty-password",
                     self.i18n.t("ssh.form.use_empty_password"),
                     empty,
@@ -41,6 +42,7 @@ impl ConnectionFormView {
                     cx,
                 ))
                 .child(self.render_connection_switch_row(
+                    "save_password",
                     "ftp-save-password",
                     self.i18n.t("ssh.form.save_password"),
                     remember,
@@ -156,6 +158,7 @@ impl ConnectionFormView {
                 .into_any_element(),
             _ => {
                 let save_switch = self.render_connection_switch_row(
+                    "save_password",
                     "ftp-save-password",
                     self.i18n.t("ssh.form.save_password"),
                     save_password,
@@ -164,6 +167,7 @@ impl ConnectionFormView {
                     cx,
                 );
                 let tls_switch = self.render_connection_switch_row(
+                    "ftp_tls",
                     "ftp-tls",
                     self.i18n.t("modals.new_connection.ftp_tls"),
                     tls,
@@ -317,13 +321,14 @@ impl ConnectionFormView {
             self.render_sunken_segmented_tab(
                 SharedString::from(format!("ftp-mode-{mode:?}")),
                 self.ftp_mode_label(mode),
-                mode == selected,
+                !self.mixed("ftp_passive_mode", cx) && mode == selected,
             )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _event, _window, cx| {
                     this.update_connection_form_state(cx, |state| {
                         if let Some(form) = state.form.as_mut() {
+                            form.assign("ftp_passive_mode");
                             form.ftp_passive_mode = mode;
                             form.error = None;
                         }
@@ -335,7 +340,11 @@ impl ConnectionFormView {
         });
         form_field(
             &self.tokens,
-            self.i18n.t("modals.new_connection.ftp_passive_mode"),
+            self.batch_segmented_label(
+                "ftp_passive_mode",
+                self.i18n.t("modals.new_connection.ftp_passive_mode"),
+                cx,
+            ),
             self.render_sunken_segmented_track().children(tabs),
         )
     }

@@ -226,6 +226,8 @@ impl CatalogEnvironment {
         if include_items {
             directory.filter(manager);
         }
+        directory.frame.edit_targets =
+            crate::batch_edit::selection(store, &manager.selected_items).map(Arc::new);
         directory.frame
     }
 
@@ -268,6 +270,8 @@ impl CatalogEnvironment {
             directory.filter(manager);
         }
         let mut frame = directory.frame.clone();
+        frame.edit_targets =
+            crate::batch_edit::selection(store, &manager.selected_items).map(Arc::new);
         if !include_items {
             frame.items = Arc::default();
         }

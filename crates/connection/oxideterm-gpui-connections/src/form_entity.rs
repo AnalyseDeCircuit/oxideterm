@@ -14,6 +14,7 @@ pub struct ConnectionFormState {
     pub form: Option<NewConnectionForm>,
     /// Retries from this draft share a display target even before an SSH node exists.
     pub(crate) draft_generation: u64,
+    pub(crate) staging_profile: bool,
     /// Stable focus target for the BLE scan-result list so Enter can inspect
     /// the selected device after a click moves focus onto the list.
     pub ble_device_list_focus: gpui::FocusHandle,
@@ -80,6 +81,7 @@ impl ConnectionFormState {
         Self {
             form: None,
             draft_generation: 0,
+            staging_profile: false,
             ble_device_list_focus,
             presence: oxideterm_gpui_ui::motion::ExitPresence::visible(),
             jump_server_presence: oxideterm_gpui_ui::motion::ExitPresence::visible(),

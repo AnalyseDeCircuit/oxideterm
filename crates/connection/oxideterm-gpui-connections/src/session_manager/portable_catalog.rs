@@ -641,6 +641,7 @@ impl PortableCatalogView {
                 open_sftp: true,
             },
             A::Edit(target) => E::Edit(target),
+            A::EditSelected(_) => return,
             A::Duplicate(id) => E::Duplicate(id),
             A::Test(id) => E::Test(id),
             A::NewConnectionInGroup(group) => E::CreateConnection {

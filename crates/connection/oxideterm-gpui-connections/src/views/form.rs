@@ -94,6 +94,7 @@ mod ble_portable;
 mod desktop;
 mod owner;
 pub(super) use owner::FormOwner;
+mod batch;
 mod composer;
 mod field_controls;
 mod form_modal;

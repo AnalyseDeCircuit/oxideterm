@@ -47,6 +47,9 @@ enum NativePluginUiControlDraft {
 }
 
 struct NativePluginUiControlState {
+    connection_source: Option<serde_json::Value>,
+    explicit_assignment: bool,
+    mixed_select: bool,
     context: NativePluginUiControlContext,
     draft: NativePluginUiControlDraft,
     source_signature: u64,
@@ -125,6 +128,7 @@ impl NativePluginUiState {
     ) {
         let key = native_plugin_ui_control_key(context);
         if let Some(state) = self.controls.get_mut(&key) {
+            state.explicit_assignment |= state.mixed_select;
             state.draft = if matches!(
                 context.control_kind.as_str(),
                 "text" | "password" | "textarea"
@@ -136,6 +140,40 @@ impl NativePluginUiState {
                 NativePluginUiControlDraft::Value(value)
             };
         }
+    }
+
+    pub(crate) fn connection_changed(&self, key: u64) -> bool {
+        self.controls.get(&key).is_some_and(|state| {
+            state.explicit_assignment
+                || match &state.draft {
+                    NativePluginUiControlDraft::Text(text)
+                        if state.context.control_kind == "password" =>
+                    {
+                        !text.is_empty()
+                    }
+                    NativePluginUiControlDraft::Text(text) => state
+                        .connection_source
+                        .as_ref()
+                        .is_some_and(|source| source.as_str().unwrap_or_default() != text.as_str()),
+                    NativePluginUiControlDraft::Value(value) => state
+                        .connection_source
+                        .as_ref()
+                        .is_some_and(|source| source != value),
+                }
+        })
+    }
+
+    pub(crate) fn connection_changes(&self, surface: &str) -> std::collections::BTreeSet<String> {
+        self.controls
+            .iter()
+            .filter_map(|(key, state)| {
+                let c = &state.context;
+                (c.surface_kind == "connectionForm"
+                    && c.surface_id == surface
+                    && self.connection_changed(*key))
+                .then(|| format!("{}/{}", c.section_id, c.control_id))
+            })
+            .collect()
     }
 
     pub fn connection_values(
@@ -193,8 +231,26 @@ impl NativePluginUiState {
     ) -> u64 {
         let key = native_plugin_ui_control_key(&context);
         let source_signature = native_plugin_ui_source_signature(control.value.as_ref());
+        let connection_source = || {
+            (context.surface_kind == "connectionForm" && control.kind != "password").then(|| {
+                match control.kind.as_str() {
+                    "text" | "number" => {
+                        serde_json::Value::String(native_plugin_control_value_label(control))
+                    }
+                    _ => control.value.clone().unwrap_or_default(),
+                }
+            })
+        };
+        let connection_source = connection_source();
         match self.controls.get_mut(&key) {
             Some(state) => {
+                if state.context.control_kind != context.control_kind
+                    || state.source_signature != source_signature
+                {
+                    state.connection_source = connection_source;
+                    state.explicit_assignment = false;
+                    state.mixed_select = false;
+                }
                 if state.context.control_kind != context.control_kind {
                     // IDs can be reused after a schema refresh; never reinterpret a password as another control.
                     state.draft = native_plugin_ui_control_source_draft(control);
@@ -218,6 +274,9 @@ impl NativePluginUiState {
                 self.controls.insert(
                     key,
                     NativePluginUiControlState {
+                        connection_source,
+                        explicit_assignment: false,
+                        mixed_select: false,
                         context,
                         draft: native_plugin_ui_control_source_draft(control),
                         source_signature,
@@ -227,6 +286,21 @@ impl NativePluginUiState {
                 );
             }
         }
+        key
+    }
+
+    pub(crate) fn sync_select(
+        &mut self,
+        context: NativePluginUiControlContext,
+        control: &plugin_host::NativePluginDeclarativeUiControl,
+        generation: u64,
+        mixed: bool,
+    ) -> u64 {
+        let key = self.sync_control(context, control, generation);
+        self.controls
+            .get_mut(&key)
+            .expect("synced select")
+            .mixed_select = mixed;
         key
     }
 
@@ -305,7 +379,12 @@ impl NativePluginUiState {
     }
 
     pub fn value(&self, key: u64) -> Option<serde_json::Value> {
-        match &self.controls.get(&key)?.draft {
+        let state = self.controls.get(&key)?;
+        // JSON null is a selectable value. Only an untouched mixed select has no selection.
+        if state.mixed_select && !state.explicit_assignment {
+            return None;
+        }
+        match &state.draft {
             NativePluginUiControlDraft::Text(value) => {
                 Some(serde_json::Value::String(value.to_string()))
             }
@@ -332,6 +411,7 @@ impl NativePluginUiState {
             return None;
         };
         *current = value.clone();
+        state.explicit_assignment |= state.mixed_select;
         Some(state.context.clone())
     }
 

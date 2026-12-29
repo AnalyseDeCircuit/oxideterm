@@ -342,6 +342,14 @@ pub fn saved_standalone_sftp_secondary_endpoint_from_form(
         .ok_or_else(|| anyhow::anyhow!("Second SFTP port is invalid"))?;
     let can_preserve_auth = existing.is_some_and(|endpoint| {
         form.empty_password == endpoint.auth.uses_empty_password()
+            && (form.save_password
+                || !matches!(
+                    endpoint.auth.conventional_fallback(),
+                    SavedAuth::Password {
+                        keychain_id: Some(_),
+                        ..
+                    }
+                ))
             && standalone_sftp_secondary_target_matches(form, endpoint)
             && standalone_sftp_secondary_auth_matches(form, &endpoint.auth)
             && form.password.is_empty()

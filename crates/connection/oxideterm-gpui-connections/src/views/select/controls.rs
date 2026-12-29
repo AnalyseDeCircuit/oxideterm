@@ -92,7 +92,14 @@ pub(in crate::views) fn group_select(
     group: &str,
     cx: &App,
 ) -> AnyElement {
-    let value = if crate::form_state::connection_group_is_ungrouped(group, i18n) {
+    let value = if flow
+        .state(cx)
+        .form
+        .as_ref()
+        .is_some_and(|f| f.mixed("group"))
+    {
+        i18n.t("sessionManager.batch.mixed")
+    } else if crate::form_state::connection_group_is_ungrouped(group, i18n) {
         i18n.t("ssh.form.ungrouped")
     } else {
         group.trim().to_owned()

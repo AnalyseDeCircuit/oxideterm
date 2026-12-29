@@ -59,6 +59,6 @@ pub use portable_form::{
     PortableConnectionFormView,
 };
 #[cfg(not(target_family = "wasm"))]
-mod ftp;
+pub(crate) mod ftp;
 #[cfg(not(target_family = "wasm"))]
 pub use ftp::{ConnectedFtp, ftp_connection_error};

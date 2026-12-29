@@ -577,6 +577,13 @@ impl ConnectionFormView {
         disabled: bool,
         cx: &App,
     ) -> Div {
+        let mixed = self.mixed(select.batch_key(), cx);
+        let value = if mixed {
+            self.i18n.t("sessionManager.batch.mixed")
+        } else {
+            value
+        };
+        let placeholder = placeholder || mixed;
         super::super::select::select_trigger(
             self.flow.state(cx),
             &self.tokens,
@@ -593,7 +600,18 @@ impl ConnectionFormView {
         trigger: impl IntoElement,
         cx: &App,
     ) -> AnyElement {
-        super::super::select::track_select_anchor(&self.flow, select, trigger, cx)
+        let control = super::super::select::track_select_anchor(&self.flow, select, trigger, cx);
+        if let Some(reset) = self.batch_reset(select.batch_key(), false, cx) {
+            div()
+                .flex()
+                .items_center()
+                .w_full()
+                .child(div().flex_1().min_w_0().child(control))
+                .child(reset)
+                .into_any_element()
+        } else {
+            control
+        }
     }
 
     fn open_new_connection_select_from_pointer(
@@ -1083,6 +1101,7 @@ impl ConnectionFormView {
         field: NewConnectionField,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let placeholder = self.batch_placeholder(field, placeholder, cx);
         let target = ConnectionsInput::Form(field);
         let focused = self
             .connection_form_state(cx)
@@ -1476,7 +1495,7 @@ impl ConnectionFormView {
         value: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        super::super::select::group_select(
+        let input = super::super::select::group_select(
             &self.flow,
             &self.dispatch,
             &self.tokens,
@@ -1484,12 +1503,14 @@ impl ConnectionFormView {
             label,
             value,
             cx,
-        )
+        );
+        self.batch_input(input, NewConnectionField::Group, cx)
     }
 
     pub(super) fn set_new_connection_group(&mut self, group: String, cx: &mut Context<Self>) {
         self.update_connection_form_state(cx, |state| {
             if let Some(form) = state.form.as_mut() {
+                form.assign("group");
                 form.group = group;
                 form.field_focused = false;
                 form.selected_field = None;
@@ -2222,6 +2243,11 @@ impl ConnectionFormView {
             .flex_col()
             .gap(px(self.tokens.spacing.two))
             .child(self.render_connection_switch_row(
+                if secondary {
+                    "standalone_sftp_secondary.proxy_command_enabled"
+                } else {
+                    "proxy_command_enabled"
+                },
                 format!("proxy-command-{secondary}"),
                 self.i18n.t("ssh.form.proxy_command_enable"),
                 enabled,
@@ -2282,12 +2308,13 @@ impl ConnectionFormView {
         secret: bool,
         cx: &App,
     ) -> AnyElement {
+        let placeholder = self.batch_placeholder(field, placeholder, cx);
         let target = ConnectionsInput::Form(field);
         let Some(frame) = self.frame(target, cx) else {
             return div().into_any_element();
         };
         let form = self.connection_form_state(cx).form.as_ref();
-        form_text_input(
+        let input = form_text_input(
             &self.tokens,
             &self.dispatch,
             target,
@@ -2302,7 +2329,8 @@ impl ConnectionFormView {
                 selected_range: None,
                 marked_text: None,
             },
-        )
+        );
+        self.batch_input(input, field, cx)
     }
 
     pub(super) fn render_connection_centered_mono_input(
@@ -2312,6 +2340,7 @@ impl ConnectionFormView {
         field: NewConnectionField,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let placeholder = self.batch_placeholder(field, placeholder, cx);
         let target = ConnectionsInput::Form(field);
         let Some(frame) = self.frame(target, cx) else {
             return div().into_any_element();
@@ -2353,13 +2382,14 @@ impl ConnectionFormView {
         let Some(frame) = self.frame(target, cx) else {
             return input.into_any_element();
         };
-        crate::views::bind_connection_input(
+        let input = crate::views::bind_connection_input(
             input,
             target,
             frame.anchor_id,
             frame.update_anchor,
             &self.dispatch,
-        )
+        );
+        self.batch_input(input, field, cx)
     }
 
     fn render_connection_mono_input(
@@ -2370,6 +2400,7 @@ impl ConnectionFormView {
         align: TextInputContentAlign,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let placeholder = self.batch_placeholder(field, placeholder, cx);
         let target = ConnectionsInput::Form(field);
         let Some(frame) = self.frame(target, cx) else {
             return div().into_any_element();
@@ -2709,6 +2740,24 @@ impl ConnectionFormView {
         jump_form: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let key = if jump_form {
+            ""
+        } else if context == AuthSelectorContext::StandaloneSftpSecondary {
+            "standalone_sftp_secondary.auth_tab"
+        } else if context == AuthSelectorContext::EtJumphost {
+            "et_jumphost_auth_tab"
+        } else {
+            "auth_tab"
+        };
+        let mixed = self.mixed(key, cx)
+            && !self.mixed(
+                if context == AuthSelectorContext::StandaloneSftpSecondary {
+                    "secondary_key_sources"
+                } else {
+                    "key_sources"
+                },
+                cx,
+            );
         let active_family = auth_family_from_tab(active_tab);
         let label = match context {
             AuthSelectorContext::EditProperties => {
@@ -2739,7 +2788,7 @@ impl ConnectionFormView {
             let item = oxideterm_gpui_ui::segmented_control::sunken_segmented_item(
                 &self.tokens,
                 self.i18n.t(label_key),
-                family == active_family,
+                !mixed && family == active_family,
             )
             .on_mouse_down(
                 MouseButton::Left,
@@ -2757,26 +2806,35 @@ impl ConnectionFormView {
             );
             items.push(item.into_any_element());
         }
-        let row = oxideterm_gpui_ui::segmented_control(
-            &self.tokens,
-            control_id,
-            oxideterm_gpui_ui::SegmentedControlOptions::new(
-                active_index,
-                previous_index,
-                choices.len(),
+        let row = if mixed {
+            self.render_sunken_segmented_track()
+                .children(items)
+                .into_any_element()
+        } else {
+            oxideterm_gpui_ui::segmented_control(
+                &self.tokens,
+                control_id,
+                oxideterm_gpui_ui::SegmentedControlOptions::new(
+                    active_index,
+                    previous_index,
+                    choices.len(),
+                )
+                .sunken()
+                .user_transition_active(transition_generation.is_some()),
+                items,
             )
-            .sunken()
-            .user_transition_active(transition_generation.is_some()),
-            items,
-        );
+            .into_any_element()
+        };
 
         div()
             .flex()
             .flex_col()
             .gap(px(self.tokens.spacing.three))
             .child(form_field(&self.tokens, label, row))
+            .children(self.batch_reset(key, false, cx))
             .when(
-                active_family == SshAuthFamily::Key
+                !mixed
+                    && active_family == SshAuthFamily::Key
                     && !matches!(
                         context,
                         AuthSelectorContext::DrillDown | AuthSelectorContext::EtJumphost
@@ -2813,6 +2871,16 @@ impl ConnectionFormView {
         } else {
             AuthSelectorContext::Standard
         };
+        if self.mixed(
+            if secondary {
+                "standalone_sftp_secondary.auth_tab"
+            } else {
+                "auth_tab"
+            },
+            cx,
+        ) {
+            return self.render_auth_selector(active_tab, context, false, cx);
+        }
         let password_field = if secondary {
             NewConnectionField::StandaloneSftpSecondaryPassword
         } else {
@@ -2898,6 +2966,11 @@ impl ConnectionFormView {
                             .gap(px(2.0))
                             .when(!saved_credential_present, |rows| {
                                 rows.child(self.render_connection_switch_row(
+                                    if secondary {
+                                        "standalone_sftp_secondary.save_password"
+                                    } else {
+                                        "save_password"
+                                    },
                                     format!("sftp-save-password-{secondary}"),
                                     self.i18n.t("ssh.form.save_password"),
                                     save_password,
@@ -2912,6 +2985,11 @@ impl ConnectionFormView {
                                 .child(self.form_hairline())
                             })
                             .child(self.render_connection_switch_row(
+                                if secondary {
+                                    "standalone_sftp_secondary.empty_password"
+                                } else {
+                                    "empty_password"
+                                },
                                 format!("sftp-empty-password-{secondary}"),
                                 self.i18n.t("ssh.form.use_empty_password"),
                                 empty_password,
@@ -3024,6 +3102,11 @@ impl ConnectionFormView {
                     .gap(px(10.0))
                     .child(self.form_hairline())
                     .child(self.render_connection_switch_row(
+                        if secondary {
+                            "standalone_sftp_secondary.gssapi_enabled"
+                        } else {
+                            "gssapi_enabled"
+                        },
                         format!("sftp-kerberos-{secondary}"),
                         self.i18n.t("ssh.form.kerberos_preferred"),
                         gssapi_enabled,
@@ -3052,6 +3135,11 @@ impl ConnectionFormView {
                                 ),
                             )
                             .child(self.render_connection_switch_row_with_warning(
+                                if secondary {
+                                    "standalone_sftp_secondary.gssapi_delegate_credentials"
+                                } else {
+                                    "gssapi_delegate_credentials"
+                                },
                                 if secondary {
                                     "secondary-sftp-kerberos-delegation-help"
                                 } else {
@@ -3249,6 +3337,19 @@ impl ConnectionFormView {
     ) {
         self.update_connection_form_state(cx, |state| {
             if let Some(form) = state.form.as_mut() {
+                if !jump_form {
+                    let key = if context == AuthSelectorContext::EtJumphost {
+                        "et_jumphost_auth_tab"
+                    } else if context == AuthSelectorContext::StandaloneSftpSecondary {
+                        "standalone_sftp_secondary.auth_tab"
+                    } else {
+                        "auth_tab"
+                    };
+                    form.assign(key);
+                    if key == "auth_tab" {
+                        form.assign("shared_credential_id");
+                    }
+                }
                 let current_tab = if context == AuthSelectorContext::EtJumphost {
                     form.et_jumphost_auth_tab
                 } else if context == AuthSelectorContext::StandaloneSftpSecondary {
@@ -3262,6 +3363,15 @@ impl ConnectionFormView {
                     form.auth_tab
                 };
                 let next_tab = Self::auth_tab_for_family_selection(family, current_tab, context);
+                #[cfg(not(target_family = "wasm"))]
+                if !jump_form
+                    && context != AuthSelectorContext::EtJumphost
+                    && current_tab != next_tab
+                {
+                    form.discard_auth_secrets(
+                        context == AuthSelectorContext::StandaloneSftpSecondary,
+                    );
+                }
                 if context == AuthSelectorContext::EtJumphost {
                     if next_tab != current_tab {
                         form.et_jumphost_password.zeroize();
@@ -3332,6 +3442,19 @@ impl ConnectionFormView {
         let tab = auth_tab_from_key_source(source);
         self.update_connection_form_state(cx, |state| {
             if let Some(form) = state.form.as_mut() {
+                #[cfg(not(target_family = "wasm"))]
+                if select_id != NewConnectionSelect::JumpKeyAuthSource {
+                    let secondary =
+                        select_id == NewConnectionSelect::StandaloneSftpSecondaryKeyAuthSource;
+                    if (if secondary {
+                        form.standalone_sftp_secondary.auth_tab
+                    } else {
+                        form.auth_tab
+                    }) != tab
+                    {
+                        form.discard_auth_secrets(secondary);
+                    }
+                }
                 match select_id {
                     NewConnectionSelect::KeyAuthSource => form.auth_tab = tab,
                     NewConnectionSelect::StandaloneSftpSecondaryKeyAuthSource => {
@@ -3438,6 +3561,7 @@ impl ConnectionFormView {
                             cx.listener(move |this, _event, _window, cx| {
                                 this.update_connection_form_state(cx, |state| {
                                     if let Some(form) = state.form.as_mut() {
+                                        form.assign(field.batch_key());
                                         match field {
                                             NewConnectionField::Color => form.color.clear(),
                                             NewConnectionField::IconBackgroundColor => {
@@ -3621,6 +3745,7 @@ impl ConnectionFormView {
                                     cx.listener(move |this, _event, _window, cx| {
                                         this.update_connection_form_state(cx, |state| {
                                             if let Some(form) = state.form.as_mut() {
+                                                form.assign("icon");
                                                 form.icon.clear();
                                                 if supports_auto_icon {
                                                     form.icon_picker_expanded = false;
@@ -3975,6 +4100,7 @@ impl ConnectionFormView {
             .flex_col()
             .gap(px(12.0))
             .child(self.render_connection_switch_row(
+                "gssapi_enabled",
                 "bootstrap-kerberos",
                 self.i18n.t("ssh.form.kerberos_preferred"),
                 gssapi_enabled,
@@ -4005,6 +4131,7 @@ impl ConnectionFormView {
                             self.render_kerberos_credentials_status(gssapi_credentials_available),
                         )
                         .child(self.render_connection_switch_row_with_warning(
+                            "gssapi_delegate_credentials",
                             "bootstrap-kerberos-delegation-help",
                             "bootstrap-kerberos-delegation-tooltip",
                             "ssh.form.gssapi_delegate_credentials",
@@ -4110,7 +4237,11 @@ impl ConnectionFormView {
             .child(self.form_hairline())
             .child(form_field(
                 &self.tokens,
-                self.i18n.t("mosh.form.ip_family"),
+                self.batch_segmented_label(
+                    "mosh_ip_family",
+                    self.i18n.t("mosh.form.ip_family"),
+                    cx,
+                ),
                 self.render_sunken_segmented_track().children(
                     ip_family_options
                         .into_iter()
@@ -4119,13 +4250,14 @@ impl ConnectionFormView {
                             self.render_sunken_segmented_tab(
                                 SharedString::from(format!("mosh-ip-family-{index}")),
                                 self.i18n.t(label_key),
-                                ip_family == value,
+                                !self.mixed("mosh_ip_family", cx) && ip_family == value,
                             )
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, _event, _window, cx| {
                                     this.update_connection_form_state(cx, |state| {
                                         if let Some(form) = state.form.as_mut() {
+                                            form.assign("mosh_ip_family");
                                             form.mosh_ip_family = value;
                                         }
                                     });
@@ -4137,20 +4269,25 @@ impl ConnectionFormView {
             ))
             .child(form_field(
                 &self.tokens,
-                self.i18n.t("mosh.form.prediction"),
+                self.batch_segmented_label(
+                    "mosh_prediction",
+                    self.i18n.t("mosh.form.prediction"),
+                    cx,
+                ),
                 self.render_sunken_segmented_track().children(
                     prediction_options.into_iter().enumerate().map(
                         |(index, (value, label_key))| {
                             self.render_sunken_segmented_tab(
                                 SharedString::from(format!("mosh-prediction-{index}")),
                                 self.i18n.t(label_key),
-                                prediction == value,
+                                !self.mixed("mosh_prediction", cx) && prediction == value,
                             )
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, _event, _window, cx| {
                                     this.update_connection_form_state(cx, |state| {
                                         if let Some(form) = state.form.as_mut() {
+                                            form.assign("mosh_prediction");
                                             form.mosh_prediction = value;
                                         }
                                     });
@@ -4391,6 +4528,7 @@ impl ConnectionFormView {
                 .child(div().flex_1().min_w_0().child(password_field))
         };
         let empty_switch = self.render_connection_switch_row(
+            "empty_password",
             "remote-desktop-empty-password",
             self.i18n.t("ssh.form.use_empty_password"),
             empty_password,
@@ -4416,6 +4554,7 @@ impl ConnectionFormView {
                         .flex_1()
                         .min_w_0()
                         .child(self.render_connection_switch_row(
+                            "save_password",
                             "remote-desktop-save-password",
                             self.i18n.t("ssh.form.save_password"),
                             save_password,
@@ -4433,6 +4572,7 @@ impl ConnectionFormView {
                 .gap(px(2.0))
                 .when(!empty_password, |col| {
                     col.child(self.render_connection_switch_row(
+                        "save_password",
                         "remote-desktop-save-password",
                         self.i18n.t("ssh.form.save_password"),
                         save_password,
@@ -4693,6 +4833,7 @@ impl ConnectionFormView {
                                 |section| {
                                     section.child(self.form_hairline()).child(
                                         self.render_connection_switch_row_with_help(
+                                            "remote_desktop_read_only",
                                             "spice-view-only",
                                             "spice-view-only-help",
                                             "modals.new_connection.spice_view_only",
@@ -4907,6 +5048,23 @@ impl ConnectionFormView {
             .as_ref()
             .map(|form| form.remote_desktop_session_options.vnc.clone())
             .unwrap_or_default();
+        let key = match preferences[0].0 {
+            RemoteDesktopVncPreference::Route(_) => "remote_desktop_session_options.vnc.route",
+            RemoteDesktopVncPreference::Depth(_) => "remote_desktop_session_options.vnc.depth",
+            RemoteDesktopVncPreference::Security(_) => {
+                "remote_desktop_session_options.vnc.security_policy"
+            }
+            RemoteDesktopVncPreference::SessionMode(_) => {
+                "remote_desktop_session_options.vnc.session_mode"
+            }
+            RemoteDesktopVncPreference::ImageQuality(_) => {
+                "remote_desktop_session_options.vnc.image_quality"
+            }
+            RemoteDesktopVncPreference::Compression(_) => {
+                "remote_desktop_session_options.vnc.compression"
+            }
+        };
+        let mixed = self.mixed(key, cx);
         let options = preferences
             .iter()
             .enumerate()
@@ -4915,7 +5073,7 @@ impl ConnectionFormView {
                 self.render_sunken_segmented_tab(
                     SharedString::from(format!("vnc-preference-{title_key}-{index}")),
                     self.i18n.t(label_key),
-                    remote_desktop_vnc_preference_selected(&current, preference),
+                    !mixed && remote_desktop_vnc_preference_selected(&current, preference),
                 )
                 .whitespace_normal()
                 .text_align(gpui::TextAlign::Center)
@@ -4924,6 +5082,7 @@ impl ConnectionFormView {
                     cx.listener(move |this, _event, _window, cx| {
                         this.update_connection_form_state(cx, |state| {
                             if let Some(form) = state.form.as_mut() {
+                                form.assign(key);
                                 apply_remote_desktop_vnc_preference(
                                     &mut form.remote_desktop_session_options.vnc,
                                     preference,
@@ -4944,6 +5103,7 @@ impl ConnectionFormView {
                 self.i18n.t(title_key),
                 self.render_sunken_segmented_track().children(options),
             ))
+            .children(self.batch_reset(key, false, cx))
             .when(!hint_key.is_empty(), |col| {
                 col.child(self.render_connection_hint(self.i18n.t(hint_key)))
             })
@@ -5230,7 +5390,7 @@ impl ConnectionFormView {
                                 .flex_col()
                                 .gap_2()
                                 .child(self.render_connection_switch_row(
-                                    "rdp-negotiate-kerberos",
+                                    "remote_desktop_session_options.rdp.negotiate_kerberos", "rdp-negotiate-kerberos",
                                     self.i18n.t("modals.new_connection.rdp_kerberos"),
                                     opt.negotiate_kerberos,
                                     false,
@@ -5258,7 +5418,7 @@ impl ConnectionFormView {
                                 ))
                                 .when(capabilities.rdp_printer || opt.redirect_printer, |col| {
                                     col.child(self.render_connection_switch_row(
-                                        "rdp-local-printer",
+                                        "remote_desktop_session_options.rdp.redirect_printer", "rdp-local-printer",
                                         self.i18n.t("modals.new_connection.rdp_printer"),
                                         opt.redirect_printer,
                                         false,
@@ -5453,7 +5613,7 @@ impl ConnectionFormView {
                                 .gap_2()
                                 .child(form_field(
                                     &self.tokens,
-                                    self.i18n.t("modals.new_connection.spice_image_compression"),
+                                    self.batch_segmented_label("remote_desktop_session_options.spice.image_compression", self.i18n.t("modals.new_connection.spice_image_compression"), cx),
                                     div().flex().flex_wrap().gap_1().children(
                                         compressions.into_iter().enumerate().map(
                                             |(idx, (choice, label))| {
@@ -5462,7 +5622,7 @@ impl ConnectionFormView {
                                                         "spice-compression-{idx}"
                                                     )),
                                                     label.to_string(),
-                                                    spice.image_compression == choice,
+                                                    !self.mixed("remote_desktop_session_options.spice.image_compression",cx) && spice.image_compression == choice,
                                                 )
                                                 .on_mouse_down(
                                                     MouseButton::Left,
@@ -5472,7 +5632,7 @@ impl ConnectionFormView {
                                                             |state| {
                                                                 if let Some(f) = state.form.as_mut()
                                                                 {
-                                                                    f.remote_desktop_session_options
+                                                                    f.assign("remote_desktop_session_options.spice.image_compression");f.remote_desktop_session_options
                                                                         .spice
                                                                         .image_compression = choice;
                                                                 }
@@ -5487,7 +5647,7 @@ impl ConnectionFormView {
                                 ))
                                 .child(form_field(
                                     &self.tokens,
-                                    self.i18n.t("modals.new_connection.spice_video_codec"),
+                                    self.batch_segmented_label("remote_desktop_session_options.spice.video_codec", self.i18n.t("modals.new_connection.spice_video_codec"), cx),
                                     div().flex().flex_wrap().gap_1().children(
                                         codecs.into_iter().enumerate().map(
                                             |(idx, (choice, label))| {
@@ -5496,7 +5656,7 @@ impl ConnectionFormView {
                                                         "spice-video-codec-{idx}"
                                                     )),
                                                     label.to_string(),
-                                                    spice.video_codec == choice,
+                                                    !self.mixed("remote_desktop_session_options.spice.video_codec",cx) && spice.video_codec == choice,
                                                 )
                                                 .on_mouse_down(
                                                     MouseButton::Left,
@@ -5506,7 +5666,7 @@ impl ConnectionFormView {
                                                             |state| {
                                                                 if let Some(f) = state.form.as_mut()
                                                                 {
-                                                                    f.remote_desktop_session_options
+                                                                    f.assign("remote_desktop_session_options.spice.video_codec");f.remote_desktop_session_options
                                                                         .spice
                                                                         .video_codec = choice;
                                                                 }
@@ -5520,7 +5680,7 @@ impl ConnectionFormView {
                                     ),
                                 ))
                                 .child(self.render_connection_switch_row(
-                                    "spice-usb-redirection",
+                                    "remote_desktop_session_options.spice.usb_redirection", "spice-usb-redirection",
                                     self.i18n.t("modals.new_connection.spice_usb_redirection"),
                                     spice.usb_redirection,
                                     false,
@@ -5531,7 +5691,7 @@ impl ConnectionFormView {
                                     cx,
                                 ))
                                 .child(self.render_connection_switch_row(
-                                    "spice-smartcard",
+                                    "remote_desktop_session_options.spice.smartcard", "spice-smartcard",
                                     self.i18n.t("modals.new_connection.spice_smartcard"),
                                     spice.smartcard,
                                     false,
@@ -5539,7 +5699,7 @@ impl ConnectionFormView {
                                     cx,
                                 ))
                                 .child(self.render_connection_switch_row(
-                                    "spice-disable-wallpaper",
+                                    "remote_desktop_session_options.spice.disable_wallpaper", "spice-disable-wallpaper",
                                     self.i18n.t("modals.new_connection.spice_disable_wallpaper"),
                                     spice.disable_wallpaper,
                                     false,
@@ -5551,7 +5711,7 @@ impl ConnectionFormView {
                                 ))
                                 .child(
                                     self.render_connection_switch_row(
-                                        "spice-disable-font-smooth",
+                                        "remote_desktop_session_options.spice.disable_font_smooth", "spice-disable-font-smooth",
                                         self.i18n
                                             .t("modals.new_connection.spice_disable_font_smooth"),
                                         spice.disable_font_smooth,
@@ -5565,7 +5725,7 @@ impl ConnectionFormView {
                                     ),
                                 )
                                 .child(self.render_connection_switch_row(
-                                    "spice-disable-animation",
+                                    "remote_desktop_session_options.spice.disable_animation", "spice-disable-animation",
                                     self.i18n.t("modals.new_connection.spice_disable_animation"),
                                     spice.disable_animation,
                                     false,
@@ -5597,7 +5757,8 @@ impl ConnectionFormView {
                     self.render_sunken_segmented_tab(
                         SharedString::from(format!("rdp-network-profile-{index}")),
                         self.i18n.t(label_key),
-                        selected_profile == network_profile,
+                        !self.mixed("remote_desktop_session_options.rdp.network_profile", cx)
+                            && selected_profile == network_profile,
                     )
                     .whitespace_normal()
                     .text_align(gpui::TextAlign::Center)
@@ -5606,6 +5767,9 @@ impl ConnectionFormView {
                         cx.listener(move |this, _event, _window, cx| {
                             this.update_connection_form_state(cx, |state| {
                                 if let Some(form) = state.form.as_mut() {
+                                    form.assign(
+                                        "remote_desktop_session_options.rdp.network_profile",
+                                    );
                                     form.remote_desktop_session_options.rdp.network_profile =
                                         network_profile;
                                 }
@@ -5621,8 +5785,12 @@ impl ConnectionFormView {
             .gap(px(self.tokens.spacing.one))
             .child(form_field(
                 &self.tokens,
-                self.i18n
-                    .t("modals.new_connection.remote_desktop_rdp_network_profile"),
+                self.batch_segmented_label(
+                    "remote_desktop_session_options.rdp.network_profile",
+                    self.i18n
+                        .t("modals.new_connection.remote_desktop_rdp_network_profile"),
+                    cx,
+                ),
                 self.render_sunken_segmented_track().children(options),
             ))
             .child(
@@ -5699,6 +5867,34 @@ impl ConnectionFormView {
                     .t("modals.new_connection.remote_desktop_feature_unsupported")
             )
         };
+        let key = match feature {
+            RemoteDesktopSessionFeature::ClipboardText => {
+                "remote_desktop_session_options.clipboard.text"
+            }
+            RemoteDesktopSessionFeature::ClipboardImages => {
+                "remote_desktop_session_options.clipboard.images"
+            }
+            RemoteDesktopSessionFeature::ClipboardFiles => {
+                "remote_desktop_session_options.clipboard.files"
+            }
+            RemoteDesktopSessionFeature::AudioPlayback => {
+                "remote_desktop_session_options.audio.playback"
+            }
+            RemoteDesktopSessionFeature::AudioCapture => {
+                "remote_desktop_session_options.audio.capture"
+            }
+            RemoteDesktopSessionFeature::MultiMonitor => {
+                "remote_desktop_session_options.display.use_all_monitors"
+            }
+            RemoteDesktopSessionFeature::DisableRdpGraphicsPipeline => {
+                "remote_desktop_session_options.rdp.disable_graphics_pipeline"
+            }
+            RemoteDesktopSessionFeature::DisableVncExtendedClipboard => {
+                "remote_desktop_session_options.vnc.disable_extended_clipboard"
+            }
+        };
+        let mixed = self.mixed(key, cx);
+        let disabled = !supported;
         let row_id = SharedString::from(format!("remote-desktop-feature-{feature:?}"));
         let switch_id = SharedString::from(format!("track-remote-desktop-feature-{feature:?}"));
 
@@ -5749,22 +5945,42 @@ impl ConnectionFormView {
                             .child(hint),
                     ),
             )
-            .child(switch_with(
-                &self.tokens,
-                switch_id,
-                "",
-                selected,
-                SwitchOptions {
-                    disabled: !supported,
-                    ..SwitchOptions::default()
-                },
-            ))
+            .children(self.batch_reset(key, false, cx))
+            .child(if mixed {
+                oxideterm_gpui_ui::checkbox_with_state(
+                    &self.tokens,
+                    switch_id,
+                    String::new(),
+                    oxideterm_gpui_ui::CheckboxState::Indeterminate,
+                    oxideterm_gpui_ui::CheckboxOptions {
+                        disabled,
+                        ..Default::default()
+                    },
+                )
+                .into_any_element()
+            } else {
+                switch_with(
+                    &self.tokens,
+                    switch_id,
+                    "",
+                    selected,
+                    SwitchOptions {
+                        disabled: !supported,
+                        ..SwitchOptions::default()
+                    },
+                )
+                .into_any_element()
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _event, _window, cx| {
                     if supported {
                         this.update_connection_form_state(cx, |state| {
                             if let Some(form) = state.form.as_mut() {
+                                form.assign(key);
+                                if selected && mixed {
+                                    return;
+                                }
                                 // Session feature choices are immutable once the helper starts.
                                 toggle_remote_desktop_feature(
                                     &mut form.remote_desktop_session_options,
@@ -6937,6 +7153,7 @@ impl ConnectionFormView {
                 form.container.starting_container = false;
                 form.container.invalidate_details();
             }
+            form.assign("container.selection");
             form.container.selected_container_index = Some(index);
             form.container.pod_container = pod_container;
             form.field_focused = false;
@@ -6968,6 +7185,7 @@ impl ConnectionFormView {
             if changed {
                 form.container.details = None;
             }
+            form.assign("container.pod_container");
             form.container.pod_container = Some(name);
             form.field_focused = false;
             changed || (form.container.details.is_none() && !form.container.details_loading)
@@ -6986,6 +7204,7 @@ impl ConnectionFormView {
     ) {
         self.update_connection_form_state(cx, |state| {
             if let Some(form) = state.form.as_mut() {
+                form.assign("container.launch_mode");
                 form.container.launch_mode = mode;
             }
         });
@@ -7490,7 +7709,10 @@ impl ConnectionFormView {
         let build_row = |row_id: &'static str,
                          items: &[(crate::form_state::ContainerFormLaunchMode, &str)],
                          cx: &mut Context<Self>| {
-            let active_index = items.iter().position(|&(mode, _)| mode == active_mode);
+            let mixed = self.mixed("container.launch_mode", cx);
+            let active_index = items
+                .iter()
+                .position(|&(mode, _)| !mixed && mode == active_mode);
             oxideterm_gpui_ui::tabs::spring_tabs_list_fill(
                 &self.tokens,
                 row_id,
@@ -7501,7 +7723,7 @@ impl ConnectionFormView {
                         oxideterm_gpui_ui::tabs::spring_tabs_trigger(
                             &self.tokens,
                             self.i18n.t(label_key),
-                            mode == active_mode,
+                            !mixed && mode == active_mode,
                         )
                         .min_w_0()
                         .overflow_hidden()
@@ -7534,7 +7756,11 @@ impl ConnectionFormView {
         };
         form_field(
             &self.tokens,
-            self.i18n.t("modals.new_connection.container_launch_mode"),
+            self.batch_segmented_label(
+                "container.launch_mode",
+                self.i18n.t("modals.new_connection.container_launch_mode"),
+                cx,
+            ),
             selector,
         )
         .into_any_element()
@@ -9202,6 +9428,7 @@ impl ConnectionFormView {
                 ),
             ]);
             ble_local_echo_row = Some(self.render_connection_switch_row(
+                "ble.local_echo",
                 "ble-local-echo",
                 self.i18n.t("terminal.serial_control.local_echo"),
                 local_echo,
@@ -9437,6 +9664,7 @@ impl ConnectionFormView {
             .flex_col()
             .gap(px(2.0))
             .child(self.render_connection_switch_row_with_help(
+                "ssh_tools.sftp",
                 "new-connection-tool-sftp-help",
                 "new-connection-tool-sftp",
                 "ssh.form.tool_sftp",
@@ -9448,6 +9676,7 @@ impl ConnectionFormView {
             ))
             .child(self.form_hairline())
             .child(self.render_connection_switch_row_with_help(
+                "ssh_tools.ide",
                 "new-connection-tool-ide-help",
                 "new-connection-tool-ide",
                 "ssh.form.tool_ide",
@@ -9459,6 +9688,7 @@ impl ConnectionFormView {
             ))
             .child(self.form_hairline())
             .child(self.render_connection_switch_row_with_help(
+                "ssh_tools.port_forwarding",
                 "new-connection-tool-port-forwarding-help",
                 "new-connection-tool-port-forwarding",
                 "ssh.form.tool_port_forwarding",
@@ -9470,6 +9700,7 @@ impl ConnectionFormView {
             ))
             .child(self.form_hairline())
             .child(self.render_connection_switch_row_with_help(
+                "ssh_tools.host_tools",
                 "new-connection-tool-host-tools-help",
                 "new-connection-tool-host-tools",
                 "ssh.form.tool_host_tools",
@@ -9482,6 +9713,7 @@ impl ConnectionFormView {
             .when(include_drill_down, |content| {
                 content.child(self.form_hairline()).child(
                     self.render_connection_switch_row_with_help(
+                        "ssh_tools.drill_down",
                         "new-connection-tool-drill-down-help",
                         "new-connection-tool-drill-down",
                         "ssh.form.tool_drill_down",
@@ -9844,6 +10076,7 @@ impl ConnectionFormView {
             .child(keep_alive_count_max_row)
             .child(self.form_hairline())
             .child(self.render_connection_switch_row_with_help(
+                "ssh_channel_strategy",
                 "new-connection-single-channel-help",
                 "new-connection-single-channel",
                 "ssh.form.single_channel_mode",
@@ -9865,6 +10098,7 @@ impl ConnectionFormView {
             ))
             .child(self.form_hairline())
             .child(self.render_connection_switch_row_with_help(
+                "dedicated_new_terminal_connection",
                 "new-connection-dedicated-terminal-help",
                 "new-connection-dedicated-terminal",
                 "ssh.form.dedicated_new_terminal_connection",
@@ -9880,6 +10114,7 @@ impl ConnectionFormView {
             ))
             .child(self.form_hairline())
             .child(self.render_connection_switch_row_with_help(
+                "remote_env_detection",
                 "new-connection-remote-env-detection-help",
                 "new-connection-remote-env-detection",
                 "ssh.form.remote_env_detection",
@@ -9900,6 +10135,7 @@ impl ConnectionFormView {
             .child(self.render_sftp_on_connect_select(!ssh_tools.sftp, content_width, cx))
             .child(self.form_hairline())
             .child(self.render_connection_switch_row_with_help(
+                "agent_forwarding",
                 "new-connection-agent-forwarding-help",
                 "new-connection-agent-forwarding",
                 "ssh.form.agent_forwarding",
@@ -9911,6 +10147,7 @@ impl ConnectionFormView {
             ))
             .child(self.form_hairline())
             .child(self.render_connection_switch_row_with_help(
+                "x11_forwarding.enabled",
                 "new-connection-x11-forwarding-help",
                 "new-connection-x11-forwarding",
                 "ssh.form.x11_forwarding",
@@ -9998,6 +10235,7 @@ impl ConnectionFormView {
             )
             .child(self.form_hairline())
             .child(self.render_connection_switch_row(
+                "gssapi_enabled",
                 "ssh-kerberos",
                 self.i18n.t("ssh.form.kerberos_preferred"),
                 gssapi_enabled,
@@ -10028,6 +10266,7 @@ impl ConnectionFormView {
                             self.render_kerberos_credentials_status(gssapi_credentials_available),
                         )
                         .child(self.render_connection_switch_row_with_warning(
+                            "gssapi_delegate_credentials",
                             "kerberos-delegation-help",
                             "kerberos-delegation-tooltip",
                             "ssh.form.gssapi_delegate_credentials",
@@ -10046,6 +10285,7 @@ impl ConnectionFormView {
             .child({
                 let legacy_clear_guomi = guomi_preset.clone();
                 self.render_connection_switch_row_with_help(
+                    "legacy_ssh_compatibility",
                     "new-connection-legacy-ssh-compatibility-help",
                     "new-connection-legacy-ssh-compatibility",
                     "ssh.form.legacy_ssh_compatibility",
@@ -10067,6 +10307,7 @@ impl ConnectionFormView {
                 let guomi_preset = guomi_preset.clone();
                 el.child(self.form_hairline())
                     .child(self.render_connection_switch_row(
+                        "",
                         "new-connection-guomi-ssh-suite",
                         self.i18n.t("ssh.form.ssh_algorithms_apply_guomi"),
                         guomi_preset_active,
@@ -10539,7 +10780,15 @@ impl ConnectionFormView {
         else {
             return div().into_any_element();
         };
-        let custom = policy == NewConnectionUpstreamProxyPolicy::Custom;
+        let custom = policy == NewConnectionUpstreamProxyPolicy::Custom
+            && !self.mixed(
+                if secondary {
+                    "standalone_sftp_secondary.upstream_proxy_policy"
+                } else {
+                    "upstream_proxy_policy"
+                },
+                cx,
+            );
         div()
             .flex()
             .flex_col()
@@ -10624,7 +10873,7 @@ impl ConnectionFormView {
                         cx,
                     ))
                     .child(self.render_connection_switch_row(
-                        format!("remote-dns-{secondary}"),
+                        if secondary{"standalone_sftp_secondary.upstream_proxy_remote_dns"}else{"upstream_proxy_remote_dns"}, format!("remote-dns-{secondary}"),
                         self.i18n.t("settings_view.network.remote_dns"),
                         remote_dns,
                         false,
@@ -10655,7 +10904,7 @@ impl ConnectionFormView {
                         ),
                     ))
                     .when(
-                        auth == NewConnectionUpstreamProxyAuth::Password,
+                        !self.mixed(if secondary{"standalone_sftp_secondary.upstream_proxy_auth"}else{"upstream_proxy_auth"},cx) && auth == NewConnectionUpstreamProxyAuth::Password,
                         |content| {
                             content
                                 .child(self.render_connection_field(
@@ -10802,6 +11051,16 @@ impl ConnectionFormView {
     ) {
         self.update_connection_form_state(cx, |state| {
             if let Some(form) = state.form.as_mut() {
+                #[cfg(not(target_family = "wasm"))]
+                if form.batch_edit.is_some() && policy != NewConnectionUpstreamProxyPolicy::Custom {
+                    if secondary {
+                        form.standalone_sftp_secondary
+                            .upstream_proxy_password
+                            .zeroize();
+                    } else {
+                        form.upstream_proxy_password.zeroize();
+                    }
+                }
                 if secondary {
                     form.standalone_sftp_secondary.upstream_proxy_policy = policy;
                 } else {
@@ -10892,6 +11151,22 @@ impl ConnectionFormView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
+        let login = target == crate::form_state::ConnectionFormDrawer::LoginActions;
+        if login && self.mixed("login_editor", cx) {
+            return self.replace_group("login_editor", title, cx);
+        }
+        #[cfg(not(target_family = "wasm"))]
+        let summary = if login
+            && self
+                .connection_form_state(cx)
+                .form
+                .as_ref()
+                .is_some_and(|f| f.batch_changed("login_editor") && f.login_editor.is_empty_draft())
+        {
+            self.i18n.t("sessionManager.batch.remove_login")
+        } else {
+            summary
+        };
         div()
             .id(SharedString::from(debug_id))
             .debug_selector(move || debug_id.to_string())
@@ -10952,6 +11227,9 @@ impl ConnectionFormView {
                             }))
                             .child(summary),
                     )
+                    .when(login, |r| {
+                        r.children(self.batch_reset("login_editor", false, cx))
+                    })
                     .child(Self::render_lucide_icon(
                         LucideIcon::ChevronRight,
                         14.0,
@@ -10980,6 +11258,7 @@ impl ConnectionFormView {
 
     pub(super) fn render_connection_switch_row(
         &self,
+        key: &'static str,
         id: impl Into<gpui::ElementId>,
         label: String,
         checked: bool,
@@ -10987,11 +11266,14 @@ impl ConnectionFormView {
         toggle: impl Fn(&mut NewConnectionForm) + 'static,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.render_connection_switch_row_content(id, label, None, checked, disabled, toggle, cx)
+        self.render_connection_switch_row_content(
+            key, id, label, None, checked, disabled, toggle, cx,
+        )
     }
 
     pub(super) fn render_connection_switch_row_with_help(
         &self,
+        key: &'static str,
         trigger_id: &'static str,
         tooltip_id: &'static str,
         label_key: &'static str,
@@ -11003,6 +11285,7 @@ impl ConnectionFormView {
     ) -> AnyElement {
         let help = self.render_connection_help_icon(trigger_id, tooltip_id, hint_key, cx);
         self.render_connection_switch_row_content(
+            key,
             format!("switch-{trigger_id}"),
             self.i18n.t(label_key),
             Some(help),
@@ -11015,6 +11298,7 @@ impl ConnectionFormView {
 
     pub(super) fn render_connection_switch_row_with_warning(
         &self,
+        key: &'static str,
         trigger_id: &'static str,
         tooltip_id: &'static str,
         label_key: &'static str,
@@ -11032,6 +11316,7 @@ impl ConnectionFormView {
             cx,
         );
         self.render_connection_switch_row_content(
+            key,
             format!("switch-{trigger_id}"),
             self.i18n.t(label_key),
             Some(warning),
@@ -11044,6 +11329,7 @@ impl ConnectionFormView {
 
     fn render_connection_switch_row_content(
         &self,
+        key: &'static str,
         id: impl Into<gpui::ElementId>,
         label: String,
         help_icon: Option<AnyElement>,
@@ -11053,6 +11339,7 @@ impl ConnectionFormView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
+        let mixed = self.mixed(key, cx);
         let row_id = id.into();
         let switch_id = SharedString::from(format!("track-{row_id:?}"));
         let row = div()
@@ -11095,13 +11382,29 @@ impl ConnectionFormView {
                     )
                     .when_some(help_icon, |row, icon| row.child(icon)),
             )
-            .child(switch_with(
-                &self.tokens,
-                switch_id,
-                "",
-                checked,
-                SwitchOptions::default().disabled(disabled),
-            ));
+            .children(self.batch_reset(key, false, cx))
+            .child(if mixed {
+                oxideterm_gpui_ui::checkbox_with_state(
+                    &self.tokens,
+                    switch_id,
+                    String::new(),
+                    oxideterm_gpui_ui::CheckboxState::Indeterminate,
+                    oxideterm_gpui_ui::CheckboxOptions {
+                        disabled,
+                        ..Default::default()
+                    },
+                )
+                .into_any_element()
+            } else {
+                switch_with(
+                    &self.tokens,
+                    switch_id,
+                    "",
+                    checked,
+                    SwitchOptions::default().disabled(disabled),
+                )
+                .into_any_element()
+            });
 
         if disabled {
             row.into_any_element()
@@ -11111,7 +11414,10 @@ impl ConnectionFormView {
                 cx.listener(move |this, _event, _window, cx| {
                     this.update_connection_form_state(cx, |state| {
                         if let Some(form) = state.form.as_mut() {
-                            toggle(form);
+                            form.assign(key);
+                            if !mixed || !checked {
+                                toggle(form);
+                            }
                         }
                     });
                     this.close_new_connection_select(cx);

@@ -3629,6 +3629,7 @@ impl std::ops::DerefMut for StoreSnapshot {
 #[derive(Clone, Debug)]
 pub struct ConnectionStore {
     revision: write_coordination::StoreRevision,
+    staged_edits: Option<batch_edit::StagedSecrets>,
     path: PathBuf,
     data: StoreSnapshot,
     storage_format: ConnectionStoreStorageFormat,
