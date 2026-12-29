@@ -404,7 +404,7 @@ impl WorkspaceApp {
         plugin_id: &str,
         surface_kind: &'static str,
         surface_id: &str,
-        schema: plugin_host::NativePluginDeclarativeUiSchema,
+        schema: impl Into<Arc<plugin_host::NativePluginDeclarativeUiSchema>>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         ControlSurface {
@@ -416,7 +416,7 @@ impl WorkspaceApp {
             plugin_id: plugin_id.to_owned(),
             surface_kind,
             surface_id: surface_id.to_owned(),
-            schema,
+            schema: schema.into(),
         }
         .into_any_element()
     }

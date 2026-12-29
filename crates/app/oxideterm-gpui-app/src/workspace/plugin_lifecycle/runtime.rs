@@ -219,7 +219,11 @@ impl WorkspaceApp {
         payload: serde_json::Value,
         cx: &mut Context<Self>,
     ) {
-        let resolver = self.native_plugin_host_api_resolver(cx);
+        let resolver = if self.plugin_entity.read(cx).is_wasm_runtime(&plugin_id) {
+            None
+        } else {
+            Some(self.native_plugin_host_api_resolver(cx))
+        };
         self.dispatch_resolved_event(resolver, plugin_id, event_name, payload, cx);
     }
 
@@ -231,15 +235,21 @@ impl WorkspaceApp {
         payload: Value,
         cx: &mut Context<Self>,
     ) {
-        let host_api_resolver = batch
-            .get_or_insert_with(|| self.native_plugin_host_api_resolver(cx))
-            .clone();
+        let host_api_resolver = if self.plugin_entity.read(cx).is_wasm_runtime(&plugin_id) {
+            None
+        } else {
+            Some(
+                batch
+                    .get_or_insert_with(|| self.native_plugin_host_api_resolver(cx))
+                    .clone(),
+            )
+        };
         self.dispatch_resolved_event(host_api_resolver, plugin_id, event_name, payload, cx);
     }
 
     fn dispatch_resolved_event(
         &mut self,
-        host_api_resolver: plugin_runtime::NativeHostApiResolver,
+        host_api_resolver: Option<plugin_runtime::NativeHostApiResolver>,
         plugin_id: String,
         event_name: &str,
         payload: Value,
@@ -277,10 +287,13 @@ impl WorkspaceApp {
             ide_snapshot: self.native_plugin_ide_snapshot(cx),
             ai_snapshot: self.native_plugin_ai_snapshot(cx),
             sync_connection_store: self.connection_store.clone(),
-            sync_plugin_settings: oxideterm_cloud_sync::plugin_settings::load_plugin_settings(
-                self.settings_store.path(),
-            )
-            .unwrap_or_default(),
+            load_sync_plugin_settings: {
+                let settings_path = self.settings_store.path().to_path_buf();
+                Arc::new(move || {
+                    oxideterm_cloud_sync::plugin_settings::load_plugin_settings(&settings_path)
+                        .unwrap_or_default()
+                })
+            },
             plugin_secret_store: self.ai.state.read(cx).key_store().clone(),
             // The resolver outlives this call, so it carries the live registry
             // and resolves handles per BLE call instead of a frozen snapshot.

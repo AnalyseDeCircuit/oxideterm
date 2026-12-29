@@ -90,6 +90,7 @@ impl PluginConnections {
                 plugin_id: profile.plugin_id,
                 profile_id: profile.id,
                 schema: None,
+                localized_schema: std::cell::RefCell::new(None),
                 started: false,
                 cancel: tokio_util::sync::CancellationToken::new(),
                 status: if definition.is_some() {
@@ -254,7 +255,7 @@ impl PluginWorkspaceEntity {
         let was_open = matches!(session.status, "connecting" | "connected");
         session.cancel.cancel();
         session.status = "disconnected";
-        session.schema = None;
+        session.clear_schema();
         if let Some(terminal) = session.terminal.take() {
             terminal.lock().shutdown();
         }
@@ -287,7 +288,9 @@ impl PluginWorkspaceEntity {
                 "workbench" => {
                     let schema = serde::Deserialize::deserialize(value.get("schema")?).ok()?;
                     plugin_host::validate_native_plugin_declarative_ui_schema(&schema).ok()?;
-                    session.schema.get_or_insert(schema);
+                    if session.schema.is_none() {
+                        session.set_schema(schema);
+                    }
                     Some(ConnectionLaunch::Workbench)
                 }
                 "terminal" => {

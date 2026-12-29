@@ -1775,3 +1775,34 @@ async fn process_spawn_retries_transient_etxtbsy_only() {
     assert_eq!(exhausted.kind(), std::io::ErrorKind::ExecutableFileBusy);
     assert_eq!(exhausted_attempts, 6);
 }
+
+#[tokio::test]
+async fn process_output_reader_enforces_frame_byte_limit_and_utf8() {
+    let mut exact = tokio::io::BufReader::new(std::io::Cursor::new(b"12345\n".as_slice()));
+    let line = super::process::read_bounded_process_output_line(&mut exact, 6)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&*line, "12345\n");
+    assert!(
+        super::process::read_bounded_process_output_line(&mut exact, 6)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    let mut oversized =
+        tokio::io::BufReader::with_capacity(1, std::io::Cursor::new(b"1234567890\n".as_slice()));
+    let error = super::process::read_bounded_process_output_line(&mut oversized, 6)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "process_output_frame_too_large");
+    assert_eq!(oversized.get_ref().position(), 7);
+
+    let mut invalid_utf8 =
+        tokio::io::BufReader::new(std::io::Cursor::new([0xff_u8, 0xfe, b'\n'].as_slice()));
+    let error = super::process::read_bounded_process_output_line(&mut invalid_utf8, 16)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "process_response_read_failed");
+}

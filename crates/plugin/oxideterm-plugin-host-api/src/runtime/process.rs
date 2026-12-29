@@ -8,6 +8,9 @@ use super::*;
 use tokio::sync::{Notify, mpsc};
 
 const PROCESS_OUTPUT_QUEUE_CAPACITY: usize = 32;
+/// Matches the Wasm runtime response cap so a runaway process plugin cannot
+/// cause unbounded heap allocation before frame validation runs.
+pub(super) const PROCESS_MAX_OUTPUT_FRAME_BYTES: usize = 16 * 1024 * 1024;
 const EXECUTABLE_BUSY_RETRY_DELAYS_MS: [u64; 5] = [5, 10, 20, 40, 80];
 
 #[cfg(windows)]
@@ -18,6 +21,44 @@ fn build_process_command(executable: &Path) -> Result<tokio::process::Command, P
     let executable = oxideterm_local_command::windows_batch_launch_path(executable)
         .map_err(|error| PluginError::runtime("process_spawn_failed", error.to_string()))?;
     Ok(tokio::process::Command::new(executable.as_os_str()))
+}
+
+pub(super) async fn read_bounded_process_output_line<R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> Result<Option<Zeroizing<String>>, PluginError> {
+    let mut bytes = Zeroizing::new(Vec::new());
+    let mut limited = tokio::io::AsyncReadExt::take(reader, (max_bytes as u64).saturating_add(1));
+    let read = limited
+        .read_until(b'\n', &mut bytes)
+        .await
+        .map_err(|_| {
+            PluginError::runtime(
+                "process_response_read_failed",
+                "Cannot read native plugin output",
+            )
+        })?;
+    if read == 0 {
+        return Ok(None);
+    }
+    if bytes.len() > max_bytes {
+        return Err(PluginError::protocol(
+            "process_output_frame_too_large",
+            format!("Native plugin output frame exceeds {max_bytes} bytes"),
+        ));
+    }
+    let raw = std::mem::take(&mut *bytes);
+    match String::from_utf8(raw) {
+        Ok(line) => Ok(Some(Zeroizing::new(line))),
+        Err(error) => {
+            let mut invalid = error.into_bytes();
+            zeroize::Zeroize::zeroize(&mut invalid);
+            Err(PluginError::runtime(
+                "process_response_read_failed",
+                "Cannot read native plugin output",
+            ))
+        }
+    }
 }
 
 pub(super) async fn retry_on_executable_file_busy<T>(
@@ -199,17 +240,18 @@ impl NativeProcessPluginRuntime {
             self.output_reader = Some(tokio::spawn(async move {
                 let mut stdout = BufReader::new(stdout);
                 loop {
-                    let mut line = Zeroizing::new(String::new());
-                    let frame = match stdout.read_line(&mut line).await {
-                        Ok(0) => Err(PluginError::runtime(
+                    let frame = match read_bounded_process_output_line(
+                        &mut stdout,
+                        PROCESS_MAX_OUTPUT_FRAME_BYTES,
+                    )
+                    .await
+                    {
+                        Ok(Some(line)) => Ok(line),
+                        Ok(None) => Err(PluginError::runtime(
                             "process_exited",
                             "Native plugin process closed stdout",
                         )),
-                        Ok(_) => Ok(line),
-                        Err(_) => Err(PluginError::runtime(
-                            "process_response_read_failed",
-                            "Cannot read native plugin output",
-                        )),
+                        Err(error) => Err(error),
                     };
                     let ended = frame.is_err();
                     if output_tx.send(frame).await.is_err() {

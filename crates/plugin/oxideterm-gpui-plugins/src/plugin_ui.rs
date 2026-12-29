@@ -58,9 +58,24 @@ struct NativePluginDataState {
     list: ListState,
     rows: Arc<Vec<serde_json::Value>>,
     focus: FocusHandle,
+    source_schema: Option<std::sync::Weak<plugin_host::NativePluginDeclarativeUiSchema>>,
+    source_rows_slice: Option<(usize, usize)>,
 }
 
 impl NativePluginDataState {
+    fn matches_source(
+        &self,
+        schema: &Arc<plugin_host::NativePluginDeclarativeUiSchema>,
+        rows_slice: Option<(usize, usize)>,
+    ) -> bool {
+        self.source_rows_slice == rows_slice
+            && self
+                .source_schema
+                .as_ref()
+                .and_then(std::sync::Weak::upgrade)
+                .is_some_and(|previous| Arc::ptr_eq(&previous, schema))
+    }
+
     fn update_rows(&mut self, rows: Arc<Vec<serde_json::Value>>, row_key: Option<&str>) {
         if self.rows == rows {
             return;
@@ -648,6 +663,7 @@ impl NativePluginUiState {
     pub fn native_plugin_data_view(
         &mut self,
         context: NativePluginUiControlContext,
+        schema: &Arc<plugin_host::NativePluginDeclarativeUiSchema>,
         control: &plugin_host::NativePluginDeclarativeUiControl,
         generation: u64,
         tokens: &ThemeTokens,
@@ -658,7 +674,6 @@ impl NativePluginUiState {
         Arc<Vec<serde_json::Value>>,
         serde_json::Value,
     ) {
-        let rows = Arc::new(control.rows.clone().unwrap_or_default());
         let row_height = if control.kind == "table" {
             oxideterm_gpui_ui::TauriTableMetrics::from_tokens(tokens).row_min_height
         } else {
@@ -667,6 +682,7 @@ impl NativePluginUiState {
         let spec = TauriVirtualListSpec::new(px(row_height), NATIVE_PLUGIN_UI_LIST_OVERSCAN);
         // Existing id-less display tables remain valid; stable state is opt-in by ID.
         if control.id.is_none() {
+            let rows = Arc::new(control.rows.clone().unwrap_or_default());
             return (
                 None,
                 tauri_virtual_list_state(rows.len(), ListAlignment::Top, spec),
@@ -674,22 +690,38 @@ impl NativePluginUiState {
                 serde_json::Value::Null,
             );
         }
+        let rows_slice = control
+            .rows
+            .as_deref()
+            .map(|rows| (rows.as_ptr() as usize, rows.len()));
         let existing_key = native_plugin_ui_control_key(&context);
         let focus = self
             .data_focus(existing_key)
             .unwrap_or_else(|| cx.focus_handle());
         let key = self.sync_control(context, control, generation);
-        let data = self
-            .data_views
-            .entry(key)
-            .or_insert_with(|| NativePluginDataState {
-                list: tauri_virtual_list_state(rows.len(), ListAlignment::Top, spec),
-                rows: rows.clone(),
-                focus,
-            });
-        data.update_rows(rows, control.row_key.as_deref());
-        let list = data.list.clone();
-        let rows = data.rows.clone();
+        let (list, rows) = if let Some(data) = self.data_views.get_mut(&key) {
+            if !data.matches_source(schema, rows_slice) {
+                let rows = Arc::new(control.rows.clone().unwrap_or_default());
+                data.update_rows(rows, control.row_key.as_deref());
+                data.source_schema = Some(Arc::downgrade(schema));
+                data.source_rows_slice = rows_slice;
+            }
+            (data.list.clone(), data.rows.clone())
+        } else {
+            let rows = Arc::new(control.rows.clone().unwrap_or_default());
+            let list = tauri_virtual_list_state(rows.len(), ListAlignment::Top, spec);
+            self.data_views.insert(
+                key,
+                NativePluginDataState {
+                    list: list.clone(),
+                    rows: rows.clone(),
+                    focus,
+                    source_schema: Some(Arc::downgrade(schema)),
+                    source_rows_slice: rows_slice,
+                },
+            );
+            (list, rows)
+        };
         let mut selected = self.value(key).unwrap_or(serde_json::Value::Null);
         if control.selectable
             && !rows.iter().any(|row| {

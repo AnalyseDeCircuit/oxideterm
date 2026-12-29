@@ -318,6 +318,10 @@ impl PluginWorkspaceEntity {
         });
     }
 
+    pub fn is_wasm_runtime(&self, plugin_id: &str) -> bool {
+        self.wasm_queues.contains_key(plugin_id)
+    }
+
     pub fn start_runtime_command_with_arguments(
         &mut self,
         plugin_id: String,
@@ -328,7 +332,7 @@ impl PluginWorkspaceEntity {
         self.enqueue_invocation(
             plugin_id,
             Invocation::Command(command, ConnectionArguments(arguments)),
-            host_api_resolver,
+            Some(host_api_resolver),
         )
     }
 
@@ -336,7 +340,7 @@ impl PluginWorkspaceEntity {
         &mut self,
         plugin_id: String,
         event: plugin_runtime::PluginEvent,
-        host_api_resolver: plugin_runtime::NativeHostApiResolver,
+        host_api_resolver: Option<plugin_runtime::NativeHostApiResolver>,
     ) {
         self.enqueue_invocation(plugin_id, Invocation::Event(event), host_api_resolver);
     }
@@ -345,7 +349,7 @@ impl PluginWorkspaceEntity {
         &mut self,
         plugin_id: String,
         invocation: Invocation,
-        resolver: plugin_runtime::NativeHostApiResolver,
+        resolver: Option<plugin_runtime::NativeHostApiResolver>,
     ) -> bool {
         if self.release_shutdown_started {
             return false;
@@ -366,7 +370,7 @@ impl PluginWorkspaceEntity {
             }
             self.start_next_wasm(&plugin_id);
         } else {
-            self.dispatch_invocation(plugin_id, pending, Some(resolver), None);
+            self.dispatch_invocation(plugin_id, pending, resolver, None);
         }
         true
     }

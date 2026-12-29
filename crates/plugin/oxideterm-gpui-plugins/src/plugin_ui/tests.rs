@@ -19,6 +19,8 @@ fn data_refresh_keeps_visible_row_and_selection_identity(cx: &mut gpui::TestAppC
         list: ListState::new(3, ListAlignment::Top, px(100.0)),
         rows,
         focus: cx.update(|cx| cx.focus_handle()),
+        source_schema: None,
+        source_rows_slice: None,
     };
     data.list.scroll_to(gpui::ListOffset {
         item_ix: 1,
@@ -43,13 +45,59 @@ fn data_refresh_keeps_visible_row_and_selection_identity(cx: &mut gpui::TestAppC
     assert_eq!(data.list.logical_scroll_top().item_ix, 0);
     assert_eq!(data.list.item_count(), 1);
 
-    let control = serde_json::from_value(serde_json::json!({"kind":"table","id":"messages","selectable":true,"rowKey":"id","value":"a"})).unwrap();
+    let schema: Arc<crate::plugin_host::NativePluginDeclarativeUiSchema> = Arc::new(
+        serde_json::from_value(serde_json::json!({
+            "controls": [{
+                "kind": "table",
+                "id": "messages",
+                "selectable": true,
+                "rowKey": "id",
+                "value": "a",
+                "rows": [{"id": "a"}, {"id": "b"}]
+            }]
+        }))
+        .unwrap(),
+    );
+    let control = &schema.controls[0];
     let context =
-        native_plugin_ui_control_context("plugin.test", "tab", "messages", "root", &control);
+        native_plugin_ui_control_context("plugin.test", "tab", "messages", "root", control);
     let mut ui = NativePluginUiState::default();
-    let key = ui.sync_control(context.clone(), &control, 1);
+    let tokens = oxideterm_theme::ThemeTokens::from_builtin(oxideterm_theme::DEFAULT_THEME);
+    let (_, _, first_rows, _) = cx
+        .update(|cx| ui.native_plugin_data_view(context.clone(), &schema, control, 1, &tokens, cx));
+    let (_, _, reused_rows, _) = cx
+        .update(|cx| ui.native_plugin_data_view(context.clone(), &schema, control, 2, &tokens, cx));
+    assert!(Arc::ptr_eq(&first_rows, &reused_rows));
+
+    let next_schema: Arc<crate::plugin_host::NativePluginDeclarativeUiSchema> = Arc::new(
+        serde_json::from_value(serde_json::json!({
+            "controls": [{
+                "kind": "table",
+                "id": "messages",
+                "selectable": true,
+                "rowKey": "id",
+                "value": "a",
+                "rows": [{"id": "a"}, {"id": "b"}, {"id": "c"}]
+            }]
+        }))
+        .unwrap(),
+    );
+    let (_, _, updated_rows, _) = cx.update(|cx| {
+        ui.native_plugin_data_view(
+            context.clone(),
+            &next_schema,
+            &next_schema.controls[0],
+            3,
+            &tokens,
+            cx,
+        )
+    });
+    assert!(!Arc::ptr_eq(&reused_rows, &updated_rows));
+    assert_eq!(updated_rows.len(), 3);
+
+    let key = ui.sync_control(context.clone(), control, 4);
     ui.set_value(key, serde_json::json!("b"));
-    ui.sync_control(context, &control, 2);
+    ui.sync_control(context, control, 5);
     assert_eq!(ui.value(key), Some(serde_json::json!("b")));
     ui.remove_surface("plugin.test", "tab", "messages");
     assert_eq!(ui.value(key), None);

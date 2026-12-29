@@ -54,7 +54,7 @@ pub struct ControlSurface {
     pub plugin_id: String,
     pub surface_kind: &'static str,
     pub surface_id: String,
-    pub schema: plugin_host::NativePluginDeclarativeUiSchema,
+    pub schema: Arc<plugin_host::NativePluginDeclarativeUiSchema>,
 }
 
 impl RenderOnce for ControlSurface {
@@ -135,7 +135,7 @@ impl ControlPanel {
         let plugin_id = self.plugin_id.as_str();
         let surface_kind = self.surface_kind;
         let surface_id = self.surface_id.as_str();
-        let schema = &self.schema;
+        let schema = self.schema.as_ref();
         let render_generation =
             self.update_plugin_ui_state(cx, NativePluginUiState::begin_surface_render);
 
@@ -303,6 +303,7 @@ impl ControlPanel {
                 let (key, state, rows, selected) = self.plugin_entity.update(cx, |entity, cx| {
                     entity.ui_state_mut().native_plugin_data_view(
                         context,
+                        &self.schema,
                         control,
                         render_generation,
                         &self.tokens,

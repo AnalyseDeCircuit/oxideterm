@@ -55,6 +55,7 @@ fn connection_views_route_by_instance_and_stop_with_the_provider() {
                 profile_id: "same-saved-profile".into(),
                 definition: None,
                 schema: None,
+                localized_schema: std::cell::RefCell::new(None),
                 started: true,
                 cancel: tokio_util::sync::CancellationToken::new(),
                 status: "connected",
@@ -98,6 +99,29 @@ fn connection_views_route_by_instance_and_stop_with_the_provider() {
             .controls[0]
             .value,
         Some(serde_json::json!("second message"))
+    );
+    let cached_first = connections.sessions["one"]
+        .localized_schema(oxideterm_i18n::Locale::En)
+        .unwrap();
+    let cached_second = connections.sessions["one"]
+        .localized_schema(oxideterm_i18n::Locale::En)
+        .unwrap();
+    assert!(Arc::ptr_eq(&cached_first, &cached_second));
+    let locale_switched = connections.sessions["one"]
+        .localized_schema(oxideterm_i18n::Locale::ZhCn)
+        .unwrap();
+    assert!(!Arc::ptr_eq(&cached_first, &locale_switched));
+    connections
+        .apply_message("provider", &update("provider", "one", "updated message"))
+        .unwrap()
+        .unwrap();
+    let refreshed = connections.sessions["one"]
+        .localized_schema(oxideterm_i18n::Locale::ZhCn)
+        .unwrap();
+    assert!(!Arc::ptr_eq(&locale_switched, &refreshed));
+    assert_eq!(
+        refreshed.controls[0].value,
+        Some(serde_json::json!("updated message"))
     );
     assert_eq!(
         connections

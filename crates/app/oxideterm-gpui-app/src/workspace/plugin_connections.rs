@@ -208,6 +208,7 @@ impl WorkspaceApp {
         instance: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let locale = self.i18n.locale();
         let Some((plugin, schema, status)) = self
             .plugin_entity
             .read(cx)
@@ -215,11 +216,10 @@ impl WorkspaceApp {
             .sessions
             .get(instance)
             .map(|session| {
-                (
-                    session.plugin_id.clone(),
-                    session.schema.clone(),
-                    session.status,
-                )
+                let schema = (session.status == "connected")
+                    .then(|| session.localized_schema(locale))
+                    .flatten();
+                (session.plugin_id.clone(), schema, session.status)
             })
         else {
             return div().into_any_element();
@@ -242,8 +242,7 @@ impl WorkspaceApp {
                 ),
             );
         }
-        if let Some(mut schema) = schema.filter(|_| status == "connected") {
-            plugin_ui::localize_native_plugin_schema(&mut schema, self.i18n.locale());
+        if let Some(schema) = schema {
             surface = surface.child(div().flex_1().min_h_0().overflow_y_scrollbar().child(
                 self.render_native_plugin_declarative_schema(&plugin, "tab", instance, schema, cx),
             ));

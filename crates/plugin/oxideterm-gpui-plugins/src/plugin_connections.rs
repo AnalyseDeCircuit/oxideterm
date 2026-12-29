@@ -32,11 +32,47 @@ pub struct PluginConnectionSession {
     pub profile_id: String,
     pub definition: Option<plugin_host::NativePluginConnectionDef>,
     pub schema: Option<plugin_host::NativePluginDeclarativeUiSchema>,
+    pub(super) localized_schema: std::cell::RefCell<
+        Option<(
+            oxideterm_i18n::Locale,
+            Arc<plugin_host::NativePluginDeclarativeUiSchema>,
+        )>,
+    >,
     pub started: bool,
     pub cancel: tokio_util::sync::CancellationToken,
     pub status: &'static str,
     pub terminal: Option<SharedTerminalSession>,
     pub tab: TabId,
+}
+
+impl PluginConnectionSession {
+    pub(super) fn set_schema(&mut self, schema: plugin_host::NativePluginDeclarativeUiSchema) {
+        self.schema = Some(schema);
+        self.localized_schema.borrow_mut().take();
+    }
+
+    pub(super) fn clear_schema(&mut self) {
+        self.schema = None;
+        self.localized_schema.borrow_mut().take();
+    }
+
+    /// Returns a cached localized schema for `locale` so steady-state GPUI
+    /// render frames share one `Arc` instead of cloning and re-localizing.
+    pub fn localized_schema(
+        &self,
+        locale: oxideterm_i18n::Locale,
+    ) -> Option<Arc<plugin_host::NativePluginDeclarativeUiSchema>> {
+        if let Some((cached_locale, cached)) = self.localized_schema.borrow().as_ref()
+            && *cached_locale == locale
+        {
+            return Some(Arc::clone(cached));
+        }
+        let mut localized = self.schema.clone()?;
+        crate::plugin_ui::localize_native_plugin_schema(&mut localized, locale);
+        let cached = Arc::new(localized);
+        *self.localized_schema.borrow_mut() = Some((locale, Arc::clone(&cached)));
+        Some(cached)
+    }
 }
 
 impl PluginConnections {
@@ -74,7 +110,7 @@ impl PluginConnections {
         {
             session.cancel.cancel();
             session.status = "unavailable";
-            session.schema = None;
+            session.clear_schema();
             if let Some(terminal) = &session.terminal {
                 terminal.lock().shutdown();
             }
@@ -122,7 +158,7 @@ impl PluginConnections {
             let schema = serde::Deserialize::deserialize(&registration.metadata["schema"])
                 .map_err(|_| "Invalid connection view")?;
             plugin_host::validate_native_plugin_declarative_ui_schema(&schema)?;
-            session.schema = Some(schema);
+            session.set_schema(schema);
             Ok(())
         })())
     }

@@ -28,8 +28,18 @@ use crate::{
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
 };
+
+struct LazySyncState {
+    saved_connections: Value,
+    saved_connections_snapshot:
+        Result<oxideterm_connections::SavedConnectionsSyncSnapshot, anyhow::Error>,
+    local_metadata: Result<oxideterm_connections::LocalSyncMetadata, anyhow::Error>,
+    saved_forwards_revision: Option<String>,
+    plugin_settings: Vec<oxideterm_connections::oxide_file::EncryptedPluginSetting>,
+    plugin_settings_revisions: serde_json::Map<String, Value>,
+}
 
 pub struct HostServices {
     pub snapshot: NativePluginHostApiSnapshot,
@@ -43,7 +53,11 @@ pub struct HostServices {
     pub ide_snapshot: Value,
     pub ai_snapshot: Value,
     pub sync_connection_store: oxideterm_connections::ConnectionStore,
-    pub sync_plugin_settings: Vec<oxideterm_connections::oxide_file::EncryptedPluginSetting>,
+    /// Deferred loader so non-sync UI/host calls never perform disk I/O to read
+    /// persisted plugin sync settings.
+    pub load_sync_plugin_settings: Arc<
+        dyn Fn() -> Vec<oxideterm_connections::oxide_file::EncryptedPluginSetting> + Send + Sync,
+    >,
     pub plugin_secret_store: oxideterm_ai::AiProviderKeyStore,
     pub ble_handles: Arc<
         Mutex<HashMap<oxideterm_workspace::TerminalSessionId, oxideterm_terminal::BleGattHandle>>,
@@ -65,34 +79,15 @@ impl HostServices {
             ide_snapshot,
             ai_snapshot,
             sync_connection_store,
-            sync_plugin_settings,
+            load_sync_plugin_settings,
             plugin_secret_store,
             ble_handles,
             ble_bridge,
         } = self;
-        let forward_valid_owner_connection_ids = sync_connection_store
-            .connections()
-            .iter()
-            .map(|connection| connection.id.clone())
-            .collect::<HashSet<_>>();
-        let sync_saved_connections = json!(sync_connection_store.connection_infos());
-        let sync_saved_connections_snapshot =
-            sync_connection_store.export_saved_connections_snapshot();
-        let sync_local_metadata = sync_connection_store.local_sync_metadata();
-        let sync_saved_forwards_revision = forwarding_registry
-            .export_saved_forwards_snapshot()
-            .ok()
-            .map(|snapshot| snapshot.revision);
-        let sync_plugin_settings_revisions =
-            native_plugin_settings_revision_map(&sync_plugin_settings);
-        let telnet_transport_plugins = snapshot
-            .registry
-            .contributions()
-            .terminal_transports
-            .iter()
-            .filter(|transport| transport.transport == "telnet")
-            .map(|transport| transport.plugin_id.clone())
-            .collect::<std::collections::HashSet<_>>();
+        // Build forwarding and sync snapshots on first use so frequent UI events
+        // avoid repeated serialization and disk reads when those namespaces stay idle.
+        let forward_valid_owner_connection_ids = OnceLock::<HashSet<String>>::new();
+        let lazy_sync = OnceLock::<LazySyncState>::new();
         Arc::new(move |plugin_id, permissions, call, on_waiting| {
             let audit_context = if matches!(
                 call.namespace.as_str(),
@@ -227,25 +222,52 @@ impl HostServices {
                             ));
                         }
                         if call.namespace == "forward" {
+                            let valid_owner_ids =
+                                forward_valid_owner_connection_ids.get_or_init(|| {
+                                    sync_connection_store
+                                        .connections()
+                                        .iter()
+                                        .map(|connection| connection.id.clone())
+                                        .collect()
+                                });
                             return Some(native_plugin_forward_response(
                                 call,
                                 &permissions,
                                 &forwarding_registry,
                                 &runtime,
-                                &forward_valid_owner_connection_ids,
+                                valid_owner_ids,
                             ));
                         }
                         if call.namespace == "sync" {
+                            let sync_state = lazy_sync.get_or_init(|| {
+                                let plugin_settings = (load_sync_plugin_settings)();
+                                let plugin_settings_revisions =
+                                    native_plugin_settings_revision_map(&plugin_settings);
+                                LazySyncState {
+                                    saved_connections: json!(
+                                        sync_connection_store.connection_infos()
+                                    ),
+                                    saved_connections_snapshot: sync_connection_store
+                                        .export_saved_connections_snapshot(),
+                                    local_metadata: sync_connection_store.local_sync_metadata(),
+                                    saved_forwards_revision: forwarding_registry
+                                        .export_saved_forwards_snapshot()
+                                        .ok()
+                                        .map(|snapshot| snapshot.revision),
+                                    plugin_settings,
+                                    plugin_settings_revisions,
+                                }
+                            });
                             return Some(native_plugin_sync_response(
                                 &plugin_id,
                                 call,
                                 &sync_connection_store,
-                                &sync_saved_connections,
-                                sync_saved_connections_snapshot.as_ref(),
-                                sync_local_metadata.as_ref(),
-                                sync_saved_forwards_revision.as_deref(),
-                                &sync_plugin_settings,
-                                &sync_plugin_settings_revisions,
+                                &sync_state.saved_connections,
+                                sync_state.saved_connections_snapshot.as_ref(),
+                                sync_state.local_metadata.as_ref(),
+                                sync_state.saved_forwards_revision.as_deref(),
+                                &sync_state.plugin_settings,
+                                &sync_state.plugin_settings_revisions,
                                 Some(&request_senders.sync),
                             ));
                         }
@@ -297,7 +319,16 @@ impl HostServices {
                             ));
                         }
                         if call.namespace == "terminal" && call.method == "openTelnet" {
-                            if !telnet_transport_plugins.contains(&plugin_id) {
+                            let allows_telnet = snapshot
+                                .registry
+                                .contributions()
+                                .terminal_transports
+                                .iter()
+                                .any(|transport| {
+                                    transport.transport == "telnet"
+                                        && transport.plugin_id == plugin_id
+                                });
+                            if !allows_telnet {
                                 return Some(plugin_runtime::PluginResponse::error(
                                     call.request_id,
                                     plugin_runtime::PluginError::protocol(
