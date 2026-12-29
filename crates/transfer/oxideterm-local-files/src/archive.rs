@@ -22,10 +22,9 @@ fn report_failure<T, E>(
 }
 
 pub fn can_extract_archive(file_name: &str) -> bool {
-    let lower = file_name.to_lowercase();
-    ["zip", "tar", "gz", "tgz", "tar.gz", "bz2", "xz", "7z"]
-        .iter()
-        .any(|ext| lower.ends_with(&format!(".{ext}")))
+    file_name
+        .rsplit_once('.')
+        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("zip"))
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -322,6 +321,26 @@ pub fn list_archive_contents(
 mod tests {
     use super::*;
     use std::io::{Read, Write};
+
+    #[test]
+    fn extraction_is_offered_only_for_zip_suffixes() {
+        for name in ["file.zip", "file.ZIP", ".zip"] {
+            assert!(can_extract_archive(name), "{name}");
+        }
+        for name in [
+            "zip",
+            "library.jar",
+            "file.tar",
+            "file.tar.gz",
+            "file.tgz",
+            "data.gz",
+            "data.bz2",
+            "file.zip.xz",
+            "file.7z",
+        ] {
+            assert!(!can_extract_archive(name), "{name}");
+        }
+    }
 
     fn temp_root(name: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!(
