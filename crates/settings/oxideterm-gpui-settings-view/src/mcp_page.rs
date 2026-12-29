@@ -20,7 +20,8 @@ use oxideterm_gpui_ui::{
     scroll::ScrollableElement,
 };
 use oxideterm_public_mcp::{
-    ApprovalProjection, ApprovalRef, ClientApprovalMode, ClientProjection, ClientRef, ToolGroup,
+    ApprovalProjection, ApprovalRef, ClientApprovalMode, ClientProjection, ClientRef,
+    ClientRegistry, ToolGroup,
 };
 use std::{collections::HashMap, ops::Deref, rc::Rc};
 
@@ -34,6 +35,7 @@ const SETTINGS_PUBLIC_MCP_COMMAND_PADDING_X: f32 = 8.0;
 const SETTINGS_PUBLIC_MCP_COMMAND_PADDING_Y: f32 = 6.0;
 const SETTINGS_PUBLIC_MCP_ACTION_ICON_SIZE: f32 = 14.0;
 const PUBLIC_MCP_CLIENT_MODAL_WIDTH: f32 = 680.0;
+const PUBLIC_MCP_CONFIRM_MODAL_WIDTH: f32 = 440.0;
 const PUBLIC_MCP_CLIENT_MODAL_MAX_HEIGHT: f32 = 660.0;
 
 pub fn terminal_input_description(
@@ -218,16 +220,27 @@ fn public_mcp_permission_sections()
     ]
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum McpClientAction {
+    CopyPermissions,
+    RotateCredential,
+    Remove,
+}
+
 #[derive(Clone)]
 pub enum McpSettingsRequest {
-    CreateClient,
+    CreateClient(String),
     ApplyPort,
     Approve(ApprovalRef),
     Reject(ApprovalRef),
-    CopyCredential,
-    CopyStdio,
-    DismissCredential,
-    OpenEditor(String),
+    CopyCredential(ClientRef),
+    CopyStdio(ClientRef),
+    DismissCredential(ClientRef),
+    OpenEditor(ClientRef),
+    ConfirmAction(ClientRef, Option<McpClientAction>),
+    Rename(ClientRef, String),
+    CopyPermissions(ClientRef, String),
+    RotateCredential(ClientRef),
     SetToolGroup(ClientRef, ToolGroup, bool),
     SetMode(ClientRef, ClientApprovalMode),
     SetIncludeUserTerminals(ClientRef, bool),
@@ -242,7 +255,7 @@ pub struct McpSettingsFrame<'a> {
     pub clients: Rc<[ClientProjection]>,
     pub approvals: Rc<[ApprovalProjection]>,
     pub port_draft: &'a str,
-    pub credential_ready: bool,
+    pub credential_owner: Option<&'a ClientRef>,
 }
 
 pub struct McpSettingsPage<'a> {
@@ -324,16 +337,92 @@ impl McpSettingsPage<'_> {
         )
     }
 
-    fn public_mcp_create_client_controls(&self, cx: &App) -> AnyElement {
-        let mode = self.state.read(cx).new_mcp_client_mode;
+    fn client_policy_summary(&self, client: &ClientProjection) -> String {
+        let status = if client.enabled {
+            "settings_view.network.client_enabled"
+        } else {
+            "settings_view.network.client_disabled"
+        };
+        let mode = match client.approval_mode {
+            ClientApprovalMode::Standard => "settings_view.network.client_mode_standard",
+            ClientApprovalMode::Unattended => "settings_view.network.client_mode_full",
+        };
+        let count = client
+            .tool_groups
+            .iter()
+            .filter(|group| **group != ToolGroup::Basic)
+            .count();
+        format!(
+            "{} · {} · {}",
+            self.i18n.t(status),
+            self.i18n.t(mode),
+            self.i18n
+                .t_count("settings_view.network.mcp_permission_count", count as u64),
+        )
+    }
+
+    fn client_name_field(
+        &self,
+        input: SettingsInput,
+        draft: &str,
+        editing: Option<&ClientProjection>,
+        cx: &App,
+    ) -> (AnyElement, String, bool) {
+        let clients = &self.frame.clients;
+        let mut name = draft.trim().to_owned();
+        let placeholder = if editing.is_none() && name.is_empty() {
+            let prefix = self.i18n.t("settings_view.network.external_client_name");
+            let taken = clients
+                .iter()
+                .map(|c| c.label.trim().to_lowercase())
+                .collect::<std::collections::HashSet<_>>();
+            let mut number = 1;
+            name = format!("{prefix} {number}");
+            while taken.contains(&name.to_lowercase()) {
+                number += 1;
+                name = format!("{prefix} {number}");
+            }
+            name.clone()
+        } else {
+            self.i18n.t("settings_view.network.mcp_client_name")
+        };
+        let valid =
+            ClientRegistry::label_available(&name, clients.iter(), editing.map(|c| &c.client_ref));
+        let field = div()
+            .min_w(px(156.0))
+            .max_w_full()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .child(self.settings_text_input_control_fill(input, draft, placeholder, cx))
+            .when(!valid, |field| {
+                field.child(
+                    div()
+                        .mt(px(4.0))
+                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                        .text_color(rgb(self.tokens.ui.error))
+                        .child(self.i18n.t("settings_view.network.mcp_invalid_name")),
+                )
+            });
+        (field.into_any_element(), name, valid)
+    }
+
+    fn approval_mode_segmented_picker<F>(
+        &self,
+        current: ClientApprovalMode,
+        on_select: impl Fn(ClientApprovalMode) -> F,
+    ) -> AnyElement
+    where
+        F: Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    {
         let mut picker = div().flex().flex_wrap().gap(px(4.0));
         for (value, label) in [
             (
-                oxideterm_public_mcp::ClientApprovalMode::Standard,
+                ClientApprovalMode::Standard,
                 "settings_view.network.client_mode_standard",
             ),
             (
-                oxideterm_public_mcp::ClientApprovalMode::Unattended,
+                ClientApprovalMode::Unattended,
                 "settings_view.network.client_mode_full",
             ),
         ] {
@@ -341,41 +430,64 @@ impl McpSettingsPage<'_> {
                 oxideterm_gpui_ui::segmented_control_item(
                     &self.tokens,
                     self.i18n.t(label),
-                    mode == value,
+                    current == value,
                 )
-                .on_mouse_down(MouseButton::Left, self.select_mode(value)),
+                .on_mouse_down(MouseButton::Left, on_select(value)),
             );
         }
+        picker.into_any_element()
+    }
+
+    fn public_mcp_create_client_controls(&self, cx: &App) -> AnyElement {
+        let settings = self.state.read(cx);
+        let mode = settings.new_mcp_client_mode;
+        let (field, name, valid) = self.client_name_field(
+            SettingsInput::PublicMcpNewName,
+            &settings.public_mcp_new_name,
+            None,
+            cx,
+        );
+        let mode_picker =
+            self.approval_mode_segmented_picker(mode, |value| self.select_mode(value));
         div()
             .w_full()
             .min_w_0()
             .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(12.0))
+            .flex_col()
+            .gap(px(10.0))
+            .child(self.setting_row(
+                "settings_view.network.mcp_new_client_mode",
+                "",
+                mode_picker,
+                cx,
+            ))
             .child(
                 div()
-                    .text_size(px(self.tokens.metrics.ui_text_xs))
-                    .text_color(rgb(self.tokens.ui.text_muted))
-                    .child(self.i18n.t("settings_view.network.mcp_new_client_mode")),
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_wrap()
+                    .items_start()
+                    .gap(px(8.0))
+                    .child(field)
+                    .child(self.workspace_toolbar_action_button(
+                        self.i18n.t("settings_view.network.mcp_create_client"),
+                        Some(render_icon(
+                            "lucide/plus.svg",
+                            SETTINGS_PUBLIC_MCP_ACTION_ICON_SIZE,
+                            rgb(self.tokens.ui.bg),
+                        )),
+                        ToolbarButtonOptions {
+                            button: ButtonOptions {
+                                variant: ButtonVariant::Default,
+                                disabled: !valid,
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        },
+                        self.press(McpSettingsRequest::CreateClient(name)),
+                    )),
             )
-            .child(picker)
-            .child(self.workspace_toolbar_action_button(
-                self.i18n.t("settings_view.network.mcp_create_client"),
-                Some(render_icon(
-                    "lucide/plus.svg",
-                    SETTINGS_PUBLIC_MCP_ACTION_ICON_SIZE,
-                    rgb(self.tokens.ui.bg),
-                )),
-                ToolbarButtonOptions {
-                    button: ButtonOptions {
-                        variant: ButtonVariant::Default,
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                },
-                self.press(McpSettingsRequest::CreateClient),
-            ))
             .into_any_element()
     }
 
@@ -388,7 +500,6 @@ impl McpSettingsPage<'_> {
             .map(|client| (client.client_ref.clone(), client.label.clone()))
             .collect::<HashMap<_, _>>();
         let approvals = &self.frame.approvals;
-        let credential_ready = self.frame.credential_ready;
 
         let mut content = div()
             .w_full()
@@ -655,7 +766,9 @@ impl McpSettingsPage<'_> {
             ))
             .child(self.public_mcp_create_client_controls(cx));
 
-        if credential_ready {
+        if let Some(owner) = self.frame.credential_owner
+            && let Some(label) = client_labels.get(owner)
+        {
             content = content.child(
                 self.settings_callout(
                     SettingsCalloutTone::Warning,
@@ -678,9 +791,10 @@ impl McpSettingsPage<'_> {
                                     div()
                                         .text_size(px(self.tokens.metrics.ui_text_sm))
                                         .text_color(rgb(self.tokens.ui.text))
-                                        .child(
-                                            self.i18n.t("settings_view.network.credential_once"),
-                                        ),
+                                        .child(format!(
+                                            "{label} · {}",
+                                            self.i18n.t("settings_view.network.credential_once")
+                                        )),
                                 )
                                 .child(
                                     div()
@@ -705,7 +819,7 @@ impl McpSettingsPage<'_> {
                                 },
                                 ..ToolbarButtonOptions::default()
                             },
-                            self.press(McpSettingsRequest::CopyCredential),
+                            self.press(McpSettingsRequest::CopyCredential(owner.clone())),
                         ))
                         .child(self.workspace_toolbar_action_button(
                             self.i18n.t("settings_view.network.copy_stdio_json"),
@@ -715,13 +829,20 @@ impl McpSettingsPage<'_> {
                                 rgb(self.tokens.ui.text),
                             )),
                             ToolbarButtonOptions::default(),
-                            self.press(McpSettingsRequest::CopyStdio),
+                            self.press(McpSettingsRequest::CopyStdio(owner.clone())),
                         ))
                         .child(self.workspace_toolbar_action_button(
                             self.i18n.t("settings_view.network.dismiss_credential"),
                             None,
-                            ToolbarButtonOptions::default(),
-                            self.press(McpSettingsRequest::DismissCredential),
+                            ToolbarButtonOptions {
+                                button: ButtonOptions {
+                                    variant: ButtonVariant::Ghost,
+                                    ..Default::default()
+                                },
+                                text_color: Some(rgb(self.tokens.ui.text_muted)),
+                                ..Default::default()
+                            },
+                            self.press(McpSettingsRequest::DismissCredential(owner.clone())),
                         ))
                         .into_any_element(),
                 ),
@@ -738,25 +859,8 @@ impl McpSettingsPage<'_> {
         } else {
             let mut client_rows = Vec::with_capacity(clients.len());
             for client in clients.iter() {
-                let client_ref_for_edit = client.client_ref.as_str().to_string();
-                let status_key = if client.enabled {
-                    "settings_view.network.client_enabled"
-                } else {
-                    "settings_view.network.client_disabled"
-                };
-                let mode_key = match client.approval_mode {
-                    oxideterm_public_mcp::ClientApprovalMode::Standard => {
-                        "settings_view.network.client_mode_standard"
-                    }
-                    oxideterm_public_mcp::ClientApprovalMode::Unattended => {
-                        "settings_view.network.client_mode_full"
-                    }
-                };
-                let permission_count = client
-                    .tool_groups
-                    .iter()
-                    .filter(|group| **group != oxideterm_public_mcp::ToolGroup::Basic)
-                    .count();
+                let client_ref_for_edit = client.client_ref.clone();
+                let summary = self.client_policy_summary(client);
                 client_rows.push(
                     div()
                         .w_full()
@@ -782,15 +886,7 @@ impl McpSettingsPage<'_> {
                                     div()
                                         .text_size(px(self.tokens.metrics.ui_text_xs))
                                         .text_color(rgb(self.tokens.ui.text_muted))
-                                        .child(format!(
-                                            "{} · {} · {}",
-                                            self.i18n.t(status_key),
-                                            self.i18n.t(mode_key),
-                                            self.i18n.t_count(
-                                                "settings_view.network.mcp_permission_count",
-                                                permission_count as u64,
-                                            )
-                                        )),
+                                        .child(summary),
                                 ),
                         )
                         .child(self.workspace_toolbar_action_button(
@@ -828,31 +924,167 @@ impl McpSettingsPage<'_> {
             .iter()
             .find(|client| client.client_ref.as_str() == target_ref)?;
 
-        let client_ref_for_toggle = client.client_ref.clone();
-        let client_ref_for_remove = client.client_ref.clone();
-        let client_ref_for_mode = client.client_ref.clone();
-        let next_enabled = !client.enabled;
-        let next_approval_mode = match client.approval_mode {
-            oxideterm_public_mcp::ClientApprovalMode::Standard => {
-                oxideterm_public_mcp::ClientApprovalMode::Unattended
-            }
-            oxideterm_public_mcp::ClientApprovalMode::Unattended => {
-                oxideterm_public_mcp::ClientApprovalMode::Standard
-            }
+        let id = &client.client_ref;
+        let settings = self.state.read(cx);
+        let action = settings.public_mcp_confirmation;
+        let modal_width = if action.is_some() {
+            PUBLIC_MCP_CONFIRM_MODAL_WIDTH
+        } else {
+            PUBLIC_MCP_CLIENT_MODAL_WIDTH
         };
+        let dialog = oxideterm_gpui_ui::modal_container(&self.tokens)
+            .w(px(modal_width))
+            .max_w_full()
+            .max_h(px(PUBLIC_MCP_CLIENT_MODAL_MAX_HEIGHT))
+            .shadow(oxideterm_gpui_ui::theme_overlay_shadow(&self.tokens))
+            .flex()
+            .flex_col()
+            .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+                cx.stop_propagation();
+            });
+        let title_row = |icon: Option<(&'static str, u32)>, text: String| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .when_some(icon, |row, (path, color)| {
+                    row.child(render_icon(path, 16.0, rgb(color)))
+                })
+                .child(dialog_title(&self.tokens, text))
+        };
+        let action_icon = action.map(|a| match a {
+            McpClientAction::CopyPermissions => ("lucide/copy.svg", self.tokens.ui.accent),
+            McpClientAction::RotateCredential => ("lucide/refresh-cw.svg", self.tokens.ui.warning),
+            McpClientAction::Remove => ("lucide/trash-2.svg", self.tokens.ui.error),
+        });
+        let header = dialog_header(&self.tokens)
+            .child(title_row(action_icon, client.label.clone()))
+            .when(settings.public_mcp_action_failed, |header| {
+                header.child(
+                    div()
+                        .mt(px(4.0))
+                        .text_color(rgb(self.tokens.ui.error))
+                        .text_size(px(self.tokens.metrics.ui_text_sm))
+                        .child(self.i18n.t("settings_view.network.mcp_action_failed")),
+                )
+            });
+        if let Some(action) = action {
+            let mut body = div()
+                .flex()
+                .flex_col()
+                .gap(px(self.tokens.metrics.modal_body_gap));
+            let (title, hint, request, disabled) = match action {
+                McpClientAction::CopyPermissions => {
+                    let (field, name, valid) = self.client_name_field(
+                        SettingsInput::PublicMcpEditName,
+                        &settings.public_mcp_edit_name,
+                        None,
+                        cx,
+                    );
+                    body = body.child(div().w_full().flex().child(field)).child(
+                        div()
+                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                            .text_color(rgb(self.tokens.ui.text_muted))
+                            .child(self.client_policy_summary(client)),
+                    );
+                    if client.include_user_terminals {
+                        body = body.child(
+                            div()
+                                .text_size(px(self.tokens.metrics.ui_text_xs))
+                                .text_color(rgb(self.tokens.ui.warning))
+                                .child(
+                                    self.i18n
+                                        .t("settings_view.network.mcp_include_user_terminals"),
+                                ),
+                        );
+                    }
+                    (
+                        "settings_view.network.mcp_create_client",
+                        "settings_view.network.mcp_copy_hint",
+                        McpSettingsRequest::CopyPermissions(id.clone(), name),
+                        !valid,
+                    )
+                }
+                McpClientAction::RotateCredential => (
+                    "settings_view.network.mcp_rotate",
+                    "settings_view.network.mcp_rotate_hint",
+                    McpSettingsRequest::RotateCredential(id.clone()),
+                    false,
+                ),
+                McpClientAction::Remove => (
+                    "settings_view.network.revoke_client",
+                    "settings_view.network.mcp_revoke_hint",
+                    McpSettingsRequest::RemoveClient(id.clone()),
+                    false,
+                ),
+            };
+            let footer = dialog_footer(&self.tokens)
+                .child(self.workspace_toolbar_action_button(
+                    self.i18n.t("common.actions.cancel"),
+                    None,
+                    ToolbarButtonOptions::default(),
+                    self.press(McpSettingsRequest::ConfirmAction(id.clone(), None)),
+                ))
+                .child(self.workspace_toolbar_action_button(
+                    self.i18n.t(title),
+                    None,
+                    ToolbarButtonOptions {
+                        button: ButtonOptions {
+                            variant: if action == McpClientAction::CopyPermissions {
+                                ButtonVariant::Default
+                            } else {
+                                ButtonVariant::Destructive
+                            },
+                            disabled,
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                    self.press(request),
+                ));
+            return Some(
+                self.client_dialog(
+                    dialog
+                        .child(header)
+                        .child(if action == McpClientAction::CopyPermissions {
+                            oxideterm_gpui_ui::modal::modal_body(&self.tokens)
+                                .child(
+                                    div()
+                                        .text_size(px(self.tokens.metrics.ui_text_sm))
+                                        .text_color(rgb(self.tokens.ui.text_muted))
+                                        .child(self.i18n.t(hint)),
+                                )
+                                .child(body)
+                        } else {
+                            oxideterm_gpui_ui::modal::modal_body(&self.tokens).child(
+                                div()
+                                    .text_size(px(self.tokens.metrics.ui_text_sm))
+                                    .text_color(rgb(self.tokens.ui.text_muted))
+                                    .child(self.i18n.t(hint)),
+                            )
+                        })
+                        .child(footer),
+                ),
+            );
+        }
+        let (field, name, valid) = self.client_name_field(
+            SettingsInput::PublicMcpEditName,
+            &settings.public_mcp_edit_name,
+            Some(client),
+            cx,
+        );
+        let arm = |action| self.press(McpSettingsRequest::ConfirmAction(id.clone(), Some(action)));
+        let client_ref_for_toggle = client.client_ref.clone();
+        let next_enabled = !client.enabled;
         let toggle_key = if client.enabled {
             "settings_view.network.disable_client"
         } else {
             "settings_view.network.enable_client"
         };
-        let mode_toggle_key = match client.approval_mode {
-            oxideterm_public_mcp::ClientApprovalMode::Standard => {
-                "settings_view.network.switch_to_full_mode"
-            }
-            oxideterm_public_mcp::ClientApprovalMode::Unattended => {
-                "settings_view.network.switch_to_standard_mode"
-            }
-        };
+        let editor_mode_picker = self
+            .approval_mode_segmented_picker(client.approval_mode, |mode| {
+                self.press(McpSettingsRequest::SetMode(id.clone(), mode))
+            });
 
         let mut families = div().w_full().min_w_0().flex().flex_wrap();
         for (title_key, groups) in public_mcp_permission_sections() {
@@ -912,22 +1144,61 @@ impl McpSettingsPage<'_> {
             .flex_col()
             .gap(px(12.0))
             .child(
-                self.setting_row(
-                    "settings_view.network.mcp_approval_mode",
-                    "settings_view.network.mcp_approval_mode_hint",
-                    self.workspace_toolbar_action_button(
-                        self.i18n.t(mode_toggle_key),
+                div()
+                    .flex()
+                    .w_full()
+                    .items_start()
+                    .gap(px(8.0))
+                    .child(field)
+                    .child(self.workspace_toolbar_action_button(
+                        self.i18n.t("settings_view.network.mcp_rename"),
                         None,
-                        ToolbarButtonOptions::default(),
-                        self.press(McpSettingsRequest::SetMode(
-                            client_ref_for_mode,
-                            next_approval_mode,
-                        )),
-                    )
-                    .into_any_element(),
-                    cx,
-                ),
+                        ToolbarButtonOptions {
+                            button: ButtonOptions {
+                                disabled: !valid || name == client.label,
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        },
+                        self.press(McpSettingsRequest::Rename(id.clone(), name)),
+                    )),
             )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(8.0))
+                    .child(self.workspace_toolbar_action_button(
+                        self.i18n.t("settings_view.network.mcp_copy_permissions"),
+                        Some(render_icon(
+                            "lucide/copy.svg",
+                            SETTINGS_PUBLIC_MCP_ACTION_ICON_SIZE,
+                            rgb(self.tokens.ui.text),
+                        )),
+                        ToolbarButtonOptions::default(),
+                        arm(McpClientAction::CopyPermissions),
+                    ))
+                    .child(self.workspace_toolbar_action_button(
+                        self.i18n.t("settings_view.network.mcp_rotate"),
+                        Some(render_icon(
+                            "lucide/refresh-cw.svg",
+                            SETTINGS_PUBLIC_MCP_ACTION_ICON_SIZE,
+                            rgb(self.tokens.ui.warning),
+                        )),
+                        ToolbarButtonOptions {
+                            text_color: Some(rgb(self.tokens.ui.warning)),
+                            ..Default::default()
+                        },
+                        arm(McpClientAction::RotateCredential),
+                    )),
+            )
+            .child(self.card_separator())
+            .child(self.setting_row(
+                "settings_view.network.mcp_approval_mode",
+                "settings_view.network.mcp_approval_mode_hint",
+                editor_mode_picker,
+                cx,
+            ))
             .child(self.card_separator())
             .child(self.terminal_scope_row(
                 "mcp-edit-include-user-terminals",
@@ -946,34 +1217,11 @@ impl McpSettingsPage<'_> {
             )
             .child(families);
 
-        let confirming_revoke = self.state.read(cx).public_mcp_confirm_revoke.as_deref()
-            == Some(client_ref_for_remove.as_str());
-        let state_for_arm = self.state.clone();
-        let state_for_cancel = self.state.clone();
-        let state_for_remove = self.state.clone();
-        let state_for_close = self.state.clone();
-        let dispatch_for_remove = self.dispatch.clone();
-        let dispatch_for_close = self.dispatch.clone();
-        let arm_ref = client_ref_for_remove.as_str().to_string();
-
-        let dialog = oxideterm_gpui_ui::modal_container(&self.tokens)
-            .w(px(PUBLIC_MCP_CLIENT_MODAL_WIDTH))
-            .max_w_full()
-            .max_h(px(PUBLIC_MCP_CLIENT_MODAL_MAX_HEIGHT))
-            .shadow(oxideterm_gpui_ui::theme_overlay_shadow(&self.tokens))
-            .flex()
-            .flex_col()
-            .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
-                cx.stop_propagation();
-            })
-            .child(
-                dialog_header(&self.tokens)
-                    .child(dialog_title(&self.tokens, client.label.clone()))
-                    .child(dialog_description(
-                        &self.tokens,
-                        self.i18n.t("settings_view.network.external_clients_hint"),
-                    )),
-            )
+        let dialog = dialog
+            .child(header.child(dialog_description(
+                &self.tokens,
+                self.i18n.t("settings_view.network.external_clients_hint"),
+            )))
             .child(
                 oxideterm_gpui_ui::modal::modal_body(&self.tokens)
                     .id("public-mcp-client-editor-body")
@@ -996,73 +1244,23 @@ impl McpSettingsPage<'_> {
                             next_enabled,
                         )),
                     ))
-                    .when(!confirming_revoke, |footer| {
-                        footer.child(self.workspace_toolbar_action_button(
-                            self.i18n.t("settings_view.network.revoke_client"),
-                            Some(render_icon(
-                                "lucide/trash-2.svg",
-                                SETTINGS_PUBLIC_MCP_ACTION_ICON_SIZE,
-                                rgb(self.tokens.ui.error),
-                            )),
-                            ToolbarButtonOptions {
-                                button: ButtonOptions {
-                                    variant: ButtonVariant::Ghost,
-                                    ..Default::default()
-                                },
-                                text_color: Some(rgb(self.tokens.ui.error)),
+                    .child(self.workspace_toolbar_action_button(
+                        self.i18n.t("settings_view.network.revoke_client"),
+                        Some(render_icon(
+                            "lucide/trash-2.svg",
+                            SETTINGS_PUBLIC_MCP_ACTION_ICON_SIZE,
+                            rgb(self.tokens.ui.error),
+                        )),
+                        ToolbarButtonOptions {
+                            button: ButtonOptions {
+                                variant: ButtonVariant::Ghost,
                                 ..Default::default()
                             },
-                            move |_, _, cx| {
-                                state_for_arm.update(cx, |state, cx| {
-                                    state.public_mcp_confirm_revoke = Some(arm_ref.clone());
-                                    cx.notify();
-                                });
-                                cx.stop_propagation();
-                            },
-                        ))
-                    })
-                    .when(confirming_revoke, |footer| {
-                        footer
-                            .child(self.workspace_toolbar_action_button(
-                                self.i18n.t("common.actions.cancel"),
-                                None,
-                                ToolbarButtonOptions::default(),
-                                move |_, _, cx| {
-                                    state_for_cancel.update(cx, |state, cx| {
-                                        state.public_mcp_confirm_revoke = None;
-                                        cx.notify();
-                                    });
-                                    cx.stop_propagation();
-                                },
-                            ))
-                            .child(self.workspace_toolbar_action_button(
-                                self.i18n.t("settings_view.network.revoke_client"),
-                                Some(render_icon(
-                                    "lucide/trash-2.svg",
-                                    SETTINGS_PUBLIC_MCP_ACTION_ICON_SIZE,
-                                    rgb(0xffffff),
-                                )),
-                                ToolbarButtonOptions {
-                                    button: ButtonOptions {
-                                        variant: ButtonVariant::Destructive,
-                                        ..Default::default()
-                                    },
-                                    ..Default::default()
-                                },
-                                move |_, _, cx| {
-                                    state_for_remove.update(cx, |state, _| {
-                                        state.public_mcp_confirm_revoke = None;
-                                    });
-                                    dispatch_for_remove(
-                                        McpSettingsRequest::RemoveClient(
-                                            client_ref_for_remove.clone(),
-                                        ),
-                                        cx,
-                                    );
-                                    cx.stop_propagation();
-                                },
-                            ))
-                    })
+                            text_color: Some(rgb(self.tokens.ui.error)),
+                            ..Default::default()
+                        },
+                        arm(McpClientAction::Remove),
+                    ))
                     .child(div().flex_1())
                     .child(self.workspace_toolbar_action_button(
                         self.i18n.t("settings_view.terminal.command_specs_close"),
@@ -1074,29 +1272,24 @@ impl McpSettingsPage<'_> {
                             },
                             ..ToolbarButtonOptions::default()
                         },
-                        move |_, _, cx| {
-                            state_for_close.update(cx, |state, _| {
-                                state.public_mcp_confirm_revoke = None;
-                            });
-                            dispatch_for_close(McpSettingsRequest::CloseEditor, cx);
-                            cx.stop_propagation();
-                        },
+                        self.press(McpSettingsRequest::CloseEditor),
                     )),
             );
+        Some(self.client_dialog(dialog))
+    }
 
-        Some(
-            dismissible_dialog_backdrop()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    self.press(McpSettingsRequest::CloseEditor),
-                )
-                .child(oxideterm_gpui_ui::modal::dialog_enter(
-                    &self.tokens,
-                    "settings-mcp-client-dialog",
-                    dialog,
-                ))
-                .into_any_element(),
-        )
+    fn client_dialog(&self, dialog: Div) -> AnyElement {
+        dismissible_dialog_backdrop()
+            .on_mouse_down(
+                MouseButton::Left,
+                self.press(McpSettingsRequest::CloseEditor),
+            )
+            .child(oxideterm_gpui_ui::modal::dialog_enter(
+                &self.tokens,
+                "settings-mcp-client-dialog",
+                dialog,
+            ))
+            .into_any_element()
     }
 }
 

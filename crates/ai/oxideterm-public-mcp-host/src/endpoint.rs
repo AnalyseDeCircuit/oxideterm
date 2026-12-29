@@ -1,5 +1,5 @@
 use super::*;
-fn audit_public_mcp_client_change(
+pub(super) fn audit_public_mcp_client_change(
     client_ref: &ClientRef,
     action: &str,
     detail: Option<&str>,
@@ -203,6 +203,10 @@ impl PublicMcpHost {
         self.state.clients.list()
     }
 
+    pub fn client(&self, id: &ClientRef) -> Option<ClientProjection> {
+        self.state.clients.get(id)
+    }
+
     pub fn approvals(&self) -> Vec<oxideterm_public_mcp::ApprovalProjection> {
         self.state.approvals.list()
     }
@@ -210,7 +214,11 @@ impl PublicMcpHost {
     pub fn revealed_credential(&self) -> Option<&str> {
         self.revealed_credential
             .as_ref()
-            .map(ClientCredential::expose)
+            .map(|(_, credential)| credential.expose())
+    }
+
+    pub fn credential_owner(&self) -> Option<&ClientRef> {
+        self.revealed_credential.as_ref().map(|(id, _)| id)
     }
 
     pub fn create_client(
@@ -220,11 +228,17 @@ impl PublicMcpHost {
         approval_mode: ClientApprovalMode,
         include_user_terminals: bool,
     ) -> Result<(), String> {
+        if !self.client_registry_ready {
+            return Err("The Public MCP client registry is unavailable".to_owned());
+        }
+        if !ClientRegistry::label_available(&label, self.clients().iter(), None) {
+            return Err(oxideterm_public_mcp::ClientRegistryError::InvalidLabel.to_string());
+        }
         let registered = self
             .state
             .clients
             .register(
-                label,
+                label.trim(),
                 approval_mode,
                 include_user_terminals,
                 all_tool_groups(),
@@ -257,7 +271,7 @@ impl PublicMcpHost {
             None,
             true,
         );
-        self.revealed_credential = Some(registered.credential);
+        self.revealed_credential = Some((registered.projection.client_ref, registered.credential));
         self.startup_error = None;
         self.ensure_server_started(runtime);
         Ok(())

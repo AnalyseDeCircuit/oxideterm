@@ -1354,6 +1354,8 @@ impl WorkspaceApp {
         } = transition;
         self.close_plugin_connection_tab(tab.id, cx);
         if tab.kind == TabKind::Settings {
+            self.public_mcp.dismiss_revealed_credential();
+            self.close_public_mcp_client_editor(cx);
             self.finish_settings_slider_drag(cx);
             if self
                 .settings_workspace

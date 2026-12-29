@@ -132,14 +132,18 @@ If the excerpt does not identify a cause, say what evidence is missing.
 
 ### Authorize a client and choose tool groups
 
-The desktop app starts a loopback MCP endpoint automatically. To enable access for a particular client, create a client credential and grant the tools it needs:
+The desktop app starts a loopback MCP endpoint when you enable your first client. Give each agent its own credential and grant only the tools it needs:
 
-1. Keep OxideTerm running and open **Settings → Network & Access → External MCP Control**. Check for **Running**. **Listening port** is `0` for automatic selection; enter `1`–`65535` and choose **Apply Port** only if you need a fixed local port. Applying a change can restart the endpoint. Get the current address with **Copy Endpoint**.
-2. Under **Approval for new client**, choose **Approve on demand** and click **Create client**. Save the one-time credential with **Copy Credential**, or copy the command configuration with **Copy stdio JSON**.
+1. Keep OxideTerm running and search **Settings** for **External MCP Control**. **Listening port** is `0` for automatic selection; enter `1`–`65535` and choose **Apply Port** only if you need a fixed local port. Applying a change can restart the endpoint.
+2. Enter a client name or leave it blank for automatic naming. Choose **Approve on demand** and click **Create client**. Check for **Running** and get the address with **Copy Endpoint**. Use **Copy Credential** or **Copy stdio JSON** now. You cannot retrieve the credential after dismissing the notice.
 3. Under **External Clients**, open **Manage permissions** for the new entry. New clients start with all tool groups selected; before connecting the external client, uncheck any groups it does not need. For listing profiles, start with **Connection directory** and add **Connection details** only if needed. **Basic protocol and access control (always enabled)** stays on.
 4. Connect the client and test with `mcp_access_state` or `connections_browse`. If a call needs confirmation, go to **Pending Actions**, check the client and frozen action, then choose **Approve** to resume the original call or **Reject** to return an error. **Automatic approval** applies to enabled tools. Opening a discovery target and sending input to a borrowed or discovery terminal still require confirmation in OxideTerm. Borrowed local PTY, SSH, and Telnet panes support input and interrupt. Borrowed Mosh, ET, Serial, BLE, and Container panes are observe-only.
 
 Tool groups distinguish reading from changing terminal, files, IDE workspaces, Host Tools, and other resources. Grant only the reading groups for diagnosis. **Credential management** tools can report presence, set a new value, or forget a saved slot; they cannot return the stored secret. A client in on-demand mode can request additional groups through `mcp_request_access`; in automatic mode, add groups in the app. Use `mcp_revoke_access` to drop groups immediately, or **Disable** / **Revoke** in the app to stop access for the whole client and release its capabilities.
+
+Under **Manage permissions**, **Rename** changes only the display name. To set up another agent, choose **Copy permissions**. Review the approval mode, tool groups, access to manually opened terminals and enabled status before creating the client. It gets its own credential and inherits no sessions or approvals.
+
+If you lose a credential, choose **Regenerate credential**. Confirming immediately invalidates the old credential and revokes that client's sessions and pending approvals. Copy the new credential and update the agent's configuration. Other clients are unaffected.
 
 ### Inspect an open terminal or open a discovery target
 

@@ -518,7 +518,10 @@ pub struct SettingsWorkspaceEntity {
     pub managed_key_dialog_exit_task: Option<Task<()>>,
     pub managed_key_file_picker_task: Option<Task<()>>,
     pub public_mcp_client_editor: Option<String>,
-    pub public_mcp_confirm_revoke: Option<String>,
+    pub public_mcp_confirmation: Option<crate::mcp_page::McpClientAction>,
+    pub public_mcp_action_failed: bool,
+    pub public_mcp_new_name: String,
+    pub public_mcp_edit_name: String,
     pub new_mcp_client_mode: oxideterm_public_mcp::ClientApprovalMode,
     pub new_mcp_client_include_user_terminals: bool,
     pub network_proxy_password: Zeroizing<String>,
@@ -770,7 +773,10 @@ impl SettingsWorkspaceEntity {
             managed_key_dialog_exit_task: None,
             managed_key_file_picker_task: None,
             public_mcp_client_editor: None,
-            public_mcp_confirm_revoke: None,
+            public_mcp_confirmation: None,
+            public_mcp_action_failed: false,
+            public_mcp_new_name: String::new(),
+            public_mcp_edit_name: String::new(),
             new_mcp_client_mode: oxideterm_public_mcp::ClientApprovalMode::Standard,
             new_mcp_client_include_user_terminals: false,
             network_proxy_password: Zeroizing::new(String::new()),
@@ -2530,6 +2536,8 @@ impl SettingsWorkspaceEntity {
             }
             SettingsInput::NetworkProxyPassword => Some(&self.network_proxy_password),
             SettingsInput::NetworkProxyTestHost => Some(&self.network_proxy_test_host),
+            SettingsInput::PublicMcpNewName => Some(&self.public_mcp_new_name),
+            SettingsInput::PublicMcpEditName => Some(&self.public_mcp_edit_name),
             SettingsInput::NetworkProxyTestPort => Some(&self.network_proxy_test_port),
             SettingsInput::LocalPrivilegeLabel => Some(&self.privilege_draft.label),
             SettingsInput::LoginName => self.ssh_login_draft.as_ref().map(|d| d.name.as_str()),
@@ -2672,6 +2680,8 @@ impl SettingsWorkspaceEntity {
             SettingsInput::NetworkProxyPassword
             | SettingsInput::NetworkProxyTestHost
             | SettingsInput::NetworkProxyTestPort => true,
+            SettingsInput::PublicMcpNewName => self.public_mcp_client_editor.is_none(),
+            SettingsInput::PublicMcpEditName => self.public_mcp_client_editor.is_some(),
             SettingsInput::LocalPrivilegeLabel
             | SettingsInput::LoginAgentEndpoint
             | SettingsInput::LoginName
@@ -3067,6 +3077,8 @@ impl SettingsWorkspaceEntity {
             }
             SettingsInput::NetworkProxyPassword => Some(&mut self.network_proxy_password),
             SettingsInput::NetworkProxyTestHost => Some(&mut self.network_proxy_test_host),
+            SettingsInput::PublicMcpNewName => Some(&mut self.public_mcp_new_name),
+            SettingsInput::PublicMcpEditName => Some(&mut self.public_mcp_edit_name),
             SettingsInput::NetworkProxyTestPort => Some(&mut self.network_proxy_test_port),
             SettingsInput::LocalPrivilegeLabel => Some(&mut self.privilege_draft.label),
             SettingsInput::LoginName => self.ssh_login_draft.as_mut().map(|d| &mut d.name),

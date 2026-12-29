@@ -237,7 +237,7 @@ impl SettingsSurfaceHost for WorkspaceApp {
                 clients,
                 approvals,
                 port_draft: self.public_mcp.port_draft(),
-                credential_ready: self.public_mcp.revealed_credential().is_some(),
+                credential_owner: self.public_mcp.credential_owner(),
             },
             Rc::new({
                 let weak = owner;

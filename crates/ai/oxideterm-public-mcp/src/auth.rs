@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 use crate::handles::ClientRef;
 
@@ -166,6 +166,14 @@ pub struct ClientRegistry {
 pub struct ClientCredential(Zeroizing<String>);
 
 impl ClientCredential {
+    fn generate() -> Self {
+        Self(Zeroizing::new(format!(
+            "{}{}",
+            Uuid::new_v4().simple(),
+            Uuid::new_v4().simple()
+        )))
+    }
+
     pub fn expose(&self) -> &str {
         &self.0
     }
@@ -186,6 +194,8 @@ pub struct RegisteredClient {
 pub enum ClientRegistryError {
     #[error("the client does not exist")]
     NotFound,
+    #[error("the MCP client name is invalid or already in use")]
+    InvalidLabel,
     #[error("failed to read the MCP client registry: {0}")]
     Read(#[source] std::io::Error),
     #[error("failed to decode the MCP client registry: {0}")]
@@ -276,11 +286,6 @@ impl ClientRegistry {
         include_user_terminals: bool,
         tool_groups: impl IntoIterator<Item = ToolGroup>,
     ) -> Result<RegisteredClient, ClientRegistryError> {
-        let mut credential_text = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-        let credential_digest = credential_digest(&credential_text);
-        let credential = ClientCredential(Zeroizing::new(std::mem::take(&mut credential_text)));
-        credential_text.zeroize();
-
         let mut tool_groups = tool_groups.into_iter().collect::<BTreeSet<_>>();
         tool_groups.insert(ToolGroup::Basic);
         let projection = ClientProjection {
@@ -291,12 +296,92 @@ impl ClientRegistry {
             include_user_terminals,
             tool_groups,
         };
+        self.insert_client(&mut self.state.write(), projection)
+    }
+
+    pub fn copy_permissions(
+        &self,
+        source: &ClientRef,
+        label: String,
+    ) -> Result<RegisteredClient, ClientRegistryError> {
         let mut state = self.state.write();
+        if !Self::label_available(&label, state.clients.iter().map(|r| &r.projection), None) {
+            return Err(ClientRegistryError::InvalidLabel);
+        }
+        let original = &state
+            .clients
+            .iter()
+            .find(|record| &record.projection.client_ref == source)
+            .ok_or(ClientRegistryError::NotFound)?
+            .projection;
+        // Copy policy only. A disabled source must never produce a live credential.
+        let projection = ClientProjection {
+            client_ref: ClientRef::new(),
+            label: label.trim().to_owned(),
+            enabled: original.enabled,
+            approval_mode: original.approval_mode,
+            include_user_terminals: original.include_user_terminals,
+            tool_groups: original.tool_groups.clone(),
+        };
+        self.insert_client(&mut state, projection)
+    }
+
+    pub fn label_available<'a>(
+        label: &str,
+        mut clients: impl Iterator<Item = &'a ClientProjection>,
+        except: Option<&ClientRef>,
+    ) -> bool {
+        let label = label.trim();
+        if label.is_empty()
+            || label.chars().count() > 64
+            || label.chars().any(|c| {
+                c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            })
+        {
+            return false;
+        }
+        let key = label.to_lowercase();
+        !clients.any(|client| {
+            Some(&client.client_ref) != except && client.label.trim().to_lowercase() == key
+        })
+    }
+
+    pub fn rename(&self, client: &ClientRef, label: String) -> Result<(), ClientRegistryError> {
+        let mut state = self.state.write();
+        let index = state
+            .clients
+            .iter()
+            .position(|r| &r.projection.client_ref == client)
+            .ok_or(ClientRegistryError::NotFound)?;
+        if !Self::label_available(
+            &label,
+            state.clients.iter().map(|r| &r.projection),
+            Some(client),
+        ) {
+            return Err(ClientRegistryError::InvalidLabel);
+        }
+        let previous = std::mem::replace(
+            &mut state.clients[index].projection.label,
+            label.trim().to_owned(),
+        );
+        if let Err(error) = self.persist(&state) {
+            state.clients[index].projection.label = previous;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn insert_client(
+        &self,
+        state: &mut ClientRegistryState,
+        projection: ClientProjection,
+    ) -> Result<RegisteredClient, ClientRegistryError> {
+        let credential = ClientCredential::generate();
         state.clients.push(ClientRecord {
             projection: projection.clone(),
-            credential_digest,
+            credential_digest: credential_digest(credential.expose()),
         });
-        if let Err(error) = self.persist(&state) {
+        if let Err(error) = self.persist(state) {
             state.clients.pop();
             return Err(error);
         }
@@ -455,10 +540,8 @@ impl ClientRegistry {
         &self,
         client_ref: &ClientRef,
     ) -> Result<ClientCredential, ClientRegistryError> {
-        let mut credential_text = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-        let credential_digest = credential_digest(&credential_text);
-        let credential = ClientCredential(Zeroizing::new(std::mem::take(&mut credential_text)));
-        credential_text.zeroize();
+        let credential = ClientCredential::generate();
+        let credential_digest = credential_digest(credential.expose());
 
         let mut state = self.state.write();
         let record = state
@@ -573,6 +656,49 @@ mod tests {
             .unwrap();
         assert!(!narrowed.include_user_terminals);
         assert_eq!(narrowed.tool_groups, authenticated.tool_groups);
+
+        let source = &authenticated.client_ref;
+        reopened.rename(source, "  Claude Code  ".into()).unwrap();
+        let copy = reopened.copy_permissions(source, "Codex".into()).unwrap();
+        let other = &copy.projection.client_ref;
+        assert_ne!(source, other);
+        assert!(matches!(
+            reopened.rename(other, "claude code".into()),
+            Err(ClientRegistryError::InvalidLabel)
+        ));
+        let other_auth = Zeroizing::new(format!("Bearer {}", copy.credential.expose()));
+        let saved = ClientRegistry::open(&registry_path).unwrap();
+        let original = saved.authenticate_bearer(&authorization).unwrap();
+        assert_eq!(&original.client_ref, source);
+        assert_eq!(original.label, "Claude Code");
+        let copied = saved.authenticate_bearer(&other_auth).unwrap();
+        assert_eq!(&copied.client_ref, other);
+        assert_eq!(copied.label, "Codex");
+        assert_eq!(copied.approval_mode, ClientApprovalMode::Unattended);
+        assert_eq!(copied.tool_groups, original.tool_groups);
+        assert!(!copied.include_user_terminals);
+        let next = saved.rotate_credential(source).unwrap();
+        let next_auth = Zeroizing::new(format!("Bearer {}", next.expose()));
+        let saved = ClientRegistry::open(&registry_path).unwrap();
+        assert!(saved.authenticate_bearer(&authorization).is_none());
+        assert_eq!(saved.authenticate_bearer(&next_auth), Some(original));
+        assert_eq!(saved.authenticate_bearer(&other_auth), Some(copied));
+        saved.set_enabled(other, false).unwrap();
+        let disabled = saved.copy_permissions(other, "Cursor".into()).unwrap();
+        let disabled_auth = Zeroizing::new(format!("Bearer {}", disabled.credential.expose()));
+        assert!(saved.authenticate_bearer(&disabled_auth).is_none());
+        let bytes = fs::read(&registry_path).unwrap();
+        for secret in [
+            copy.credential.expose(),
+            next.expose(),
+            disabled.credential.expose(),
+        ] {
+            assert!(
+                !bytes
+                    .windows(secret.len())
+                    .any(|chunk| chunk == secret.as_bytes())
+            );
+        }
 
         let mut previous_format = persisted_json;
         previous_format["clients"][0]

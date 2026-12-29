@@ -1,5 +1,5 @@
 use super::*;
-use oxideterm_gpui_settings_view::mcp_page::McpSettingsRequest;
+use oxideterm_gpui_settings_view::mcp_page::{McpClientAction, McpSettingsRequest};
 use oxideterm_gpui_settings_view::proxy_page::ProxyRequest;
 use oxideterm_public_mcp_host::PublicMcpClientChange;
 
@@ -11,25 +11,64 @@ impl WorkspaceApp {
         change: PublicMcpClientChange,
         cx: &mut Context<Self>,
     ) {
-        let start = matches!(change, PublicMcpClientChange::Enabled(true));
-        let close = matches!(change, PublicMcpClientChange::Remove);
-        match self.change_public_mcp_client(&id, change, cx) {
-            Ok(()) if start => self.start_public_mcp_delivery(cx),
-            Ok(()) if close => self.close_public_mcp_client_editor(cx),
-            Ok(()) => {}
-            Err(error) => self.public_mcp.record_action_error(error),
+        let expected = match &change {
+            PublicMcpClientChange::CopyPermissions(_) => Some(McpClientAction::CopyPermissions),
+            PublicMcpClientChange::RotateCredential => Some(McpClientAction::RotateCredential),
+            PublicMcpClientChange::Remove => Some(McpClientAction::Remove),
+            _ => None,
+        };
+        let settings = self.settings_workspace.read(cx);
+        if settings.public_mcp_client_editor.as_deref() != Some(id.as_str())
+            || settings.public_mcp_confirmation != expected
+        {
+            return;
         }
-        self.settings_workspace.update(cx, |_, cx| cx.notify());
+        let start = matches!(
+            change,
+            PublicMcpClientChange::Enabled(true) | PublicMcpClientChange::CopyPermissions(_)
+        );
+        let renamed = matches!(change, PublicMcpClientChange::Rename(_));
+        let result = self.change_public_mcp_client(&id, change, cx);
+        self.settings_workspace.update(cx, |settings, cx| {
+            settings.public_mcp_action_failed = result.is_err();
+            cx.notify();
+        });
+        match result {
+            Ok(()) => {
+                if start {
+                    self.start_public_mcp_delivery(cx);
+                }
+                if expected.is_some() {
+                    self.close_public_mcp_client_editor(cx);
+                } else if renamed {
+                    self.show_mcp_client_action(&id, None, cx);
+                }
+            }
+            Err(error) => tracing::warn!(%error, "Could not update external MCP client"),
+        }
     }
-    pub(in crate::workspace) fn open_public_mcp_client_editor(
+    fn show_mcp_client_action(
         &mut self,
-        client_ref: String,
+        id: &oxideterm_public_mcp::ClientRef,
+        action: Option<McpClientAction>,
         cx: &mut Context<Self>,
     ) {
+        let Some(client) = self.public_mcp.client(id) else {
+            return;
+        };
         self.close_settings_select();
         self.clear_standard_confirm_focus();
+        self.clear_ime_selection();
         self.settings_workspace.update(cx, |settings, cx| {
-            settings.public_mcp_client_editor = Some(client_ref);
+            settings.blur_settings_entity_input(cx);
+            settings.public_mcp_client_editor = Some(id.as_str().to_owned());
+            settings.public_mcp_confirmation = action;
+            settings.public_mcp_action_failed = false;
+            settings.public_mcp_edit_name = if action.is_none() {
+                client.label
+            } else {
+                String::new()
+            };
             cx.notify();
         });
         cx.notify();
@@ -44,8 +83,12 @@ impl WorkspaceApp {
         {
             return;
         }
+        self.clear_ime_selection();
         self.settings_workspace.update(cx, |settings, cx| {
+            settings.blur_settings_entity_input(cx);
             settings.public_mcp_client_editor = None;
+            settings.public_mcp_confirmation = None;
+            settings.public_mcp_edit_name.clear();
             cx.notify();
         });
         cx.notify();
@@ -73,15 +116,10 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         match request {
-            McpSettingsRequest::CreateClient => {
+            McpSettingsRequest::CreateClient(label) => {
                 let draft = self.settings_workspace.read(cx);
                 let mode = draft.new_mcp_client_mode;
                 let include = draft.new_mcp_client_include_user_terminals;
-                let label = format!(
-                    "{} {}",
-                    self.i18n.t("settings_view.network.external_client_name"),
-                    self.public_mcp.clients().len() + 1
-                );
                 match self.public_mcp.create_client(
                     self.forwarding_runtime.handle(),
                     label,
@@ -90,7 +128,10 @@ impl WorkspaceApp {
                 ) {
                     Ok(()) => {
                         self.start_public_mcp_delivery(cx);
+                        self.clear_ime_selection();
                         self.settings_workspace.update(cx, |settings, cx| {
+                            settings.blur_settings_entity_input(cx);
+                            settings.public_mcp_new_name.clear();
                             settings.new_mcp_client_include_user_terminals = false;
                             cx.notify();
                         });
@@ -135,25 +176,52 @@ impl WorkspaceApp {
                 }
                 self.settings_workspace.update(cx, |_, cx| cx.notify());
             }
-            McpSettingsRequest::CopyCredential => {
-                if let Some(credential) = self.public_mcp.revealed_credential() {
+            McpSettingsRequest::CopyCredential(id) => {
+                if self.public_mcp.credential_owner() == Some(&id)
+                    && let Some(credential) = self.public_mcp.revealed_credential()
+                {
                     cx.write_to_clipboard(ClipboardItem::new_string(credential.to_owned()));
                 }
             }
-            McpSettingsRequest::CopyStdio => {
-                if let Some(credential) = self.public_mcp.revealed_credential() {
+            McpSettingsRequest::CopyStdio(id) => {
+                if self.public_mcp.credential_owner() == Some(&id)
+                    && let Some(credential) = self.public_mcp.revealed_credential()
+                {
                     let mut config = public_mcp_stdio_json(credential);
                     // The clipboard is the explicit external boundary; app state never retains the JSON.
                     let clipboard_config = std::mem::take(&mut *config);
                     cx.write_to_clipboard(ClipboardItem::new_string(clipboard_config));
                 }
             }
-            McpSettingsRequest::DismissCredential => {
+            McpSettingsRequest::DismissCredential(id) => {
+                if self.public_mcp.credential_owner() != Some(&id) {
+                    return;
+                }
                 self.public_mcp.dismiss_revealed_credential();
                 self.settings_workspace.update(cx, |_, cx| cx.notify());
             }
-            McpSettingsRequest::OpenEditor(client_ref_for_edit) => {
-                self.open_public_mcp_client_editor(client_ref_for_edit, cx);
+            McpSettingsRequest::OpenEditor(id) => {
+                self.show_mcp_client_action(&id, None, cx);
+            }
+            McpSettingsRequest::ConfirmAction(id, action) => {
+                if self
+                    .settings_workspace
+                    .read(cx)
+                    .public_mcp_client_editor
+                    .as_deref()
+                    == Some(id.as_str())
+                {
+                    self.show_mcp_client_action(&id, action, cx);
+                }
+            }
+            McpSettingsRequest::Rename(id, name) => {
+                self.apply_client_change(id, PublicMcpClientChange::Rename(name), cx)
+            }
+            McpSettingsRequest::CopyPermissions(id, name) => {
+                self.apply_client_change(id, PublicMcpClientChange::CopyPermissions(name), cx)
+            }
+            McpSettingsRequest::RotateCredential(id) => {
+                self.apply_client_change(id, PublicMcpClientChange::RotateCredential, cx)
             }
             McpSettingsRequest::SetToolGroup(id, group, enabled) => {
                 self.apply_client_change(id, PublicMcpClientChange::ToolGroup(group, enabled), cx)

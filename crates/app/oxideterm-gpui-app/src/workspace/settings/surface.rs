@@ -149,7 +149,7 @@ impl WorkspaceApp {
             shell_count: self.local_shells.len(),
             mcp_clients: &data.clients,
             mcp_approvals: &data.approvals,
-            mcp_credential_ready: self.public_mcp.revealed_credential().is_some(),
+            mcp_credential_owner: self.public_mcp.credential_owner().map(|id| id.as_str()),
             mcp_startup_error: self.public_mcp.startup_error().is_some(),
         }
         .signatures(counts, |tab, section, hasher| {

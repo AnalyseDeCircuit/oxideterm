@@ -35,7 +35,7 @@ pub struct PublicMcpHost {
     pub settings_path: PathBuf,
     pub(crate) receiver: Option<DomainRequestReceiver>,
     pub(crate) admission: Arc<Mutex<bool>>,
-    pub(crate) revealed_credential: Option<ClientCredential>,
+    pub(crate) revealed_credential: Option<(ClientRef, ClientCredential)>,
     // Public connection references are client-scoped and never encode saved connection IDs.
     pub(crate) connection_refs: HashMap<(ClientRef, String), ConnectionRef>,
     pub(crate) connection_ids: HashMap<ConnectionRef, (ClientRef, String)>,

@@ -444,6 +444,7 @@ impl ActiveWindowModalOwner {
                 | Self::TerminalTriggerEditor
                 | Self::SemanticSchemeEditor
                 | Self::HighlightRuleEditor
+                | Self::PublicMcpClientEditor
                 | Self::QuickCommandsManager
                 | Self::AiTextEditor
                 | Self::ArchiveCommand

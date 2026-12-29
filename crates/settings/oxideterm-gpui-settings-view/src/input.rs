@@ -236,6 +236,8 @@ pub fn has_dedicated_draft_owner(input: SettingsInput) -> bool {
             | SettingsInput::LocalPrivilegeSecondFactorUserHint
             | SettingsInput::NetworkProxyPassword
             | SettingsInput::NetworkProxyTestHost
+            | SettingsInput::PublicMcpNewName
+            | SettingsInput::PublicMcpEditName
             | SettingsInput::NetworkProxyTestPort
     )
 }

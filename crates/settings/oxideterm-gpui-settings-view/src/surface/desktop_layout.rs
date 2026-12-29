@@ -18,7 +18,7 @@ pub struct SettingsSectionLayout<'a> {
     pub shell_count: usize,
     pub mcp_clients: &'a [oxideterm_public_mcp::ClientProjection],
     pub mcp_approvals: &'a [oxideterm_public_mcp::ApprovalProjection],
-    pub mcp_credential_ready: bool,
+    pub mcp_credential_owner: Option<&'a str>,
     pub mcp_startup_error: bool,
 }
 
@@ -89,11 +89,20 @@ impl SettingsSectionLayout<'_> {
                 state.network_proxy_layout_flags().hash(hasher);
             }
             SettingsTab::Ai if section == Some(SettingsSectionId::NetworkPublicMcp) => {
+                let draft = state.public_mcp_new_name.trim();
+                let invalid = !draft.is_empty()
+                    && !oxideterm_public_mcp::ClientRegistry::label_available(
+                        draft,
+                        self.mcp_clients.iter(),
+                        None,
+                    );
+                invalid.hash(hasher);
                 for client in self.mcp_clients.iter() {
                     client.client_ref.as_str().hash(hasher);
                     client.label.hash(hasher);
                     client.enabled.hash(hasher);
                     client.approval_mode.hash(hasher);
+                    client.include_user_terminals.hash(hasher);
                     client.tool_groups.hash(hasher);
                 }
                 for approval in self.mcp_approvals.iter().filter(|approval| {
@@ -102,7 +111,7 @@ impl SettingsSectionLayout<'_> {
                     // A different frozen action can have a different wrapped command height.
                     approval.approval_ref.as_str().hash(hasher);
                 }
-                self.mcp_credential_ready.hash(hasher);
+                self.mcp_credential_owner.hash(hasher);
                 self.mcp_startup_error.hash(hasher);
             }
             SettingsTab::Discovery if section == Some(SettingsSectionId::DiscoverySources) => {

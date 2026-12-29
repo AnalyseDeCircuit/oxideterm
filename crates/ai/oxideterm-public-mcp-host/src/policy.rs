@@ -1,3 +1,4 @@
+use super::endpoint::audit_public_mcp_client_change;
 use super::*;
 
 pub enum PublicMcpClientEffect {
@@ -13,6 +14,9 @@ pub enum PublicMcpClientEffect {
 }
 
 pub enum PublicMcpClientChange {
+    Rename(String),
+    CopyPermissions(String),
+    RotateCredential,
     Enabled(bool),
     ApprovalMode(ClientApprovalMode),
     IncludeUserTerminals(bool),
@@ -30,6 +34,46 @@ impl PublicMcpHost {
     ) -> Result<Vec<PublicMcpClientEffect>, String> {
         let mut effects = Vec::new();
         match change {
+            PublicMcpClientChange::Rename(label) => {
+                let result = self.state.clients.rename(client, label);
+                audit_public_mcp_client_change(client, "mcp_client_rename", None, result.is_ok());
+                result.map_err(|error| error.to_string())?;
+            }
+            PublicMcpClientChange::CopyPermissions(label) => {
+                let result = self.state.clients.copy_permissions(client, label);
+                audit_public_mcp_client_change(
+                    client,
+                    "mcp_client_copy_permissions",
+                    None,
+                    result.is_ok(),
+                );
+                let registered = result.map_err(|error| error.to_string())?;
+                let new_client = registered.projection;
+                audit_public_mcp_client_change(
+                    &new_client.client_ref,
+                    "mcp_client_create",
+                    None,
+                    true,
+                );
+                self.revealed_credential = Some((new_client.client_ref, registered.credential));
+                if new_client.enabled {
+                    self.ensure_server_started(&background.forwarding_runtime);
+                }
+            }
+            PublicMcpClientChange::RotateCredential => {
+                let result = self.state.clients.rotate_credential(client);
+                audit_public_mcp_client_change(
+                    client,
+                    "mcp_client_rotate_credential",
+                    None,
+                    result.is_ok(),
+                );
+                let credential = result.map_err(|error| error.to_string())?;
+                // Only revoke the old session after the new digest was durably committed.
+                self.revoke_client_policy(background, client, &mut effects);
+                self.remove_client_directory_refs(client);
+                self.revealed_credential = Some((client.clone(), credential));
+            }
             PublicMcpClientChange::Enabled(enabled) => {
                 self.set_client_enabled(&background.forwarding_runtime, client, enabled)?;
                 if !enabled {
@@ -53,6 +97,9 @@ impl PublicMcpHost {
             }
             PublicMcpClientChange::Remove => {
                 self.remove_client(client)?;
+                if self.credential_owner() == Some(client) {
+                    self.dismiss_revealed_credential();
+                }
                 self.revoke_client_policy(background, client, &mut effects);
                 self.remove_client_directory_refs(client);
             }

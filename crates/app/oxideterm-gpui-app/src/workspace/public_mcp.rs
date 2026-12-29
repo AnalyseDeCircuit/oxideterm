@@ -267,6 +267,8 @@ impl WorkspaceApp {
 
     pub(in crate::workspace) fn suspend_public_mcp_runtime(&mut self, cx: &mut Context<Self>) {
         self.public_mcp.set_suspended(true);
+        self.public_mcp.dismiss_revealed_credential();
+        self.close_public_mcp_client_editor(cx);
         for client in self.public_mcp.clients() {
             let effects = self
                 .public_mcp

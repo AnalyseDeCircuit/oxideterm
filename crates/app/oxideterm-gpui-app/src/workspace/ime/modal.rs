@@ -169,6 +169,7 @@ impl WorkspaceApp {
             Owner::HighlightRuleEditor => {
                 settings(super::super::settings::highlight::is_highlight_rule_input)
             }
+            Owner::PublicMcpClientEditor => settings(|i| i == SettingsInput::PublicMcpEditName),
             Owner::Onboarding => self
                 .settings_workspace
                 .read(cx)

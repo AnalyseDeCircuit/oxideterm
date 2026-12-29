@@ -64,6 +64,8 @@ pub fn is_surface_input(input: SettingsInput) -> bool {
             | SettingsInput::ConnectionImportAiDocText
             | SettingsInput::NetworkProxyPassword
             | SettingsInput::NetworkProxyTestHost
+            | SettingsInput::PublicMcpNewName
+            | SettingsInput::PublicMcpEditName
             | SettingsInput::NetworkProxyTestPort
             | SettingsInput::LocalPrivilegeLabel
             | SettingsInput::LocalPrivilegeUsernameHint
