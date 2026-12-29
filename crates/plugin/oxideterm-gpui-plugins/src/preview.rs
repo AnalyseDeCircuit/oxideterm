@@ -4,11 +4,24 @@
 use crate::{plugin_entity, plugin_host, plugin_runtime};
 use base64::Engine;
 use gpui::{
-    App, Context, Entity, ListAlignment, MouseButton, Render, RenderImage, Window, div, prelude::*,
-    px, rgb, rgba,
+    AnyElement, App, BoxShadow, Context, CursorStyle, Entity, FontWeight, ListAlignment,
+    MouseButton, Render, RenderImage, Rgba, Window, div, point, prelude::*, px, rgb, rgba, svg,
 };
 use oxideterm_gpui_editor::TextEditorView;
-use oxideterm_gpui_ui::button::{ButtonOptions, ButtonSize, ButtonVariant};
+use oxideterm_gpui_ui::badge::{StatusPillOptions, StatusTone, status_pill, status_pill_element};
+use oxideterm_gpui_ui::button::{
+    ActionChipOptions, ActionChipTextTone, ButtonRadius, ButtonVariant, IconButtonOptions,
+    ToolbarButtonOptions, action_chip, icon_button, icon_button_with_tooltip,
+    toolbar_action_button,
+};
+use oxideterm_gpui_ui::icons::LucideIcon;
+use oxideterm_gpui_ui::slider::{SliderView, slider, slider_pointer_percent, slider_thumb_width};
+use oxideterm_gpui_ui::state::{empty_state, error_state, loading_state};
+use oxideterm_gpui_ui::surface::{
+    color_with_alpha, control_border_color, control_field_fill_color, control_soft_fill_color,
+    control_soft_hover_color, hairline_divider_color, modern_control_shadow,
+};
+use oxideterm_gpui_ui::typography::tabular_nums_features;
 use oxideterm_gpui_ui::virtual_list::{
     TauriVirtualListSpec, tauri_virtual_list, tauri_virtual_list_state,
 };
@@ -62,6 +75,8 @@ pub struct PluginFilePreview {
     offset_editor: Option<Entity<TextEditorView>>,
     hex_offset: u64,
     offset_error: bool,
+    copied_field: Option<String>,
+    copy_feedback_job: Option<gpui::Task<()>>,
     aspect: f32,
     error_key: Option<&'static str>,
     loading: bool,
@@ -135,6 +150,8 @@ impl PluginFilePreview {
             offset_editor: None,
             hex_offset: 0,
             offset_error: false,
+            copied_field: None,
+            copy_feedback_job: None,
             aspect: 1.0,
             error_key: None,
             loading: false,
@@ -161,6 +178,8 @@ impl PluginFilePreview {
         self.offset_editor = None;
         self.hex_offset = 0;
         self.offset_error = false;
+        self.copied_field = None;
+        self.copy_feedback_job = None;
         self.render_page(cx);
     }
 
@@ -276,25 +295,126 @@ impl PluginFilePreview {
         cx.notify();
     }
 
-    fn button(
+    pub(super) fn preview_card_radius(&self) -> f32 {
+        if self.tokens.is_modern_shell() {
+            self.tokens.radii.modern_scaled(12.0, 16.0)
+        } else {
+            self.tokens.radii.md
+        }
+    }
+
+    pub(super) fn preview_control_radius(&self) -> f32 {
+        if self.tokens.is_modern_shell() {
+            self.tokens.radii.modern_scaled(8.0, 12.0)
+        } else {
+            self.tokens.radii.sm
+        }
+    }
+
+    pub(super) fn preview_row_radius(&self) -> f32 {
+        if self.tokens.is_modern_shell() {
+            self.tokens.radii.modern_row()
+        } else {
+            self.tokens.radii.sm
+        }
+    }
+
+    pub(super) fn preview_border_color(&self) -> Rgba {
+        if self.tokens.is_modern_shell() {
+            control_border_color(&self.tokens)
+        } else {
+            rgb(self.tokens.ui.border)
+        }
+    }
+
+    pub(super) fn preview_hairline_color(&self) -> Rgba {
+        hairline_divider_color(&self.tokens, false)
+    }
+
+    pub(super) fn preview_icon(icon: LucideIcon, size: f32, color: Rgba) -> AnyElement {
+        svg()
+            .path(icon.path())
+            .size(px(size))
+            .text_color(color)
+            .into_any_element()
+    }
+
+    pub(super) fn preview_spinner(&self, id: &'static str, size: f32) -> AnyElement {
+        oxideterm_gpui_ui::motion::animated_spinner(
+            &self.tokens,
+            id,
+            svg()
+                .path(LucideIcon::LoaderCircle.path())
+                .size(px(size))
+                .text_color(rgb(self.tokens.ui.accent)),
+        )
+    }
+
+    pub(super) fn preview_toolbar_shell(&self) -> gpui::Div {
+        div()
+            .w_full()
+            .min_w_0()
+            .px_4()
+            .py(px(8.0))
+            .bg(rgb(self.tokens.ui.bg_panel))
+            .border_b_1()
+            .border_color(self.preview_hairline_color())
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(10.0))
+    }
+
+    pub(super) fn preview_control_group(&self) -> gpui::Div {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(2.0))
+            .p(px(2.0))
+            .rounded(px(self.preview_control_radius()))
+            .border_1()
+            .border_color(control_border_color(&self.tokens))
+            .bg(control_soft_fill_color(&self.tokens))
+    }
+
+    pub(super) fn preview_card(&self) -> gpui::Div {
+        let modern = self.tokens.is_modern_shell();
+        div()
+            .w_full()
+            .min_w_0()
+            .rounded(px(self.preview_card_radius()))
+            .border_1()
+            .border_color(self.preview_border_color())
+            .bg(rgb(self.tokens.ui.bg_panel))
+            .overflow_hidden()
+            .when(modern, |card| {
+                card.shadow(modern_control_shadow(&self.tokens))
+            })
+    }
+
+    pub(super) fn preview_icon_button(
         &self,
-        label: String,
+        id: &'static str,
+        icon: LucideIcon,
+        tooltip: String,
         disabled: bool,
         action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         cx: &Context<Self>,
-    ) -> gpui::Div {
-        oxideterm_gpui_ui::button::button_with(
+    ) -> AnyElement {
+        icon_button_with_tooltip(
             &self.tokens,
-            label,
-            ButtonOptions {
-                variant: ButtonVariant::Ghost,
-                size: ButtonSize::Sm,
+            icon.path(),
+            14.0,
+            rgb(self.tokens.ui.text),
+            IconButtonOptions {
                 disabled,
-                ..Default::default()
+                hover_background: Some(control_soft_hover_color(&self.tokens)),
+                ..IconButtonOptions::opaque_toolbar(26.0, ButtonRadius::Sm)
             },
-        )
-        .on_mouse_down(
-            MouseButton::Left,
+            tooltip,
+            id,
+            true,
             cx.listener(move |this, _, _, cx| {
                 if !disabled {
                     action(this, cx);
@@ -302,6 +422,131 @@ impl PluginFilePreview {
                 cx.stop_propagation();
             }),
         )
+    }
+
+    pub(super) fn preview_compact_button(
+        &self,
+        label: String,
+        icon: Option<LucideIcon>,
+        variant: ButtonVariant,
+        disabled: bool,
+        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        let icon_el = icon.map(|icon| Self::preview_icon(icon, 13.0, rgb(self.tokens.ui.text)));
+        let mut options = ToolbarButtonOptions::compact_text(
+            variant,
+            ButtonRadius::Sm,
+            28.0,
+            10.0,
+            self.tokens.metrics.ui_text_xs,
+        );
+        options.button.disabled = disabled;
+        options.icon_gap = Some(6.0);
+        toolbar_action_button(
+            &self.tokens,
+            label,
+            icon_el,
+            options,
+            cx.listener(move |this, _, _, cx| {
+                if !disabled {
+                    action(this, cx);
+                }
+                cx.stop_propagation();
+            }),
+        )
+    }
+
+    pub(super) fn render_loading_panel(&self, id: &'static str) -> gpui::Div {
+        div()
+            .w_full()
+            .min_h(px(360.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(loading_state(
+                &self.tokens,
+                self.preview_spinner(id, 20.0),
+                self.i18n.t("file_preview.loading"),
+                None,
+            ))
+    }
+
+    pub(super) fn render_error_panel(
+        &self,
+        key: &'static str,
+        on_retry: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        let retry = self
+            .preview_compact_button(
+                self.i18n.t("file_preview.retry"),
+                Some(LucideIcon::RefreshCw),
+                ButtonVariant::Secondary,
+                self.loading,
+                on_retry,
+                cx,
+            )
+            .mt(px(self.tokens.spacing.three));
+        div()
+            .w_full()
+            .min_h(px(360.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(error_state(
+                &self.tokens,
+                Self::preview_icon(LucideIcon::AlertTriangle, 20.0, rgb(self.tokens.ui.error)),
+                self.i18n.t(key),
+                None,
+                Some(retry.into_any_element()),
+            ))
+    }
+
+    pub(super) fn render_empty_panel(&self, icon: LucideIcon, title: String) -> gpui::Div {
+        div()
+            .w_full()
+            .min_h(px(360.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(empty_state(
+                &self.tokens,
+                Self::preview_icon(icon, 20.0, rgb(self.tokens.ui.accent)),
+                title,
+                None,
+                None,
+            ))
+    }
+
+    pub(super) fn mark_field_copied(&mut self, key: String, cx: &mut Context<Self>) {
+        self.copied_field = Some(key);
+        self.copy_feedback_job = Some(cx.spawn(async move |view, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(1500))
+                .await;
+            let _ = view.update(cx, |this, cx| {
+                this.copied_field = None;
+                this.copy_feedback_job = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    pub(super) fn format_byte_size(bytes: u64) -> String {
+        const KB: f64 = 1024.0;
+        const MB: f64 = KB * 1024.0;
+        const GB: f64 = MB * 1024.0;
+        if bytes < 1024 {
+            format!("{bytes} B")
+        } else if (bytes as f64) < MB {
+            format!("{:.1} KB", bytes as f64 / KB)
+        } else if (bytes as f64) < GB {
+            format!("{:.2} MB", bytes as f64 / MB)
+        } else {
+            format!("{:.2} GB", bytes as f64 / GB)
+        }
     }
 }
 
@@ -328,11 +573,14 @@ impl Render for PluginFilePreview {
         {
             return self.render_database(cx);
         }
+        let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
         let view = cx.entity();
         let width_probe = gpui::canvas(
             move |bounds, _, cx| {
                 view.update(cx, |this, cx| {
-                    let width = f32::from(bounds.size.width).max(100.0);
+                    // Reserve 4px so the framed paper border never triggers an idle scrollbar at 100%.
+                    let width = (f32::from(bounds.size.width) - 4.0).max(100.0);
                     if (this.width - width).abs() > 1.0 {
                         this.width = width;
                         this.resize_pdf(cx);
@@ -344,137 +592,279 @@ impl Render for PluginFilePreview {
         )
         .w_full()
         .h(px(0.0));
-        let mut body = div()
-            .w_full()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(px(self.tokens.spacing.two))
-            .p_3()
-            .text_color(rgb(self.tokens.ui.text))
-            .text_size(px(self.tokens.metrics.ui_text_sm))
-            .child(width_probe)
+
+        let current_page = if self.page_count == 0 {
+            0
+        } else {
+            self.page + 1
+        };
+        let page_group = self
+            .preview_control_group()
+            .child(self.preview_icon_button(
+                "pdf-prev-page",
+                LucideIcon::ChevronLeft,
+                self.i18n.t("file_preview.previous"),
+                self.loading || self.page == 0,
+                |this, cx| {
+                    this.page -= 1;
+                    this.render_page(cx);
+                },
+                cx,
+            ))
             .child(
                 div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(self.tokens.spacing.two))
-                    .child(self.button(
-                        self.i18n.t("file_preview.previous"),
-                        self.loading || self.page == 0,
-                        |this, cx| {
-                            this.page -= 1;
-                            this.render_page(cx);
-                        },
-                        cx,
-                    ))
-                    .child(format!(
-                        "{} / {}",
-                        if self.page_count == 0 {
-                            0
-                        } else {
-                            self.page + 1
-                        },
-                        self.page_count
-                    ))
-                    .child(self.button(
-                        self.i18n.t("file_preview.next"),
-                        self.loading || self.page + 1 >= self.page_count,
-                        |this, cx| {
-                            this.page += 1;
-                            this.render_page(cx);
-                        },
-                        cx,
-                    ))
-                    .child(self.button(
-                        "−".into(),
-                        self.loading || self.zoom <= 0.5,
-                        |this, cx| {
-                            this.zoom -= 0.25;
-                            this.render_page(cx);
-                        },
-                        cx,
-                    ))
-                    .child(format!("{}%", (self.zoom * 100.0) as u32))
-                    .child(self.button(
-                        "+".into(),
-                        self.loading || self.zoom >= 3.0,
-                        |this, cx| {
-                            this.zoom += 0.25;
-                            this.render_page(cx);
-                        },
-                        cx,
-                    ))
-                    .child(self.button(
-                        self.i18n.t("file_preview.fit_width"),
-                        self.loading,
-                        |this, cx| {
-                            this.zoom = 1.0;
-                            this.render_page(cx);
-                        },
-                        cx,
-                    ))
-                    .child(self.button(
-                        self.i18n.t("file_preview.retry"),
-                        self.loading,
-                        |this, cx| this.render_page(cx),
-                        cx,
-                    )),
-            );
+                    .min_w(px(64.0))
+                    .px_2()
+                    .text_center()
+                    .font_family(self.tokens.metrics.markdown_code_font_family)
+                    .font_features(tabular_nums_features())
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(theme.text))
+                    .child(format!("{current_page} / {}", self.page_count)),
+            )
+            .child(self.preview_icon_button(
+                "pdf-next-page",
+                LucideIcon::ChevronRight,
+                self.i18n.t("file_preview.next"),
+                self.loading || self.page + 1 >= self.page_count,
+                |this, cx| {
+                    this.page += 1;
+                    this.render_page(cx);
+                },
+                cx,
+            ));
+
+        let mut left_controls = div().flex().items_center().gap(px(10.0)).child(page_group);
         if self.page_count > 1 {
             let view = cx.entity();
             let bounds = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::default()));
             let read_bounds = bounds.clone();
-            let slider = oxideterm_gpui_ui::slider::slider(
+            let thumb_width = slider_thumb_width(&self.tokens);
+            let page_slider = slider(
                 &self.tokens,
-                oxideterm_gpui_ui::slider::SliderView {
+                SliderView {
                     min: 0.0,
                     max: (self.page_count - 1) as f32,
                     value: self.page as f32,
                     disabled: self.loading,
                 },
             )
-            .h(px(self.tokens.metrics.ui_control_height))
+            .w(px(136.0))
+            .h(px(26.0))
             .on_mouse_down(MouseButton::Left, move |event, _, cx| {
                 let bounds = read_bounds.get();
                 view.update(cx, |this, cx| {
                     if !this.loading {
-                        let ratio = ((event.position.x - bounds.origin.x) / bounds.size.width)
-                            .clamp(0.0, 1.0);
-                        this.page = (ratio * (this.page_count - 1) as f32).round() as u32;
-                        this.render_page(cx);
+                        let ratio = slider_pointer_percent(
+                            f32::from(event.position.x - bounds.origin.x),
+                            f32::from(bounds.size.width),
+                            thumb_width,
+                        );
+                        let target = (ratio * (this.page_count - 1) as f32).round() as u32;
+                        if target != this.page {
+                            this.page = target;
+                            this.render_page(cx);
+                        }
                     }
                 });
                 cx.stop_propagation();
             });
-            body = body.child(oxideterm_gpui_ui::text_input::text_input_anchor_probe(
-                oxideterm_gpui_ui::text_input::TextInputAnchorId(0),
-                slider,
-                move |anchor, _, _| bounds.set(anchor.bounds),
+            left_controls = left_controls.child(div().w(px(136.0)).flex_none().child(
+                oxideterm_gpui_ui::text_input::text_input_anchor_probe(
+                    oxideterm_gpui_ui::text_input::TextInputAnchorId(0),
+                    page_slider,
+                    move |anchor, _, _| bounds.set(anchor.bounds),
+                ),
             ));
         }
-        if let Some(key) = self.error_key {
-            body = body.child(
+
+        let zoom_pct = (self.zoom * 100.0).round() as u32;
+        let is_fit_width = (self.zoom - 1.0).abs() < 0.01;
+        let zoom_group = self
+            .preview_control_group()
+            .child(self.preview_icon_button(
+                "pdf-zoom-out",
+                LucideIcon::Minus,
+                "-25%".into(),
+                self.loading || self.zoom <= 0.5,
+                |this, cx| {
+                    this.zoom = (this.zoom - 0.25).max(0.5);
+                    this.render_page(cx);
+                },
+                cx,
+            ))
+            .child(
                 div()
-                    .py_4()
-                    .text_color(rgb(self.tokens.ui.text_muted))
-                    .child(self.i18n.t(key)),
-            );
-        } else if self.loading {
-            body = body.child(self.i18n.t("file_preview.loading"));
+                    .min_w(px(48.0))
+                    .px(px(6.0))
+                    .py(px(3.0))
+                    .rounded(px(self.tokens.radii.sm))
+                    .text_center()
+                    .font_family(self.tokens.metrics.markdown_code_font_family)
+                    .font_features(tabular_nums_features())
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(theme.text))
+                    .when(!is_fit_width && !self.loading, |el| {
+                        let hover_bg = control_soft_hover_color(&self.tokens);
+                        el.cursor_pointer()
+                            .hover(move |s| s.bg(hover_bg))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    if !this.loading {
+                                        this.zoom = 1.0;
+                                        this.render_page(cx);
+                                    }
+                                    cx.stop_propagation();
+                                }),
+                            )
+                    })
+                    .child(format!("{zoom_pct}%")),
+            )
+            .child(self.preview_icon_button(
+                "pdf-zoom-in",
+                LucideIcon::Plus,
+                "+25%".into(),
+                self.loading || self.zoom >= 3.0,
+                |this, cx| {
+                    this.zoom = (this.zoom + 0.25).min(3.0);
+                    this.render_page(cx);
+                },
+                cx,
+            ));
+
+        let fit_chip = action_chip(
+            &self.tokens,
+            self.i18n.t("file_preview.fit_width"),
+            None,
+            ActionChipOptions::new()
+                .active(is_fit_width)
+                .disabled(self.loading)
+                .height(30.0)
+                .padding_x(10.0)
+                .font_size(self.tokens.metrics.ui_text_xs)
+                .radius(ButtonRadius::Sm)
+                .idle_text_tone(ActionChipTextTone::Primary),
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                if !this.loading && (this.zoom - 1.0).abs() >= 0.01 {
+                    this.zoom = 1.0;
+                    this.render_page(cx);
+                }
+                cx.stop_propagation();
+            }),
+        );
+
+        let mut right_controls = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(zoom_group)
+            .child(fit_chip);
+        if self.loading && self.image.is_some() {
+            right_controls = right_controls.child(self.preview_spinner("pdf-inline-loading", 14.0));
         }
-        if let Some(image) = self.image.clone() {
+        right_controls = right_controls.child(self.preview_icon_button(
+            "pdf-reload",
+            LucideIcon::RefreshCw,
+            self.i18n.t("file_preview.retry"),
+            self.loading,
+            |this, cx| this.render_page(cx),
+            cx,
+        ));
+
+        let toolbar = self
+            .preview_toolbar_shell()
+            .child(left_controls)
+            .child(right_controls);
+
+        let mut stage = div()
+            .w_full()
+            .min_w_0()
+            .px_5()
+            .py_5()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_3()
+            .child(width_probe);
+
+        if let Some(key) = self.error_key {
+            stage = stage.child(self.render_error_panel(key, |this, cx| this.render_page(cx), cx));
+        } else if self.loading && self.image.is_none() {
+            stage = stage.child(self.render_loading_panel("pdf-stage-loading"));
+        } else if let Some(image) = self.image.clone() {
             let width = self.width * self.zoom;
-            body = body.child(
+            let paper_radius = if modern {
+                self.tokens.radii.modern_scaled(4.0, 6.0)
+            } else {
+                2.0
+            };
+            let paper_border = if theme.is_light() {
+                color_with_alpha(theme.border_strong, 0x55)
+            } else {
+                rgba(0xffffff1a)
+            };
+            let paper_shadow = vec![
+                BoxShadow {
+                    color: rgba(if theme.is_light() {
+                        0x00000012
+                    } else {
+                        0x00000038
+                    })
+                    .into(),
+                    offset: point(px(0.0), px(2.0)),
+                    blur_radius: px(8.0),
+                    spread_radius: px(0.0),
+                    inset: false,
+                },
+                BoxShadow {
+                    color: rgba(if theme.is_light() {
+                        0x00000018
+                    } else {
+                        0x0000004d
+                    })
+                    .into(),
+                    offset: point(px(0.0), px(10.0)),
+                    blur_radius: px(28.0),
+                    spread_radius: px(0.0),
+                    inset: false,
+                },
+            ];
+            let page_card = div()
+                .flex_none()
+                .rounded(px(paper_radius))
+                .overflow_hidden()
+                .border_1()
+                .border_color(paper_border)
+                .bg(rgb(0xffffff))
+                .shadow(paper_shadow)
+                .child(gpui::img(image).w(px(width)).h(px(width * self.aspect)));
+            stage = stage.child(
                 div()
                     .id("plugin-document-image")
                     .w_full()
                     .overflow_x_scroll()
-                    .child(gpui::img(image).w(px(width)).h(px(width * self.aspect))),
+                    .pb_2()
+                    .flex()
+                    .when(self.zoom <= 1.01, |row| row.justify_center())
+                    .child(page_card),
             );
         }
-        body
+
+        div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .text_color(rgb(theme.text))
+            .text_size(px(self.tokens.metrics.ui_text_sm))
+            .child(toolbar)
+            .child(stage)
     }
 }
 
