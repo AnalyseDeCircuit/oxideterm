@@ -22,6 +22,7 @@ use crate::{
     runtime as plugin_runtime,
     scp::native_plugin_scp_response,
     sftp::native_plugin_sftp_response,
+    ssh_stream::native_plugin_ssh_stream_response,
     sync::native_plugin_settings_revision_map,
     transfers::native_plugin_transfers_response,
 };
@@ -98,7 +99,7 @@ impl HostServices {
         // avoid repeated serialization and disk reads when those namespaces stay idle.
         let forward_valid_owner_connection_ids = OnceLock::<HashSet<String>>::new();
         let lazy_sync = OnceLock::<LazySyncState>::new();
-        Arc::new(move |plugin_id, permissions, mut call, on_waiting| {
+        Arc::new(move |plugin_id, permissions, mut call, process| {
             macro_rules! view {
                 () => {{
                     let (reply, receive) = std::sync::mpsc::sync_channel(1);
@@ -139,6 +140,7 @@ impl HostServices {
                     | "sftp"
                     | "scp"
                     | "forward"
+                    | "sshStream"
                     | "sync"
                     | "transfers"
                     | "hostTools"
@@ -227,7 +229,7 @@ impl HostServices {
                                 &plugin_id,
                                 call,
                                 &plugin_secret_store,
-                                on_waiting,
+                                process.on_waiting,
                             ));
                         }
                         if call.namespace == "sftp" {
@@ -261,6 +263,16 @@ impl HostServices {
                                 &runtime,
                                 &transfer_manager,
                                 request_context.as_ref(),
+                            ));
+                        }
+                        if call.namespace == "sshStream" {
+                            return Some(native_plugin_ssh_stream_response(
+                                &plugin_id,
+                                call,
+                                &permissions,
+                                process.ssh_streams,
+                                &sftp_router,
+                                &runtime,
                             ));
                         }
                         if call.namespace == "forward" {

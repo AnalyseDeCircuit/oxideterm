@@ -20,6 +20,7 @@ pub mod scp;
 pub mod secrets;
 pub mod settings;
 pub mod sftp;
+pub mod ssh_stream;
 pub mod sync;
 pub mod terminal;
 pub mod transfers;

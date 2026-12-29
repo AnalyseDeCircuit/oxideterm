@@ -243,7 +243,7 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let form = self.plugin_entity.read(cx).connections.form.clone()?;
-        let schema = form.schema(&self.i18n)?;
+        let schema = form.schema(&self.i18n, &self.connection_store)?;
         Some(self.render_native_plugin_declarative_schema(
             &form.profile.plugin_id,
             "connectionForm",

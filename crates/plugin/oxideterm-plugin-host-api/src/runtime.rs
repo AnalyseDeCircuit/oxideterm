@@ -45,8 +45,21 @@ pub type PluginRuntimeFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, PluginError>> + Send + 'a>>;
 type PluginHostCallHandler =
     Arc<dyn Fn(PluginHostCall, &dyn Fn(bool)) -> Option<PluginResponse> + Send + Sync>;
+
+// Resolvers are refreshed across commands and shared across plugins. The
+// process, not the resolver snapshot, owns these per-invocation resources.
+pub struct ProcessHostContext<'a> {
+    pub on_waiting: &'a dyn Fn(bool),
+    pub ssh_streams: &'a crate::ssh_stream::SshStreamRegistry,
+}
+
 pub type NativeHostApiResolver = Arc<
-    dyn Fn(String, PluginPermissionSet, PluginHostCall, &dyn Fn(bool)) -> Option<PluginResponse>
+    dyn Fn(
+            String,
+            PluginPermissionSet,
+            PluginHostCall,
+            ProcessHostContext<'_>,
+        ) -> Option<PluginResponse>
         + Send
         + Sync,
 >;

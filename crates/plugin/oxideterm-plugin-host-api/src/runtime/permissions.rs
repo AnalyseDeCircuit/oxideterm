@@ -13,10 +13,11 @@ pub(super) fn install_process_host_call_handler(
     permissions: PluginPermissionSet,
     resolver: NativeHostApiResolver,
 ) {
+    let ssh_streams = runtime.ssh_streams.clone();
     runtime.set_host_call_handler(Arc::new(move |mut call, on_waiting| {
         if !host_api_allowed(&permissions, &call.namespace, &call.method) {
             let request_id = std::mem::take(&mut call.request_id);
-            if call.sensitivity().is_sensitive() {
+            if call.sensitivity().is_sensitive() || call.namespace == "sshStream" {
                 // Rejected sensitive calls still own process-provided JSON and
                 // must clear it before returning the permission error.
                 call.zeroize_args();
@@ -32,7 +33,15 @@ pub(super) fn install_process_host_call_handler(
                 ),
             ));
         }
-        resolver(plugin_id.clone(), permissions.clone(), call, on_waiting)
+        resolver(
+            plugin_id.clone(),
+            permissions.clone(),
+            call,
+            ProcessHostContext {
+                on_waiting,
+                ssh_streams: &ssh_streams,
+            },
+        )
     }));
 }
 

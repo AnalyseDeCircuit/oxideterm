@@ -147,17 +147,48 @@ impl PluginConnectionForm {
         )
     }
 
-    pub fn schema(&self, i18n: &I18n) -> Option<plugin_host::NativePluginDeclarativeUiSchema> {
+    pub fn schema(
+        &self,
+        i18n: &I18n,
+        store: &ConnectionStore,
+    ) -> Option<plugin_host::NativePluginDeclarativeUiSchema> {
         let mut schema = self
             .definition
             .as_ref()
             .map(|d| d.form.clone())
             .unwrap_or_else(|| serde_json::from_value(serde_json::json!({})).expect("empty form"));
+        let mut ssh_options: Vec<plugin_host::NativePluginDeclarativeUiOption> = store
+            .connection_infos()
+            .iter()
+            .map(|connection| {
+                let endpoint = format!(
+                    "{}@{}:{}",
+                    connection.username, connection.host, connection.port
+                );
+                let label = if connection.name.trim().is_empty() || connection.name == endpoint {
+                    endpoint
+                } else {
+                    format!("{} ({endpoint})", connection.name)
+                };
+                plugin_host::NativePluginDeclarativeUiOption {
+                    label,
+                    value: serde_json::Value::String(connection.id.clone()),
+                }
+            })
+            .collect();
+        ssh_options.sort_by(|left, right| {
+            left.label
+                .to_lowercase()
+                .cmp(&right.label.to_lowercase())
+                .then_with(|| left.value.as_str().cmp(&right.value.as_str()))
+        });
+
         fn fill(
             controls: &mut [plugin_host::NativePluginDeclarativeUiControl],
             section: &str,
             form: &PluginConnectionForm,
             password_hint: &str,
+            ssh_options: &[plugin_host::NativePluginDeclarativeUiOption],
         ) {
             for control in controls {
                 let field_key = control.id.as_ref().map(|id| format!("{section}/{id}"));
@@ -167,6 +198,34 @@ impl PluginConnectionForm {
                         .and_then(|key| form.profile.config.get(key))
                 {
                     control.value = Some(value.clone());
+                }
+                if control.kind == "select"
+                    && control.options_source.as_deref() == Some("sshConnections")
+                {
+                    let options = control.options.get_or_insert_with(Vec::new);
+                    for option in ssh_options {
+                        if !options
+                            .iter()
+                            .any(|existing| existing.value == option.value)
+                        {
+                            options.push(option.clone());
+                        }
+                    }
+                    // Preserve a saved SSH connection ID even if that host was later removed.
+                    if let Some(selected) = control
+                        .value
+                        .as_ref()
+                        .and_then(serde_json::Value::as_str)
+                        .filter(|value| !value.is_empty())
+                        && !options
+                            .iter()
+                            .any(|existing| existing.value.as_str() == Some(selected))
+                    {
+                        options.push(plugin_host::NativePluginDeclarativeUiOption {
+                            label: selected.to_string(),
+                            value: serde_json::Value::String(selected.to_string()),
+                        });
+                    }
                 }
                 if control.kind == "password" {
                     control.value = None;
@@ -182,14 +241,26 @@ impl PluginConnectionForm {
                         control.placeholder = Some(password_hint.to_string());
                     }
                 }
-                fill(&mut control.children, section, form, password_hint);
+                fill(
+                    &mut control.children,
+                    section,
+                    form,
+                    password_hint,
+                    ssh_options,
+                );
             }
         }
         plugin_ui::localize_native_plugin_schema(&mut schema, i18n.locale());
         let hint = i18n.t("plugin.connections.password_unchanged");
-        fill(&mut schema.controls, "root", self, &hint);
+        fill(&mut schema.controls, "root", self, &hint, &ssh_options);
         for section in &mut schema.sections {
-            fill(&mut section.controls, &section.id, self, &hint);
+            fill(
+                &mut section.controls,
+                &section.id,
+                self,
+                &hint,
+                &ssh_options,
+            );
         }
         let has_saved_credentials = self
             .selected_profiles()

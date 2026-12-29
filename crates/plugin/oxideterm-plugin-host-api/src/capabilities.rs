@@ -8,6 +8,7 @@ pub const NATIVE_PLUGIN_CAPABILITY_FILESYSTEM_WRITE: &str = "filesystem.write";
 pub const NATIVE_PLUGIN_CAPABILITY_FILESYSTEM_DELETE: &str = "filesystem.delete";
 pub const NATIVE_PLUGIN_CAPABILITY_NETWORK_FORWARD: &str = "network.forward";
 pub const NATIVE_PLUGIN_CAPABILITY_NETWORK_FORWARD_READ: &str = "network.forward.read";
+pub const NATIVE_PLUGIN_CAPABILITY_NETWORK_SSH_STREAM: &str = "network.ssh.stream";
 pub const NATIVE_PLUGIN_CAPABILITY_APP_SETTINGS_READ: &str = "app.settings.read";
 pub const NATIVE_PLUGIN_CAPABILITY_APP_SYNC_REFRESH: &str = "app.sync.refresh";
 pub const NATIVE_PLUGIN_CAPABILITY_CONNECTIONS_READ: &str = "connections.read";

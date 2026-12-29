@@ -1504,6 +1504,19 @@ fn validate_native_plugin_declarative_control_options(
     {
         return Err("Runtime declarative UI iconButton requires label for its tooltip".to_string());
     }
+    if let Some(source) = control.options_source.as_deref() {
+        if control.kind != "select" {
+            return Err(
+                "Runtime declarative UI optionsSource is only supported on select controls"
+                    .to_string(),
+            );
+        }
+        validate_one_of(
+            "runtime.declarativeUi.controls.optionsSource",
+            source,
+            &["sshConnections"],
+        )?;
+    }
     if matches!(
         control.kind.as_str(),
         "radioGroup" | "radio-group" | "segmentedControl" | "segmented-control"

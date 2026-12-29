@@ -834,6 +834,38 @@ pub static HOST_API_CATALOG: &[HostApiDescriptor] = &[
         None,
         "Returns forwarding traffic statistics."
     ),
+    HostApiDescriptor {
+        namespace: "sshStream",
+        method: "open",
+        access_tier: AccessTier::Mutating,
+        capability: Some(NATIVE_PLUGIN_CAPABILITY_NETWORK_SSH_STREAM),
+        since: "2.7.0",
+        summary: "Opens a TCP stream through an explicitly selected connected SSH node.",
+    },
+    HostApiDescriptor {
+        namespace: "sshStream",
+        method: "write",
+        access_tier: AccessTier::Mutating,
+        capability: Some(NATIVE_PLUGIN_CAPABILITY_NETWORK_SSH_STREAM),
+        since: "2.7.0",
+        summary: "Writes base64-encoded bytes to a plugin-owned SSH stream.",
+    },
+    HostApiDescriptor {
+        namespace: "sshStream",
+        method: "read",
+        access_tier: AccessTier::Mutating,
+        capability: Some(NATIVE_PLUGIN_CAPABILITY_NETWORK_SSH_STREAM),
+        since: "2.7.0",
+        summary: "Reads a bounded chunk of bytes, distinguishing timeout from EOF.",
+    },
+    HostApiDescriptor {
+        namespace: "sshStream",
+        method: "close",
+        access_tier: AccessTier::Mutating,
+        capability: Some(NATIVE_PLUGIN_CAPABILITY_NETWORK_SSH_STREAM),
+        since: "2.7.0",
+        summary: "Closes a plugin-owned SSH stream and releases its node lease.",
+    },
     api!(
         "secrets",
         "get",
@@ -1448,7 +1480,9 @@ pub fn host_api_catalog_json() -> Value {
                 .map(|descriptor| {
                     let mut value = serde_json::to_value(descriptor)
                         .expect("static host API descriptors must serialize");
-                    if let Some(map) = value.as_object_mut() {
+                    if descriptor.since == DEFAULT_API_SINCE
+                        && let Some(map) = value.as_object_mut()
+                    {
                         map.insert("since".to_string(), Value::String(version.to_string()));
                     }
                     value
@@ -1513,6 +1547,15 @@ mod tests {
         assert_eq!(legacy["accessTier"], "mutating");
         assert_eq!(legacy["capability"], NATIVE_PLUGIN_CAPABILITY_LEGACY_INVOKE);
         assert_eq!(legacy["since"], crate::TEST_HOST_VERSION);
+        for method in ["open", "write", "read", "close"] {
+            let stream = entries
+                .iter()
+                .find(|entry| entry["namespace"] == "sshStream" && entry["method"] == method)
+                .expect("SSH stream method missing from catalog");
+            assert_eq!(stream["since"], "2.7.0");
+            assert_eq!(stream["accessTier"], "mutating");
+            assert_eq!(stream["capability"], "network.ssh.stream");
+        }
         assert!(
             legacy["summary"]
                 .as_str()

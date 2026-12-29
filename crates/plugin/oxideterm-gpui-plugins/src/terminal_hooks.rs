@@ -234,7 +234,7 @@ fn reduce_output(
 }
 
 pub fn native_plugin_terminal_hook_host_api_resolver() -> plugin_runtime::NativeHostApiResolver {
-    Arc::new(|_plugin_id, _permissions, mut call, _on_waiting| {
+    Arc::new(|_plugin_id, _permissions, mut call, _process| {
         call.zeroize_args();
         // Terminal hooks run on the input budget; host APIs that bounce through
         // Workspace UI queues would make the timeout unenforceable.

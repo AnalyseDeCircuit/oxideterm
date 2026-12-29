@@ -919,6 +919,19 @@ impl WorkspaceApp {
             })
             .unzip();
         let mut tree = native_plugin_session_tree_from_nodes(nodes, &titles, &terminal_ids);
+        // Expose savedConnectionId on SSH nodes so plugins targeting a saved SSH
+        // bastion can resolve its active runtime nodeId deterministically.
+        for node in &mut tree {
+            if let Some(fields) = node.as_object_mut()
+                && let Some(node_id) = fields.get("id").and_then(Value::as_str)
+            {
+                let saved_id = self
+                    .ssh_nodes
+                    .get(&oxideterm_ssh::NodeId::new(node_id.to_string()))
+                    .and_then(|ssh| ssh.saved_connection_id.as_deref());
+                fields.insert("savedConnectionId".to_string(), json!(saved_id));
+            }
+        }
         let plugins = self.plugin_entity.read(cx);
         let mut plugin_sessions: Vec<_> = plugins.connections.sessions.iter().collect();
         plugin_sessions.sort_by(|(left, _), (right, _)| left.cmp(right));

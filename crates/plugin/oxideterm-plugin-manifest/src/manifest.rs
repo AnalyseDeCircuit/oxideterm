@@ -441,6 +441,10 @@ pub struct NativePluginDeclarativeUiControl {
     pub language: Option<String>,
     #[serde(default)]
     pub options: Option<Vec<NativePluginDeclarativeUiOption>>,
+    /// Optional host-managed option catalog (e.g. `"sshConnections"`) appended
+    /// to `select` controls by the host when rendering plugin connection forms.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub options_source: Option<String>,
     #[serde(default)]
     pub rows: Option<Vec<Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

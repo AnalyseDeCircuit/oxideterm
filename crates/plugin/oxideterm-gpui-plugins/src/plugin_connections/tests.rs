@@ -216,7 +216,7 @@ fn batch_edit_plugin_preserves_unknown_fields_and_rejects_provider_changes(
             .connection_form(&store, "example", "shell", Some("a".into()))
             .unwrap();
         let i18n = oxideterm_i18n::I18n::default();
-        let single = f.schema(&i18n).unwrap();
+        let single = f.schema(&i18n, &store).unwrap();
         assert!(
             !single.sections[0]
                 .controls
@@ -225,7 +225,7 @@ fn batch_edit_plugin_preserves_unknown_fields_and_rejects_provider_changes(
         );
         assert!(!f.begin_batch(&store, &["a".into(), "c".into()]));
         assert!(f.begin_batch(&store, &["a".into(), "b".into()]));
-        let schema = f.schema(&i18n).unwrap();
+        let schema = f.schema(&i18n, &store).unwrap();
         let controls = &schema.sections[0].controls;
         let clear = controls
             .iter()

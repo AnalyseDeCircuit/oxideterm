@@ -1388,6 +1388,87 @@ printf '%s\n' "{\"protocolVersion\":1,\"requestId\":\"command:com.example.runtim
 }
 
 #[cfg(unix)]
+#[test]
+fn process_ssh_stream_write_can_answer_a_pending_read_without_publishing_bytes() {
+    use crate::ssh_stream::{native_plugin_ssh_stream_response, tests::duplex_stream};
+    use tokio::io::AsyncReadExt;
+
+    let plugin_dir = tempfile::tempdir().unwrap();
+    let mut manifest = sample_manifest();
+    manifest.permissions.capabilities = vec!["network.ssh.stream".into()];
+    let permissions = crate::bridge::native_plugin_permissions(&manifest, true).unwrap();
+    let mut process = NativeProcessPluginRuntime::new(
+        &manifest.id,
+        plugin_dir.path(),
+        "bin/plugin",
+        process_runtime_test_timeout(),
+    );
+    let (id, mut peer, handle) = duplex_stream(&process.ssh_streams, &manifest.id);
+    write_process_plugin(
+        plugin_dir.path(),
+        &r#"#!/bin/sh
+read activate
+printf '%s\n' '{"protocolVersion":1,"payload":{"type":"callHostApi","requestId":"r","namespace":"sshStream","method":"read","args":{"streamId":"STREAM_ID"}}}'
+printf '%s\n' '{"protocolVersion":1,"payload":{"type":"callHostApi","requestId":"w","namespace":"sshStream","method":"write","args":{"streamId":"STREAM_ID","dataBase64":"cGluZw=="}}}'
+read write_reply
+read read_reply
+case "$write_reply $read_reply" in
+  *'"bytesWritten":4'*'"dataBase64":"cG9uZw=="'*) value=true ;;
+  *) value=false ;;
+esac
+printf '%s\n' "{\"protocolVersion\":1,\"requestId\":\"activate\",\"payload\":{\"requestId\":\"activate\",\"result\":{\"status\":\"ok\",\"value\":$value}}}"
+read stop
+"#.replace("STREAM_ID", &id),
+    );
+    let runtime = Arc::new(tokio::runtime::Runtime::new().unwrap());
+    let io = runtime.clone();
+    let router = oxideterm_ssh::NodeRouter::new(Default::default());
+    install_process_host_call_handler(
+        &mut process,
+        manifest.id.clone(),
+        permissions.clone(),
+        Arc::new(move |owner, permissions, call, context| {
+            Some(native_plugin_ssh_stream_response(
+                &owner,
+                call,
+                &permissions,
+                context.ssh_streams,
+                &router,
+                &io,
+            ))
+        }),
+    );
+    runtime.block_on(async {
+        let activation = process.activate(PluginActivateRequest {
+            request_id: "activate".into(),
+            manifest,
+            permissions,
+            timeout_ms: PROCESS_RUNTIME_TEST_TIMEOUT_MS,
+        });
+        let (response, ()) = tokio::join!(activation, async {
+            let mut bytes = [0; 4];
+            time::timeout(process_runtime_test_timeout(), peer.read_exact(&mut bytes))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(&bytes, b"ping");
+            peer.write_all(b"pong").await.unwrap();
+        });
+        assert_eq!(
+            response.unwrap().result,
+            PluginResponseResult::Ok {
+                value: Value::Bool(true)
+            }
+        );
+        assert!(process.drain_outbound_messages().is_empty());
+        assert!(process.drain_outbound_effects().is_empty());
+        assert_eq!(handle.info().ref_count, 1);
+        process.deactivate().await.unwrap();
+        assert_eq!(handle.info().ref_count, 0);
+    });
+}
+
+#[cfg(unix)]
 #[tokio::test]
 async fn runtime_host_accepts_keybinding_registration_and_dispatches_its_command() {
     let temp_dir = unique_temp_dir("plugin-runtime-host-keybinding-command");

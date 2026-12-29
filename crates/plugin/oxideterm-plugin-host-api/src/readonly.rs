@@ -933,7 +933,7 @@ pub fn native_plugin_active_session_nodes(session_tree: &[Value]) -> Value {
             )
         })
         .map(|node| {
-            json!({
+            let mut entry = json!({
                 "nodeId": node.get("id").and_then(Value::as_str).unwrap_or_default(),
                 "sessionId": node
                     .get("terminalIds")
@@ -945,7 +945,16 @@ pub fn native_plugin_active_session_nodes(session_tree: &[Value]) -> Value {
                     .get("connectionState")
                     .and_then(Value::as_str)
                     .unwrap_or("idle"),
-            })
+            });
+            if let Some(saved_id) = node
+                .get("savedConnectionId")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+                && let Some(fields) = entry.as_object_mut()
+            {
+                fields.insert("savedConnectionId".to_string(), json!(saved_id));
+            }
+            entry
         })
         .collect::<Vec<_>>();
     json!(active_nodes)
