@@ -514,63 +514,119 @@ impl AiAssistantSidebarView {
     }
 
     pub fn render_ai_sidebar_empty_chat(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
+        let badge_radius = if modern {
+            self.tokens.radii.lg
+        } else {
+            self.tokens.radii.md
+        };
         div()
             .w_full()
             .min_w_0()
             .h_full()
             .flex()
             .flex_col()
-            .p(px(24.0))
-            .pt(px(48.0))
+            .items_center()
+            .justify_center()
+            .px(px(16.0))
+            .py(px(24.0))
             .child(
                 div()
                     .w_full()
-                    .min_w_0()
-                    .mb(px(24.0))
-                    .text_size(px(13.0))
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .text_color(rgb(self.tokens.ui.text))
-                    .whitespace_nowrap()
-                    .child(self.render_display_text_with_role(
-                        SelectableTextRole::NonSelectable,
-                        "ai-chat-empty",
-                        "get-started",
-                        self.i18n.t("ai.chat.get_started"),
-                        self.tokens.ui.text,
-                        cx,
-                    )),
-            )
-            .child(
-                div()
-                    .w_full()
+                    .max_w(px(340.0))
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap(px(4.0))
-                    .child(self.render_ai_quick_prompt(
-                        LucideIcon::HelpCircle,
-                        self.i18n.t("ai.quick_prompts.explain_command"),
-                        self.i18n.t("ai.quick_prompts.explain_command_prompt"),
-                        cx,
-                    ))
-                    .child(self.render_ai_quick_prompt(
-                        LucideIcon::Terminal,
-                        self.i18n.t("ai.quick_prompts.find_files"),
-                        self.i18n.t("ai.quick_prompts.find_files_prompt"),
-                        cx,
-                    ))
-                    .child(self.render_ai_quick_prompt(
-                        LucideIcon::FileCode,
-                        self.i18n.t("ai.quick_prompts.write_script"),
-                        self.i18n.t("ai.quick_prompts.write_script_prompt"),
-                        cx,
-                    ))
-                    .child(self.render_ai_quick_prompt(
-                        LucideIcon::Zap,
-                        self.i18n.t("ai.quick_prompts.optimize_command"),
-                        self.i18n.t("ai.quick_prompts.optimize_command_prompt"),
-                        cx,
-                    )),
+                    .items_center()
+                    .gap(px(18.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap(px(10.0))
+                            .child(
+                                div()
+                                    .w(px(36.0))
+                                    .h(px(36.0))
+                                    .rounded(px(badge_radius))
+                                    .bg(rgba((theme.accent << 8) | 0x18))
+                                    .border_1()
+                                    .border_color(rgba((theme.accent << 8) | 0x38))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(Self::render_lucide_icon(
+                                        LucideIcon::Sparkles,
+                                        17.0,
+                                        rgb(theme.accent),
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(15.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(theme.text_heading))
+                                    .whitespace_nowrap()
+                                    .child(self.render_display_text_with_role(
+                                        SelectableTextRole::NonSelectable,
+                                        "ai-chat-empty",
+                                        "get-started",
+                                        self.i18n.t("ai.chat.get_started"),
+                                        theme.text_heading,
+                                        cx,
+                                    )),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_row()
+                                    .gap(px(8.0))
+                                    .child(self.render_ai_quick_prompt(
+                                        LucideIcon::HelpCircle,
+                                        self.i18n.t("ai.quick_prompts.explain_command"),
+                                        self.i18n.t("ai.quick_prompts.explain_command_prompt"),
+                                        cx,
+                                    ))
+                                    .child(self.render_ai_quick_prompt(
+                                        LucideIcon::Terminal,
+                                        self.i18n.t("ai.quick_prompts.find_files"),
+                                        self.i18n.t("ai.quick_prompts.find_files_prompt"),
+                                        cx,
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_row()
+                                    .gap(px(8.0))
+                                    .child(self.render_ai_quick_prompt(
+                                        LucideIcon::FileCode,
+                                        self.i18n.t("ai.quick_prompts.write_script"),
+                                        self.i18n.t("ai.quick_prompts.write_script_prompt"),
+                                        cx,
+                                    ))
+                                    .child(self.render_ai_quick_prompt(
+                                        LucideIcon::Zap,
+                                        self.i18n.t("ai.quick_prompts.optimize_command"),
+                                        self.i18n.t("ai.quick_prompts.optimize_command_prompt"),
+                                        cx,
+                                    )),
+                            ),
+                    ),
             )
             .into_any_element()
     }
@@ -582,36 +638,52 @@ impl AiAssistantSidebarView {
         prompt: String,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
+        let radius = if modern {
+            self.tokens.radii.lg
+        } else {
+            self.tokens.radii.md
+        };
+        let idle_bg = oxideterm_gpui_ui::surface::control_soft_fill_color(&self.tokens);
+        let hover_bg = oxideterm_gpui_ui::surface::control_soft_hover_color(&self.tokens);
+        let idle_border = if modern {
+            oxideterm_gpui_ui::surface::modern_popover_border_color(&self.tokens)
+        } else {
+            oxideterm_gpui_ui::surface::control_border_color(&self.tokens)
+        };
+        let hover_border = oxideterm_gpui_ui::surface::control_hover_border_color(&self.tokens);
         div()
-            .w_full()
+            .flex_1()
             .min_w_0()
             .flex()
-            .items_center()
+            .flex_col()
+            .items_start()
             .gap(px(8.0))
-            .rounded(px(self.tokens.radii.md))
-            .px(px(10.0))
-            .py(px(7.0))
-            .text_size(px(12.0))
-            .text_color(rgb(self.tokens.ui.text_muted))
+            .rounded(px(radius))
+            .border_1()
+            .border_color(idle_border)
+            .bg(idle_bg)
+            .px(px(12.0))
+            .py(px(10.0))
+            .text_size(px(12.5))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(rgb(theme.text))
             .cursor_pointer()
-            .hover(|style| {
-                style
-                    .bg(rgba((self.tokens.ui.border << 8) | 0x1a))
-                    .text_color(rgb(self.tokens.ui.text))
-            })
+            .hover(move |style| style.bg(hover_bg).border_color(hover_border))
             .child(Self::render_lucide_icon(
                 icon,
-                14.0,
-                rgb(self.tokens.ui.text_muted),
+                15.0,
+                rgba((theme.accent << 8) | 0xd9),
             ))
-            .child(div().flex_1().min_w_0().truncate().child(
+            .child(div().w_full().min_w_0().truncate().child(
                 // Quick prompts are clickable commands; label text must not steal the row click.
                 self.render_display_text_with_role(
                     SelectableTextRole::NonSelectable,
                     "ai-quick-prompt",
                     label.clone(),
                     label,
-                    self.tokens.ui.text_muted,
+                    theme.text,
                     cx,
                 ),
             ))
