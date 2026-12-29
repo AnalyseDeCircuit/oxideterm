@@ -383,6 +383,9 @@ pub(crate) fn selection(
             Selection::Mosh(id) => Target::Mosh(id.clone()),
             Selection::Et(id) => Target::Et(id.clone()),
             Selection::StandaloneSftp(id) => Target::StandaloneSftp(id.clone()),
+            // SQLite profiles have a single-item editor but no batch save handler.
+            Selection::Sqlite(id) if items.len() == 1 => Target::Sqlite(id.clone()),
+            Selection::Sqlite(_) => return None,
         });
     }
     Some(targets)
@@ -1536,6 +1539,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut store = ConnectionStore::load(dir.path().join("catalog.json")).unwrap();
         let i18n = I18n::default();
+        let mut sqlite = HashSet::from([Selection::Sqlite("a".into())]);
+        assert_eq!(
+            selection(&store, &sqlite),
+            Some(vec![Target::Sqlite("a".into())])
+        );
+        sqlite.insert(Selection::Sqlite("b".into()));
+        assert!(selection(&store, &sqlite).is_none());
+
         for (id, port) in [("a", 22), ("b", 2222), ("c", 22)] {
             store
                 .upsert_telnet_profile(SaveTelnetProfileRequest {
