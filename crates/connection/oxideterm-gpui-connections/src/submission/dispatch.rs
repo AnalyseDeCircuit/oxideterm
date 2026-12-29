@@ -533,6 +533,9 @@ impl ConnectionFlowEntity {
                 }
                 changed = true;
             }
+            if candidate.staged_profile_removed_credential() {
+                losses.insert("sessionManager.batch.remove_credential");
+            }
             Ok(changed
                 && (losses.is_empty()
                     || batch.confirmed && batch.confirmation.as_ref() == Some(&losses)))
@@ -827,6 +830,78 @@ mod batch_edit_tests {
                         assert_eq!(after.pod_container, before.pod_container);
                     }
                 }
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn batch_edit_et_confirms_key_and_jump_credential_loss_before_writing(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::form_state::SshAuthTab;
+        use crate::session_manager::SessionManagerOpenTarget::Et;
+        use oxideterm_connections::{SavedAuth, SavedEtJumphost, SavedEtProfile};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("connections.json");
+        let profiles = ["a", "b"].map(|id| {
+            let mut row = SavedEtProfile::new(
+                id,
+                format!("{id}.test"),
+                22,
+                "ops",
+                SavedAuth::Key {
+                    key_path: "/keys/deploy".into(),
+                    has_passphrase: true,
+                    passphrase_keychain_id: Some(format!("key-{id}")),
+                    plaintext_passphrase: None,
+                },
+            );
+            row.id = id.into();
+            row.jumphost = Some(SavedEtJumphost {
+                host: "jump.test".into(),
+                ssh_port: 22,
+                et_port: 2022,
+                username: "ops".into(),
+                auth: SavedAuth::Password {
+                    empty_password: false,
+                    keychain_id: Some(format!("jump-{id}")),
+                    plaintext_password: None,
+                },
+                server_executable: "etterminal".into(),
+                server_fifo: None,
+            });
+            row
+        });
+        std::fs::write(
+            &path,
+            json!({"connections":[], "et_profiles":profiles}).to_string(),
+        )
+        .unwrap();
+        let mut store = ConnectionStore::load(&path).unwrap();
+        let unchanged = std::fs::read(&path).unwrap();
+        let i18n = I18n::default();
+        let settings = PersistedSettings::default();
+        let flow = cx.new(ConnectionFlowEntity::new);
+        flow.update(cx, |flow, cx| {
+            for jump in [false, true] {
+                let mut draft = open(&store, vec![Et("a".into()), Et("b".into())], &i18n).unwrap();
+                if jump {
+                    draft.et_jumphost_auth_tab = SshAuthTab::Agent;
+                } else {
+                    draft.auth_tab = SshAuthTab::Agent;
+                }
+                flow.replace_form(draft, cx);
+                let result = flow.submit_batch(&mut store, &settings, &i18n, cx).unwrap();
+                let Some(ConnectionSubmissionEffect::ConfirmBatch {
+                    generation,
+                    details,
+                }) = result.effect
+                else {
+                    panic!("credential loss must be confirmed before saving")
+                };
+                assert_eq!(details, i18n.t("sessionManager.batch.remove_credential"));
+                assert!(!flow.confirm_batch(generation, false));
+                assert_eq!(std::fs::read(&path).unwrap(), unchanged);
             }
         });
     }

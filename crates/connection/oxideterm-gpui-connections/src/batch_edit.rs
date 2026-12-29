@@ -521,6 +521,28 @@ impl Form {
         let Some(mut batch) = self.batch_edit.take() else {
             return;
         };
+        // Selecting a credential also changes the authentication method and
+        // clears key material. Undo the entire group, not only the picker ID.
+        let group = match group {
+            "shared_credential_id" => "auth_tab",
+            "standalone_sftp_secondary.shared_credential_id" => {
+                "standalone_sftp_secondary.auth_tab"
+            }
+            other => other,
+        };
+        if group == "auth_tab" {
+            self.login_credential_awaits_endpoint = batch.initial.login_credential_awaits_endpoint;
+            self.password_visible = false;
+            self.passphrase_visible = false;
+        } else if group == "standalone_sftp_secondary.auth_tab" {
+            self.standalone_sftp_secondary
+                .login_credential_awaits_endpoint = batch
+                .initial
+                .standalone_sftp_secondary
+                .login_credential_awaits_endpoint;
+            self.standalone_sftp_secondary.password_visible = false;
+            self.standalone_sftp_secondary.passphrase_visible = false;
+        }
         // Unlike submission, Undo must also restore inactive members of the group.
         let mut keys = difference(&batch.initial, self);
         keys.extend(&batch.assigned);
@@ -555,6 +577,11 @@ pub(crate) fn auth_edited(keys: &Fields) -> bool {
 }
 
 fn overlaps(key: &str, other: &str) -> bool {
+    // The two endpoints protect separate credentials but obey the same rules.
+    if let (Some(left), Some(right)) = (key.strip_prefix(SECONDARY), other.strip_prefix(SECONDARY))
+    {
+        return overlaps(left, right);
+    }
     key == other
         || [
             "auth_tab",
@@ -570,6 +597,50 @@ fn overlaps(key: &str, other: &str) -> bool {
         || (ENDPOINT.contains(&other) && (AUTH.contains(&key) || key == "login_editor"))
         || (key == "standalone_sftp_transfer_mode" && other.starts_with(SECONDARY))
         || (other == "standalone_sftp_transfer_mode" && key.starts_with(SECONDARY))
+}
+
+fn proxy_secrets_unchanged(before: &Form, current: &Form, keys: &Fields) -> bool {
+    keys.iter().all(|key| {
+        if let Some(field) = key.strip_prefix(SECONDARY) {
+            let a = &before.standalone_sftp_secondary;
+            let b = &current.standalone_sftp_secondary;
+            (!field.starts_with("upstream_proxy_")
+                || a.upstream_proxy_password_keychain_id == b.upstream_proxy_password_keychain_id)
+                && (!field.starts_with("proxy_command")
+                    || a.proxy_command_keychain_id == b.proxy_command_keychain_id)
+        } else if *key == "standalone_sftp_transfer_mode" {
+            let a = &before.standalone_sftp_secondary;
+            let b = &current.standalone_sftp_secondary;
+            a.upstream_proxy_password_keychain_id == b.upstream_proxy_password_keychain_id
+                && a.proxy_command_keychain_id == b.proxy_command_keychain_id
+        } else {
+            (!key.starts_with("upstream_proxy_")
+                || before.upstream_proxy_password_keychain_id
+                    == current.upstream_proxy_password_keychain_id)
+                && (!key.starts_with("proxy_command")
+                    || before.proxy_command_keychain_id == current.proxy_command_keychain_id)
+        }
+    })
+}
+
+fn removed_hop(
+    before: &[crate::form_state::NewConnectionProxyHop],
+    after: &[crate::form_state::NewConnectionProxyHop],
+) -> bool {
+    // Count duplicate destinations separately. Reordering a route is not a removal.
+    let mut remaining = after.iter().collect::<Vec<_>>();
+    for hop in before {
+        let Some(index) = remaining.iter().position(|next| {
+            hop.host.trim() == next.host.trim()
+                && hop.port.trim() == next.port.trim()
+                && hop.username.trim() == next.username.trim()
+                && hop.saved_connection_id == next.saved_connection_id
+        }) else {
+            return true;
+        };
+        remaining.swap_remove(index);
+    }
+    false
 }
 
 fn same_credentials(left: &LoginEditor, right: &LoginEditor) -> bool {
@@ -601,45 +672,84 @@ impl BatchEdit {
         let delta = difference(&before, &old);
         ensure!(
             old.transport == before.transport
+                && proxy_secrets_unchanged(&before, &old, keys)
                 && !delta
                     .iter()
                     .any(|field| keys.iter().any(|key| overlaps(key, field)))
                 && (!keys.contains("login_editor")
                     || same_credentials(&before.login_editor, &old.login_editor))
                 && (!keys.iter().any(|key| AUTH.contains(key))
-                    || old.saved_password_keychain_id == before.saved_password_keychain_id)
-                && (!keys
-                    .iter()
-                    .any(|key| member("standalone_sftp_secondary.auth_tab", key)
-                        || key
-                            .strip_prefix(SECONDARY)
-                            .is_some_and(|field| ENDPOINT.contains(&field))
-                        || *key == "standalone_sftp_transfer_mode")
-                    || old.standalone_sftp_secondary.password_keychain_id
-                        == before.standalone_sftp_secondary.password_keychain_id),
+                    || old.saved_password_keychain_id == before.saved_password_keychain_id),
             "{}",
             conflict()
         );
-        if let Target::Connection(id) = target {
-            let a = self.snapshot.get(id).with_context(conflict)?;
-            let b = store.get(id).with_context(conflict)?;
-            ensure!(
-                a.created_at == b.created_at
-                    && (!keys
-                        .iter()
-                        .any(|key| AUTH.contains(key) || ENDPOINT.contains(key))
-                        || a.auth == b.auth)
-                    && (!keys.contains("proxy_hops")
-                        || a.proxy_chain
+        // Form controls omit protected passphrase references. Recheck the
+        // affected saved auth even when the visible key path has not changed.
+        let primary = keys
+            .iter()
+            .any(|key| AUTH.contains(key) || ENDPOINT.contains(key));
+        match target {
+            Target::Et(id) => {
+                let a = self.snapshot.get_et_profile(id).with_context(conflict)?;
+                let b = store.get_et_profile(id).with_context(conflict)?;
+                ensure!(
+                    (!primary || a.auth == b.auth)
+                        && (!keys.iter().any(|key| key.starts_with("et_jumphost_"))
+                            || a.jumphost.as_ref().map(|jump| &jump.auth)
+                                == b.jumphost.as_ref().map(|jump| &jump.auth)),
+                    "{}",
+                    conflict()
+                );
+            }
+            Target::Mosh(id) if primary => {
+                ensure!(
+                    self.snapshot
+                        .get_mosh_profile(id)
+                        .with_context(conflict)?
+                        .auth
+                        == store.get_mosh_profile(id).with_context(conflict)?.auth,
+                    "{}",
+                    conflict()
+                );
+            }
+            Target::StandaloneSftp(id) => {
+                let a = self
+                    .snapshot
+                    .get_standalone_sftp_profile(id)
+                    .with_context(conflict)?;
+                let b = store
+                    .get_standalone_sftp_profile(id)
+                    .with_context(conflict)?;
+                ensure!(
+                    (!primary || a.auth == b.auth)
+                        && (!keys
                             .iter()
-                            .map(|h| &h.auth)
-                            .eq(b.proxy_chain.iter().map(|h| &h.auth))
-                            && a.options.jump_host == b.options.jump_host)
-                    && (!keys.contains("login_editor")
-                        || a.privilege_credentials == b.privilege_credentials),
-                "{}",
-                conflict()
-            );
+                            .any(|key| overlaps(key, "standalone_sftp_secondary.auth_tab"))
+                            || a.secondary_endpoint.as_ref().map(|endpoint| &endpoint.auth)
+                                == b.secondary_endpoint.as_ref().map(|endpoint| &endpoint.auth)),
+                    "{}",
+                    conflict()
+                );
+            }
+            Target::Connection(id) => {
+                let a = self.snapshot.get(id).with_context(conflict)?;
+                let b = store.get(id).with_context(conflict)?;
+                ensure!(
+                    a.created_at == b.created_at
+                        && (!primary || a.auth == b.auth)
+                        && (!keys.contains("proxy_hops")
+                            || a.proxy_chain
+                                .iter()
+                                .map(|h| &h.auth)
+                                .eq(b.proxy_chain.iter().map(|h| &h.auth))
+                                && a.options.jump_host == b.options.jump_host)
+                        && (!keys.contains("login_editor")
+                            || a.privilege_credentials == b.privilege_credentials),
+                    "{}",
+                    conflict()
+                );
+            }
+            _ => {}
         }
         let mut merged = profile(store, target, i18n).with_context(conflict)?;
         if keys.contains("shared_credential_id")
@@ -748,9 +858,11 @@ impl BatchEdit {
         {
             losses.insert("sessionManager.batch.remove_login");
         }
-        if !old.proxy_hops.is_empty() && merged.proxy_hops.is_empty()
-            || !old.standalone_sftp_secondary.proxy_hops.is_empty()
-                && merged.standalone_sftp_secondary.proxy_hops.is_empty()
+        if removed_hop(&old.proxy_hops, &merged.proxy_hops)
+            || removed_hop(
+                &old.standalone_sftp_secondary.proxy_hops,
+                &merged.standalone_sftp_secondary.proxy_hops,
+            )
         {
             losses.insert("sessionManager.batch.remove_hops");
         }
@@ -1017,6 +1129,126 @@ mod tests {
     }
 
     #[test]
+    fn batch_edit_sftp_guards_each_endpoint_and_detects_partial_route_removal() {
+        use crate::form_state::SshAuthTab;
+        use oxideterm_connections::{
+            SavedAuth, SavedUpstreamProxyAuth, SavedUpstreamProxyConfig, SavedUpstreamProxyPolicy,
+            SavedUpstreamProxyProtocol, StandaloneSftpEndpoint, StandaloneSftpProfile,
+            StandaloneSftpTransferMode,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("catalog.json");
+        let key = SavedAuth::Key {
+            key_path: "/keys/deploy".into(),
+            has_passphrase: false,
+            passphrase_keychain_id: None,
+            plaintext_passphrase: None,
+        };
+        let proxy = |slot: &str| SavedUpstreamProxyPolicy::Custom {
+            proxy: SavedUpstreamProxyConfig {
+                protocol: SavedUpstreamProxyProtocol::Socks5,
+                host: "proxy.test".into(),
+                port: 1080,
+                auth: SavedUpstreamProxyAuth::Password {
+                    username: "ops".into(),
+                    keychain_id: Some(slot.into()),
+                    plaintext_password: None,
+                },
+                remote_dns: true,
+                no_proxy: String::new(),
+            },
+        };
+        let mut row = StandaloneSftpProfile::new("a", "first.test", 22, "ops", key.clone());
+        row.id = "a".into();
+        row.transfer_mode = StandaloneSftpTransferMode::RemoteRemote;
+        row.upstream_proxy = proxy("primary");
+        let mut endpoint = StandaloneSftpEndpoint::new("second.test", 22, "ops", key);
+        endpoint.upstream_proxy = proxy("secondary");
+        endpoint.proxy_chain = ["jump1.test", "jump2.test"]
+            .map(|host| {
+                serde_json::from_value(serde_json::json!({
+                    "host":host, "username":"ops", "auth":{"type":"agent"}
+                }))
+                .unwrap()
+            })
+            .to_vec();
+        row.secondary_endpoint = Some(endpoint);
+        let load = |row: &StandaloneSftpProfile| {
+            std::fs::write(
+                &path,
+                serde_json::json!({
+                    "connections":[], "standalone_sftp_profiles":[row]
+                })
+                .to_string(),
+            )
+            .unwrap();
+            ConnectionStore::load_read_only(&path).unwrap()
+        };
+        let store = load(&row);
+        let target = Target::StandaloneSftp("a".into());
+        let i18n = I18n::default();
+        let mut draft = open(&store, vec![target.clone()], &i18n).unwrap();
+        draft.select_login_credential(Some("shared".into()));
+        draft
+            .standalone_sftp_secondary
+            .select_login_credential(Some("shared".into()));
+        draft.undo_batch("shared_credential_id");
+        draft.undo_batch("standalone_sftp_secondary.shared_credential_id");
+        assert_eq!(draft.auth_tab, SshAuthTab::SshKey);
+        assert_eq!(draft.key_path, "/keys/deploy");
+        assert_eq!(draft.standalone_sftp_secondary.auth_tab, SshAuthTab::SshKey);
+        assert_eq!(draft.standalone_sftp_secondary.key_path, "/keys/deploy");
+        assert!(draft.batch_changes().is_empty());
+        let merge = |live: &ConnectionStore, draft: &Form| {
+            let mut losses = Fields::new();
+            draft
+                .batch_edit
+                .as_ref()
+                .unwrap()
+                .merge(
+                    live,
+                    &target,
+                    draft,
+                    &draft.batch_changes(),
+                    &mut losses,
+                    &i18n,
+                )
+                .map(|_| losses)
+        };
+        draft.standalone_sftp_secondary.proxy_hops.reverse();
+        assert!(merge(&store, &draft).unwrap().is_empty());
+        draft.standalone_sftp_secondary.proxy_hops.pop();
+        assert_eq!(
+            merge(&store, &draft).unwrap(),
+            Fields::from(["sessionManager.batch.remove_hops"])
+        );
+        draft.undo_batch("standalone_sftp_secondary.proxy_hops");
+        let mut updated = row.clone();
+        updated.secondary_endpoint.as_mut().unwrap().host = "elsewhere.test".into();
+        let live = load(&updated);
+        draft.standalone_sftp_secondary.auth_tab = SshAuthTab::Agent;
+        assert_eq!(
+            merge(&live, &draft).unwrap_err().to_string(),
+            i18n.t("sessionManager.batch.conflict")
+        );
+        draft.undo_batch("standalone_sftp_secondary.auth_tab");
+        updated = row.clone();
+        updated.secondary_endpoint.as_mut().unwrap().auth = SavedAuth::Agent;
+        draft.standalone_sftp_secondary.username = "new-user".into();
+        assert!(merge(&load(&updated), &draft).is_err());
+        draft.undo_batch("standalone_sftp_secondary.username");
+        updated = row.clone();
+        updated.upstream_proxy = proxy("rotated");
+        draft.upstream_proxy_host = "other.test".into();
+        assert!(merge(&load(&updated), &draft).is_err());
+        draft.undo_batch("upstream_proxy_host");
+        draft.standalone_sftp_secondary.upstream_proxy_host = "other.test".into();
+        assert!(merge(&load(&updated), &draft).unwrap().is_empty());
+        row.secondary_endpoint.as_mut().unwrap().upstream_proxy = proxy("rotated");
+        assert!(merge(&load(&row), &draft).is_err());
+    }
+
+    #[test]
     fn batch_edit_selection_and_offline_ports_respect_target_identity() {
         let dir = tempfile::tempdir().unwrap();
         let mut store = ConnectionStore::load(dir.path().join("catalog.json")).unwrap();
@@ -1074,5 +1306,48 @@ mod tests {
             .unwrap();
         mixed.insert(Selection::Serial("a".into()));
         assert!(selection(&store, &mixed).is_none());
+        store
+            .upsert_serial_profile(SaveSerialProfileRequest {
+                id: Some("b".into()),
+                name: "backup".into(),
+                port_path: "/dev/tty-backup".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let serial = vec![Target::Serial("a".into()), Target::Serial("b".into())];
+        let mut draft = open(&store, serial.clone(), &i18n).unwrap();
+        let ports = vec![crate::form_model::SerialPortInfo {
+            port_path: "/dev/tty-new".into(),
+            display_name: "USB".into(),
+            port_type: "USB".into(),
+            manufacturer: None,
+            product: None,
+            serial_number: None,
+            vid: None,
+            pid: None,
+        }];
+        let mut single = Form::default();
+        single.apply_serial_ports(ports.clone());
+        assert_eq!(single.serial_port_path, "/dev/tty-new");
+        draft.apply_serial_ports(ports);
+        draft.serial_baud_rate = "57600".into();
+        for (target, path) in serial.iter().zip(["/dev/tty-no-device", "/dev/tty-backup"]) {
+            let row = draft
+                .batch_edit
+                .as_ref()
+                .unwrap()
+                .merge(
+                    &store,
+                    target,
+                    &draft,
+                    &draft.batch_changes(),
+                    &mut Fields::new(),
+                    &i18n,
+                )
+                .unwrap()
+                .unwrap();
+            assert_eq!(row.serial_port_path, path);
+            assert_eq!(row.serial_baud_rate, "57600");
+        }
     }
 }

@@ -2047,6 +2047,21 @@ pub(crate) fn is_container_transport(transport: NewConnectionTransport) -> bool 
 }
 
 impl NewConnectionForm {
+    pub(crate) fn apply_serial_ports(&mut self, ports: Vec<form_model::SerialPortInfo>) {
+        // An empty batch field can stand for several different saved devices.
+        #[cfg(not(target_family = "wasm"))]
+        let choose_default = self.batch_edit.is_none();
+        #[cfg(target_family = "wasm")]
+        let choose_default = true;
+        if choose_default
+            && self.serial_port_path.trim().is_empty()
+            && let Some(port) = ports.first()
+        {
+            self.serial_port_path.clone_from(&port.port_path);
+        }
+        self.serial_ports = ports;
+    }
+
     pub(crate) fn normalized_project_directory(&self) -> Option<String> {
         let path = self.default_project_directory.trim();
         (!path.is_empty()).then(|| path.to_owned())

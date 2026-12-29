@@ -243,6 +243,13 @@ impl ConnectionStore {
                 || current.get(target) == Some(&false)
         });
         for target in previous {
+            // A change to Agent removes the binding itself, not just its secret.
+            // A replacement in the same credential slot still has a live binding.
+            if current.get(&target) != Some(&true)
+                && let Some(stage) = self.staged_edits.as_mut()
+            {
+                stage.removed_credential = true;
+            }
             if current.get(&target) == Some(&false)
                 && !self.data.cleared_credentials.contains(&target)
             {

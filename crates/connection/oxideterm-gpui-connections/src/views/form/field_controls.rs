@@ -6187,14 +6187,7 @@ impl ConnectionFormView {
                 form.serial_scan = None;
                 form.serial_ports_loading = false;
                 match result {
-                    Ok(ports) => {
-                        if form.serial_port_path.trim().is_empty()
-                            && let Some(first_port) = ports.first()
-                        {
-                            form.serial_port_path = first_port.port_path.clone();
-                        }
-                        form.serial_ports = ports;
-                    }
+                    Ok(ports) => form.apply_serial_ports(ports),
                     Err(error) => {
                         form.error = Some(format!(
                             "{}: {error}",

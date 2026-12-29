@@ -11,7 +11,10 @@ pub enum ProfileEdit {
 /// Only fresh slots are staged. Replacing a live key in place would make a
 /// failure in a later profile visible even if the catalog write rolled back.
 #[derive(Clone, Default)]
-pub(super) struct StagedSecrets(Arc<Mutex<Vec<(String, SecretString)>>>);
+pub(super) struct StagedSecrets {
+    writes: Arc<Mutex<Vec<(String, SecretString)>>>,
+    pub(super) removed_credential: bool,
+}
 
 impl fmt::Debug for StagedSecrets {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -21,7 +24,7 @@ impl fmt::Debug for StagedSecrets {
 
 impl StagedSecrets {
     pub(super) fn push(&self, id: String, value: &SecretString) -> Result<()> {
-        self.0
+        self.writes
             .lock()
             .map_err(|_| anyhow::anyhow!("Profile edit interrupted"))?
             .push((id, value.clone()));
@@ -30,6 +33,13 @@ impl StagedSecrets {
 }
 
 impl ConnectionStore {
+    /// Reports actual credential loss after staging, without exposing vault identifiers.
+    pub fn staged_profile_removed_credential(&self) -> bool {
+        self.staged_edits
+            .as_ref()
+            .is_some_and(|stage| stage.removed_credential)
+    }
+
     /// Use only saved-profile edits here. The callback must not launch a
     /// connection or publish UI effects. Returning false discards the draft.
     pub fn edit_profiles(
@@ -47,7 +57,7 @@ impl ConnectionStore {
         }
         let staged = candidate.staged_edits.take().expect("active profile edit");
         let writes = staged
-            .0
+            .writes
             .lock()
             .map_err(|_| anyhow::anyhow!("Profile edit interrupted"))?;
         let mut attempted = 0;
