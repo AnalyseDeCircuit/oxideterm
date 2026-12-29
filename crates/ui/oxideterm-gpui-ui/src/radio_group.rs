@@ -1,6 +1,6 @@
 use gpui::{
-    div, prelude::FluentBuilder as _, px, rgb, rgba, AnimationExt, CursorStyle, Div, ElementId,
-    InteractiveElement, ParentElement, Styled,
+    AnimationExt, CursorStyle, Div, ElementId, InteractiveElement, ParentElement, Styled, div,
+    prelude::FluentBuilder as _, px, rgb, rgba,
 };
 use oxideterm_theme::ThemeTokens;
 

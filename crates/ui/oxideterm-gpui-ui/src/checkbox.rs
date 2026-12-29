@@ -1,6 +1,6 @@
 use gpui::{
-    div, point, prelude::*, px, rgb, rgba, svg, BoxShadow, CursorStyle, Div, ElementId,
-    InteractiveElement, ParentElement, Stateful, StatefulInteractiveElement, Styled,
+    BoxShadow, CursorStyle, Div, ElementId, InteractiveElement, ParentElement, Stateful,
+    StatefulInteractiveElement, Styled, div, point, prelude::*, px, rgb, rgba, svg,
 };
 use oxideterm_theme::ThemeTokens;
 

@@ -1,6 +1,6 @@
 //! Workspace navigation layout. The host chooses available actions and owns plugin views.
 use crate::SidebarSection;
-use gpui::{div, prelude::*, px, rgb, rgba, AnimationExt, AnyElement, Div, Rgba, Stateful};
+use gpui::{AnimationExt, AnyElement, Div, Rgba, Stateful, div, prelude::*, px, rgb, rgba};
 use oxideterm_gpui_ui::icons::LucideIcon;
 use oxideterm_theme::ThemeTokens;
 

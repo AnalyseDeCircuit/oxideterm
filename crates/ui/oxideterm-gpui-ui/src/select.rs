@@ -1,8 +1,8 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, px, rgb, rgba, svg, AnyElement, App, Bounds, CursorStyle, Div, Element, ElementId,
-    GlobalElementId, InspectorElementId, InteractiveElement, IntoElement, LayoutId, MouseButton,
-    MouseDownEvent, ParentElement, Pixels, Styled, Window,
+    AnyElement, App, Bounds, CursorStyle, Div, Element, ElementId, GlobalElementId,
+    InspectorElementId, InteractiveElement, IntoElement, LayoutId, MouseButton, MouseDownEvent,
+    ParentElement, Pixels, Styled, Window, div, px, rgb, rgba, svg,
 };
 use oxideterm_theme::ThemeTokens;
 
@@ -1159,11 +1159,7 @@ fn select_item_with_state(
             // directly between options clears and repaints the whole effect.
             surface.hover(move |hovered| {
                 let hovered = hovered.bg(hover_bg);
-                if modern {
-                    hovered
-                } else {
-                    hovered.shadow_sm()
-                }
+                if modern { hovered } else { hovered.shadow_sm() }
             })
         });
 

@@ -1,6 +1,6 @@
 //! Both hosts reserve space for the assistant and the same overflow menu.
 //! Native window controls and tool activation remain with the host.
-use super::{separator_height, RailEntry, ToolOrder};
+use super::{RailEntry, ToolOrder, separator_height};
 use gpui::{prelude::*, *};
 use oxideterm_gpui_ui::{
     modal::popover_backdrop,

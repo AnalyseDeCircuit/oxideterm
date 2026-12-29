@@ -7,8 +7,8 @@
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, relative, rgb, rgba, AnyElement, App, CursorStyle, Div, FontWeight, MouseButton,
-    MouseDownEvent, MouseMoveEvent, ParentElement, Styled, Window,
+    AnyElement, App, CursorStyle, Div, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent,
+    ParentElement, Styled, Window, div, px, relative, rgb, rgba,
 };
 use oxideterm_gpui_ui::button::{
     ButtonOptions, ButtonRadius, ButtonSize, ButtonVariant, ToolbarButtonOptions,
@@ -18,9 +18,9 @@ use oxideterm_gpui_ui::select::{
     select_option_element_highlighted, with_select_chevron,
 };
 use oxideterm_gpui_ui::{
+    StatusPillOptions, StatusTone, SurfaceKind, SurfaceOptions, SurfacePadding,
     control_border_color, control_field_fill_color, control_soft_hover_color, semantic_surface,
-    status_pill_element, StatusPillOptions, StatusTone, SurfaceKind, SurfaceOptions,
-    SurfacePadding,
+    status_pill_element,
 };
 use oxideterm_theme::ThemeTokens;
 
