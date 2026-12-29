@@ -41,12 +41,16 @@ impl ActiveSessionSidebarRow {
     pub fn from_surface(
         record: &standalone_connections::StandaloneConnectionRecord,
         desktop: impl FnOnce(oxideterm_workspace::TabId) -> Option<RemoteDesktopSessionStatus>,
+        sqlite: impl FnOnce(oxideterm_workspace::TabId) -> Option<ActiveSessionReadiness>,
         terminal: impl FnOnce(TerminalSessionId) -> Option<ActiveSessionReadiness>,
     ) -> Self {
         use standalone_connections::StandaloneConnectionSurface;
         let live = match record.surface {
             Some(StandaloneConnectionSurface::RemoteDesktop(tab)) => {
                 desktop(tab).map(|status| (remote_desktop_readiness(status), vec![]))
+            }
+            Some(StandaloneConnectionSurface::Sqlite(tab)) => {
+                sqlite(tab).map(|state| (state, vec![]))
             }
             Some(StandaloneConnectionSurface::Terminal(id)) => {
                 terminal(id).map(|state| (state, vec![id]))

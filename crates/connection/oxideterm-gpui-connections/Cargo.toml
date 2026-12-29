@@ -43,6 +43,7 @@ oxideterm-mosh.workspace = true
 oxideterm-portable-runtime.workspace = true
 oxideterm-secret-store.workspace = true
 oxideterm-session-adapter.workspace = true
+oxideterm-sqlite.workspace = true
 oxideterm-ssh.workspace = true
 oxideterm-terminal.workspace = true
 oxideterm-terminal-triggers.workspace = true

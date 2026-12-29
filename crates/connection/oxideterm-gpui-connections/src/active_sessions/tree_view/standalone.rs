@@ -12,10 +12,18 @@ impl SessionTree<'_> {
             return div().into_any_element();
         };
         let record = self.standalone_connections.record(&session.connection_id);
-        let serial_details = record.and_then(|record| match &record.launch {
+        let subtitle_details = record.and_then(|record| match &record.launch {
             standalone_connections::StandaloneConnectionLaunch::Serial { config, .. }
             | standalone_connections::StandaloneConnectionLaunch::SavedSerial { config, .. } => {
                 Some(format!("{} · {}", config.port_path, config.baud_rate))
+            }
+            standalone_connections::StandaloneConnectionLaunch::Sqlite {
+                remote_source_label: Some(label),
+                ..
+            } => Some(label.clone()),
+            standalone_connections::StandaloneConnectionLaunch::Sqlite { path, .. }
+            | standalone_connections::StandaloneConnectionLaunch::SavedSqlite { path, .. } => {
+                Some(path.display().to_string())
             }
             _ => None,
         });
@@ -58,7 +66,8 @@ impl SessionTree<'_> {
                     }
                     Some(standalone_connections::StandaloneConnectionSurface::RemoteDesktop(
                         id,
-                    )) => {
+                    ))
+                    | Some(standalone_connections::StandaloneConnectionSurface::Sqlite(id)) => {
                         desktop_tab = Some(id);
                     }
                     None => {}
@@ -109,6 +118,15 @@ impl SessionTree<'_> {
                             label: self.i18n.t("sessions.tree.actions.open_session"),
                             variant: SessionActionVariant::Primary,
                             request: SessionRequest::OpenDesktop(id),
+                        });
+                    }
+                    Some(standalone_connections::StandaloneConnectionSurface::Sqlite(id)) => {
+                        tools.push(SessionActionSpec {
+                            debug_key: "open-session",
+                            icon: session.kind.icon(),
+                            label: self.i18n.t("sessions.tree.actions.open_session"),
+                            variant: SessionActionVariant::Primary,
+                            request: SessionRequest::FocusTab(id),
                         });
                     }
                     None => {}
@@ -249,7 +267,7 @@ impl SessionTree<'_> {
                             .truncate()
                             .text_size(px(text_size))
                             .font_weight(gpui::FontWeight::MEDIUM)
-                            .when(serial_details.is_some(), |title| {
+                            .when(subtitle_details.is_some(), |title| {
                                 title.line_height(px(node_height / 2.0))
                             })
                             .text_color(rgb(theme.text))
@@ -259,7 +277,7 @@ impl SessionTree<'_> {
                                 row.title.clone()
                             }),
                     )
-                    .when_some(serial_details, |label, details| {
+                    .when_some(subtitle_details, |label, details| {
                         label.child(
                             div()
                                 .truncate()

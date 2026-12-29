@@ -164,6 +164,28 @@ impl ConnectionFlowEntity {
             self.set_local_form_error(i18n.t("sqlite.form.path_required"), cx);
             return None;
         }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            // Both modes open existing files. Only the create picker creates a database.
+            let mode = oxideterm_sqlite::SqliteOpenMode::ReadOnly;
+            if let Err(err) =
+                oxideterm_sqlite::validate_sqlite_file_path(std::path::Path::new(path), mode)
+            {
+                let key = match err {
+                    oxideterm_sqlite::SqlitePathValidationError::IsDirectory => {
+                        "sqlite.form.path_is_directory"
+                    }
+                    oxideterm_sqlite::SqlitePathValidationError::NotFound => {
+                        "sqlite.form.path_not_found"
+                    }
+                    oxideterm_sqlite::SqlitePathValidationError::NotSqliteFile => {
+                        "sqlite.form.invalid_sqlite_file"
+                    }
+                };
+                self.set_local_form_error(i18n.t(key), cx);
+                return None;
+            }
+        }
         let fallback_name = std::path::Path::new(path)
             .file_name()
             .and_then(|n| n.to_str())
@@ -187,7 +209,7 @@ impl ConnectionFlowEntity {
                 icon_background_color: (!form.icon_background_color.is_empty())
                     .then(|| form.icon_background_color.clone()),
                 notes: (!form.notes.trim().is_empty()).then(|| form.notes.trim().to_owned()),
-                tags: Vec::new(),
+                tags: form.tags.clone(),
             },
             save,
             launch: action != NewConnectionSubmitAction::Save,

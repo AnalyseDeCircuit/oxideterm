@@ -29,12 +29,14 @@ pub enum StandaloneConnectionKind {
     Rdp,
     Vnc,
     Spice,
+    Sqlite,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum StandaloneConnectionSurface {
     Terminal(TerminalSessionId),
     RemoteDesktop(TabId),
+    Sqlite(TabId),
 }
 
 pub enum StandaloneConnectionLaunch {
@@ -113,6 +115,16 @@ pub enum StandaloneConnectionLaunch {
     RestoredRemoteDesktop {
         profile: oxideterm_connections::RemoteDesktopProfile,
     },
+    Sqlite {
+        path: PathBuf,
+        read_only: bool,
+        remote_source_label: Option<String>,
+    },
+    SavedSqlite {
+        profile_id: String,
+        path: PathBuf,
+        read_only: bool,
+    },
 }
 
 pub struct StandaloneConnectionRecord {
@@ -172,6 +184,11 @@ pub enum StandaloneReconnectPlan {
     },
     SavedRemoteDesktop {
         profile_id: String,
+    },
+    Sqlite {
+        path: PathBuf,
+        read_only: bool,
+        saved_profile_id: Option<String>,
     },
 }
 
@@ -309,6 +326,7 @@ impl StandaloneConnectionKind {
             StandaloneConnectionKind::Rdp => LucideIcon::Monitor,
             StandaloneConnectionKind::Vnc => LucideIcon::Layers,
             StandaloneConnectionKind::Spice => LucideIcon::Gpu,
+            StandaloneConnectionKind::Sqlite => LucideIcon::Database,
         }
     }
 
@@ -325,6 +343,7 @@ impl StandaloneConnectionKind {
             Kind::Rdp => ("RDP", StatusTone::Info),
             Kind::Vnc => ("VNC", StatusTone::Info),
             Kind::Spice => ("SPICE", StatusTone::Info),
+            Kind::Sqlite => ("SQLITE", StatusTone::Info),
             Kind::Serial => ("SERIAL", StatusTone::Success),
             Kind::Ble => ("BLE", StatusTone::Success),
             Kind::Container => {
@@ -618,6 +637,33 @@ impl StandaloneConnectionRegistry {
             StandaloneConnectionLaunch::SavedRemoteDesktop { profile_id } => {
                 StandaloneReconnectPlan::SavedRemoteDesktop {
                     profile_id: profile_id.clone(),
+                }
+            }
+            StandaloneConnectionLaunch::Sqlite {
+                path,
+                read_only,
+                remote_source_label,
+            } => {
+                if remote_source_label.is_some() {
+                    return None;
+                }
+                StandaloneReconnectPlan::Sqlite {
+                    path: path.clone(),
+                    read_only: *read_only,
+                    saved_profile_id: None,
+                }
+            }
+            StandaloneConnectionLaunch::SavedSqlite {
+                profile_id,
+                path,
+                read_only,
+            } => {
+                let current_profile = store.get_sqlite_profile(profile_id);
+                StandaloneReconnectPlan::Sqlite {
+                    path: current_profile
+                        .map_or_else(|| path.clone(), |profile| PathBuf::from(&profile.path)),
+                    read_only: current_profile.map_or(*read_only, |profile| profile.read_only),
+                    saved_profile_id: Some(profile_id.clone()),
                 }
             }
         };
@@ -1482,6 +1528,15 @@ impl StandaloneConnectionRegistry {
             | StandaloneConnectionKind::Vnc
             | StandaloneConnectionKind::Spice => {
                 record.launch = StandaloneConnectionLaunch::SavedRemoteDesktop { profile_id };
+            }
+            StandaloneConnectionKind::Sqlite => {
+                if let Some(profile) = store.get_sqlite_profile(&profile_id) {
+                    record.launch = StandaloneConnectionLaunch::SavedSqlite {
+                        profile_id,
+                        path: PathBuf::from(&profile.path),
+                        read_only: profile.read_only,
+                    };
+                }
             }
         }
         self.persist();

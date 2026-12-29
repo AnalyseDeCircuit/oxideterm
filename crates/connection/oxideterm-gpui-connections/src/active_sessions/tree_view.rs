@@ -429,7 +429,8 @@ impl SessionTree<'_> {
             Some(standalone_connections::StandaloneConnectionSurface::Terminal(session_id)) => {
                 self.focus.terminal == Some(session_id)
             }
-            Some(standalone_connections::StandaloneConnectionSurface::RemoteDesktop(tab_id)) => {
+            Some(standalone_connections::StandaloneConnectionSurface::RemoteDesktop(tab_id))
+            | Some(standalone_connections::StandaloneConnectionSurface::Sqlite(tab_id)) => {
                 self.focus.tab == Some(tab_id)
             }
             None => false,

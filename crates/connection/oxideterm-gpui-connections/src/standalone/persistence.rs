@@ -54,6 +54,10 @@ enum LaunchSnapshot {
     RemoteDesktop {
         profile: RemoteDesktopProfile,
     },
+    Sqlite {
+        path: String,
+        read_only: bool,
+    },
 }
 
 impl StandaloneConnectionRegistry {
@@ -179,6 +183,10 @@ fn restart_safe(launch: &StandaloneConnectionLaunch) -> bool {
                 && config.pre_connect_command.is_none()
         }
         RemoteDesktop { profile, .. } => profile.pre_connect_command.is_none(),
+        Sqlite {
+            remote_source_label,
+            ..
+        } => remote_source_label.is_none(),
         _ => true,
     }
 }
@@ -256,7 +264,8 @@ impl LaunchSnapshot {
             | StandaloneConnectionLaunch::SavedContainer { profile_id, .. }
             | StandaloneConnectionLaunch::SavedMosh { profile_id }
             | StandaloneConnectionLaunch::SavedEt { profile_id }
-            | StandaloneConnectionLaunch::SavedRemoteDesktop { profile_id } => Self::Saved {
+            | StandaloneConnectionLaunch::SavedRemoteDesktop { profile_id }
+            | StandaloneConnectionLaunch::SavedSqlite { profile_id, .. } => Self::Saved {
                 profile_id: profile_id.clone(),
             },
             StandaloneConnectionLaunch::Serial {
@@ -397,6 +406,12 @@ impl LaunchSnapshot {
             StandaloneConnectionLaunch::RestoredRemoteDesktop { profile } => Self::RemoteDesktop {
                 profile: profile.clone(),
             },
+            StandaloneConnectionLaunch::Sqlite {
+                path, read_only, ..
+            } => Self::Sqlite {
+                path: path.display().to_string(),
+                read_only: *read_only,
+            },
         }
     }
 
@@ -499,6 +514,14 @@ impl LaunchSnapshot {
                         terminal_options: profile.terminal.clone(),
                     }
                 }
+                StandaloneConnectionKind::Sqlite => {
+                    let profile = store.get_sqlite_profile(&profile_id)?;
+                    StandaloneConnectionLaunch::SavedSqlite {
+                        profile_id,
+                        path: PathBuf::from(&profile.path),
+                        read_only: profile.read_only,
+                    }
+                }
             },
             Self::Serial { config, terminal } if kind == StandaloneConnectionKind::Serial => {
                 StandaloneConnectionLaunch::Serial {
@@ -542,6 +565,13 @@ impl LaunchSnapshot {
                 ) =>
             {
                 StandaloneConnectionLaunch::RestoredRemoteDesktop { profile }
+            }
+            Self::Sqlite { path, read_only } if kind == StandaloneConnectionKind::Sqlite => {
+                StandaloneConnectionLaunch::Sqlite {
+                    path: PathBuf::from(path),
+                    read_only,
+                    remote_source_label: None,
+                }
             }
             _ => return None,
         })

@@ -409,6 +409,7 @@ pub fn form_from_sqlite_profile(
     };
     form.group = profile.group.clone().unwrap_or(ungrouped_label);
     form.sqlite_path = profile.path.clone();
+    form.tags.clone_from(&profile.tags);
     form.sqlite_read_only = profile.read_only;
     form.notes = profile.notes.clone().unwrap_or_default();
     form.icon = profile.icon.clone().unwrap_or_default();
