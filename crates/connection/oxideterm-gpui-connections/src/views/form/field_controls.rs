@@ -4234,10 +4234,7 @@ impl ConnectionFormView {
         let port_placeholder = protocol.default_port();
         let port_invalid =
             !port.trim().is_empty() && !port.trim().parse::<u16>().is_ok_and(|port| port > 0);
-        let capabilities = oxideterm_remote_desktop::builtin_provider_manifest(protocol)
-            .map(|p| p.capabilities)
-            .or_else(|| self.environment.spice_capabilities.clone())
-            .unwrap_or_default();
+        let capabilities = self.environment.remote_desktop_capabilities(protocol);
         let basic = div()
             .flex()
             .flex_col()
@@ -5041,7 +5038,8 @@ impl ConnectionFormView {
                 capabilities,
                 cx,
             ))
-            .when(capabilities.hardware_video_decode, |column| {
+            .child(self.form_hairline())
+            .child({
                 let selected = self
                     .connection_form_state(cx)
                     .form
@@ -5083,11 +5081,11 @@ impl ConnectionFormView {
                         })
                         .collect(),
                 );
-                column.child(form_field(
+                form_field(
                     &self.tokens,
                     self.i18n.t("remote_desktop.decode_mode"),
                     control,
-                ))
+                )
             })
             .child(self.form_hairline())
             .child({

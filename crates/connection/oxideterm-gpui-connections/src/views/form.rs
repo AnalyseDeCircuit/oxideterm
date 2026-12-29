@@ -230,11 +230,34 @@ pub struct ConnectionFormEnvironment {
     pub rdp_plugin_status: RemoteDesktopPluginStatus,
     pub vnc_plugin_status: RemoteDesktopPluginStatus,
     pub spice_plugin_status: RemoteDesktopPluginStatus,
+    pub rdp_capabilities: Option<oxideterm_remote_desktop::RemoteDesktopProviderCapabilities>,
+    pub vnc_capabilities: Option<oxideterm_remote_desktop::RemoteDesktopProviderCapabilities>,
     pub spice_capabilities: Option<oxideterm_remote_desktop::RemoteDesktopProviderCapabilities>,
     pub panel_glass: bool,
 }
 
 impl ConnectionFormEnvironment {
+    pub fn remote_desktop_capabilities(
+        &self,
+        protocol: oxideterm_remote_desktop::RemoteDesktopProtocol,
+    ) -> oxideterm_remote_desktop::RemoteDesktopProviderCapabilities {
+        // Installed plugin capabilities take precedence over builtin fallback defaults
+        // so features added by helper plugins (such as hardware video decode) are reflected.
+        let installed = match protocol {
+            oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp => self.rdp_capabilities.as_ref(),
+            oxideterm_remote_desktop::RemoteDesktopProtocol::Vnc => self.vnc_capabilities.as_ref(),
+            oxideterm_remote_desktop::RemoteDesktopProtocol::Spice => {
+                self.spice_capabilities.as_ref()
+            }
+        };
+        installed
+            .cloned()
+            .or_else(|| {
+                oxideterm_remote_desktop::builtin_provider_manifest(protocol)
+                    .map(|provider| provider.capabilities)
+            })
+            .unwrap_or_default()
+    }
     #[cfg(not(target_family = "wasm"))]
     pub fn from_store(
         store: &oxideterm_connections::ConnectionStore,

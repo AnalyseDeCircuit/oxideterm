@@ -613,6 +613,12 @@ impl WorkspaceApp {
             rdp_plugin_status: plugins.remote_desktop_plugin_status(RemoteDesktopProtocol::Rdp),
             vnc_plugin_status: plugins.remote_desktop_plugin_status(RemoteDesktopProtocol::Vnc),
             spice_plugin_status: plugins.remote_desktop_plugin_status(RemoteDesktopProtocol::Spice),
+            rdp_capabilities: plugins
+                .remote_desktop_plugin_capabilities(RemoteDesktopProtocol::Rdp)
+                .cloned(),
+            vnc_capabilities: plugins
+                .remote_desktop_plugin_capabilities(RemoteDesktopProtocol::Vnc)
+                .cloned(),
             spice_capabilities: plugins
                 .remote_desktop_plugin_capabilities(RemoteDesktopProtocol::Spice)
                 .cloned(),
