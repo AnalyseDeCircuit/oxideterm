@@ -132,6 +132,7 @@ members = [
   "crates/transfer/oxideterm-sftp-console",
   "crates/transfer/oxideterm-trzsz",
 
+  "crates/ui/oxideterm-gpui-datagrid",
   "crates/ui/oxideterm-gpui-markdown",
   "crates/ui/oxideterm-gpui-onboarding",
   "crates/ui/oxideterm-gpui-palette",
@@ -206,6 +207,7 @@ oxideterm-gpui-background = { path = "crates/media/oxideterm-gpui-background" }
 oxideterm-gpui-cloud-sync = { path = "crates/settings/oxideterm-gpui-cloud-sync" }
 oxideterm-gpui-command-sender = { path = "crates/terminal/oxideterm-gpui-command-sender" }
 oxideterm-gpui-connections = { path = "crates/connection/oxideterm-gpui-connections" }
+oxideterm-gpui-datagrid = { path = "crates/ui/oxideterm-gpui-datagrid" }
 oxideterm-gpui-editor = { path = "crates/editor/oxideterm-gpui-editor" }
 oxideterm-gpui-file-manager = { path = "crates/transfer/oxideterm-gpui-file-manager" }
 oxideterm-gpui-forwards = { path = "crates/connection/oxideterm-gpui-forwards" }

@@ -17,6 +17,7 @@ use std::{
 };
 use zeroize::Zeroizing;
 mod controls;
+mod data_grid;
 mod text_area;
 mod text_workbench;
 pub mod view;
@@ -100,6 +101,7 @@ pub struct NativePluginUiState {
     workbenches: HashMap<u64, Entity<PluginTextWorkbench>>,
     text_areas: HashMap<u64, (Entity<PluginTextArea>, Subscription)>,
     data_views: HashMap<u64, NativePluginDataState>,
+    data_grids: HashMap<u64, data_grid::NativePluginDataGridEntry>,
     collapsed_sections: HashMap<u64, bool>,
     tree_expanded: HashMap<u64, HashSet<String>>,
     pub focused_input: Option<u64>,
@@ -304,6 +306,14 @@ impl NativePluginUiState {
                 )
             })
         });
+        self.data_grids.retain(|key, _| {
+            self.controls.get(key).is_some_and(|state| {
+                matches!(
+                    state.context.control_kind.as_str(),
+                    "dataGrid" | "data-grid"
+                )
+            })
+        });
         self.collapsed_sections
             .retain(|key, _| self.controls.contains_key(key));
         self.tree_expanded
@@ -378,12 +388,28 @@ impl NativePluginUiState {
 }
 
 pub fn native_plugin_ui_control_key(context: &NativePluginUiControlContext) -> u64 {
+    control_key(
+        &context.plugin_id,
+        &context.surface_kind,
+        &context.surface_id,
+        &context.section_id,
+        &context.control_id,
+    )
+}
+
+fn control_key(
+    plugin_id: &str,
+    surface_kind: &str,
+    surface_id: &str,
+    section_id: &str,
+    control_id: &str,
+) -> u64 {
     let mut hasher = DefaultHasher::new();
-    context.plugin_id.hash(&mut hasher);
-    context.surface_kind.hash(&mut hasher);
-    context.surface_id.hash(&mut hasher);
-    context.section_id.hash(&mut hasher);
-    context.control_id.hash(&mut hasher);
+    plugin_id.hash(&mut hasher);
+    surface_kind.hash(&mut hasher);
+    surface_id.hash(&mut hasher);
+    section_id.hash(&mut hasher);
+    control_id.hash(&mut hasher);
     hasher.finish()
 }
 
@@ -477,14 +503,15 @@ pub fn localize_native_plugin_schema(
         }
     }
 
-    // The published schema allows translation tokens in any string value,
-    // including nested data, but never translates object keys.
+    // Legacy controls allow translation tokens in nested data. Grid values
+    // and lookup keys are literal, including strings that start with '@'.
     fn controls(
         items: &mut [plugin_host::NativePluginDeclarativeUiControl],
         messages: &HashMap<String, String>,
     ) {
         for c in items {
             text(&mut c.kind, messages);
+            let grid = matches!(c.kind.as_str(), "dataGrid" | "data-grid");
             for s in [
                 &mut c.discovery_use,
                 &mut c.id,
@@ -499,22 +526,24 @@ pub fn localize_native_plugin_schema(
                 &mut c.gap,
                 &mut c.text,
                 &mut c.language,
-                &mut c.row_key,
             ]
             .into_iter()
             .flatten()
             {
                 text(s, messages);
             }
-            for s in c.columns.iter_mut().chain(&mut c.secret_scope).flatten() {
+            for s in c.secret_scope.iter_mut().flatten() {
                 text(s, messages);
             }
-            for value in c
-                .value
-                .iter_mut()
-                .chain(c.rows.iter_mut().flatten())
-                .chain(c.nodes.iter_mut().flatten())
-            {
+            if !grid {
+                for s in c.row_key.iter_mut().chain(c.columns.iter_mut().flatten()) {
+                    text(s, messages);
+                }
+                for value in c.value.iter_mut().chain(c.rows.iter_mut().flatten()) {
+                    dynamic(value, messages);
+                }
+            }
+            for value in c.nodes.iter_mut().flatten() {
                 dynamic(value, messages);
             }
             for option in c.options.iter_mut().flatten() {
@@ -522,7 +551,9 @@ pub fn localize_native_plugin_schema(
                 dynamic(&mut option.value, messages);
             }
             for column in c.column_defs.iter_mut().flatten() {
-                text(&mut column.key, messages);
+                if !grid {
+                    text(&mut column.key, messages);
+                }
                 text(&mut column.label, messages);
                 if let Some(style) = &mut column.style {
                     text(style, messages);

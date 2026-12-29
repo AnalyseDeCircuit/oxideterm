@@ -7964,6 +7964,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxideterm-gpui-datagrid"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "oxideterm-gpui-ui",
+ "oxideterm-theme",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "oxideterm-gpui-editor"
 version = "0.1.0"
 dependencies = [
@@ -8179,6 +8190,7 @@ dependencies = [
  "oxideterm-editor-syntax",
  "oxideterm-environment",
  "oxideterm-gpui-connections",
+ "oxideterm-gpui-datagrid",
  "oxideterm-gpui-editor",
  "oxideterm-gpui-markdown",
  "oxideterm-gpui-settings-view",

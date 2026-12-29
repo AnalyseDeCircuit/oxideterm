@@ -385,6 +385,17 @@ impl ControlPanel {
                 style.render_native_plugin_status_badge(control)
             }
             "progress" => style.render_native_plugin_progress_control(control),
+            "dataGrid" | "data-grid" => {
+                let grid = self.data_grid(section_id, control, render_generation, cx);
+                let field = div()
+                    .w_full()
+                    .min_w_0()
+                    .capture_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                        this.host.focus_editor(cx);
+                    }))
+                    .child(grid);
+                style.render_native_plugin_form_field_in(control, field, layout.in_horizontal)
+            }
             "table" | "list" => {
                 let context = native_plugin_ui_control_context(
                     plugin_id,

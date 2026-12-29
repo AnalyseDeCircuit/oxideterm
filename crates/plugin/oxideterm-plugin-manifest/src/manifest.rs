@@ -453,6 +453,12 @@ pub struct NativePluginDeclarativeUiControl {
     pub columns: Option<Vec<String>>,
     #[serde(default)]
     pub column_defs: Option<Vec<NativePluginDeclarativeUiColumn>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sort_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sort_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_row_numbers: Option<bool>,
     #[serde(default)]
     pub children: Vec<NativePluginDeclarativeUiControl>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -502,6 +508,22 @@ pub struct NativePluginDeclarativeUiColumn {
     pub width: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub align: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sortable: Option<bool>,
+}
+
+impl NativePluginDeclarativeUiControl {
+    /// Array rows use the same column order for validation and selection events.
+    pub fn grid_row_key_index(&self) -> Option<usize> {
+        let field = self.row_key.as_ref()?;
+        if let Some(defs) = &self.column_defs {
+            defs.iter().position(|col| &col.key == field)
+        } else {
+            self.columns.as_ref()?.iter().position(|key| key == field)
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
