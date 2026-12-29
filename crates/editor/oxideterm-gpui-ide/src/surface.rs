@@ -444,6 +444,7 @@ pub struct IdeSurface {
     tab_scroll_handle: ScrollHandle,
     search: ProjectSearchState,
     quick_open: Option<QuickOpenState>,
+    quick_index: Option<(IdeLocation, Instant, QuickIndex)>,
     quick_open_focus: Option<EditorTabId>,
     search_cache: HashMap<String, SearchCacheEntry>,
     search_cache_order: Vec<String>,

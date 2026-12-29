@@ -3,12 +3,15 @@
 
 const QUICK_OPEN_RESULTS: usize = 80;
 
+type QuickIndex = std::sync::Arc<std::sync::RwLock<oxideterm_ide_core::ProjectFileIndex>>;
 struct QuickOpenState {
+    matching: Option<Task<()>>,
+    reusable: bool,
     input: Entity<TextEditorView>,
     input_version: u64,
     query: String,
     previous_focus: Option<FocusHandle>,
-    index: oxideterm_ide_core::ProjectFileIndex,
+    index: QuickIndex,
     results: Vec<IdeLocation>,
     selected: Option<IdeLocation>,
     scroll: ScrollHandle,
@@ -26,16 +29,44 @@ impl QuickOpenState {
             .and_then(|selected| self.results.iter().position(|result| result == selected))
             .unwrap_or(0)
     }
-
-    fn refresh_matches(&mut self) {
-        if !self.query.is_empty() {
-            self.results = self.index.matches(&self.query, QUICK_OPEN_RESULTS);
+}
+impl IdeSurface {
+    fn invalidate_quick_index(&mut self) {
+        self.quick_index = None;
+        if let Some(picker) = &mut self.quick_open {
+            picker.reusable = false;
         }
     }
-}
+    fn refresh_quick_matches(&mut self, cx: &mut Context<Self>) {
+        let Some(picker) = &mut self.quick_open else {
+            return;
+        };
+        if picker.query.is_empty() {
+            return;
+        }
+        let version = picker.input_version;
+        let id = picker.input.entity_id();
+        let index = picker.index.clone();
+        let query = picker.query.clone();
+        picker.matching = Some(cx.spawn(async move |weak, cx| {
+            let hits = cx
+                .background_executor()
+                .spawn(async move { index.read().unwrap().matches(&query, QUICK_OPEN_RESULTS) })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                if let Some(picker) = &mut this.quick_open
+                    && picker.input.entity_id() == id
+                    && picker.input_version == version
+                {
+                    picker.results = hits;
+                    cx.notify();
+                }
+            });
+        }));
+    }
 
-impl IdeSurface {
     fn reset_quick_open(&mut self) {
+        self.quick_index = None;
         self.quick_open = None;
         self.quick_open_focus = None;
     }
@@ -99,8 +130,10 @@ impl IdeSurface {
                     .take(QUICK_OPEN_RESULTS)
                     .collect();
             } else {
-                picker.refresh_matches();
-                if picker.scan.is_none() {
+                picker.results.clear();
+                let scan = picker.scan.is_none() && !picker.finished;
+                this.refresh_quick_matches(cx);
+                if scan {
                     this.start_quick_open_scan(cx);
                 }
             }
@@ -108,13 +141,25 @@ impl IdeSurface {
         });
         let previous_focus = window.focused(cx);
         window.focus(&input.focus_handle(cx), cx);
+        // Remote servers do not always supply change events. Bound reuse without a timer.
+        let cached = self
+            .quick_index
+            .as_ref()
+            .filter(|(dir, at, _)| dir == &root && at.elapsed() < Duration::from_secs(20))
+            .map(|(_, _, i)| i.clone());
         self.quick_open = Some(QuickOpenState {
+            matching: None,
+            reusable: true,
             input_version: input.read(cx).buffer().version(),
             input,
             previous_focus,
             _input_subscription: subscription,
             query: String::new(),
-            index: oxideterm_ide_core::ProjectFileIndex::new(root),
+            index: cached.clone().unwrap_or_else(|| {
+                std::sync::Arc::new(std::sync::RwLock::new(
+                    oxideterm_ide_core::ProjectFileIndex::new(root),
+                ))
+            }),
             results: self
                 .workspace
                 .tabs()
@@ -126,7 +171,7 @@ impl IdeSurface {
             selected: None,
             scroll: ScrollHandle::new(),
             scan: None,
-            finished: false,
+            finished: cached.is_some(),
             partial: false,
             error: None,
         });
@@ -137,83 +182,112 @@ impl IdeSurface {
         let Some(picker) = self.quick_open.as_mut() else {
             return;
         };
-        let Some(root) = picker.index.next_directory() else {
+        let index = picker.index.clone();
+        let Some(root) = index.write().unwrap().next_directory() else {
             return;
         };
         let input_id = picker.input.entity_id();
-        let fs = self.fs.clone();
         let jobs = self.file_jobs();
+        let fs = self.fs.clone();
         let task = cx.spawn(async move |weak, cx| {
-            let mut next = Some(root.clone());
+            let mut batch = vec![root.clone()];
             let mut last_paint = Instant::now();
-            let mut cached_directories = 0;
-            while let Some(directory) = next {
-                let cached = weak.read_with(cx, |this, _| {
-                    this.workspace
-                        .file_tree()
-                        .children(&directory)
-                        .map(<[_]>::to_vec)
-                });
-                let Ok(cached) = cached else { break };
-                let listing = if let Some(entries) = cached {
-                    cached_directories += 1;
-                    if cached_directories == 16 {
-                        // A fully expanded tree can otherwise finish the entire walk in a single UI turn.
-                        cx.background_executor()
-                            .timer(Duration::from_millis(1))
-                            .await;
-                        cached_directories = 0;
-                    }
-                    Ok(entries)
-                } else {
-                    cached_directories = 0;
-                    jobs.run({
-                        let fs = fs.clone();
-                        let directory = directory.clone();
-                        async move { fs.list_dir(&directory).await }
-                    })
-                    .await
+            let mut first = true;
+            while !batch.is_empty() {
+                let Ok(requests) = weak.read_with(cx, |this, _| {
+                    batch
+                        .drain(..)
+                        .map(|dir| {
+                            let cached =
+                                this.workspace.file_tree().children(&dir).map(<[_]>::to_vec);
+                            (dir, cached)
+                        })
+                        .collect::<Vec<_>>()
+                }) else {
+                    break;
                 };
-                next = weak
+                let pending = requests.into_iter().map(|(dir, cached)| {
+                    let fs = fs.clone();
+                    let jobs = &jobs;
+                    async move {
+                        let listing = if let Some(entries) = cached {
+                            Ok(entries)
+                        } else {
+                            let path = dir.clone();
+                            jobs.run(async move { fs.list_dir(&path).await }).await
+                        };
+                        (dir, listing)
+                    }
+                });
+                let listings = futures::future::join_all(pending).await;
+                let idx = index.clone();
+                let origin = root.clone();
+                let (next, partial, error) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let mut index = idx.write().unwrap();
+                        let mut partial = false;
+                        let mut error = None;
+                        for (dir, listing) in listings {
+                            match listing {
+                                Ok(entries) => index.add_entries(entries),
+                                Err(e)
+                                    if dir != origin
+                                        && matches!(
+                                            e.kind,
+                                            IdeFileErrorKind::PermissionDenied
+                                                | IdeFileErrorKind::NotFound
+                                        ) =>
+                                {
+                                    partial = true
+                                }
+                                Err(e) => {
+                                    error = Some(e.message);
+                                    break;
+                                }
+                            }
+                            if index.is_truncated() {
+                                partial = true;
+                            }
+                        }
+                        // Preserve BFS order and bound concurrent remote requests per picker.
+                        let next = if error.is_some() {
+                            Vec::new()
+                        } else {
+                            (0..4).map_while(|_| index.next_directory()).collect()
+                        };
+                        (next, partial, error)
+                    })
+                    .await;
+                let finished = next.is_empty();
+                if weak
                     .update(cx, |this, cx| {
                         let picker = this
                             .quick_open
                             .as_mut()
-                            .filter(|picker| picker.input.entity_id() == input_id)?;
-                        match listing {
-                            Ok(entries) => picker.index.add_entries(entries),
-                            Err(e)
-                                if directory != root
-                                    && matches!(
-                                        e.kind,
-                                        IdeFileErrorKind::PermissionDenied
-                                            | IdeFileErrorKind::NotFound
-                                    ) =>
-                            {
-                                picker.partial = true
-                            }
-                            Err(e) => picker.error = Some(e.message),
-                        }
-                        let next = if picker.error.is_some() {
-                            None
-                        } else {
-                            picker.index.next_directory()
-                        };
-                        picker.finished = next.is_none();
-                        // Fast directory listings share one paint; a slow remote directory
-                        // publishes immediately without waiting for the rest of the tree.
-                        if directory == root
-                            || picker.finished
-                            || last_paint.elapsed() >= Duration::from_millis(100)
+                            .filter(|p| p.input.entity_id() == input_id)?;
+                        picker.partial |= partial;
+                        picker.error = error;
+                        picker.finished = finished;
+                        if finished && picker.reusable && !picker.partial && picker.error.is_none()
                         {
+                            this.quick_index = Some((root.clone(), Instant::now(), index.clone()));
+                        }
+                        if finished || last_paint.elapsed() >= Duration::from_millis(100) || first {
                             last_paint = Instant::now();
-                            picker.refresh_matches();
+                            this.refresh_quick_matches(cx);
                             cx.notify();
                         }
-                        next
+                        Some(())
                     })
                     .ok()
-                    .flatten();
+                    .flatten()
+                    .is_none()
+                {
+                    break;
+                }
+                first = false;
+                batch = next;
             }
         });
         self.quick_open.as_mut().unwrap().scan = Some(task);
@@ -388,7 +462,7 @@ impl IdeSurface {
             Some(error)
         } else if picker.scan.is_some() && !picker.finished {
             Some(&self.labels.searching)
-        } else if picker.partial || picker.index.is_truncated() {
+        } else if picker.partial {
             Some(&self.labels.file_search_partial)
         } else if picker.results.is_empty() {
             Some(&self.labels.no_results)

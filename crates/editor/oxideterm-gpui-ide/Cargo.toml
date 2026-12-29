@@ -8,6 +8,7 @@ license.workspace = true
 version = "0.1.0"
 [dependencies]
 gpui.workspace = true
+futures.workspace = true
 oxideterm-i18n.workspace = true
 oxideterm-editor-syntax.workspace = true
 oxideterm-gpui-editor.workspace = true

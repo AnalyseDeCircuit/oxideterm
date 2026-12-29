@@ -21,12 +21,66 @@ use tokio::{
 };
 use zeroize::Zeroizing;
 
+#[cfg(test)]
+use super::with_acp_agent_runtime_events;
 use super::{
     AcpActiveSession, AcpAgentRuntime, AcpClientEvent, AcpConnectionState, AcpHostCapabilityPolicy,
     AcpLaunchConfig, AcpLaunchConfigError, AcpPromptSessionOutcome, AcpSessionConfigSelection,
     acp_session_config_options, acp_session_mode_state, build_acp_stdio_launcher,
-    with_acp_agent_runtime_events,
 };
+
+impl AcpManagedEvent {
+    pub fn merge_text(&mut self, next: &Self) -> bool {
+        use super::{ContentBlock, SessionUpdate};
+        let (
+            Self::Client {
+                agent_id: a,
+                connection_id: x,
+                event: AcpClientEvent::SessionUpdate(first),
+                ..
+            },
+            Self::Client {
+                agent_id: b,
+                connection_id: y,
+                event: AcpClientEvent::SessionUpdate(second),
+                ..
+            },
+        ) = (self, next)
+        else {
+            return false;
+        };
+        if a != b
+            || x != y
+            || first.session_id != second.session_id
+            || first.meta.is_some()
+            || second.meta.is_some()
+        {
+            return false;
+        }
+        let (left, right) = match (&mut first.update, &second.update) {
+            (SessionUpdate::AgentMessageChunk(a), SessionUpdate::AgentMessageChunk(b))
+            | (SessionUpdate::AgentThoughtChunk(a), SessionUpdate::AgentThoughtChunk(b)) => (a, b),
+            _ => return false,
+        };
+        if left.message_id != right.message_id || left.meta.is_some() || right.meta.is_some() {
+            return false;
+        }
+        let (ContentBlock::Text(l), ContentBlock::Text(r)) = (&mut left.content, &right.content)
+        else {
+            return false;
+        };
+        if l.meta.is_some()
+            || r.meta.is_some()
+            || l.annotations.is_some()
+            || r.annotations.is_some()
+            || l.text.len() + r.text.len() > 64 * 1024
+        {
+            return false;
+        }
+        l.text.push_str(&r.text);
+        true
+    }
+}
 
 static ACP_CONNECTION_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -122,6 +176,7 @@ pub enum AcpManagedEvent {
         agent_id: String,
         connection_id: u64,
         event: AcpClientEvent,
+        permit: Option<tokio::sync::OwnedSemaphorePermit>,
     },
     TurnFinished {
         agent_id: String,
@@ -754,26 +809,15 @@ async fn run_connection(
         }
     });
     let launcher = launcher.with_diagnostic_sender(diagnostic_tx);
-    let (client_event_tx, mut client_event_rx) = mpsc::unbounded_channel();
-    let relay_agent_id = agent_id.clone();
-    let relay_event_tx = event_tx.clone();
-    let relay = tokio::spawn(async move {
-        while let Some(event) = client_event_rx.recv().await {
-            if relay_event_tx
-                .send(AcpManagedEvent::Client {
-                    agent_id: relay_agent_id.clone(),
-                    connection_id,
-                    event,
-                })
-                .is_err()
-            {
-                break;
-            }
-        }
-    });
+    let client_event_tx = super::ClientSink::Managed {
+        sender: event_tx.clone(),
+        agent_id: agent_id.clone(),
+        connection_id,
+        capacity: Arc::new(tokio::sync::Semaphore::new(128)),
+    };
     let runtime_agent_id = agent_id.clone();
     let runtime_event_tx = event_tx.clone();
-    let result = with_acp_agent_runtime_events(
+    let result = super::with_event_sink(
         launcher,
         client_version,
         policy,
@@ -801,8 +845,7 @@ async fn run_connection(
         },
     )
     .await;
-    relay.abort();
-    let _ = relay.await;
+
     diagnostic_relay.abort();
     let _ = diagnostic_relay.await;
     let (state, message) = match result {

@@ -51,19 +51,31 @@ impl WorkspaceApp {
             Timer::after(WINDOW_STATE_SAVE_DELAY).await;
             let _ = weak.update(cx, |this, cx| {
                 this.window_state_save_task = None;
-                this.commit_main_window_state(cx);
+                if this.apply_main_window_state() {
+                    this.persist_main_window_state(cx);
+                }
             });
         }));
     }
 
     pub(in crate::workspace) fn flush_main_window_state(&mut self, cx: &mut App) -> bool {
         self.window_state_save_task = None;
-        self.commit_main_window_state(cx)
+        if self.apply_main_window_state() {
+            if self.settings_store.queue_layout_save(true)().is_err() {
+                return false;
+            }
+        } else if self.settings_store.flush_layout().is_err() {
+            return false;
+        }
+        self.settings_workspace.update(cx, |settings, _| {
+            settings.acknowledge_external_store_state()
+        });
+        true
     }
 
-    fn commit_main_window_state(&mut self, cx: &mut App) -> bool {
+    fn apply_main_window_state(&mut self) -> bool {
         let Some(mut state) = self.pending_window_ui_state.take() else {
-            return true;
+            return false;
         };
         state.knowledge_editor = self
             .settings_store
@@ -73,30 +85,40 @@ impl WorkspaceApp {
             .clone();
         let current = &self.settings_store.settings().window_ui;
         state.left_group_percent = current.left_group_percent;
-        if self.settings_store.settings().window_ui != state {
-            let previous =
-                std::mem::replace(&mut self.settings_store.settings_mut().window_ui, state);
-            if !self.persist_main_window_state(cx) {
-                self.pending_window_ui_state = Some(std::mem::replace(
-                    &mut self.settings_store.settings_mut().window_ui,
-                    previous,
-                ));
-                return false;
-            }
+        if self.settings_store.settings().window_ui == state {
+            return false;
         }
+        self.settings_store.settings_mut().window_ui = state;
         true
     }
 
-    pub(in crate::workspace) fn persist_main_window_state(&mut self, cx: &mut App) -> bool {
-        if self.settings_store.save().is_ok() {
-            // Keep the external watcher aligned with this Entity-owned write.
-            self.settings_workspace.update(cx, |settings, _cx| {
-                settings.acknowledge_external_store_state()
+    pub(in crate::workspace) fn persist_main_window_state(&mut self, cx: &mut Context<Self>) {
+        self.schedule_layout_save(true, cx);
+    }
+    pub(in crate::workspace) fn schedule_layout_save(
+        &mut self,
+        window: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let write = self.settings_store.queue_layout_save(window);
+        cx.spawn(async move |owner, cx| {
+            let result = cx.background_executor().spawn(async move { write() }).await;
+            let _ = owner.update(cx, |this, cx| match result {
+                Ok(Some(stamp)) => {
+                    this.settings_store.acknowledge_layout(stamp);
+                    this.settings_workspace.update(cx, |settings, _| {
+                        settings.acknowledge_external_store_state()
+                    });
+                }
+                Ok(None) => {}
+                Err(_) => this.push_ai_settings_toast(
+                    this.i18n.t("sidebar.actions.save_failed"),
+                    TerminalNoticeVariant::Warning,
+                    cx,
+                ),
             });
-            true
-        } else {
-            false
-        }
+        })
+        .detach();
     }
 }
 

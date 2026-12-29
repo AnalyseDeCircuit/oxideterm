@@ -106,19 +106,29 @@ impl SqliteWorkbenchView {
             return empty.into_any_element();
         };
 
-        let formatted = match (&sel.value, session.inspector_format) {
-            (
-                oxideterm_sqlite::SqliteValue::Text(s),
-                InspectorFormat::Raw | InspectorFormat::Pretty,
-            ) if s.len() > 256 * 1024 => {
-                let end = s.floor_char_boundary(256 * 1024);
-                format!("{}…", &s[..end])
+        let formatted = {
+            let mut cached = sel.formatted.borrow_mut();
+            if cached
+                .as_ref()
+                .is_none_or(|(mode, _)| *mode != session.inspector_format)
+            {
+                let text = match (&sel.value, session.inspector_format) {
+                    (
+                        oxideterm_sqlite::SqliteValue::Text(s),
+                        InspectorFormat::Raw | InspectorFormat::Pretty,
+                    ) if s.len() > 256 * 1024 => {
+                        let end = s.floor_char_boundary(256 * 1024);
+                        format!("{}…", &s[..end])
+                    }
+                    _ => match session.inspector_format {
+                        InspectorFormat::Pretty => format_value_pretty_json(&sel.value),
+                        InspectorFormat::Raw => sel.value.display_raw(),
+                        InspectorFormat::Hex => format_value_hex(&sel.value),
+                    },
+                };
+                *cached = Some((session.inspector_format, text.into()));
             }
-            _ => match session.inspector_format {
-                InspectorFormat::Pretty => format_value_pretty_json(&sel.value),
-                InspectorFormat::Raw => sel.value.display_raw(),
-                InspectorFormat::Hex => format_value_hex(&sel.value),
-            },
+            cached.as_ref().unwrap().1.clone()
         };
 
         pane = pane.child(

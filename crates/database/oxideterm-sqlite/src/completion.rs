@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::model::SqliteSchemaOverview;
-use std::collections::HashSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SqlCompletionKind {
@@ -123,13 +122,20 @@ fn match_score(candidate: &str, prefix_lower: &str) -> Option<u8> {
     if prefix_lower.is_empty() {
         return Some(2);
     }
-    let lower = candidate.to_ascii_lowercase();
-    if lower == prefix_lower {
-        return None; // Already typed completely.
+    let needle = prefix_lower.as_bytes();
+    let name = candidate.as_bytes();
+    if name.eq_ignore_ascii_case(needle) {
+        return None;
     }
-    if lower.starts_with(prefix_lower) {
+    if name
+        .get(..needle.len())
+        .is_some_and(|part| part.eq_ignore_ascii_case(needle))
+    {
         Some(0)
-    } else if lower.contains(prefix_lower) {
+    } else if name
+        .windows(needle.len())
+        .any(|part| part.eq_ignore_ascii_case(needle))
+    {
         Some(1)
     } else {
         None
@@ -175,148 +181,132 @@ pub fn complete_sql(
     }
 
     let prefix_lower = prefix.to_ascii_lowercase();
-    let mut ranked: Vec<(u8, u8, SqlCompletionItem)> = Vec::new();
-
+    // Catalog identifiers are unique within their SQLite namespace. Rank borrowed
+    // candidates, retaining source order for identical labels from different tables.
+    type Rank<'a> = (u8, u8, usize, &'a str);
+    let mut ranked: Vec<(Rank<'_>, SqlCompletionItem)> = Vec::new();
+    let limit = limit.max(1);
+    fn offer<'a>(
+        ranked: &mut Vec<(Rank<'a>, SqlCompletionItem)>,
+        limit: usize,
+        prefix: &str,
+        group: u8,
+        name: &'a str,
+        kind: SqlCompletionKind,
+        detail: impl FnOnce() -> Option<String>,
+    ) {
+        let Some(score) = match_score(name, prefix) else {
+            return;
+        };
+        let rank = (score, group, name.len(), name);
+        let pos = ranked.partition_point(|(k, _)| *k <= rank);
+        if pos >= limit {
+            return;
+        }
+        if ranked.len() == limit {
+            ranked.pop();
+        }
+        ranked.insert(
+            pos,
+            (
+                rank,
+                SqlCompletionItem {
+                    label: name.to_owned(),
+                    insert_text: name.to_owned(),
+                    kind,
+                    detail: detail(),
+                },
+            ),
+        );
+    }
+    let entries = schema.tables.iter().chain(&schema.views);
     if let Some(qual) = qualifier {
-        let matched_entry = schema
-            .tables
-            .iter()
-            .chain(schema.views.iter())
-            .find(|entry| entry.name.eq_ignore_ascii_case(qual));
-        if let Some(entry) = matched_entry {
+        if let Some(entry) = entries
+            .into_iter()
+            .find(|e| e.name.eq_ignore_ascii_case(qual))
+        {
             for col in &entry.columns {
-                if let Some(score) = match_score(&col.name, &prefix_lower) {
-                    ranked.push((
-                        score,
-                        0,
-                        SqlCompletionItem {
-                            label: col.name.clone(),
-                            insert_text: col.name.clone(),
-                            detail: Some(format!(
-                                "{}.{} ({})",
-                                entry.name, col.name, col.data_type
-                            )),
-                            kind: SqlCompletionKind::Column,
-                        },
-                    ));
-                }
+                offer(
+                    &mut ranked,
+                    limit,
+                    &prefix_lower,
+                    0,
+                    &col.name,
+                    SqlCompletionKind::Column,
+                    || Some(format!("{}.{} ({})", entry.name, col.name, col.data_type)),
+                );
             }
         }
     } else {
-        let mut seen = HashSet::new();
-
-        for table in &schema.tables {
-            if let Some(score) = match_score(&table.name, &prefix_lower)
-                && seen.insert((0u8, table.name.to_ascii_lowercase()))
-            {
-                let detail = table
-                    .row_count
-                    .map(|n| format!("{n} rows"))
-                    .or_else(|| Some("table".to_string()));
-                ranked.push((
-                    score,
-                    0,
-                    SqlCompletionItem {
-                        label: table.name.clone(),
-                        insert_text: table.name.clone(),
-                        detail,
-                        kind: SqlCompletionKind::Table,
-                    },
-                ));
-            }
+        for entry in &schema.tables {
+            offer(
+                &mut ranked,
+                limit,
+                &prefix_lower,
+                0,
+                &entry.name,
+                SqlCompletionKind::Table,
+                || {
+                    Some(
+                        entry
+                            .row_count
+                            .map(|n| format!("{n} rows"))
+                            .unwrap_or_else(|| "table".into()),
+                    )
+                },
+            );
         }
-
-        for view in &schema.views {
-            if let Some(score) = match_score(&view.name, &prefix_lower)
-                && seen.insert((1u8, view.name.to_ascii_lowercase()))
-            {
-                ranked.push((
-                    score,
-                    1,
-                    SqlCompletionItem {
-                        label: view.name.clone(),
-                        insert_text: view.name.clone(),
-                        detail: Some("view".to_string()),
-                        kind: SqlCompletionKind::View,
-                    },
-                ));
-            }
+        for entry in &schema.views {
+            offer(
+                &mut ranked,
+                limit,
+                &prefix_lower,
+                1,
+                &entry.name,
+                SqlCompletionKind::View,
+                || Some("view".into()),
+            );
         }
-
-        for entry in schema.tables.iter().chain(schema.views.iter()) {
+        for entry in entries {
             for col in &entry.columns {
-                if let Some(score) = match_score(&col.name, &prefix_lower)
-                    && seen.insert((
-                        2u8,
-                        format!(
-                            "{}.{}",
-                            entry.name.to_ascii_lowercase(),
-                            col.name.to_ascii_lowercase()
-                        ),
-                    ))
-                {
-                    ranked.push((
-                        score,
-                        2,
-                        SqlCompletionItem {
-                            label: col.name.clone(),
-                            insert_text: col.name.clone(),
-                            detail: Some(format!("{} · {}", entry.name, col.data_type)),
-                            kind: SqlCompletionKind::Column,
-                        },
-                    ));
-                }
+                offer(
+                    &mut ranked,
+                    limit,
+                    &prefix_lower,
+                    2,
+                    &col.name,
+                    SqlCompletionKind::Column,
+                    || Some(format!("{} · {}", entry.name, col.data_type)),
+                );
             }
         }
-
         for &kw in SQL_KEYWORDS {
-            if let Some(score) = match_score(kw, &prefix_lower) {
-                ranked.push((
-                    score,
-                    3,
-                    SqlCompletionItem {
-                        label: kw.to_string(),
-                        insert_text: kw.to_string(),
-                        detail: None,
-                        kind: SqlCompletionKind::Keyword,
-                    },
-                ));
-            }
+            offer(
+                &mut ranked,
+                limit,
+                &prefix_lower,
+                3,
+                kw,
+                SqlCompletionKind::Keyword,
+                || None,
+            );
         }
-
         for &(func, category) in SQL_FUNCTIONS {
-            if let Some(score) = match_score(func, &prefix_lower) {
-                ranked.push((
-                    score,
-                    4,
-                    SqlCompletionItem {
-                        label: func.to_string(),
-                        insert_text: func.to_string(),
-                        detail: Some(category.to_string()),
-                        kind: SqlCompletionKind::Function,
-                    },
-                ));
-            }
+            offer(
+                &mut ranked,
+                limit,
+                &prefix_lower,
+                4,
+                func,
+                SqlCompletionKind::Function,
+                || Some(category.into()),
+            );
         }
     }
-
     if ranked.is_empty() {
         return None;
     }
-
-    ranked.sort_by(|a, b| {
-        a.0.cmp(&b.0)
-            .then_with(|| a.1.cmp(&b.1))
-            .then_with(|| a.2.label.len().cmp(&b.2.label.len()))
-            .then_with(|| a.2.label.cmp(&b.2.label))
-    });
-
-    let items = ranked
-        .into_iter()
-        .take(limit.max(1))
-        .map(|(_, _, item)| item)
-        .collect();
-
+    let items = ranked.into_iter().map(|(_, item)| item).collect();
     Some(SqlCompletionResult {
         replace_start: start,
         replace_end: cursor,

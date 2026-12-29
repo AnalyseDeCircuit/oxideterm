@@ -81,5 +81,5 @@ pub use secret::RemoteDesktopSecret;
 pub use worker::{
     RemoteDesktopWorkerConfig, RemoteDesktopWorkerDelivery, RemoteDesktopWorkerId, connect_request,
     effective_session_options, initial_connect_request, remote_desktop_provider_uses_fake_backend,
-    run_remote_desktop_worker,
+    run_remote_desktop_worker, run_remote_desktop_worker_with_wake,
 };

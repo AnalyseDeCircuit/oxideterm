@@ -292,7 +292,7 @@ fn run_remote_desktop_worker(
         })
         .ok();
 
-    oxideterm_remote_desktop::run_remote_desktop_worker(
+    oxideterm_remote_desktop::run_remote_desktop_worker_with_wake(
         oxideterm_remote_desktop::RemoteDesktopWorkerConfig {
             worker_id,
             profile,
@@ -305,6 +305,7 @@ fn run_remote_desktop_worker(
         frame_slot,
         request_rx,
         domain_delivery_tx,
+        worker_wake.recovery_tx.clone(),
     );
     if let Some(bridge_thread) = bridge_thread {
         // Stop only after all domain deliveries have crossed the TabId adapter.

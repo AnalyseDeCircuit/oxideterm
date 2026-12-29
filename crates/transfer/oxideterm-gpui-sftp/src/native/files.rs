@@ -119,7 +119,21 @@ pub(super) async fn load_remote_sftp_listing_inner(
         let result = if session.is_closed() {
             Err(SftpError::ChannelError("SFTP channel closed".into()))
         } else {
-            oxideterm_sftp::list_remote_sftp_once(&session, path, &current).await
+            if let Some((ticket, tx)) = browse {
+                oxideterm_sftp::list_remote_sftp_preview(
+                    &session,
+                    path,
+                    &valid,
+                    Some(&|listing| {
+                        if valid() && !session.is_closed() {
+                            ticket.provisional(tx, listing);
+                        }
+                    }),
+                )
+                .await
+            } else {
+                oxideterm_sftp::list_remote_sftp_once(&session, path, &current).await
+            }
         };
         if !valid() {
             return Err("SFTP browsing request retired".into());

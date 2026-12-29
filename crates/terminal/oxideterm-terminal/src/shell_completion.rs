@@ -178,7 +178,7 @@ pub fn terminal_autosuggest_fuzzy_score(command: &str, query: &str) -> f64 {
     folded_score(&command.to_lowercase(), &query.to_lowercase(), query.len())
 }
 
-pub(crate) fn folded_score(lower_command: &str, lower_query: &str, bytes: usize) -> f64 {
+pub fn folded_score(lower_command: &str, lower_query: &str, bytes: usize) -> f64 {
     if lower_command.starts_with(lower_query) {
         return 850.0 + bytes as f64 * 6.0;
     }

@@ -15,6 +15,7 @@ struct Files {
     stall_readdir: bool,
     readdir_calls: usize,
     closed_directories: usize,
+    link_targets: HashMap<String, String>,
     atomic: bool,
     reject_install: bool,
     reject_restore: bool,
@@ -292,6 +293,17 @@ impl Handler for Server {
             handle: "directory".into(),
         })
     }
+    async fn readlink(&mut self, id: u32, path: String) -> Result<Name, StatusCode> {
+        let state = self.files.lock().unwrap();
+        let target = state
+            .link_targets
+            .get(&path)
+            .ok_or(StatusCode::NoSuchFile)?;
+        Ok(Name {
+            id,
+            files: vec![File::dummy(target.clone())],
+        })
+    }
     async fn readdir(&mut self, id: u32, _: String) -> Result<Name, StatusCode> {
         self.files.lock().unwrap().readdir_calls += 1;
         if self.files.lock().unwrap().stall_readdir {
@@ -312,7 +324,11 @@ impl Handler for Server {
                         path.trim_start_matches('/'),
                         FileAttributes {
                             size: Some(bytes.len() as u64),
-                            permissions: Some(0o100600),
+                            permissions: Some(if state.link_targets.contains_key(path) {
+                                0o120777
+                            } else {
+                                0o100600
+                            }),
                             ..Default::default()
                         },
                     )
@@ -759,9 +775,30 @@ async fn superseded_listing_closes_its_handle_and_leaves_the_channel_usable() {
         assert_eq!(server.readdir_calls, 1);
         assert_eq!(server.closed_directories, 1);
     }
-    let fresh = crate::list_remote_sftp_once(&sftp, "/", &|| true)
-        .await
-        .unwrap();
+    state
+        .lock()
+        .unwrap()
+        .link_targets
+        .insert("/current".into(), "/destination".into());
+    let shown = Mutex::new(Vec::new());
+    let fresh = crate::list_remote_sftp_preview(
+        &sftp,
+        "/",
+        &|| true,
+        Some(&|listing| {
+            shown.lock().unwrap().push((
+                listing.files[0].path.clone(),
+                listing.files[0].symlink_target.clone(),
+            ));
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(*shown.lock().unwrap(), [("/current".to_string(), None)]);
+    assert_eq!(
+        fresh.files[0].symlink_target.as_deref(),
+        Some("/destination")
+    );
     assert_eq!(fresh.files[0].path, "/current");
     assert_eq!(state.lock().unwrap().closed_directories, 2);
 }

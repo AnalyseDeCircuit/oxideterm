@@ -572,10 +572,8 @@ impl WorkspaceApp {
                 cx,
             )
         });
-        if let Some(ref id) = resolved_profile_id
-            && let Err(err) = self.connection_store.mark_sqlite_profile_used(id)
-        {
-            self.push_sqlite_notice(err.to_string(), TerminalNoticeVariant::Error, cx);
+        if let Some(id) = resolved_profile_id.as_ref() {
+            self.record_profile_usage(oxideterm_connections::UsageKind::Sqlite, id.clone(), cx);
         }
         let env = self.sqlite_environment();
         self.sqlite.entity.update(cx, |state, cx| {

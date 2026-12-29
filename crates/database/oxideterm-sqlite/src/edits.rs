@@ -11,6 +11,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone, Debug, Default)]
 pub struct PendingEditBatch {
+    preview: std::sync::OnceLock<(String, Arc<str>)>,
     rows: Vec<PendingRow>,
     inserts: Vec<(Vec<String>, Vec<SqliteValue>)>,
     schema: Option<i64>,
@@ -36,6 +37,57 @@ impl PendingEditBatch {
     }
     pub fn clear(&mut self) {
         *self = Self::default();
+    }
+    /// Borrow the changes once per grid row, without copying keys or BLOB payloads.
+    pub fn grid_lookup<'a>(
+        &'a self,
+    ) -> impl Fn(&RowIdentity) -> Option<(bool, &'a BTreeMap<String, SqliteValue>)> + 'a {
+        use std::hash::{Hash, Hasher};
+        fn fingerprint(key: &RowIdentity) -> u64 {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            for (name, value) in &key.keys {
+                name.hash(&mut h);
+                match value {
+                    SqliteValue::Integer(n) => n.hash(&mut h),
+                    SqliteValue::Real(n) => {
+                        if *n != 0.0 {
+                            n.to_bits().hash(&mut h)
+                        }
+                    }
+                    SqliteValue::Text(s) => s.hash(&mut h),
+                    SqliteValue::Blob(b) => b.hash(&mut h),
+                    _ => {}
+                }
+            }
+            h.finish()
+        }
+        let mut rows = std::collections::HashMap::<u64, Vec<&PendingRow>>::new();
+        for row in &self.rows {
+            rows.entry(fingerprint(&row.identity))
+                .or_default()
+                .push(row);
+        }
+        move |key| {
+            if rows.is_empty() {
+                return None;
+            }
+            let row = *rows
+                .get(&fingerprint(key))?
+                .iter()
+                .find(|r| r.identity.same_key(key))?;
+            Some((row.delete, &row.changes))
+        }
+    }
+
+    pub fn shared_preview(&self, table: &str) -> Arc<str> {
+        let (name, sql) = self
+            .preview
+            .get_or_init(|| (table.to_owned(), self.preview_sql(table).into()));
+        if name == table {
+            sql.clone()
+        } else {
+            self.preview_sql(table).into()
+        }
     }
     pub fn deleted(&self, key: &RowIdentity) -> bool {
         self.rows
@@ -65,14 +117,17 @@ impl PendingEditBatch {
         self.rows.last_mut().unwrap()
     }
     pub fn stage_cell_update(&mut self, key: Arc<RowIdentity>, column: String, value: SqliteValue) {
+        self.preview.take();
         self.row(key).changes.insert(column, value);
     }
     pub fn toggle_delete_row(&mut self, key: Arc<RowIdentity>) {
+        self.preview.take();
         let row = self.row(key);
         row.delete = !row.delete;
         self.rows.retain(|r| r.delete || !r.changes.is_empty());
     }
     pub fn stage_insert(&mut self, columns: Vec<String>, values: Vec<SqliteValue>, schema: i64) {
+        self.preview.take();
         self.schema.get_or_insert(schema);
         self.inserts.push((columns, values));
     }

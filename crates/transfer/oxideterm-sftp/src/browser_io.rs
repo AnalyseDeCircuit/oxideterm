@@ -109,10 +109,43 @@ pub async fn list_remote_sftp_once(
     path: &str,
     current: &(dyn Fn() -> bool + Sync),
 ) -> Result<RemoteSftpListing, SftpError> {
+    list_remote_sftp_preview(sftp, path, current, None).await
+}
+
+pub(crate) type ListingPreview<'a> =
+    dyn Fn(&str, &[crate::FileInfo]) -> std::collections::HashSet<String> + Sync + 'a;
+
+pub async fn list_remote_sftp_preview(
+    sftp: &SftpSession,
+    path: &str,
+    current: &(dyn Fn() -> bool + Sync),
+    preview: Option<&(dyn Fn(RemoteSftpListing) + Sync)>,
+) -> Result<RemoteSftpListing, SftpError> {
+    let emit = |cwd: &str, entries: &[crate::FileInfo]| {
+        let mut priority = std::collections::HashSet::new();
+        if let Some(send) = preview {
+            let listing = remote_listing_from_file_infos(cwd.to_owned(), entries.to_vec());
+            let mut links = listing.files.iter().filter(|f| f.is_symlink);
+            const LEADING_LINKS: usize = 24;
+            priority.extend(links.by_ref().take(LEADING_LINKS).map(|f| f.path.clone()));
+            if links.next().is_none() {
+                priority.clear();
+            }
+            send(listing);
+        }
+        priority
+    };
     // Tauri's node_sftp_list_dir performs one SFTP path resolution inside
     // list_dir. Native used to canonicalize here and then list_dir canonicalized
     // again, adding a visible RTT on every folder change.
-    let (cwd, entries) = sftp.list_dir_while(path, None, current).await?;
+    let (cwd, entries) = sftp
+        .list_dir_with_preview(
+            path,
+            None,
+            current,
+            preview.map(|_| &emit as &ListingPreview<'_>),
+        )
+        .await?;
     Ok(remote_listing_from_file_infos(cwd, entries))
 }
 

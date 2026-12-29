@@ -403,6 +403,37 @@ impl RemoteDesktopFrameDeliverySlot {
         }
     }
 
+    // The reader is the sole frame producer. Until it supplies a new base, the queue
+    // cannot apply a sparse update, even if the UI becomes visible meanwhile.
+    pub(crate) fn needs_inline_pixels(&self, event: &RemoteDesktopHelperEvent) -> bool {
+        if self.is_visible() {
+            return true;
+        }
+        let Ok(queue) = self.queue.lock() else {
+            return true;
+        };
+        let needed = |epoch, full| {
+            !queue
+                .active_graphics_epoch
+                .is_some_and(|active| epoch < active)
+                && (full || queue.base_state == BaseState::Streaming)
+        };
+        let base = |u: &crate::RemoteDesktopFrameUpdate| {
+            u.rect == crate::RemoteDesktopRect::new(0, 0, u.size.width, u.size.height)
+        };
+        match event {
+            RemoteDesktopHelperEvent::Frame { frame } => needed(frame.graphics_epoch, true),
+            RemoteDesktopHelperEvent::FrameUpdate { update } => {
+                needed(update.graphics_epoch, base(update))
+            }
+            RemoteDesktopHelperEvent::FrameUpdateBatch { batch } => batch
+                .updates
+                .iter()
+                .any(|u| needed(u.graphics_epoch, base(u))),
+            _ => false,
+        }
+    }
+
     pub fn push(&self, event: RemoteDesktopHelperEvent) -> RemoteDesktopFrameDeliveryDecision {
         let mut displaced = VecDeque::new();
         // Complete updates supersede the queued surface and can transfer their

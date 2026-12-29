@@ -203,7 +203,7 @@ pub fn sftp_sorted_filtered_indices(
         .collect::<Vec<_>>();
     // Sort lightweight indices so the virtual list never owns a duplicate
     // of every file entry merely to preserve the requested presentation.
-    indices.sort_by(|left_index, right_index| {
+    let compare = |left_index: &usize, right_index: &usize| {
         let left = &files[*left_index];
         let right = &files[*right_index];
         if left.file_type == SftpFileType::Directory && right.file_type != SftpFileType::Directory {
@@ -222,7 +222,15 @@ pub fn sftp_sorted_filtered_indices(
             SftpSortDirection::Desc => primary.reverse(),
         };
         directed.then_with(|| compare_sftp_names(&left.name, &right.name, case_sensitive))
-    });
+    };
+    // Native remote listings are normally in display order already. Check actual
+    // names (including case-only ties), not the source kind or directory length.
+    if sort_field != SftpSortField::Name
+        || sort_direction != SftpSortDirection::Asc
+        || !indices.is_sorted_by(|a, b| compare(a, b).is_le())
+    {
+        indices.sort_by(compare);
+    }
     indices
 }
 

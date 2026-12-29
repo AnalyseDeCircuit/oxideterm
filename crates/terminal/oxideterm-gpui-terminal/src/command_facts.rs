@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     fmt,
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
@@ -8,7 +8,7 @@ use std::{
 use indexmap::IndexMap;
 use oxideterm_terminal::{
     TerminalCommandMark, TerminalCommandMarkClosedBy, TerminalCommandMarkConfidence,
-    TerminalCommandMarkDetectionSource, terminal_autosuggest_fuzzy_score,
+    TerminalCommandMarkDetectionSource, folded_autosuggest_score,
 };
 use parking_lot::Mutex;
 use zeroize::Zeroize;
@@ -140,7 +140,11 @@ impl LocalShellHistories {
 
 #[derive(Default)]
 struct TerminalCommandHistoryState {
-    records: Vec<TerminalAutosuggestCommandRecord>,
+    records: VecDeque<TerminalAutosuggestCommandRecord>,
+    index: Option<Arc<[SuggestionSource]>>,
+    // None requires reconciliation (restore, explicit deletes, or failed commit).
+    pending_tail: Option<usize>,
+    evicted: Vec<String>,
     revision: u64,
     persistence: Option<persistence::HistoryBinding>,
     persistent_ids: std::collections::HashSet<String>,
@@ -150,6 +154,48 @@ struct TerminalCommandHistoryState {
     paused: bool,
 }
 
+struct SuggestionSource {
+    command: zeroize::Zeroizing<String>,
+    folded: std::sync::OnceLock<zeroize::Zeroizing<String>>,
+    use_count: usize,
+    last_used_at: u64,
+}
+impl TerminalCommandHistoryState {
+    fn invalidate(&mut self) {
+        self.index = None;
+        self.revision = self.revision.wrapping_add(1);
+    }
+    fn trim(&mut self) {
+        while self.records.len() > MAX_AUTOSUGGEST_RECORDS {
+            let mut old = self.records.pop_front().unwrap();
+            old.command.zeroize();
+            if self.persistent_ids.remove(&old.command_id) && self.pending_tail.is_some() {
+                self.evicted.push(old.command_id);
+            }
+        }
+    }
+    fn suggestions(&mut self) -> Arc<[SuggestionSource]> {
+        self.index
+            .get_or_insert_with(|| {
+                let mut unique = IndexMap::<&str, SuggestionSource>::new();
+                for record in &self.records {
+                    let item = unique
+                        .entry(&record.command)
+                        .or_insert_with(|| SuggestionSource {
+                            command: zeroize::Zeroizing::new(record.command.clone()),
+                            folded: Default::default(),
+                            use_count: 0,
+                            last_used_at: 0,
+                        });
+                    item.use_count += 1;
+                    item.last_used_at = item.last_used_at.max(record.finished_at);
+                }
+                unique.into_values().collect::<Vec<_>>().into()
+            })
+            .clone()
+    }
+}
+
 // The draft belongs to the pane, not the shared (possibly persistent) history.
 // Keep only the last top matches, and erase them with the draft on invalidation.
 #[derive(Default)]
@@ -157,8 +203,26 @@ pub(crate) struct SuggestionCache {
     revision: u64,
     query: String,
     matches: Box<[TerminalAutosuggestCandidate]>,
+    matching: Vec<usize>,
 }
 
+impl SuggestionCache {
+    pub(crate) fn draft_changed(&mut self, next: &str) {
+        if next.len() > self.query.len()
+            && !self.query.is_empty()
+            && next.is_ascii()
+            && next.starts_with(&self.query)
+        {
+            // The original prefix is still part of this live draft. Retain only row indices.
+            for candidate in &mut self.matches {
+                candidate.command.zeroize();
+            }
+            self.matches = Box::default();
+        } else {
+            *self = Self::default();
+        }
+    }
+}
 impl Drop for SuggestionCache {
     fn drop(&mut self) {
         self.query.zeroize();
@@ -188,9 +252,9 @@ impl SharedTerminalCommandHistory {
         let mut pending = pending.state.lock();
         let mut state = self.state.lock();
         state.records.append(&mut pending.records);
-        pending.revision = pending.revision.wrapping_add(1);
-        state.revision = state.revision.wrapping_add(1);
-        trim_autosuggest_records(&mut state.records);
+        pending.invalidate();
+        state.invalidate();
+        state.trim();
     }
 
     pub fn from_commands(commands: Vec<String>) -> Self {
@@ -229,8 +293,8 @@ impl SharedTerminalCommandHistory {
             }
         }
         trim_autosuggest_records(&mut records);
-        state.records = records;
-        state.revision = state.revision.wrapping_add(1);
+        state.records = records.into();
+        state.invalidate();
     }
 
     pub fn same_history(&self, other: &Self) -> bool {
@@ -246,7 +310,7 @@ impl SharedTerminalCommandHistory {
     }
 
     pub fn records(&self) -> Vec<TerminalAutosuggestCommandRecord> {
-        self.state.lock().records.clone()
+        self.state.lock().records.iter().cloned().collect()
     }
 
     pub(crate) fn candidates(
@@ -257,7 +321,8 @@ impl SharedTerminalCommandHistory {
         if !state.is_cursor_at_end {
             return Vec::new();
         }
-        autosuggest_candidates_for_records(&self.state.lock().records, &state.value, limit)
+        let index = self.state.lock().suggestions();
+        ranked_suggestions(&index, &state.value, limit, &mut (0..index.len()).collect())
     }
 
     pub(crate) fn pane_candidates(
@@ -265,20 +330,42 @@ impl SharedTerminalCommandHistory {
         query: &str,
         cache: &mut SuggestionCache,
     ) -> Vec<TerminalAutosuggestCandidate> {
-        let state = self.state.lock();
+        let mut state = self.state.lock();
         if cache.revision != state.revision || cache.query != query {
-            *cache = SuggestionCache {
-                revision: state.revision,
-                query: query.to_owned(),
-                matches: autosuggest_candidates_for_records(
-                    &state.records,
-                    query,
-                    TERMINAL_AUTOSUGGEST_MAX_CANDIDATES,
-                )
-                .into_boxed_slice(),
+            let revision = state.revision;
+            let index = state.suggestions();
+            drop(state);
+            // Unicode lowercasing can change a preceding character (e.g. final sigma).
+            let mut matching = if cache.revision == revision
+                && !cache.query.is_empty()
+                && query.is_ascii()
+                && query.starts_with(&cache.query)
+                && !cache.query.trim().is_empty()
+            {
+                std::mem::take(&mut cache.matching)
+            } else {
+                (0..index.len()).collect()
             };
+            let matches = ranked_suggestions(
+                &index,
+                query,
+                TERMINAL_AUTOSUGGEST_MAX_CANDIDATES,
+                &mut matching,
+            );
+            // A background restore or prune can finish while ranking without the lock.
+            *cache = SuggestionCache {
+                revision,
+                query: query.to_owned(),
+                matches: matches.into(),
+                matching,
+            };
+            if self.state.lock().revision != revision {
+                *cache = SuggestionCache::default();
+                return Vec::new();
+            }
+        } else {
+            drop(state);
         }
-        drop(state);
         cache.matches.to_vec()
     }
 
@@ -304,23 +391,21 @@ impl SharedTerminalCommandHistory {
         let binding = state.persistence.clone();
         if binding.as_ref().is_some_and(|binding| binding.enabled()) {
             state.persistent_ids.insert(id.clone());
+            if let Some(n) = &mut state.pending_tail {
+                *n += 1;
+            }
+        } else {
+            state.pending_tail = None;
         }
-        state.records.push(TerminalAutosuggestCommandRecord {
+        state.records.push_back(TerminalAutosuggestCommandRecord {
             command_id: id,
             command: command.to_string(),
             started_at: now,
             finished_at: now,
         });
-        state.revision = state.revision.wrapping_add(1);
-        trim_autosuggest_records(&mut state.records);
-        if state.persistent_ids.len() > MAX_AUTOSUGGEST_RECORDS {
-            let retained = state
-                .records
-                .iter()
-                .map(|record| record.command_id.clone())
-                .collect::<std::collections::HashSet<_>>();
-            state.persistent_ids.retain(|id| retained.contains(id));
-        }
+        state.invalidate();
+        state.trim();
+
         drop(state);
         if let Some(binding) = binding.filter(|binding| binding.enabled()) {
             binding.changed();
@@ -330,6 +415,7 @@ impl SharedTerminalCommandHistory {
 
     pub fn remove(&self, command: &str) -> bool {
         let mut state = self.state.lock();
+        state.pending_tail = None;
         let previous_len = state.records.len();
         let removed_ids = state
             .records
@@ -354,7 +440,7 @@ impl SharedTerminalCommandHistory {
         let binding = state.persistence.clone();
         let changed = state.records.len() != previous_len;
         if changed {
-            state.revision = state.revision.wrapping_add(1);
+            state.invalidate();
         }
         drop(state);
         if let Some(binding) = binding {
@@ -369,7 +455,8 @@ impl SharedTerminalCommandHistory {
             record.command.zeroize();
         }
         state.records.clear();
-        state.revision = state.revision.wrapping_add(1);
+        state.pending_tail = None;
+        state.invalidate();
         state.persistent_ids.clear();
         state.restore_cleared = true;
         let binding = state.persistence.clone();
@@ -962,45 +1049,49 @@ fn transient_literal_query(command: &str) -> Option<TransientLiteralQuery> {
     None
 }
 
-fn autosuggest_candidates_for_records(
-    records: &[TerminalAutosuggestCommandRecord],
+fn ranked_suggestions(
+    index: &[SuggestionSource],
     query: &str,
     limit: usize,
+    matching: &mut Vec<usize>,
 ) -> Vec<TerminalAutosuggestCandidate> {
     if query.trim().is_empty() || limit == 0 {
         return Vec::new();
     }
-
     struct Match<'a> {
         command: &'a str,
         score: f64,
         use_count: usize,
         last_used_at: u64,
     }
-    let mut candidates_by_command = HashMap::<&str, Match<'_>>::new();
-    for record in records {
-        if record.command == query {
-            continue;
-        }
-        let candidate = match candidates_by_command.entry(&record.command) {
-            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                let score = terminal_autosuggest_fuzzy_score(&record.command, query);
-                if score <= 0.0 {
-                    continue;
-                }
-                entry.insert(Match {
-                    command: &record.command,
-                    score,
-                    use_count: 0,
-                    last_used_at: record.finished_at,
-                })
-            }
+    let folded = zeroize::Zeroizing::new(query.to_lowercase());
+    let mut candidates = Vec::new();
+    matching.retain(|&i| {
+        let item = &index[i];
+        let command = item.command.as_str();
+        let score = if command.starts_with(query) {
+            1000. + query.len() as f64 * 8.
+        } else {
+            folded_autosuggest_score(
+                item.folded
+                    .get_or_init(|| zeroize::Zeroizing::new(command.to_lowercase())),
+                &folded,
+                query.len(),
+            )
         };
-        candidate.use_count = candidate.use_count.saturating_add(1);
-        candidate.last_used_at = candidate.last_used_at.max(record.finished_at);
-    }
-
+        if score <= 0. {
+            return false;
+        }
+        if command != query {
+            candidates.push(Match {
+                command,
+                score,
+                use_count: item.use_count,
+                last_used_at: item.last_used_at,
+            });
+        }
+        true
+    });
     let compare = |left: &Match<'_>, right: &Match<'_>| {
         right
             .score
@@ -1009,7 +1100,6 @@ fn autosuggest_candidates_for_records(
             .then_with(|| right.last_used_at.cmp(&left.last_used_at))
             .then_with(|| left.command.cmp(right.command))
     };
-    let mut candidates = candidates_by_command.into_values().collect::<Vec<_>>();
     if candidates.len() > limit {
         candidates.select_nth_unstable_by(limit - 1, compare);
         candidates.truncate(limit);
@@ -1534,6 +1624,14 @@ mod tests {
             ["gts-tool", "GTS-cache", "echo gts", "git status"]
         );
         assert_eq!(candidates[3].use_count, 2);
+        let mut cache = SuggestionCache::default();
+        history.pane_candidates("g", &mut cache);
+        cache.draft_changed("gt");
+        history.pane_candidates("gt", &mut cache);
+        cache.draft_changed("gts");
+        assert!(history.pane_candidates("gts", &mut cache) == candidates);
+        history.remove("git status");
+        assert_eq!(history.pane_candidates("gts", &mut cache).len(), 3);
         assert_eq!(
             history
                 .candidates(&state, 2)

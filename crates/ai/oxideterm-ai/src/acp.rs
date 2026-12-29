@@ -1116,6 +1116,34 @@ pub async fn with_acp_agent_runtime_events<R>(
     event_tx: AcpClientEventSender,
     op: impl AsyncFnOnce(AcpAgentRuntime) -> Result<R, agent_client_protocol::Error>,
 ) -> Result<R, agent_client_protocol::Error> {
+    with_event_sink(
+        transport,
+        client_version,
+        policy,
+        ClientSink::Channel(event_tx),
+        op,
+    )
+    .await
+}
+
+#[derive(Clone)]
+enum ClientSink {
+    Channel(AcpClientEventSender),
+    Managed {
+        sender: mpsc::UnboundedSender<AcpManagedEvent>,
+        agent_id: String,
+        connection_id: u64,
+        capacity: std::sync::Arc<tokio::sync::Semaphore>,
+    },
+}
+
+async fn with_event_sink<R>(
+    transport: impl ConnectTo<Client> + 'static,
+    client_version: String,
+    policy: AcpHostCapabilityPolicy,
+    event_tx: ClientSink,
+    op: impl AsyncFnOnce(AcpAgentRuntime) -> Result<R, agent_client_protocol::Error>,
+) -> Result<R, agent_client_protocol::Error> {
     let session_update_tx = event_tx.clone();
     let request_permission_tx = event_tx.clone();
     let cursor_question_tx = event_tx.clone();
@@ -1165,6 +1193,7 @@ pub async fn with_acp_agent_runtime_events<R>(
                     &session_update_tx,
                     AcpClientEvent::SessionUpdate(notification),
                 )
+                .await
             },
             agent_client_protocol::on_receive_notification!(),
         )
@@ -1200,6 +1229,7 @@ pub async fn with_acp_agent_runtime_events<R>(
                     &complete_elicitation_tx,
                     AcpClientEvent::CompleteElicitation(notification),
                 )
+                .await
             },
             agent_client_protocol::on_receive_notification!(),
         )
@@ -1678,24 +1708,45 @@ fn ensure_negotiated(
     }
 }
 
-fn send_client_event(
-    event_tx: &AcpClientEventSender,
+async fn send_client_event(
+    event_tx: &ClientSink,
     event: AcpClientEvent,
 ) -> Result<(), agent_client_protocol::Error> {
-    event_tx.send(event).map_err(|_| {
-        agent_client_protocol::util::internal_error("ACP client event receiver closed")
-    })
+    let closed = || agent_client_protocol::util::internal_error("ACP client event receiver closed");
+    match event_tx {
+        ClientSink::Channel(tx) => tx.send(event).map_err(|_| closed()),
+        ClientSink::Managed {
+            sender,
+            agent_id,
+            connection_id,
+            capacity,
+        } => {
+            // Backpressure belongs before the manager queue, not after an unbounded relay.
+            let permit = tokio::select! {
+                permit=capacity.clone().acquire_owned()=>permit.map_err(|_|closed())?,
+                _=sender.closed()=>return Err(closed()),
+            };
+            sender
+                .send(AcpManagedEvent::Client {
+                    agent_id: agent_id.clone(),
+                    connection_id: *connection_id,
+                    event,
+                    permit: Some(permit),
+                })
+                .map_err(|_| closed())
+        }
+    }
 }
 
 async fn forward_client_request<T>(
-    event_tx: &AcpClientEventSender,
+    event_tx: &ClientSink,
     build_event: impl FnOnce(AcpClientResponseSender<T>) -> AcpClientEvent,
 ) -> Result<T, agent_client_protocol::Error>
 where
     T: Send + 'static,
 {
     let (response_tx, response_rx) = oneshot::channel();
-    send_client_event(event_tx, build_event(response_tx))?;
+    send_client_event(event_tx, build_event(response_tx)).await?;
     response_rx
         .await
         .map_err(|_| agent_client_protocol::util::internal_error("ACP client response dropped"))?
@@ -2458,6 +2509,23 @@ mod tests {
         assert_eq!(
             acp_session_notification_to_ai_stream_events(&thinking),
             vec![AiStreamEvent::Thinking("thinking".to_string())]
+        );
+        let managed = |notification, connection_id| AcpManagedEvent::Client {
+            agent_id: "local".into(),
+            connection_id,
+            event: AcpClientEvent::SessionUpdate(notification),
+            permit: None,
+        };
+        let mut first = managed(content.clone(), 1);
+        assert!(!first.merge_text(&managed(thinking, 1)));
+        assert!(!first.merge_text(&managed(content.clone(), 2)));
+        assert!(first.merge_text(&managed(content, 1)));
+        let AcpManagedEvent::Client { event, .. } = first else {
+            unreachable!()
+        };
+        assert_eq!(
+            acp_client_event_to_ai_stream_events(event),
+            vec![AiStreamEvent::Content("hellohello".into())]
         );
     }
 

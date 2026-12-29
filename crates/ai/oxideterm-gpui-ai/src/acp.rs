@@ -270,11 +270,30 @@ impl<Terminal: Clone + 'static> AcpWorkspaceEntity<Terminal> {
             oxideterm_ai::AcpConnectionManager::new(oxideterm_environment::app_version(), event_tx);
         cx.spawn(async move |weak, cx| {
             while let Some(event) = event_rx.recv().await {
+                const BUDGET: usize = 64;
+                let mut batch = vec![event];
+                for _ in 1..BUDGET {
+                    let Ok(next) = event_rx.try_recv() else {
+                        break;
+                    };
+                    if !batch.last_mut().unwrap().merge_text(&next) {
+                        batch.push(next);
+                    }
+                }
                 if weak
-                    .update(cx, |entity, cx| entity.receive_event(event, cx))
+                    .update(cx, |entity, cx| {
+                        for event in batch {
+                            entity.receive_event(event, cx);
+                        }
+                    })
                     .is_err()
                 {
                     break;
+                }
+                if !event_rx.is_empty() {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(1))
+                        .await;
                 }
             }
         })
@@ -1030,8 +1049,10 @@ impl<Terminal: Clone + 'static> AcpWorkspaceEntity<Terminal> {
         {
             self.turn_routes.remove(turn_id);
         }
-        cx.emit(AcpWorkspaceEvent::DeliveriesReady);
-        cx.notify();
+        if self.deliveries.len() == 1 {
+            cx.emit(AcpWorkspaceEvent::DeliveriesReady);
+            cx.notify();
+        }
     }
 
     fn apply_session_update(
@@ -1280,7 +1301,7 @@ mod tests {
                 "sessionId":"s2", "update":{"sessionUpdate":"tool_call","toolCallId":"call","title":"Need input","status":"in_progress"}
             })).unwrap();
             entity.receive_event(oxideterm_ai::AcpManagedEvent::Client {
-                agent_id: "cursor".into(), connection_id: 1,
+                agent_id: "cursor".into(), connection_id: 1,permit:None,
                 event: oxideterm_ai::AcpClientEvent::SessionUpdate(notification),
             }, cx);
             assert_eq!(

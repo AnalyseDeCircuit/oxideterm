@@ -284,6 +284,8 @@ impl SqliteWorkbenchEntity {
             stopped: false,
             schema,
             columns_loaded: false,
+            schema_epoch: 0,
+            pending_expansions: Default::default(),
             pragma: Some(pragma),
             tree_visible: true,
             tree_filter_field,
@@ -355,9 +357,13 @@ impl SqliteWorkbenchEntity {
 
     pub fn toggle_table_columns(&mut self, tab_id: TabId, table: &str, cx: &mut Context<Self>) {
         if let Some(session) = self.sessions.get_mut(&tab_id) {
-            if !session.expanded_tables.remove(table) {
+            session.schema_epoch += 1;
+            if session.expanded_tables.remove(table) {
+                session.pending_expansions.remove(table);
+            } else {
                 session.expanded_tables.insert(table.to_string());
-                self.ensure_columns(tab_id, None, cx);
+                session.pending_expansions.insert(table.to_string());
+                self.load_expanded_columns(tab_id, cx);
             }
             cx.notify();
         }
@@ -581,6 +587,7 @@ impl SqliteWorkbenchEntity {
                 _editor_observer: editor_observer,
                 completion: None,
                 completion_index: 0,
+                completion_location: None,
                 result_mode: QueryResultViewMode::Result,
                 result: None,
                 result_grid,
@@ -876,37 +883,39 @@ impl SqliteWorkbenchEntity {
         explicit: bool,
         cx: &mut Context<Self>,
     ) {
-        self.ensure_columns(tab_id, Some((inner_id, explicit)), cx);
-        let editor_state = self
-            .sessions
-            .get(&tab_id)
-            .and_then(|s| s.tabs.iter().find(|t| t.id == inner_id))
-            .and_then(|t| match &t.kind {
-                InnerTabKind::Query(q) => {
-                    let editor = q.editor.read(cx);
-                    let text: String = editor.buffer().text_snapshot().to_string();
-                    let cursor: usize = editor.cursor().selection().head.0;
-                    Some((text, cursor))
-                }
-                _ => None,
-            });
-        let Some((text, cursor)) = editor_state else {
+        let Some(session) = self.sessions.get_mut(&tab_id) else {
             return;
         };
-        if let Some(session) = self.sessions.get_mut(&tab_id) {
-            let next = complete_sql(&text, cursor, &session.schema, explicit, 12);
-            if let Some(InnerTab {
-                kind: InnerTabKind::Query(query),
-                ..
-            }) = session.tabs.iter_mut().find(|t| t.id == inner_id)
-            {
-                let changed = query.completion != next;
-                query.completion = next;
-                query.completion_index = 0;
-                if changed || explicit {
-                    cx.notify();
-                }
-            }
+        let Some(InnerTab {
+            kind: InnerTabKind::Query(query),
+            ..
+        }) = session.tabs.iter_mut().find(|t| t.id == inner_id)
+        else {
+            return;
+        };
+        let editor = query.editor.read(cx);
+        let cursor = editor.cursor().selection().head.0;
+        let stamp = (editor.buffer().version(), cursor, session.schema_epoch);
+        if !explicit && query.completion_location == Some(stamp) {
+            return;
+        }
+        let text = editor.buffer().text_snapshot();
+        let needs_columns = explicit
+            || text
+                .as_bytes()
+                .get(..cursor)
+                .and_then(|b| b.last())
+                .is_some_and(|b| b.is_ascii_alphanumeric() || matches!(*b, b'_' | b'.' | b'$'));
+        let next = complete_sql(&text, cursor, &session.schema, explicit, 12);
+        query.completion_location = Some(stamp);
+        let changed = query.completion != next;
+        query.completion = next;
+        query.completion_index = 0;
+        if changed || explicit {
+            cx.notify();
+        }
+        if needs_columns {
+            self.ensure_columns(tab_id, Some((inner_id, explicit)), cx);
         }
     }
 
@@ -1266,6 +1275,7 @@ impl SqliteWorkbenchEntity {
                 new_value.clone(),
             );
             if let Some(sel_mut) = session.selected_cell.as_mut() {
+                sel_mut.formatted.get_mut().take();
                 sel_mut.value = new_value;
             }
             self.refresh_table_grid_snapshot(tab_id, inner_id, cx);
@@ -1466,6 +1476,7 @@ impl SqliteWorkbenchEntity {
                             .as_ref()
                             .is_some_and(|key| key.editable(&column_name));
                     Some(SelectedCellInfo {
+                        formatted: Default::default(),
                         inner_tab_id: inner_id,
                         row_index: row,
                         col_index: col,
@@ -1494,6 +1505,7 @@ impl SqliteWorkbenchEntity {
                             if (sel.inner_tab_id, sel.row_index, sel.col_index)
                                 == (inner_id, row, col)
                             {
+                                sel.formatted.get_mut().take();
                                 sel.value = value;
                                 Some(s.inspector_edit_field.clone())
                             } else {
@@ -1545,6 +1557,7 @@ impl SqliteWorkbenchEntity {
                     let column_name = result.columns.get(col)?.clone();
                     let column_type = result.column_types.get(col).cloned().flatten();
                     Some(SelectedCellInfo {
+                        formatted: Default::default(),
                         inner_tab_id: inner_id,
                         row_index: row,
                         col_index: col,

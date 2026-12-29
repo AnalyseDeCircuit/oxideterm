@@ -2663,7 +2663,6 @@ impl TerminalPane {
     }
 
     fn suggestion_draft_changed(&mut self) {
-        self.suggestion_cache = Default::default();
         self.autosuggest_selected_index = None;
         self.autosuggest_dismissed_query = None;
         if !self.preferences.autosuggest_enabled
@@ -2671,9 +2670,13 @@ impl TerminalPane {
             || self.input_tracker.value.is_empty()
             || self.input_tracker.cursor_index != self.input_tracker.value.len()
         {
-            self.suggestion_popup = SuggestionPopup::Hidden;
-        } else if !matches!(self.suggestion_popup, SuggestionPopup::Open) {
-            self.suggestion_popup = SuggestionPopup::Pending;
+            self.close_suggestion_popup();
+        } else {
+            self.suggestion_cache
+                .draft_changed(&self.input_tracker.value);
+            if !matches!(self.suggestion_popup, SuggestionPopup::Open) {
+                self.suggestion_popup = SuggestionPopup::Pending;
+            }
         }
     }
 

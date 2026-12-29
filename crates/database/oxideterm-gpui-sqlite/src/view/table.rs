@@ -578,7 +578,9 @@ impl SqliteWorkbenchView {
                             .font_family(mono_font.clone())
                             .text_size(px(tokens.metrics.ui_text_2xs))
                             .text_color(rgb(theme.text))
-                            .child(table.pending_edits.preview_sql(&table.table_name)),
+                            .child(gpui::SharedString::from(
+                                table.pending_edits.shared_preview(&table.table_name),
+                            )),
                     );
                 }
             }

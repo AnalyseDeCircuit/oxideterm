@@ -204,18 +204,7 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn persist_sidebar_settings_store(&mut self, cx: &mut Context<Self>) {
-        if self.settings_store.save().is_ok() {
-            // Internal writes advance the Entity-owned watcher before its next tick.
-            self.settings_workspace.update(cx, |settings, _cx| {
-                settings.acknowledge_external_store_state()
-            });
-        } else {
-            self.push_ai_settings_toast(
-                self.i18n.t("sidebar.actions.save_failed"),
-                TerminalNoticeVariant::Warning,
-                cx,
-            );
-        }
+        self.schedule_layout_save(false, cx);
     }
 
     pub(in crate::workspace) fn ai_sidebar_visible(&self) -> bool {

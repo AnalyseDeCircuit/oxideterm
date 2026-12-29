@@ -60,6 +60,7 @@ pub struct SqliteWorkbenchView {
     pub(crate) query_editor_height: f32,
     pub(crate) structure_detail_height: f32,
     pub(crate) active_drag: Option<WorkbenchDrag>,
+    tree_cache: std::cell::RefCell<tree::TreeCache>,
     _observer: Subscription,
 }
 
@@ -100,6 +101,7 @@ impl SqliteWorkbenchView {
             query_editor_height: SQLITE_QUERY_EDITOR_DEFAULT_HEIGHT,
             structure_detail_height: SQLITE_STRUCTURE_DETAIL_DEFAULT_HEIGHT,
             active_drag: None,
+            tree_cache: Default::default(),
             _observer: observer,
         }
     }
@@ -811,7 +813,11 @@ impl Render for SqliteWorkbenchView {
             "sqlite-object-tree-drawer",
             self.tree_width,
             DrawerEdge::Left,
-            self.render_object_tree(session, &tokens, &i18n, &mono_font, has_background, cx),
+            if self.tree_motion.retains_content() {
+                self.render_object_tree(session, &tokens, &i18n, &mono_font, has_background, cx)
+            } else {
+                div().into_any_element()
+            },
         );
         let tab_strip = self.render_inner_tab_strip(session, &tokens, has_background, cx);
         let active_inner_id = session.active_inner_tab.unwrap_or(0);
@@ -860,7 +866,11 @@ impl Render for SqliteWorkbenchView {
             "sqlite-inspector-drawer",
             self.inspector_width,
             DrawerEdge::Right,
-            self.render_inspector(session, &tokens, &i18n, &mono_font, has_background, cx),
+            if self.inspector_motion.retains_content() {
+                self.render_inspector(session, &tokens, &i18n, &mono_font, has_background, cx)
+            } else {
+                div().into_any_element()
+            },
         );
         let status_bar = self.render_status_bar(session, &tokens, &mono_font, has_background, cx);
 

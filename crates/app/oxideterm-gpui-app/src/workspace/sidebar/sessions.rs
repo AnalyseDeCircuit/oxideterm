@@ -565,18 +565,39 @@ impl WorkspaceApp {
             return;
         }
         let host = self.tab_host.read(cx);
+        let mut by_terminal: std::collections::HashMap<_, _> = plugins
+            .connections
+            .sessions
+            .values()
+            .filter_map(|session| {
+                session
+                    .terminal
+                    .as_ref()
+                    .map(|term| (Arc::as_ptr(term), None))
+            })
+            .collect();
+        let mut remaining = by_terminal.len();
+        for (pane_id, pane) in host.panes() {
+            if remaining == 0 {
+                break;
+            }
+            if let Some(slot) = by_terminal.get_mut(&Arc::as_ptr(&pane.read(cx).shared_session()))
+                && slot.is_none()
+                && let Some(session) = host.terminal_session_id_for_pane(*pane_id)
+            {
+                *slot = Some(session);
+                remaining -= 1;
+            }
+        }
         let mut entries: Vec<_> = plugins
             .connections
             .sessions
             .iter()
             .map(|(instance_id, session)| {
-                let terminal = session.terminal.as_ref().and_then(|shared| {
-                    host.panes().iter().find_map(|(pane_id, pane)| {
-                        Arc::ptr_eq(&pane.read(cx).shared_session(), shared)
-                            .then(|| self.session_id_for_pane(*pane_id, cx))
-                            .flatten()
-                    })
-                });
+                let terminal = session
+                    .terminal
+                    .as_ref()
+                    .and_then(|shared| by_terminal.get(&Arc::as_ptr(shared)).copied().flatten());
                 let title = if session.title.is_empty() {
                     session
                         .definition
@@ -605,63 +626,64 @@ impl WorkspaceApp {
                 (title, session.parent_node_id.clone(), plugin_session)
             })
             .collect();
-        entries.sort_by(|left, right| {
-            left.0
-                .to_lowercase()
-                .cmp(&right.0.to_lowercase())
-                .then_with(|| left.2.instance_id.cmp(&right.2.instance_id))
+        entries.sort_by_cached_key(|(title, _, session)| {
+            (title.to_lowercase(), session.instance_id.clone())
         });
-
-        let mut nested = Vec::new();
-        let mut root_level = Vec::new();
-        for (title, parent_node_id, plugin_session) in entries {
-            if let Some(parent_id) = parent_node_id
-                && rows.iter().any(|row| row.node_id == parent_id)
-            {
-                nested.push((parent_id, title, plugin_session));
+        let known = rows
+            .iter()
+            .map(|r| r.node_id.clone())
+            .collect::<std::collections::HashSet<_>>();
+        let mut nested = std::collections::HashMap::<_, Vec<_>>::new();
+        let mut roots = Vec::new();
+        for (title, parent, session) in entries {
+            if let Some(id) = parent.filter(|id| known.contains(id)) {
+                nested.entry(id).or_default().push((title, session));
             } else {
-                root_level.push(ActiveSessionSidebarRow::plugin(
-                    title,
-                    None,
-                    0,
-                    plugin_session,
-                ));
+                roots.push(ActiveSessionSidebarRow::plugin(title, None, 0, session));
             }
         }
-
-        // Insert SSH-hosted plugin sessions immediately after their parent SSH subtree
-        // so tree rails and depth align with jump-host descendants.
-        for (parent_id, title, plugin_session) in nested {
-            let Some(parent_idx) = rows.iter().position(|row| row.node_id == parent_id) else {
-                root_level.push(ActiveSessionSidebarRow::plugin(
-                    title,
-                    None,
-                    0,
-                    plugin_session,
-                ));
-                continue;
-            };
-            let parent_depth = rows[parent_idx].depth;
-            rows[parent_idx].has_children = true;
-            let mut insert_at = parent_idx + 1;
-            while insert_at < rows.len() && rows[insert_at].depth > parent_depth {
-                if rows[insert_at].parent_id.as_ref() == Some(&parent_id) {
-                    rows[insert_at].is_last = false;
+        // Descendants precede their parent's plugin children, even for jump chains.
+        if !nested.is_empty() {
+            let original = std::mem::take(rows);
+            rows.reserve(original.len() + plugins.connections.sessions.len());
+            let mut ends = Vec::<(usize, NodeId)>::new();
+            let parents = nested
+                .keys()
+                .cloned()
+                .collect::<std::collections::HashSet<_>>();
+            let mut flush = |depth: usize,
+                             rows: &mut Vec<ActiveSessionSidebarRow>,
+                             ends: &mut Vec<(usize, NodeId)>| {
+                while ends.last().is_some_and(|(level, _)| *level >= depth) {
+                    let (level, id) = ends.pop().unwrap();
+                    let children = nested.remove(&id).unwrap();
+                    let count = children.len();
+                    for (i, (title, session)) in children.into_iter().enumerate() {
+                        let mut child = ActiveSessionSidebarRow::plugin(
+                            title,
+                            Some(id.clone()),
+                            level + 1,
+                            session,
+                        );
+                        child.is_last = i + 1 == count;
+                        rows.push(child);
+                    }
                 }
-                insert_at += 1;
+            };
+            for mut row in original {
+                flush(row.depth, rows, &mut ends);
+                if row.parent_id.as_ref().is_some_and(|p| parents.contains(p)) {
+                    row.is_last = false;
+                }
+                if parents.contains(&row.node_id) {
+                    row.has_children = true;
+                    ends.push((row.depth, row.node_id.clone()));
+                }
+                rows.push(row);
             }
-            rows.insert(
-                insert_at,
-                ActiveSessionSidebarRow::plugin(
-                    title,
-                    Some(parent_id),
-                    parent_depth + 1,
-                    plugin_session,
-                ),
-            );
+            flush(0, rows, &mut ends);
         }
-
-        rows.extend(root_level);
+        rows.extend(roots);
     }
 
     pub(in crate::workspace) fn toggle_active_session_sidebar_view(

@@ -383,9 +383,13 @@ impl WorkspaceApp {
             .map(|tab| self.tab_display_title(tab))
             .unwrap_or_else(|| "OxideTerm".to_string());
         // Keep Entity borrows out of window rendering callbacks.
-        let active_tab_projection = self
-            .active_tab(cx)
-            .map(|tab| (tab.id, tab.kind.clone(), tab.root_pane.clone()));
+        let active_tab_projection = self.active_tab(cx).map(|tab| {
+            (
+                tab.id,
+                tab.kind.clone(),
+                tab.root_pane.as_ref().map(|root| host.render_tree(root)),
+            )
+        });
         window.set_window_title(&SharedString::from(title));
         let vibrancy_mode =
             effective_vibrancy_mode(self.settings_store.settings(), &self.render_policy);

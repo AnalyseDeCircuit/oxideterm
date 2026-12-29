@@ -184,6 +184,10 @@ impl SidebarMotion {
         }
     }
 
+    pub fn retains_content(&self) -> bool {
+        self.target > 0. || self.current.get().abs() > 0.1
+    }
+
     pub fn retarget(&mut self, width: f32) {
         if self.target == width {
             return;

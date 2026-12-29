@@ -381,6 +381,7 @@ impl IdeSurface {
         if !self.ensure_remote_actions_ready(cx) {
             return;
         }
+        self.invalidate_quick_index();
         let key = directory.stable_key();
         if expand {
             self.expand_after_load.insert(key.clone());
@@ -417,6 +418,7 @@ impl IdeSurface {
                 let retry = this.watch_reload.remove(&key).then(|| directory.clone());
                 match result {
                     Ok(children) => {
+                        this.invalidate_quick_index();
                         if expand {
                             let _ = this.workspace.set_tree_expanded(&directory, true);
                         }

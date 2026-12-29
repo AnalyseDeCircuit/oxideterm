@@ -129,11 +129,13 @@ pub fn result_set_to_snapshot(
         })
         .collect();
 
+    let lookup = pending.map(PendingEditBatch::grid_lookup);
     let mut rows = Vec::with_capacity(result.rows.len());
     let mut row_keys = Vec::with_capacity(result.rows.len());
     for (row_idx, raw_row) in result.rows.iter().enumerate() {
         let identity = result.identities.get(row_idx).and_then(|k| k.as_deref());
-        let is_deleted = identity.is_some_and(|id| pending.is_some_and(|p| p.deleted(id)));
+        let edit = identity.and_then(|key| lookup.as_ref().and_then(|find| find(key)));
+        let is_deleted = edit.is_some_and(|(deleted, _)| deleted);
         let mut cells = Vec::with_capacity(raw_row.len());
         for (col_idx, raw_val) in raw_row.iter().enumerate() {
             let col_name = result
@@ -142,8 +144,7 @@ pub fn result_set_to_snapshot(
                 .map(String::as_str)
                 .unwrap_or("");
             let decl_type = result.column_types.get(col_idx).and_then(|t| t.as_deref());
-            let changed =
-                identity.and_then(|key| pending.and_then(|p| p.update_for(key, col_name)));
+            let changed = edit.and_then(|(_, changes)| changes.get(col_name));
             let mut cell = sqlite_value_to_grid_cell(changed.unwrap_or(raw_val), decl_type);
             if is_deleted {
                 cell.display = format!("[DEL] {}", cell.display).into();

@@ -129,7 +129,7 @@ pub(crate) fn write_remote_desktop_request_batch(
     write_remote_desktop_request_batch_from_first(writer, request_rx, first_request, pacing)
 }
 
-fn write_remote_desktop_request_batch_from_first(
+pub(crate) fn write_remote_desktop_request_batch_from_first(
     writer: &mut impl Write,
     request_rx: &mpsc::Receiver<RemoteDesktopHelperRequest>,
     first_request: RemoteDesktopHelperRequest,

@@ -10,6 +10,7 @@ const RECORDING_ELAPSED_TICK_INTERVAL: Duration = Duration::from_millis(530);
 /// Owns workspace-wide tab identity, terminal mounts, navigation, and close lifecycle.
 pub(in crate::workspace) struct WorkspaceTabHostEntity {
     layout: TabLayout<TabAffinity, TabMount>,
+    render_tree: std::cell::RefCell<Option<Arc<PaneNode>>>,
     pub(super) standalone_surface_revision: u64,
     pub(super) closing_batch: bool,
     pub(super) synced_main_tabs: [Option<TabId>; 2],
@@ -173,9 +174,22 @@ impl std::ops::DerefMut for WorkspaceTabHostEntity {
     }
 }
 impl WorkspaceTabHostEntity {
+    pub(in crate::workspace) fn render_tree(&self, node: &PaneNode) -> Arc<PaneNode> {
+        let mut cached = self.render_tree.borrow_mut();
+        if let Some(tree) = cached.as_ref()
+            && tree.as_ref() == node
+        {
+            return tree.clone();
+        }
+        let tree = Arc::new(node.clone());
+        *cached = Some(tree.clone());
+        tree
+    }
+
     pub(in crate::workspace) fn new() -> Self {
         Self {
             layout: TabLayout::default(),
+            render_tree: Default::default(),
             standalone_surface_revision: 0,
             closing_batch: false,
             synced_main_tabs: [None; 2],

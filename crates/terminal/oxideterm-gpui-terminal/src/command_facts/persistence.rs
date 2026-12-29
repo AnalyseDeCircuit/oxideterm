@@ -341,7 +341,7 @@ fn forget_pruned(store: &StoreState, removed: Vec<(String, String)>) {
                 }
             });
             state.persistent_ids.retain(|id| !ids.contains(id));
-            state.revision = state.revision.wrapping_add(1);
+            state.invalidate();
         }
     }
 }
@@ -352,7 +352,9 @@ fn clear_scope_history(history: &SharedTerminalCommandHistory) {
         record.command.zeroize();
     }
     state.records.clear();
-    state.revision = state.revision.wrapping_add(1);
+    state.pending_tail = None;
+    state.evicted.clear();
+    state.invalidate();
     state.persistent_ids.clear();
     for mut command in state.removed_before_restore.drain() {
         command.zeroize();
@@ -477,8 +479,8 @@ fn restore_scope(
             && !state.persistent_ids.contains(&record.command_id)
         {
             state.persistent_ids.insert(record.command_id.clone());
-            state.records.push(record);
-            state.revision = state.revision.wrapping_add(1);
+            state.records.push_back(record);
+            state.invalidate();
         } else {
             record.command.zeroize();
         }
@@ -490,9 +492,12 @@ fn restore_scope(
         if state.restored {
             return;
         }
-        state.records.sort_by_key(|record| record.finished_at);
-        super::trim_autosuggest_records(&mut state.records);
-        state.revision = state.revision.wrapping_add(1);
+        state
+            .records
+            .make_contiguous()
+            .sort_by_key(|record| record.finished_at);
+        state.trim();
+        state.invalidate();
         state.restored = true;
         for mut command in state.removed_before_restore.drain() {
             command.zeroize();
@@ -513,15 +518,16 @@ fn restore_scope(
     Ok(())
 }
 
-fn save_dirty(db: &mut Connection, store: &StoreState) -> rusqlite::Result<()> {
+fn save_dirty(db: &mut Connection, store: &StoreState) -> rusqlite::Result<bool> {
     let scopes = std::mem::take(&mut *store.dirty.lock());
     let removed_scope_prefixes = {
         let mut registry = store.registry.lock();
         std::mem::take(&mut registry.removed_scope_prefixes)
     };
     if scopes.is_empty() && removed_scope_prefixes.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
+    let mut attempted = Vec::new();
     let result = (|| {
         let tx = db.transaction()?;
         for prefix in &removed_scope_prefixes {
@@ -539,8 +545,8 @@ fn save_dirty(db: &mut Connection, store: &StoreState) -> rusqlite::Result<()> {
                 };
                 (entry.label.clone(), entry.history.clone())
             };
-            let records = {
-                let state = history.state.lock();
+            let (records, incremental, evicted) = {
+                let mut state = history.state.lock();
                 if !state.restored {
                     // A pane opened after the worker took its restore snapshot. Never
                     // reconcile an incomplete set of IDs against persisted commands.
@@ -548,9 +554,15 @@ fn save_dirty(db: &mut Connection, store: &StoreState) -> rusqlite::Result<()> {
                     store.try_wake_existing();
                     continue;
                 }
-                state
+                let tail = state.pending_tail.replace(0);
+                let evicted = std::mem::take(&mut state.evicted);
+                let start = state
                     .records
-                    .iter()
+                    .len()
+                    .saturating_sub(tail.unwrap_or(usize::MAX));
+                let records = state
+                    .records
+                    .range(start..)
                     .filter(|record| state.persistent_ids.contains(&record.command_id))
                     .map(|record| {
                         (
@@ -560,8 +572,31 @@ fn save_dirty(db: &mut Connection, store: &StoreState) -> rusqlite::Result<()> {
                             record.finished_at,
                         )
                     })
-                    .collect::<Vec<_>>()
+                    .collect::<Vec<_>>();
+                (records, tail.is_some(), evicted)
             };
+            attempted.push(history);
+            if incremental {
+                for id in evicted {
+                    tx.execute(
+                        "DELETE FROM commands WHERE scope = ?1 AND id = ?2",
+                        params![scope, id],
+                    )?;
+                }
+                let mut insert =
+                    tx.prepare_cached("INSERT INTO commands VALUES (?1, ?2, ?3, ?4, ?5, ?6)")?;
+                for (id, command, started_at, finished_at) in &records {
+                    insert.execute(params![
+                        scope,
+                        id,
+                        label,
+                        command.as_str(),
+                        started_at,
+                        finished_at
+                    ])?;
+                }
+                continue;
+            }
             // Compare IDs in the worker so unchanged history is not rewritten for each command.
             let existing = tx
                 .prepare("SELECT id FROM commands WHERE scope = ?1")?
@@ -589,9 +624,13 @@ fn save_dirty(db: &mut Connection, store: &StoreState) -> rusqlite::Result<()> {
         let removed = prune(&tx, *store.retention_days.lock())?;
         tx.commit()?;
         forget_pruned(store, removed);
-        Ok(())
+        Ok(true)
     })();
     if result.is_err() {
+        // Failed transactions must reconcile even if new commands arrived during the write.
+        for history in attempted {
+            history.state.lock().pending_tail = None;
+        }
         store.dirty.lock().extend(scopes);
         store
             .registry
@@ -635,9 +674,10 @@ fn run_worker(path: PathBuf, store: Arc<StoreState>, wake: mpsc::Receiver<()>) {
                     }
                 }
                 restore(db, &store)?;
-                save_dirty(db, &store)?;
-                let removed = prune(db, *store.retention_days.lock())?;
-                forget_pruned(&store, removed);
+                if !save_dirty(db, &store)? {
+                    let removed = prune(db, *store.retention_days.lock())?;
+                    forget_pruned(&store, removed);
+                }
             }
             Ok(())
         })();

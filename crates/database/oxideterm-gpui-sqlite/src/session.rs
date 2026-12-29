@@ -88,6 +88,7 @@ pub enum InspectorFormat {
 
 #[derive(Clone, Debug)]
 pub struct SelectedCellInfo {
+    pub(crate) formatted: std::cell::RefCell<Option<(InspectorFormat, gpui::SharedString)>>,
     pub inner_tab_id: u64,
     pub row_index: usize,
     pub col_index: usize,
@@ -132,6 +133,7 @@ pub struct QueryTabState {
     pub _editor_observer: Subscription,
     pub completion: Option<SqlCompletionResult>,
     pub completion_index: usize,
+    pub(crate) completion_location: Option<(u64, usize, u64)>,
     pub result_mode: QueryResultViewMode,
     pub result: Option<Arc<SqliteResultSet>>,
     pub result_grid: Entity<DataGridView>,
@@ -174,6 +176,8 @@ pub struct SqliteTabSession {
     pub stopped: bool,
     pub schema: SqliteSchemaOverview,
     pub columns_loaded: bool,
+    pub(crate) schema_epoch: u64,
+    pub(crate) pending_expansions: BTreeSet<String>,
     pub pragma: Option<SqlitePragmaInfo>,
     pub tree_visible: bool,
     pub tree_filter_field: Entity<LineField>,

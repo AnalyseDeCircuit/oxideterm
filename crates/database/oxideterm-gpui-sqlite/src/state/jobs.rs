@@ -69,7 +69,10 @@ impl SqliteWorkbenchEntity {
                     result
                 });
                 match result {
-                    Ok(value) => done(this, id, value, cx),
+                    Ok(value) => {
+                        done(this, id, value, cx);
+                        this.load_expanded_columns(id, cx);
+                    }
                     Err(error) => {
                         let message = if session.stopped {
                             this.env.i18n.t("sqlite.work.stopped")
@@ -172,6 +175,52 @@ impl SqliteWorkbenchEntity {
         }
     }
 
+    pub(super) fn load_expanded_columns(&mut self, id: TabId, cx: &mut Context<Self>) {
+        let Some(s) = self.sessions.get_mut(&id) else {
+            return;
+        };
+        if s.busy.is_some() || s.pending_expansions.is_empty() {
+            return;
+        }
+        let mut pending = std::mem::take(&mut s.pending_expansions);
+        if s.columns_loaded {
+            return;
+        }
+        pending.retain(|name| {
+            s.schema
+                .tables
+                .iter()
+                .any(|t| &t.name == name && t.columns.is_empty())
+        });
+        if pending.is_empty() {
+            return;
+        }
+        self.submit(
+            id,
+            move |db| {
+                pending
+                    .iter()
+                    .map(|name| db.table_structure(name))
+                    .collect::<Result<Vec<_>>>()
+            },
+            |this, id, infos, _| {
+                let session = this.sessions.get_mut(&id).unwrap();
+                for info in infos {
+                    if let Some(t) = session
+                        .schema
+                        .tables
+                        .iter_mut()
+                        .find(|t| t.name == info.name)
+                    {
+                        t.columns = info.columns.clone();
+                    }
+                }
+                session.schema_epoch += 1;
+            },
+            cx,
+        );
+    }
+
     pub(super) fn ensure_columns(
         &mut self,
         id: TabId,
@@ -200,6 +249,7 @@ impl SqliteWorkbenchEntity {
                     table.row_count = counts.get(table.name.as_str()).copied();
                 }
                 s.schema = schema;
+                s.schema_epoch += 1;
                 s.columns_loaded = true;
                 if let Some((inner, explicit)) = completion {
                     this.refresh_query_completion(id, inner, explicit, cx);
@@ -217,6 +267,7 @@ impl SqliteWorkbenchEntity {
             return;
         }
         let columns = s.columns_loaded;
+        let expanded = s.expanded_tables.clone();
         self.invalidate_tables(id, cx);
         self.submit(
             id,
@@ -226,7 +277,13 @@ impl SqliteWorkbenchEntity {
                     if columns {
                         db.load_schema()?
                     } else {
-                        db.load_catalog()?
+                        let mut catalog = db.load_catalog()?;
+                        for t in &mut catalog.tables {
+                            if expanded.contains(&t.name) {
+                                t.columns = db.table_structure(&t.name)?.columns.clone();
+                            }
+                        }
+                        catalog
                     },
                     db.pragma_info()?,
                 ))
@@ -234,6 +291,7 @@ impl SqliteWorkbenchEntity {
             |this, id, (schema, pragma), cx| {
                 let session = this.sessions.get_mut(&id).unwrap();
                 session.schema = schema;
+                session.schema_epoch += 1;
                 session.pragma = Some(pragma);
                 if let Some(InnerTab {
                     id: inner,
@@ -337,6 +395,16 @@ impl SqliteWorkbenchEntity {
                     return;
                 };
                 table.is_view = info.is_view;
+                if let Some(t) = session
+                    .schema
+                    .tables
+                    .iter_mut()
+                    .find(|t| t.name == info.name)
+                    && t.columns != info.columns
+                {
+                    t.columns = info.columns.clone();
+                    session.schema_epoch += 1;
+                }
                 if table.applied_where.is_empty()
                     && let Some(entry) = session
                         .schema
@@ -821,6 +889,7 @@ impl SqliteWorkbenchEntity {
                     .and_then(|s| s.selected_cell.as_mut())
                     && (sel.inner_tab_id, sel.row_index, sel.col_index) == (inner, row, col)
                 {
+                    sel.formatted.get_mut().take();
                     sel.value = value;
                 }
             },

@@ -86,6 +86,39 @@ pub struct SettingsStore {
     settings: Arc<PersistedSettings>,
     updated_at: u64,
     writes_blocked: bool,
+    layout: Arc<LayoutWrites>,
+}
+
+#[derive(Debug, Default)]
+struct LayoutWrites {
+    pending: std::sync::Mutex<LayoutChange>,
+    writer: std::sync::Mutex<()>,
+}
+#[derive(Default, Debug, Clone)]
+struct LayoutChange {
+    revision: u64,
+    sidebar: Option<(crate::model::SidebarUiState, f32)>,
+    window: Option<crate::model::WindowUiState>,
+}
+impl LayoutWrites {
+    fn flush(&self, path: &Path) -> Result<Option<u64>> {
+        let _gate = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+        let change = self
+            .pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if change.sidebar.is_none() && change.window.is_none() {
+            return Ok(None);
+        }
+        let saved = write_settings(path, SettingsUpdate::Layout(&change))?;
+        let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        if pending.revision == change.revision {
+            pending.sidebar = None;
+            pending.window = None;
+        }
+        Ok(Some(saved.updated_at))
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -287,6 +320,7 @@ pub fn save_settings_to_path(
 
 enum SettingsUpdate<'a> {
     Preferences(&'a PersistedSettings),
+    Layout(&'a LayoutChange),
     PaletteUses(&'a [String], &'a PersistedSettings),
     DiscoverySources(&'a [DiscoverySource]),
     DiscoveryEnabled(&'a str, bool),
@@ -321,6 +355,24 @@ fn write_settings(path: &Path, update: SettingsUpdate<'_>) -> Result<SettingsSav
             None => value,
         });
         let proposed = match update {
+            SettingsUpdate::Layout(change) => {
+                // Rebase only the owned layout fields; another window may have saved preferences.
+                let mut proposed = previous
+                    .clone()
+                    .unwrap_or_else(|| PersistedSettings::default().to_value());
+                if let Some((sidebar, fraction)) = &change.sidebar {
+                    proposed["sidebarUI"] = serde_json::to_value(sidebar)?;
+                    proposed["sftp"]["sidebarSessionFraction"] = serde_json::to_value(fraction)?;
+                }
+                if let Some(window) = &change.window {
+                    let mut next = serde_json::to_value(window)?;
+                    if let Some(editor) = proposed.pointer("/windowUI/knowledgeEditor") {
+                        next["knowledgeEditor"] = editor.clone();
+                    }
+                    proposed["windowUI"] = next;
+                }
+                proposed
+            }
             SettingsUpdate::Preferences(settings) => {
                 let mut proposed = settings.to_value();
                 // An ordinary save may have started before a different window deleted a source.
@@ -569,6 +621,7 @@ impl SettingsStore {
             settings: Arc::new(settings),
             updated_at: 0,
             writes_blocked: true,
+            layout: Default::default(),
         }
     }
 
@@ -584,6 +637,7 @@ impl SettingsStore {
             settings: Arc::new(load.settings),
             updated_at: load.updated_at,
             writes_blocked: load.recovered_from_corrupt_file,
+            layout: Default::default(),
         })
     }
 
@@ -607,7 +661,45 @@ impl SettingsStore {
         &self.path
     }
 
+    pub fn queue_layout_save(
+        &self,
+        window: bool,
+    ) -> impl FnOnce() -> Result<Option<u64>> + Send + use<> {
+        let layout = self.layout.clone();
+        let path = self.path.clone();
+        let blocked = self.writes_blocked;
+        if !blocked {
+            let mut pending = layout.pending.lock().unwrap_or_else(|e| e.into_inner());
+            pending.revision = pending.revision.wrapping_add(1);
+            if window {
+                pending.window = Some(self.settings.window_ui.clone());
+            } else {
+                pending.sidebar = Some((
+                    self.settings.sidebar_ui.clone(),
+                    self.settings.sftp.sidebar_session_fraction,
+                ));
+            }
+        }
+        move || {
+            anyhow::ensure!(
+                !blocked,
+                "refusing to overwrite an unreadable or newer settings file"
+            );
+            layout.flush(&path)
+        }
+    }
+    pub fn acknowledge_layout(&mut self, stamp: u64) {
+        self.updated_at = self.updated_at.max(stamp);
+    }
+    pub fn flush_layout(&mut self) -> Result<()> {
+        if let Some(stamp) = self.layout.flush(&self.path)? {
+            self.acknowledge_layout(stamp);
+        }
+        Ok(())
+    }
+
     pub fn create_checkpoint(&self) -> Result<SettingsStoreCheckpoint> {
+        self.layout.flush(&self.path)?;
         let file = match fs::read(&self.path) {
             Ok(bytes) => SettingsFileCheckpoint::Present(bytes),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -628,6 +720,7 @@ impl SettingsStore {
         if self.path != checkpoint.path {
             return Err(anyhow!("settings checkpoint belongs to a different store"));
         }
+        self.layout.flush(&self.path)?;
         // Restore disk first so memory continues to describe the current file
         // if the durable rollback itself fails.
         match &checkpoint.file {
@@ -719,6 +812,7 @@ impl SettingsStore {
                 "refusing to overwrite an unreadable or newer settings file"
             ));
         }
+        self.layout.flush(&self.path)?;
         write_settings(&self.path, update)
     }
 
@@ -1066,9 +1160,19 @@ mod tests {
         let path = temp.path().join("settings.json");
         let mut first = SettingsStore::load_from_path(&path).unwrap();
         let mut second = SettingsStore::load_from_path(&path).unwrap();
+        first.settings_mut().sidebar_ui.swap_sidebars = true;
+        let older = first.queue_layout_save(false);
+        first.settings_mut().window_ui.left_group_percent = Some(37.);
+        let latest = first.queue_layout_save(true);
         second.settings_mut().terminal.font_size = 23;
         second.settings_mut().record_command_palette_use("other");
         second.save_current().unwrap();
+        latest().unwrap();
+        older().unwrap();
+        let layout = SettingsStore::load_from_path(&path).unwrap();
+        assert!(layout.settings().sidebar_ui.swap_sidebars);
+        assert_eq!(layout.settings().window_ui.left_group_percent, Some(37.));
+        assert_eq!(layout.settings().terminal.font_size, 23);
         assert!(
             !first
                 .save_palette_uses(&["latest".into(), "older".into()])

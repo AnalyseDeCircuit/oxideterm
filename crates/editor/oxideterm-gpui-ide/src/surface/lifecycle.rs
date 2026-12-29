@@ -58,6 +58,7 @@ impl IdeSurface {
             tab_scroll_handle: ScrollHandle::new(),
             search: ProjectSearchState::default(),
             quick_open: None,
+            quick_index: None,
             quick_open_focus: None,
             search_cache: HashMap::new(),
             search_cache_order: Vec::new(),

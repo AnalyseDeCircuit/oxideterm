@@ -157,7 +157,9 @@ impl SftpSession {
         path: &str,
         filter: Option<ListFilter>,
     ) -> Result<Vec<FileInfo>, SftpError> {
-        self.list_dir_with_cwd(path, filter).await.map(|(_, files)| files)
+        self.list_dir_with_cwd(path, filter)
+            .await
+            .map(|(_, files)| files)
     }
 
     pub async fn list_dir_with_cwd(
@@ -186,8 +188,21 @@ impl SftpSession {
         filter: Option<ListFilter>,
         current: &(dyn Fn() -> bool + Sync),
     ) -> Result<(String, Vec<FileInfo>), SftpError> {
+        self.list_dir_with_preview(path, filter, current, None)
+            .await
+    }
+
+    pub(crate) async fn list_dir_with_preview(
+        &self,
+        path: &str,
+        filter: Option<ListFilter>,
+        current: &(dyn Fn() -> bool + Sync),
+        preview: Option<&crate::browser_io::ListingPreview<'_>>,
+    ) -> Result<(String, Vec<FileInfo>), SftpError> {
         let canonical_path = self.resolve_path(path).await?;
-        let entries = self.list_dir_resolved(&canonical_path, filter, current).await?;
+        let entries = self
+            .list_dir_resolved(&canonical_path, filter, current, preview)
+            .await?;
         Ok((canonical_path, entries))
     }
 
@@ -196,10 +211,15 @@ impl SftpSession {
         canonical_path: &str,
         filter: Option<ListFilter>,
         current: &(dyn Fn() -> bool + Sync),
+        preview: Option<&crate::browser_io::ListingPreview<'_>>,
     ) -> Result<Vec<FileInfo>, SftpError> {
         debug!("Listing SFTP directory: {canonical_path}");
         let read_dir = self
-            .run_directory_list_rpc("readdir", canonical_path, self.sftp.read_dir_while(canonical_path, current))
+            .run_directory_list_rpc(
+                "readdir",
+                canonical_path,
+                self.sftp.read_dir_while(canonical_path, current),
+            )
             .await;
         if !current() {
             return Err(SftpError::TransferCancelled);
@@ -249,36 +269,61 @@ impl SftpSession {
             // READLINK and STAT are independent. Resolve at most eight RPCs
             // at once, in place, so completion order cannot change list order.
             const CONCURRENT_LINKS: usize = 4;
-            let mut resolving = stream::FuturesUnordered::new();
-            for entry in &mut entries {
-                if !entry.is_symlink {
+            if !current() {
+                return Err(SftpError::TransferCancelled);
+            }
+            let priority = preview
+                .map(|publish| publish(canonical_path, &entries))
+                .unwrap_or_default();
+            // For long listings expose the leading link targets as one more provisional
+            // snapshot. Never resort the authoritative vector or publish per RPC.
+            for leading in [true, false] {
+                if leading && priority.is_empty() {
                     continue;
                 }
-                if !current() {
-                    return Err(SftpError::TransferCancelled);
+                let mut resolving = stream::FuturesUnordered::new();
+                for entry in &mut entries {
+                    if !entry.is_symlink
+                        || (!priority.is_empty() && priority.contains(&entry.path) != leading)
+                    {
+                        continue;
+                    }
+                    if !current() {
+                        return Err(SftpError::TransferCancelled);
+                    }
+                    resolving.push(async move {
+                        let (target, metadata) = tokio::join!(
+                            tokio::time::timeout(
+                                self.request_timeout,
+                                self.sftp.read_link(&entry.path)
+                            ),
+                            tokio::time::timeout(
+                                self.request_timeout,
+                                self.sftp.metadata(&entry.path)
+                            ),
+                        );
+                        entry.symlink_target = target.ok().and_then(Result::ok);
+                        entry.file_type = classify_list_entry_file_type(
+                            FileType::Symlink,
+                            metadata
+                                .ok()
+                                .and_then(Result::ok)
+                                .map(|attrs| file_type_from_attrs(&attrs)),
+                        );
+                    });
+                    if resolving.len() == CONCURRENT_LINKS {
+                        resolving.next().await;
+                    }
                 }
-                resolving.push(async move {
-                    let (target, metadata) = tokio::join!(
-                        tokio::time::timeout(
-                            self.request_timeout,
-                            self.sftp.read_link(&entry.path)
-                        ),
-                        tokio::time::timeout(self.request_timeout, self.sftp.metadata(&entry.path)),
-                    );
-                    entry.symlink_target = target.ok().and_then(Result::ok);
-                    entry.file_type = classify_list_entry_file_type(
-                        FileType::Symlink,
-                        metadata
-                            .ok()
-                            .and_then(Result::ok)
-                            .map(|attrs| file_type_from_attrs(&attrs)),
-                    );
-                });
-                if resolving.len() == CONCURRENT_LINKS {
-                    resolving.next().await;
+                while resolving.next().await.is_some() {}
+                drop(resolving);
+                if leading
+                    && let Some(publish) = preview
+                    && current()
+                {
+                    publish(canonical_path, &entries);
                 }
             }
-            while resolving.next().await.is_some() {}
         }
 
         Ok(entries)
@@ -289,7 +334,11 @@ impl SftpSession {
         canonical_path: &str,
     ) -> Result<Vec<RemoteTreeEntry>, SftpError> {
         let read_dir = self
-            .run_directory_list_rpc("readdir", canonical_path, self.sftp.read_dir(canonical_path))
+            .run_directory_list_rpc(
+                "readdir",
+                canonical_path,
+                self.sftp.read_dir(canonical_path),
+            )
             .await?;
         let mut entries = Vec::new();
 
@@ -684,7 +733,9 @@ async fn open_russh_sftp_session(
     .await
     {
         Ok(Ok(session)) => Ok(session),
-        Ok(Err(SftpErrorInner::Timeout)) | Err(_) => Err(sftp_timeout_error("session init", "sftp")),
+        Ok(Err(SftpErrorInner::Timeout)) | Err(_) => {
+            Err(sftp_timeout_error("session init", "sftp"))
+        }
         Ok(Err(error)) => Err(SftpError::SubsystemNotAvailable(error.to_string())),
     }
 }

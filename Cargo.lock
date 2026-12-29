@@ -8071,6 +8071,7 @@ dependencies = [
 name = "oxideterm-gpui-ide"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui",
  "oxideterm-audit",
  "oxideterm-editor-syntax",

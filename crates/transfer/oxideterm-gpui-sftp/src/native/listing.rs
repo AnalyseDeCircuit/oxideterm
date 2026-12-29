@@ -206,6 +206,11 @@ impl BrowseTicket {
         }
     }
 
+    pub(super) fn provisional(&self, tx: &Delivery, listing: RemoteSftpListing) {
+        // Preview rows never enter the authoritative selection, transfer or directory cache.
+        self.send(tx, BrowseUpdate::Preview(listing.files));
+    }
+
     pub(super) fn remember(
         &self,
         owner: &Owner,
