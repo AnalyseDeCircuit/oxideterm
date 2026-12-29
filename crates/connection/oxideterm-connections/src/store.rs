@@ -34,6 +34,7 @@ include!("store/privilege_sync.rs");
 include!("store/tests.rs");
 
 mod batch_edit;
+pub use batch_edit::ProfileEdit;
 mod credential_sync;
 mod deletion;
 pub use deletion::ProfileKind;

@@ -245,7 +245,10 @@ fn batch_edit_plugin_preserves_unknown_fields_and_rejects_provider_changes(
         plugins
             .ui_state_mut()
             .set_context_value(&group.unwrap(), serde_json::json!("Lab"));
-        assert!(plugins.save_plugin_batch(&mut store, false).unwrap());
+        assert_eq!(
+            plugins.save_plugin_batch(&mut store, false).unwrap(),
+            Some(oxideterm_connections::ProfileEdit::Saved)
+        );
         let saved = ConnectionStore::load_read_only(&path).unwrap();
         for p in saved.plugin_profiles() {
             assert_eq!(p.name, p.id);

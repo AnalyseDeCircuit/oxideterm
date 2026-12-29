@@ -88,6 +88,7 @@
       "confirm": "Confirm these changes?",
       "conflict": "Connection changed or deleted. Reopen the editor.",
       "failed": "Could not save changes",
+      "sync_warning": "Changes applied, but writing them to disk could not be confirmed.",
       "title": "Batch Actions",
       "delete": "Delete Selected",
       "move_to_group": "Move to Group",

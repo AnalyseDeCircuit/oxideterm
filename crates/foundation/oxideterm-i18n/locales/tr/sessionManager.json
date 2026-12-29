@@ -86,6 +86,7 @@
       "confirm": "Değişiklikler onaylansın mı?",
       "conflict": "Bağlantı değiştirildi veya silindi. Düzenleyiciyi yeniden açın.",
       "failed": "Değişiklikler kaydedilemedi",
+      "sync_warning": "Değişiklikler uygulandı ancak diske kaydedildiği doğrulanamadı.",
       "title": "Toplu Eylemler",
       "delete": "Seçilenleri Sil",
       "move_to_group": "Gruba Taşı",

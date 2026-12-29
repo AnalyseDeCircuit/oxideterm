@@ -63,8 +63,8 @@ struct StandaloneSftpModalSnapshot {
 
 impl StandaloneSftpModalSnapshot {
     fn from_form(form: &NewConnectionForm) -> Self {
-        let remote_to_remote =
-            form.standalone_sftp_transfer_mode == StandaloneSftpTransferMode::RemoteRemote;
+        let remote_to_remote = !form.mixed("standalone_sftp_transfer_mode")
+            && form.standalone_sftp_transfer_mode == StandaloneSftpTransferMode::RemoteRemote;
         let primary_route_customized = form.proxy_command_enabled
             || !form.proxy_hops.is_empty()
             || form.upstream_proxy_policy != NewConnectionUpstreamProxyPolicy::UseGlobal;

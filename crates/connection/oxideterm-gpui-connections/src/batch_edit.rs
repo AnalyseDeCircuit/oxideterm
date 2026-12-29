@@ -406,6 +406,7 @@ const SECONDARY: &str = "standalone_sftp_secondary.";
 fn member(group: &str, field: &str) -> bool {
     group == field
         || match group {
+            "container.selection" => field == "container.pod_container",
             "auth_tab" => AUTH.contains(&field),
             "standalone_sftp_secondary.auth_tab" => field
                 .strip_prefix(SECONDARY)
@@ -526,7 +527,11 @@ impl Form {
         keys.retain(|key| member(group, key));
         batch.assigned.retain(|key| !member(group, key));
         copy_fields(self, &batch.initial, &keys);
-        if keys.contains("container.pod_container") {
+        if group == "container.selection" {
+            self.container.invalidate_details();
+            self.container.selected_container_index = None;
+            self.container.pod_container = None;
+        } else if keys.contains("container.pod_container") {
             self.container
                 .pod_container
                 .clone_from(&batch.initial.container.pod_container);
@@ -602,7 +607,16 @@ impl BatchEdit {
                 && (!keys.contains("login_editor")
                     || same_credentials(&before.login_editor, &old.login_editor))
                 && (!keys.iter().any(|key| AUTH.contains(key))
-                    || old.saved_password_keychain_id == before.saved_password_keychain_id),
+                    || old.saved_password_keychain_id == before.saved_password_keychain_id)
+                && (!keys
+                    .iter()
+                    .any(|key| member("standalone_sftp_secondary.auth_tab", key)
+                        || key
+                            .strip_prefix(SECONDARY)
+                            .is_some_and(|field| ENDPOINT.contains(&field))
+                        || *key == "standalone_sftp_transfer_mode")
+                    || old.standalone_sftp_secondary.password_keychain_id
+                        == before.standalone_sftp_secondary.password_keychain_id),
             "{}",
             conflict()
         );
@@ -674,12 +688,13 @@ impl BatchEdit {
         if endpoint && !keys.contains("shared_credential_id") {
             merged.unbind_credential_before_endpoint_edit(NewConnectionField::Host);
         }
-        if !keys.contains("standalone_sftp_secondary.shared_credential_id")
-            && (old.standalone_sftp_secondary.host != merged.standalone_sftp_secondary.host
-                || old.standalone_sftp_secondary.port != merged.standalone_sftp_secondary.port
-                || old.standalone_sftp_secondary.username
-                    != merged.standalone_sftp_secondary.username)
-        {
+        let previous_secondary = &old.standalone_sftp_secondary;
+        let secondary = &merged.standalone_sftp_secondary;
+        let secondary_changed = previous_secondary.host.trim() != secondary.host.trim()
+            || previous_secondary.port.trim().parse::<u16>().ok()
+                != secondary.port.trim().parse::<u16>().ok()
+            || previous_secondary.username.trim() != secondary.username.trim();
+        if !keys.contains("standalone_sftp_secondary.shared_credential_id") && secondary_changed {
             merged.unbind_credential_before_endpoint_edit(
                 NewConnectionField::StandaloneSftpSecondaryHost,
             );
@@ -745,7 +760,6 @@ impl BatchEdit {
         {
             losses.insert("sessionManager.batch.remove_endpoint");
         }
-        let previous_secondary = &old.standalone_sftp_secondary;
         let secondary = &merged.standalone_sftp_secondary;
         if old.shared_credential_id.is_some() && merged.shared_credential_id.is_none()
             || old.totp_credential_id.is_some() && merged.totp_credential_id.is_none()
@@ -754,8 +768,15 @@ impl BatchEdit {
             || previous_secondary.password_keychain_id.is_some()
                 && (!secondary.save_password
                     || secondary.empty_password
+                    || secondary_changed && secondary.password.is_empty()
                     || secondary.shared_credential_id.is_some()
                     || previous_secondary.auth_tab != secondary.auth_tab)
+            || previous_secondary.proxy_command_enabled && !secondary.proxy_command_enabled
+            || previous_secondary
+                .upstream_proxy_password_keychain_id
+                .is_some()
+                && (previous_secondary.upstream_proxy_policy != secondary.upstream_proxy_policy
+                    || previous_secondary.upstream_proxy_auth != secondary.upstream_proxy_auth)
             || old.saved_password_keychain_id.is_some()
                 && (!merged.save_password
                     || merged.empty_password
@@ -930,11 +951,12 @@ mod tests {
             Target::StandaloneSftp("b".into()),
         ];
         let i18n = I18n::default();
-        for (tab, save, empty) in [
-            (SshAuthTab::Password, true, false),
-            (SshAuthTab::Agent, true, false),
-            (SshAuthTab::Password, false, false),
-            (SshAuthTab::Password, true, true),
+        for (tab, save, empty, host) in [
+            (SshAuthTab::Password, true, false, "second.test"),
+            (SshAuthTab::Agent, true, false, "second.test"),
+            (SshAuthTab::Password, false, false, "second.test"),
+            (SshAuthTab::Password, true, true, "second.test"),
+            (SshAuthTab::Password, true, false, "replacement.test"),
         ] {
             let mut draft = open(&store, targets.clone(), &i18n).unwrap();
             draft.notes = "keep this edit".into();
@@ -942,6 +964,8 @@ mod tests {
             draft.standalone_sftp_transfer_mode = StandaloneSftpTransferMode::LocalRemote;
             draft.undo_batch("standalone_sftp_transfer_mode");
             let secondary = &mut draft.standalone_sftp_secondary;
+            assert_eq!(secondary.host, "second.test");
+            secondary.host = host.into();
             secondary.auth_tab = tab;
             secondary.save_password = save;
             secondary.empty_password = empty;
@@ -968,9 +992,9 @@ mod tests {
             )
             .unwrap();
             let endpoint = request.secondary_endpoint.unwrap();
-            assert_eq!(endpoint.host, "second.test");
+            assert_eq!(endpoint.host, host);
             assert_eq!(request.notes.as_deref(), Some("keep this edit"));
-            if tab == SshAuthTab::Password && save && !empty {
+            if tab == SshAuthTab::Password && save && !empty && host == "second.test" {
                 assert!(losses.is_empty());
                 assert!(
                     matches!(endpoint.auth, SavedAuth::Password { keychain_id: Some(id), .. } if id == "saved-b")

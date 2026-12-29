@@ -481,6 +481,7 @@ impl ConnectionFlowEntity {
     ) -> Option<ConnectionSubmission> {
         use crate::batch_edit::Fields;
         use crate::session_manager::SessionManagerOpenTarget as Target;
+        use oxideterm_connections::ProfileEdit;
         let draft = self.form.form.as_ref()?;
         let keys = draft.batch_changes();
         if draft.pending || keys.is_empty() {
@@ -541,7 +542,7 @@ impl ConnectionFlowEntity {
         let batch = form.batch_edit.as_mut().unwrap();
         batch.confirmed = false;
         let outcome = match result {
-            Ok(false) if !losses.is_empty() => {
+            Ok(ProfileEdit::Unchanged) if !losses.is_empty() => {
                 let details = losses
                     .iter()
                     .map(|k| i18n.t(k))
@@ -558,11 +559,20 @@ impl ConnectionFlowEntity {
                 form.error = Some(message.unwrap_or_else(|| i18n.t("sessionManager.batch.failed")));
                 None
             }
-            Ok(persisted) => Some(ConnectionSubmission {
-                persisted,
-                warning,
-                effect: Some(ConnectionSubmissionEffect::CloseForm),
-            }),
+            Ok(edit) => {
+                if edit == ProfileEdit::DirectorySyncFailed {
+                    let notice = i18n.t("sessionManager.batch.sync_warning");
+                    warning = Some(match warning {
+                        Some(message) => format!("{message}\n{notice}"),
+                        None => notice,
+                    });
+                }
+                Some(ConnectionSubmission {
+                    persisted: edit != ProfileEdit::Unchanged,
+                    warning,
+                    effect: Some(ConnectionSubmissionEffect::CloseForm),
+                })
+            }
         };
         self.form = shared;
         cx.notify();
@@ -787,6 +797,10 @@ mod batch_edit_tests {
                     draft.assign("container.pod_container");
                     draft.container.pod_container = Some("sidecar".into());
                 } else {
+                    draft.assign("container.selection");
+                    draft.undo_batch("container.selection");
+                    assert_eq!(draft.container.selected_container_index, None);
+                    assert!(draft.batch_changes().is_empty());
                     draft.group = "Lab".into();
                     draft.assign("container.launch_mode");
                     assert!(!draft.mixed("container.launch_mode"));

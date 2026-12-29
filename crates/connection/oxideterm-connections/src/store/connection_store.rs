@@ -22,8 +22,19 @@ impl ConnectionStore {
         if store.migrate_legacy_credentials()? {
             store.save()?;
         }
-        // Cleanup failures are durable metadata. Retry them on startup without
-        // blocking access to otherwise valid saved connections.
+        // A previous publication may have failed its directory sync. Do not
+        // retire the previous catalog's credentials until the new entry is durable.
+        if !store.data.pending_keychain_cleanup.is_empty() {
+            let directory = store
+                .path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            if let Err(error) = oxideterm_atomic_file::sync_directory(directory) {
+                tracing::warn!(%error, "Connection store cleanup deferred");
+                return Ok(store);
+            }
+        }
         let _ = store.retry_persisted_keychain_cleanup();
         Ok(store)
     }

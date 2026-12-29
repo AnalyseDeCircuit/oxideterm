@@ -88,6 +88,7 @@
       "confirm": "Confermare le modifiche?",
       "conflict": "Connessione modificata o eliminata. Riapri l’editor.",
       "failed": "Impossibile salvare le modifiche",
+      "sync_warning": "Modifiche applicate, ma non è stato possibile confermare il salvataggio su disco.",
       "title": "Azioni in blocco",
       "delete": "Elimina selezione",
       "move_to_group": "Sposta nel gruppo",

@@ -7472,6 +7472,7 @@ impl ConnectionFormView {
             .gap(px(self.tokens.metrics.modal_section_gap))
             .child(engine_field)
             .child(container_field)
+            .children(self.batch_reset("container.selection", false, cx))
             .when_some(pod_container_field, |section, field| section.child(field))
             .child(self.render_container_launch_mode_field(
                 launch_mode,

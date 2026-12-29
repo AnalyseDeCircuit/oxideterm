@@ -88,6 +88,7 @@
       "confirm": "Confirmar as alterações?",
       "conflict": "Conexão alterada ou excluída. Reabra o editor.",
       "failed": "Não foi possível salvar as alterações",
+      "sync_warning": "As alterações foram aplicadas, mas não foi possível confirmar a gravação em disco.",
       "title": "Ações em lote",
       "delete": "Excluir seleção",
       "move_to_group": "Mover para grupo",

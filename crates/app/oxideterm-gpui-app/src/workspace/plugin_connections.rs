@@ -128,11 +128,21 @@ impl WorkspaceApp {
                 .read(cx)
                 .save_plugin_batch(&mut self.connection_store, confirmed)
             {
-                Ok(true) => {
+                Ok(Some(edit)) => {
                     self.close_plugin_connection_form(cx);
-                    self.queue_cloud_sync_dirty_refresh(cx);
+                    if edit != oxideterm_connections::ProfileEdit::Unchanged {
+                        self.queue_cloud_sync_dirty_refresh(cx);
+                    }
+                    if edit == oxideterm_connections::ProfileEdit::DirectorySyncFailed {
+                        self.push_command_palette_toast(
+                            self.i18n.t("sessionManager.batch.sync_warning"),
+                            None,
+                            TerminalNoticeVariant::Warning,
+                            cx,
+                        );
+                    }
                 }
-                Ok(false) => {
+                Ok(None) => {
                     let title = self.i18n.t("sessionManager.batch.confirm");
                     let details = self.i18n.t("sessionManager.batch.remove_credential");
                     let cancel = self.i18n.t("common.actions.cancel");

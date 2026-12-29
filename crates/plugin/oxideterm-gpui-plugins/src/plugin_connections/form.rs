@@ -273,13 +273,13 @@ impl PluginWorkspaceEntity {
             .is_some_and(|f| !self.ui_state().connection_changes(&f.profile.id).is_empty())
     }
 
-    // Ok(false) requests confirmation before dropping a credential. No
+    // Ok(None) requests confirmation before dropping a credential. No
     // store guard is kept by the caller while the prompt is visible.
     pub fn save_plugin_batch(
         &self,
         store: &mut ConnectionStore,
         confirmed: bool,
-    ) -> Result<bool, String> {
+    ) -> Result<Option<oxideterm_connections::ProfileEdit>, String> {
         let form = self.connections.form.as_ref().ok_or_else(String::new)?;
         let batch = form.batch.as_ref().ok_or_else(String::new)?;
         let current = self.connection_form(
@@ -388,7 +388,7 @@ impl PluginWorkspaceEntity {
             return Err(name);
         }
         committed
-            .map(|_| !removes || confirmed)
+            .map(|edit| (!removes || confirmed).then_some(edit))
             .map_err(|_| String::new())
     }
 }

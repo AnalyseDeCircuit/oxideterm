@@ -88,6 +88,7 @@
       "confirm": "Confirmer ces modifications ?",
       "conflict": "Connexion modifiée ou supprimée. Rouvrez l’éditeur.",
       "failed": "Impossible d’enregistrer les modifications",
+      "sync_warning": "Modifications appliquées, mais leur enregistrement sur le disque n’a pas pu être confirmé.",
       "title": "Actions groupées",
       "delete": "Supprimer la sélection",
       "move_to_group": "Déplacer vers le groupe",

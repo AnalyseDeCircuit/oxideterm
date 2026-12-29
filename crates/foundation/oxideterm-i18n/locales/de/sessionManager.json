@@ -88,6 +88,7 @@
       "confirm": "Änderungen bestätigen?",
       "conflict": "Verbindung geändert oder gelöscht. Editor erneut öffnen.",
       "failed": "Speichern fehlgeschlagen",
+      "sync_warning": "Änderungen übernommen. Das Speichern auf dem Datenträger konnte nicht bestätigt werden.",
       "title": "Stapelaktionen",
       "delete": "Auswahl löschen",
       "move_to_group": "In Gruppe verschieben",

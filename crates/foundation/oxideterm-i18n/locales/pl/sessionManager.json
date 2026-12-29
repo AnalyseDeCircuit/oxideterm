@@ -90,6 +90,7 @@
       "confirm": "Potwierdzić zmiany?",
       "conflict": "Połączenie zmieniono lub usunięto. Otwórz edytor ponownie.",
       "failed": "Nie udało się zapisać zmian",
+      "sync_warning": "Zmiany zastosowano, ale nie udało się potwierdzić ich zapisu na dysku.",
       "title": "Akcje zbiorcze",
       "delete": "Usuń zaznaczone",
       "move_to_group": "Przenieś do grupy",

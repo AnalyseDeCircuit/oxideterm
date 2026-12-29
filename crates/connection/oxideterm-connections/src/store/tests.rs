@@ -1615,7 +1615,7 @@ mod tests {
             if commit {
                 assert!(result.is_err());
             } else {
-                assert!(!result.unwrap());
+                assert_eq!(result.unwrap(), ProfileEdit::Unchanged);
             }
             assert_eq!(fs::read(&path).unwrap(), bytes);
             assert_eq!(reference(&store, "a"), old);
@@ -1674,7 +1674,14 @@ mod tests {
                 Ok(true)
             });
             fs::set_permissions(dir.path(), permissions).unwrap();
-            assert!(result.unwrap());
+            assert_eq!(
+                result.unwrap(),
+                if sync_denied {
+                    ProfileEdit::DirectorySyncFailed
+                } else {
+                    ProfileEdit::Saved
+                }
+            );
             let persisted = ConnectionStore::load_read_only(&path).unwrap();
             let published = reference(&persisted, "a");
             assert_ne!(published, current);
@@ -1683,7 +1690,9 @@ mod tests {
             if sync_denied {
                 assert!(persisted.data.pending_keychain_cleanup.contains(&current));
                 assert_eq!(store.keychain.get(&current).unwrap(), "updated");
+                store.retry_persisted_keychain_cleanup().unwrap();
             }
+            assert!(store.keychain.get_optional(&current).unwrap().is_none());
         }
     }
 

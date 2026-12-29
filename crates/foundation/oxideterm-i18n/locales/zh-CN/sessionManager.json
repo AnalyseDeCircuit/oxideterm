@@ -86,6 +86,7 @@
       "confirm": "确认以下更改？",
       "conflict": "连接已更改或删除，请重新打开编辑器",
       "failed": "无法保存批量修改",
+      "sync_warning": "更改已生效，但无法确认是否已写入磁盘。",
       "title": "批量操作",
       "delete": "删除选中",
       "move_to_group": "移动到分组",

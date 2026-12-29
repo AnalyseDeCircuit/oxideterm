@@ -86,6 +86,7 @@
       "confirm": "Xác nhận thay đổi?",
       "conflict": "Kết nối đã thay đổi hoặc bị xóa. Hãy mở lại trình chỉnh sửa.",
       "failed": "Không thể lưu thay đổi",
+      "sync_warning": "Đã áp dụng thay đổi nhưng không thể xác nhận việc lưu vào ổ đĩa.",
       "title": "Thao tác hàng loạt",
       "delete": "Xóa đã chọn",
       "move_to_group": "Chuyển vào nhóm",

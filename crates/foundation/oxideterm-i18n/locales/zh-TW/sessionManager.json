@@ -86,6 +86,7 @@
       "confirm": "確認以下變更？",
       "conflict": "連線已變更或刪除，請重新開啟編輯器",
       "failed": "無法儲存批次變更",
+      "sync_warning": "變更已生效，但無法確認是否已寫入磁碟。",
       "title": "批次操作",
       "delete": "刪除選取",
       "move_to_group": "移動到群組",

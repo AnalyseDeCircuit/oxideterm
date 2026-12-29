@@ -86,6 +86,7 @@
       "confirm": "Konfirmasi perubahan ini?",
       "conflict": "Koneksi diubah atau dihapus. Buka lagi editor.",
       "failed": "Gagal menyimpan perubahan",
+      "sync_warning": "Perubahan diterapkan, tetapi penyimpanan ke disk belum dapat dikonfirmasi.",
       "title": "Tindakan Massal",
       "delete": "Hapus yang Dipilih",
       "move_to_group": "Pindahkan ke Grup",
