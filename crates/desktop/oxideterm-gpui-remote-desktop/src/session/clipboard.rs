@@ -253,6 +253,7 @@ pub(super) fn remote_desktop_footer_status_label(
         .px(px(tokens.spacing.one))
         .flex()
         .items_center()
+        .font_features(oxideterm_gpui_ui::tabular_nums_features())
         .text_size(px(tokens.metrics.ui_text_xs))
         .text_color(rgb(tokens.ui.text_muted))
         .child(div().min_w(px(0.0)).truncate().child(label.into()))

@@ -1577,6 +1577,7 @@
     "vnc_metrics": "{{encoding}} · {{fps}} FPS · {{rate}} Mb/s · {{latency}}",
     "vnc_polling": "증분 요청",
     "vnc_response_estimate": "예상 응답 시간",
+    "vnc_fence_rtt": "Fence RTT",
     "capabilities_pending": "서버 기능 확인 중",
     "capabilities_summary": "서버 {{supported}}/{{total}}",
     "capability_supported": "지원",

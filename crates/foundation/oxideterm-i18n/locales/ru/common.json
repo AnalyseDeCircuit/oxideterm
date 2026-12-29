@@ -1613,6 +1613,7 @@
     "vnc_metrics": "{{encoding}} · {{fps}} кадр/с · {{rate}} Мбит/с · {{latency}}",
     "vnc_polling": "Инкрементальные запросы",
     "vnc_response_estimate": "Оценка времени отклика",
+    "vnc_fence_rtt": "Fence RTT",
     "capabilities_pending": "Ожидание возможностей сервера",
     "capabilities_summary": "Сервер {{supported}}/{{total}}",
     "capability_supported": "Поддерживается",

@@ -1595,6 +1595,7 @@
     "vnc_metrics": "{{encoding}} · {{fps}} FPS · {{rate}} Mb/s · {{latency}}",
     "vnc_polling": "Solicitações incrementais",
     "vnc_response_estimate": "Tempo de resposta estimado",
+    "vnc_fence_rtt": "Fence RTT",
     "capabilities_pending": "Recursos do servidor pendentes",
     "capabilities_summary": "Servidor {{supported}}/{{total}}",
     "capability_supported": "Compatível",

@@ -1324,7 +1324,7 @@ impl DesktopChrome<'_> {
             .t("remote_desktop.vnc_metrics")
             .replace("{{encoding}}", encoding)
             .replace("{{fps}}", &stats.fps.to_string())
-            .replace("{{rate}}", &format!("{rate:.2}"))
+            .replace("{{rate}}", &format!("{rate:.1}"))
             .replace("{{latency}}", &latency);
         let mode = if stats.continuous {
             self.i18n.t("remote_desktop.capability_continuous_updates")
@@ -1335,10 +1335,10 @@ impl DesktopChrome<'_> {
         let delay = if stats.estimated {
             self.i18n.t("remote_desktop.vnc_response_estimate")
         } else {
-            "Fence RTT".to_string()
+            self.i18n.t("remote_desktop.vnc_fence_rtt")
         };
         let tooltip =
-            format!("{metrics}\n{mode}{banner} · {delay}: {latency}\n{label}\n{capabilities}");
+            format!("{metrics}\n{mode}{banner} · {delay}: {latency}\n\n{label}\n{capabilities}");
         (metrics, tooltip)
     }
 

@@ -1577,6 +1577,7 @@
     "vnc_metrics": "{{encoding}} · {{fps}} FPS · {{rate}} Mb/s · {{latency}}",
     "vnc_polling": "Yêu cầu cập nhật từng phần",
     "vnc_response_estimate": "Thời gian phản hồi ước tính",
+    "vnc_fence_rtt": "Fence RTT",
     "capabilities_pending": "Đang chờ khả năng máy chủ",
     "capabilities_summary": "Máy chủ {{supported}}/{{total}}",
     "capability_supported": "Được hỗ trợ",

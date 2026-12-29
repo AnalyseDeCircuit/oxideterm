@@ -1577,6 +1577,7 @@
     "vnc_metrics": "{{encoding}} · {{fps}} FPS · {{rate}} Mb/s · {{latency}}",
     "vnc_polling": "差分リクエスト",
     "vnc_response_estimate": "推定応答時間",
+    "vnc_fence_rtt": "Fence RTT",
     "capabilities_pending": "サーバー機能を確認中",
     "capabilities_summary": "サーバー {{supported}}/{{total}}",
     "capability_supported": "対応",

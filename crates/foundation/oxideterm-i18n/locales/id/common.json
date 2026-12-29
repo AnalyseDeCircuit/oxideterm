@@ -1577,6 +1577,7 @@
     "vnc_metrics": "{{encoding}} · {{fps}} FPS · {{rate}} Mb/s · {{latency}}",
     "vnc_polling": "Permintaan inkremental",
     "vnc_response_estimate": "Perkiraan waktu respons",
+    "vnc_fence_rtt": "Fence RTT",
     "capabilities_pending": "Kapabilitas server tertunda",
     "capabilities_summary": "Server {{supported}}/{{total}}",
     "capability_supported": "Didukung",

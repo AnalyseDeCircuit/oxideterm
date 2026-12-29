@@ -1613,6 +1613,7 @@
     "vnc_metrics": "{{encoding}} · {{fps}} kl./s · {{rate}} Mb/s · {{latency}}",
     "vnc_polling": "Żądania przyrostowe",
     "vnc_response_estimate": "Szacowany czas odpowiedzi",
+    "vnc_fence_rtt": "Fence RTT",
     "capabilities_pending": "Sprawdzanie możliwości serwera",
     "capabilities_summary": "Serwer {{supported}}/{{total}}",
     "capability_supported": "Obsługiwane",
