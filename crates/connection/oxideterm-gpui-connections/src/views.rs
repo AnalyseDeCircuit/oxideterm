@@ -51,8 +51,8 @@ mod form;
 pub mod portable_form;
 pub use form::{
     BrowserConnectionCapabilities, ConnectionFormEnvironment, FormCredentialOption, FormKeyAction,
-    FormPluginType, NEW_CONNECTION_TYPE_SIDEBAR_WIDTH, RemoteDesktopPluginStatus,
-    TunnelFormEnvironment, TunnelKind,
+    FormPluginType, NEW_CONNECTION_TYPE_SIDEBAR_WIDTH, PluginFormEnvironment,
+    RemoteDesktopPluginStatus, TunnelFormEnvironment, TunnelKind,
 };
 pub use portable_form::{
     PortableConnectionDraft, PortableConnectionFormEnvironment, PortableConnectionFormEvent,

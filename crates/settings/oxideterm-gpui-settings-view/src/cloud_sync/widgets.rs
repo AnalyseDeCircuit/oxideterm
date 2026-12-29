@@ -7,8 +7,8 @@
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, CursorStyle, Div, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent,
-    ParentElement, Styled, Window, div, px, relative, rgb, rgba,
+    div, px, relative, rgb, rgba, AnyElement, App, CursorStyle, Div, FontWeight, MouseButton,
+    MouseDownEvent, MouseMoveEvent, ParentElement, Styled, Window,
 };
 use oxideterm_gpui_ui::button::{
     ButtonOptions, ButtonRadius, ButtonSize, ButtonVariant, ToolbarButtonOptions,
@@ -18,9 +18,9 @@ use oxideterm_gpui_ui::select::{
     select_option_element_highlighted, with_select_chevron,
 };
 use oxideterm_gpui_ui::{
-    StatusPillOptions, StatusTone, SurfaceKind, SurfaceOptions, SurfacePadding,
     control_border_color, control_field_fill_color, control_soft_hover_color, semantic_surface,
-    status_pill_element,
+    status_pill_element, StatusPillOptions, StatusTone, SurfaceKind, SurfaceOptions,
+    SurfacePadding,
 };
 use oxideterm_theme::ThemeTokens;
 
@@ -950,6 +950,11 @@ pub fn cloud_sync_check_row(
             div()
                 .flex_none()
                 .size(px(tokens.metrics.ui_checkbox_size))
+                .p(px(((tokens.metrics.ui_checkbox_size
+                    - 2.0
+                    - tokens.metrics.ui_checkbox_icon_size)
+                    / 2.0)
+                    .max(0.0)))
                 .rounded(px(999.0))
                 .border_1()
                 .border_color(if checked {
@@ -958,14 +963,11 @@ pub fn cloud_sync_check_row(
                     rgb(theme.border)
                 })
                 .when(checked, |mark| mark.bg(rgb(theme.accent)))
-                .flex()
-                .items_center()
-                .justify_center()
                 .when(checked, |mark| {
                     mark.child(
                         gpui::svg()
                             .path(oxideterm_gpui_ui::icons::LucideIcon::Check.path())
-                            .size(px(tokens.metrics.ui_checkbox_icon_size))
+                            .size_full()
                             .text_color(rgb(theme.accent_text)),
                     )
                 }),

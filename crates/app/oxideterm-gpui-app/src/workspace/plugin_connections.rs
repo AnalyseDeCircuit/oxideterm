@@ -1,8 +1,4 @@
 use super::*;
-use oxideterm_gpui_ui::{
-    modal::{modal_backdrop, overlay_content_boundary},
-    scroll::ScrollableElement,
-};
 
 mod runtime;
 
@@ -26,18 +22,33 @@ impl WorkspaceApp {
             &self.connection_store,
             plugin_id,
             type_id,
-            saved,
+            saved.clone(),
         ) else {
             return;
         };
+        let keep_studio_open = saved.is_none() && self.connection_form_state(cx).form.is_some();
         self.prepare_modal_interaction_boundary(cx);
+        self.ssh_tunnels.form = None;
         self.close_plugin_connection_form(cx);
-        self.update_connection_form_state(cx, |state| state.form = None);
+        if !keep_studio_open {
+            // Mount the shared Studio connection modal shell so plugin forms reuse
+            // the same backdrop, protocol rail, header, scroll frame, and footer.
+            self.update_connection_form_state(cx, |state| {
+                state.replace_with_new_form(NewConnectionForm::default());
+            });
+        } else {
+            self.update_connection_form_state(cx, |state| {
+                if let Some(form) = state.form.as_mut() {
+                    form.field_focused = false;
+                }
+            });
+        }
         self.plugin_entity.update(cx, |plugins, _| {
             plugins.connections.form = Some(form);
         });
         window.focus(&self.focus_handle, cx);
         self.needs_active_pane_focus = false;
+        self.connections.notify_form_input(cx);
         cx.notify();
     }
 
@@ -63,7 +74,10 @@ impl WorkspaceApp {
             })
         });
         if !opened {
-            self.close_plugin_connection_form(cx);
+            self.close_plugin_connection_modal(window, cx);
+        } else {
+            self.connections.notify_form_input(cx);
+            cx.notify();
         }
     }
 
@@ -94,6 +108,18 @@ impl WorkspaceApp {
         self.plugin_entity
             .update(cx, |plugins, _| plugins.close_connection_form());
         self.clear_ime_selection();
+        self.connections.notify_form_input(cx);
+        cx.notify();
+    }
+
+    pub(in crate::workspace) fn close_plugin_connection_modal(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_plugin_connection_form(cx);
+        self.update_connection_form_state(cx, new_connection::ConnectionFormState::clear);
+        self.focus_active_pane(window, cx);
         cx.notify();
     }
 
@@ -104,11 +130,11 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         self.update_plugin_ui_state(cx, |ui| ui.set_context_value(context, value));
-        // The workspace owns the Save button outside the plugin's control panel.
+        self.connections.notify_form_input(cx);
         cx.notify();
     }
 
-    fn save_plugin_connection_form(
+    pub(in crate::workspace) fn save_plugin_connection_form(
         &mut self,
         connect: bool,
         confirmed: bool,
@@ -129,7 +155,7 @@ impl WorkspaceApp {
                 .save_plugin_batch(&mut self.connection_store, confirmed)
             {
                 Ok(Some(edit)) => {
-                    self.close_plugin_connection_form(cx);
+                    self.close_plugin_connection_modal(window, cx);
                     if edit != oxideterm_connections::ProfileEdit::Unchanged {
                         self.queue_cloud_sync_dirty_refresh(cx);
                     }
@@ -182,6 +208,7 @@ impl WorkspaceApp {
                     });
                 }
             }
+            self.connections.notify_form_input(cx);
             cx.notify();
             return;
         }
@@ -199,10 +226,11 @@ impl WorkspaceApp {
                     form.error = true;
                 }
             });
+            self.connections.notify_form_input(cx);
             cx.notify();
             return;
         }
-        self.close_plugin_connection_form(cx);
+        self.close_plugin_connection_modal(window, cx);
         if connect {
             self.open_plugin_connection(&id, cx);
         }
@@ -210,117 +238,19 @@ impl WorkspaceApp {
         cx.notify();
     }
 
-    pub(in crate::workspace) fn render_plugin_connection_form(
+    pub(in crate::workspace) fn render_plugin_connection_form_body(
         &mut self,
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let form = self.plugin_entity.read(cx).connections.form.clone()?;
-        let available = self
-            .plugin_entity
-            .read(cx)
-            .connection_type_available(&form.profile.plugin_id, &form.profile.type_id);
         let schema = form.schema(&self.i18n)?;
-        let body = self.render_native_plugin_declarative_schema(
+        Some(self.render_native_plugin_declarative_schema(
             &form.profile.plugin_id,
             "connectionForm",
             &form.profile.id,
             schema,
             cx,
-        );
-        let count = form.batch.as_ref().map(|b| b.originals.len().to_string());
-        let dirty = count.is_none() || self.plugin_entity.read(cx).batch_dirty();
-        let mut footer = oxideterm_gpui_ui::modal::modal_footer(&self.tokens);
-        for (key, action) in [("cancel", 0), ("save", 1), ("save_connect", 2)] {
-            if action == 2 && (!available || count.is_some()) {
-                continue;
-            }
-            footer = footer.child(
-                oxideterm_gpui_ui::button::button(
-                    &self.tokens,
-                    if let Some(n) = count.as_deref().filter(|_| action == 1) {
-                        self.i18n
-                            .t("sessionManager.batch.save")
-                            .replace("{{count}}", n)
-                    } else {
-                        self.i18n.t(&format!("plugin.connections.{key}"))
-                    },
-                    if action == 2 || (action == 1 && (!available || count.is_some())) {
-                        oxideterm_gpui_ui::button::ButtonTone::Primary
-                    } else {
-                        oxideterm_gpui_ui::button::ButtonTone::Secondary
-                    },
-                )
-                .when(action == 1 && !dirty, |button| button.opacity(0.5))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, window, cx| {
-                        if action == 0 {
-                            this.close_plugin_connection_form(cx);
-                        } else if dirty {
-                            this.save_plugin_connection_form(action == 2, false, window, cx);
-                        }
-                        cx.stop_propagation();
-                    }),
-                ),
-            );
-        }
-        let panel = oxideterm_gpui_ui::modal::modal_container(&self.tokens)
-            .flex()
-            .flex_col()
-            .w(px(
-                640.0_f32.min(f32::from(window.viewport_size().width) - 32.0)
-            ))
-            .max_h(px(
-                700.0_f32.min(f32::from(window.viewport_size().height) - 32.0)
-            ))
-            .child(oxideterm_gpui_ui::modal::modal_header(
-                &self.tokens,
-                if let Some(n) = count.as_deref() {
-                    self.i18n
-                        .t("sessionManager.batch.edit_title")
-                        .replace("{{count}}", n)
-                } else {
-                    form.definition
-                        .as_ref()
-                        .map(|d| d.title.clone())
-                        .unwrap_or_else(|| form.profile.name.clone())
-                },
-                form.profile.plugin_id.clone(),
-            ))
-            .child(
-                oxideterm_gpui_ui::modal::modal_body(&self.tokens)
-                    .min_h_0()
-                    .overflow_y_scrollbar()
-                    .child(body),
-            )
-            .when(!available, |panel| {
-                panel.child(
-                    div()
-                        .px_4()
-                        .child(self.i18n.t("plugin.connections.unavailable")),
-                )
-            })
-            .when(form.error, |panel| {
-                panel.child(
-                    div()
-                        .text_color(rgb(self.tokens.ui.error))
-                        .children(form.failed_target.clone())
-                        .child(self.i18n.t("plugin.connections.failed")),
-                )
-            })
-            .child(footer);
-        Some(
-            modal_backdrop(oxideterm_gpui_ui::modal::backdrop_color(
-                oxideterm_gpui_ui::modal::TauriBackdropRole::Dialog,
-            ))
-            .child(oxideterm_gpui_ui::modal::dialog_enter(
-                &self.tokens,
-                "plugin-connection-form-dialog",
-                overlay_content_boundary(panel),
-            ))
-            .into_any_element(),
-        )
+        ))
     }
 
     pub(in crate::workspace) fn render_plugin_connection_surface(
@@ -329,46 +259,213 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let locale = self.i18n.locale();
-        let Some((plugin, schema, status)) = self
+        let Some((
+            plugin,
+            profile_id,
+            definition,
+            schema,
+            status,
+            is_live,
+            supports_reconnect,
+            summary,
+            error_message,
+        )) = self
             .plugin_entity
             .read(cx)
             .connections
             .sessions
             .get(instance)
             .map(|session| {
-                let schema = (session.status == "connected")
+                let schema = session
+                    .is_live()
                     .then(|| session.localized_schema(locale))
                     .flatten();
-                (session.plugin_id.clone(), schema, session.status)
+                (
+                    session.plugin_id.clone(),
+                    session.profile_id.clone(),
+                    session.definition.clone(),
+                    schema,
+                    session.status,
+                    session.is_live(),
+                    session.supports_reconnect(),
+                    session.summary.clone(),
+                    session.error_message.clone(),
+                )
             })
         else {
             return div().into_any_element();
         };
-        let instance_id = instance.to_string();
-        let mut surface = div().size_full().flex().flex_col().p_3().gap_2();
-        if matches!(status, "connecting" | "connected") {
-            surface = surface.child(
-                oxideterm_gpui_ui::button::button(
-                    &self.tokens,
-                    self.i18n.t("plugin.connections.disconnect"),
-                    oxideterm_gpui_ui::button::ButtonTone::Secondary,
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| {
-                        this.disconnect_plugin_connection(&instance_id, cx);
-                        cx.stop_propagation();
+        let theme = self.tokens.ui;
+        let profile_name = self
+            .connection_store
+            .plugin_profiles()
+            .iter()
+            .find(|profile| profile.id == profile_id)
+            .map(|profile| profile.name.clone())
+            .filter(|name| !name.is_empty())
+            .or_else(|| definition.as_ref().map(|def| def.title.clone()))
+            .or_else(|| schema.as_ref().and_then(|s| s.title.clone()))
+            .unwrap_or_else(|| plugin.clone());
+        let icon = definition
+            .as_ref()
+            .map(|def| LucideIcon::from_plugin_name(&def.icon))
+            .unwrap_or(LucideIcon::Puzzle);
+        let status_tone = match status {
+            "connected" => oxideterm_gpui_ui::StatusTone::Success,
+            "degraded" => oxideterm_gpui_ui::StatusTone::Warning,
+            "connecting" | "authenticating" | "reconnecting" => oxideterm_gpui_ui::StatusTone::Info,
+            "failed" => oxideterm_gpui_ui::StatusTone::Error,
+            _ => oxideterm_gpui_ui::StatusTone::Neutral,
+        };
+        let status_label = self.i18n.t(&format!("plugin.connections.{status}"));
+        let disconnect_id = instance.to_string();
+        let reconnect_id = instance.to_string();
+        let header = div()
+            .w_full()
+            .flex_none()
+            .px_4()
+            .py(px(10.0))
+            .border_b_1()
+            .border_color(oxideterm_gpui_ui::surface::control_border_color(
+                &self.tokens,
+            ))
+            .bg(if self.background_surface_active("plugin") {
+                rgba(0x00000000)
+            } else {
+                rgb(theme.bg_panel)
+            })
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        svg()
+                            .path(icon.path())
+                            .size(px(15.0))
+                            .flex_none()
+                            .text_color(rgb(theme.accent)),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(self.tokens.metrics.ui_text_sm))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(theme.text_heading))
+                            .child(profile_name),
+                    )
+                    .when(status != "connected", |row| {
+                        row.child(oxideterm_gpui_ui::status_pill(
+                            &self.tokens,
+                            status_label.clone(),
+                            oxideterm_gpui_ui::StatusPillOptions::new(status_tone).compact(),
+                        ))
+                    })
+                    .when_some(summary.clone(), |row, text| {
+                        row.child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(self.tokens.metrics.ui_text_xs))
+                                .text_color(rgb(theme.text_muted))
+                                .child(text),
+                        )
                     }),
-                ),
-            );
-        }
-        if let Some(schema) = schema {
-            surface = surface.child(div().flex_1().min_h_0().overflow_y_scrollbar().child(
-                self.render_native_plugin_declarative_schema(&plugin, "tab", instance, schema, cx),
-            ));
+            )
+            .when(is_live, |row| {
+                row.child(
+                    oxideterm_gpui_ui::button::button(
+                        &self.tokens,
+                        self.i18n.t("plugin.connections.disconnect"),
+                        oxideterm_gpui_ui::button::ButtonTone::Secondary,
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.disconnect_plugin_connection(&disconnect_id, cx);
+                            cx.stop_propagation();
+                        }),
+                    ),
+                )
+            })
+            .when(!is_live && supports_reconnect, |row| {
+                row.child(
+                    oxideterm_gpui_ui::button::button(
+                        &self.tokens,
+                        self.i18n.t("sessions.actions.reconnect"),
+                        oxideterm_gpui_ui::button::ButtonTone::Primary,
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.reconnect_plugin_connection(&reconnect_id, cx);
+                            cx.stop_propagation();
+                        }),
+                    ),
+                )
+            });
+
+        let body: AnyElement = if let Some(schema) = schema {
+            div()
+                .id(gpui::ElementId::Name(
+                    format!("plugin-connection-scroll-{instance}").into(),
+                ))
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .overflow_y_scrollbar()
+                .on_scroll(cx.listener(|this, _event, _window, cx| {
+                    this.close_native_plugin_select(cx);
+                }))
+                .child(div().w_full().min_w_0().p_4().child(
+                    self.render_native_plugin_declarative_schema(
+                        &plugin, "tab", instance, schema, cx,
+                    ),
+                ))
+                .into_any_element()
         } else {
-            surface = surface.child(self.i18n.t(&format!("plugin.connections.{status}")));
-        }
-        surface.into_any_element()
+            div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p_6()
+                .child(oxideterm_gpui_ui::empty_state(
+                    &self.tokens,
+                    svg()
+                        .path(icon.path())
+                        .size(px(self.tokens.metrics.activity_icon_glyph_size))
+                        .text_color(rgb(theme.accent))
+                        .into_any_element(),
+                    status_label,
+                    error_message.or(summary),
+                    None,
+                ))
+                .into_any_element()
+        };
+
+        div()
+            .size_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .bg(if self.background_surface_active("plugin") {
+                rgba(0x00000000)
+            } else {
+                rgb(theme.bg)
+            })
+            .text_color(rgb(theme.text))
+            .child(header)
+            .child(body)
+            .into_any_element()
     }
 }

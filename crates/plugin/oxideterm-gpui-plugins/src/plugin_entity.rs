@@ -96,15 +96,13 @@ pub use oxideterm_plugin_host_api::bridge::subscriptions::PluginSubscriptionSamp
 pub enum PluginRuntimeAdapterRefresh {
     None,
     TerminalHooks,
-    TerminalInputInterceptors,
+    Subscriptions,
     All,
 }
 
 pub enum PluginRuntimeIntent {
     DiscoveryInstanceInvalidated(String),
-    PreparePush {
-        resolver: tokio::sync::oneshot::Sender<plugin_runtime::NativeHostApiResolver>,
-    },
+    PrepareView(oxideterm_plugin_host_api::bridge::dispatch::ViewRequest),
     ApplyEffects {
         plugin_id: String,
         audit_context: Option<oxideterm_audit::AuditContext>,
@@ -190,7 +188,7 @@ pub struct PluginWorkspaceEntity {
     #[cfg(windows)]
     x11_reapers: Vec<std::thread::JoinHandle<()>>,
     runtime_hosts: plugin_runtime::NativePluginRuntimeHosts,
-    wasm_queues: HashMap<String, activation::WasmQueue>,
+    invocation_queues: HashMap<String, activation::InvocationQueue>,
     runtime_delivery_tx: delivery::ActiveDeliverySender<NativePluginRuntimeDelivery>,
     runtime_delivery_rx: std::sync::mpsc::Receiver<NativePluginRuntimeDelivery>,
     runtime_intents: VecDeque<PluginRuntimeIntent>,
@@ -286,7 +284,7 @@ impl PluginWorkspaceEntity {
             #[cfg(windows)]
             x11_reapers: Vec::new(),
             runtime_hosts: Default::default(),
-            wasm_queues: Default::default(),
+            invocation_queues: Default::default(),
             runtime_delivery_tx,
             runtime_delivery_rx,
             runtime_intents: VecDeque::new(),
@@ -342,10 +340,6 @@ impl PluginWorkspaceEntity {
             plugin_deactivation_sink: None,
         };
         entity.schedule_runtime_delivery(cx);
-        entity.schedule_runtime_pushes(
-            entity.runtime_hosts.shared(),
-            tokio_util::sync::CancellationToken::new(),
-        );
         entity.schedule_manager_delivery(cx);
         entity.schedule_runtime_request_delivery(cx);
         entity.schedule_oxide_import_delivery(cx);
@@ -752,7 +746,7 @@ impl PluginWorkspaceEntity {
             .active_runtime_plugin_ids
             .iter()
             .chain(
-                self.wasm_queues
+                self.invocation_queues
                     .keys()
                     .filter(|id| !self.active_runtime_plugin_ids.contains(*id)),
             )

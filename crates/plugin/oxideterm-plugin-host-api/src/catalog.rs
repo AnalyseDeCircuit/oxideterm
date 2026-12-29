@@ -170,6 +170,13 @@ pub static HOST_API_CATALOG: &[HostApiDescriptor] = &[
         "Shows a display-only notice overlay; it never reaches any session transport."
     ),
     api!(
+        "pluginConnection",
+        "updateState",
+        Mutating,
+        Some(NATIVE_PLUGIN_CAPABILITY_UI_WRITE),
+        "Updates runtime status, summary, busy/unsaved flags, or parent SSH node for an active plugin connection instance."
+    ),
+    api!(
         "app",
         "refreshAfterExternalSync",
         Mutating,
@@ -1569,6 +1576,7 @@ mod tests {
         let ui = allowed_host_apis_for_capabilities([NATIVE_PLUGIN_CAPABILITY_UI_WRITE]);
         assert!(ui.contains(&"ui.registerActivityBarItem".to_string()));
         assert!(ui.contains(&"ui.notify".to_string()));
+        assert!(ui.contains(&"pluginConnection.updateState".to_string()));
 
         let forward =
             allowed_host_apis_for_capabilities([NATIVE_PLUGIN_CAPABILITY_NETWORK_FORWARD]);

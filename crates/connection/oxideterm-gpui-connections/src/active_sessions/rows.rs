@@ -80,6 +80,41 @@ pub struct StandaloneActiveSession {
     pub kind: standalone_connections::StandaloneConnectionKind,
     pub target: Option<standalone_connections::StandaloneConnectionSurface>,
 }
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct PluginActiveSession {
+    pub instance_id: String,
+    pub plugin_id: String,
+    pub profile_id: String,
+    pub icon: String,
+    pub badge: Option<String>,
+    pub summary: Option<String>,
+    pub error_message: Option<String>,
+    pub status: String,
+    pub busy: bool,
+    pub has_unsaved_changes: bool,
+    pub supports_reconnect: bool,
+    pub tab: Option<oxideterm_workspace::TabId>,
+    pub terminal: Option<TerminalSessionId>,
+}
+
+impl PluginActiveSession {
+    pub fn is_live(&self) -> bool {
+        matches!(
+            self.status.as_str(),
+            "connecting" | "authenticating" | "connected" | "reconnecting" | "degraded"
+        )
+    }
+}
+
+pub fn plugin_connection_readiness(status: &str) -> ActiveSessionReadiness {
+    match status {
+        "connected" | "degraded" => ActiveSessionReadiness::Ready,
+        "connecting" | "authenticating" | "reconnecting" => ActiveSessionReadiness::Connecting,
+        "failed" => ActiveSessionReadiness::Error,
+        _ => ActiveSessionReadiness::Disconnected,
+    }
+}
 #[derive(Clone, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum TerminalGroup {
     Local,
@@ -116,6 +151,7 @@ pub struct ActiveSessionSidebarRow {
     pub is_last: bool,
     pub has_children: bool,
     pub standalone_session: Option<StandaloneActiveSession>,
+    pub plugin_session: Option<PluginActiveSession>,
     pub terminal_group: Option<TerminalGroup>,
     pub active_local_session_count: usize,
     pub group: Option<SessionGroupRow>,
@@ -202,6 +238,7 @@ impl LocalSessionRowState {
             is_last: true,
             has_children: false,
             standalone_session: None,
+            plugin_session: None,
             terminal_group: Some(group),
             active_local_session_count: self.active_count,
             group: None,
@@ -315,6 +352,42 @@ impl ActiveSessionSidebarRow {
                 kind: record.kind,
                 target,
             }),
+            plugin_session: None,
+        }
+    }
+
+    pub fn plugin(
+        title: String,
+        parent_id: Option<NodeId>,
+        depth: usize,
+        session: PluginActiveSession,
+    ) -> Self {
+        let row_id = format!("plugin-connection-{}", session.instance_id);
+        let readiness = plugin_connection_readiness(&session.status);
+        let terminal_ids = session.terminal.into_iter().collect();
+        ActiveSessionSidebarRow {
+            node_id: NodeId::new(row_id.clone()),
+            parent_id,
+            saved_connection_id: Some(session.profile_id.clone()),
+            title: title.clone(),
+            host: session.summary.clone().unwrap_or_default(),
+            username: String::new(),
+            port: 0,
+            node_view: ActiveSessionNode {
+                id: row_id,
+                title,
+                port: 0,
+                terminal_ids,
+                readiness,
+            },
+            depth,
+            is_last: true,
+            has_children: false,
+            standalone_session: None,
+            plugin_session: Some(session),
+            terminal_group: None,
+            active_local_session_count: 0,
+            group: None,
         }
     }
 }

@@ -138,11 +138,21 @@ fn connection_declarations_validate_provider_permissions_and_form_boundaries() {
     manifest.permissions.capabilities = vec!["ui.write".into(), "credentials.raw.read".into()];
     manifest.contributes = Some(
         serde_json::from_value(serde_json::json!({"connections":[{
-            "id":"device", "title":"Device", "icon":"plug", "terminalEntry":"bin/terminal",
+            "id":"device", "title":"Device", "icon":"plug", "badge":"PG", "terminalEntry":"bin/terminal",
             "form":{"controls":[{"kind":"password","id":"token"},{"kind":"textarea","id":"body"}]}
         }]}))
         .unwrap(),
     );
+    let conn = &manifest
+        .contributes
+        .as_ref()
+        .unwrap()
+        .connections
+        .as_ref()
+        .unwrap()[0];
+    assert_eq!(conn.badge.as_deref(), Some("PG"));
+    assert!(conn.supports_reconnect);
+    assert!(conn.keep_alive_in_sidebar);
     validate_native_plugin_manifest(&manifest).unwrap();
     let valid = manifest.clone();
     manifest
@@ -154,6 +164,21 @@ fn connection_declarations_validate_provider_permissions_and_form_boundaries() {
         "Connection password fields require credentials.raw.read"
     );
     for (field, value, expected) in [
+        (
+            "badge",
+            serde_json::json!("   "),
+            "1 to 16 printable characters",
+        ),
+        (
+            "badge",
+            serde_json::json!("TOO-LONG-PROTOCOL-BADGE"),
+            "1 to 16 printable characters",
+        ),
+        (
+            "badge",
+            serde_json::json!("PG\n"),
+            "1 to 16 printable characters",
+        ),
         (
             "terminalEntry",
             serde_json::json!("../outside"),
@@ -2774,6 +2799,61 @@ fn plugin_storage_values_are_plugin_scoped_validated_and_persisted() {
         registry.plugin_storage_value("com.example.demo", "recent"),
         None
     );
+    let flush = registry
+        .stage_storage_change(
+            "com.example.demo",
+            "recent",
+            Some(serde_json::json!("first")),
+        )
+        .unwrap()
+        .unwrap();
+    assert!(
+        registry
+            .stage_storage_change(
+                "com.example.demo",
+                "recent",
+                Some(serde_json::json!("latest"))
+            )
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        load_native_plugin_config(registry.config_path()).storage["com.example.demo"]["recent"],
+        serde_json::json!("latest")
+    );
+    flush().unwrap();
+    assert_eq!(
+        load_native_plugin_config(registry.config_path()).storage["com.example.demo"]["recent"],
+        serde_json::json!("latest")
+    );
+    assert!(
+        registry
+            .stage_storage_change(
+                "com.example.demo",
+                "recent",
+                Some(serde_json::json!("latest"))
+            )
+            .unwrap()
+            .is_none()
+    );
+    let pending = registry
+        .stage_storage_change(
+            "com.example.demo",
+            "recent",
+            Some(serde_json::json!("obsolete")),
+        )
+        .unwrap()
+        .unwrap();
+    registry
+        .remove_plugin_storage_value("com.example.demo", "recent")
+        .unwrap();
+    pending().unwrap();
+    let saved = load_native_plugin_config(registry.config_path());
+    assert!(!saved.storage.contains_key("com.example.demo"));
+    assert_eq!(
+        saved.storage["com.example.other"]["recent"]["path"],
+        "/tmp/b"
+    );
     let _ = fs::remove_dir_all(temp_dir);
 }
 
@@ -3428,38 +3508,10 @@ fn runtime_tab_and_sidebar_views_require_manifest_declarations_and_valid_schema(
 
 #[test]
 fn disabled_or_loading_declarative_buttons_are_not_actionable() {
-    let active = NativePluginDeclarativeUiControl {
-        discovery_use: None,
-        secret_scope: None,
-        kind: "button".to_string(),
-        id: Some("run".to_string()),
-        label: Some("Run".to_string()),
-        description: None,
-        placeholder: None,
-        icon: None,
-        tooltip: None,
-        variant: None,
-        tone: None,
-        size: None,
-        gap: None,
-        value: None,
-        text: None,
-        language: None,
-        options: None,
-        rows: None,
-        columns: None,
-        column_defs: None,
-        children: Vec::new(),
-        min: None,
-        max: None,
-        step: None,
-        indeterminate: false,
-        row_key: None,
-        selectable: false,
-        strong: false,
-        disabled: false,
-        loading: false,
-    };
+    let active: NativePluginDeclarativeUiControl = serde_json::from_value(serde_json::json!({
+        "kind": "button", "id": "run", "label": "Run"
+    }))
+    .unwrap();
     let mut disabled = active.clone();
     disabled.disabled = true;
     let mut loading = active.clone();
@@ -3474,6 +3526,73 @@ fn disabled_or_loading_declarative_buttons_are_not_actionable() {
     ));
     assert!(!native_plugin_declarative_control_is_actionable(&disabled));
     assert!(!native_plugin_declarative_control_is_actionable(&loading));
+}
+
+#[test]
+fn data_grid_validates_sort_columns_and_row_keys_across_row_formats() {
+    use serde_json::json;
+
+    let schema = runtime_declarative_ui_schema(&json!({"controls":[
+        {"kind":"dataGrid","id":"results","selectable":true,"rowKey":"id",
+         "columnDefs":[
+             {"key":"amount","label":"Balance","dataType":"DECIMAL","align":"right","width":180,"sortable":true},
+             {"key":"id","label":"ID","sortable":false}
+         ],
+         "sortBy":"amount","sortDir":"desc","showRowNumbers":false,
+         "rows":[{"id":7,"amount":null},[{"$type":"decimal","value":"9.0001"},8]]},
+        {"kind":"data-grid","id":"unkeyed","columns":["name"],"selectable":true,"rows":[["Alice"]]}
+    ]})).unwrap();
+    validate_native_plugin_declarative_ui_schema(&schema).unwrap();
+    let grid = &schema.controls[0];
+    let columns = grid.column_defs.as_ref().unwrap();
+    assert_eq!(columns[0].data_type.as_deref(), Some("DECIMAL"));
+    assert_eq!(columns[1].sortable, Some(false));
+    assert_eq!(grid.show_row_numbers, Some(false));
+
+    for (control, expected) in [
+        (json!({"kind":"data-grid","columns":["id"]}), "requires id"),
+        (
+            json!({"kind":"dataGrid","id":"g","columns":["id","id"]}),
+            "Duplicate data grid column",
+        ),
+        (
+            json!({"kind":"dataGrid","id":"g","columns":["id"],"sortBy":"other"}),
+            "sortBy",
+        ),
+        (
+            json!({"kind":"dataGrid","id":"g","columns":["id"],"sortBy":"id","sortDir":"up"}),
+            "sortDir",
+        ),
+        (
+            json!({"kind":"dataGrid","id":"g","columns":["id"],"rows":[42]}),
+            "objects or arrays",
+        ),
+        (
+            json!({"kind":"data-grid","id":"g","columns":["name","id"],"rowKey":"id",
+                "rows":[{"name":"A","id":7},["B",7]]}),
+            "Duplicate",
+        ),
+        (
+            json!({"kind":"dataGrid","id":"g","columns":["name","id"],"rowKey":"id",
+                "rows":[["B"]]}),
+            "scalar identity",
+        ),
+    ] {
+        let invalid = runtime_declarative_ui_schema(&json!({"controls":[control]})).unwrap();
+        let error = validate_native_plugin_declarative_ui_schema(&invalid).unwrap_err();
+        assert!(error.contains(expected), "{control}: {error}");
+    }
+
+    let connection = serde_json::from_value(json!({"connections":[{
+        "id":"db","title":"Database","icon":"database",
+        "form":{"controls":[{"kind":"stack","children":[grid]}]}
+    }]}))
+    .unwrap();
+    assert!(
+        validate_native_plugin_contributions(&connection)
+            .unwrap_err()
+            .contains("fields and layout")
+    );
 }
 
 #[test]
@@ -3525,7 +3644,7 @@ fn declarative_component_schema_accepts_shared_components_and_rejects_unsafe_sha
         ),
         (
             serde_json::json!({"kind":"table", "id":"messages", "rowKey":"id", "rows":[{"id":"a"},{}]}),
-            "string identity",
+            "scalar identity",
         ),
     ] {
         let invalid =
@@ -3536,6 +3655,44 @@ fn declarative_component_schema_accepts_shared_components_and_rejects_unsafe_sha
                 .contains(expected)
         );
     }
+
+    let expanded_workbench = runtime_declarative_ui_schema(&serde_json::json!({
+        "componentVersion": 1,
+        "kind": "form",
+        "controls": [
+            { "kind": "tabs", "id": "mode", "value": "query", "options": [
+                { "label": "Query", "value": "query" },
+                { "label": "Structure", "value": "structure" }
+            ] },
+            { "kind": "split", "direction": "horizontal", "sidebarWidth": 260, "children": [
+                { "kind": "stack", "children": [
+                    { "kind": "searchBar", "id": "filter", "placeholder": "Filter..." },
+                    { "kind": "select", "id": "db", "options": [] },
+                    { "kind": "tree", "id": "objects", "selectable": true, "nodes": [
+                        { "id": "public", "label": "public", "expanded": true, "children": [
+                            { "id": "public.users", "label": "users", "icon": "table" }
+                        ] }
+                    ] }
+                ] },
+                { "kind": "stack", "children": [
+                    { "kind": "codeEditor", "id": "sql", "language": "sql", "lineNumbers": true, "size": "large" },
+                    { "kind": "collapsible", "id": "advanced", "label": "Advanced", "collapsed": true, "children": [
+                        { "kind": "switch", "id": "readonly", "label": "Read-only", "value": true }
+                    ] },
+                    { "kind": "table", "id": "results", "selectable": true, "rowKey": "id",
+                      "columnDefs": [
+                          { "key": "id", "label": "ID", "style": "narrow", "width": 64, "align": "right" },
+                          { "key": "name", "label": "Name", "style": "primary" }
+                      ],
+                      "rows": [{"id": 1, "name": "alice"}, {"id": 2, "name": "bob"}] },
+                    { "kind": "list", "id": "recent", "selectable": true, "rowKey": "id",
+                      "rows": [{"id": 10, "label": "SELECT 1"}] }
+                ] }
+            ] }
+        ]
+    }))
+    .unwrap();
+    assert!(validate_native_plugin_declarative_ui_schema(&expanded_workbench).is_ok());
 
     let unsupported_version = runtime_declarative_ui_schema(&serde_json::json!({
         "componentVersion": 2,

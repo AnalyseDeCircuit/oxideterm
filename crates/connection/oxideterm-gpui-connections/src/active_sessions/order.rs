@@ -102,6 +102,12 @@ pub(super) fn filter_active_session_rows(
             "discovery".to_string()
         } else if row.terminal_group.is_some() {
             "local".to_string()
+        } else if let Some(session) = &row.plugin_session {
+            format!(
+                "plugin {} {}",
+                session.plugin_id,
+                session.badge.as_deref().unwrap_or("")
+            )
         } else {
             row.standalone_session
                 .as_ref()
@@ -224,8 +230,10 @@ pub(super) fn group_active_session_rows_by_host_user(
         .map(|row| row.node_id.0.clone())
         .collect::<HashSet<_>>();
     let (hosts, passthrough) = group::cluster(rows, |row| {
-        (row.terminal_group.is_none() && row.standalone_session.is_none())
-            .then_some((row.host.as_str(), row.username.as_str()))
+        (row.terminal_group.is_none()
+            && row.standalone_session.is_none()
+            && row.plugin_session.is_none())
+        .then_some((row.host.as_str(), row.username.as_str()))
     });
 
     let root_count = hosts.len() + passthrough.len();
@@ -266,6 +274,7 @@ pub(super) fn group_active_session_rows_by_host_user(
                 terminal_group: None,
                 active_local_session_count: 0,
                 standalone_session: None,
+                plugin_session: None,
                 group: Some(SessionGroupRow {
                     user_level: true,
                     label: user.label,
@@ -297,6 +306,7 @@ pub(super) fn group_active_session_rows_by_host_user(
             terminal_group: None,
             active_local_session_count: 0,
             standalone_session: None,
+            plugin_session: None,
             group: Some(SessionGroupRow {
                 user_level: false,
                 label: host_label,

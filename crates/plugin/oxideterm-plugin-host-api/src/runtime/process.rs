@@ -7,10 +7,52 @@
 use super::*;
 use tokio::sync::{Notify, mpsc};
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 const PROCESS_OUTPUT_QUEUE_CAPACITY: usize = 32;
 /// Matches the Wasm runtime response cap so a runaway process plugin cannot
 /// cause unbounded heap allocation before frame validation runs.
 pub(super) const PROCESS_MAX_OUTPUT_FRAME_BYTES: usize = 16 * 1024 * 1024;
+// Keep one maximum frame of headroom while the previous one is decoded.
+// The decoded batch has its own limit so it cannot starve its own response.
+const PROCESS_OUTPUT_BYTES: usize = 2 * PROCESS_MAX_OUTPUT_FRAME_BYTES;
+const PROCESS_BATCH_FRAMES: usize = 4096;
+const PROCESS_STALE_REQUEST_ID_CAPACITY: usize = 64;
+
+struct QueuedFrame {
+    line: Zeroizing<String>,
+    _permit: tokio::sync::OwnedSemaphorePermit,
+}
+
+struct Exchange<'a> {
+    process: &'a mut NativeProcessPluginRuntime,
+    completed: bool,
+}
+
+impl Drop for Exchange<'_> {
+    fn drop(&mut self) {
+        let process = &mut self.process;
+        if !self.completed {
+            // Cancellation can leave a partial line in stdin. Never resume that
+            // stream or apply accumulated effects to a later command.
+            process.interrupted = true;
+            process.stdin.take();
+            process.output.take();
+            if let Some(child) = process.child.as_mut() {
+                let _ = child.start_kill();
+            }
+            process.outbound_messages.clear();
+            process.outbound_effects.clear();
+            process.batch_bytes = 0;
+            process.stale_request_ids.clear();
+        }
+        process.exchanging.store(false, Ordering::Release);
+        if process.has_pending_output() {
+            process.output_wake.notify_one();
+        }
+    }
+}
+
 const EXECUTABLE_BUSY_RETRY_DELAYS_MS: [u64; 5] = [5, 10, 20, 40, 80];
 
 #[cfg(windows)]
@@ -29,15 +71,12 @@ pub(super) async fn read_bounded_process_output_line<R: tokio::io::AsyncBufRead 
 ) -> Result<Option<Zeroizing<String>>, PluginError> {
     let mut bytes = Zeroizing::new(Vec::new());
     let mut limited = tokio::io::AsyncReadExt::take(reader, (max_bytes as u64).saturating_add(1));
-    let read = limited
-        .read_until(b'\n', &mut bytes)
-        .await
-        .map_err(|_| {
-            PluginError::runtime(
-                "process_response_read_failed",
-                "Cannot read native plugin output",
-            )
-        })?;
+    let read = limited.read_until(b'\n', &mut bytes).await.map_err(|_| {
+        PluginError::runtime(
+            "process_response_read_failed",
+            "Cannot read native plugin output",
+        )
+    })?;
     if read == 0 {
         return Ok(None);
     }
@@ -95,7 +134,12 @@ pub struct NativeProcessPluginRuntime {
     pub(super) last_completed_discovery_request: u64,
     pub(super) child: Option<Child>,
     stdin: Option<ChildStdin>,
-    output: Option<mpsc::Receiver<Result<Zeroizing<String>, PluginError>>>,
+    output: Option<mpsc::Receiver<Result<QueuedFrame, PluginError>>>,
+    exchanging: Arc<AtomicBool>,
+    interrupted: bool,
+    batch_bytes: usize,
+    sequence: u64,
+    stale_request_ids: VecDeque<String>,
     output_reader: Option<tokio::task::JoinHandle<()>>,
     stderr_reader: Option<tokio::task::JoinHandle<()>>,
     output_wake: Arc<Notify>,
@@ -117,6 +161,9 @@ impl std::ops::Deref for ProcessPluginRequestOwner {
 impl Drop for ProcessPluginRequestOwner {
     fn drop(&mut self) {
         self.0.zeroize_sensitive_host_call_args();
+        if let PluginRequestKind::SendEvent { event } = &mut self.0.kind {
+            oxideterm_plugin_protocol::zeroize_json_value(&mut event.payload);
+        }
     }
 }
 
@@ -140,6 +187,11 @@ impl NativeProcessPluginRuntime {
             child: None,
             stdin: None,
             output: None,
+            exchanging: Arc::new(AtomicBool::new(false)),
+            interrupted: false,
+            batch_bytes: 0,
+            sequence: 0,
+            stale_request_ids: VecDeque::new(),
             output_reader: None,
             stderr_reader: None,
             output_wake: Arc::new(Notify::new()),
@@ -165,6 +217,7 @@ impl NativeProcessPluginRuntime {
         // activate(). Native process plugins emit the equivalent mutations as
         // host-owned outbound frames; the Workspace registry applies them after
         // the transport validates ownership and protocol shape.
+        self.batch_bytes = 0;
         self.outbound_messages.drain(..).collect()
     }
 
@@ -237,6 +290,8 @@ impl NativeProcessPluginRuntime {
             // queue applies pipe backpressure without blocking the UI thread.
             let (output_tx, output_rx) = mpsc::channel(PROCESS_OUTPUT_QUEUE_CAPACITY);
             let wake = self.output_wake.clone();
+            let exchanging = self.exchanging.clone();
+            let bytes = Arc::new(tokio::sync::Semaphore::new(PROCESS_OUTPUT_BYTES));
             self.output_reader = Some(tokio::spawn(async move {
                 let mut stdout = BufReader::new(stdout);
                 loop {
@@ -246,7 +301,17 @@ impl NativeProcessPluginRuntime {
                     )
                     .await
                     {
-                        Ok(Some(line)) => Ok(line),
+                        Ok(Some(line)) => {
+                            let Ok(permit) =
+                                bytes.clone().acquire_many_owned(line.len() as u32).await
+                            else {
+                                break;
+                            };
+                            Ok(QueuedFrame {
+                                line,
+                                _permit: permit,
+                            })
+                        }
                         Ok(None) => Err(PluginError::runtime(
                             "process_exited",
                             "Native plugin process closed stdout",
@@ -257,7 +322,9 @@ impl NativeProcessPluginRuntime {
                     if output_tx.send(frame).await.is_err() {
                         break;
                     }
-                    wake.notify_one();
+                    if !exchanging.load(Ordering::Acquire) {
+                        wake.notify_one();
+                    }
                     if ended {
                         break;
                     }
@@ -340,21 +407,59 @@ impl NativeProcessPluginRuntime {
         })
     }
 
+    fn record_stale_request_id(&mut self, request_id: String) {
+        if self.stale_request_ids.len() >= PROCESS_STALE_REQUEST_ID_CAPACITY {
+            self.stale_request_ids.pop_front();
+        }
+        self.stale_request_ids.push_back(request_id);
+    }
+
+    fn consume_stale_response(&mut self, envelope_id: Option<&str>, response_id: &str) -> bool {
+        if envelope_id != Some(response_id) {
+            return false;
+        }
+        let Some(position) = self
+            .stale_request_ids
+            .iter()
+            .position(|stale| stale == response_id)
+        else {
+            return false;
+        };
+        self.stale_request_ids.remove(position);
+        true
+    }
+
+    pub(super) fn has_pending_output(&self) -> bool {
+        self.interrupted || self.output.as_ref().is_some_and(|queue| !queue.is_empty())
+    }
+
     /// Consume unsolicited frames without sending a request or waiting for more data.
     pub async fn receive_pending_output(&mut self) -> Result<(), PluginError> {
+        if std::mem::take(&mut self.interrupted) {
+            return Err(PluginError::runtime(
+                "process_interrupted",
+                "Plugin request interrupted",
+            ));
+        }
         for _ in 0..PROCESS_OUTPUT_QUEUE_CAPACITY {
             let frame = match self.output.as_mut().map(|output| output.try_recv()) {
                 Some(Ok(frame)) => frame?,
                 _ => return Ok(()),
             };
-            match decode_process_output_frame(&frame)? {
-                PluginProcessFrame::Outbound(message) => self.accept_outbound(message).await?,
+            match decode_process_output_frame(&frame.line)? {
+                PluginProcessFrame::Outbound(message) => {
+                    self.accept_outbound(message, frame.line.len()).await?
+                }
                 PluginProcessFrame::Response {
                     envelope_request_id,
                     response,
                 } => {
                     let duplicate = self
-                        .is_completed_discovery_ready(envelope_request_id.as_deref(), &response);
+                        .is_completed_discovery_ready(envelope_request_id.as_deref(), &response)
+                        || self.consume_stale_response(
+                            envelope_request_id.as_deref(),
+                            &response.request_id,
+                        );
                     let _owner = PluginHostResponseOwner(response);
                     if duplicate {
                         continue;
@@ -366,7 +471,9 @@ impl NativeProcessPluginRuntime {
                 }
             }
         }
-        self.output_wake.notify_one();
+        if self.has_pending_output() {
+            self.output_wake.notify_one();
+        }
         Ok(())
     }
 
@@ -375,13 +482,65 @@ impl NativeProcessPluginRuntime {
         request: PluginRequest,
     ) -> PluginRuntimeFuture<'a, PluginResponse> {
         Box::pin(async move {
+            let mut request = request;
+            // Activation and discovery have their own correlation contracts.
+            // Keep the original first ID and never reuse it on this pipe.
+            let is_sequenced_rpc = matches!(
+                &request.kind,
+                PluginRequestKind::DispatchCommand { .. } | PluginRequestKind::SendEvent { .. }
+            ) && !request.request_id.starts_with("discovery:");
+            if is_sequenced_rpc {
+                self.sequence = self.sequence.checked_add(1).ok_or_else(|| {
+                    PluginError::runtime(
+                        "process_sequence_exhausted",
+                        "Plugin request ID exhausted",
+                    )
+                })?;
+                if self.sequence > 1 {
+                    request.request_id = format!("rpc:{}:{}", self.sequence, request.request_id);
+                }
+            }
             let request_id = request.request_id.clone();
             let timeout = request
                 .timeout_ms
                 .map(Duration::from_millis)
                 .unwrap_or_else(|| self.supervisor.lifecycle_timeout());
-            self.write_process_request(request).await?;
-            self.read_process_response(&request_id, timeout).await
+            self.exchanging.store(true, Ordering::Release);
+            let mut exchange = Exchange {
+                process: self,
+                completed: false,
+            };
+            let started = Instant::now();
+            time::timeout(timeout, exchange.process.write_process_request(request))
+                .await
+                .map_err(|_| Self::response_timeout(timeout))??;
+            let result = exchange
+                .process
+                .read_process_response(&request_id, timeout, started)
+                .await;
+            match &result {
+                Ok(_) => {
+                    exchange.completed = true;
+                }
+                // A single timed-out or oversized RPC must not kill the whole plugin
+                // process (and all other open connections sharing it) once the request
+                // line was cleanly written; track its unique ID so a late reply is ignored.
+                Err(error)
+                    if is_sequenced_rpc
+                        && matches!(
+                            error.code.as_str(),
+                            "process_response_timeout" | "process_output_batch_too_large"
+                        ) =>
+                {
+                    exchange.process.record_stale_request_id(request_id);
+                    exchange.process.outbound_messages.clear();
+                    exchange.process.outbound_effects.clear();
+                    exchange.process.batch_bytes = 0;
+                    exchange.completed = true;
+                }
+                Err(_) => {}
+            }
+            result
         })
     }
 
@@ -434,36 +593,47 @@ impl NativeProcessPluginRuntime {
             )
         })?);
         line.push(b'\n');
-        stdin.write_all(&line).await.map_err(|error| {
-            PluginError::runtime(
-                "process_host_response_write_failed",
-                format!("Cannot write native plugin host-call response: {error}"),
-            )
-        })?;
-        stdin.flush().await.map_err(|error| {
-            PluginError::runtime(
-                "process_host_response_flush_failed",
-                format!("Cannot flush native plugin host-call response: {error}"),
-            )
+        // User approval may pause the RPC clock, but writing the progress or
+        // result frame to an unresponsive child must still be bounded.
+        let timeout = self.supervisor.lifecycle_timeout();
+        time::timeout(timeout, async {
+            stdin.write_all(&line).await.map_err(|error| {
+                PluginError::runtime(
+                    "process_host_response_write_failed",
+                    format!("Cannot write native plugin host-call response: {error}"),
+                )
+            })?;
+            stdin.flush().await.map_err(|error| {
+                PluginError::runtime(
+                    "process_host_response_flush_failed",
+                    format!("Cannot flush native plugin host-call response: {error}"),
+                )
+            })
         })
+        .await
+        .map_err(|_| Self::response_timeout(timeout))?
+    }
+
+    fn response_timeout(timeout: Duration) -> PluginError {
+        PluginError::runtime(
+            "process_response_timeout",
+            format!(
+                "Native plugin process did not respond within {}ms",
+                timeout.as_millis()
+            ),
+        )
     }
 
     async fn read_process_response(
         &mut self,
         request_id: &str,
         timeout: Duration,
+        mut started_at: Instant,
     ) -> Result<PluginResponse, PluginError> {
-        let started_at = Instant::now();
         loop {
-            let remaining = timeout.checked_sub(started_at.elapsed()).ok_or_else(|| {
-                PluginError::runtime(
-                    "process_response_timeout",
-                    format!(
-                        "Native plugin process did not respond within {}ms",
-                        timeout.as_millis()
-                    ),
-                )
-            })?;
+            let remaining = timeout
+                .checked_sub(started_at.elapsed())
+                .ok_or_else(|| Self::response_timeout(timeout))?;
             let line = {
                 let output = self.output.as_mut().ok_or_else(|| {
                     PluginError::runtime(
@@ -489,7 +659,8 @@ impl NativeProcessPluginRuntime {
                         )
                     })??
             };
-            let frame = decode_process_output_frame(&line);
+            let frame = decode_process_output_frame(&line.line);
+            let size = line.line.len();
             drop(line);
             match frame? {
                 PluginProcessFrame::Response {
@@ -502,6 +673,9 @@ impl NativeProcessPluginRuntime {
                         let duplicate = self.is_completed_discovery_ready(
                             envelope_request_id.as_deref(),
                             &response,
+                        ) || self.consume_stale_response(
+                            envelope_request_id.as_deref(),
+                            &response.request_id,
                         );
                         let _owner = PluginHostResponseOwner(response);
                         if duplicate {
@@ -517,7 +691,21 @@ impl NativeProcessPluginRuntime {
                     return Ok(response);
                 }
                 PluginProcessFrame::Outbound(message) => {
-                    self.accept_outbound(message).await?;
+                    let remaining = timeout
+                        .checked_sub(started_at.elapsed())
+                        .ok_or_else(|| Self::response_timeout(timeout))?;
+                    // Waiting for a human to approve a prompt is not plugin execution.
+                    if matches!(&message, PluginOutboundMessage::CallHostApi { namespace, method, .. }
+                        if (namespace == "ui" && method == "showConfirm") || (namespace == "secrets" && matches!(method.as_str(), "get" | "getMany")))
+                    {
+                        let approval = Instant::now();
+                        self.accept_outbound(message, size).await?;
+                        started_at += approval.elapsed();
+                    } else {
+                        time::timeout(remaining, self.accept_outbound(message, size))
+                            .await
+                            .map_err(|_| Self::response_timeout(timeout))??;
+                    }
                 }
             }
         }
@@ -548,7 +736,11 @@ impl NativeProcessPluginRuntime {
             })
     }
 
-    async fn accept_outbound(&mut self, message: PluginOutboundMessage) -> Result<(), PluginError> {
+    async fn accept_outbound(
+        &mut self,
+        message: PluginOutboundMessage,
+        size: usize,
+    ) -> Result<(), PluginError> {
         // Sessions must see revocation even while another source is waiting on an RPC.
         // Keeping it in ordered output also prevents a ready response overtaking it.
         if let PluginOutboundMessage::EmitEvent { event } = &message
@@ -562,6 +754,15 @@ impl NativeProcessPluginRuntime {
             // Credentials never enter the public message/effect queues, even while idle.
             return self.handle_sensitive_host_call(message).await;
         }
+        if self.outbound_messages.len() >= PROCESS_BATCH_FRAMES
+            || size > PROCESS_OUTPUT_BYTES - self.batch_bytes
+        {
+            return Err(PluginError::protocol(
+                "process_output_batch_too_large",
+                "Plugin output batch exceeds the permitted size",
+            ));
+        }
+        self.batch_bytes += size;
         let supervisor_message = message.clone_public().ok_or_else(|| {
             PluginError::protocol(
                 "sensitive_host_call_clone_rejected",
@@ -577,21 +778,20 @@ impl NativeProcessPluginRuntime {
                     format!("Native plugin outbound frame rejected: {}", error.message),
                 )
             })?;
-        let response = self.returnable_host_call_response(&message);
+        let response = self.returnable_host_call_response(&message).await?;
         self.outbound_messages.push_back(message);
         self.outbound_effects.push_back(effect);
         if let Some(response) = response {
-            let response = PluginHostResponseOwner(response);
             self.write_process_host_frame(&response.0.request_id, &response.0)
                 .await?;
         }
         Ok(())
     }
 
-    fn returnable_host_call_response(
+    async fn returnable_host_call_response(
         &self,
         message: &PluginOutboundMessage,
-    ) -> Option<PluginResponse> {
+    ) -> Result<Option<PluginHostResponseOwner>, PluginError> {
         let PluginOutboundMessage::CallHostApi {
             request_id,
             namespace,
@@ -599,19 +799,43 @@ impl NativeProcessPluginRuntime {
             args,
         } = message
         else {
-            return None;
+            return Ok(None);
         };
-        let handler = self.host_call_handler.as_ref()?;
-        handler(
+        let Some(handler) = &self.host_call_handler else {
+            return Ok(None);
+        };
+        Self::run_host_call(
+            handler.clone(),
             PluginHostCall {
                 request_id: request_id.clone(),
                 namespace: namespace.clone(),
                 method: method.clone(),
-                // The resolver owns and may consume fields; the two queues share the original.
                 args: args.as_ref().clone(),
             },
-            &|_| {},
         )
+        .await
+    }
+
+    async fn run_host_call(
+        handler: PluginHostCallHandler,
+        call: PluginHostCall,
+    ) -> Result<Option<PluginHostResponseOwner>, PluginError> {
+        let context = oxideterm_audit::AuditContext::current_request();
+        let mut pending = PendingSecretRead(Some(call));
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        tokio::task::spawn_blocking(move || {
+            if sender.is_closed() {
+                return;
+            }
+            let response =
+                oxideterm_audit::AuditContext::with_sync_request(context.as_ref(), || {
+                    handler(pending.take(), &|_| {}).map(PluginHostResponseOwner)
+                });
+            let _ = sender.send(response);
+        });
+        receiver
+            .await
+            .map_err(|_| PluginError::runtime("host_call_failed", "Plugin host call interrupted"))
     }
 
     async fn handle_sensitive_host_call(
@@ -676,7 +900,7 @@ impl NativeProcessPluginRuntime {
                 )
             })?
         } else {
-            handler(call, &|_| {}).map(PluginHostResponseOwner)
+            Self::run_host_call(handler.clone(), call).await?
         };
         if let Some(response) = response {
             self.write_process_host_frame(&response.0.request_id, &response.0)

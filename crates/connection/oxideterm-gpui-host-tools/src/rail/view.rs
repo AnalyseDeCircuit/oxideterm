@@ -1,6 +1,6 @@
 //! Both hosts reserve space for the assistant and the same overflow menu.
 //! Native window controls and tool activation remain with the host.
-use super::{RailEntry, ToolOrder, separator_height};
+use super::{separator_height, RailEntry, ToolOrder};
 use gpui::{prelude::*, *};
 use oxideterm_gpui_ui::{
     modal::popover_backdrop,
@@ -23,6 +23,15 @@ pub struct ToolRail<'a> {
 }
 
 impl ToolRail<'_> {
+    fn effective_separator_height(&self) -> f32 {
+        let modern_sep_pad = if self.tokens.is_modern_shell() {
+            6.0
+        } else {
+            0.0
+        };
+        separator_height(self.tokens.metrics) + modern_sep_pad
+    }
+
     pub fn visible_count(&self, window: &Window) -> usize {
         let m = self.tokens.metrics;
         let row = m.activity_icon_size + m.activity_icon_gap;
@@ -31,15 +40,10 @@ impl ToolRail<'_> {
         } else {
             0.0
         };
-        let modern_sep_pad = if self.tokens.is_modern_shell() {
-            6.0
-        } else {
-            0.0
-        };
         self.order.visible_tool_count(
             f32::from(window.viewport_size().height) - self.header_height - self.inset - lock,
             row,
-            separator_height(m) + modern_sep_pad,
+            self.effective_separator_height(),
         )
     }
 
@@ -155,7 +159,7 @@ impl ToolRail<'_> {
             + self.order.tool_stack_height(
                 count,
                 metrics.activity_icon_size + metrics.activity_icon_gap,
-                separator_height(metrics),
+                self.effective_separator_height(),
             );
         let dismiss =
             move |host: &mut H, _: &MouseDownEvent, w: &mut Window, cx: &mut Context<H>| {

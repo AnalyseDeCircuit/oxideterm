@@ -33,6 +33,7 @@ use std::{
 mod groups;
 mod nodes;
 mod options;
+mod plugin;
 mod standalone;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -172,6 +173,8 @@ pub enum SessionRequest {
     CloseTab(TabId),
     OpenDesktop(TabId),
     Standalone(String, SessionNodeRowAction),
+    Plugin(String, SessionNodeRowAction),
+    OpenPluginTab(String),
     Lifecycle(NodeId, SessionNodeRowAction),
     Terminal(NodeId),
     Sftp(NodeId),
@@ -267,6 +270,9 @@ impl SessionTree<'_> {
         if row.standalone_session.is_some() {
             return self.render_standalone_session_sidebar_row(row, cx);
         }
+        if row.plugin_session.is_some() {
+            return self.render_plugin_session_sidebar_row(row, rails, cx);
+        }
         self.render_ssh(row, rails, cx)
     }
 
@@ -282,6 +288,7 @@ impl SessionTree<'_> {
             && row.group.is_none()
             && row.terminal_group.is_none()
             && row.standalone_session.is_none()
+            && row.plugin_session.is_none()
         {
             self.metadata
                 .open_node_pages(&row.node_id, cx)
@@ -298,6 +305,7 @@ impl SessionTree<'_> {
         row.is_last.hash(&mut hasher);
         row.has_children.hash(&mut hasher);
         row.standalone_session.hash(&mut hasher);
+        row.plugin_session.hash(&mut hasher);
         row.terminal_group.hash(&mut hasher);
         // Owning a saved connection swaps "save as connection" for the
         // port-forwarding row, so it changes the option stack height.
@@ -325,6 +333,15 @@ impl SessionTree<'_> {
                     .hash(&mut hasher);
                 self.expanded_standalone_connections
                     .contains(&session.connection_id)
+            })
+            .hash(&mut hasher);
+        row.plugin_session
+            .as_ref()
+            .is_some_and(|session| {
+                self.plugin_session_owns_active_tab(session)
+                    .hash(&mut hasher);
+                self.expanded_standalone_connections
+                    .contains(&plugin::plugin_expand_key(&session.instance_id))
             })
             .hash(&mut hasher);
         self.disclosure_motions
@@ -417,6 +434,13 @@ impl SessionTree<'_> {
             }
             None => false,
         }
+    }
+
+    pub(super) fn plugin_session_owns_active_tab(&self, session: &PluginActiveSession) -> bool {
+        if let Some(terminal) = session.terminal {
+            return self.focus.terminal == Some(terminal);
+        }
+        session.tab.is_some_and(|tab| self.focus.tab == Some(tab))
     }
 
     fn render_session_status_dot(&self, status: SessionStatusStyle) -> AnyElement {

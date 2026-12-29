@@ -18,6 +18,8 @@ pub struct ConnectionFormState {
     /// Stable focus target for the BLE scan-result list so Enter can inspect
     /// the selected device after a click moves focus onto the list.
     pub ble_device_list_focus: gpui::FocusHandle,
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) ble_device_rows: gpui::ListState,
     pub presence: oxideterm_gpui_ui::motion::ExitPresence,
     pub jump_server_presence: oxideterm_gpui_ui::motion::ExitPresence,
     pub jump_server_exit_commits: bool,
@@ -83,6 +85,8 @@ impl ConnectionFormState {
             draft_generation: 0,
             staging_profile: false,
             ble_device_list_focus,
+            #[cfg(not(target_family = "wasm"))]
+            ble_device_rows: gpui::ListState::new(0, gpui::ListAlignment::Top, gpui::px(300.0)),
             presence: oxideterm_gpui_ui::motion::ExitPresence::visible(),
             jump_server_presence: oxideterm_gpui_ui::motion::ExitPresence::visible(),
             jump_server_exit_commits: false,
@@ -140,6 +144,8 @@ impl ConnectionFormState {
         self.jump_server_exit_commits = false;
         self.jump_server_presence.reopen();
         self.ble_scan_table_width = None;
+        #[cfg(not(target_family = "wasm"))]
+        self.ble_device_rows.reset(0);
         self.container_table_width = None;
     }
 

@@ -514,39 +514,42 @@ impl AiAssistantSidebarView {
     }
 
     pub fn render_ai_sidebar_empty_chat(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = self.tokens.ui;
+        // Keep the empty state quiet and anchored near the composer so it never
+        // competes visually with the terminal or duplicates the header emblem.
         div()
             .w_full()
             .min_w_0()
             .h_full()
             .flex()
             .flex_col()
-            .p(px(24.0))
-            .pt(px(48.0))
-            .child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .mb(px(24.0))
-                    .text_size(px(13.0))
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .text_color(rgb(self.tokens.ui.text))
-                    .whitespace_nowrap()
-                    .child(self.render_display_text_with_role(
-                        SelectableTextRole::NonSelectable,
-                        "ai-chat-empty",
-                        "get-started",
-                        self.i18n.t("ai.chat.get_started"),
-                        self.tokens.ui.text,
-                        cx,
-                    )),
-            )
+            .justify_end()
+            .px(px(14.0))
+            .pb(px(12.0))
+            .pt(px(24.0))
             .child(
                 div()
                     .w_full()
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap(px(4.0))
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .px(px(8.0))
+                            .pb(px(4.0))
+                            .text_size(px(12.0))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rgb(theme.text_muted))
+                            .child(self.render_display_text_with_role(
+                                SelectableTextRole::NonSelectable,
+                                "ai-chat-empty",
+                                "get-started",
+                                self.i18n.t("ai.chat.get_started"),
+                                theme.text_muted,
+                                cx,
+                            )),
+                    )
                     .child(self.render_ai_quick_prompt(
                         LucideIcon::HelpCircle,
                         self.i18n.t("ai.quick_prompts.explain_command"),
@@ -582,28 +585,34 @@ impl AiAssistantSidebarView {
         prompt: String,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
+        let radius = if modern {
+            self.tokens.radii.md
+        } else {
+            self.tokens.radii.sm
+        };
+        let hover_bg = oxideterm_gpui_ui::surface::control_soft_hover_color(&self.tokens);
         div()
             .w_full()
             .min_w_0()
             .flex()
+            .flex_row()
             .items_center()
             .gap(px(8.0))
-            .rounded(px(self.tokens.radii.md))
-            .px(px(10.0))
-            .py(px(7.0))
-            .text_size(px(12.0))
-            .text_color(rgb(self.tokens.ui.text_muted))
+            .rounded(px(radius))
+            .px(px(8.0))
+            .py(px(6.0))
+            .text_size(px(12.5))
+            .text_color(rgb(theme.text_muted))
             .cursor_pointer()
-            .hover(|style| {
-                style
-                    .bg(rgba((self.tokens.ui.border << 8) | 0x1a))
-                    .text_color(rgb(self.tokens.ui.text))
-            })
-            .child(Self::render_lucide_icon(
-                icon,
-                14.0,
-                rgb(self.tokens.ui.text_muted),
-            ))
+            .hover(move |style| style.bg(hover_bg).text_color(rgb(theme.text)))
+            .child(
+                div()
+                    .flex_none()
+                    .opacity(0.75)
+                    .child(Self::render_lucide_icon(icon, 13.5, rgb(theme.text_muted))),
+            )
             .child(div().flex_1().min_w_0().truncate().child(
                 // Quick prompts are clickable commands; label text must not steal the row click.
                 self.render_display_text_with_role(
@@ -611,7 +620,7 @@ impl AiAssistantSidebarView {
                     "ai-quick-prompt",
                     label.clone(),
                     label,
-                    self.tokens.ui.text_muted,
+                    theme.text_muted,
                     cx,
                 ),
             ))

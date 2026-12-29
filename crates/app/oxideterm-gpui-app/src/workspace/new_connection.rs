@@ -16,7 +16,8 @@ use oxideterm_gpui_connections::session_manager::{
 };
 use oxideterm_gpui_connections::views::{
     ConnectionFormEnvironment, ConnectionsEnvironment, ConnectionsInput, ConnectionsViewBindings,
-    ConnectionsWindowRequest, FormPluginType, TunnelFormEnvironment, TunnelKind,
+    ConnectionsWindowRequest, FormPluginType, PluginFormEnvironment, TunnelFormEnvironment,
+    TunnelKind,
 };
 
 use super::{WorkspaceApp, ime::WorkspaceImeTarget, selectable_text::selectable_text_id};
@@ -105,6 +106,7 @@ impl WorkspaceApp {
         let ime = owner.clone();
         let text = owner.clone();
         let form = owner.clone();
+        let plugin_form_body = owner.clone();
         let form_text = owner.clone();
         let oxide_environment = owner.clone();
         let catalog_environment = owner.clone();
@@ -193,6 +195,12 @@ impl WorkspaceApp {
             form_environment: Rc::new(move |cx| {
                 let owner = form.upgrade()?;
                 Some(owner.read(cx).connection_form_environment(cx))
+            }),
+            plugin_form_body: Rc::new(move |cx| {
+                plugin_form_body
+                    .update(cx, |app, cx| app.render_plugin_connection_form_body(cx))
+                    .ok()
+                    .flatten()
             }),
             form_selectable_text: Rc::new(move |scope, key, value, color, cx| {
                 form_text
@@ -547,6 +555,15 @@ impl WorkspaceApp {
                 self.ssh_tunnels.form = None;
                 self.open_plugin_connection_form(&plugin, &type_id, None, window, cx);
             }
+            ConnectionsWindowRequest::LeavePluginForm => {
+                self.close_plugin_connection_form(cx);
+            }
+            ConnectionsWindowRequest::ClosePluginForm => {
+                self.close_plugin_connection_modal(window, cx);
+            }
+            ConnectionsWindowRequest::SavePluginForm { connect } => {
+                self.save_plugin_connection_form(connect, false, window, cx);
+            }
             ConnectionsWindowRequest::OpenMoshPlugin => self.open_mosh_plugin(window, cx),
             ConnectionsWindowRequest::OpenEtPlugin => self.open_et_plugin(window, cx),
             ConnectionsWindowRequest::OpenX11Plugin => self.open_x11_plugin(window, cx),
@@ -588,6 +605,31 @@ impl WorkspaceApp {
                         ForwardType::Dynamic => TunnelKind::Dynamic,
                     },
                 }),
+            plugin_form: plugins.connections.form.as_ref().map(|form| {
+                let available = plugins
+                    .connection_type_available(&form.profile.plugin_id, &form.profile.type_id);
+                let editing = self
+                    .connection_store
+                    .plugin_profiles()
+                    .iter()
+                    .any(|saved| saved.id == form.profile.id);
+                PluginFormEnvironment {
+                    plugin_id: form.profile.plugin_id.clone(),
+                    type_id: form.profile.type_id.clone(),
+                    batch_count: form.batch.as_ref().map(|batch| batch.originals.len()),
+                    dirty: form.batch.is_none() || plugins.batch_dirty(),
+                    failed_target: form.failed_target.clone(),
+                    title: form
+                        .definition
+                        .as_ref()
+                        .map(|d| d.title.clone())
+                        .unwrap_or_else(|| form.profile.name.clone()),
+                    subtitle: form.profile.plugin_id.clone(),
+                    editing,
+                    available,
+                    error: form.error,
+                }
+            }),
             local_shells: self.effective_local_shells_for_settings(settings),
             plugin_types: self
                 .plugin_connection_types(cx)
@@ -615,6 +657,12 @@ impl WorkspaceApp {
             rdp_plugin_status: plugins.remote_desktop_plugin_status(RemoteDesktopProtocol::Rdp),
             vnc_plugin_status: plugins.remote_desktop_plugin_status(RemoteDesktopProtocol::Vnc),
             spice_plugin_status: plugins.remote_desktop_plugin_status(RemoteDesktopProtocol::Spice),
+            rdp_capabilities: plugins
+                .remote_desktop_plugin_capabilities(RemoteDesktopProtocol::Rdp)
+                .cloned(),
+            vnc_capabilities: plugins
+                .remote_desktop_plugin_capabilities(RemoteDesktopProtocol::Vnc)
+                .cloned(),
             spice_capabilities: plugins
                 .remote_desktop_plugin_capabilities(RemoteDesktopProtocol::Spice)
                 .cloned(),

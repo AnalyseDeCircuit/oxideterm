@@ -1,6 +1,6 @@
 use gpui::{
-    BoxShadow, CursorStyle, Div, ElementId, InteractiveElement, ParentElement, Stateful,
-    StatefulInteractiveElement, Styled, div, point, prelude::*, px, rgb, rgba, svg,
+    div, point, prelude::*, px, rgb, rgba, svg, BoxShadow, CursorStyle, Div, ElementId,
+    InteractiveElement, ParentElement, Stateful, StatefulInteractiveElement, Styled,
 };
 use oxideterm_theme::ThemeTokens;
 
@@ -75,25 +75,41 @@ pub fn checkbox_with_state(
     // Labels can be empty, duplicated, translated, or changed while the control lives.
     let mark_animation_id =
         ElementId::NamedChild(std::sync::Arc::new(id.clone()), "checkbox-mark".into());
+    // Derive symmetric insets from the border-inset content box so Taffy snaps the
+    // checkmark and indeterminate bar evenly on both sides at fractional DPI scales.
+    let inner_box = (tokens.metrics.ui_checkbox_size - 2.0).max(0.0);
+    let check_inset = ((inner_box - tokens.metrics.ui_checkbox_icon_size) / 2.0).max(0.0);
+    let indeterminate_inset_y = ((inner_box - CHECKBOX_INDETERMINATE_MARK_HEIGHT) / 2.0).max(0.0);
     let mark = match state {
         CheckboxState::Indeterminate => div()
-            .w(px(CHECKBOX_INDETERMINATE_MARK_WIDTH))
-            .h(px(CHECKBOX_INDETERMINATE_MARK_HEIGHT))
-            .rounded_full()
-            .bg(rgb(theme.accent_text))
+            .size_full()
+            .py(px(indeterminate_inset_y))
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .w(px(CHECKBOX_INDETERMINATE_MARK_WIDTH))
+                    .h_full()
+                    .rounded_full()
+                    .bg(rgb(theme.accent_text)),
+            )
             .into_any_element(),
         CheckboxState::Checked | CheckboxState::Unchecked => {
             // Keep the check mounted so both checking and unchecking can
             // animate without delaying the input state transition.
-            crate::motion::animated_checkmark(
-                tokens,
-                mark_animation_id,
-                svg()
-                    .path(CHECKBOX_ICON_PATH)
-                    .size(px(tokens.metrics.ui_checkbox_icon_size))
-                    .text_color(rgb(theme.accent_text)),
-                state == CheckboxState::Checked,
-            )
+            div()
+                .size_full()
+                .p(px(check_inset))
+                .child(crate::motion::animated_checkmark(
+                    tokens,
+                    mark_animation_id,
+                    svg()
+                        .path(CHECKBOX_ICON_PATH)
+                        .size_full()
+                        .text_color(rgb(theme.accent_text)),
+                    state == CheckboxState::Checked,
+                ))
+                .into_any_element()
         }
     };
     let toggled = match state {

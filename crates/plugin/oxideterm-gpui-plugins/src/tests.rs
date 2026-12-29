@@ -76,6 +76,12 @@ fn terminal_input_interceptors_run_in_order_and_fail_open() {
             panic!("input should not carry a local echo")
         }
     }
+    let raw = [0xff, 0x80, b'A'];
+    let result = native_plugin_reduce_input_interceptors(&raw, None, &hooks, |_, args| {
+        assert_eq!(args["bytes"], json!([255, 128, 65]));
+        None
+    });
+    assert!(matches!(result, TerminalInputInterceptorResult::Continue(bytes) if bytes == raw));
 }
 
 #[test]

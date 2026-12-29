@@ -28,6 +28,7 @@ pub trait ControlHost {
         &self,
         key: u64,
         control: &plugin_host::NativePluginDeclarativeUiControl,
+        in_horizontal: bool,
         cx: &mut App,
     ) -> AnyElement;
     fn icon_button(
@@ -141,7 +142,7 @@ impl ControlPanel {
 
         let body = SchemaLayout {
             tokens: self.tokens,
-            leaf: &mut |section_id, control, full_width| {
+            leaf: &mut |section_id, control, layout| {
                 self.render_native_plugin_declarative_control(
                     plugin_id,
                     surface_kind,
@@ -149,7 +150,7 @@ impl ControlPanel {
                     section_id,
                     control,
                     render_generation,
-                    full_width,
+                    layout,
                     cx,
                 )
             },
@@ -170,22 +171,78 @@ impl ControlPanel {
         .into_any_element()
     }
 
-    fn render_native_plugin_declarative_control(
+    fn render_nested_controls(
         &self,
         plugin_id: &str,
-        surface_kind: &str,
+        surface_kind: &'static str,
+        surface_id: &str,
+        section_id: &str,
+        controls: &[plugin_host::NativePluginDeclarativeUiControl],
+        render_generation: u64,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        SchemaLayout {
+            tokens: self.tokens,
+            leaf: &mut |section_id, control, layout| {
+                self.render_native_plugin_declarative_control(
+                    plugin_id,
+                    surface_kind,
+                    surface_id,
+                    section_id,
+                    control,
+                    render_generation,
+                    layout,
+                    cx,
+                )
+            },
+        }
+        .render_controls(section_id, controls)
+    }
+
+    fn render_nested_control(
+        &self,
+        plugin_id: &str,
+        surface_kind: &'static str,
         surface_id: &str,
         section_id: &str,
         control: &plugin_host::NativePluginDeclarativeUiControl,
         render_generation: u64,
-        full_width: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        SchemaLayout {
+            tokens: self.tokens,
+            leaf: &mut |section_id, control, layout| {
+                self.render_native_plugin_declarative_control(
+                    plugin_id,
+                    surface_kind,
+                    surface_id,
+                    section_id,
+                    control,
+                    render_generation,
+                    layout,
+                    cx,
+                )
+            },
+        }
+        .render_control(section_id, control, false)
+    }
+
+    fn render_native_plugin_declarative_control(
+        &self,
+        plugin_id: &str,
+        surface_kind: &'static str,
+        surface_id: &str,
+        section_id: &str,
+        control: &plugin_host::NativePluginDeclarativeUiControl,
+        render_generation: u64,
+        layout: LeafLayout,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let style = ControlStyle {
             tokens: self.tokens,
         };
         let element = match control.kind.as_str() {
-            "textarea" => self.render_native_plugin_text_area(
+            "textarea" | "codeEditor" | "code-editor" => self.render_native_plugin_text_area(
                 native_plugin_ui_control_context(
                     plugin_id,
                     surface_kind,
@@ -215,10 +272,10 @@ impl ControlPanel {
                 surface_id,
                 section_id,
                 control,
-                full_width,
+                layout.full_width,
                 cx,
             ),
-            "text" | "password" | "number" => {
+            "text" | "password" | "number" | "searchBar" | "search-bar" => {
                 let context = native_plugin_ui_control_context(
                     plugin_id,
                     surface_kind,
@@ -229,9 +286,18 @@ impl ControlPanel {
                 let key = self.update_plugin_ui_state(cx, |ui| {
                     ui.sync_control(context, control, render_generation)
                 });
-                self.host.input(key, control, cx)
+                self.host.input(key, control, layout.in_horizontal, cx)
             }
             "checkbox" => self.render_native_plugin_checkbox_control(
+                plugin_id,
+                surface_kind,
+                surface_id,
+                section_id,
+                control,
+                render_generation,
+                cx,
+            ),
+            "switch" => self.render_native_plugin_switch_control(
                 plugin_id,
                 surface_kind,
                 surface_id,
@@ -247,6 +313,7 @@ impl ControlPanel {
                 section_id,
                 control,
                 render_generation,
+                layout.in_horizontal,
                 cx,
             ),
             "radioGroup" | "radio-group" => self.render_native_plugin_radio_control(
@@ -268,7 +335,34 @@ impl ControlPanel {
                     render_generation,
                     cx,
                 ),
+            "tabs" => self.render_native_plugin_tabs_control(
+                plugin_id,
+                surface_kind,
+                surface_id,
+                section_id,
+                control,
+                render_generation,
+                cx,
+            ),
+            "collapsible" | "disclosure" => self.render_native_plugin_collapsible_control(
+                plugin_id,
+                surface_kind,
+                surface_id,
+                section_id,
+                control,
+                render_generation,
+                cx,
+            ),
             "slider" => self.render_native_plugin_slider_control(
+                plugin_id,
+                surface_kind,
+                surface_id,
+                section_id,
+                control,
+                render_generation,
+                cx,
+            ),
+            "tree" => self.render_native_plugin_tree_control(
                 plugin_id,
                 surface_kind,
                 surface_id,
@@ -291,6 +385,17 @@ impl ControlPanel {
                 style.render_native_plugin_status_badge(control)
             }
             "progress" => style.render_native_plugin_progress_control(control),
+            "dataGrid" | "data-grid" => {
+                let grid = self.data_grid(section_id, control, render_generation, cx);
+                let field = div()
+                    .w_full()
+                    .min_w_0()
+                    .capture_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                        this.host.focus_editor(cx);
+                    }))
+                    .child(grid);
+                style.render_native_plugin_form_field_in(control, field, layout.in_horizontal)
+            }
             "table" | "list" => {
                 let context = native_plugin_ui_control_context(
                     plugin_id,
@@ -310,29 +415,26 @@ impl ControlPanel {
                         cx,
                     )
                 });
+                let focus = key.and_then(|key| self.plugin_ui_state(cx).data_focus(key));
+                let owner = cx.weak_entity();
+                let on_select = Rc::new(move |key, value, cx: &mut App| {
+                    let _ = owner.update(cx, |this, cx| {
+                        this.set_native_plugin_ui_control_value(key, value, cx)
+                    });
+                });
                 if control.kind == "table" {
-                    let focus = key.and_then(|key| self.plugin_ui_state(cx).data_focus(key));
-                    let owner = cx.weak_entity();
                     style.render_native_plugin_table_control(
-                        control,
-                        key,
-                        state,
-                        rows,
-                        selected,
-                        focus,
-                        Rc::new(move |key, value, cx| {
-                            let _ = owner.update(cx, |this, cx| {
-                                this.set_native_plugin_ui_control_value(key, value, cx)
-                            });
-                        }),
+                        control, key, state, rows, selected, focus, on_select,
                     )
                 } else {
-                    style.render_native_plugin_list_control(control, state, rows)
+                    style.render_native_plugin_list_control(
+                        control, key, state, rows, selected, focus, on_select,
+                    )
                 }
             }
             "emptyState" | "empty-state" => style.render_native_plugin_empty_state_control(control),
             "keyValue" | "key-value" | "keyValueRow" | "key-value-row" => {
-                style.render_native_plugin_key_value_control(control)
+                style.render_native_plugin_key_value_control(control, layout.in_horizontal)
             }
             _ => self.render_native_plugin_text_block_control(control, false, cx),
         };
@@ -620,7 +722,7 @@ impl ControlPanel {
         }
     }
 
-    fn render_native_plugin_select_control(
+    fn render_native_plugin_switch_control(
         &self,
         plugin_id: &str,
         surface_kind: &str,
@@ -637,12 +739,335 @@ impl ControlPanel {
             section_id,
             control,
         );
+        let (key, checked) = self.update_plugin_ui_state(cx, |ui| {
+            let key = ui.sync_control(context, control, render_generation);
+            let checked = ui
+                .value(key)
+                .as_ref()
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            (key, checked)
+        });
+        let toggle = oxideterm_gpui_ui::switch::switch_with(
+            &self.tokens,
+            format!("plugin-switch-{key:?}"),
+            native_plugin_control_label(control, ""),
+            checked,
+            oxideterm_gpui_ui::switch::SwitchOptions::default().disabled(control.disabled),
+        );
+        let toggle = if control.disabled {
+            toggle.into_any_element()
+        } else {
+            toggle
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _event, _window, cx| {
+                        this.set_native_plugin_ui_control_value(
+                            key,
+                            serde_json::Value::Bool(!checked),
+                            cx,
+                        );
+                        cx.stop_propagation();
+                    }),
+                )
+                .into_any_element()
+        };
+        if let Some(description) = control.description.clone() {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(self.tokens.spacing.one))
+                .child(toggle)
+                .child(
+                    div()
+                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                        .text_color(rgb(self.tokens.ui.text_muted))
+                        .child(description),
+                )
+                .into_any_element()
+        } else {
+            toggle
+        }
+    }
+
+    fn render_native_plugin_tabs_control(
+        &self,
+        plugin_id: &str,
+        surface_kind: &'static str,
+        surface_id: &str,
+        section_id: &str,
+        control: &plugin_host::NativePluginDeclarativeUiControl,
+        render_generation: u64,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let context = native_plugin_ui_control_context(
+            plugin_id,
+            surface_kind,
+            surface_id,
+            section_id,
+            control,
+        );
+        let (key, value) = self.update_plugin_ui_state(cx, |ui| {
+            let key = ui.sync_control(context, control, render_generation);
+            (key, ui.value(key).unwrap_or(serde_json::Value::Null))
+        });
+        let options = control.options.clone().unwrap_or_default();
+        let active_index = options
+            .iter()
+            .position(|option| option.value == value)
+            .unwrap_or(0);
+        let mut bar = oxideterm_gpui_ui::tabs::tabs_list(&self.tokens);
+        for (index, option) in options.iter().enumerate() {
+            let selected = index == active_index;
+            let option_value = option.value.clone();
+            let trigger =
+                oxideterm_gpui_ui::tabs::tabs_trigger(&self.tokens, option.label.clone(), selected);
+            let trigger = if control.disabled {
+                trigger.opacity(0.5)
+            } else {
+                trigger.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _event, _window, cx| {
+                        this.set_native_plugin_ui_control_value(key, option_value.clone(), cx);
+                        cx.stop_propagation();
+                    }),
+                )
+            };
+            bar = bar.child(trigger);
+        }
+        if control.children.is_empty() {
+            return bar.into_any_element();
+        }
+        let active_value = options
+            .get(active_index)
+            .and_then(|option| option.value.as_str());
+        let active_child = active_value
+            .and_then(|id| {
+                control
+                    .children
+                    .iter()
+                    .find(|child| child.id.as_deref() == Some(id))
+            })
+            .or_else(|| control.children.get(active_index));
+        let mut container = div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(self.tokens.spacing.two))
+            .child(bar);
+        if let Some(child) = active_child {
+            container = container.child(self.render_nested_control(
+                plugin_id,
+                surface_kind,
+                surface_id,
+                section_id,
+                child,
+                render_generation,
+                cx,
+            ));
+        }
+        container.into_any_element()
+    }
+
+    fn render_native_plugin_collapsible_control(
+        &self,
+        plugin_id: &str,
+        surface_kind: &'static str,
+        surface_id: &str,
+        section_id: &str,
+        control: &plugin_host::NativePluginDeclarativeUiControl,
+        render_generation: u64,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let context = native_plugin_ui_control_context(
+            plugin_id,
+            surface_kind,
+            surface_id,
+            section_id,
+            control,
+        );
+        let default_collapsed = control.collapsed;
+        let (key, collapsed) = self.update_plugin_ui_state(cx, |ui| {
+            let key = ui.sync_control(context.clone(), control, render_generation);
+            let collapsed = ui.is_collapsed(key, default_collapsed);
+            (key, collapsed)
+        });
+        let theme = self.tokens.ui;
+        let chevron = if collapsed {
+            LucideIcon::ChevronRight
+        } else {
+            LucideIcon::ChevronDown
+        };
+        let header = div()
+            .id(("plugin-collapsible", key))
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .cursor_pointer()
+            .child(ControlStyle::render_lucide_icon(
+                chevron,
+                14.0,
+                rgb(theme.text_muted),
+            ))
+            .when_some(
+                control.icon.as_deref().map(LucideIcon::from_plugin_name),
+                |row, icon| {
+                    row.child(ControlStyle::render_lucide_icon(
+                        icon,
+                        14.0,
+                        rgb(theme.text_muted),
+                    ))
+                },
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .text_size(px(self.tokens.metrics.ui_text_sm))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(theme.text_heading))
+                            .child(native_plugin_control_label(control, "")),
+                    )
+                    .when_some(control.description.clone(), |col, desc| {
+                        col.child(
+                            div()
+                                .text_size(px(self.tokens.metrics.ui_text_xs))
+                                .text_color(rgb(theme.text_muted))
+                                .child(desc),
+                        )
+                    }),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _event, _window, cx| {
+                    let next_collapsed = this.update_plugin_ui_state(cx, |ui| {
+                        ui.toggle_collapsed(key, default_collapsed)
+                    });
+                    this.host.dispatch(
+                        context.clone(),
+                        "toggle",
+                        serde_json::json!({ "collapsed": next_collapsed }),
+                        cx,
+                    );
+                    this.host.refresh(cx);
+                    cx.stop_propagation();
+                }),
+            );
+        let mut surface = oxideterm_gpui_ui::semantic_surface(
+            &self.tokens,
+            oxideterm_gpui_ui::SurfaceOptions::new(oxideterm_gpui_ui::SurfaceKind::InsetGroup)
+                .padding(oxideterm_gpui_ui::SurfacePadding::Compact),
+        )
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(self.tokens.spacing.two))
+        .child(header);
+        if !collapsed && !control.children.is_empty() {
+            surface = surface.child(self.render_nested_controls(
+                plugin_id,
+                surface_kind,
+                surface_id,
+                section_id,
+                &control.children,
+                render_generation,
+                cx,
+            ));
+        }
+        surface.into_any_element()
+    }
+
+    fn render_native_plugin_tree_control(
+        &self,
+        plugin_id: &str,
+        surface_kind: &str,
+        surface_id: &str,
+        section_id: &str,
+        control: &plugin_host::NativePluginDeclarativeUiControl,
+        render_generation: u64,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let context = native_plugin_ui_control_context(
+            plugin_id,
+            surface_kind,
+            surface_id,
+            section_id,
+            control,
+        );
+        let (key, expanded, selected) = self.update_plugin_ui_state(cx, |ui| {
+            let key = ui.sync_control(context.clone(), control, render_generation);
+            let expanded = ui.tree_expanded_nodes(key, control.nodes.as_deref());
+            let selected = ui.value(key).unwrap_or(serde_json::Value::Null);
+            (key, expanded, selected)
+        });
+        let selected_id = selected.as_str().map(ToOwned::to_owned);
+        let owner_select = cx.weak_entity();
+        let owner_toggle = cx.weak_entity();
+        let toggle_context = context;
+        ControlStyle {
+            tokens: self.tokens,
+        }
+        .render_native_plugin_tree_control(
+            control,
+            &expanded,
+            selected_id.as_deref(),
+            Rc::new(move |node_id, cx| {
+                let _ = owner_select.update(cx, |this, cx| {
+                    this.set_native_plugin_ui_control_value(
+                        key,
+                        serde_json::Value::String(node_id),
+                        cx,
+                    );
+                });
+            }),
+            Rc::new(move |node_id, cx| {
+                let _ = owner_toggle.update(cx, |this, cx| {
+                    let is_expanded =
+                        this.update_plugin_ui_state(cx, |ui| ui.toggle_tree_node(key, &node_id));
+                    this.host.dispatch(
+                        toggle_context.clone(),
+                        "toggle",
+                        serde_json::json!({ "nodeId": node_id, "expanded": is_expanded }),
+                        cx,
+                    );
+                    this.host.refresh(cx);
+                });
+            }),
+        )
+    }
+
+    fn render_native_plugin_select_control(
+        &self,
+        plugin_id: &str,
+        surface_kind: &str,
+        surface_id: &str,
+        section_id: &str,
+        control: &plugin_host::NativePluginDeclarativeUiControl,
+        render_generation: u64,
+        in_horizontal: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let context = native_plugin_ui_control_context(
+            plugin_id,
+            surface_kind,
+            surface_id,
+            section_id,
+            control,
+        );
         let mixed = self.mixed_connection_field(&context, cx);
         let (key, value, open) = self.update_plugin_ui_state(cx, |ui| {
             let key = ui.sync_select(context, control, render_generation, mixed);
             (key, ui.value(key), ui.open_select == Some(key))
         });
         let options = control.options.clone().unwrap_or_default();
+        let effectively_disabled = control.disabled || options.is_empty();
         let selected_label = options
             .iter()
             .find(|option| Some(&option.value) == value.as_ref())
@@ -652,12 +1077,12 @@ impl ControlPanel {
             selected_label
                 .clone()
                 .or_else(|| control.placeholder.clone())
-                .unwrap_or_default(),
+                .unwrap_or_else(|| "—".into()),
             selected_label.is_none(),
-            control.disabled,
+            effectively_disabled,
             open,
         );
-        let trigger = if control.disabled {
+        let trigger = if effectively_disabled {
             trigger
         } else {
             trigger.on_mouse_down(
@@ -691,7 +1116,7 @@ impl ControlPanel {
         ControlStyle {
             tokens: self.tokens,
         }
-        .render_native_plugin_form_field(control, trigger)
+        .render_native_plugin_form_field_in(control, trigger, in_horizontal)
     }
 
     fn render_native_plugin_radio_control(

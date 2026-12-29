@@ -100,6 +100,7 @@ mod field_controls;
 mod form_modal;
 mod ftp;
 mod login;
+mod plugin;
 mod proxy_chain_view;
 mod standalone_sftp_modal;
 mod tunnel;
@@ -175,6 +176,20 @@ pub struct FormPluginType {
     pub icon: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginFormEnvironment {
+    pub plugin_id: String,
+    pub type_id: String,
+    pub title: String,
+    pub subtitle: String,
+    pub batch_count: Option<usize>,
+    pub dirty: bool,
+    pub failed_target: Option<String>,
+    pub editing: bool,
+    pub available: bool,
+    pub error: bool,
+}
+
 #[derive(Clone)]
 pub struct FormCredentialOption {
     pub id: String,
@@ -219,6 +234,7 @@ pub struct ConnectionFormEnvironment {
     pub keys: Vec<ManagedSshKeyInfo>,
     pub node_titles: HashMap<NodeId, String>,
     pub tunnel: Option<TunnelFormEnvironment>,
+    pub plugin_form: Option<PluginFormEnvironment>,
     pub terminal: oxideterm_settings::TerminalSettings,
     pub ui_font: String,
     pub default_shell_id: Option<String>,
@@ -231,11 +247,34 @@ pub struct ConnectionFormEnvironment {
     pub rdp_plugin_status: RemoteDesktopPluginStatus,
     pub vnc_plugin_status: RemoteDesktopPluginStatus,
     pub spice_plugin_status: RemoteDesktopPluginStatus,
+    pub rdp_capabilities: Option<oxideterm_remote_desktop::RemoteDesktopProviderCapabilities>,
+    pub vnc_capabilities: Option<oxideterm_remote_desktop::RemoteDesktopProviderCapabilities>,
     pub spice_capabilities: Option<oxideterm_remote_desktop::RemoteDesktopProviderCapabilities>,
     pub panel_glass: bool,
 }
 
 impl ConnectionFormEnvironment {
+    pub fn remote_desktop_capabilities(
+        &self,
+        protocol: oxideterm_remote_desktop::RemoteDesktopProtocol,
+    ) -> oxideterm_remote_desktop::RemoteDesktopProviderCapabilities {
+        // Installed plugin capabilities take precedence over builtin fallback defaults
+        // so features added by helper plugins (such as hardware video decode) are reflected.
+        let installed = match protocol {
+            oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp => self.rdp_capabilities.as_ref(),
+            oxideterm_remote_desktop::RemoteDesktopProtocol::Vnc => self.vnc_capabilities.as_ref(),
+            oxideterm_remote_desktop::RemoteDesktopProtocol::Spice => {
+                self.spice_capabilities.as_ref()
+            }
+        };
+        installed
+            .cloned()
+            .or_else(|| {
+                oxideterm_remote_desktop::builtin_provider_manifest(protocol)
+                    .map(|provider| provider.capabilities)
+            })
+            .unwrap_or_default()
+    }
     #[cfg(not(target_family = "wasm"))]
     pub fn from_store(
         store: &oxideterm_connections::ConnectionStore,
@@ -299,6 +338,7 @@ pub(super) struct ConnectionFormView {
     runtime: Option<tokio::runtime::Handle>,
     ime: super::ConnectionImeSource,
     dispatch: FormDispatch,
+    plugin_form_body: Rc<dyn Fn(&mut App) -> Option<AnyElement>>,
     selectable_text: Rc<dyn Fn(&str, (&str, &str), String, u32, &mut App) -> AnyElement>,
     pick_path: Rc<dyn Fn(NewConnectionField, &I18n, &mut App)>,
     serial_ports: std::sync::Arc<
@@ -346,6 +386,7 @@ impl ConnectionFormView {
             runtime: Some(runtime),
             ime: bindings.ime.clone(),
             dispatch: super::desktop::form_dispatch(&bindings.dispatch),
+            plugin_form_body: bindings.plugin_form_body.clone(),
             selectable_text: bindings.form_selectable_text.clone(),
             scroll_handles: RefCell::new(HashMap::new()),
             user_motion: Default::default(),
@@ -389,6 +430,7 @@ impl ConnectionFormView {
             runtime: None,
             ime,
             dispatch,
+            plugin_form_body: Rc::new(|_| None),
             pick_path: picker,
             serial_ports: std::sync::Arc::new(move || Ok(serial_ports.clone())),
             selectable_text: Rc::new(|_, _, text, color, _| {
@@ -600,6 +642,8 @@ impl ConnectionFormView {
     fn render_studio_overlay(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let dialog = if self.environment.tunnel.is_some() {
             self.render_ssh_tunnel_form(window, cx)
+        } else if self.environment.plugin_form.is_some() {
+            self.render_plugin_connection_modal(window, cx)
         } else {
             self.render_new_connection_modal(window, cx)
         };
@@ -614,6 +658,8 @@ impl ConnectionFormView {
                 cx.listener(|this, _, window, cx| {
                     if this.environment.tunnel.is_some() {
                         this.request(FormAction::CloseTunnel, Some(window), cx);
+                    } else if this.environment.plugin_form.is_some() {
+                        this.request(FormAction::ClosePluginForm, Some(window), cx);
                     } else {
                         this.close_new_connection_form(window, cx);
                     }

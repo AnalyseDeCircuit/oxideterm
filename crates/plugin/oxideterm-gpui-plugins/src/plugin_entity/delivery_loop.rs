@@ -3,6 +3,42 @@
 
 use super::*;
 impl PluginWorkspaceEntity {
+    pub fn update_storage(
+        &mut self,
+        plugin_id: &str,
+        key: &str,
+        value: Option<serde_json::Value>,
+    ) -> Result<(), String> {
+        if let Some(write) = self
+            .registry_mut()
+            .stage_storage_change(plugin_id, key, value)?
+        {
+            let delivery = self.runtime_delivery_tx.clone();
+            let ticket = oxideterm_workspace::shutdown::register();
+            self.task_runtime.spawn_blocking(move || {
+                let _ticket = ticket;
+                if let Err((owners, error)) = write() {
+                    let _ =
+                        delivery.send(NativePluginRuntimeDelivery::StorageFailed { owners, error });
+                }
+            });
+        }
+        Ok(())
+    }
+
+    pub fn view_requester(
+        &self,
+    ) -> Arc<dyn Fn(oxideterm_plugin_host_api::bridge::dispatch::ViewRequest) -> bool + Send + Sync>
+    {
+        let sender = self.runtime_delivery_tx.clone();
+        Arc::new(move |request| {
+            !sender.wake().is_stopped()
+                && sender
+                    .send(NativePluginRuntimeDelivery::PrepareView(request))
+                    .is_ok()
+        })
+    }
+
     pub fn runtime_request_senders(&self) -> PluginRuntimeRequestSenders {
         // These are lightweight channel endpoints; request payloads stay unique
         // and are moved through the channels without being cloned.
@@ -101,7 +137,7 @@ impl PluginWorkspaceEntity {
             return false;
         }
         self.release_shutdown_started = true;
-        self.wasm_queues.clear();
+        self.invocation_queues.clear();
         for (_, live) in self.discovery_lifetimes.drain() {
             live.cancel();
         }
@@ -246,15 +282,31 @@ impl PluginWorkspaceEntity {
         // These samples serve registered runtime event subscriptions. They are
         // intentionally independent from Plugin Manager page visibility.
         let sample_kinds = samples.iter().map(|(kind, _)| *kind).collect::<Vec<_>>();
-        self.subscription_samples = sample_kinds;
-        self.subscription_snapshots = samples.into_iter().collect();
-        self.sample_timers.clear();
-        self.pending_samples.set(0);
-        self.runtime_profiler_last_emitted = None;
-        self.transfer_progress_last_emitted = None;
-        if let Some(last_id) = event_log_last_id {
-            self.event_log_last_id = last_id;
+        use PluginSubscriptionSample::{EventLog, Profiler, Transfers};
+        let added_transfers = !self.subscription_snapshots.contains_key(&Transfers)
+            && sample_kinds.contains(&Transfers);
+        if !self.subscription_snapshots.contains_key(&EventLog)
+            && let Some(id) = event_log_last_id
+        {
+            self.event_log_last_id = id;
         }
+        self.subscription_snapshots
+            .retain(|kind, _| sample_kinds.contains(kind));
+        self.sample_timers
+            .retain(|kind, _| sample_kinds.contains(kind));
+        if !sample_kinds.contains(&Profiler) {
+            self.runtime_profiler_last_emitted = None;
+        }
+        if !sample_kinds.contains(&Transfers) {
+            self.transfer_progress_last_emitted = None;
+        }
+        let mut mask = 0;
+        for (kind, snapshot) in samples {
+            mask |= 1 << kind as u8;
+            self.subscription_snapshots.entry(kind).or_insert(snapshot);
+        }
+        self.pending_samples.set(self.pending_samples.get() & mask);
+        self.subscription_samples = sample_kinds;
 
         if self.subscription_samples.is_empty() {
             self.subscription_sampler_running = false;
@@ -265,7 +317,9 @@ impl PluginWorkspaceEntity {
             return;
         }
         if self.subscription_sampler_running {
-            self.request_subscription_sample();
+            if added_transfers {
+                self.request_subscription_samples(&[Transfers]);
+            }
             return;
         }
 
@@ -445,19 +499,14 @@ impl PluginWorkspaceEntity {
                     _ = lifetime.cancelled() => return,
                     _ = wake.notified() => {}
                 }
-                let (resolver, ready) = tokio::sync::oneshot::channel();
-                if delivery
-                    .send(NativePluginRuntimeDelivery::PreparePush { resolver })
-                    .is_err()
-                {
-                    return;
-                }
-                let Ok(resolver) = ready.await else {
-                    return;
-                };
                 let pushes = {
                     let mut host = host.lock().await;
-                    host.set_host_api_resolver(resolver);
+                    if lifetime.is_cancelled() {
+                        return;
+                    }
+                    if !host.has_pending_output() {
+                        continue;
+                    }
                     host.receive_pending_output().await
                 };
                 for (plugin_id, generation, result) in pushes {
@@ -488,12 +537,17 @@ impl PluginWorkspaceEntity {
             delivery::LIFECYCLE_DELIVERY_BUDGET,
         );
         if !drain.items.is_empty() {
+            let mut changed = false;
             for delivery in drain.items {
                 let intent = self.apply_runtime_delivery(delivery);
+                changed |= !matches!(&intent, PluginRuntimeIntent::PrepareView(_))
+                    && !matches!(&intent, PluginRuntimeIntent::ApplyEffects { effects, refresh: PluginRuntimeAdapterRefresh::None, .. } if effects.is_empty());
                 self.runtime_intents.push_back(intent);
             }
             cx.emit(PluginWorkspaceEvent::RuntimeIntentsReady);
-            cx.notify();
+            if changed {
+                cx.notify();
+            }
         }
         drain.outcome.backlog_remaining
     }
@@ -503,7 +557,16 @@ impl PluginWorkspaceEntity {
         delivery: NativePluginRuntimeDelivery,
     ) -> PluginRuntimeIntent {
         match delivery {
-            NativePluginRuntimeDelivery::Wasm {
+            NativePluginRuntimeDelivery::StorageFailed { owners, error } => {
+                for owner in owners {
+                    self.registry_mut().record_manager_error(
+                        owner,
+                        format!("Native plugin storage write failed: {error}"),
+                    );
+                }
+                PluginRuntimeIntent::StateChanged
+            }
+            NativePluginRuntimeDelivery::Scoped {
                 plugin_id,
                 lifetime,
                 delivery,
@@ -515,7 +578,7 @@ impl PluginWorkspaceEntity {
                     matches!(&*delivery, NativePluginRuntimeDelivery::Activation { .. });
                 let mut intent = self.apply_runtime_delivery(*delivery);
                 if activation && !self.active_runtime_plugin_ids.contains(&plugin_id) {
-                    self.wasm_queues.remove(&plugin_id);
+                    self.invocation_queues.remove(&plugin_id);
                 } else {
                     if let PluginRuntimeIntent::ApplyEffects {
                         source_action_authority,
@@ -525,7 +588,7 @@ impl PluginWorkspaceEntity {
                         *source_action_authority = Some(lifetime);
                     }
                     // The next invocation cannot finish ahead of the UI accepting this one.
-                    self.finish_wasm(&plugin_id);
+                    self.finish_invocation(&plugin_id);
                 }
                 intent
             }
@@ -565,25 +628,31 @@ impl PluginWorkspaceEntity {
                     );
                     return PluginRuntimeIntent::StateChanged;
                 }
-                let value = result
+                let (value, error_message) = result
                     .as_ref()
                     .ok()
-                    .and_then(|dispatch| match &dispatch.response.result {
-                        plugin_runtime::PluginResponseResult::Ok { value } => Some(value.clone()),
-                        _ => None,
+                    .map(|dispatch| match &dispatch.response.result {
+                        plugin_runtime::PluginResponseResult::Ok { value } => (value.clone(), None),
+                        plugin_runtime::PluginResponseResult::Error { error } => {
+                            (serde_json::Value::Null, Some(error.message.clone()))
+                        }
                     })
-                    .unwrap_or(serde_json::Value::Null);
+                    .unwrap_or((serde_json::Value::Null, None));
                 self.enqueue_product_ui_effect(NativePluginProductUiEffect {
                     plugin_id: plugin_id.clone(),
                     audit_context: None,
                     namespace: "pluginConnection".into(),
                     method: "opened".into(),
-                    args: serde_json::json!({"instanceId":instance_id,"value":value}),
+                    args: serde_json::json!({
+                        "instanceId": instance_id,
+                        "value": value,
+                        "error": error_message,
+                    }),
                 });
                 self.apply_command_dispatch_result(plugin_id, None, result)
             }
-            NativePluginRuntimeDelivery::PreparePush { resolver } => {
-                PluginRuntimeIntent::PreparePush { resolver }
+            NativePluginRuntimeDelivery::PrepareView(request) => {
+                PluginRuntimeIntent::PrepareView(request)
             }
             NativePluginRuntimeDelivery::Push {
                 plugin_id,
@@ -601,7 +670,7 @@ impl PluginWorkspaceEntity {
                 self.apply_activation_result(plugin_id, result)
             }
             NativePluginRuntimeDelivery::Deactivation { plugin_id, result } => {
-                if self.wasm_queues.contains_key(&plugin_id) {
+                if self.invocation_queues.contains_key(&plugin_id) {
                     return PluginRuntimeIntent::StateChanged;
                 }
                 self.apply_deactivation_result(plugin_id, result)
@@ -646,6 +715,7 @@ impl PluginWorkspaceEntity {
         let stale_action = source_action_authority
             .as_ref()
             .is_some_and(|token| token.is_cancelled());
+        let refresh = self.adapter_refresh(&plugin_id, &push.messages);
         for message in &push.messages {
             // Connection-scoped registrations and instance revocations have independent owners.
             if stale_action
@@ -668,14 +738,14 @@ impl PluginWorkspaceEntity {
                 return PluginRuntimeIntent::StateChanged;
             }
         }
-        let refresh = if push.messages.iter().all(|message| matches!(message,
-            plugin_runtime::PluginOutboundMessage::RegisterContribution { registration }
-                if matches!(registration.kind, plugin_runtime::PluginRegistrationKind::Tab | plugin_runtime::PluginRegistrationKind::SidebarPanel)
-        )) { PluginRuntimeAdapterRefresh::None } else { PluginRuntimeAdapterRefresh::All };
         PluginRuntimeIntent::ApplyEffects {
-            plugin_id,
+            plugin_id: plugin_id.clone(),
             audit_context: None,
-            source_action_authority,
+            source_action_authority: source_action_authority.or_else(|| {
+                self.invocation_queues
+                    .get(&plugin_id)
+                    .map(|queue| queue.lifetime.clone())
+            }),
             effects: push.effects,
             refresh,
         }
@@ -714,6 +784,7 @@ impl PluginWorkspaceEntity {
             return PluginRuntimeIntent::StateChanged;
         }
 
+        let refresh = self.adapter_refresh(&plugin_id, &messages);
         for message in &messages {
             if let Err(error) = self.apply_plugin_message(&plugin_id, Some(generation), message) {
                 self.registry_mut()
@@ -728,6 +799,8 @@ impl PluginWorkspaceEntity {
             plugin_runtime::PluginResponseResult::Ok { .. } => {
                 let _ = self.registry_mut().mark_runtime_active(&plugin_id);
                 self.active_runtime_plugin_ids.insert(plugin_id.clone());
+                self.runtime_intents
+                    .push_back(PluginRuntimeIntent::StateChanged);
                 if self
                     .registry()
                     .discovery_providers()
@@ -740,11 +813,13 @@ impl PluginWorkspaceEntity {
                     {
                         old.cancel();
                     }
+                    self.discovery_catalog_changed = true;
+                }
+                if let Some(queue) = self.invocation_queues.get(&plugin_id).filter(|q| !q.wasm) {
                     self.schedule_runtime_pushes(
                         self.runtime_hosts.for_plugin(&plugin_id),
-                        lifetime,
+                        queue.lifetime.clone(),
                     );
-                    self.discovery_catalog_changed = true;
                 }
                 self.runtime_generations
                     .insert(plugin_id.clone(), generation);
@@ -763,7 +838,7 @@ impl PluginWorkspaceEntity {
             audit_context: None,
             source_action_authority: None,
             effects,
-            refresh: PluginRuntimeAdapterRefresh::TerminalHooks,
+            refresh,
         }
     }
 
@@ -832,6 +907,7 @@ impl PluginWorkspaceEntity {
             return PluginRuntimeIntent::StateChanged;
         }
 
+        let refresh = self.adapter_refresh(&dispatched_plugin_id, &messages);
         for message in &messages {
             if let Err(error) = self.apply_plugin_message(&dispatched_plugin_id, None, message) {
                 self.registry_mut().record_manager_error(
@@ -851,7 +927,62 @@ impl PluginWorkspaceEntity {
             audit_context,
             source_action_authority: None,
             effects,
-            refresh: PluginRuntimeAdapterRefresh::TerminalHooks,
+            refresh,
+        }
+    }
+
+    fn adapter_refresh(
+        &self,
+        plugin: &str,
+        messages: &[plugin_runtime::PluginOutboundMessage],
+    ) -> PluginRuntimeAdapterRefresh {
+        use plugin_runtime::{PluginOutboundMessage as Message, PluginRegistrationKind as Kind};
+        let contributions = self.registry().contributions();
+        let mut terminal = false;
+        let mut subscriptions = false;
+        for message in messages {
+            let id = match message {
+                Message::RegisterContribution { registration } => {
+                    terminal |= matches!(
+                        registration.kind,
+                        Kind::TerminalInputInterceptor
+                            | Kind::TerminalOutputProcessor
+                            | Kind::ContextMenu
+                    ) || (registration.kind == Kind::Tab
+                        && contributions
+                            .runtime_context_menus
+                            .iter()
+                            .any(|m| m.plugin_id == plugin && m.target == "terminal"));
+                    subscriptions |= registration.kind == Kind::EventSubscription;
+                    &registration.registration_id
+                }
+                Message::DisposeContribution { registration_id } => registration_id,
+                _ => continue,
+            };
+            // Replacing a registration can also remove an old contribution of another kind.
+            macro_rules! owns {
+                ($entries:ident) => {
+                    contributions
+                        .$entries
+                        .iter()
+                        .any(|entry| entry.plugin_id == plugin && &entry.registration_id == id)
+                };
+            }
+            subscriptions |= owns!(runtime_event_subscriptions);
+            terminal |= owns!(runtime_terminal_input_interceptors)
+                || owns!(runtime_terminal_output_processors)
+                || owns!(runtime_context_menus)
+                || (owns!(runtime_tab_views)
+                    && contributions
+                        .runtime_context_menus
+                        .iter()
+                        .any(|m| m.plugin_id == plugin && m.target == "terminal"));
+        }
+        match (terminal, subscriptions) {
+            (true, true) => PluginRuntimeAdapterRefresh::All,
+            (true, false) => PluginRuntimeAdapterRefresh::TerminalHooks,
+            (false, true) => PluginRuntimeAdapterRefresh::Subscriptions,
+            (false, false) => PluginRuntimeAdapterRefresh::None,
         }
     }
 
@@ -879,6 +1010,15 @@ impl PluginWorkspaceEntity {
         }
         if let Some(result) = self.connections.apply_message(plugin, message) {
             return result;
+        }
+        if matches!(
+            message,
+            plugin_runtime::PluginOutboundMessage::CallHostApi { .. }
+                | plugin_runtime::PluginOutboundMessage::ReportProgress { .. }
+                | plugin_runtime::PluginOutboundMessage::RuntimeReady
+                | plugin_runtime::PluginOutboundMessage::EmitEvent { .. }
+        ) {
+            return Ok(());
         }
         self.registry_mut()
             .apply_runtime_outbound_message(plugin, message)
@@ -917,6 +1057,7 @@ impl PluginWorkspaceEntity {
             return PluginRuntimeIntent::StateChanged;
         }
 
+        let refresh = self.adapter_refresh(&dispatched_plugin_id, &messages);
         for message in &messages {
             if let Err(error) = self.apply_plugin_message(&dispatched_plugin_id, None, message) {
                 self.registry_mut().record_manager_error(
@@ -936,7 +1077,7 @@ impl PluginWorkspaceEntity {
             audit_context,
             source_action_authority: None,
             effects,
-            refresh: PluginRuntimeAdapterRefresh::TerminalInputInterceptors,
+            refresh,
         }
     }
 

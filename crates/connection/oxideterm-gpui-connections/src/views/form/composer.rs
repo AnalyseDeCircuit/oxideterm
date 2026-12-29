@@ -251,6 +251,7 @@ impl ConnectionFormView {
             "new-connection-modal-form-scroll",
             "standalone-sftp-form-scroll",
             "ssh-tunnel-form-scroll",
+            "plugin-connection-form-scroll",
         ] {
             self.selectable_text_scroll_handle(id).set_offset(origin);
         }
@@ -273,6 +274,9 @@ impl ConnectionFormView {
         }
         if self.environment.tunnel.is_some() {
             self.request(FormAction::LeaveTunnel, Some(window), cx);
+        }
+        if self.environment.plugin_form.is_some() {
+            self.request(FormAction::LeavePluginForm, Some(window), cx);
         }
         self.reset_studio_form_scroll();
         let mut should_refresh_ports = false;
@@ -314,16 +318,7 @@ impl ConnectionFormView {
                 }
                 #[cfg(not(target_family = "wasm"))]
                 if transport != NewConnectionTransport::Ble {
-                    form.ble.scan_generation += 1;
-                    form.ble.scanning = false;
-                    form.ble.scan_started = false;
-                    form.ble.inspecting = false;
-                    form.ble.devices.clear();
-                    form.ble.adapter_guard = None;
-                    form.ble.selected_device_id = None;
-                    form.ble.device_details = None;
-                    form.ble.inspect_error = None;
-                    form.ble.selected_service_uuid = None;
+                    form.ble.clear_discovery();
                 }
                 #[cfg(not(target_family = "wasm"))]
                 if transport != NewConnectionTransport::Container {
@@ -399,6 +394,11 @@ impl ConnectionFormView {
         let theme = self.tokens.ui;
         let icon_only = layout.icon_only_sidebar;
         let tunnel_active = self.environment.tunnel.is_some();
+        let active_plugin = self
+            .environment
+            .plugin_form
+            .as_ref()
+            .map(|form| (form.plugin_id.as_str(), form.type_id.as_str()));
         let active_transport = self
             .connection_form_state(cx)
             .form
@@ -410,6 +410,7 @@ impl ConnectionFormView {
         enum ProtocolEntry {
             BuiltIn(NewConnectionTransport, NewConnectionField),
             Tunnel,
+            Plugin(String, FormPluginType),
         }
 
         let mut groups: Vec<Vec<ProtocolEntry>> = vec![
@@ -478,6 +479,15 @@ impl ConnectionFormView {
             }
         }
 
+        if self.environment.browser.is_none() && !plugin_types.is_empty() {
+            groups.push(
+                plugin_types
+                    .into_iter()
+                    .map(|(plugin, definition)| ProtocolEntry::Plugin(plugin, definition))
+                    .collect(),
+            );
+        }
+
         // Scale row hitbox, icon, and rail width with user density and UI font size so
         // 4K/HiDPI or enlarged-font setups stay legible and comfortable to click.
         let font_scale = studio_font_scale(&self.tokens);
@@ -506,9 +516,13 @@ impl ConnectionFormView {
                 let index = item_offsets_y.len();
                 let is_active = match entry {
                     ProtocolEntry::BuiltIn(transport, _) => {
-                        !tunnel_active && *transport == active_transport
+                        !tunnel_active && active_plugin.is_none() && *transport == active_transport
                     }
                     ProtocolEntry::Tunnel => tunnel_active,
+                    ProtocolEntry::Plugin(plugin, definition) => {
+                        !tunnel_active
+                            && active_plugin == Some((plugin.as_str(), definition.id.as_str()))
+                    }
                 };
                 if is_active {
                     active_index = index;
@@ -595,6 +609,15 @@ impl ConnectionFormView {
                         LucideIcon::Network,
                         self.i18n.t("ssh_tunnel.title"),
                     ),
+                    ProtocolEntry::Plugin(plugin, definition) => (
+                        SharedString::from(format!(
+                            "studio-transport-plugin-{plugin}-{}",
+                            definition.id
+                        )),
+                        format!("new-connection-transport-plugin-{plugin}-{}", definition.id),
+                        LucideIcon::from_plugin_name(&definition.icon),
+                        definition.title.clone(),
+                    ),
                 };
 
                 let row = div()
@@ -671,62 +694,31 @@ impl ConnectionFormView {
                                         this.request(FormAction::OpenTunnel, Some(window), cx);
                                     }
                                 }
+                                ProtocolEntry::Plugin(ref plugin, ref definition) => {
+                                    let already_open =
+                                        this.environment.plugin_form.as_ref().is_some_and(
+                                            |active| {
+                                                active.plugin_id == *plugin
+                                                    && active.type_id == definition.id
+                                            },
+                                        );
+                                    if !already_open {
+                                        this.close_new_connection_select(cx);
+                                        this.request(
+                                            FormAction::OpenPluginForm {
+                                                plugin: plugin.clone(),
+                                                type_id: definition.id.clone(),
+                                            },
+                                            Some(window),
+                                            cx,
+                                        );
+                                    }
+                                }
                             }
                             cx.stop_propagation();
                         }),
                     );
                 list = list.child(row);
-            }
-        }
-
-        if self.environment.browser.is_none() && !plugin_types.is_empty() {
-            list = list.child(divider());
-            for (plugin, definition) in plugin_types {
-                list = list.child(
-                    div()
-                        .flex_none()
-                        .w_full()
-                        .h(px(protocol_row_height))
-                        .px(px(if icon_only { 0.0 } else { 8.0 }))
-                        .rounded(px(self.tokens.radii.md))
-                        .cursor_pointer()
-                        .hover(|el| el.bg(rgba((theme.bg_hover << 8) | 0x99)))
-                        .flex()
-                        .items_center()
-                        .when(icon_only, |el| el.justify_center())
-                        .when(!icon_only, |el| el.gap(px(8.0)).child(div().w(px(2.5))))
-                        .child(Self::render_lucide_icon(
-                            LucideIcon::from_plugin_name(&definition.icon),
-                            protocol_icon_size,
-                            rgb(theme.text_muted),
-                        ))
-                        .when(!icon_only, |el| {
-                            el.child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(px(protocol_font_size))
-                                    .text_color(rgb(theme.text))
-                                    .child(definition.title),
-                            )
-                        })
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, window, cx| {
-                                this.close_new_connection_select(cx);
-                                this.request(
-                                    FormAction::OpenPluginForm {
-                                        plugin: plugin.clone(),
-                                        type_id: definition.id.clone(),
-                                    },
-                                    Some(window),
-                                    cx,
-                                );
-                                cx.stop_propagation();
-                            }),
-                        ),
-                );
             }
         }
 

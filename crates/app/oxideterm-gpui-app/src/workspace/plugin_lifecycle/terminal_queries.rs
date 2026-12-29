@@ -15,10 +15,16 @@ use oxideterm_terminal::SerialSessionConfig;
 pub(super) fn native_plugin_terminal_snapshots(
     workspace: &WorkspaceApp,
     connection_states: &HashMap<String, Value>,
+    method: &str,
+    target: Option<&str>,
     cx: &mut Context<WorkspaceApp>,
 ) -> (Value, HashMap<String, NativePluginTerminalNodeSnapshot>) {
     let mut terminal_nodes = HashMap::new();
-    for node_id in workspace.ssh_nodes.keys() {
+    for node_id in workspace
+        .ssh_nodes
+        .keys()
+        .filter(|id| method == "getMetadata" || target == Some(id.0.as_str()))
+    {
         let Some(pane) = native_plugin_node_pane(workspace, node_id, cx) else {
             continue;
         };
@@ -26,7 +32,11 @@ pub(super) fn native_plugin_terminal_snapshots(
         terminal_nodes.insert(
             node_id.0.clone(),
             NativePluginTerminalNodeSnapshot {
-                buffer: pane.visible_text_snapshot(),
+                buffer: if method == "getMetadata" {
+                    Default::default()
+                } else {
+                    pane.visible_text_snapshot()
+                },
                 selection: pane.selected_text_snapshot(),
                 current_lines: pane.buffer_line_count(),
             },

@@ -119,6 +119,7 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         self.prepare_modal_interaction_boundary(cx);
+        self.close_plugin_connection_form(cx);
         self.update_connection_form_state(cx, ConnectionFormState::clear);
         let saved = id.and_then(|id| {
             self.saved_ssh_tunnels()

@@ -1,6 +1,6 @@
 //! Workspace navigation layout. The host chooses available actions and owns plugin views.
 use crate::SidebarSection;
-use gpui::{AnimationExt, AnyElement, Div, Rgba, Stateful, div, prelude::*, px, rgb, rgba};
+use gpui::{div, prelude::*, px, rgb, rgba, AnimationExt, AnyElement, Div, Rgba, Stateful};
 use oxideterm_gpui_ui::icons::LucideIcon;
 use oxideterm_theme::ThemeTokens;
 
@@ -28,6 +28,7 @@ pub fn primary(
     let mut divided = false;
     let mut cursor_y = PRIMARY_SIDEBAR_CONTENT_TOP_INSET;
     let mut active_y = None;
+    let mut spacers_before_active = Vec::new();
     let item_step = tokens.metrics.activity_icon_size + tokens.metrics.activity_icon_gap;
     let sep_step = tokens.metrics.divider_height + 4.0 + tokens.metrics.activity_icon_gap;
     for (index, (section, icon)) in SidebarSection::PRIMARY_ITEMS.into_iter().enumerate() {
@@ -36,10 +37,29 @@ pub fn primary(
         };
         if index >= 3 && separate_tools && !divided && rendered {
             children.push(separator(tokens, divider).into_any_element());
+            if active_y.is_none() {
+                spacers_before_active.push(
+                    div()
+                        .flex_none()
+                        .w(px(tokens.metrics.divider_width))
+                        .h(px(tokens.metrics.divider_height))
+                        .mt(px(2.0))
+                        .mb(px(tokens.metrics.activity_icon_gap + 2.0))
+                        .into_any_element(),
+                );
+            }
             cursor_y += sep_step;
         }
         if active_section == Some(section) {
             active_y = Some(cursor_y);
+        } else if active_y.is_none() {
+            spacers_before_active.push(
+                div()
+                    .flex_none()
+                    .size(px(tokens.metrics.activity_icon_size))
+                    .mb(px(tokens.metrics.activity_icon_gap))
+                    .into_any_element(),
+            );
         }
         rendered = true;
         divided |= index >= 3;
@@ -60,26 +80,49 @@ pub fn primary(
             let active_border =
                 rgba((theme.border_strong << 8) | if theme.is_light() { 0x88 } else { 0x78 });
             let size = tokens.metrics.activity_icon_size;
+            // Mirror the flex column above the active item with invisible spacers so
+            // Taffy places the settled pill on the exact device-pixel row as its button
+            // at every fractional DPI scale while keeping the pill painted behind all icons.
             div()
                 .absolute()
+                .top_0()
                 .left_0()
                 .right_0()
-                .h(px(size))
+                .pt(px(PRIMARY_SIDEBAR_CONTENT_TOP_INSET))
                 .flex()
-                .justify_center()
-                .child(oxideterm_gpui_ui::surface::opaque_control_surface(
-                    div()
-                        .size(px(size))
-                        .rounded(px(tokens.radii.modern_row()))
-                        .bg(active_bg)
-                        .border_1()
-                        .border_color(active_border)
-                        .shadow(oxideterm_gpui_ui::surface::modern_pill_shadow(tokens)),
-                ))
-                .with_spring(
-                    "activity-primary-active-pill",
-                    oxideterm_gpui_ui::motion::glide_spring(tokens, target_y).with_epsilon(0.25),
-                    |pill, y| pill.top(px(y)),
+                .flex_col()
+                .items_center()
+                .children(spacers_before_active)
+                .child(
+                    div().relative().flex_none().size(px(size)).child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .h(px(size))
+                            .child(oxideterm_gpui_ui::surface::opaque_control_surface(
+                                div()
+                                    .size_full()
+                                    .rounded(px(tokens.radii.modern_row()))
+                                    .bg(active_bg)
+                                    .border_1()
+                                    .border_color(active_border)
+                                    .shadow(oxideterm_gpui_ui::surface::modern_pill_shadow(tokens)),
+                            ))
+                            .with_spring(
+                                "activity-primary-active-pill",
+                                oxideterm_gpui_ui::motion::glide_spring(tokens, target_y)
+                                    .with_epsilon(0.25),
+                                move |pill, y| {
+                                    let offset = y - target_y;
+                                    if offset.abs() <= 0.25 {
+                                        pill.top_0()
+                                    } else {
+                                        pill.top(px(offset))
+                                    }
+                                },
+                            ),
+                    ),
                 )
         });
 

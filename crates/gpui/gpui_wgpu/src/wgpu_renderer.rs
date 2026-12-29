@@ -2479,12 +2479,19 @@ impl WgpuRendererCore {
             let mut quad_cursor: u32 = 0;
             let mut path_tile_cursor = 0;
             for batch in scene.batches() {
-                // Quad shaders assign each quad its own depth.
-                // In every other batch type, the depth is fixed to the position of the quad cursor.
+                // Quad shaders assign each quad its own depth. Other batches use
+                // the depth of the last quad processed before them: under
+                // GreaterEqual, using the next quad's depth lets earlier sprites,
+                // paths, and shadows pass over later opaque quads, while the
+                // previous quad's equal depth still passes over same-order quads.
                 let (minimum_depth, maximum_depth) = if matches!(&batch, PrimitiveBatch::Quads(_)) {
                     (0.0, 1.0)
                 } else {
-                    let depth = quad_depth(quad_cursor, depth_scale);
+                    let depth = if quad_cursor == 0 {
+                        0.0
+                    } else {
+                        quad_depth(quad_cursor - 1, depth_scale)
+                    };
                     (depth, depth)
                 };
                 pass.set_viewport(
@@ -5830,5 +5837,245 @@ mod tests {
             recovery.begin_rebuild(now + MAX_RECOVERY_DELAY),
             Err(RecoveryDeferral::Exhausted { report: false })
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn shadows_stay_behind_opaque_quads_at_the_same_draw_order() -> anyhow::Result<()> {
+        use gpui::{
+            BorderStyle, Bounds, ContentMask, Corners, DevicePixels, Edges, Hsla,
+            PlatformHeadlessRenderer, Quad, ScaledPixels, Scene, Shadow, Size, hsla, point, rgb,
+            size,
+        };
+
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let mut scene = Scene::default();
+        let sp = |value: f32| ScaledPixels(value);
+        let window = Bounds {
+            origin: point(sp(0.), sp(0.)),
+            size: size(sp(240.), sp(160.)),
+        };
+        scene.insert_primitive(Quad {
+            order: 0,
+            border_style: BorderStyle::Solid,
+            bounds: window,
+            content_mask: ContentMask { bounds: window },
+            background: Hsla::from(rgb(0x15161a)).into(),
+            border_color: hsla(0., 0., 0., 0.).into(),
+            corner_radii: Corners::default(),
+            border_widths: Edges::default(),
+            corner_shape: 0,
+            pad: [0; 3],
+        });
+
+        let radii = || Corners {
+            top_left: sp(8.),
+            top_right: sp(8.),
+            bottom_right: sp(8.),
+            bottom_left: sp(8.),
+        };
+        let card = Bounds {
+            origin: point(sp(20.), sp(40.)),
+            size: size(sp(200.), sp(50.)),
+        };
+        for (offset_y, blur, spread) in [(10.0f32, 15.0f32, -3.0f32), (4.0, 6.0, -4.0)] {
+            let shape = (card + point(sp(0.), sp(offset_y))).dilate(sp(spread));
+            scene.insert_primitive(Shadow {
+                order: 1,
+                blur_radius: sp(blur),
+                bounds: shape.dilate(sp(blur * 3.0)),
+                corner_radii: radii(),
+                content_mask: ContentMask { bounds: window },
+                color: hsla(0., 0., 0., 0.1).into(),
+                element_bounds: shape,
+                element_corner_radii: radii(),
+                inset: 0,
+                corner_shape: 0,
+            });
+        }
+        let inner = Bounds::from_corners(
+            point(card.origin.x + sp(8.), card.origin.y + sp(1.)),
+            point(
+                card.origin.x + card.size.width - sp(8.),
+                card.origin.y + card.size.height - sp(1.),
+            ),
+        );
+        scene.insert_primitive(Quad {
+            order: 1,
+            border_style: BorderStyle::Solid,
+            bounds: card,
+            content_mask: ContentMask { bounds: inner },
+            background: Hsla::from(rgb(0x243030)).into(),
+            border_color: hsla(0., 0., 0., 0.).into(),
+            corner_radii: Corners::default(),
+            border_widths: Edges::default(),
+            corner_shape: 0,
+            pad: [0; 3],
+        });
+        scene.finish();
+
+        let image = renderer.render_scene_to_image(
+            &scene,
+            Size {
+                width: DevicePixels(240),
+                height: DevicePixels(160),
+            },
+        )?;
+        let center = image.get_pixel(120, 65).0;
+        assert!(
+            (0..3).all(|channel| center[channel].abs_diff([36, 48, 48][channel]) <= 1),
+            "shadow overlaid the card background: {center:?}"
+        );
+        let below_card = image.get_pixel(120, 96).0;
+        assert!(
+            below_card[0] < 21,
+            "shadow outside the card was missing: {below_card:?}"
+        );
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn non_quad_batches_respect_later_and_same_order_opaque_quads() -> anyhow::Result<()> {
+        use gpui::{
+            BorderStyle, Bounds, ContentMask, Corners, DevicePixels, Edges, Hsla,
+            PlatformHeadlessRenderer, Quad, ScaledPixels, Scene, Size, Underline, hsla, point, rgb,
+            size,
+        };
+
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let mut scene = Scene::default();
+        let sp = |value: f32| ScaledPixels(value);
+        let window = Bounds {
+            origin: point(sp(0.), sp(0.)),
+            size: size(sp(240.), sp(160.)),
+        };
+        let mask = ContentMask { bounds: window };
+        let solid_rect = |order: u32, bounds, color: u32| Quad {
+            order,
+            border_style: BorderStyle::Solid,
+            bounds,
+            content_mask: mask,
+            background: Hsla::from(rgb(color)).into(),
+            border_color: hsla(0., 0., 0., 0.).into(),
+            corner_radii: Corners::default(),
+            border_widths: Edges::default(),
+            corner_shape: 0,
+            pad: [0; 3],
+        };
+        scene.insert_primitive(solid_rect(0, window, 0x15161a));
+
+        let underline = |order: u32, y: f32| Underline {
+            order,
+            pad: 0,
+            bounds: Bounds {
+                origin: point(sp(40.), sp(y)),
+                size: size(sp(160.), sp(4.)),
+            },
+            content_mask: mask,
+            color: hsla(0., 0., 1., 1.).into(),
+            thickness: sp(4.),
+            wavy: false.into(),
+        };
+        // Earlier order than the opaque card, with no quads at order 1.
+        scene.insert_primitive(underline(1, 70.));
+        let card = Bounds {
+            origin: point(sp(40.), sp(50.)),
+            size: size(sp(160.), sp(60.)),
+        };
+        scene.insert_primitive(solid_rect(2, card, 0x243030));
+        // Same order as the card but later in the batch sequence.
+        scene.insert_primitive(underline(2, 90.));
+        scene.finish();
+
+        let image = renderer.render_scene_to_image(
+            &scene,
+            Size {
+                width: DevicePixels(240),
+                height: DevicePixels(160),
+            },
+        )?;
+        let hidden = image.get_pixel(120, 72).0;
+        assert!(
+            (0..3).all(|channel| hidden[channel].abs_diff([36, 48, 48][channel]) <= 1),
+            "earlier underline showed through the opaque card: {hidden:?}"
+        );
+        let same_order = image.get_pixel(120, 92).0;
+        assert!(
+            (0..3).all(|channel| same_order[channel] >= 250),
+            "same-order underline was hidden by the card: {same_order:?}"
+        );
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn inset_shadows_stay_visible_over_their_opaque_background() -> anyhow::Result<()> {
+        use gpui::{
+            BorderStyle, Bounds, ContentMask, Corners, DevicePixels, Edges, Hsla,
+            PlatformHeadlessRenderer, Quad, ScaledPixels, Scene, Shadow, Size, hsla, point, rgb,
+            size,
+        };
+
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let mut scene = Scene::default();
+        let sp = |value: f32| ScaledPixels(value);
+        let window = Bounds {
+            origin: point(sp(0.), sp(0.)),
+            size: size(sp(240.), sp(160.)),
+        };
+        let mask = ContentMask { bounds: window };
+        let solid_rect = |order: u32, bounds, color: u32| Quad {
+            order,
+            border_style: BorderStyle::Solid,
+            bounds,
+            content_mask: mask,
+            background: Hsla::from(rgb(color)).into(),
+            border_color: hsla(0., 0., 0., 0.).into(),
+            corner_radii: Corners::default(),
+            border_widths: Edges::default(),
+            corner_shape: 0,
+            pad: [0; 3],
+        };
+        scene.insert_primitive(solid_rect(0, window, 0x15161a));
+
+        let card = Bounds {
+            origin: point(sp(40.), sp(40.)),
+            size: size(sp(160.), sp(80.)),
+        };
+        // Style::paint inserts the background before inset shadows.
+        scene.insert_primitive(solid_rect(1, card, 0x243030));
+        scene.insert_primitive(Shadow {
+            order: 2,
+            blur_radius: sp(0.),
+            bounds: card,
+            corner_radii: Corners::default(),
+            content_mask: mask,
+            color: hsla(0., 0., 1., 1.).into(),
+            element_bounds: card.dilate(sp(-4.)),
+            element_corner_radii: Corners::default(),
+            inset: 1,
+            corner_shape: 0,
+        });
+        scene.finish();
+
+        let image = renderer.render_scene_to_image(
+            &scene,
+            Size {
+                width: DevicePixels(240),
+                height: DevicePixels(160),
+            },
+        )?;
+        let ring = image.get_pixel(42, 80).0;
+        assert!(
+            (0..3).all(|channel| ring[channel] >= 250),
+            "inset shadow was hidden by its background: {ring:?}"
+        );
+        let center = image.get_pixel(120, 80).0;
+        assert!(
+            (0..3).all(|channel| center[channel].abs_diff([36, 48, 48][channel]) <= 1),
+            "inset shadow covered the card center: {center:?}"
+        );
+        Ok(())
     }
 }

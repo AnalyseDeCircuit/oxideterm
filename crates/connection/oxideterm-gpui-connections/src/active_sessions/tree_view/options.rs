@@ -216,7 +216,75 @@ impl SessionTree<'_> {
                 let lifecycle = self.standalone_lifecycle_specs(connection_id, *status);
                 (Vec::new(), lifecycle)
             }
+            SessionContextMenuTarget::Plugin {
+                instance_id,
+                is_live,
+                supports_reconnect,
+            } => {
+                let tools = self.plugin_tool_specs(instance_id, *is_live);
+                let lifecycle =
+                    self.plugin_lifecycle_specs(instance_id, *is_live, *supports_reconnect);
+                (tools, lifecycle)
+            }
         }
+    }
+
+    pub(super) fn plugin_tool_specs(
+        &self,
+        instance_id: &str,
+        is_live: bool,
+    ) -> Vec<SessionActionSpec> {
+        if !is_live {
+            return Vec::new();
+        }
+        vec![SessionActionSpec {
+            debug_key: "open-session",
+            icon: LucideIcon::AppWindow,
+            label: self.i18n.t("sessions.tree.actions.open_session"),
+            variant: SessionActionVariant::Primary,
+            request: SessionRequest::OpenPluginTab(instance_id.to_owned()),
+        }]
+    }
+
+    pub(super) fn plugin_lifecycle_specs(
+        &self,
+        instance_id: &str,
+        is_live: bool,
+        supports_reconnect: bool,
+    ) -> Vec<SessionActionSpec> {
+        plugin_session_actions(is_live, supports_reconnect)
+            .into_iter()
+            .flatten()
+            .map(|action| {
+                let (debug_key, icon, key, variant) = match action {
+                    SessionNodeRowAction::Disconnect => (
+                        "disconnect",
+                        LucideIcon::WifiOff,
+                        "sessions.tree.actions.disconnect",
+                        SessionActionVariant::Danger,
+                    ),
+                    SessionNodeRowAction::Remove => (
+                        "remove",
+                        LucideIcon::Trash2,
+                        "sessions.tree.actions.remove_session",
+                        SessionActionVariant::Danger,
+                    ),
+                    _ => (
+                        "reconnect",
+                        LucideIcon::RefreshCw,
+                        "sessions.actions.reconnect",
+                        SessionActionVariant::Primary,
+                    ),
+                };
+                SessionActionSpec {
+                    debug_key,
+                    icon,
+                    label: self.i18n.t(key),
+                    variant,
+                    request: SessionRequest::Plugin(instance_id.to_owned(), action),
+                }
+            })
+            .collect()
     }
 
     pub(super) fn standalone_lifecycle_specs(

@@ -116,11 +116,46 @@ pub fn native_plugin_ai_response(
 }
 
 pub fn native_plugin_ai_snapshot_value(
+    method: &str,
+    target: Option<&str>,
     chat: &oxideterm_ai::AiChatState,
     providers: &[Value],
     active_provider_id: Option<&str>,
     model_context_windows: &Map<String, Value>,
 ) -> Value {
+    match method {
+        "getMessages" => {
+            let mut messages = Map::new();
+            if let Some(id) = target
+                && let Some(conversation) = chat.conversations.iter().find(|c| c.id == id)
+            {
+                let values = conversation
+                    .messages
+                    .iter()
+                    .filter_map(native_plugin_ai_message_snapshot)
+                    .collect();
+                messages.insert(id.to_owned(), Value::Array(values));
+            }
+            return Value::Object(Map::from_iter([(
+                "messagesByConversation".into(),
+                Value::Object(messages),
+            )]));
+        }
+        "getConversations" => {
+            let conversations = chat.conversations.iter().map(|conversation| {
+                // Keep the public count aligned with getMessages without reading message bodies.
+                let count = conversation.messages.iter().filter(|m| native_plugin_ai_role_label(m.role).is_some()).count();
+                json!({"id": &conversation.id, "title": &conversation.title, "messageCount": count,
+                    "createdAt": conversation.created_at_ms, "updatedAt": conversation.updated_at_ms})
+            }).collect::<Vec<_>>();
+            return Value::Object(Map::from_iter([(
+                "conversations".into(),
+                Value::Array(conversations),
+            )]));
+        }
+        "getCatalog" | "getActiveProvider" | "getAvailableModels" => {}
+        _ => return Value::Null,
+    }
     let provider_views = oxideterm_ai::provider_views(providers);
     let active_provider = oxideterm_ai::active_provider_view(&provider_views, active_provider_id);
     let active_provider_value = active_provider.map(|provider| {
@@ -140,29 +175,7 @@ pub fn native_plugin_ai_snapshot_value(
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    let mut messages_by_conversation = Map::new();
-    let mut conversations = Vec::with_capacity(chat.conversations.len());
-    for conversation in &chat.conversations {
-        let messages: Vec<_> = conversation
-            .messages
-            .iter()
-            .filter_map(native_plugin_ai_message_snapshot)
-            .collect();
-        conversations.push(json!({
-            "id": &conversation.id,
-            "title": &conversation.title,
-            "messageCount": messages.len(),
-            "createdAt": conversation.created_at_ms,
-            "updatedAt": conversation.updated_at_ms,
-        }));
-        messages_by_conversation.insert(conversation.id.clone(), Value::Array(messages));
-    }
     Value::Object(Map::from_iter([
-        ("conversations".into(), Value::Array(conversations)),
-        (
-            "messagesByConversation".into(),
-            Value::Object(messages_by_conversation),
-        ),
         (
             "activeProvider".into(),
             active_provider_value.unwrap_or(Value::Null),

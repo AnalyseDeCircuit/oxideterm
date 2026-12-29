@@ -8,17 +8,45 @@
 use super::*;
 use gpui::InteractiveElement;
 
+fn service_caption(service: &oxideterm_ble::BleServiceInfo) -> (String, String) {
+    let characteristics = service
+        .characteristics
+        .iter()
+        .filter_map(|ch| {
+            let props: Vec<_> = ch
+                .properties
+                .iter()
+                .filter_map(|p| match *p {
+                    "read" => Some("R"),
+                    "write-without-response" => Some("WwR"),
+                    "write" => Some("W"),
+                    "notify" => Some("N"),
+                    _ => None,
+                })
+                .collect();
+            (!props.is_empty())
+                .then(|| format!("{} [{}]", short_uuid(&ch.uuid.to_string()), props.join(" ")))
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    (
+        oxideterm_ble::service_display_name(&service.uuid),
+        characteristics,
+    )
+}
+
+fn short_uuid(uuid: &str) -> &str {
+    uuid.split('-').next().unwrap_or(uuid)
+}
+
 impl ConnectionFormView {
     pub(super) fn render_ble_form_branch(
         &self,
         active_drawer: Option<crate::form_state::ConnectionFormDrawer>,
         layout: composer::StudioLayoutMetrics,
-        window: &Window,
+        _window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // The window text system measures shaped text so tooltip predicates
-        // can compare content width against the real cell widths below.
-        let text_system = window.text_system();
         let theme = self.tokens.ui;
         let Some((
             ble_profile_name,
@@ -33,6 +61,7 @@ impl ConnectionFormView {
             selected_device_id,
             inspecting,
             device_details,
+            service_captions,
             inspect_error,
             selected_service_uuid,
         )) = self.connection_form_state(cx).form.as_ref().map(|form| {
@@ -49,6 +78,7 @@ impl ConnectionFormView {
                 form.ble.selected_device_id.clone(),
                 form.ble.inspecting,
                 form.ble.device_details.clone(),
+                form.ble.service_captions.clone(),
                 form.ble.inspect_error.clone(),
                 form.ble.selected_service_uuid,
             )
@@ -148,42 +178,47 @@ impl ConnectionFormView {
                         88.0,
                         &self.i18n.t("modals.new_connection.ble_column_actions"),
                     ));
-                let text_options =
-                    |flexible: bool, width: f32| oxideterm_gpui_ui::TauriTableCellOptions {
-                        width,
-                        min_width: 100.0,
-                        flexible,
-                        padding_left: 0.0,
-                        primary_text_size: self.tokens.metrics.ui_text_sm,
-                        meta_text_size: self.tokens.metrics.ui_text_xs,
-                        mono_font: Some(gpui::SharedString::from(self.tokens.metrics.font_family)),
-                    };
-                // The frame probe below reports the table's laid-out width with
-                // a one-frame delay; before the first report the flexible name
-                // column keeps its tooltip off, which is the safe default.
                 let scan_table_width = self.connection_form_state(cx).ble_scan_table_width;
-                let ui_font_family =
-                    oxideterm_gpui_ui::tauri_ui_font_family(&self.environment.ui_font);
-                let cell_font = |weight: gpui::FontWeight, family: gpui::SharedString| gpui::Font {
-                    weight,
-                    ..gpui::font(family)
-                };
-                let scan_name_width = scan_table_width.map(|table_width| {
-                    // Border-box frame: 1px border per side plus the .p
-                    // padding, then the row's .px padding and the fixed
-                    // address, RSSI and actions columns. min_w(100) can only
-                    // widen the real name cell, which makes tooltips
-                    // over-eager but never missing.
-                    table_width
-                        - 2.0 * self.tokens.spacing.one
-                        - 2.0
-                        - 2.0 * metrics.padding_x
-                        - 122.0
-                        - 62.0
-                        - 88.0
-                });
-                let mut body = div();
-                for device in devices {
+                let list_state = self.connection_form_state(cx).ble_device_rows.clone();
+                let render_row = cx.processor(move |this, index: usize, window, cx| {
+                    let Some(device) = devices.get(index) else {
+                        return div().into_any_element();
+                    };
+                    let text_system = window.text_system();
+                    let text_options =
+                        |flexible: bool, width: f32| oxideterm_gpui_ui::TauriTableCellOptions {
+                            width,
+                            min_width: 100.0,
+                            flexible,
+                            padding_left: 0.0,
+                            primary_text_size: this.tokens.metrics.ui_text_sm,
+                            meta_text_size: this.tokens.metrics.ui_text_xs,
+                            mono_font: Some(gpui::SharedString::from(
+                                this.tokens.metrics.font_family,
+                            )),
+                        };
+                    let ui_font_family =
+                        oxideterm_gpui_ui::tauri_ui_font_family(&this.environment.ui_font);
+                    let cell_font =
+                        |weight: gpui::FontWeight, family: gpui::SharedString| gpui::Font {
+                            weight,
+                            ..gpui::font(family)
+                        };
+                    let scan_name_width = scan_table_width.map(|table_width| {
+                        // Border-box frame: 1px border per side plus the .p
+                        // padding, then the row's .px padding and the fixed
+                        // address, RSSI and actions columns. min_w(100) can only
+                        // widen the real name cell, which makes tooltips
+                        // over-eager but never missing.
+                        table_width
+                            - 2.0 * this.tokens.spacing.one
+                            - 2.0
+                            - 2.0 * metrics.padding_x
+                            - 122.0
+                            - 62.0
+                            - 88.0
+                    });
+                    let mut body = div().w_full().flex().flex_col();
                     let selected = selected_device_id.as_ref() == Some(&device.id);
                     let label = device
                         .name
@@ -195,12 +230,12 @@ impl ConnectionFormView {
                         oxideterm_gpui_ui::shaped_text_width(
                             &label,
                             cell_font(gpui::FontWeight::MEDIUM, ui_font_family.clone()),
-                            self.tokens.metrics.ui_text_sm,
+                            this.tokens.metrics.ui_text_sm,
                             text_system,
                         ) <= available
                     });
                     let name_cell = oxideterm_gpui_ui::tauri_table_cell(
-                        &self.tokens,
+                        &this.tokens,
                         &text_options(true, 0.0),
                         oxideterm_gpui_ui::TauriTableCellStyle::Primary,
                         label.clone(),
@@ -209,7 +244,7 @@ impl ConnectionFormView {
                         format!("ble-scan-name-{}", device.address).into(),
                     ))
                     .when(!name_fits, |cell| {
-                        let tokens = self.tokens;
+                        let tokens = this.tokens;
                         let tooltip_label = label.clone();
                         cell.tooltip(move |_window, cx| {
                             oxideterm_gpui_ui::tooltip::tooltip_view(
@@ -223,13 +258,13 @@ impl ConnectionFormView {
                     let mut row = oxideterm_gpui_ui::tauri_table_row(colors, metrics, selected)
                         .child(name_cell)
                         .child(oxideterm_gpui_ui::tauri_table_cell(
-                            &self.tokens,
+                            &this.tokens,
                             &text_options(false, 122.0),
                             oxideterm_gpui_ui::TauriTableCellStyle::MetaMono,
                             device.address.clone(),
                         ));
                     row = row.child(oxideterm_gpui_ui::tauri_table_cell(
-                        &self.tokens,
+                        &this.tokens,
                         &text_options(false, 62.0),
                         oxideterm_gpui_ui::TauriTableCellStyle::Meta,
                         device
@@ -238,8 +273,8 @@ impl ConnectionFormView {
                             .unwrap_or_default(),
                     ));
                     let device_id = device.id.clone();
-                    let detail_button = self.workspace_toolbar_action_button(
-                        self.i18n.t("modals.new_connection.ble_inspect"),
+                    let detail_button = this.workspace_toolbar_action_button(
+                        this.i18n.t("modals.new_connection.ble_inspect"),
                         None,
                         ToolbarButtonOptions {
                             button: ButtonOptions {
@@ -294,41 +329,41 @@ impl ConnectionFormView {
                             div()
                                 .w_full()
                                 .pl(px(24.0))
-                                .py(px(self.tokens.spacing.two))
+                                .py(px(this.tokens.spacing.two))
                                 .child(detail)
                         };
                         if inspecting {
                             body = body.child(wrapper(
-                                self.render_connection_hint(
-                                    self.i18n.t("modals.new_connection.ble_inspecting"),
+                                this.render_connection_hint(
+                                    this.i18n.t("modals.new_connection.ble_inspecting"),
                                 )
                                 .into_any_element(),
                             ));
                         } else if let Some(error) = &inspect_error {
                             body = body.child(wrapper(
                                 div()
-                                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                                    .text_size(px(this.tokens.metrics.ui_text_xs))
                                     .text_color(rgb(theme.error))
                                     .child(error.clone())
                                     .into_any_element(),
                             ));
                         } else if let Some(details) = &device_details {
                             let detail_colors = oxideterm_gpui_ui::TauriTableColors {
-                                header_border: rgb(self.tokens.ui.border),
-                                header_bg: rgb(self.tokens.ui.bg_sunken),
-                                row_border: rgb(self.tokens.ui.border),
-                                row_hover_bg: rgb(self.tokens.ui.bg_hover),
-                                row_selected_bg: rgb(self.tokens.ui.bg_active),
+                                header_border: rgb(this.tokens.ui.border),
+                                header_bg: rgb(this.tokens.ui.bg_sunken),
+                                row_border: rgb(this.tokens.ui.border),
+                                row_hover_bg: rgb(this.tokens.ui.bg_hover),
+                                row_selected_bg: rgb(this.tokens.ui.bg_active),
                             };
                             let detail_metrics =
-                                oxideterm_gpui_ui::TauriTableMetrics::from_tokens(&self.tokens);
+                                oxideterm_gpui_ui::TauriTableMetrics::from_tokens(&this.tokens);
                             let detail_name_width = 140.0;
                             // Same border-box arithmetic as the scan table,
                             // minus the detail wrapper's 24px indent and the
                             // fixed name column.
                             let detail_props_width = scan_table_width.map(|table_width| {
                                 table_width
-                                    - 2.0 * self.tokens.spacing.one
+                                    - 2.0 * this.tokens.spacing.one
                                     - 2.0
                                     - 24.0
                                     - 2.0 * detail_metrics.padding_x
@@ -340,56 +375,24 @@ impl ConnectionFormView {
                                     min_width: 60.0,
                                     flexible,
                                     padding_left: 0.0,
-                                    primary_text_size: self.tokens.metrics.ui_text_xs,
-                                    meta_text_size: self.tokens.metrics.ui_text_xs,
+                                    primary_text_size: this.tokens.metrics.ui_text_xs,
+                                    meta_text_size: this.tokens.metrics.ui_text_xs,
                                     mono_font: Some(gpui::SharedString::from(
-                                        self.tokens.metrics.font_family,
+                                        this.tokens.metrics.font_family,
                                     )),
                                 }
                             };
-                            fn property_code(name: &str) -> Option<&'static str> {
-                                match name {
-                                    "read" => Some("R"),
-                                    "write-without-response" => Some("WwR"),
-                                    "write" => Some("W"),
-                                    "notify" => Some("N"),
-                                    _ => None,
-                                }
-                            }
-                            fn short_uuid(uuid: &str) -> &str {
-                                uuid.split('-').next().unwrap_or(uuid)
-                            }
                             let mut detail_table = div().flex().flex_col().w_full();
-                            for service in &details.services {
+                            for (service, (name, characteristics)) in
+                                details.services.iter().zip(service_captions.iter())
+                            {
                                 let service_selected = selected_service_uuid == Some(service.uuid);
-                                let mut service_label =
-                                    oxideterm_ble::service_display_name(&service.uuid);
+                                let mut service_label = name.clone();
                                 if !service.primary {
                                     service_label.push_str(
-                                        &self.i18n.t("modals.new_connection.ble_secondary_suffix"),
+                                        &this.i18n.t("modals.new_connection.ble_secondary_suffix"),
                                     );
                                 }
-                                let characteristics: String = service
-                                    .characteristics
-                                    .iter()
-                                    .filter_map(|ch| {
-                                        let props: Vec<&str> = ch
-                                            .properties
-                                            .iter()
-                                            .filter_map(|p| property_code(p))
-                                            .collect();
-                                        if props.is_empty() {
-                                            None
-                                        } else {
-                                            Some(format!(
-                                                "{} [{}]",
-                                                short_uuid(&ch.uuid.to_string()),
-                                                props.join(" ")
-                                            ))
-                                        }
-                                    })
-                                    .collect::<Vec<_>>()
-                                    .join(", ");
                                 let service_uuid_full = service.uuid.to_string();
                                 let name_id = gpui::ElementId::Name(
                                     format!("ble-svc-name-{}", short_uuid(&service_uuid_full))
@@ -402,20 +405,20 @@ impl ConnectionFormView {
                                     &service_label,
                                     cell_font(
                                         gpui::FontWeight::NORMAL,
-                                        gpui::SharedString::from(self.tokens.metrics.font_family),
+                                        gpui::SharedString::from(this.tokens.metrics.font_family),
                                     ),
-                                    self.tokens.metrics.ui_text_xs,
+                                    this.tokens.metrics.ui_text_xs,
                                     text_system,
                                 ) <= detail_name_width;
                                 let name_cell = oxideterm_gpui_ui::tauri_table_cell(
-                                    &self.tokens,
+                                    &this.tokens,
                                     &detail_text(false, detail_name_width),
                                     oxideterm_gpui_ui::TauriTableCellStyle::MetaMono,
                                     service_label.clone(),
                                 )
                                 .id(name_id)
                                 .when(!name_fits, |cell| {
-                                    let tokens = self.tokens;
+                                    let tokens = this.tokens;
                                     let service_uuid_full = service_uuid_full.clone();
                                     cell.tooltip(move |_window, cx| {
                                         oxideterm_gpui_ui::tooltip::tooltip_view(
@@ -438,21 +441,21 @@ impl ConnectionFormView {
                                 // below.
                                 let props_fit = detail_props_width.is_none_or(|available| {
                                     oxideterm_gpui_ui::shaped_text_width(
-                                        &characteristics,
+                                        characteristics,
                                         cell_font(gpui::FontWeight::NORMAL, ui_font_family.clone()),
-                                        self.tokens.metrics.ui_text_xs,
+                                        this.tokens.metrics.ui_text_xs,
                                         text_system,
                                     ) <= available
                                 });
                                 let props_cell = oxideterm_gpui_ui::tauri_table_cell(
-                                    &self.tokens,
+                                    &this.tokens,
                                     &detail_text(true, 0.0),
                                     oxideterm_gpui_ui::TauriTableCellStyle::Meta,
                                     characteristics.clone(),
                                 )
                                 .id(props_id)
                                 .when(!props_fit, |cell| {
-                                    let tokens = self.tokens;
+                                    let tokens = this.tokens;
                                     let characteristics_for_tooltip = characteristics.clone();
                                     cell.tooltip(move |_window, cx| {
                                         oxideterm_gpui_ui::tooltip::tooltip_view(
@@ -483,7 +486,12 @@ impl ConnectionFormView {
                             body = body.child(wrapper(detail_table.into_any_element()));
                         }
                     }
-                }
+                    body.into_any_element()
+                });
+                let body = gpui::list(list_state, render_row)
+                    .with_sizing_behavior(gpui::ListSizingBehavior::Infer)
+                    .w_full()
+                    .max_h(px(300.0));
                 // The header stays outside the scroll viewport so column
                 // labels remain visible while the rows move.
                 div()
@@ -495,10 +503,6 @@ impl ConnectionFormView {
                         div()
                             .id("ble-device-rows")
                             .w_full()
-                            .flex()
-                            .flex_col()
-                            .max_h(px(300.0))
-                            .overflow_y_scroll()
                             .on_scroll(|_event, _window, cx| cx.stop_propagation())
                             .child(body),
                     )
@@ -882,14 +886,8 @@ impl ConnectionFormView {
         // scan so their results cannot reach a form that moved on.
         let Some((generation, form_id)) = self.update_connection_form_state(cx, |state| {
             if let Some(form) = state.form.as_mut() {
-                form.ble.scan_generation += 1;
+                form.ble.clear_discovery();
                 form.ble.adapters_loading = true;
-                form.ble.scanning = false;
-                form.ble.scan_started = false;
-                form.ble.inspecting = false;
-                form.ble.devices.clear();
-                form.ble.selected_device_id = None;
-                form.ble.device_details = None;
                 form.error = None;
                 Some((form.ble.scan_generation, form.ble.instance_id))
             } else {
@@ -919,7 +917,7 @@ impl ConnectionFormView {
                     form.ble.adapters_loading = false;
                     match result {
                         Ok(adapters) => {
-                            form.ble.adapters = adapters;
+                            form.ble.adapters = adapters.into();
                             form.ble.selected_adapter_index = 0;
                         }
                         Err(message) => {
@@ -940,17 +938,7 @@ impl ConnectionFormView {
     pub(super) fn stop_new_connection_ble_scan(&mut self, cx: &mut Context<Self>) {
         self.update_connection_form_state(cx, |state| {
             if let Some(form) = state.form.as_mut() {
-                // Bumping the generation makes the in-flight scan's write-back
-                // a no-op; dropping the guard closes the discovery window so
-                // the radio is released immediately.
-                form.ble.scan_generation += 1;
-                form.ble.scanning = false;
-                form.ble.scan_started = false;
-                form.ble.adapter_guard = None;
-                form.ble.selected_device_id = None;
-                form.ble.device_details = None;
-                form.ble.inspect_error = None;
-                form.ble.selected_service_uuid = None;
+                form.ble.clear_discovery();
                 form.error = None;
             }
         });
@@ -961,17 +949,13 @@ impl ConnectionFormView {
         let Some(runtime) = self.runtime.clone() else {
             return;
         };
-        let Some((generation, adapter_mac, form_id)) =
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let Some((generation, adapter_mac, form_id, gate)) =
             self.update_connection_form_state(cx, |state| {
                 state.form.as_mut().map(|form| {
-                    form.ble.scan_generation += 1;
+                    form.ble.clear_discovery();
+                    form.ble.discovery_cancel = Some(cancel.clone().drop_guard());
                     form.ble.scanning = true;
-                    form.ble.scan_started = false;
-                    form.ble.devices.clear();
-                    form.ble.selected_device_id = None;
-                    form.ble.device_details = None;
-                    form.ble.inspect_error = None;
-                    form.ble.selected_service_uuid = None;
                     form.error = None;
                     (
                         form.ble.scan_generation,
@@ -983,6 +967,7 @@ impl ConnectionFormView {
                             .get(form.ble.selected_adapter_index)
                             .and_then(|adapter| adapter.adapter_mac.clone()),
                         form.ble.instance_id,
+                        form.ble.scan_gate.clone(),
                     )
                 })
             })
@@ -998,9 +983,12 @@ impl ConnectionFormView {
             // the old window closes before a new one opens.
             let result = runtime
                 .spawn(async move {
-                    let guard =
-                        oxideterm_ble::BleAdapterGuard::open(adapter_mac.as_deref()).await?;
-                    let devices = guard.scan(oxideterm_ble::BLE_SCAN_DURATION).await?;
+                    let mut guard = tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => return Err(oxideterm_ble::BleError::Cancelled),
+                        guard = oxideterm_ble::BleAdapterGuard::open(adapter_mac.as_deref()) => guard?,
+                    };
+                    let devices = guard.scan_for_form(gate, &cancel).await?;
                     Ok::<_, oxideterm_ble::BleError>((devices, guard))
                 })
                 .await
@@ -1014,26 +1002,19 @@ impl ConnectionFormView {
                         return;
                     };
                     if form.ble.scan_generation != generation || form.ble.instance_id != form_id {
-                        // A newer scan superseded this one; drop the guard so
-                        // its discovery window closes instead of leaking.
-                        if let Ok((_, guard)) = result.as_ref() {
-                            // We cannot await here; dropping the guard closes
-                            // the underlying adapter session, which releases
-                            // the discovery window on the BlueZ side.
-                            let _ = guard;
-                        }
                         return;
                     }
+                    form.ble.discovery_cancel = None;
                     form.ble.scanning = false;
                     form.ble.scan_started = true;
                     match result {
                         Ok((devices, guard)) => {
                             form.ble.adapter_guard = Some(guard);
-                            form.ble.devices = devices.clone();
-                            form.ble.selected_device_id = devices
-                                .iter()
+                            state.ble_device_rows.reset(devices.len());
+                            form.ble.selected_device_id = devices.iter()
                                 .find(|device| device.name.is_some())
                                 .map(|device| device.id.clone());
+                            form.ble.devices = devices.into();
                         }
                         Err(message) => {
                             form.ble.adapter_guard = None;
@@ -1058,30 +1039,46 @@ impl ConnectionFormView {
         let Some(runtime) = self.runtime.clone() else {
             return;
         };
-        let Some((generation, adapter, form_id)) = self.update_connection_form_state(cx, |state| {
-            state.form.as_mut().and_then(|form| {
-                // Inspection reuses the adapter that produced the scan results
-                // so the device object (Linux) or cache entry (macOS/Windows)
-                // is still addressable without re-scanning. Resolve the guard
-                // before mutating state: a missing guard (scan never run or
-                // released by a transport switch) must not leave the
-                // inspecting flag stuck at true.
-                let adapter = form
-                    .ble
-                    .adapter_guard
-                    .as_ref()
-                    .map(|guard| guard.adapter().clone())?;
-                // The shared generation token also drops an in-flight
-                // inspection whenever a rescan or adapter switch starts.
-                form.ble.scan_generation += 1;
-                form.ble.inspecting = true;
-                form.ble.device_details = None;
-                form.ble.inspect_error = None;
-                form.ble.selected_service_uuid = None;
-                form.error = None;
-                Some((form.ble.scan_generation, adapter, form.ble.instance_id))
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let Some((generation, adapter, form_id, device)) =
+            self.update_connection_form_state(cx, |state| {
+                state.form.as_mut().and_then(|form| {
+                    if form.ble.inspecting
+                        || form.ble.selected_device_id.as_ref() != Some(&device_id)
+                    {
+                        return None;
+                    }
+                    let device = form
+                        .ble
+                        .devices
+                        .iter()
+                        .find(|device| device.id == device_id)?
+                        .clone();
+                    // Inspection reuses the adapter that produced the scan results
+                    // so the device object (Linux) or cache entry (macOS/Windows)
+                    // is still addressable without re-scanning. Resolve the guard
+                    // before mutating state: a missing guard (scan never run or
+                    // released by a transport switch) must not leave the
+                    // inspecting flag stuck at true.
+                    let adapter = form
+                        .ble
+                        .adapter_guard
+                        .as_ref()
+                        .map(|guard| guard.adapter().clone())?;
+                    form.ble.clear_inspection();
+                    form.ble.discovery_cancel = Some(cancel.clone().drop_guard());
+                    form.ble.inspecting = true;
+                    state.ble_device_rows.remeasure();
+                    form.error = None;
+                    Some((
+                        form.ble.scan_generation,
+                        adapter,
+                        form.ble.instance_id,
+                        device,
+                    ))
+                })
             })
-        }) else {
+        else {
             return;
         };
         cx.notify();
@@ -1089,12 +1086,13 @@ impl ConnectionFormView {
         cx.spawn(async move |weak, cx| {
             // The inspection link connects, reads the GATT layout, and
             // disconnects again; keep it off the GPUI thread.
-            let inspected_device = device_id.clone();
+            let inspected_device = device_id;
             let result = runtime
-                .spawn(async move { oxideterm_ble::ble_inspect_device(&adapter, device_id).await })
-                .await
-                .map_err(|error| error.to_string())
-                .and_then(|inner| inner.map_err(|error| error.to_string()));
+                .spawn(async move {
+                    oxideterm_terminal::ble_inspect_discovered_device(&adapter, &device, &cancel)
+                        .await
+                })
+                .await;
             let _ = weak.update(cx, |this, cx| {
                 this.update_connection_form_state(cx, |state| {
                     let Some(form) = state.form.as_mut() else {
@@ -1106,9 +1104,20 @@ impl ConnectionFormView {
                     {
                         return;
                     }
+                    form.ble.discovery_cancel = None;
                     form.ble.inspecting = false;
-                    match result {
-                        Ok(details) => form.ble.device_details = Some(details),
+                    state.ble_device_rows.remeasure();
+                    match result.map_err(|error| error.to_string()).and_then(|inner| {
+                        inner.map_err(|error| {
+                            crate::ble::localize_ble_resolve_error(&this.i18n, &error)
+                        })
+                    }) {
+                        Ok(details) => {
+                            form.ble.service_captions = std::sync::Arc::new(
+                                details.services.iter().map(service_caption).collect(),
+                            );
+                            form.ble.device_details = Some(details.into());
+                        }
                         Err(message) => {
                             form.ble.inspect_error = Some(format!(
                                 "{}: {message}",
@@ -1131,20 +1140,7 @@ impl ConnectionFormView {
         self.update_connection_form_state(cx, |state| {
             if let Some(form) = state.form.as_mut() {
                 form.ble.selected_adapter_index = adapter_index;
-                // Results from the previous adapter no longer describe the
-                // selection; the orphaned scan write-back is dropped by the
-                // generation bump, and its discovery window closes with the
-                // guard.
-                form.ble.scan_generation += 1;
-                form.ble.scanning = false;
-                form.ble.scan_started = false;
-                form.ble.inspecting = false;
-                form.ble.devices.clear();
-                form.ble.adapter_guard = None;
-                form.ble.selected_device_id = None;
-                form.ble.device_details = None;
-                form.ble.inspect_error = None;
-                form.ble.selected_service_uuid = None;
+                form.ble.clear_discovery();
                 form.field_focused = false;
                 form.selected_field = None;
                 form.error = None;
@@ -1161,14 +1157,17 @@ impl ConnectionFormView {
     ) {
         self.update_connection_form_state(cx, |state| {
             if let Some(form) = state.form.as_mut() {
-                form.ble.scan_generation += 1;
-                form.ble.inspecting = false;
+                if form.ble.inspecting && form.ble.selected_device_id.as_ref() == Some(&device_id) {
+                    return;
+                }
+                if form.ble.inspecting
+                    || form.ble.device_details.is_some()
+                    || form.ble.inspect_error.is_some()
+                {
+                    state.ble_device_rows.remeasure();
+                }
+                form.ble.clear_inspection();
                 form.ble.selected_device_id = Some(device_id);
-                // Details and the selected service belong to the previously
-                // inspected device and would mislead once the selection moves.
-                form.ble.device_details = None;
-                form.ble.inspect_error = None;
-                form.ble.selected_service_uuid = None;
                 form.field_focused = false;
                 form.selected_field = None;
                 form.error = None;

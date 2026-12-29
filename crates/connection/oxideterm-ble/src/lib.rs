@@ -240,6 +240,8 @@ pub struct BleAdapterGuard {
     /// True between a successful `start_scan` and the matching stop, so `Drop`
     /// only pays the cleanup cost when a discovery window is actually open.
     scan_active: AtomicBool,
+    // A replacement form scan must wait until the previous stop reaches the adapter.
+    scan_lease: Option<tokio::sync::OwnedMutexGuard<()>>,
     /// Controller address as reported by the OS, when available. Linux needs
     /// it to name the adapter on the D-Bus for address-based connects; macOS
     /// does not expose a controller address at all.
@@ -295,6 +297,7 @@ impl BleAdapterGuard {
             adapter,
             runtime: tokio::runtime::Handle::current(),
             scan_active: AtomicBool::new(false),
+            scan_lease: None,
             adapter_mac: selected_mac,
         })
     }
@@ -309,9 +312,31 @@ impl BleAdapterGuard {
         self.adapter_mac.as_deref()
     }
 
+    pub async fn scan_for_form(
+        &mut self,
+        gate: std::sync::Arc<tokio::sync::Mutex<()>>,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<Vec<BleDeviceInfo>, BleError> {
+        self.scan_lease = Some(tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(BleError::Cancelled),
+            lease = gate.lock_owned() => lease,
+        });
+        self.scan_window(BLE_SCAN_DURATION, cancel).await
+    }
+
     /// Runs a discovery window and leaves it running so discovered peripherals
     /// remain addressable while the user selects a device and service.
     pub async fn scan(&self, duration: Duration) -> Result<Vec<BleDeviceInfo>, BleError> {
+        self.scan_window(duration, &tokio_util::sync::CancellationToken::new())
+            .await
+    }
+
+    async fn scan_window(
+        &self,
+        duration: Duration,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<Vec<BleDeviceInfo>, BleError> {
         let adapter_mac = self.adapter_mac.as_deref().unwrap_or("");
         let duration_ms = duration.as_millis() as u64;
         if let Err(error) = self.adapter.start_scan(ScanFilter::default()).await {
@@ -325,22 +350,23 @@ impl BleAdapterGuard {
         }
         self.scan_active
             .store(true, std::sync::atomic::Ordering::Release);
-        sleep(duration).await;
-        let peripherals = match self.adapter.peripherals().await {
-            Ok(peripherals) => peripherals,
+        // Pair a successful start with a stop even if cancellation raced the
+        // platform's start callback. Never abandon the callback half-way.
+        let result = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err(BleError::Cancelled),
+            result = async {
+                sleep(duration).await;
+                self.discovered_devices().await
+            } => result,
+        };
+        let devices = match result {
+            Ok(devices) => devices,
             Err(error) => {
                 self.stop_scan().await;
-                tracing::warn!(
-                    adapter_mac,
-                    duration_ms,
-                    error = ?error,
-                    "failed to enumerate BLE peripherals"
-                );
-                return Err(error.into());
+                return Err(error);
             }
         };
-        let mut devices = collect_discovered_devices(peripherals).await;
-        devices.sort_by(device_sort_order);
         tracing::debug!(
             adapter_mac,
             duration_ms,
@@ -413,7 +439,10 @@ impl BleAdapterGuard {
     pub async fn stop_scan(&self) {
         // Keep the guard armed if the future is dropped or the adapter rejects the stop.
         if self.scan_active.load(std::sync::atomic::Ordering::Acquire)
-            && self.adapter.stop_scan().await.is_ok()
+            && matches!(
+                tokio::time::timeout(Duration::from_secs(2), self.adapter.stop_scan()).await,
+                Ok(Ok(()))
+            )
         {
             self.scan_active
                 .store(false, std::sync::atomic::Ordering::Release);
@@ -435,9 +464,11 @@ impl Drop for BleAdapterGuard {
             return;
         }
         let adapter = self.adapter.clone();
+        let lease = self.scan_lease.take();
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.runtime.spawn(async move {
-                let _ = adapter.stop_scan().await;
+                let _lease = lease;
+                let _ = tokio::time::timeout(Duration::from_secs(2), adapter.stop_scan()).await;
             });
         }));
     }
@@ -770,19 +801,20 @@ async fn connect_if_needed(
 pub async fn ble_inspect_device(
     adapter: &btleplug::platform::Adapter,
     id: BlePeripheralId,
+    cancel: &tokio_util::sync::CancellationToken,
 ) -> Result<BleDeviceDetails, BleError> {
-    let (peripheral, was_connected) = ble_connect_discovered_device(
-        adapter,
-        &id,
-        BLE_INSPECT_CONNECT_TIMEOUT,
-        &tokio_util::sync::CancellationToken::new(),
-    )
-    .await?;
-    let inspect_result = inspect_connected(&peripheral, was_connected).await;
+    let (peripheral, was_connected) =
+        ble_connect_discovered_device(adapter, &id, BLE_INSPECT_CONNECT_TIMEOUT, cancel).await?;
+    let inspect_result = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(BleError::Cancelled),
+        result = tokio::time::timeout(BLE_INSPECT_CONNECT_TIMEOUT, inspect_connected(&peripheral, was_connected)) =>
+            result.unwrap_or(Err(BleError::Platform(btleplug::Error::TimedOut(BLE_INSPECT_CONNECT_TIMEOUT)))),
+    };
     // The inspection link is temporary; a link this call did not create belongs
     // to another consumer and must survive the inspection.
     if !was_connected {
-        let _ = peripheral.disconnect().await;
+        let _ = tokio::time::timeout(Duration::from_secs(2), peripheral.disconnect()).await;
     }
     inspect_result
 }

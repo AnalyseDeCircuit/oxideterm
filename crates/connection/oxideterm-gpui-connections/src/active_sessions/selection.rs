@@ -13,6 +13,7 @@ use std::collections::HashSet;
 pub enum ActiveSessionSelectionTarget {
     Node(NodeId),
     Standalone(String),
+    Plugin(String),
 }
 
 /// How a click combines with the current row selection. Plain clicks select a
@@ -54,6 +55,11 @@ pub(super) fn active_session_row_selection_target(
     if let Some(session) = &row.standalone_session {
         return Some(ActiveSessionSelectionTarget::Standalone(
             session.connection_id.clone(),
+        ));
+    }
+    if let Some(session) = &row.plugin_session {
+        return Some(ActiveSessionSelectionTarget::Plugin(
+            session.instance_id.clone(),
         ));
     }
     Some(ActiveSessionSelectionTarget::Node(row.node_id.clone()))

@@ -959,7 +959,6 @@ impl TerminalShellIntegration {
                 if self.state.active_command_id.is_some() {
                     return command_events;
                 }
-                term.shell_command_started();
                 self.state.started_at = Some(now_millis());
 
                 let start_line = self
@@ -1030,7 +1029,6 @@ impl TerminalShellIntegration {
                 command_events.push(TerminalCommandMarkEvent::Created(mark));
             }
             ShellIntegrationEventKind::CommandEnd => {
-                term.shell_command_finished(event.exit_code);
                 if let Some(closed) = self.close_active_mark_before(
                     TerminalCommandPosition {
                         line: event.line,

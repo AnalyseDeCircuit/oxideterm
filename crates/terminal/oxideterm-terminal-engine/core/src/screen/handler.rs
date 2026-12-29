@@ -1491,15 +1491,9 @@ impl<T: EventListener> Handler for Term<T> {
                 self.carriage_return();
                 self.linefeed();
             }
-            // A shell observer consumes C/D after checking the producer. Raw
-            // engine consumers reach this handler directly instead.
+            // Shell prompts clear stale in-flight OSC 7501/9;4 tasks, but OSC 133/633
+            // command boundaries do not synthesize activity badges on their own.
             match (fields[0], fields.get(1).copied()) {
-                (_, Some(b"C")) => self.shell_command_started(),
-                (_, Some(b"D")) => {
-                    let code = fields.get(2)
-                        .and_then(|v| std::str::from_utf8(v).ok()?.trim_ascii().parse().ok());
-                    self.shell_command_finished(code);
-                }
                 (_, Some(b"A")) | (b"133", Some(b"N" | b"P"))
                     if !fields.iter().any(|field| matches!(*field, b"k=s" | b"k=r" | b"k=c")) =>
                 {

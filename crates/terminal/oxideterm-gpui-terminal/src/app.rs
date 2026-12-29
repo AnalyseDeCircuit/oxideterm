@@ -6331,7 +6331,7 @@ impl TerminalPane {
     fn report_transport_pressure(&mut self, error: &anyhow::Error) {
         if matches!(
             self.session_kind,
-            TerminalSessionKind::Serial | TerminalSessionKind::Telnet
+            TerminalSessionKind::Serial | TerminalSessionKind::Ble | TerminalSessionKind::Telnet
         ) && error.downcast_ref::<std::io::Error>().is_some_and(|e| {
             matches!(
                 e.kind(),
@@ -6365,7 +6365,10 @@ impl TerminalPane {
             let mode = terminal.mode();
             // A complete HEX submission is parsed by the sender/paste path.
             // Individual keys, protocol frames and plugin bytes stay literal.
-            let serial = if terminal.kind() == TerminalSessionKind::Serial {
+            let serial = if matches!(
+                terminal.kind(),
+                TerminalSessionKind::Serial | TerminalSessionKind::Ble
+            ) {
                 terminal
                     .serial_runtime_options()
                     .filter(|opts| opts.send_mode == SerialSendMode::Text)
@@ -6385,14 +6388,7 @@ impl TerminalPane {
                 && (serial.is_some() || terminal.kind() == TerminalSessionKind::Telnet);
             let result = if let Some(text) = text.filter(|_| encode) {
                 terminal.write_text(text)
-            } else if enter
-                || (user_input
-                    && matches!(bytes, b"\r" | b"\r\n")
-                    && terminal.kind() == TerminalSessionKind::Ble
-                    && terminal
-                        .serial_runtime_options()
-                        .is_some_and(|opts| opts.send_mode == SerialSendMode::Text))
-            {
+            } else if enter {
                 terminal.write_input(bytes)
             } else {
                 terminal.write_protocol_bytes(bytes)

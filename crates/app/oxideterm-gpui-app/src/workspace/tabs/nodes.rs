@@ -626,6 +626,13 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
                         reason.clone(),
                         cx,
                     );
+                    self.disconnect_plugin_sessions_for_ssh_node(&node_id, cx);
+                    for child_id in &affected_children {
+                        self.disconnect_plugin_sessions_for_ssh_node(
+                            &NodeId::new(child_id.clone()),
+                            cx,
+                        );
+                    }
                 }
                 self.push_event_log_entry(
                     event_severity,

@@ -1,7 +1,59 @@
 use super::*;
+use oxideterm_editor_syntax::LanguageId;
 use oxideterm_gpui_editor::{EditorPresentation, TextEditorView};
 
-pub struct TextAreaChanged(pub Zeroizing<String>);
+// Reuse the editor's immutable version snapshot. No second plaintext draft.
+pub struct TextAreaChanged(pub std::sync::Arc<str>);
+
+impl Drop for TextAreaChanged {
+    fn drop(&mut self) {
+        // If editing advanced before dispatch, the event may be the final
+        // owner. Never overwrite the editor's still-live version.
+        if let Some(text) = std::sync::Arc::get_mut(&mut self.0) {
+            zeroize::Zeroize::zeroize(text);
+        }
+    }
+}
+
+fn resolve_editor_language(language: Option<&str>) -> Option<LanguageId> {
+    let raw = language?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let normalized = raw.to_ascii_lowercase();
+    let key = match normalized.as_str() {
+        "js" => "javascript",
+        "ts" => "typescript",
+        "py" => "python",
+        "sh" | "shell" => "bash",
+        "yml" => "yaml",
+        "md" => "markdown",
+        "rs" => "rust",
+        "rb" => "ruby",
+        "kt" => "kotlin",
+        "cs" | "csharp" => "c-sharp",
+        other => other,
+    };
+    LanguageId::from_plugin_key(key)
+}
+
+fn resolve_editor_height(control: &plugin_host::NativePluginDeclarativeUiControl) -> f32 {
+    if let Some(height) = control.height {
+        return (height as f32).clamp(80.0, 1600.0);
+    }
+    let is_code_editor = matches!(control.kind.as_str(), "codeEditor" | "code-editor");
+    match control.size.as_deref() {
+        Some("small" | "compact") => 110.0,
+        Some("large") => 320.0,
+        Some("fill") => 380.0,
+        _ if is_code_editor => 240.0,
+        _ => 180.0,
+    }
+}
+
+fn resolve_show_line_numbers(control: &plugin_host::NativePluginDeclarativeUiControl) -> bool {
+    control.line_numbers || matches!(control.kind.as_str(), "codeEditor" | "code-editor")
+}
 
 /// The shared editor owns selection, composition, undo and scroll state.
 pub struct PluginTextArea {
@@ -10,6 +62,10 @@ pub struct PluginTextArea {
     version: u64,
     tokens: ThemeTokens,
     locale: oxideterm_i18n::Locale,
+    language: Option<LanguageId>,
+    line_numbers: bool,
+    height: f32,
+    read_only: bool,
     _observer: Subscription,
 }
 
@@ -26,12 +82,28 @@ impl PluginTextArea {
         cx: &mut Context<Self>,
     ) -> Self {
         let source = Zeroizing::new(native_plugin_control_value_label(control));
+        let language = resolve_editor_language(control.language.as_deref());
+        let line_numbers = resolve_show_line_numbers(control);
+        let height = resolve_editor_height(control);
+        let read_only = control.disabled;
         let editor = cx.new(|cx| {
             let mut editor = TextEditorView::new_verbatim(source.to_string(), &tokens, cx);
             editor.set_presentation(EditorPresentation::Inline, cx);
             editor.set_context_menu_labels(Self::labels(i18n));
-            editor.set_read_only(control.disabled);
+            editor.set_read_only(read_only);
             editor.set_placeholder(control.placeholder.clone(), cx);
+            if language.is_some() {
+                editor.set_language(language.clone(), cx);
+            }
+            editor.apply_runtime_settings(
+                &tokens,
+                tokens.metrics.markdown_code_font_family.to_string(),
+                tokens.metrics.markdown_body_font_size * tokens.metrics.markdown_code_font_scale,
+                1.5,
+                line_numbers,
+                false,
+                cx,
+            );
             editor
         });
         let version = editor.read(cx).buffer().version();
@@ -39,9 +111,7 @@ impl PluginTextArea {
             let version = editor.read(cx).buffer().version();
             if version != this.version {
                 this.version = version;
-                cx.emit(TextAreaChanged(Zeroizing::new(
-                    editor.read(cx).buffer().text(),
-                )));
+                cx.emit(TextAreaChanged(editor.read(cx).buffer().text_snapshot()));
             }
         });
         Self {
@@ -50,6 +120,10 @@ impl PluginTextArea {
             version,
             tokens,
             locale: i18n.locale(),
+            language,
+            line_numbers,
+            height,
+            read_only,
             _observer: observer,
         }
     }
@@ -70,27 +144,43 @@ impl PluginTextArea {
         i18n: &I18n,
         cx: &mut Context<Self>,
     ) {
-        let source = Zeroizing::new(native_plugin_control_value_label(control));
-        let source_changed = source != self.source;
+        let source = match control.value.as_ref() {
+            Some(serde_json::Value::String(value)) if value == self.source.as_str() => None,
+            None if self.source.is_empty() => None,
+            _ => Some(Zeroizing::new(native_plugin_control_value_label(control))),
+        };
+        let language = resolve_editor_language(control.language.as_deref());
+        let line_numbers = resolve_show_line_numbers(control);
+        let height = resolve_editor_height(control);
+        let read_only = control.disabled;
+        let source_changed = source.as_ref().is_some_and(|value| value != &self.source);
+        if let Some(source) = source {
+            self.source = source;
+        }
         let theme_changed = tokens != self.tokens;
         let locale_changed = i18n.locale() != self.locale;
+        let language_changed = language != self.language;
+        let line_numbers_changed = line_numbers != self.line_numbers;
         self.editor.update(cx, |editor, cx| {
             if source_changed {
-                editor.replace_text_external(source.to_string(), cx);
+                editor.replace_text_external(self.source.to_string(), cx);
             }
-            editor.set_read_only(control.disabled);
+            editor.set_read_only(read_only);
             editor.set_placeholder(control.placeholder.clone(), cx);
             if locale_changed {
                 editor.set_context_menu_labels(Self::labels(i18n));
             }
-            if theme_changed {
+            if language_changed {
+                editor.set_language(language.clone(), cx);
+            }
+            if theme_changed || line_numbers_changed {
                 editor.apply_runtime_settings(
                     &tokens,
                     tokens.metrics.markdown_code_font_family.to_string(),
                     tokens.metrics.markdown_body_font_size
                         * tokens.metrics.markdown_code_font_scale,
                     1.5,
-                    false,
+                    line_numbers,
                     false,
                     cx,
                 );
@@ -100,15 +190,33 @@ impl PluginTextArea {
         if source_changed {
             self.version = self.editor.read(cx).buffer().version();
         }
-        self.source = source;
         self.tokens = tokens;
         self.locale = i18n.locale();
+        self.language = language;
+        self.line_numbers = line_numbers;
+        self.height = height;
+        self.read_only = read_only;
     }
 }
 
 impl Render for PluginTextArea {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().w_full().h(px(180.0)).child(self.editor.clone())
+        let bg = if self.read_only {
+            self.tokens.ui.bg_sunken
+        } else {
+            self.tokens.ui.bg_panel
+        };
+        div()
+            .w_full()
+            .h(px(self.height))
+            .rounded(px(self.tokens.radii.md))
+            .border_1()
+            .border_color(oxideterm_gpui_ui::surface::control_border_color(
+                &self.tokens,
+            ))
+            .bg(rgb(bg))
+            .overflow_hidden()
+            .child(self.editor.clone())
     }
 }
 

@@ -51,6 +51,9 @@ impl WorkspaceApp {
             ("ide", method) => self.apply_native_plugin_ide_effect(method, args, cx),
             ("ai", method) => self.apply_native_plugin_ai_effect(method, args, cx),
             ("cloudSync", method) => self.apply_native_plugin_cloud_sync_effect(method, &args, cx),
+            ("pluginConnection", "updateState") => {
+                return self.apply_plugin_connection_state_update(plugin_id, &args, cx);
+            }
             _ => return false,
         }
         true

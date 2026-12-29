@@ -82,6 +82,11 @@ fn start_app_quit(cx: &mut App) {
                 .ide_workspace
                 .clone()
                 .update(cx, |ide, cx| ide.has_unsaved_changes(cx))
+                || ws
+                    .plugin_entity
+                    .read(cx)
+                    .connections
+                    .has_unsaved_or_busy_sessions()
         })
     });
     let task = cx.spawn(async move |cx| {

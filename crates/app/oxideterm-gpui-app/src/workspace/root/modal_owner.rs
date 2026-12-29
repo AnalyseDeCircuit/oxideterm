@@ -1373,7 +1373,7 @@ impl WorkspaceApp {
             ActiveWindowModalOwner::NewConnection | ActiveWindowModalOwner::JumpServer => {
                 if self.plugin_entity.read(cx).connections.form.is_some() {
                     if event.keystroke.key == "escape" {
-                        self.close_plugin_connection_form(cx);
+                        self.close_plugin_connection_modal(window, cx);
                     }
                 } else {
                     let _ = self.handle_new_connection_key(event, window, cx);

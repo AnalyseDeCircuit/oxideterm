@@ -53,14 +53,21 @@ fn connection_views_route_by_instance_and_stop_with_the_provider() {
             PluginConnectionSession {
                 plugin_id: plugin.into(),
                 profile_id: "same-saved-profile".into(),
+                title: id.into(),
                 definition: None,
                 schema: None,
                 localized_schema: std::cell::RefCell::new(None),
                 started: true,
                 cancel: tokio_util::sync::CancellationToken::new(),
                 status: "connected",
+                summary: None,
+                error_message: None,
+                busy: false,
+                has_unsaved_changes: false,
+                parent_node_id: None,
+                ssh_lease: None,
                 terminal: None,
-                tab: TabId(1),
+                tab: Some(TabId(1)),
             },
         );
     }
@@ -264,4 +271,90 @@ fn batch_edit_plugin_preserves_unknown_fields_and_rejects_provider_changes(
             assert_eq!(p.group.as_deref(), (p.id != "c").then_some("Lab"));
         }
     });
+}
+
+#[test]
+fn plugin_connection_state_updates_enforce_ownership_quit_guard_and_ssh_parent_cascade() {
+    let mut connections = PluginConnections::default();
+    let make_session = |plugin: &str, tab: u64| PluginConnectionSession {
+        plugin_id: plugin.into(),
+        profile_id: "profile-1".into(),
+        title: "Prod PG".into(),
+        definition: None,
+        schema: None,
+        localized_schema: std::cell::RefCell::new(None),
+        started: true,
+        cancel: tokio_util::sync::CancellationToken::new(),
+        status: "connecting",
+        summary: None,
+        error_message: Some("stale error".into()),
+        busy: false,
+        has_unsaved_changes: false,
+        parent_node_id: None,
+        ssh_lease: None,
+        terminal: None,
+        tab: Some(TabId(tab)),
+    };
+    connections
+        .sessions
+        .insert("pg-1".into(), make_session("com.oxideterm.database", 10));
+    connections
+        .sessions
+        .insert("mqtt-1".into(), make_session("com.oxideterm.mqtt", 11));
+
+    // Unknown status or cross-plugin ownership must be rejected without mutating state.
+    assert!(
+        PluginConnectionStateUpdate::from_json(&serde_json::json!({
+            "instanceId": "pg-1",
+            "status": "invented"
+        }))
+        .is_none()
+    );
+    let (id, update) = PluginConnectionStateUpdate::from_json(&serde_json::json!({
+        "instanceId": "pg-1",
+        "status": "connected",
+        "summary": "pg 16 · prod_db\n",
+        "busy": true,
+        "hasUnsavedChanges": true,
+        "parentNodeId": "ssh-bastion-1"
+    }))
+    .unwrap();
+    assert_eq!(id, "pg-1");
+    assert!(
+        connections
+            .update_state("com.oxideterm.mqtt", &id, update.clone())
+            .is_none()
+    );
+    assert_eq!(connections.sessions["pg-1"].status, "connecting");
+    assert!(!connections.has_unsaved_or_busy_sessions());
+
+    // Owning plugin update transitions status, clears stale error, sets dirty quit guard, and reports parent SSH change.
+    assert_eq!(
+        connections.update_state("com.oxideterm.database", &id, update),
+        Some(ParentNodeChange::Changed(Some(NodeId::new(
+            "ssh-bastion-1"
+        ))))
+    );
+    assert_eq!(connections.sessions["pg-1"].status, "connected");
+    assert_eq!(
+        connections.sessions["pg-1"].summary.as_deref(),
+        Some("pg 16 · prod_db")
+    );
+    assert_eq!(connections.sessions["pg-1"].error_message, None);
+    assert!(connections.has_unsaved_or_busy_sessions());
+
+    // Detaching and reattaching a live workbench tab preserves session state and ownership.
+    assert!(connections.detach_tab("pg-1"));
+    assert_eq!(connections.sessions["pg-1"].tab, None);
+    assert_eq!(connections.instance_for_page(TabId(10)), None);
+    assert!(connections.attach_tab("pg-1", TabId(42)));
+    assert_eq!(connections.instance_for_page(TabId(42)), Some("pg-1"));
+
+    // Parent SSH disconnect cascades only to child plugin sessions and clears dirty/busy flags.
+    let affected = connections.on_ssh_node_disconnected(&NodeId::new("ssh-bastion-1"));
+    assert_eq!(affected, vec!["pg-1".to_string()]);
+    assert_eq!(connections.sessions["pg-1"].status, "disconnected");
+    assert!(connections.sessions["pg-1"].cancel.is_cancelled());
+    assert!(!connections.has_unsaved_or_busy_sessions());
+    assert_eq!(connections.sessions["mqtt-1"].status, "connecting");
 }

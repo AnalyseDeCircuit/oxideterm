@@ -10,10 +10,11 @@ const BLE_SUBSCRIBE_RETRY_DELAY: std::time::Duration = std::time::Duration::from
 const BLE_DISCONNECT_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
 /// Discovery window for saved-profile opens, which start from a cold adapter.
 const BLE_SAVED_PROFILE_SCAN_WINDOW: std::time::Duration = std::time::Duration::from_secs(5);
-/// A dropped link does not always end the notification stream (the stream can
-/// stay open on platforms whose cache still reports the peer), so the worker
-/// polls the link itself and closes the session once the peer is gone.
-const BLE_LINK_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+// Keep the original cadence when adapter events are unavailable. With events,
+// probe once for late MTU negotiation, then only as a missed-event safeguard.
+const BLE_LINK_CHECK_INTERVAL: Duration = Duration::from_secs(1);
+const BLE_LINK_WATCHDOG: Duration = Duration::from_secs(10);
+const BLE_WRITE_TIMEOUT: Duration = Duration::from_secs(15);
 const BLE_ATT_HEADER_BYTES: usize = 3;
 
 /// Configuration for a BLE GATT terminal session backed by btleplug.
@@ -165,7 +166,7 @@ pub struct BleGattSharedState {
     /// discovery flow and never refreshed afterwards.
     device_name: Option<String>,
     device_address: String,
-    services: std::sync::Mutex<Vec<BleGattServiceInfo>>,
+    services: std::sync::OnceLock<Vec<BleGattServiceInfo>>,
     /// Zero means the MTU has not been negotiated yet.
     negotiated_mtu: std::sync::atomic::AtomicU16,
     connected: std::sync::atomic::AtomicBool,
@@ -184,15 +185,14 @@ impl BleGattSharedState {
             write_without_response,
             device_name,
             device_address,
-            services: std::sync::Mutex::new(Vec::new()),
+            services: std::sync::OnceLock::new(),
             negotiated_mtu: std::sync::atomic::AtomicU16::new(0),
             connected: std::sync::atomic::AtomicBool::new(false),
             released: tokio_util::sync::CancellationToken::new(),
         }
     }
 
-    /// Replaces the published table after discovery. Called only by the
-    /// worker while establishing the link.
+    // Publish only after the final subscription, including any link recovery.
     fn publish_services(&self, services: &std::collections::BTreeSet<btleplug::api::Service>) {
         let table = services
             .iter()
@@ -208,12 +208,7 @@ impl BleGattSharedState {
                     .collect(),
             })
             .collect();
-        // A poisoned lock means a caller panicked mid-snapshot; the table is
-        // still a complete vector, so recover it instead of panicking here.
-        *self
-            .services
-            .lock()
-            .unwrap_or_else(|error| error.into_inner()) = table;
+        let _ = self.services.set(table);
     }
 
     fn set_negotiated_mtu(&self, mtu: u16) {
@@ -238,11 +233,12 @@ impl BleGattSharedState {
         self.device_address.clone()
     }
 
+    fn service_table(&self) -> &[BleGattServiceInfo] {
+        self.services.get().map(Vec::as_slice).unwrap_or_default()
+    }
+
     pub fn services(&self) -> Vec<BleGattServiceInfo> {
-        self.services
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .clone()
+        self.service_table().to_vec()
     }
 
     pub fn negotiated_mtu(&self) -> Option<u16> {
@@ -439,10 +435,17 @@ fn gatt_cccd_action(
 /// Fans a notification payload out to every subscribed route. Bounded route
 /// queues drop on overflow: stalling the radio path or the terminal stream
 /// for a slow plugin is never acceptable.
-fn dispatch_gatt_notification(routes: &BleGattNotifyRoutes, uuid: uuid::Uuid, data: &[u8]) {
+fn dispatch_gatt_notification(
+    routes: &BleGattNotifyRoutes,
+    service: uuid::Uuid,
+    uuid: uuid::Uuid,
+    data: &[u8],
+) {
     if let Some(entries) = routes.get(&uuid) {
-        for route in entries {
-            let _ = route.sender.try_send(data.to_vec());
+        for route in entries.iter().filter(|entry| entry.service_uuid == service) {
+            if let Ok(slot) = route.sender.try_reserve() {
+                slot.send(data.to_vec());
+            }
         }
     }
 }
@@ -460,11 +463,9 @@ pub struct BleSession {
     pending_events: Vec<TerminalEvent>,
     resize: TerminalResize,
     lifecycle: TerminalLifecycle,
-    runtime: Option<Runtime>,
-    worker: Option<tokio::task::JoinHandle<()>>,
-    command_tx: tokio::sync::mpsc::Sender<Vec<u8>>,
-    /// GATT data-plane surface for plugin host calls; `None` only when the
-    /// private worker runtime failed to start.
+    input_budget: Arc<InputBudget>,
+    command_tx: tokio::sync::mpsc::Sender<TransportInput>,
+    /// Absent only if the shared transport runtime failed to start.
     gatt: Option<BleGattHandle>,
     /// Closes the worker outside the bounded data channel: a stalled device
     /// write can fill that channel, and a close silently dropped there would
@@ -536,6 +537,7 @@ impl BleSession {
             crate::backpressure::TRANSPORT_OUTPUT_BACKLOG_BYTES,
             listener.activity_sender(),
         );
+        let input_budget = InputBudget::new(input_activity);
         let (command_tx, command_rx) = tokio::sync::mpsc::channel(256);
         // Bounded like the keyboard channel: host calls serialize through the
         // worker select loop, and backpressure belongs to the caller's timeout.
@@ -567,8 +569,7 @@ impl BleSession {
             pending
         });
 
-        let runtime = Runtime::new().ok();
-        let mut worker = None;
+        let runtime = ssh_worker::standalone_runtime();
         if let Some(runtime) = runtime.as_ref() {
             let worker_config = config.clone();
             let released = gatt_state.released.clone().drop_guard();
@@ -580,14 +581,11 @@ impl BleSession {
                 gatt_rx,
                 gatt_state.clone(),
                 worker_tx,
-                input_activity,
+                input_budget.clone(),
                 close_token.clone(),
                 i18n.clone(),
             );
-            worker = Some(runtime.spawn(async move {
-                job.await;
-                drop(released);
-            }));
+            spawn_ble_worker(runtime, released, job);
         } else {
             let _ = worker_tx.send_control(BleWorkerEvent::Failed(
                 i18n.t("terminal.ble.runtime_init_failed"),
@@ -611,8 +609,7 @@ impl BleSession {
             pending_events: Vec::new(),
             resize,
             lifecycle: TerminalLifecycle::Running,
-            runtime,
-            worker,
+            input_budget,
             command_tx,
             gatt,
             close_token,
@@ -844,21 +841,36 @@ impl BleSession {
     }
 
     fn queue_modem_write(&mut self, transfer: &ModemTransfer, bytes: &[u8]) -> Result<()> {
-        self.write_protocol_bytes(bytes)?;
-        transfer.complete_server_write(bytes.len());
-        Ok(())
+        self.send_data(bytes, Some(transfer))
     }
 
-    fn send_data(&mut self, bytes: Vec<u8>) -> Result<()> {
-        self.command_tx
-            .try_send(bytes)
-            .map_err(|error| anyhow::anyhow!(error.to_string()))
+    fn send_data(&self, bytes: &[u8], transfer: Option<&ModemTransfer>) -> Result<()> {
+        use tokio::sync::mpsc::error::TrySendError;
+        let slot = self
+            .command_tx
+            .try_reserve()
+            .or_else(|_| {
+                self.input_budget.wait_for_slot();
+                self.command_tx.try_reserve()
+            })
+            .map_err(|error| {
+                std::io::Error::from(match error {
+                    TrySendError::Full(_) => std::io::ErrorKind::WouldBlock,
+                    TrySendError::Closed(_) => std::io::ErrorKind::BrokenPipe,
+                })
+            })?;
+        let mut input = self.input_budget.copy(bytes)?;
+        if let Some(transfer) = transfer {
+            input.track(transfer);
+        }
+        slot.send(input);
+        Ok(())
     }
 }
 
 impl Drop for BleSession {
     fn drop(&mut self) {
-        // Dropping this backend cancels its private runtime and any pending recording.
+        // Cancellation is per link; other transports share the executor.
         self.shutdown();
     }
 }
@@ -893,7 +905,7 @@ impl TerminalSessionBackend for BleSession {
 
     fn write_protocol_bytes(&mut self, bytes: &[u8]) -> Result<()> {
         if self.lifecycle.is_running() && !bytes.is_empty() {
-            self.send_data(bytes.to_vec())?;
+            self.send_data(bytes, None)?;
         }
         Ok(())
     }
@@ -967,38 +979,23 @@ impl TerminalSessionBackend for BleSession {
             }
             self.connected = false;
         }
-        // Closing bypasses the bounded data channel: a stalled device write
-        // can fill it, so the cancel token is the only delivery path that
-        // cannot be silently dropped. The worker then performs the
-        // unsubscribe/disconnect on its private runtime. Dropping the runtime
-        // here would cancel that task before it releases the BLE link and
-        // notify registration, so give it a bounded window to finish. The
-        // wait runs off the UI thread.
+        // Shutdown bypasses the input queue; the worker owns its cleanup ticket.
         self.close_token.cancel();
-        if let Some(runtime) = self.runtime.take() {
-            let worker = self.worker.take();
-            let ticket = oxideterm_workspace::shutdown::register();
-            std::thread::spawn(move || {
-                let _ticket = ticket;
-                shutdown_ble_runtime(runtime, worker);
-            });
-        }
         self.lifecycle = TerminalLifecycle::Closed;
     }
 }
 
-fn shutdown_ble_runtime(runtime: Runtime, worker: Option<tokio::task::JoinHandle<()>>) {
-    runtime.block_on(async {
-        if let Some(mut worker) = worker {
-            if tokio::time::timeout(Duration::from_secs(3), &mut worker)
-                .await
-                .is_err()
-            {
-                worker.abort();
-            }
-        }
+fn spawn_ble_worker(
+    runtime: &Runtime,
+    released: tokio_util::sync::DropGuard,
+    job: impl std::future::Future<Output = ()> + Send + 'static,
+) {
+    let ticket = oxideterm_workspace::shutdown::register();
+    runtime.spawn(async move {
+        let _ticket = ticket;
+        job.await;
+        drop(released);
     });
-    runtime.shutdown_timeout(Duration::from_secs(2));
 }
 
 /// Selects the notify and write characteristics for the BLE terminal channel.
@@ -1072,8 +1069,17 @@ async fn write_with_mtu(
         .map(|configured| configured.min(negotiated))
         .unwrap_or(negotiated) as usize;
     let max_chunk = mtu.saturating_sub(BLE_ATT_HEADER_BYTES).max(1);
-    for chunk in bytes.chunks(max_chunk) {
-        peripheral.write(characteristic, chunk, write_type).await?;
+    for (index, chunk) in bytes.chunks(max_chunk).enumerate() {
+        // A platform write may never complete. Never replay an ambiguous write.
+        tokio::time::timeout(
+            BLE_WRITE_TIMEOUT,
+            peripheral.write(characteristic, chunk, write_type),
+        )
+        .await
+        .map_err(|_| btleplug::Error::TimedOut(BLE_WRITE_TIMEOUT))??;
+        if index % 8 == 7 {
+            tokio::task::yield_now().await;
+        }
     }
     Ok(())
 }
@@ -1126,7 +1132,7 @@ async fn execute_gatt_command(
     peripheral: &btleplug::platform::Peripheral,
     services: &std::collections::BTreeSet<btleplug::api::Service>,
     state: &BleGattSharedState,
-    routes: &mut BleGattNotifyRoutes,
+    routes: &std::sync::Mutex<BleGattNotifyRoutes>,
     terminal_notify_uuid: uuid::Uuid,
     next_route_id: &mut u64,
     command: BleGattCommand,
@@ -1139,9 +1145,9 @@ async fn execute_gatt_command(
             mut response_tx,
         } => {
             let operation = async {
-                let table = state.services();
+                let table = state.service_table();
                 let (service_uuid, properties) = find_gatt_characteristic(
-                    &table,
+                    table,
                     service_uuid,
                     state.default_service_uuid(),
                     characteristic_uuid,
@@ -1172,9 +1178,9 @@ async fn execute_gatt_command(
             let write_without_response =
                 write_without_response.unwrap_or_else(|| state.write_without_response());
             let operation = async {
-                let table = state.services();
+                let table = state.service_table();
                 let (service_uuid, properties) = find_gatt_characteristic(
-                    &table,
+                    table,
                     service_uuid,
                     state.default_service_uuid(),
                     characteristic_uuid,
@@ -1217,14 +1223,14 @@ async fn execute_gatt_command(
             response_tx,
         } => {
             let outcome = async {
-                let table = state.services();
-                // btleplug notifications contain only the characteristic UUID.
+                let table = state.service_table();
+                // Plugin subscriptions are keyed by characteristic UUID.
                 // Reject collisions rather than attribute data to the wrong service.
-                if !gatt_notification_is_unambiguous(&table, characteristic_uuid) {
+                if !gatt_notification_is_unambiguous(table, characteristic_uuid) {
                     return Err(BleGattError::UnsupportedCharacteristic);
                 }
                 let (service_uuid, properties) = find_gatt_characteristic(
-                    &table,
+                    table,
                     service_uuid,
                     state.default_service_uuid(),
                     characteristic_uuid,
@@ -1233,32 +1239,41 @@ async fn execute_gatt_command(
                 if properties & (BLE_GATT_PROPERTY_NOTIFY | BLE_GATT_PROPERTY_INDICATE) == 0 {
                     return Err(BleGattError::UnsupportedCharacteristic);
                 }
-                let routes_before = routes.get(&characteristic_uuid).map_or(0, Vec::len);
-                // The terminal stream's CCCD is already enabled for the whole
-                // session; other characteristics are enabled for the first
-                // route and reference counted from there.
-                if routes_before == 0 && characteristic_uuid != terminal_notify_uuid {
-                    let characteristic =
-                        find_btleplug_characteristic(services, service_uuid, characteristic_uuid)
-                            .ok_or(BleGattError::UnsupportedCharacteristic)?;
-                    tokio::time::timeout(
-                        Duration::from_secs(5),
-                        peripheral.subscribe(&characteristic),
-                    )
-                    .await
-                    .map_err(|_| BleGattError::Timeout)?
-                    .map_err(|_| BleGattError::NotConnected)?;
-                }
+                // Install the route before enabling notifications: the peripheral
+                // may send its first value while subscribe is still pending.
+                let characteristic =
+                    find_btleplug_characteristic(services, service_uuid, characteristic_uuid)
+                        .ok_or(BleGattError::UnsupportedCharacteristic)?;
                 let route_id = *next_route_id;
                 *next_route_id += 1;
-                routes
-                    .entry(characteristic_uuid)
-                    .or_default()
-                    .push(BleGattNotifyRoute {
+                let enable = {
+                    let mut routes = routes.lock().expect("BLE notification routes");
+                    let entries = routes.entry(characteristic_uuid).or_default();
+                    let enable = entries.is_empty() && characteristic_uuid != terminal_notify_uuid;
+                    entries.push(BleGattNotifyRoute {
                         id: route_id,
                         sender,
                         service_uuid,
                     });
+                    enable
+                };
+                if enable {
+                    let result = tokio::time::timeout(
+                        Duration::from_secs(5),
+                        peripheral.subscribe(&characteristic),
+                    )
+                    .await
+                    .map_err(|_| BleGattError::Timeout)
+                    .and_then(|r| r.map_err(|_| BleGattError::NotConnected));
+                    if let Err(error) = result {
+                        // Only the serialized command loop mutates the routes.
+                        routes
+                            .lock()
+                            .expect("BLE notification routes")
+                            .remove(&characteristic_uuid);
+                        return Err(error);
+                    }
+                }
                 Ok(route_id)
             }
             .await;
@@ -1270,27 +1285,29 @@ async fn execute_gatt_command(
             response_tx,
         } => {
             let outcome = async {
-                let routes_before = routes.get(&characteristic_uuid).map_or(0, Vec::len);
-                let removed = routes.get_mut(&characteristic_uuid).and_then(|entries| {
-                    let index = entries.iter().position(|route| route.id == route_id)?;
-                    Some(entries.remove(index))
-                });
-                let now_empty = routes
-                    .get(&characteristic_uuid)
-                    .is_some_and(|entries| entries.is_empty());
-                if now_empty {
-                    routes.remove(&characteristic_uuid);
-                }
-                let Some(removed) = removed else {
-                    // Idempotent off(): an already-gone route is not an error.
-                    return Ok(());
+                let (removed, action) = {
+                    let mut routes = routes.lock().expect("BLE notification routes");
+                    let Some(entries) = routes.get_mut(&characteristic_uuid) else {
+                        return Ok(());
+                    };
+                    let Some(index) = entries.iter().position(|route| route.id == route_id) else {
+                        return Ok(());
+                    };
+                    let removed = entries.remove(index);
+                    let count = entries.len();
+                    if count == 0 {
+                        routes.remove(&characteristic_uuid);
+                    }
+                    (
+                        removed,
+                        gatt_cccd_action(
+                            characteristic_uuid,
+                            terminal_notify_uuid,
+                            count + 1,
+                            count,
+                        ),
+                    )
                 };
-                let action = gatt_cccd_action(
-                    characteristic_uuid,
-                    terminal_notify_uuid,
-                    routes_before,
-                    routes.get(&characteristic_uuid).map_or(0, Vec::len),
-                );
                 if let BleGattCccdAction::Disable = action {
                     if let Some(characteristic) = find_btleplug_characteristic(
                         services,
@@ -1466,6 +1483,33 @@ fn reserve_ble_device(key: String, label: &str) -> Result<BleDeviceReservation, 
     Ok(BleDeviceReservation { key })
 }
 
+fn reserve_discovered_device(
+    device: &oxideterm_ble::BleDeviceInfo,
+) -> Result<BleDeviceReservation, BleResolveError> {
+    // CoreBluetooth's placeholder address cannot distinguish peripherals.
+    let identity = if device.address.is_empty() || device.address == "00:00:00:00:00:00" {
+        device.id.to_string()
+    } else {
+        device.address.clone()
+    };
+    reserve_ble_device(
+        ble_reservation_key(&identity),
+        device.name.as_deref().unwrap_or(&device.address),
+    )
+}
+
+/// Hold the same reservation as a session until temporary link cleanup completes.
+pub async fn ble_inspect_discovered_device(
+    adapter: &btleplug::platform::Adapter,
+    device: &oxideterm_ble::BleDeviceInfo,
+    cancel: &tokio_util::sync::CancellationToken,
+) -> Result<oxideterm_ble::BleDeviceDetails, BleResolveError> {
+    let _reservation = reserve_discovered_device(device)?;
+    oxideterm_ble::ble_inspect_device(adapter, device.id.clone(), cancel)
+        .await
+        .map_err(|error| BleResolveError::ServiceDiscovery(error.to_string()))
+}
+
 /// Reports the reserved device label when a session (or in-flight open)
 /// already holds the lease for this profile identity, and `None` otherwise.
 /// The session manager uses this to reject a duplicate open in its status
@@ -1556,26 +1600,44 @@ async fn heal_dying_link(
 /// and torn down when the session ends; a link that predated the resolve
 /// stays with its original owner.
 pub struct BleResolvedLink {
+    link: Option<(VerifiedBleLink, BleDeviceReservation)>,
+    runtime: tokio::runtime::Handle,
+}
+
+struct VerifiedBleLink {
     peripheral: btleplug::platform::Peripheral,
     owned: bool,
-    reservation: BleDeviceReservation,
+    services: std::collections::BTreeSet<btleplug::api::Service>,
 }
 
 impl BleResolvedLink {
-    fn new(
-        (peripheral, owned): (btleplug::platform::Peripheral, bool),
-        reservation: BleDeviceReservation,
-    ) -> Self {
+    fn new(link: VerifiedBleLink, reservation: BleDeviceReservation) -> Self {
         Self {
-            peripheral,
-            owned,
-            reservation,
+            link: Some((link, reservation)),
+            runtime: tokio::runtime::Handle::current(),
         }
     }
 
-    /// Closes a handed-over link that was never adopted by a session.
-    pub async fn close(self) {
-        disconnect_temporary_link(&self.peripheral, self.owned).await;
+    pub async fn close(mut self) {
+        if let Some((link, _reservation)) = self.link.take() {
+            disconnect_temporary_link(&link.peripheral, link.owned).await;
+        }
+    }
+}
+
+impl Drop for BleResolvedLink {
+    fn drop(&mut self) {
+        // The UI delivery queue can disappear before the worker adopts this link.
+        if let Some((link, reservation)) = self.link.take()
+            && link.owned
+        {
+            let ticket = oxideterm_workspace::shutdown::register();
+            self.runtime.spawn(async move {
+                let _ticket = ticket;
+                disconnect_temporary_link(&link.peripheral, true).await;
+                drop(reservation);
+            });
+        }
     }
 }
 
@@ -1592,7 +1654,7 @@ async fn verify_target_service(
     device_id: &oxideterm_ble::BlePeripheralId,
     cancelled: &tokio_util::sync::CancellationToken,
     target_service: uuid::Uuid,
-) -> Result<Option<(btleplug::platform::Peripheral, bool)>, BleResolveError> {
+) -> Result<Option<VerifiedBleLink>, BleResolveError> {
     use btleplug::api::Peripheral as _;
     let (peripheral, was_connected) = match oxideterm_ble::ble_connect_discovered_device(
         guard.adapter(),
@@ -1612,24 +1674,29 @@ async fn verify_target_service(
     let discovered = tokio::select! {
         biased;
         _ = cancelled.cancelled() => Err(BleResolveError::Cancelled),
-        result = peripheral.discover_services() => result
+        result = tokio::time::timeout(BLE_CONNECT_TIMEOUT, peripheral.discover_services()) => result
+            .unwrap_or(Err(btleplug::Error::TimedOut(BLE_CONNECT_TIMEOUT)))
             .map_err(|error| BleResolveError::ServiceDiscovery(error.to_string())),
     };
-    let has_target = match discovered {
-        Ok(()) => peripheral
-            .services()
-            .iter()
-            .any(|service| service.uuid == target_service),
+    let services = match discovered {
+        Ok(()) => peripheral.services(),
         Err(error) => {
             disconnect_temporary_link(&peripheral, owned).await;
             return Err(error);
         }
     };
-    if !has_target {
+    if !services
+        .iter()
+        .any(|service| service.uuid == target_service)
+    {
         disconnect_temporary_link(&peripheral, owned).await;
         return Ok(None);
     }
-    Ok(Some((peripheral, owned)))
+    Ok(Some(VerifiedBleLink {
+        peripheral,
+        owned,
+        services,
+    }))
 }
 
 /// Builds the session config for a connect that skipped the discovery flow.
@@ -2000,7 +2067,20 @@ pub async fn ble_resolve_profile_to_session(
         match tokio::select! {
             biased;
             _ = cancelled.cancelled() => { guard.stop_scan().await; return Err(BleResolveError::Cancelled); }
-            result = guard.discovered_devices() => result,
+            result = async {
+                if let Some(id) = selected_device {
+                    // A live selection is authoritative; do not walk unrelated peers.
+                    use btleplug::api::Central as _;
+                    let info = match guard.adapter().peripheral(id).await {
+                        Ok(peer) => oxideterm_ble::ble_peripheral_info(&peer).await,
+                        Err(btleplug::Error::DeviceNotFound) => None,
+                        Err(error) => return Err(oxideterm_ble::BleError::from(error)),
+                    };
+                    Ok(info.into_iter().collect())
+                } else {
+                    guard.discovered_devices().await
+                }
+            } => result,
         } {
             Ok(devices) => devices,
             Err(error) => {
@@ -2041,15 +2121,7 @@ pub async fn ble_resolve_profile_to_session(
     // empty on Apple) over the platform peripheral id: the BlueZ object path
     // embeds the adapter index, so a path-based key would let the same
     // peripheral through when two adapters can both see it.
-    let discovered_identity = if device.address.is_empty() {
-        device.id.to_string()
-    } else {
-        device.address.clone()
-    };
-    let reservation = match reserve_ble_device(
-        ble_reservation_key(&discovered_identity),
-        device.name.as_deref().unwrap_or(&device.address),
-    ) {
+    let reservation = match reserve_discovered_device(device) {
         Ok(reservation) => reservation,
         Err(error) => {
             guard.stop_scan().await;
@@ -2146,19 +2218,59 @@ async fn open_adapter_for_profile(
         })
 }
 
+// Each future stays live across every other branch's awaits. Only the
+// transmit branch issues ATT operations, preserving device write order.
+async fn drive_ble_link(
+    mut notifications: impl futures_util::Stream<Item = btleplug::api::ValueNotification> + Unpin,
+    terminal_channel: (uuid::Uuid, uuid::Uuid),
+    routes: &std::sync::Mutex<BleGattNotifyRoutes>,
+    worker_tx: &crate::backpressure::ByteBoundedSender<BleWorkerEvent>,
+    monitor: impl std::future::Future<Output = ()>,
+    transmit: impl std::future::Future<Output = ()>,
+) {
+    use futures_util::StreamExt as _;
+    let receive = async {
+        while let Some(notification) = notifications.next().await {
+            let data = notification.value;
+            dispatch_gatt_notification(
+                &routes.lock().expect("BLE notification routes"),
+                notification.service_uuid,
+                notification.uuid,
+                &data,
+            );
+            if (notification.service_uuid, notification.uuid) == terminal_channel {
+                let len = data.len();
+                if worker_tx
+                    .send_async(BleWorkerEvent::Output(data), len)
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        }
+        let _ = worker_tx.send_control(BleWorkerEvent::Closed);
+    };
+    tokio::select! {
+        _ = receive => {},
+        _ = monitor => {},
+        _ = transmit => {},
+    }
+}
+
 async fn run_ble_worker(
     config: BleSessionConfig,
     mut adapter_guard: Option<oxideterm_ble::BleAdapterGuard>,
     resolved_link: Option<BleResolvedLink>,
-    mut command_rx: tokio::sync::mpsc::Receiver<Vec<u8>>,
+    mut command_rx: tokio::sync::mpsc::Receiver<TransportInput>,
     mut gatt_rx: tokio::sync::mpsc::Receiver<BleGattCommand>,
     gatt_state: Arc<BleGattSharedState>,
     worker_tx: crate::backpressure::ByteBoundedSender<BleWorkerEvent>,
-    input_activity: crate::activity::TerminalActivitySender,
+    input_budget: Arc<InputBudget>,
     close_token: tokio_util::sync::CancellationToken,
     i18n: oxideterm_i18n::I18n,
 ) {
-    use btleplug::api::{Manager as _, Peripheral as _};
+    use btleplug::api::{Central as _, CentralEvent, Manager as _, Peripheral as _};
 
     use futures_util::StreamExt;
 
@@ -2201,12 +2313,16 @@ async fn run_ble_worker(
     // macOS/Windows the cache was populated by the scan. Once the link is up
     // the device is no longer temporary, so the guard can be dropped to
     // release the radio.
-    let (peripheral, mut owned, reservation) = match resolved_link {
-        Some(BleResolvedLink {
-            peripheral,
-            owned,
-            reservation,
-        }) => (peripheral, owned, Some(reservation)),
+    let (peripheral, mut owned, reservation, mut verified_services) = match resolved_link {
+        Some(mut resolved) => {
+            let (link, reservation) = resolved.link.take().expect("unadopted BLE link");
+            (
+                link.peripheral,
+                link.owned,
+                Some(reservation),
+                Some(link.services),
+            )
+        }
         None => match oxideterm_ble::ble_connect_discovered_device(
             &adapter,
             &config.device_id,
@@ -2215,7 +2331,7 @@ async fn run_ble_worker(
         )
         .await
         {
-            Ok((peripheral, was_connected)) => (peripheral, !was_connected, None),
+            Ok((peripheral, was_connected)) => (peripheral, !was_connected, None, None),
             Err(error) => {
                 // Connect failed before the link was up; release the discovery
                 // window so the radio does not stay active for a dead session.
@@ -2233,190 +2349,156 @@ async fn run_ble_worker(
             guard.stop_scan().await;
         }
         adapter_guard = None;
-        if let Err(error) = peripheral.discover_services().await {
-            // A failed start must not leave the physical link (or the notify
-            // registration below) behind: leaked links make every reopened session
-            // subscribe to an already-live connection and receive duplicate data.
-            let _ = worker_tx.send_control(BleWorkerEvent::Failed(error.to_string()));
-            return;
-        }
-        let services = peripheral.services();
-        // Publish the full table so plugin describe/read validation never
-        // needs extra platform round-trips.
+        let mut retry = true;
+        let (services, notify_uuid, write_char, write_type, notifications) = loop {
+            let services = if let Some(table) = verified_services.take() {
+                table
+            } else {
+                if let Err(error) =
+                    tokio::time::timeout(BLE_CONNECT_TIMEOUT, peripheral.discover_services())
+                        .await
+                        .unwrap_or(Err(btleplug::Error::TimedOut(BLE_CONNECT_TIMEOUT)))
+                {
+                    let _ = worker_tx.send_control(BleWorkerEvent::Failed(error.to_string()));
+                    return;
+                }
+                peripheral.services()
+            };
+            let Some(service) = services
+                .iter()
+                .find(|service| service.uuid == config.service_uuid)
+            else {
+                let _ = worker_tx.send_control(BleWorkerEvent::Failed(i18n.t_with(
+                    "terminal.ble.service_not_found",
+                    &[("uuid", &config.service_uuid.to_string())],
+                )));
+                return;
+            };
+            let Some((notify_char, write_char, write_type)) = select_channel_characteristics(
+                &service.characteristics,
+                config.write_without_response,
+            ) else {
+                let _ = worker_tx.send_control(BleWorkerEvent::Failed(
+                    i18n.t("terminal.ble.no_notify_write_pair"),
+                ));
+                return;
+            };
+            // Register the receiver before enabling the CCCD; a peer can send
+            // its first packet before the subscribe call even returns.
+            let notifications = match peripheral.notifications().await {
+                Ok(stream) => stream,
+                Err(error) => {
+                    let _ = worker_tx.send_control(BleWorkerEvent::Failed(error.to_string()));
+                    return;
+                }
+            };
+            subscribed = Some(notify_char.clone());
+            if let Err(error) =
+                tokio::time::timeout(BLE_CONNECT_TIMEOUT, peripheral.subscribe(notify_char))
+                    .await
+                    .unwrap_or(Err(btleplug::Error::TimedOut(BLE_CONNECT_TIMEOUT)))
+            {
+                if !retry || !heal_dying_link(&peripheral, owned, &close_token).await {
+                    let _ = worker_tx.send_control(BleWorkerEvent::Failed(error.to_string()));
+                    return;
+                }
+                // A new physical link invalidates both characteristic handles and the receiver.
+                retry = false;
+                owned = true;
+                subscribed = None;
+                continue;
+            }
+            let channel = (notify_char.uuid, write_char.clone(), write_type);
+            break (services, channel.0, channel.1, channel.2, notifications);
+        };
         gatt_state.publish_services(&services);
-        let Some(service) = services
-            .iter()
-            .find(|service| service.uuid == config.service_uuid)
-        else {
-            let _ = worker_tx.send_control(BleWorkerEvent::Failed(i18n.t_with(
-                "terminal.ble.service_not_found",
-                &[("uuid", &config.service_uuid.to_string())],
-            )));
-            return;
-        };
-        let Some((notify_char, write_char, write_type)) =
-            select_channel_characteristics(&service.characteristics, config.write_without_response)
-        else {
-            let _ = worker_tx.send_control(BleWorkerEvent::Failed(
-                i18n.t("terminal.ble.no_notify_write_pair"),
-            ));
-            return;
-        };
-        let notify_uuid = notify_char.uuid;
-        subscribed = Some(notify_char.clone());
-        if let Err(error) = peripheral.subscribe(notify_char).await {
-            // One bounded self-heal, not a blind retry loop: see
-            // [`heal_dying_link`] for the disconnect-in-flight failure mode.
-            if !heal_dying_link(&peripheral, owned, &close_token).await {
-                let _ = worker_tx.send_control(BleWorkerEvent::Failed(error.to_string()));
-                return;
-            }
-            // Recovery has opened a fresh link, which this session owns.
-            owned = true;
-            if let Err(retry_error) = peripheral.subscribe(notify_char).await {
-                let _ = worker_tx.send_control(BleWorkerEvent::Failed(retry_error.to_string()));
-                return;
-            }
-        }
+        let mut last_mtu = peripheral.mtu();
+        gatt_state.set_negotiated_mtu(last_mtu);
         gatt_state
             .connected
             .store(true, std::sync::atomic::Ordering::Release);
         let _ = worker_tx.send_control(BleWorkerEvent::Connected);
+        let _ = worker_tx.send_control(BleWorkerEvent::NegotiatedMtu(last_mtu));
 
-        let mut notifications = match peripheral.notifications().await {
-            Ok(stream) => stream,
-            Err(error) => {
-                let _ = worker_tx.send_control(BleWorkerEvent::Failed(error.to_string()));
-                return;
+        let routes = std::sync::Mutex::new(BleGattNotifyRoutes::new());
+        let monitor = async {
+            let mut events = tokio::time::timeout(BLE_LINK_CHECK_INTERVAL, adapter.events())
+                .await
+                .ok()
+                .and_then(Result::ok);
+            let mut delay = BLE_LINK_CHECK_INTERVAL;
+            loop {
+                // Do not restart the deadline on unrelated adapter traffic.
+                let deadline = tokio::time::sleep(delay);
+                tokio::pin!(deadline);
+                if let Some(stream) = events.as_mut() {
+                    loop {
+                        tokio::select! {
+                            _ = &mut deadline => break,
+                            event = stream.next() => match event {
+                                Some(CentralEvent::DeviceDisconnected(id)) if id == config.device_id => {
+                                    let _ = worker_tx.send_control(BleWorkerEvent::Closed);
+                                    return;
+                                }
+                                Some(_) => {}
+                                None => {
+                                    events = None;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    deadline.await;
+                }
+                let connected =
+                    tokio::time::timeout(BLE_LINK_CHECK_INTERVAL, peripheral.is_connected()).await;
+                if matches!(connected, Ok(Ok(false))) {
+                    let _ = worker_tx.send_control(BleWorkerEvent::Closed);
+                    return;
+                }
+                delay = if events.is_some() && matches!(connected, Ok(Ok(true))) {
+                    BLE_LINK_WATCHDOG
+                } else {
+                    BLE_LINK_CHECK_INTERVAL
+                };
+                let mtu = peripheral.mtu();
+                if mtu != last_mtu {
+                    last_mtu = mtu;
+                    gatt_state.set_negotiated_mtu(mtu);
+                    let _ = worker_tx.send_control(BleWorkerEvent::NegotiatedMtu(mtu));
+                }
             }
         };
-        let mut link_check = tokio::time::interval(BLE_LINK_CHECK_INTERVAL);
-        link_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        link_check.tick().await;
-        // Emit the negotiated MTU once after subscribe completes; platforms that
-        // update the value later will re-emit it on the first link-check tick.
-        let mut last_mtu = peripheral.mtu();
-        gatt_state.set_negotiated_mtu(last_mtu);
-        let _ = worker_tx.send_control(BleWorkerEvent::NegotiatedMtu(last_mtu));
-        // Plugin notification routes live for the connected phase only; the
-        // cleanup below drops them together with the link.
-        let mut gatt_routes: BleGattNotifyRoutes = std::collections::HashMap::new();
-        let mut gatt_route_id: u64 = 0;
-        loop {
-            tokio::select! {
-                // Close rides the cancel token, not the data channel, so it wins
-                // even while every other await point is stalled.
-                _ = close_token.cancelled() => {
-                    break;
-                }
-                _ = link_check.tick() => {
-                    // `Err` means the platform cannot answer the query; only a
-                    // definite `false` proves the peer is gone.
-                    let connected = tokio::select! {
-                        _ = close_token.cancelled() => break,
-                        result = tokio::time::timeout(BLE_LINK_CHECK_INTERVAL, peripheral.is_connected()) => result,
-                    };
-                    if matches!(connected, Ok(Ok(false))) {
-                        let _ = worker_tx.send_control(BleWorkerEvent::Closed);
-                        break;
+        let transmit = async {
+            let mut route_id = 0;
+            loop {
+                tokio::select! {
+                    Some(command) = gatt_rx.recv() => {
+                        execute_gatt_command(&peripheral, &services, &gatt_state, &routes,
+                            notify_uuid, &mut route_id, command).await;
                     }
-                    // Some platforms finalise the ATT MTU after subscribe returns;
-                    // surface late updates so the UI reflects the real value.
-                    let current_mtu = peripheral.mtu();
-                    if current_mtu != last_mtu {
-                        last_mtu = current_mtu;
-                        gatt_state.set_negotiated_mtu(current_mtu);
-                        let _ = worker_tx.send_control(BleWorkerEvent::NegotiatedMtu(current_mtu));
-                    }
-                }
-                notification = notifications.next() => {
-                    match notification {
-                        Some(notification) if notification.uuid == notify_uuid => {
-                            let data = notification.value;
-                            let data_len = data.len();
-                            // Plugin routes mirror the terminal stream without
-                            // consuming from it; bounded queues drop overflow.
-                            dispatch_gatt_notification(&gatt_routes, notification.uuid, &data);
-                            // Output backpressure waits for the UI drain; the
-                            // cancel branch keeps shutdown reaching the cleanup
-                            // below instead of waiting out the stalled consumer.
-                            tokio::select! {
-                                _ = close_token.cancelled() => break,
-                                sent = worker_tx.send_async(BleWorkerEvent::Output(data), data_len) => {
-                                    if sent.is_err() {
-                                        break;
-                                    }
-                                }
-                            }
+                    data = command_rx.recv() => {
+                        let Some(mut input) = data else { return };
+                        input_budget.resume();
+                        if let Err(error) = write_with_mtu(&peripheral, &write_char, &input.bytes, write_type, config.mtu).await {
+                            let _ = worker_tx.send_control(BleWorkerEvent::Failed(error.to_string()));
+                            return;
                         }
-                        Some(notification) => {
-                            // Characteristics the terminal itself never subscribed
-                            // to stream here only when a plugin route enabled them.
-                            dispatch_gatt_notification(&gatt_routes, notification.uuid, &notification.value);
-                        }
-                        None => {
-                            let _ = worker_tx.send_control(BleWorkerEvent::Closed);
-                            break;
-                        }
-                    }
-                }
-                gatt = async {
-                    if let Some(command) = gatt_rx.recv().await {
-                        Some(command)
-                    } else {
-                        // Every handle clone was dropped; park this arm instead
-                        // of spinning on the closed channel.
-                        std::future::pending::<Option<BleGattCommand>>().await
-                    }
-                } => {
-                    let Some(command) = gatt else {
-                        continue;
-                    };
-                    // A stalled GATT operation must not delay the close: the
-                    // cancel branch drops the in-flight operation, and the
-                    // missing response reads as a dead link on the host side.
-                    tokio::select! {
-                        _ = close_token.cancelled() => break,
-                        () = execute_gatt_command(
-                            &peripheral,
-                            &services,
-                            &gatt_state,
-                            &mut gatt_routes,
-                            notify_uuid,
-                            &mut gatt_route_id,
-                            command,
-                        ) => {}
-                    }
-                }
-                command = command_rx.recv() => {
-                    match command {
-                        Some(bytes) => {
-                            // Resume a modem frame deferred while the data queue was full.
-                            if command_rx.capacity() == 1 {
-                                input_activity.notify();
-                            }
-                            // A stalled device write must not delay the close: the
-                            // cancel branch releases the link without waiting out
-                            // the blocked transport.
-                            tokio::select! {
-                                _ = close_token.cancelled() => break,
-                                written = write_with_mtu(&peripheral, write_char, &bytes, write_type, config.mtu) => {
-                                    if let Err(error) = written {
-                                        let _ = worker_tx
-                                            .send_control(BleWorkerEvent::Failed(error.to_string()));
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                        None => {
-                            let _ = worker_tx.send_control(BleWorkerEvent::Closed);
-                            break;
-                        }
+                        input.delivered();
                     }
                 }
             }
-        }
+        };
+        drive_ble_link(
+            notifications,
+            (config.service_uuid, notify_uuid),
+            &routes,
+            &worker_tx,
+            monitor,
+            transmit,
+        )
+        .await;
     };
     tokio::select! {
         biased;
@@ -2449,20 +2531,85 @@ async fn run_ble_worker(
 mod ble_tests {
     use super::*;
 
-    #[test]
-    fn shutdown_waits_for_async_worker_cleanup_before_stopping_runtime() {
-        let runtime = Runtime::new().unwrap();
-        let cancellation = tokio_util::sync::CancellationToken::new();
-        let worker_cancel = cancellation.clone();
-        let (complete_tx, complete_rx) = std::sync::mpsc::channel();
-        let worker = runtime.spawn(async move {
-            worker_cancel.cancelled().await;
-            tokio::time::sleep(Duration::from_millis(10)).await;
+    #[tokio::test]
+    async fn release_waits_for_worker_cleanup_without_stopping_shared_runtime() {
+        let runtime = ssh_worker::standalone_runtime().unwrap();
+        let released = tokio_util::sync::CancellationToken::new();
+        let (finish, cleanup) = tokio::sync::oneshot::channel();
+        let (complete_tx, complete_rx) = tokio::sync::oneshot::channel();
+        spawn_ble_worker(&runtime, released.clone().drop_guard(), async move {
+            cleanup.await.unwrap();
             complete_tx.send("cleanup completed").unwrap();
         });
-        cancellation.cancel();
-        shutdown_ble_runtime(runtime, Some(worker));
+        assert!(!released.is_cancelled());
+        finish.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(2), released.cancelled())
+            .await
+            .unwrap();
+        let mut complete_rx = complete_rx;
         assert_eq!(complete_rx.try_recv().unwrap(), "cleanup completed");
+        assert_eq!(
+            runtime.spawn(async { "next session" }).await.unwrap(),
+            "next session"
+        );
+    }
+
+    #[tokio::test]
+    async fn stalled_writer_does_not_block_notifications_or_disconnect() {
+        use futures_util::{StreamExt as _, stream};
+        let service = uuid::Uuid::from_u128(1);
+        let uuid = uuid::Uuid::from_u128(2);
+        let (tx, rx) = crate::backpressure::byte_bounded_channel(64);
+        let (started, writing) = tokio::sync::oneshot::channel();
+        let (sender, mut plugin) = tokio::sync::mpsc::channel(2);
+        let routes = std::sync::Mutex::new(BleGattNotifyRoutes::from([(
+            uuid,
+            vec![BleGattNotifyRoute {
+                id: 1,
+                sender,
+                service_uuid: service,
+            }],
+        )]));
+        let notifications = stream::once(async move {
+            writing.await.unwrap();
+            btleplug::api::ValueNotification {
+                uuid,
+                service_uuid: uuid::Uuid::from_u128(3),
+                value: b"unrelated".to_vec(),
+            }
+        })
+        .chain(stream::iter([btleplug::api::ValueNotification {
+            uuid,
+            service_uuid: service,
+            value: b"ready".to_vec(),
+        }]))
+        .chain(stream::pending());
+        let transmit = async move {
+            started.send(()).unwrap();
+            std::future::pending().await
+        };
+        let monitor = async {
+            assert_eq!(plugin.recv().await.as_deref(), Some(b"ready".as_slice()));
+            let _ = tx.send_control(BleWorkerEvent::Closed);
+        };
+        let link = drive_ble_link(
+            Box::pin(notifications),
+            (service, uuid),
+            &routes,
+            &tx,
+            monitor,
+            transmit,
+        );
+        tokio::time::timeout(Duration::from_secs(2), link)
+            .await
+            .unwrap();
+        assert!(
+            matches!(rx.try_recv().unwrap().into_inner(), BleWorkerEvent::Output(bytes) if bytes == b"ready")
+        );
+        assert!(matches!(
+            rx.try_recv().unwrap().into_inner(),
+            BleWorkerEvent::Closed
+        ));
     }
 
     #[test]
@@ -2989,13 +3136,13 @@ mod ble_tests {
                 },
             ],
         );
-        dispatch_gatt_notification(&routes, uuid, b"first");
+        dispatch_gatt_notification(&routes, service, uuid, b"first");
         assert_eq!(first_rx.recv().await.as_deref(), Some(b"first".as_slice()));
         assert_eq!(second_rx.recv().await.as_deref(), Some(b"first".as_slice()));
         // A full route queue drops the newest payload instead of stalling the
         // radio path; the queued payload survives for the consumer.
-        dispatch_gatt_notification(&routes, uuid, b"second");
-        dispatch_gatt_notification(&routes, uuid, b"third");
+        dispatch_gatt_notification(&routes, service, uuid, b"second");
+        dispatch_gatt_notification(&routes, service, uuid, b"third");
         assert_eq!(first_rx.recv().await.as_deref(), Some(b"second".as_slice()));
         assert_eq!(
             second_rx.recv().await.as_deref(),
