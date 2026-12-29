@@ -20,6 +20,8 @@ impl IdeSurface {
             .relative()
             .flex_1()
             .min_h_0()
+            .flex()
+            .flex_col()
             .child(match self.active_editor() {
                 Some(_) if self.is_markdown_preview() => self.render_markdown_preview(cx),
                 Some(editor) => editor.into_any_element(),
@@ -30,20 +32,15 @@ impl IdeSurface {
                 {
                     self.render_loading_file()
                 }
-                None if let Some(error) = self
-                    .workspace
-                    .active_tab()
-                    .and_then(|tab| self.file_open_errors.get(&tab)) =>
+                None if let Some((tab_id, error)) =
+                    self.workspace.active_tab().and_then(|tab| {
+                        self.file_open_errors
+                            .get(&tab)
+                            .cloned()
+                            .map(|err| (tab, err))
+                    }) =>
                 {
-                    oxideterm_gpui_ui::error_state(
-                        &self.tokens,
-                        self.icon("lucide/triangle-alert.svg", 32.0, self.tokens.ui.warning),
-                        self.file_error_message(error),
-                        None,
-                        None,
-                    )
-                    .debug_selector(|| "ide-file-open-error".into())
-                    .into_any_element()
+                    self.render_file_open_error(tab_id, &error, cx)
                 }
                 None => self.render_empty_editor(cx),
             });
@@ -821,28 +818,346 @@ impl IdeSurface {
         context_menu_separator(&self.tokens).into_any_element()
     }
 
-    fn render_empty_editor(&self, _cx: &mut Context<Self>) -> AnyElement {
+    fn render_ide_empty_action_chip(
+        &self,
+        id: &'static str,
+        icon_path: &'static str,
+        label: String,
+        shortcut: Option<&'static str>,
+        listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    ) -> AnyElement {
+        let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
+        let radius = if modern {
+            self.tokens.radii.modern_scaled(8.0, 10.0)
+        } else {
+            self.tokens.radii.md
+        };
+        let bg = if modern {
+            oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
+        } else {
+            rgb(theme.bg_panel)
+        };
+        let hover_bg = if modern {
+            oxideterm_gpui_ui::control_soft_hover_color(&self.tokens)
+        } else {
+            rgb(theme.bg_hover)
+        };
+        let border = if modern {
+            oxideterm_gpui_ui::control_border_color(&self.tokens)
+        } else {
+            rgb(theme.border)
+        };
+        div()
+            .id(id)
+            .h(px(30.0))
+            .px(px(11.0))
+            .rounded(px(radius))
+            .border_1()
+            .border_color(border)
+            .bg(bg)
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .cursor_pointer()
+            .text_size(px(self.tokens.metrics.ui_text_xs))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(rgb(theme.text_secondary))
+            .hover(move |chip| chip.bg(hover_bg).text_color(rgb(theme.text_heading)))
+            .child(self.icon(icon_path, 13.0, theme.text_muted))
+            .child(label)
+            .when_some(shortcut, |chip, key| {
+                chip.child(
+                    div()
+                        .ml(px(2.0))
+                        .px(px(4.5))
+                        .py(px(1.0))
+                        .rounded(px(4.0))
+                        .bg(rgba((theme.text << 8) | 0x0f))
+                        .text_size(px(10.0))
+                        .text_color(rgb(theme.text_muted))
+                        .child(key),
+                )
+            })
+            .on_mouse_down(MouseButton::Left, listener)
+            .into_any_element()
+    }
+
+    fn render_file_open_error(
+        &self,
+        tab_id: EditorTabId,
+        error: &IdeFileError,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
+        let tab = self
+            .workspace
+            .tabs()
+            .iter()
+            .find(|tab| tab.id == tab_id)
+            .cloned();
+        let is_unsupported_content = matches!(
+            error.kind,
+            IdeFileErrorKind::Binary | IdeFileErrorKind::TooLarge
+        );
+        let badge_radius = if modern {
+            self.tokens.radii.modern_scaled(14.0, 16.0)
+        } else {
+            self.tokens.radii.lg
+        };
+        let (badge_bg, badge_border, badge_icon) = if is_unsupported_content {
+            let icon = match tab.as_ref() {
+                Some(tab) => file_icons::file_icon(&tab.title).render(24.0, &self.tokens),
+                None => self.icon("lucide/alert-triangle.svg", 22.0, theme.warning),
+            };
+            (
+                if modern {
+                    oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
+                } else {
+                    rgba((theme.warning << 8) | 0x16)
+                },
+                if modern {
+                    oxideterm_gpui_ui::control_border_color(&self.tokens)
+                } else {
+                    rgba((theme.warning << 8) | 0x38)
+                },
+                icon,
+            )
+        } else {
+            (
+                rgba((theme.error << 8) | 0x16),
+                rgba((theme.error << 8) | 0x38),
+                self.icon("lucide/alert-triangle.svg", 22.0, theme.error),
+            )
+        };
+
+        let message = self.file_error_message(error);
+        let title = if is_unsupported_content {
+            tab.as_ref().map(|t| t.title.clone())
+        } else {
+            None
+        };
+
+        #[cfg(not(target_family = "wasm"))]
+        let download_button: Option<AnyElement> = tab
+            .as_ref()
+            .filter(|t| {
+                is_unsupported_content
+                    && matches!(t.location, IdeLocation::Remote { .. })
+                    && self.remote_actions_ready()
+                    && self.desktop.transfer.is_none()
+            })
+            .map(|t| {
+                let location = t.location.clone();
+                let name = t.title.clone();
+                self.render_ide_empty_action_chip(
+                    "ide-file-open-error-download",
+                    "lucide/download.svg",
+                    self.labels.download.clone(),
+                    None,
+                    cx.listener(move |this, _, window, cx| {
+                        this.pick_transfer_file(
+                            TreeContextMenu {
+                                location: location.clone(),
+                                is_directory: false,
+                                name: name.clone(),
+                                x: 0.0,
+                                y: 0.0,
+                            },
+                            window,
+                            cx,
+                        );
+                        cx.stop_propagation();
+                    }),
+                )
+            });
+        #[cfg(target_family = "wasm")]
+        let download_button: Option<AnyElement> = None;
+
+        let close_button = self.render_ide_empty_action_chip(
+            "ide-file-open-error-close",
+            "lucide/x.svg",
+            self.labels.close_tab.clone(),
+            None,
+            cx.listener(move |this, _, _window, cx| {
+                this.close_tab(tab_id, cx);
+                cx.stop_propagation();
+            }),
+        );
+
+        div()
+            .debug_selector(|| "ide-file-open-error".into())
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .px(px(24.0))
+            .bg(self.ide_editor_content_bg(theme.bg))
+            .child(
+                div()
+                    .size(px(52.0))
+                    .rounded(px(badge_radius))
+                    .border_1()
+                    .border_color(badge_border)
+                    .bg(badge_bg)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(badge_icon),
+            )
+            .when_some(title, |container, name| {
+                container.child(
+                    div()
+                        .mt(px(14.0))
+                        .max_w(px(380.0))
+                        .truncate()
+                        .text_size(px(14.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(theme.text_heading))
+                        .child(name),
+                )
+            })
+            .child(
+                div()
+                    .mt(px(if is_unsupported_content && tab.is_some() {
+                        6.0
+                    } else {
+                        14.0
+                    }))
+                    .max_w(px(380.0))
+                    .text_center()
+                    .text_size(px(self.tokens.metrics.ui_text_sm))
+                    .line_height(px(20.0))
+                    .text_color(rgb(if is_unsupported_content && tab.is_some() {
+                        theme.text_muted
+                    } else {
+                        theme.text
+                    }))
+                    .child(message),
+            )
+            .child(
+                div()
+                    .mt(px(16.0))
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(8.0))
+                    .when_some(download_button, |row, button| row.child(button))
+                    .child(close_button),
+            )
+            .into_any_element()
+    }
+
+    fn render_empty_editor(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
+        let badge_radius = if modern {
+            self.tokens.radii.modern_scaled(14.0, 16.0)
+        } else {
+            self.tokens.radii.lg
+        };
+        let actions_ready =
+            self.remote_actions_ready() && !matches!(self.load_state, IdeLoadState::Loading);
+        let quick_open_shortcut = if cx.platform_info().is_mac() {
+            "⌘P"
+        } else {
+            "Ctrl+P"
+        };
+        let folder_ready = actions_ready && !self.workspace.has_dirty_buffers();
+
         div()
             .size_full()
             .flex()
             .flex_col()
             .items_center()
             .justify_center()
-            .gap_3()
-            .bg(self.ide_editor_content_bg(self.tokens.ui.bg))
-            .text_color(rgb(self.tokens.ui.text_muted))
-            .child(self.icon(
-                "lucide/code-2.svg",
-                IDE_EMPTY_ICON_SIZE,
-                self.tokens.ui.text_muted,
-            ))
+            .px(px(24.0))
+            .bg(self.ide_editor_content_bg(theme.bg))
             .child(
                 div()
+                    .size(px(52.0))
+                    .rounded(px(badge_radius))
+                    .border_1()
+                    .border_color(if modern {
+                        oxideterm_gpui_ui::control_border_color(&self.tokens)
+                    } else {
+                        rgb(theme.border)
+                    })
+                    .bg(if modern {
+                        oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
+                    } else {
+                        rgb(theme.bg_panel)
+                    })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(self.icon(
+                        "lucide/code-2.svg",
+                        IDE_EMPTY_ICON_SIZE,
+                        theme.text_secondary,
+                    )),
+            )
+            .child(
+                div()
+                    .mt(px(14.0))
+                    .text_size(px(14.5))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(self.tokens.ui.text))
+                    .text_color(rgb(theme.text_heading))
                     .child(self.labels.no_open_files.clone()),
             )
-            .child(self.labels.click_to_open.clone())
+            .child(
+                div()
+                    .mt(px(4.0))
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                    .text_color(rgb(theme.text_muted))
+                    .child(self.labels.click_to_open.clone()),
+            )
+            .when(actions_ready, |container| {
+                container.child(
+                    div()
+                        .mt(px(16.0))
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(8.0))
+                        .child(self.render_ide_empty_action_chip(
+                            "ide-empty-quick-open",
+                            "lucide/list-filter.svg",
+                            self.labels.find_file_by_name.clone(),
+                            Some(quick_open_shortcut),
+                            cx.listener(|this, _, window, cx| {
+                                this.open_quick_open(window, cx);
+                                cx.stop_propagation();
+                            }),
+                        ))
+                        .child(self.render_ide_empty_action_chip(
+                            "ide-empty-search",
+                            "lucide/search.svg",
+                            self.labels.search.clone(),
+                            None,
+                            cx.listener(|this, _, window, cx| {
+                                this.open_project_search(window, cx);
+                                cx.stop_propagation();
+                            }),
+                        ))
+                        .when(folder_ready, |row| {
+                            row.child(self.render_ide_empty_action_chip(
+                                "ide-empty-open-folder",
+                                "lucide/folder-input.svg",
+                                self.labels.open_folder.clone(),
+                                None,
+                                cx.listener(|this, _, _window, cx| {
+                                    this.request_open_folder_picker(cx);
+                                    cx.stop_propagation();
+                                }),
+                            ))
+                        }),
+                )
+            })
             .into_any_element()
     }
 
