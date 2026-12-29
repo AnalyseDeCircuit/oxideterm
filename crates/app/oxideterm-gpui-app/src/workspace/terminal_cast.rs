@@ -367,11 +367,19 @@ impl WorkspaceTerminalEntity {
             return;
         }
         let source = player.stream.source.clone();
-        let worker = cx.background_executor().spawn(async move {
-            source.search(&query, || token.load(Ordering::Acquire) != generation)
-        });
         player.search_task = Some(cx.spawn(async move |terminal, cx| {
-            let results = worker.await;
+            cx.background_executor()
+                .timer(Duration::from_millis(120))
+                .await;
+            if token.load(Ordering::Acquire) != generation {
+                return;
+            }
+            let results = cx
+                .background_executor()
+                .spawn(async move {
+                    source.search(&query, || token.load(Ordering::Acquire) != generation)
+                })
+                .await;
             let _ = terminal.update(cx, |owner, cx| {
                 if let Some(player) = owner.cast_player.as_mut()
                     && player.search_generation.load(Ordering::Acquire) == generation

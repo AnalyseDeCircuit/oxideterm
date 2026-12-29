@@ -1,11 +1,16 @@
 struct AgentSession {
     transport: AgentTransport,
     info: SysInfoResult,
+    grep_slot: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl AgentSession {
     fn new(transport: AgentTransport, info: SysInfoResult) -> Self {
-        Self { transport, info }
+        Self {
+            transport,
+            info,
+            grep_slot: Arc::default(),
+        }
     }
 
     fn is_alive(&self) -> bool {
@@ -232,24 +237,36 @@ impl AgentSession {
     }
 
     async fn grep(
-        &self,
+        self: &Arc<Self>,
         pattern: &str,
         path: &str,
         case_sensitive: bool,
         max_results: u32,
+        include_hidden: bool,
+        paths: &oxideterm_ide_core::SearchPaths,
     ) -> Result<Vec<AgentGrepMatch>, AgentError> {
-        let value = self
-            .transport
-            .call(
-                "search/grep",
-                serde_json::json!({
-                    "pattern": pattern,
-                    "path": path,
-                    "case_sensitive": case_sensitive,
-                    "max_results": max_results,
-                }),
-            )
-            .await?;
+        // A cancelled waiter never sends its query. Drain an already sent RPC
+        // before admitting another grep on this shared, serial agent.
+        let slot = self.grep_slot.clone().lock_owned().await;
+        let mut params = serde_json::json!({
+            "pattern": pattern,
+            "path": path,
+            "case_sensitive": case_sensitive,
+            "max_results": max_results,
+        });
+        if self.supports_capability("grep-paths") {
+            let (includes, excludes) = paths.relative_patterns();
+            params["include_patterns"] = serde_json::json!(includes);
+            params["exclude_patterns"] = serde_json::json!(excludes);
+            params["include_hidden"] = serde_json::json!(include_hidden);
+        }
+        let session = self.clone();
+        let value = tokio::spawn(async move {
+            let _slot = slot;
+            session.transport.call("search/grep", params).await
+        })
+        .await
+        .map_err(|_| AgentError::ChannelClosed)??;
         serde_json::from_value(value).map_err(|error| AgentError::Deserialize(error.to_string()))
     }
 

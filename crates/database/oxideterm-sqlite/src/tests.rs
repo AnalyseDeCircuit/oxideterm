@@ -847,6 +847,11 @@ fn mapped_import_and_restore_report_committed_progress_and_reject_partial_writes
     assert_eq!(preview.sample_rows[0], ["1", ""]);
     std::fs::write(&json, r#"[[3,null],[4,"x"]]"#).unwrap();
     options.create_table = false;
+    assert!(
+        db.import_previewed_file(&json, &preview, &options, |_| {})
+            .is_err()
+    );
+    assert_eq!(page(&db, "order").rows.len(), 2);
     db.import_file(&json, &options, |_| {}).unwrap();
     assert_eq!(
         page(&db, "order").rows[2].as_ref(),
@@ -1002,6 +1007,12 @@ fn search_escapes_like_and_jumps_by_composite_key_or_unshadowed_rowid() {
         assert_eq!(page.rows[0].last().unwrap().display_raw(), r"100%_\");
     }
     assert_eq!(db.search_database_data("100", 1).unwrap().len(), 1);
+    db.execute_sql("CREATE TABLE priority(a,b); INSERT INTO priority VALUES ('x','hit1'),('hit2','hit3'),('hit4','x');").unwrap();
+    let hits = db.search_database_data("hit", 2).unwrap();
+    assert_eq!(
+        hits.iter().map(|h| h.snippet.as_str()).collect::<Vec<_>>(),
+        ["hit2", "hit4"]
+    );
 }
 
 #[test]

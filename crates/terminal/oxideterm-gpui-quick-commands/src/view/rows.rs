@@ -1216,11 +1216,7 @@ impl QuickCommandsView {
                 row.child(self.quick_command_action_button(
                     LucideIcon::ArrowUp,
                     move |this, _event, _window, cx| {
-                        this.state.update(cx, |terminal, _cx| {
-                            terminal
-                                .store
-                                .move_command(&command_id_for_move_up, -1)
-                        });
+                        this.enqueue(Edit::Move(command_id_for_move_up.clone(),-1),cx);
                         cx.stop_propagation();
                         cx.notify();
                     },
@@ -1229,11 +1225,7 @@ impl QuickCommandsView {
                 .child(self.quick_command_action_button(
                     LucideIcon::ArrowDown,
                     move |this, _event, _window, cx| {
-                        this.state.update(cx, |terminal, _cx| {
-                            terminal
-                                .store
-                                .move_command(&command_id_for_move_down, 1)
-                        });
+                        this.enqueue(Edit::Move(command_id_for_move_down.clone(),1),cx);
                         cx.stop_propagation();
                         cx.notify();
                     },
@@ -1242,9 +1234,7 @@ impl QuickCommandsView {
                 .child(self.quick_command_action_button(
                     LucideIcon::Trash2,
                     move |this, _event, _window, cx| {
-                        this.state.update(cx, |terminal, _cx| {
-                            terminal.delete_command(&command_id_for_delete)
-                        });
+                        this.enqueue(Edit::Delete(command_id_for_delete.clone()),cx);
                         cx.stop_propagation();
                         cx.notify();
                     },

@@ -645,6 +645,8 @@ impl NodeAgentIdeFileSystem {
                     &query.root_path,
                     query.case_sensitive,
                     query.max_results,
+                    query.include_hidden,
+                    &paths,
                 )
                 .await
             {

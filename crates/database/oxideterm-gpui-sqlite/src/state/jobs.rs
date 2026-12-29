@@ -558,7 +558,7 @@ impl SqliteWorkbenchEntity {
                     .collect();
                 this.sessions.get_mut(&id).unwrap().import_modal = Some(ImportModalState {
                     path,
-                    preview,
+                    preview: Arc::new(preview),
                     table_field,
                     create_table,
                     mappings,
@@ -610,6 +610,7 @@ impl SqliteWorkbenchEntity {
             batch_size: 500,
         };
         let path = m.path.clone();
+        let preview = m.preview.clone();
         m.running = true;
         m.error = None;
         m.progress = Some(ImportProgress {
@@ -620,7 +621,11 @@ impl SqliteWorkbenchEntity {
         let sender = progress.clone();
         self.submit_result(
             id,
-            move |db| db.import_file(&path, &options, |p| *sender.lock().unwrap() = Some(p)),
+            move |db| {
+                db.import_previewed_file(&path, &preview, &options, |p| {
+                    *sender.lock().unwrap() = Some(p)
+                })
+            },
             |this, id, result, cx| {
                 let s = this.sessions.get_mut(&id).unwrap();
                 match result {
@@ -1304,7 +1309,9 @@ impl SqliteWorkbenchEntity {
         q.result_index = index;
         q.result_mode = QueryResultViewMode::Result;
         q.chart_filter = None;
-        dba::recompute_query_chart(q, &self.env.i18n);
+        q.chart_data = None;
+        q.chart_error = None;
+        q.result = Some(q.results[index].clone());
         s.selected_cell = None;
         self.update_query_grid(id, inner, cx);
     }
@@ -1562,6 +1569,7 @@ impl SqliteWorkbenchEntity {
             return;
         };
         let inner = cell.inner_tab_id;
+        let row = cell.row_index;
         let column = cell.column_name.clone();
         let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
@@ -1606,12 +1614,12 @@ impl SqliteWorkbenchEntity {
                         }) = s.tabs.iter_mut().find(|t| t.id == inner)
                         {
                             table.pending_edits.stage_cell_update(
-                                key,
+                                key.clone(),
                                 column,
                                 SqliteValue::Blob(bytes),
                             );
                             s.selected_cell = None;
-                            this.refresh_table_grid_snapshot(id, inner, cx);
+                            this.refresh_edited_row(id, inner, row, &key, cx);
                         }
                     },
                     cx,

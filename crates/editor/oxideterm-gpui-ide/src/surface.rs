@@ -443,6 +443,7 @@ pub struct IdeSurface {
     tree_scroll_handle: UniformListScrollHandle,
     tab_scroll_handle: ScrollHandle,
     search: ProjectSearchState,
+    search_task: Option<gpui::Task<()>>,
     quick_open: Option<QuickOpenState>,
     quick_index: Option<(IdeLocation, Instant, QuickIndex)>,
     quick_open_focus: Option<EditorTabId>,

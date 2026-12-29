@@ -334,8 +334,9 @@ pub struct CompareModalState {
     pub target_path: Option<PathBuf>,
     pub selected_table: String,
     pub create_if_missing: bool,
-    pub schema_report: Option<sql::SchemaDiffReport>,
-    pub data_report: Option<sql::DataCompareReport>,
+    pub schema_report: Option<Arc<sql::SchemaDiffReport>>,
+    pub data_report: Option<Arc<sql::DataCompareReport>>,
+    pub report_list: gpui::ListState,
     pub transfer_summary: Option<sql::TransferSummary>,
     pub running: bool,
     pub error: Option<String>,
@@ -370,7 +371,7 @@ pub struct DiagnosticsModalState {
 
 pub struct ImportModalState {
     pub path: PathBuf,
-    pub preview: ImportPreview,
+    pub preview: Arc<ImportPreview>,
     pub table_field: Entity<LineField>,
     pub create_table: bool,
     pub mappings: Vec<ImportColumnMapping>,
@@ -457,8 +458,51 @@ pub struct QueryTabState {
     pub show_history: bool,
 }
 
+pub(crate) struct ErScene {
+    pub graph: Arc<sql::ErGraph>,
+    pub by_name: std::collections::HashMap<String, usize>,
+    pub positions: Arc<Vec<(f32, f32)>>,
+    pub endpoints: Arc<Vec<(usize, Option<usize>, usize, Option<usize>)>>,
+}
+
+impl ErScene {
+    pub fn new(graph: sql::ErGraph) -> Self {
+        let by_name = graph
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (n.name.clone(), i))
+            .collect::<std::collections::HashMap<_, _>>();
+        let positions = Arc::new(graph.nodes.iter().map(|n| (n.x, n.y)).collect());
+        let anchor = |i: usize, col: &str| {
+            graph.nodes[i]
+                .columns
+                .iter()
+                .position(|c| c.name.eq_ignore_ascii_case(col))
+        };
+        let endpoints = Arc::new(
+            graph
+                .edges
+                .iter()
+                .filter_map(|e| {
+                    let a = *by_name.get(&e.from_table)?;
+                    let b = *by_name.get(&e.to_table)?;
+                    Some((a, anchor(a, &e.from_column), b, anchor(b, &e.to_column)))
+                })
+                .collect(),
+        );
+        Self {
+            graph: Arc::new(graph),
+            by_name,
+            positions,
+            endpoints,
+        }
+    }
+}
+
 pub struct ErTabState {
-    pub graph: Option<sql::ErGraph>,
+    pub(crate) graph: Option<ErScene>,
+    pub(crate) viewport: std::rc::Rc<std::cell::Cell<(f32, f32)>>,
     pub pan: (f32, f32),
     pub zoom: f32,
     pub selected_table: Option<String>,
@@ -468,6 +512,8 @@ pub struct ErTabState {
 
 pub struct DashboardCardRuntime {
     pub card: sql::BiDashboardCard,
+    pub(crate) cache_bytes: usize,
+    pub(crate) columns: Vec<String>,
     pub result: Option<Arc<SqliteResultSet>>,
     pub data: Option<sql::ChartSeriesData>,
     pub error: Option<String>,

@@ -28,6 +28,30 @@ impl IdeSurface {
 
 impl FileJobs {
     #[cfg(not(target_family = "wasm"))]
+    pub(super) async fn search<T: Send + 'static>(
+        &self,
+        job: impl Future<Output = Result<T, IdeFileError>> + Send + 'static,
+    ) -> Result<T, IdeFileError> {
+        struct CancelSearch(tokio::task::AbortHandle);
+        impl Drop for CancelSearch {
+            fn drop(&mut self) {
+                self.0.abort();
+            }
+        }
+        let job = self.runtime.spawn(job);
+        let _cancel = CancelSearch(job.abort_handle());
+        super::await_ide_backend(job).await
+    }
+
+    #[cfg(target_family = "wasm")]
+    pub(super) async fn search<T>(
+        &self,
+        job: impl Future<Output = Result<T, IdeFileError>>,
+    ) -> Result<T, IdeFileError> {
+        job.await
+    }
+
+    #[cfg(not(target_family = "wasm"))]
     pub(super) async fn run<T: Send + 'static>(
         &self,
         job: impl Future<Output = Result<T, IdeFileError>> + Send + 'static,

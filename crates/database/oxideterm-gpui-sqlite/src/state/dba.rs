@@ -51,6 +51,7 @@ impl SqliteWorkbenchEntity {
     pub fn open_er_tab(&mut self, id: TabId, cx: &mut Context<Self>) {
         let er = ErTabState {
             graph: None,
+            viewport: Default::default(),
             pan: (0., 0.),
             zoom: 1.,
             selected_table: None,
@@ -86,7 +87,7 @@ impl SqliteWorkbenchEntity {
         er.error = None;
         self.submit_result(
             id,
-            |db| db.build_er_graph(),
+            |db| db.build_er_graph().map(ErScene::new),
             move |this, id, result, _| {
                 let Some(InnerTab {
                     kind: InnerTabKind::ErDiagram(er),
@@ -104,7 +105,7 @@ impl SqliteWorkbenchEntity {
                         er.selected_table = er
                             .selected_table
                             .take()
-                            .filter(|name| graph.nodes.iter().any(|n| &n.name == name));
+                            .filter(|name| graph.by_name.contains_key(name));
                         er.graph = Some(graph);
                     }
                     Err(e) => er.error = Some(e),
@@ -116,10 +117,9 @@ impl SqliteWorkbenchEntity {
 
     pub fn move_er_node(&mut self, id: TabId, table: &str, x: f32, y: f32, cx: &mut Context<Self>) {
         if let Some(graph) = self.er_mut(id).and_then(|er| er.graph.as_mut())
-            && let Some(node) = graph.nodes.iter_mut().find(|n| n.name == table)
+            && let Some(&i) = graph.by_name.get(table)
         {
-            node.x = x;
-            node.y = y;
+            Arc::make_mut(&mut graph.positions)[i] = (x, y);
             cx.notify();
         }
     }
@@ -156,10 +156,15 @@ impl SqliteWorkbenchEntity {
 
     pub fn export_er_svg(&mut self, id: TabId, cx: &mut Context<Self>) {
         if let Some(graph) = self.er_mut(id).and_then(|er| er.graph.as_ref()) {
+            let mut output = (*graph.graph).clone();
+            for (node, &(x, y)) in output.nodes.iter_mut().zip(graph.positions.iter()) {
+                node.x = x;
+                node.y = y;
+            }
             cx.emit(SqliteHostRequest::SaveTextFile {
                 tab_id: id,
                 suggested_name: "schema.svg".into(),
-                content: sql::export_er_svg(graph),
+                content: sql::export_er_svg(&output),
             });
         }
     }
@@ -188,9 +193,16 @@ pub(super) fn recompute_query_chart(q: &mut QueryTabState, i18n: &I18n) {
     if let Some((column, value)) = &q.chart_filter
         && let Some(index) = full.columns.iter().position(|c| c == column)
     {
-        let mut page = full.as_ref().clone();
-        page.rows.clear();
-        page.identities.clear();
+        let mut page = SqliteResultSet {
+            rerun_sql: full.rerun_sql.clone(),
+            columns: full.columns.clone(),
+            column_types: full.column_types.clone(),
+            rows: Vec::new(),
+            identities: Vec::new(),
+            total_rows: full.total_rows,
+            duration_ms: full.duration_ms,
+            truncated: full.truncated,
+        };
         for (i, row) in full.rows.iter().enumerate() {
             if row.get(index).is_some_and(|v| v.display_raw() == *value) {
                 page.rows.push(row.clone());
@@ -279,6 +291,7 @@ impl SqliteWorkbenchEntity {
         let old_dim = cfg.dimension_col.clone();
         let old_measure = cfg.measure_col.clone();
         let old_agg = cfg.aggregation;
+        let old_type = cfg.chart_type;
         change(cfg, &result.columns, &mut q.chart_filter);
         if cfg.dimension_col != old_dim {
             q.chart_filter = None;
@@ -299,7 +312,14 @@ impl SqliteWorkbenchEntity {
             );
         }
         let update_grid = old_filter != q.chart_filter;
-        recompute_query_chart(q, &self.env.i18n);
+        if update_grid
+            || cfg.dimension_col != old_dim
+            || cfg.measure_col != old_measure
+            || cfg.aggregation != old_agg
+            || (cfg.chart_type == sql::ChartType::Funnel) != (old_type == sql::ChartType::Funnel)
+        {
+            recompute_query_chart(q, &self.env.i18n);
+        }
         if update_grid {
             s.selected_cell = None;
             self.update_query_grid(id, inner_id, cx);
@@ -435,24 +455,34 @@ fn dashboard_query(
         .ok_or_else(|| anyhow::anyhow!("sqlite.work.empty"))
 }
 
+fn chart_bytes(result: &SqliteResultSet) -> usize {
+    result
+        .rows
+        .iter()
+        .map(|row| {
+            row.len() * std::mem::size_of::<SqliteValue>()
+                + row
+                    .iter()
+                    .map(|v| match v {
+                        SqliteValue::Blob(b) => b.capacity(),
+                        SqliteValue::Text(s) => s.capacity(),
+                        _ => 0,
+                    })
+                    .sum::<usize>()
+        })
+        .sum()
+}
+
 impl DashboardTabState {
-    fn recompute(&mut self, i18n: &I18n) {
+    fn bound_cache(&mut self) {
+        // Keep rendered series independently of the bounded raw results.
+        let mut room = 64 * 1024 * 1024;
         for card in &mut self.cards {
-            let Some(result) = &card.result else { continue };
-            let filter = self
-                .cross_filter
-                .as_ref()
-                .filter(|(col, _)| result.columns.contains(col))
-                .map(|(col, value)| (col.as_str(), value.as_str()));
-            match sql::compute_chart_data(result, &card.card.config, filter) {
-                Ok(data) => {
-                    card.data = Some(data);
-                    card.error = None;
-                }
-                Err(e) => {
-                    card.data = None;
-                    card.error = Some(failure(e, i18n));
-                }
+            if card.cache_bytes > room {
+                card.result = None;
+                card.cache_bytes = 0;
+            } else {
+                room -= card.cache_bytes;
             }
         }
     }
@@ -512,9 +542,9 @@ impl SqliteWorkbenchEntity {
             });
             return;
         }
-        if let Some(dash) = self.sessions.get_mut(&id).and_then(|s| {
+        if let Some((inner, dash)) = self.sessions.get_mut(&id).and_then(|s| {
             s.tabs.iter_mut().find_map(|t| match &mut t.kind {
-                InnerTabKind::Dashboard(dash) => Some(dash),
+                InnerTabKind::Dashboard(dash) => Some((t.id, dash)),
                 _ => None,
             })
         }) {
@@ -522,13 +552,15 @@ impl SqliteWorkbenchEntity {
                 0,
                 DashboardCardRuntime {
                     card,
+                    columns: result.columns.clone(),
+                    cache_bytes: 0,
                     result: Some(result),
                     data: None,
                     error: None,
-                    loading: false,
+                    loading: true,
                 },
             );
-            dash.recompute(&self.env.i18n);
+            self.next_dashboard_card(id, inner, cx);
         }
         cx.emit(SqliteHostRequest::Notify {
             message: self.env.i18n.t("sqlite.chart.pinned"),
@@ -568,6 +600,8 @@ impl SqliteWorkbenchEntity {
             .into_iter()
             .map(|card| DashboardCardRuntime {
                 card: card.clone(),
+                columns: Vec::new(),
+                cache_bytes: 0,
                 result: None,
                 data: None,
                 error: None,
@@ -579,44 +613,104 @@ impl SqliteWorkbenchEntity {
             cx.notify();
             return;
         }
+        self.next_dashboard_card(id, inner, cx);
+    }
+
+    fn next_dashboard_card(&mut self, id: TabId, inner: u64, cx: &mut Context<Self>) {
+        let Some(InnerTab {
+            kind: InnerTabKind::Dashboard(dash),
+            ..
+        }) = self
+            .sessions
+            .get_mut(&id)
+            .and_then(|s| s.tabs.iter_mut().find(|t| t.id == inner))
+        else {
+            return;
+        };
+        let Some(index) = dash.cards.iter().position(|c| c.loading) else {
+            dash.loading = false;
+            return;
+        };
         dash.loading = true;
-        let cards = dash
-            .cards
-            .iter()
-            .map(|c| c.card.clone())
-            .collect::<Vec<_>>();
+        let card = dash.cards[index].card.clone();
+        let cached = dash.cards[index].result.clone();
+        let filter = dash.cross_filter.clone();
+        let requested = filter.clone();
         let i18n = self.env.i18n.clone();
         self.submit_result(
             id,
             move |db| {
-                Ok(cards
-                    .iter()
-                    .map(|card| dashboard_query(db, card).map_err(|e| failure(e, &i18n)))
-                    .collect::<Vec<_>>())
+                let result = match cached {
+                    Some(result) => Ok(result),
+                    None => dashboard_query(db, &card),
+                };
+                Ok(result
+                    .map(|page| {
+                        let active = filter
+                            .as_ref()
+                            .filter(|(col, _)| page.columns.contains(col))
+                            .map(|(c, v)| (c.as_str(), v.as_str()));
+                        let series = sql::compute_chart_data(&page, &card.config, active)
+                            .map_err(|e| failure(e, &i18n));
+                        (chart_bytes(&page), page, series)
+                    })
+                    .map_err(|e| failure(e, &i18n)))
             },
-            move |this, id, results, _| {
+            move |this, id, response, cx| {
+                let Some(s) = this.sessions.get_mut(&id) else {
+                    return;
+                };
+                let stopped = s.stopped;
                 let Some(InnerTab {
                     kind: InnerTabKind::Dashboard(dash),
                     ..
-                }) = this
-                    .sessions
-                    .get_mut(&id)
-                    .and_then(|s| s.tabs.iter_mut().find(|t| t.id == inner))
+                }) = s.tabs.iter_mut().find(|t| t.id == inner)
                 else {
                     return;
                 };
-                dash.loading = false;
-                for (i, card) in dash.cards.iter_mut().enumerate() {
-                    card.loading = false;
-                    match &results {
-                        Ok(rows) => match &rows[i] {
-                            Ok(page) => card.result = Some(page.clone()),
-                            Err(e) => card.error = Some(e.clone()),
-                        },
-                        Err(e) => card.error = Some(e.clone()),
+                if stopped || response.is_err() {
+                    let message = response
+                        .err()
+                        .unwrap_or_else(|| this.env.i18n.t("sqlite.work.stopped"));
+                    for c in dash.cards.iter_mut().filter(|c| c.loading) {
+                        c.error = Some(message.clone());
+                        c.loading = false;
+                        c.data = None;
+                    }
+                    dash.loading = false;
+                    return;
+                }
+                let runtime = &mut dash.cards[index];
+                runtime.loading = false;
+                match response.flatten() {
+                    Ok((bytes, page, series)) => {
+                        runtime.columns = page.columns.clone();
+                        runtime.cache_bytes = bytes;
+                        runtime.result = Some(page);
+                        let relevant = |f: &Option<(String, String)>| {
+                            f.as_ref()
+                                .is_some_and(|(col, _)| runtime.columns.contains(col))
+                        };
+                        runtime.loading = requested != dash.cross_filter
+                            && (relevant(&requested) || relevant(&dash.cross_filter));
+                        match series {
+                            Ok(series) => {
+                                runtime.error = None;
+                                runtime.data = Some(series);
+                            }
+                            Err(message) => {
+                                runtime.error = Some(message);
+                                runtime.data = None;
+                            }
+                        }
+                    }
+                    Err(message) => {
+                        runtime.error = Some(message);
+                        runtime.data = None;
                     }
                 }
-                dash.recompute(&this.env.i18n);
+                dash.bound_cache();
+                this.next_dashboard_card(id, inner, cx);
             },
             cx,
         );
@@ -672,20 +766,31 @@ impl SqliteWorkbenchEntity {
         filter: Option<(String, String)>,
         cx: &mut Context<Self>,
     ) {
+        let Some(s) = self.sessions.get_mut(&id) else {
+            return;
+        };
+        let busy = s.busy.is_some();
         if let Some(InnerTab {
+            id: inner,
             kind: InnerTabKind::Dashboard(dash),
             ..
-        }) = self
-            .sessions
-            .get_mut(&id)
-            .and_then(SqliteTabSession::active_tab_mut)
+        }) = s.active_tab_mut()
         {
-            dash.cross_filter = if dash.cross_filter == filter {
-                None
-            } else {
-                filter
-            };
-            dash.recompute(&self.env.i18n);
+            if busy && !dash.loading {
+                return;
+            }
+            let inner = *inner;
+            let old = dash.cross_filter.take();
+            dash.cross_filter = if old == filter { None } else { filter };
+            for card in &mut dash.cards {
+                card.loading |= old
+                    .iter()
+                    .chain(&dash.cross_filter)
+                    .any(|(name, _)| card.columns.contains(name));
+            }
+            if !dash.loading {
+                self.next_dashboard_card(id, inner, cx);
+            }
             cx.notify();
         }
     }
@@ -886,6 +991,20 @@ impl CompareModalState {
         self.error = None;
     }
 
+    pub(crate) fn has_sql(&self) -> bool {
+        match self.mode {
+            CompareModalMode::SchemaDiff => self
+                .schema_report
+                .as_ref()
+                .is_some_and(|report| report.items.iter().any(|item| item.migration_sql.is_some())),
+            CompareModalMode::DataCompare => self
+                .data_report
+                .as_ref()
+                .is_some_and(|report| !report.entries.is_empty()),
+            CompareModalMode::Transfer => false,
+        }
+    }
+
     pub(crate) fn sql(&self) -> Option<String> {
         let statements: Vec<_> = match self.mode {
             CompareModalMode::SchemaDiff => self
@@ -931,6 +1050,7 @@ impl SqliteWorkbenchEntity {
                 create_if_missing: true,
                 schema_report: None,
                 data_report: None,
+                report_list: gpui::ListState::new(0, gpui::ListAlignment::Top, gpui::px(200.)),
                 transfer_summary: None,
                 running: false,
                 error: None,
@@ -1085,8 +1205,14 @@ impl SqliteWorkbenchEntity {
                 };
                 m.running = false;
                 match result {
-                    Ok(CompareResult::Schema(report)) => m.schema_report = Some(report),
-                    Ok(CompareResult::Data(report)) => m.data_report = Some(report),
+                    Ok(CompareResult::Schema(report)) => {
+                        m.report_list.reset(report.items.len());
+                        m.schema_report = Some(Arc::new(report));
+                    }
+                    Ok(CompareResult::Data(report)) => {
+                        m.report_list.reset(report.entries.len() + 1);
+                        m.data_report = Some(Arc::new(report));
+                    }
                     Ok(CompareResult::Transfer(summary)) => m.transfer_summary = Some(summary),
                     Ok(CompareResult::Applied) => {
                         m.clear_reports();

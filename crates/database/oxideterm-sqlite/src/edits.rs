@@ -82,6 +82,15 @@ impl PendingEditBatch {
     pub fn clear(&mut self) {
         *self = Self::default();
     }
+    pub fn grid_edit(&self, key: &RowIdentity) -> Option<(bool, &BTreeMap<String, SqliteValue>)> {
+        let row = self
+            .current
+            .rows
+            .iter()
+            .find(|r| r.identity.same_key(key))?;
+        Some((row.delete, &row.changes))
+    }
+
     /// Borrow the changes once per grid row, without copying keys or BLOB payloads.
     pub fn grid_lookup<'a>(
         &'a self,

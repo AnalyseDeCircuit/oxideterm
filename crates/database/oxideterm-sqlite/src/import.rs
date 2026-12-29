@@ -31,6 +31,7 @@ pub struct ImportPreview {
     pub format: ImportFormat,
     pub headers: Vec<String>,
     pub sample_rows: Vec<Vec<String>>,
+    stamp: (u64, Option<std::time::SystemTime>),
     pub total_rows: usize,
 }
 
@@ -90,70 +91,100 @@ fn display(value: &Value) -> String {
     }
 }
 
-#[derive(Default)]
-struct Data {
+struct Data<'a> {
     headers: Vec<String>,
-    rows: Vec<Vec<Value>>,
+    total: usize,
+    consume: &'a mut dyn FnMut(Vec<Value>) -> Result<()>,
 }
 
-impl Data {
-    fn push_record(&mut self, row: Vec<Value>) -> Result<()> {
+impl Data<'_> {
+    fn emit(&mut self, row: Vec<Value>) -> Result<()> {
         ensure!(
-            row.len() <= MAX_COLUMNS && self.rows.len() < MAX_ROWS,
+            row.len() <= self.headers.len() && self.headers.len() <= MAX_COLUMNS,
+            "sqlite.work.conflict"
+        );
+        self.total += 1;
+        ensure!(
+            self.total <= MAX_ROWS && self.total * self.headers.len() <= MAX_CELLS,
             "sqlite.work.limit"
         );
+        (self.consume)(row)
+    }
+
+    fn push_record(&mut self, row: Vec<Value>) -> Result<()> {
+        ensure!(row.len() <= MAX_COLUMNS, "sqlite.work.limit");
         if self.headers.is_empty() {
             self.headers = row.iter().map(display).collect();
+            Ok(())
         } else {
-            ensure!(row.len() <= self.headers.len(), "sqlite.work.conflict");
-            ensure!(
-                (self.rows.len() + 1) * self.headers.len() <= MAX_CELLS,
-                "sqlite.work.limit"
-            );
-            self.rows.push(row);
+            self.emit(row)
         }
-        Ok(())
-    }
-
-    fn load(path: &Path) -> Result<(ImportFormat, Self)> {
-        let format = detect_import_format(path).context("Unsupported import format")?;
-        let file = File::open(path)?;
-        ensure!(
-            file.metadata()?.len() <= MAX_BYTES as u64,
-            "sqlite.work.limit"
-        );
-        let data = match format {
-            ImportFormat::Csv => csv(utf8(&read_bounded(file)?)?)?,
-            ImportFormat::Json => json(utf8(&read_bounded(file)?)?)?,
-            ImportFormat::Xlsx => xlsx(file)?,
-        };
-        ensure!(!data.headers.is_empty(), "sqlite.work.empty");
-        Ok((format, data))
     }
 }
 
-pub fn preview_import_file(path: &Path) -> Result<ImportPreview> {
-    let (format, data) = Data::load(path)?;
-    let sample_rows = data
-        .rows
-        .iter()
-        .take(SAMPLE_ROWS)
-        .map(|row| {
-            let mut cells: Vec<_> = row.iter().map(display).collect();
-            cells.resize(data.headers.len(), String::new());
-            cells
-        })
-        .collect();
+fn scan(
+    path: &Path,
+    expected: Option<&ImportPreview>,
+    mut consume: impl FnMut(Vec<Value>) -> Result<()>,
+) -> Result<ImportPreview> {
+    let format = detect_import_format(path).context("Unsupported import format")?;
+    let file = File::open(path)?;
+    let meta = file.metadata()?;
+    let stamp = (meta.len(), meta.modified().ok());
+    ensure!(stamp.0 <= MAX_BYTES as u64, "sqlite.work.limit");
+    if let Some(old) = expected {
+        ensure!(
+            old.stamp == stamp && old.format == format,
+            "sqlite.work.conflict"
+        );
+    }
+    let mut data = Data {
+        headers: Vec::new(),
+        total: 0,
+        consume: &mut consume,
+    };
+    match format {
+        ImportFormat::Csv => csv(utf8(&read_bounded(file)?)?, &mut data)?,
+        ImportFormat::Json => json(utf8(&read_bounded(file)?)?, &mut data)?,
+        ImportFormat::Xlsx => xlsx(file, &mut data)?,
+    }
+    let meta = path.metadata()?;
+    ensure!(
+        stamp == (meta.len(), meta.modified().ok()),
+        "sqlite.work.conflict"
+    );
+    ensure!(!data.headers.is_empty(), "sqlite.work.empty");
+    if let Some(old) = expected {
+        ensure!(
+            old.headers == data.headers && old.total_rows == data.total,
+            "sqlite.work.conflict"
+        );
+    }
     Ok(ImportPreview {
         format,
         headers: data.headers,
-        sample_rows,
-        total_rows: data.rows.len(),
+        total_rows: data.total,
+        stamp,
+        sample_rows: Vec::new(),
     })
 }
 
-fn csv(input: &str) -> Result<Data> {
-    let mut data = Data::default();
+pub fn preview_import_file(path: &Path) -> Result<ImportPreview> {
+    let mut sample = Vec::new();
+    let mut preview = scan(path, None, |row| {
+        if sample.len() < SAMPLE_ROWS {
+            sample.push(row.iter().map(display).collect::<Vec<_>>());
+        }
+        Ok(())
+    })?;
+    for row in &mut sample {
+        row.resize(preview.headers.len(), String::new());
+    }
+    preview.sample_rows = sample;
+    Ok(preview)
+}
+
+fn csv(input: &str, data: &mut Data<'_>) -> Result<()> {
     let mut chars = input.chars().peekable();
     let mut row = Vec::new();
     while chars.peek().is_some() || !row.is_empty() {
@@ -184,10 +215,10 @@ fn csv(input: &str) -> Result<Data> {
         }
         data.push_record(std::mem::take(&mut row))?;
     }
-    Ok(data)
+    Ok(())
 }
 
-fn xlsx(file: File) -> Result<Data> {
+fn xlsx(file: File, data: &mut Data<'_>) -> Result<()> {
     let mut zip = zip::ZipArchive::new(file)?;
     let mut shared = Vec::new();
     match zip.by_name("xl/sharedStrings.xml") {
@@ -199,9 +230,7 @@ fn xlsx(file: File) -> Result<Data> {
         Err(err) => return Err(err.into()),
     }
     let sheet = read_bounded(zip.by_name("xl/worksheets/sheet1.xml")?)?;
-    let mut data = Data::default();
-    read_sheet_xml(&sheet, &mut shared, Some(&mut data))?;
-    Ok(data)
+    read_sheet_xml(&sheet, &mut shared, Some(data))
 }
 
 fn cell_column(reference: &[u8]) -> Result<usize> {
@@ -217,7 +246,7 @@ fn cell_column(reference: &[u8]) -> Result<usize> {
 fn read_sheet_xml(
     bytes: &[u8],
     shared: &mut Vec<String>,
-    mut data: Option<&mut Data>,
+    mut data: Option<&mut Data<'_>>,
 ) -> Result<()> {
     let mut reader = quick_xml::Reader::from_reader(bytes);
     reader.config_mut().expand_empty_elements = true;
@@ -339,13 +368,23 @@ impl SqliteDatabase {
         &mut self,
         path: &Path,
         options: &ImportOptions,
+        on_progress: impl FnMut(ImportProgress),
+    ) -> Result<ImportSummary> {
+        self.require_idle_writer()?;
+        self.import_previewed_file(path, &preview_import_file(path)?, options, on_progress)
+    }
+
+    pub fn import_previewed_file(
+        &mut self,
+        path: &Path,
+        data: &ImportPreview,
+        options: &ImportOptions,
         mut on_progress: impl FnMut(ImportProgress),
     ) -> Result<ImportSummary> {
         self.require_idle_writer()?;
         ident(&options.table)?;
         let table = qualified(&options.table);
-        let (_, data) = Data::load(path)?;
-        let total = data.rows.len();
+        let total = data.total_rows;
         let defaults;
         let mappings = if options.mappings.is_empty() {
             defaults = data
@@ -386,24 +425,23 @@ impl SqliteDatabase {
         let mut summary = ImportSummary::default();
         let mut insert = tx.prepare(&sql)?;
         let mut processed = 0;
-        for batch in data.rows.chunks(options.batch_size.max(1)) {
-            for row in batch {
-                ensure!(!cancel.load(Ordering::Acquire), "sqlite.work.stopped");
-                let params = mappings
-                    .iter()
-                    .map(|m| row.get(m.source_index).unwrap_or(&Value::Null));
-                let changes = insert.execute(params_from_iter(params))?;
-                if changes == 0 {
-                    summary.skipped += 1;
-                } else {
-                    summary.inserted += 1;
-                }
+        scan(path, Some(data), |row| {
+            ensure!(!cancel.load(Ordering::Acquire), "sqlite.work.stopped");
+            let params = mappings
+                .iter()
+                .map(|m| row.get(m.source_index).unwrap_or(&Value::Null));
+            let changes = insert.execute(params_from_iter(params))?;
+            if changes == 0 {
+                summary.skipped += 1;
+            } else {
+                summary.inserted += 1;
             }
-            processed += batch.len();
-            if processed < total {
+            processed += 1;
+            if processed < total && processed.is_multiple_of(options.batch_size.max(1)) {
                 on_progress(ImportProgress { processed, total });
             }
-        }
+            Ok(())
+        })?;
         drop(insert);
         ensure!(!cancel.load(Ordering::Acquire), "sqlite.work.stopped");
         tx.commit()?;
@@ -435,7 +473,7 @@ fn json_cell(v: &serde_json::Value) -> Value {
     }
 }
 
-fn json(input: &str) -> Result<Data> {
+fn json(input: &str, data: &mut Data<'_>) -> Result<()> {
     // Bound allocation for densely packed arrays before building a JSON tree.
     let mut quoted = false;
     let mut escaped = false;
@@ -452,46 +490,58 @@ fn json(input: &str) -> Result<Data> {
             ensure!(nodes <= MAX_CELLS + MAX_ROWS, "sqlite.work.limit");
         }
     }
-    let rows: Vec<serde_json::Value> = serde_json::from_str(input)?;
-    ensure!(rows.len() <= MAX_ROWS, "sqlite.work.limit");
-    let mut data = Data::default();
-    if rows.first().is_some_and(|row| row.is_object()) {
-        let mut positions = HashMap::<&str, usize>::new();
-        for row in &rows {
-            for name in row.as_object().context("Expected JSON object")?.keys() {
-                if !positions.contains_key(name.as_str()) {
-                    ensure!(positions.len() < MAX_COLUMNS, "sqlite.work.limit");
-                    positions.insert(name.as_str(), data.headers.len());
-                    data.headers.push(name.clone());
-                }
-            }
+    // Discover new fields in encounter order. A missing suffix is NULL,
+    // including rows consumed before a later object introduced a column.
+    struct Rows<'a, 'b>(&'a mut Data<'b>);
+    impl<'de> serde::de::Visitor<'de> for Rows<'_, '_> {
+        type Value = ();
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("an array of records")
         }
-        ensure!(
-            data.headers.len() * rows.len() <= MAX_CELLS,
-            "sqlite.work.limit"
-        );
-        for row in &rows {
-            let mut cells = vec![Value::Null; data.headers.len()];
-            for (name, v) in row.as_object().context("Expected JSON object")? {
-                cells[positions[name.as_str()]] = json_cell(v);
+        fn visit_seq<S: serde::de::SeqAccess<'de>>(
+            self,
+            mut seq: S,
+        ) -> std::result::Result<Self::Value, S::Error> {
+            let data = self.0;
+            let mut objects = None;
+            let mut positions = HashMap::<String, usize>::new();
+            while let Some(row) = seq.next_element::<serde_json::Value>()? {
+                let result = (|| -> Result<()> {
+                    let cells = if *objects.get_or_insert(row.is_object()) {
+                        let object = row.as_object().context("Expected JSON object")?;
+                        let mut cells = vec![Value::Null; data.headers.len()];
+                        for (name, v) in object {
+                            let index = if let Some(&index) = positions.get(name) {
+                                index
+                            } else {
+                                let i = data.headers.len();
+                                ensure!(i < MAX_COLUMNS, "sqlite.work.limit");
+                                positions.insert(name.clone(), i);
+                                data.headers.push(name.clone());
+                                cells.push(Value::Null);
+                                i
+                            };
+                            cells[index] = json_cell(v);
+                        }
+                        cells
+                    } else {
+                        let array = row.as_array().context("Expected JSON array")?;
+                        ensure!(array.len() <= MAX_COLUMNS, "sqlite.work.limit");
+                        while data.headers.len() < array.len() {
+                            data.headers
+                                .push(format!("column{}", data.headers.len() + 1));
+                        }
+                        array.iter().map(json_cell).collect()
+                    };
+                    data.emit(cells)
+                })();
+                result.map_err(serde::de::Error::custom)?;
             }
-            data.rows.push(cells);
+            Ok(())
         }
-    } else {
-        // Arrays have no field names. Never discard their first data row.
-        for row in rows {
-            let cells = row.as_array().context("Expected JSON array")?;
-            ensure!(cells.len() <= MAX_COLUMNS, "sqlite.work.limit");
-            while data.headers.len() < cells.len() {
-                data.headers
-                    .push(format!("column{}", data.headers.len() + 1));
-            }
-            data.rows.push(cells.iter().map(json_cell).collect());
-        }
-        ensure!(
-            data.headers.len() * data.rows.len() <= MAX_CELLS,
-            "sqlite.work.limit"
-        );
     }
-    Ok(data)
+    let mut parser = serde_json::Deserializer::from_str(input);
+    serde::Deserializer::deserialize_seq(&mut parser, Rows(data))?;
+    parser.end()?;
+    Ok(())
 }

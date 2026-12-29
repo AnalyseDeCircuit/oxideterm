@@ -14,8 +14,15 @@ use std::{cell::RefCell, sync::Arc};
 #[derive(Default)]
 struct MetadataCache {
     version: i64,
+    catalog: Option<SchemaIndex>,
     structures: HashMap<String, Arc<SqliteTableStructure>>,
     count: Option<(String, (i64, u64), u64)>,
+}
+
+#[derive(Default)]
+struct SchemaIndex {
+    tables: HashMap<String, (bool, bool, String)>,
+    index_ddl: HashMap<String, String>,
 }
 
 const DEFAULT_BUSY_TIMEOUT_MS: u64 = 5_000;
@@ -398,10 +405,52 @@ impl SqliteDatabase {
                 return Ok(found.clone());
             }
         }
-        let (kind, without_rowid, ddl): (String, bool, String) = self.conn.query_row(
-            "SELECT p.type,p.wr,coalesce(m.sql,'') FROM pragma_table_list p JOIN main.sqlite_schema m ON m.name=p.name WHERE p.schema='main' AND p.name=?1 AND m.type IN ('table','view')",
-            [name], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?;
-        let is_view = kind != "table";
+        if self.cache.borrow().catalog.is_none() {
+            // Joining the table-valued pragma once per name enumerates the whole
+            // schema each time. Build both indexes in a single read snapshot.
+            let snapshot = self
+                .conn
+                .is_autocommit()
+                .then(|| self.conn.unchecked_transaction())
+                .transpose()?;
+            let mut catalog = SchemaIndex::default();
+            let mut objects = self.conn.prepare("SELECT type,name,sql FROM main.sqlite_schema WHERE type IN ('table','view','index')")?;
+            let mut rows = objects.query([])?;
+            while let Some(row) = rows.next()? {
+                let kind: String = row.get(0)?;
+                let name: String = row.get(1)?;
+                let sql: Option<String> = row.get(2)?;
+                if kind == "index" {
+                    if let Some(sql) = sql {
+                        catalog.index_ddl.insert(name, sql);
+                    }
+                } else {
+                    catalog
+                        .tables
+                        .insert(name, (kind == "view", false, sql.unwrap_or_default()));
+                }
+            }
+            let mut tables = self
+                .conn
+                .prepare("SELECT name,type,wr FROM pragma_table_list WHERE schema='main'")?;
+            let mut rows = tables.query([])?;
+            while let Some(row) = rows.next()? {
+                if let Some(entry) = catalog.tables.get_mut(&row.get::<_, String>(0)?) {
+                    entry.0 = row.get::<_, String>(1)? != "table";
+                    entry.1 = row.get(2)?;
+                }
+            }
+            self.cache.borrow_mut().catalog = Some(catalog);
+            drop(snapshot);
+        }
+        let (is_view, without_rowid, ddl) = self
+            .cache
+            .borrow()
+            .catalog
+            .as_ref()
+            .and_then(|c| c.tables.get(name))
+            .cloned()
+            .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
         let foreign_keys = if is_view {
             Vec::new()
         } else {
@@ -525,11 +574,13 @@ impl SqliteDatabase {
                     .collect::<std::result::Result<Vec<_>, _>>()
             })?;
             // WITHOUT ROWID primary indexes exist in index_list but not sqlite_schema.
-            let ddl: Option<String> = self.conn.query_row(
-                "SELECT (SELECT sql FROM main.sqlite_master WHERE type = 'index' AND name = ?1)",
-                [&index_name],
-                |r| r.get(0),
-            )?;
+            let ddl = self
+                .cache
+                .borrow()
+                .catalog
+                .as_ref()
+                .and_then(|c| c.index_ddl.get(&index_name))
+                .cloned();
             out.push(SqliteIndexInfo {
                 name: index_name,
                 unique,

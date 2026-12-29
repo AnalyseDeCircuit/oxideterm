@@ -441,14 +441,10 @@ impl WorkspaceApp {
         &mut self,
         cx: &mut Context<Self>,
     ) -> bool {
-        let changed = self.terminal.update(cx, |terminal, _cx| {
-            terminal.quick_commands.confirm_category_delete()
-        });
-        if changed {
-            self.check_quick_bar_category(cx);
-            self.notify_quick_commands_views(cx);
-        }
-        changed
+        let manager = self.quick_commands_views(cx).manager.clone();
+        manager.update(cx, |manager, cx| {
+            manager.confirm_quick_command_category_delete(cx)
+        })
     }
 
     pub(in crate::workspace) fn finish_terminal_quick_command_execution(
@@ -609,11 +605,10 @@ impl WorkspaceApp {
                     QuickCommandInput::CategoryName | QuickCommandInput::CategoryColor
                 ) =>
             {
-                if self.terminal.update(cx, |terminal, _cx| {
-                    terminal.quick_commands.save_category_editor()
-                }) {
-                    self.notify_quick_commands_views(cx);
-                }
+                let manager = self.quick_commands_views(cx).manager.clone();
+                manager.update(cx, |manager, cx| {
+                    manager.save_quick_command_category_editor(cx)
+                });
             }
             "enter"
                 if matches!(

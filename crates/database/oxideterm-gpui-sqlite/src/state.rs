@@ -1009,6 +1009,12 @@ impl SqliteWorkbenchEntity {
         {
             session.selected_cell = None;
             query.result_mode = mode;
+            if mode == QueryResultViewMode::Chart
+                && query.chart_data.is_none()
+                && query.chart_error.is_none()
+            {
+                dba::recompute_query_chart(query, &self.env.i18n);
+            }
             cx.notify();
         }
     }
@@ -1584,13 +1590,14 @@ impl SqliteWorkbenchEntity {
             }
         };
         let inner_id = sel.inner_tab_id;
+        let row_index = sel.row_index;
         if let Some(InnerTab {
             kind: InnerTabKind::Table(table),
             ..
         }) = session.tabs.iter_mut().find(|t| t.id == inner_id)
         {
             table.pending_edits.stage_cell_update(
-                identity,
+                identity.clone(),
                 sel.column_name.clone(),
                 new_value.clone(),
             );
@@ -1602,7 +1609,7 @@ impl SqliteWorkbenchEntity {
                     .inspector_edit_field
                     .update(cx, |field, cx| field.sync_value(&raw, cx));
             }
-            self.refresh_table_grid_snapshot(tab_id, inner_id, cx);
+            self.refresh_edited_row(tab_id, inner_id, row_index, &identity, cx);
         }
     }
 
@@ -1626,8 +1633,8 @@ impl SqliteWorkbenchEntity {
             .as_ref()
             .filter(|sel| sel.inner_tab_id == inner_id)
             .filter(|sel| sel.editable && session.active_inner_tab == Some(inner_id))
-            .and_then(|sel| sel.identity.clone());
-        let Some(rowid) = rowid else {
+            .and_then(|sel| sel.identity.clone().map(|key| (sel.row_index, key)));
+        let Some((row_index, rowid)) = rowid else {
             return;
         };
         if let Some(InnerTab {
@@ -1635,9 +1642,36 @@ impl SqliteWorkbenchEntity {
             ..
         }) = session.tabs.iter_mut().find(|t| t.id == inner_id)
         {
-            table.pending_edits.toggle_delete_row(rowid);
-            self.refresh_table_grid_snapshot(tab_id, inner_id, cx);
+            table.pending_edits.toggle_delete_row(rowid.clone());
+            self.refresh_edited_row(tab_id, inner_id, row_index, &rowid, cx);
         }
+    }
+
+    fn refresh_edited_row(
+        &mut self,
+        id: TabId,
+        inner: u64,
+        row: usize,
+        expected: &Arc<oxideterm_sqlite::RowIdentity>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(table) = self.table_mut(id, inner)
+            && let Some(result) = &table.result
+            && let (Some(values), Some(Some(key))) =
+                (result.rows.get(row), result.identities.get(row))
+            && Arc::ptr_eq(key, expected)
+        {
+            let edit = table.pending_edits.grid_edit(key);
+            let cells = crate::convert::grid_row(result, values, edit);
+            if table
+                .data_grid
+                .update(cx, |grid, cx| grid.replace_row(row, cells, cx))
+            {
+                cx.notify();
+                return;
+            }
+        }
+        self.refresh_table_grid_snapshot(id, inner, cx);
     }
 
     pub fn toggle_sql_preview(&mut self, tab_id: TabId, inner_id: u64, cx: &mut Context<Self>) {

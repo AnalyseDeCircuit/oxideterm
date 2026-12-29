@@ -345,19 +345,58 @@ pub fn compare_table_data(
         let keys = a.key_projection();
         let prefix = keys.len();
         let key_sql = keys.join(", ");
+        let projection = if forward {
+            format!("{key_sql}, {fields}")
+        } else {
+            key_sql.clone()
+        };
+        let peer_fields = if forward { fields.as_str() } else { "1" };
+        let prepare = |columns: &[String]| {
+            let predicate = columns
+                .iter()
+                .map(|k| format!("{k} = ?"))
+                .collect::<Vec<_>>()
+                .join(" AND ");
+            peer.conn().prepare(&format!(
+                "SELECT {peer_fields} FROM {name} WHERE {predicate}"
+            ))
+        };
+        let primary = a.key_columns.len();
+        let mut primary_lookup = (primary > 0)
+            .then(|| prepare(&keys[..primary]))
+            .transpose()?;
+        let mut rowid_lookup = a
+            .rowid_alias
+            .as_ref()
+            .map(|_| prepare(&keys[primary..]))
+            .transpose()?;
         let mut scan = db.conn().prepare(&format!(
-            "SELECT {key_sql}, {fields} FROM {name} ORDER BY {key_sql} LIMIT {limit}"
+            "SELECT {projection} FROM {name} ORDER BY {key_sql} LIMIT {limit}"
         ))?;
         let mut rows = scan.query([])?;
         while let Some(row) = rows.next()? {
             running(db, peer)?;
-            let keys = a.row_keys(row)?;
-            ensure!(!keys.is_empty(), "sqlite.work.conflict");
-            let key_label = predicate(&keys);
-            let mut lookup = peer
-                .conn()
-                .prepare(&format!("SELECT {fields} FROM {name} WHERE {key_label}"))?;
-            let mut found = lookup.query([])?;
+            let mut use_primary = primary > 0;
+            for i in 0..primary {
+                if row.get_ref(i)? == rusqlite::types::ValueRef::Null {
+                    use_primary = false;
+                    break;
+                }
+            }
+            let (lookup, range) = if use_primary {
+                (primary_lookup.as_mut(), 0..primary)
+            } else {
+                (rowid_lookup.as_mut(), primary..prefix)
+            };
+            let lookup = lookup.context("sqlite.work.conflict")?;
+            for (param, column) in range.enumerate() {
+                lookup.raw_bind_parameter(
+                    param + 1,
+                    rusqlite::types::ToSqlOutput::Borrowed(row.get_ref(column)?),
+                )?;
+            }
+            let mut found = lookup.raw_query();
+            let key_label;
             let matching = found.next()?;
             let mut changed_columns = Vec::new();
             let (kind, sync_sql) = if !forward {
@@ -365,6 +404,7 @@ pub fn compare_table_data(
                     continue;
                 }
                 report.only_in_target += 1;
+                key_label = predicate(&a.row_keys(row)?);
                 (
                     RowDiffKind::OnlyInTarget,
                     format!("DELETE FROM {name} WHERE {key_label};"),
@@ -387,14 +427,18 @@ pub fn compare_table_data(
                     continue;
                 }
                 report.modified += 1;
+                key_label = predicate(&a.row_keys(row)?);
                 (
                     RowDiffKind::Modified,
                     format!(
-                        "UPDATE {name} SET {} WHERE {key_label};",
-                        assignments.join(", ")
+                        "UPDATE {name} SET {} WHERE {};",
+                        assignments.join(", "),
+                        key_label
                     ),
                 )
             } else {
+                let keys = a.row_keys(row)?;
+                key_label = predicate(&keys);
                 let mut insert_cols = cols.clone();
                 let mut values = Vec::new();
                 if let Some(alias) = &a.rowid_alias

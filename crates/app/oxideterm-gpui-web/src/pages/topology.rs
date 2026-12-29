@@ -29,7 +29,7 @@ impl Workspace {
         let owner = cx.weak_entity();
         let frame_owner = owner.clone();
         let bindings = CanvasViewBindings {
-            frame: Rc::new(move |cx| {
+            frame: Rc::new(move |cx, _| {
                 let workspace = frame_owner.upgrade()?;
                 Some(workspace.read(cx).canvas_frame(cx))
             }),

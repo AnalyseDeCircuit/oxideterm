@@ -144,6 +144,28 @@ impl DataGridView {
         cx.notify();
     }
 
+    /// Patch content only. Shared snapshots and schema changes must be
+    /// published as a new definition so other consumers keep their snapshot.
+    pub fn replace_row(
+        &mut self,
+        index: usize,
+        cells: Vec<crate::DataGridCell>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(snapshot) = Arc::get_mut(&mut self.state.snapshot) else {
+            return false;
+        };
+        let Some(row) = snapshot.rows.get_mut(index) else {
+            return false;
+        };
+        if cells.len() != row.len() {
+            return false;
+        }
+        *row = cells;
+        cx.notify();
+        true
+    }
+
     pub fn update_definition(
         &mut self,
         snapshot: Arc<DataGridSnapshot>,

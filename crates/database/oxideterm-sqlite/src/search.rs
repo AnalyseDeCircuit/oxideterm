@@ -158,37 +158,67 @@ impl SqliteDatabase {
             ensure!(!self.cancel.load(Ordering::Acquire), "sqlite.work.stopped");
             let name = entry?;
             let info = self.table_structure(&name)?;
-            let mut projection = info.key_projection();
-            let value_index = projection.len();
+            let keys = info.key_projection();
             let table = qualified(&name);
-            for column in &info.columns {
-                ensure!(!self.cancel.load(Ordering::Acquire), "sqlite.work.stopped");
-                let value = format!("CAST({} AS TEXT)", quote(&column.name));
-                projection.push(format!("substr({value}, 1, 180)"));
-                let sql = format!(
-                    r"SELECT {} FROM {table} WHERE {value} LIKE ?1 ESCAPE '\' LIMIT ?2",
-                    projection.join(", ")
-                );
-                projection.pop();
-                let mut stmt = self.conn().prepare(&sql)?;
-                let mut rows = stmt.query(rusqlite::params![pattern, limit - hits.len()])?;
-                while let Some(row) = rows.next()? {
-                    ensure!(!self.cancel.load(Ordering::Acquire), "sqlite.work.stopped");
-                    let keys = info.row_keys(row)?;
-                    let ValueRef::Text(bytes) = row.get_ref(value_index)? else {
-                        anyhow::bail!("sqlite.work.conflict");
-                    };
-                    hits.push(GlobalSearchHit {
-                        kind: GlobalSearchMatchKind::RowValue,
-                        object_name: name.clone(),
-                        table_name: Some(name.clone()),
-                        column_name: Some(column.name.clone()),
-                        snippet: String::from_utf8_lossy(bytes).into_owned(),
-                        row_where_clause: (!keys.is_empty()).then(|| predicate(&keys)),
-                    });
-                    if hits.len() == limit {
-                        return Ok(hits);
+            // Preserve column-major results even though a scan visits rows first.
+            let max_columns =
+                self.conn()
+                    .limit(rusqlite::limits::Limit::SQLITE_LIMIT_COLUMN)? as usize;
+            let width = max_columns.saturating_sub(keys.len()).clamp(1, 8);
+            for columns in info.columns.chunks(width) {
+                let mut grouped = vec![Vec::new(); columns.len()];
+                let room = limit - hits.len();
+                let mut end = columns.len();
+                'scan: while end > 0 {
+                    let mut remaining = room;
+                    for group in &mut grouped[..end] {
+                        group.clear();
                     }
+                    ensure!(!self.cancel.load(Ordering::Acquire), "sqlite.work.stopped");
+                    let mut projection = keys.clone();
+                    let mut predicates = Vec::new();
+                    for column in &columns[..end] {
+                        let value = format!("CAST({} AS TEXT)", quote(&column.name));
+                        let test = format!(r"{value} LIKE ?1 ESCAPE '\'");
+                        projection.push(format!("CASE WHEN {test} THEN substr({value},1,180) END"));
+                        predicates.push(test);
+                    }
+                    let sql = format!(
+                        "SELECT {} FROM {table} WHERE {}",
+                        projection.join(", "),
+                        predicates.join(" OR ")
+                    );
+                    let mut stmt = self.conn().prepare(&sql)?;
+                    let mut rows = stmt.query([&pattern])?;
+                    while let Some(row) = rows.next()? {
+                        ensure!(!self.cancel.load(Ordering::Acquire), "sqlite.work.stopped");
+                        for (i, group) in grouped[..end].iter_mut().enumerate() {
+                            if let ValueRef::Text(bytes) = row.get_ref(keys.len() + i)? {
+                                let key = info.row_keys(row)?;
+                                group.push(GlobalSearchHit {
+                                    kind: GlobalSearchMatchKind::RowValue,
+                                    object_name: name.clone(),
+                                    table_name: Some(name.clone()),
+                                    column_name: Some(columns[i].name.clone()),
+                                    snippet: String::from_utf8_lossy(bytes).into_owned(),
+                                    row_where_clause: (!key.is_empty()).then(|| predicate(&key)),
+                                });
+                                remaining -= 1;
+                                if remaining == 0 {
+                                    // A dense later column can fill the page immediately. Only
+                                    // earlier columns can displace it; stop decoding its tail.
+                                    end =
+                                        grouped[..end].iter().rposition(|g| !g.is_empty()).unwrap();
+                                    continue 'scan;
+                                }
+                            }
+                        }
+                    }
+                    break;
+                }
+                hits.extend(grouped.into_iter().flatten().take(room));
+                if hits.len() == limit {
+                    return Ok(hits);
                 }
             }
         }

@@ -634,8 +634,8 @@ impl SqliteWorkbenchView {
                             format!(
                                 "{} · {} tables · {} FKs",
                                 active.title,
-                                g.nodes.len(),
-                                g.edges.len()
+                                g.graph.nodes.len(),
+                                g.graph.edges.len()
                             ),
                             false,
                         )

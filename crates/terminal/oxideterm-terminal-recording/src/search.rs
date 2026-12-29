@@ -49,14 +49,18 @@ impl Search {
         }
     }
     pub fn push(&mut self, event: &AsciicastEvent) -> bool {
+        self.push_parts(event.at, event.kind, &event.data)
+    }
+
+    pub fn push_parts(&mut self, at: f64, kind: AsciicastEventKind, data: &str) -> bool {
         if self.needle.is_empty() {
             return false;
         }
-        if event.kind != AsciicastEventKind::Output {
+        if kind != AsciicastEventKind::Output {
             return true;
         }
         use Escape::*;
-        for c in event.data.chars() {
+        for c in data.chars() {
             self.escape = match (&self.escape, c) {
                 (String | StringEsc, '\u{7}' | '\u{9c}' | '\u{18}' | '\u{1a}')
                 | (StringEsc, '\\') => Text,
@@ -72,12 +76,12 @@ impl Search {
                 (Text, _) => {
                     if c.is_whitespace() {
                         if !self.space {
-                            self.accept(' ', event.at);
+                            self.accept(' ', at);
                         }
                         self.space = true;
                     } else if !c.is_control() {
                         self.space = false;
-                        self.accept(c, event.at);
+                        self.accept(c, at);
                     }
                     Text
                 }

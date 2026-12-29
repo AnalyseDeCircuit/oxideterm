@@ -6,10 +6,10 @@ use std::{
     collections::HashMap,
     env,
     fs::{self, File},
-    io::{self, BufRead, BufReader, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::Command,
-    sync::{LazyLock, Mutex},
+    sync::{Arc, LazyLock, Mutex},
     time::UNIX_EPOCH,
 };
 use zeroize::Zeroizing;
@@ -35,7 +35,7 @@ const DEFAULT_SYMBOL_MAX_FILES: u32 = 500;
 const DEFAULT_SYMBOL_COMPLETE_LIMIT: u32 = 20;
 const SYMBOL_MAX_FILE_BYTES: u64 = 500_000;
 
-static SYMBOL_CACHE: LazyLock<Mutex<HashMap<String, Vec<SymbolInfo>>>> =
+static SYMBOL_CACHE: LazyLock<Mutex<HashMap<String, Arc<SymbolLookup>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 #[derive(Debug, Deserialize)]
@@ -210,6 +210,11 @@ struct GrepParams {
     #[serde(default)]
     case_sensitive: bool,
     max_results: Option<u32>,
+    #[serde(default)]
+    include_patterns: Vec<String>,
+    #[serde(default)]
+    exclude_patterns: Vec<String>,
+    include_hidden: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -369,7 +374,11 @@ fn sys_info() -> SysInfoResult {
         arch: env::consts::ARCH.to_string(),
         os: env::consts::OS.to_string(),
         pid: std::process::id(),
-        capabilities: vec!["file-bytes".into(), "single-file-transfer".into()],
+        capabilities: vec![
+            "file-bytes".into(),
+            "single-file-transfer".into(),
+            "grep-paths".into(),
+        ],
     }
 }
 
@@ -593,29 +602,79 @@ fn grep(params: GrepParams) -> Result<Vec<GrepMatch>, RpcError> {
     let max_results = params.max_results.unwrap_or(1000) as usize;
     let mut matches = Vec::new();
 
-    for entry in WalkDir::new(root).into_iter().filter_entry(|entry| {
+    if max_results == 0 {
+        return Ok(matches);
+    }
+    let patterns = |specs: &[String]| {
+        regex::RegexSet::new(specs)
+            .map_err(|error| rpc_error(ERR_INVALID_PARAMS, error.to_string()))
+    };
+    let includes = patterns(&params.include_patterns)?;
+    let excludes = patterns(&params.exclude_patterns)?;
+    let mut buf = Vec::new();
+    let mut probe = Vec::with_capacity(4096);
+    for entry in WalkDir::new(&root).into_iter().filter_entry(|entry| {
         entry
             .file_name()
             .to_str()
-            .map(|name| !ignored_name(name))
+            .map(|name| {
+                !ignored_name(name)
+                    && (entry.depth() == 0
+                        || params.include_hidden.unwrap_or(true)
+                        || !name.starts_with('.'))
+            })
             .unwrap_or(true)
     }) {
         let entry = entry.map_err(|error| rpc_error(ERR_IO, error.to_string()))?;
         if !entry.file_type().is_file() {
             continue;
         }
-        let bytes = match fs::read(entry.path()) {
-            Ok(bytes) if !looks_binary(&bytes) => bytes,
-            _ => continue,
+        let relative = entry
+            .path()
+            .strip_prefix(&root)
+            .unwrap_or(entry.path())
+            .to_string_lossy();
+        if (!includes.is_empty() && !includes.is_match(&relative)) || excludes.is_match(&relative) {
+            continue;
+        }
+        let Ok(mut file) = File::open(entry.path()) else {
+            continue;
         };
-        let text = String::from_utf8_lossy(&bytes);
-        for (line_index, line) in text.lines().enumerate() {
-            if let Some(found) = regex.find(line) {
+        probe.clear();
+        if Read::by_ref(&mut file)
+            .take(4096)
+            .read_to_end(&mut probe)
+            .is_err()
+            || looks_binary(&probe)
+        {
+            continue;
+        }
+        let mut reader = probe.as_slice().chain(BufReader::new(file));
+        let mut number = 0;
+        let start = matches.len();
+        loop {
+            buf.clear();
+            match reader.read_until(b'\n', &mut buf) {
+                Ok(0) => break,
+                Err(_) => {
+                    matches.truncate(start);
+                    break;
+                }
+                Ok(_) => number += 1,
+            }
+            if buf.last() == Some(&b'\n') {
+                buf.pop();
+                if buf.last() == Some(&b'\r') {
+                    buf.pop();
+                }
+            }
+            let line = String::from_utf8_lossy(&buf);
+            if let Some(found) = regex.find(&line) {
                 matches.push(GrepMatch {
                     path: entry.path().display().to_string(),
-                    line: (line_index + 1) as u32,
+                    line: number,
                     column: (found.start() + 1) as u32,
-                    text: line.to_string(),
+                    text: line.into_owned(),
                 });
                 if matches.len() >= max_results {
                     return Ok(matches);
@@ -659,12 +718,34 @@ fn git_status(path: &str) -> Result<GitStatusResult, RpcError> {
     Ok(GitStatusResult { branch, files })
 }
 
+struct SymbolLookup {
+    symbols: Vec<SymbolInfo>,
+    folded: Vec<String>,
+    definitions: HashMap<String, Vec<usize>>,
+}
+
+impl SymbolLookup {
+    fn new(symbols: Vec<SymbolInfo>) -> Arc<Self> {
+        let mut definitions = HashMap::<String, Vec<usize>>::new();
+        let mut folded = Vec::with_capacity(symbols.len());
+        for (i, symbol) in symbols.iter().enumerate() {
+            definitions.entry(symbol.name.clone()).or_default().push(i);
+            folded.push(symbol.name.to_lowercase());
+        }
+        Arc::new(Self {
+            symbols,
+            folded,
+            definitions,
+        })
+    }
+}
+
 fn symbol_index(params: SymbolIndexParams) -> SymbolIndexResult {
     let max_files = params.max_files.unwrap_or(DEFAULT_SYMBOL_MAX_FILES);
     let root = normalize_path(&params.path);
     let index = index_symbols_in_directory(&root, max_files);
     if let Ok(mut cache) = SYMBOL_CACHE.lock() {
-        cache.insert(params.path, index.symbols.clone());
+        cache.insert(params.path, SymbolLookup::new(index.symbols.clone()));
     }
     SymbolIndexResult {
         file_count: index.file_count,
@@ -676,20 +757,27 @@ fn symbol_complete(params: SymbolCompleteParams) -> Vec<SymbolInfo> {
     let symbols = cached_or_indexed_symbols(&params.path);
     let prefix = params.prefix.to_lowercase();
     symbols
-        .into_iter()
-        .filter(|symbol| symbol.name.to_lowercase().starts_with(&prefix))
+        .folded
+        .iter()
+        .enumerate()
+        .filter(|(_, name)| name.starts_with(&prefix))
         .take(params.limit.unwrap_or(DEFAULT_SYMBOL_COMPLETE_LIMIT) as usize)
+        .map(|(i, _)| symbols.symbols[i].clone())
         .collect()
 }
 
 fn symbol_definitions(params: SymbolDefinitionsParams) -> Vec<SymbolInfo> {
-    cached_or_indexed_symbols(&params.path)
+    let lookup = cached_or_indexed_symbols(&params.path);
+    lookup
+        .definitions
+        .get(&params.name)
         .into_iter()
-        .filter(|symbol| symbol.name == params.name)
+        .flatten()
+        .map(|&i| lookup.symbols[i].clone())
         .collect()
 }
 
-fn cached_or_indexed_symbols(path: &str) -> Vec<SymbolInfo> {
+fn cached_or_indexed_symbols(path: &str) -> Arc<SymbolLookup> {
     if let Some(symbols) = SYMBOL_CACHE
         .lock()
         .ok()
@@ -699,7 +787,8 @@ fn cached_or_indexed_symbols(path: &str) -> Vec<SymbolInfo> {
     }
 
     let root = normalize_path(path);
-    let symbols = index_symbols_in_directory(&root, DEFAULT_SYMBOL_MAX_FILES).symbols;
+    let symbols =
+        SymbolLookup::new(index_symbols_in_directory(&root, DEFAULT_SYMBOL_MAX_FILES).symbols);
     if let Ok(mut cache) = SYMBOL_CACHE.lock() {
         cache.insert(path.to_string(), symbols.clone());
     }
@@ -769,7 +858,7 @@ fn extract_symbols_from_file(path: &Path) -> Vec<SymbolInfo> {
             continue;
         }
 
-        for pattern in &patterns {
+        for pattern in patterns.iter() {
             if let Some(captures) = pattern.regex.captures(line)
                 && let Some(name_match) = captures.name("name")
             {
@@ -796,9 +885,12 @@ struct CompiledSymbolPattern {
     regex: Regex,
 }
 
-fn symbol_patterns_for_path(path: &Path) -> Option<Vec<CompiledSymbolPattern>> {
+fn symbol_patterns_for_path(path: &Path) -> Option<Arc<[CompiledSymbolPattern]>> {
     let extension = path.extension()?.to_str()?.to_ascii_lowercase();
-    let specs: &[(&str, &str)] = match extension.as_str() {
+    type Specs = &'static [(&'static str, &'static str)];
+    static PATTERNS: LazyLock<Mutex<HashMap<Specs, Arc<[CompiledSymbolPattern]>>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
+    let specs: Specs = match extension.as_str() {
         "rs" => &[
             (
                 "function",
@@ -929,12 +1021,18 @@ fn symbol_patterns_for_path(path: &Path) -> Option<Vec<CompiledSymbolPattern>> {
         _ => return None,
     };
 
+    let mut cache = PATTERNS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(patterns) = cache.get(specs) {
+        return Some(patterns.clone());
+    }
     let mut compiled = Vec::with_capacity(specs.len());
     for (kind, pattern) in specs {
         if let Ok(regex) = Regex::new(pattern) {
             compiled.push(CompiledSymbolPattern { kind, regex });
         }
     }
+    let compiled: Arc<[_]> = compiled.into();
+    cache.insert(specs, compiled.clone());
     Some(compiled)
 }
 
@@ -1168,6 +1266,37 @@ fn set_permissions(_path: &Path, _mode: u32) -> Result<(), RpcError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grep_filters_before_limit_and_keeps_legacy_line_coordinates() {
+        let root = test_root("grep");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("skip.txt"), "needle").unwrap();
+        fs::write(root.join(".hidden.rs"), "needle").unwrap();
+        fs::write(root.join("skip.rs"), "needle").unwrap();
+        fs::write(root.join("binary.rs"), b"needle\0").unwrap();
+        fs::write(
+            root.join("hit.rs"),
+            format!("{}\r\n中needle\r\nneedle", "x".repeat(9000)),
+        )
+        .unwrap();
+        let results = grep(
+            from_params(json!({
+                "path":root,"pattern":"needle","max_results":1,
+                "include_patterns":[r"\.rs$"], "exclude_patterns":["^skip"], "include_hidden":false
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(
+            (results[0].line, results[0].column, results[0].text.as_str()),
+            (2, 4, "中needle")
+        );
+        let legacy = grep(from_params(json!({"path":root,"pattern":"needle"})).unwrap()).unwrap();
+        assert_eq!(legacy.len(), 5);
+        let _ = fs::remove_dir_all(root);
+    }
 
     #[test]
     fn symbol_index_extracts_rust_symbols_and_ignores_build_dirs() {

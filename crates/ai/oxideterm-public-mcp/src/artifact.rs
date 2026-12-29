@@ -1,8 +1,8 @@
 use std::{
     collections::HashMap,
-    fs::{self, OpenOptions},
+    fs::OpenOptions,
     io::{Read, Seek, SeekFrom, Write},
-    path::PathBuf,
+    sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
 
@@ -68,13 +68,14 @@ pub enum ArtifactError {
 struct ArtifactRecord {
     client_ref: ClientRef,
     projection: ArtifactProjection,
-    private_path: PathBuf,
+    private_path: tempfile::TempPath,
     expires_at: Instant,
 }
 
 struct ArtifactState {
     root: Option<TempDir>,
-    records: HashMap<ArtifactRef, ArtifactRecord>,
+    records: HashMap<ArtifactRef, Arc<ArtifactRecord>>,
+    pending: HashMap<ArtifactRef, (ClientRef, u64)>,
     total_bytes: u64,
 }
 
@@ -82,6 +83,41 @@ pub struct ArtifactStore {
     state: Mutex<ArtifactState>,
 }
 
+struct Reservation<'a> {
+    store: &'a ArtifactStore,
+    id: ArtifactRef,
+}
+
+impl Drop for Reservation<'_> {
+    fn drop(&mut self) {
+        self.store.state.lock().pending.remove(&self.id);
+    }
+}
+
+/// The file remains private until its caller has rechecked delivery permissions.
+pub struct PreparedArtifact<'a> {
+    reservation: Reservation<'a>,
+    record: ArtifactRecord,
+}
+
+impl PreparedArtifact<'_> {
+    pub fn publish(self) -> Result<ArtifactProjection, ArtifactError> {
+        let Self {
+            reservation,
+            record,
+        } = self;
+        let mut state = reservation.store.state.lock();
+        if state.pending.remove(&reservation.id).is_none() {
+            return Err(ArtifactError::NotFound);
+        }
+        let projection = record.projection.clone();
+        state.total_bytes += projection.size;
+        state
+            .records
+            .insert(reservation.id.clone(), Arc::new(record));
+        Ok(projection)
+    }
+}
 impl ArtifactStore {
     pub fn new() -> Self {
         // A failed temporary directory creation disables artifacts without weakening the
@@ -94,6 +130,7 @@ impl ArtifactStore {
             state: Mutex::new(ArtifactState {
                 root,
                 records: HashMap::new(),
+                pending: HashMap::new(),
                 total_bytes: 0,
             }),
         }
@@ -106,14 +143,24 @@ impl ArtifactStore {
         media_type: String,
         name: Option<String>,
     ) -> Result<ArtifactProjection, ArtifactError> {
+        self.prepare(client_ref, bytes, media_type, name)?.publish()
+    }
+
+    pub fn prepare(
+        &self,
+        client_ref: ClientRef,
+        bytes: &[u8],
+        media_type: String,
+        name: Option<String>,
+    ) -> Result<PreparedArtifact<'_>, ArtifactError> {
         validate_media_type(&media_type)?;
         if let Some(name) = name.as_deref() {
             validate_name(name)?;
         }
 
         let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        self.expire();
         let mut state = self.state.lock();
-        cleanup_expired(&mut state);
         let root_path = state
             .root
             .as_ref()
@@ -122,16 +169,17 @@ impl ArtifactStore {
         enforce_capacity(&state, &client_ref, size)?;
 
         let artifact_ref = ArtifactRef::new();
-        let private_path = root_path.join(artifact_ref.as_str());
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&private_path)
-            .map_err(ArtifactError::Write)?;
-        if let Err(error) = file.write_all(bytes) {
-            let _ = fs::remove_file(&private_path);
-            return Err(ArtifactError::Write(error));
-        }
+        state
+            .pending
+            .insert(artifact_ref.clone(), (client_ref.clone(), size));
+        drop(state);
+        let reservation = Reservation {
+            store: self,
+            id: artifact_ref.clone(),
+        };
+        let mut file = tempfile::NamedTempFile::new_in(root_path).map_err(ArtifactError::Write)?;
+        file.write_all(bytes).map_err(ArtifactError::Write)?;
+        let private_path = file.into_temp_path();
         let digest = hex_digest(bytes);
         let expires_at = Instant::now() + ARTIFACT_TTL;
         let projection = ArtifactProjection {
@@ -142,17 +190,15 @@ impl ArtifactStore {
             name,
             expires_at_ms: unix_time_ms() + ARTIFACT_TTL.as_millis(),
         };
-        state.total_bytes = state.total_bytes.saturating_add(size);
-        state.records.insert(
-            artifact_ref,
-            ArtifactRecord {
+        Ok(PreparedArtifact {
+            reservation,
+            record: ArtifactRecord {
                 client_ref,
-                projection: projection.clone(),
+                projection,
                 private_path,
                 expires_at,
             },
-        );
-        Ok(projection)
+        })
     }
 
     pub fn read(
@@ -162,12 +208,8 @@ impl ArtifactStore {
         offset: u64,
         length: u32,
     ) -> Result<ArtifactPage, ArtifactError> {
-        let mut state = self.state.lock();
-        cleanup_expired(&mut state);
-        let record = state
-            .records
-            .get(artifact_ref)
-            .filter(|record| &record.client_ref == client_ref)
+        let record = self
+            .live_record(client_ref, artifact_ref)
             .ok_or(ArtifactError::NotFound)?;
         if offset > record.projection.size {
             return Err(ArtifactError::InvalidRange);
@@ -184,6 +226,9 @@ impl ArtifactStore {
             .map_err(ArtifactError::Read)?;
         let mut bytes = Zeroizing::new(vec![0; buffer_length]);
         file.read_exact(&mut bytes).map_err(ArtifactError::Read)?;
+        if !self.is_available(client_ref, artifact_ref) {
+            return Err(ArtifactError::NotFound);
+        }
         let next = offset.saturating_add(read_length);
         Ok(ArtifactPage {
             projection: record.projection.clone(),
@@ -200,12 +245,8 @@ impl ArtifactStore {
         artifact_ref: &ArtifactRef,
         maximum_size: u64,
     ) -> Result<ArtifactContent, ArtifactError> {
-        let mut state = self.state.lock();
-        cleanup_expired(&mut state);
-        let record = state
-            .records
-            .get(artifact_ref)
-            .filter(|record| &record.client_ref == client_ref)
+        let record = self
+            .live_record(client_ref, artifact_ref)
             .ok_or(ArtifactError::NotFound)?;
         if record.projection.size > maximum_size {
             return Err(ArtifactError::TooLarge);
@@ -218,6 +259,9 @@ impl ArtifactStore {
             .map_err(ArtifactError::Read)?;
         let mut bytes = Zeroizing::new(vec![0; buffer_length]);
         file.read_exact(&mut bytes).map_err(ArtifactError::Read)?;
+        if !self.is_available(client_ref, artifact_ref) {
+            return Err(ArtifactError::NotFound);
+        }
         Ok(ArtifactContent {
             projection: record.projection.clone(),
             bytes,
@@ -226,12 +270,14 @@ impl ArtifactStore {
 
     pub fn revoke_client(&self, client_ref: &ClientRef) {
         let mut state = self.state.lock();
+        state.pending.retain(|_, (owner, _)| owner != client_ref);
         let removed = state
             .records
             .extract_if(|_, record| &record.client_ref == client_ref)
             .map(|(_, record)| record)
             .collect::<Vec<_>>();
-        remove_records(&mut state, removed);
+        state.total_bytes -= removed.iter().map(|r| r.projection.size).sum::<u64>();
+        drop(state);
     }
 
     pub fn revoke(&self, client_ref: &ClientRef, artifact_ref: &ArtifactRef) -> bool {
@@ -249,23 +295,40 @@ impl ArtifactStore {
         };
         // Individual revocation is used by resource-scoped handles such as
         // remote desktop frames without invalidating unrelated client artifacts.
-        remove_records(&mut state, vec![record]);
+        state.total_bytes -= record.projection.size;
+        drop(state);
         true
     }
 
     /// Reports whether a client-scoped artifact is still live after TTL cleanup.
     pub fn is_available(&self, client_ref: &ClientRef, artifact_ref: &ArtifactRef) -> bool {
-        let mut state = self.state.lock();
-        cleanup_expired(&mut state);
-        state
+        self.live_record(client_ref, artifact_ref).is_some()
+    }
+
+    fn live_record(
+        &self,
+        client_ref: &ClientRef,
+        artifact_ref: &ArtifactRef,
+    ) -> Option<Arc<ArtifactRecord>> {
+        self.state
+            .lock()
             .records
             .get(artifact_ref)
-            .is_some_and(|record| &record.client_ref == client_ref)
+            .filter(|record| &record.client_ref == client_ref && record.expires_at > Instant::now())
+            .cloned()
     }
 
     /// Removes expired content independently of client traffic.
     pub fn expire(&self) {
-        cleanup_expired(&mut self.state.lock());
+        let now = Instant::now();
+        let mut state = self.state.lock();
+        let expired = state
+            .records
+            .extract_if(|_, record| record.expires_at <= now)
+            .map(|(_, record)| record)
+            .collect::<Vec<_>>();
+        state.total_bytes -= expired.iter().map(|r| r.projection.size).sum::<u64>();
+        drop(state);
     }
 }
 
@@ -275,44 +338,66 @@ impl Default for ArtifactStore {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn artifact_revocation_cancels_only_the_owners_unpublished_files() {
+        let store = ArtifactStore::new();
+        let owner = ClientRef::new();
+        let peer = ClientRef::new();
+        let pending = store
+            .prepare(owner.clone(), b"private", "text/plain".into(), None)
+            .unwrap();
+        let other = store
+            .prepare(peer.clone(), b"other", "text/plain".into(), None)
+            .unwrap();
+        store.revoke_client(&owner);
+        assert!(matches!(pending.publish(), Err(ArtifactError::NotFound)));
+        let id = other.publish().unwrap().artifact_ref;
+        assert!(matches!(
+            store.read(&owner, &id, 0, 5),
+            Err(ArtifactError::NotFound)
+        ));
+        assert_eq!(
+            store.read(&peer, &id, 1, 3).unwrap().bytes.as_slice(),
+            b"the"
+        );
+    }
+}
+
 fn enforce_capacity(
     state: &ArtifactState,
     client_ref: &ClientRef,
     incoming_bytes: u64,
 ) -> Result<(), ArtifactError> {
-    let client_records = state
+    let mut count = 0;
+    let mut client_bytes = incoming_bytes;
+    let mut total = state.total_bytes.saturating_add(incoming_bytes);
+    for (owner, size) in state.pending.values() {
+        total = total.saturating_add(*size);
+        if owner == client_ref {
+            count += 1;
+            client_bytes = client_bytes.saturating_add(*size);
+        }
+    }
+    for record in state
         .records
         .values()
         .filter(|record| &record.client_ref == client_ref)
-        .collect::<Vec<_>>();
-    let client_bytes = client_records.iter().fold(0_u64, |total, record| {
-        total.saturating_add(record.projection.size)
-    });
-    if state.records.len() >= ARTIFACT_CAPACITY
-        || client_records.len() >= ARTIFACT_CAPACITY_PER_CLIENT
-        || state.total_bytes.saturating_add(incoming_bytes) > ARTIFACT_TOTAL_BYTES
-        || client_bytes.saturating_add(incoming_bytes) > ARTIFACT_BYTES_PER_CLIENT
+    {
+        count += 1;
+        client_bytes = client_bytes.saturating_add(record.projection.size);
+    }
+    if state.records.len() + state.pending.len() >= ARTIFACT_CAPACITY
+        || count >= ARTIFACT_CAPACITY_PER_CLIENT
+        || total > ARTIFACT_TOTAL_BYTES
+        || client_bytes > ARTIFACT_BYTES_PER_CLIENT
     {
         return Err(ArtifactError::CapacityReached);
     }
     Ok(())
-}
-
-fn cleanup_expired(state: &mut ArtifactState) {
-    let now = Instant::now();
-    let removed = state
-        .records
-        .extract_if(|_, record| record.expires_at <= now)
-        .map(|(_, record)| record)
-        .collect::<Vec<_>>();
-    remove_records(state, removed);
-}
-
-fn remove_records(state: &mut ArtifactState, records: Vec<ArtifactRecord>) {
-    for record in records {
-        state.total_bytes = state.total_bytes.saturating_sub(record.projection.size);
-        let _ = fs::remove_file(record.private_path);
-    }
 }
 
 fn validate_name(name: &str) -> Result<(), ArtifactError> {

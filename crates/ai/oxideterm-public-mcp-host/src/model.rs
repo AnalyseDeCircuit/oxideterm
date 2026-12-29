@@ -248,7 +248,7 @@ pub(crate) struct PublicMcpRecordingRecord {
     pub active: bool,
     pub truncated: bool,
     pub stopped_at: Option<Instant>,
-    pub content: Option<Zeroizing<String>>,
+    pub content: Option<Arc<Zeroizing<String>>>,
     pub artifact_refs: HashSet<ArtifactRef>,
 }
 

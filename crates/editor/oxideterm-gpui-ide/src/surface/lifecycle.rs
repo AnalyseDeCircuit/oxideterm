@@ -57,6 +57,7 @@ impl IdeSurface {
             tree_scroll_handle: UniformListScrollHandle::new(),
             tab_scroll_handle: ScrollHandle::new(),
             search: ProjectSearchState::default(),
+            search_task: None,
             quick_open: None,
             quick_index: None,
             quick_open_focus: None,
@@ -333,6 +334,7 @@ impl IdeSurface {
         self.stop_agent_watch(cx);
         self.clear_search_cache();
         self.search.generation = self.search.generation.wrapping_add(1);
+        self.search_task = None;
         self.search.searching = false;
         self.pending_search_queries.clear();
         self.pending_reconnect_restore_node_id = None;
@@ -372,6 +374,7 @@ impl IdeSurface {
         self.stop_agent_watch(cx);
         self.clear_search_cache();
         self.search.generation = self.search.generation.wrapping_add(1);
+        self.search_task = None;
         self.search.searching = false;
         self.pending_search_queries.clear();
         self.pending_reconnect_restore_node_id = None;

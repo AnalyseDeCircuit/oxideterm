@@ -23,6 +23,8 @@ use crate::model::{
 use crate::{decode_snapshot_json, encode_snapshot_json, validate_quick_command_template};
 
 const QUICK_COMMANDS_FILENAME: &str = "quick-commands.json";
+#[cfg(not(target_family = "wasm"))]
+static WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
 pub const MAX_QUICK_COMMANDS_FILE_BYTES: u64 = 512 * 1024;
 pub const MAX_CATEGORIES: usize = 100;
 const MAX_COMMANDS: usize = 1000;
@@ -91,16 +93,38 @@ pub fn save_candidate(
     settings_path: &Path,
     snapshot: QuickCommandsSnapshot,
 ) -> Result<QuickCommandsSnapshot, String> {
+    save_if_current(settings_path, snapshot, None)
+}
+
+pub fn save_if_current(
+    settings_path: &Path,
+    snapshot: QuickCommandsSnapshot,
+    expected: Option<&QuickCommandsSnapshot>,
+) -> Result<QuickCommandsSnapshot, String> {
     let path = quick_commands_path(settings_path);
     #[cfg(target_family = "wasm")]
     {
+        let _ = expected;
         save_snapshot_to_path(&path, snapshot)
     }
     #[cfg(not(target_family = "wasm"))]
     {
         let mut audit = quick_command_audit("quick_command_configuration_save");
         let mut unchanged = false;
+        let _writer = WRITER.lock().unwrap_or_else(|e| e.into_inner());
         let result = load_snapshot_from_path(&path).and_then(|previous| {
+            if let Some(base) = expected {
+                let matches = match previous.as_ref() {
+                    Some(current) => current == base,
+                    None => {
+                        base.commands == default_quick_commands()
+                            && base.categories == default_quick_command_categories()
+                    }
+                };
+                if !matches {
+                    return Err("Quick Commands changed during editing".into());
+                }
+            }
             let (summary, same) = quick_command_changes(previous.as_ref(), &snapshot);
             unchanged = same;
             audit.summary(&summary);
@@ -270,6 +294,8 @@ pub fn restore_checkpoint(
     checkpoint: &QuickCommandsCheckpoint,
 ) -> Result<(), String> {
     let path = quick_commands_path(settings_path);
+    #[cfg(not(target_family = "wasm"))]
+    let _writer = WRITER.lock().unwrap_or_else(|e| e.into_inner());
     match &checkpoint.state {
         QuickCommandsCheckpointState::Present(bytes) => atomic_write_file(&path, bytes)
             .map_err(|error| format!("failed to restore Quick Commands checkpoint: {error}")),
@@ -303,6 +329,8 @@ pub fn import_snapshot(
             .and_then(sanitize_snapshot)
             .and_then(validate_imported_templates)?;
         let path = quick_commands_path(settings_path);
+        #[cfg(not(target_family = "wasm"))]
+        let _writer = WRITER.lock().unwrap_or_else(|e| e.into_inner());
         let current = load_snapshot_from_path(&path)?.unwrap_or_else(default_snapshot);
         let merge = merge_snapshot(current, incoming, strategy);
         result.skipped = merge.skipped;

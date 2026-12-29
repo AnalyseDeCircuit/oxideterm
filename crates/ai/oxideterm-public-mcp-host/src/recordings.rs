@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use oxideterm_public_mcp::{
@@ -5,7 +6,7 @@ use oxideterm_public_mcp::{
     RecordingStatusTarget, RecordingsControlArgs, TerminalRef, ToolEnvelope, ToolGroup,
 };
 use oxideterm_terminal_recording::{
-    AsciicastRecording, TerminalRecordingPlayback, TerminalRecordingState, TerminalRecordingStatus,
+    AsciicastRecording, TerminalRecordingState, TerminalRecordingStatus,
 };
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
@@ -226,22 +227,38 @@ impl PublicMcpBackground {
             request.finish(ToolEnvelope::failed("The recording handle is unavailable"));
             return;
         };
-        let Some(content) = record.content.as_deref() else {
+        let Some(content) = record.content.clone() else {
             request.finish(ToolEnvelope::failed(
                 "The stopped recording content is no longer available",
             ));
             return;
         };
-        let recording = match AsciicastRecording::parse(DEFAULT_RECORDING_ARTIFACT_NAME, content) {
-            Ok(recording) => recording,
-            Err(_) => {
-                request.finish(ToolEnvelope::failed(
-                    "The retained recording content is invalid",
-                ));
-                return;
+        drop(records);
+        let results =
+            AsciicastRecording::search_content(&content, &args.query, || request.is_cancelled());
+        let suspended = self.admission.lock();
+        let records = self.recordings.lock();
+        if *suspended
+            || !self.content_permitted(&request)
+            || !records.get(&args.recording_ref).is_some_and(|r| {
+                r.client_ref == request.client_ref
+                    && r.content.as_ref().is_some_and(|c| Arc::ptr_eq(c, &content))
+            })
+        {
+            if let Ok(mut hits) = results {
+                for hit in &mut hits {
+                    zeroize::Zeroize::zeroize(&mut hit.snippet);
+                }
             }
+            request.finish(ToolEnvelope::failed("The recording handle is unavailable"));
+            return;
+        }
+        let Ok(search_results) = results else {
+            request.finish(ToolEnvelope::failed(
+                "The retained recording content is invalid",
+            ));
+            return;
         };
-        let search_results = TerminalRecordingPlayback::new(recording).search(&args.query);
         let truncated = search_results.len() > args.limit as usize;
         let matches = search_results
             .into_iter()
@@ -263,7 +280,7 @@ impl PublicMcpBackground {
             return;
         };
         let args = args.clone();
-        let mut records = self.recordings.lock();
+        let records = self.recordings.lock();
         let Some(record) = records
             .get(&args.recording_ref)
             .filter(|record| record.client_ref == request.client_ref)
@@ -271,12 +288,13 @@ impl PublicMcpBackground {
             request.finish(ToolEnvelope::failed("The recording handle is unavailable"));
             return;
         };
-        let Some(content) = record.content.as_deref() else {
+        let Some(content) = record.content.clone() else {
             request.finish(ToolEnvelope::failed(
                 "The stopped recording content is no longer available",
             ));
             return;
         };
+        drop(records);
         let media_type = match args.format {
             RecordingExportFormat::AsciicastV2 => RECORDING_ARTIFACT_MEDIA_TYPE,
         };
@@ -285,19 +303,31 @@ impl PublicMcpBackground {
             .clone()
             .or_else(|| Some(DEFAULT_RECORDING_ARTIFACT_NAME.to_owned()));
         let artifact_store = self.state.artifacts.clone();
-        let artifact = match artifact_store.stage(
+        let prepared = artifact_store.prepare(
             request.client_ref.clone(),
             content.as_bytes(),
             media_type.to_owned(),
             name,
-        ) {
+        );
+        let suspended = self.admission.lock();
+        let mut records = self.recordings.lock();
+        let Some(record) = records.get_mut(&args.recording_ref).filter(|r| {
+            !*suspended
+                && self.content_permitted(&request)
+                && r.client_ref == request.client_ref
+                && r.content.as_ref().is_some_and(|c| Arc::ptr_eq(c, &content))
+        }) else {
+            request.finish(ToolEnvelope::failed("The recording handle is unavailable"));
+            return;
+        };
+        let artifact = match prepared.and_then(|artifact| artifact.publish()) {
             Ok(artifact) => artifact,
             Err(error) => {
                 request.finish(ToolEnvelope::failed(error.to_string()));
                 return;
             }
         };
-        if let Some(record) = records.get_mut(&args.recording_ref) {
+        {
             record.artifact_refs.retain(|artifact_ref| {
                 artifact_store.is_available(&request.client_ref, artifact_ref)
             });
@@ -434,7 +464,7 @@ impl PublicMcpHost {
         record.truncated = truncated;
         record.stopped_at = Some(stopped_at);
         // Recording control may remain enabled after content access is revoked.
-        record.content = content_enabled.then_some(content);
+        record.content = content_enabled.then(|| Arc::new(content));
         drop(records);
         self.enforce_public_mcp_recording_content_budget(client_ref);
         self.schedule_recording_expiry(runtime, recording_ref.clone(), stopped_at);

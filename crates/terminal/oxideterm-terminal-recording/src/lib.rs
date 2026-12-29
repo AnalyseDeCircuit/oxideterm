@@ -100,6 +100,28 @@ impl std::fmt::Debug for AsciicastRecording {
 }
 
 impl AsciicastRecording {
+    pub fn search_content(
+        content: &str,
+        query: &str,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Vec<TerminalRecordingSearchResult>, String> {
+        let mut search = search::Search::new(query);
+        let mut searching = true;
+        reader::parse(
+            String::new(),
+            std::io::Cursor::new(content),
+            cancelled,
+            |event| {
+                // Keep validating the rest of the recording after the snippet limit.
+                if searching {
+                    searching = search.push(&event);
+                }
+                Ok(())
+            },
+        )?;
+        Ok(search.finish())
+    }
+
     pub fn parse(file_name: impl Into<String>, content: &str) -> Result<Self, String> {
         let mut events = Vec::new();
         let mut recording = reader::parse(
@@ -360,6 +382,9 @@ mod tests {
             "{{\"version\":2,\"width\":80,\"height\":24,\"duration\":0.1}}\n[0.1,\"o\",\"{}İ中con\\u001b]0;private\"]\n[0.2,\"o\",\" title\\u0007nec\\u001b[3\"]\n[0.3,\"o\",\"1mtion\"]\n",
             "x".repeat(65536)
         );
+        let streamed = AsciicastRecording::search_content(&cast, "中connection", || false).unwrap();
+        assert_eq!(streamed[0].at, 0.3);
+        assert!(streamed[0].snippet.ends_with("İ中connection"));
         let (meta, source) =
             IndexedCast::read("x".into(), std::io::Cursor::new(cast), || false).unwrap();
         assert_eq!(meta.duration, 0.3);

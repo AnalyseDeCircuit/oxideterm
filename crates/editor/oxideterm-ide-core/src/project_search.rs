@@ -96,6 +96,10 @@ impl SearchPaths {
             excludes: patterns(&query.exclude_globs)?,
         })
     }
+    pub fn relative_patterns(&self) -> (&[String], &[String]) {
+        (self.includes.patterns(), self.excludes.patterns())
+    }
+
     pub fn allows(&self, path: &str) -> bool {
         let relative = path
             .strip_prefix(&self.root)

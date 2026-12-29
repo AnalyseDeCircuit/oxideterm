@@ -38,6 +38,8 @@ use oxideterm_gpui_ui::{
 mod editor;
 mod field;
 mod manager;
+mod persistence;
+use persistence::Edit;
 mod rows;
 
 fn quick_command_lucide_icon(icon: QuickCommandIcon) -> LucideIcon {
@@ -266,6 +268,8 @@ pub struct QuickCommandsView {
     frame: QuickCommandsFrame,
     manager: bool,
     pub(crate) category_menu_open: bool,
+    edits: std::collections::VecDeque<Edit>,
+    saving: Option<gpui::Task<()>>,
     pub(crate) category_menu_anchor: Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
 }
 
@@ -355,6 +359,8 @@ impl QuickCommandsViews {
                 frame: frame.clone(),
                 manager,
                 category_menu_open: false,
+                edits: Default::default(),
+                saving: None,
                 category_menu_anchor: Rc::new(std::cell::Cell::new(None)),
             })
         };
@@ -422,14 +428,16 @@ impl QuickCommandsView {
         }
     }
 
-    fn confirm_quick_command_category_delete(&mut self, cx: &mut Context<Self>) {
-        if self
+    pub fn confirm_quick_command_category_delete(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(prompt) = self
             .state
-            .update(cx, |state, _| state.confirm_category_delete())
-        {
-            self.dispatch(QuickCommandsRequest::CheckQuickBarCategory, None, cx);
-            cx.notify();
-        }
+            .update(cx, |state, _| state.pending_category_delete.take())
+        else {
+            return false;
+        };
+        self.enqueue(Edit::DeleteCategory(prompt.id), cx);
+        cx.notify();
+        true
     }
 
     fn cancel_terminal_quick_command_execution(&mut self, cx: &mut Context<Self>) {

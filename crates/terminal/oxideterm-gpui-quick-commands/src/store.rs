@@ -29,24 +29,35 @@ impl QuickCommandsState {
             };
         let command_versions = oxideterm_terminal_triggers::CommandVersions::default();
         command_versions.publish(snapshot.commands.iter().map(|c| (c.id.as_str(), false)));
+        let mut state = Self::isolated(settings_path, snapshot.into(), "system".to_string());
+        state.command_versions = command_versions;
+        state.last_persist_error = last_persist_error;
+        state
+    }
+
+    pub(crate) fn isolated(
+        settings_path: &Path,
+        data: std::sync::Arc<QuickCommandsSnapshot>,
+        active_category: String,
+    ) -> Self {
         let mut state = Self {
-            command_versions,
+            command_versions: Default::default(),
             settings_path: settings_path.to_path_buf(),
-            data: snapshot.into(),
+            data,
             lists: Default::default(),
-            active_category: "system".to_string(),
+            active_category,
             query: String::new(),
             focused_input: None,
             highlighted_command: None,
             command_editor: None,
             category_editor: None,
-            last_persist_error,
+            last_persist_error: None,
         };
         state.ensure_active_category();
         state
     }
 
-    fn publish(&mut self, snapshot: QuickCommandsSnapshot) {
+    pub(crate) fn publish(&mut self, snapshot: QuickCommandsSnapshot) {
         let current = self
             .commands
             .iter()
@@ -78,7 +89,11 @@ impl QuickCommandsState {
     }
 
     fn commit(&mut self, snapshot: QuickCommandsSnapshot) -> bool {
-        match oxideterm_quick_commands::store::save_candidate(&self.settings_path, snapshot) {
+        match oxideterm_quick_commands::store::save_if_current(
+            &self.settings_path,
+            snapshot,
+            Some(&self.data),
+        ) {
             Ok(saved) => {
                 self.publish(saved);
                 true
@@ -666,6 +681,8 @@ mod quick_command_tests {
         });
         oxideterm_quick_commands::save_snapshot(&settings_path, &snapshot).unwrap();
 
+        assert!(!state.delete_command("qc-df-h"));
+        assert!(state.commands.iter().any(|c| c.id == "qc-df-h"));
         state.reload_from_store();
 
         assert!(

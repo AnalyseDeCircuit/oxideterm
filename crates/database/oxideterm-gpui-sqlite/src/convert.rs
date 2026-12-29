@@ -99,6 +99,32 @@ pub(super) fn foreign_key_target<'a>(
         .then_some(fk)
 }
 
+pub(super) fn grid_row(
+    result: &SqliteResultSet,
+    raw_row: &[SqliteValue],
+    edit: Option<(bool, &std::collections::BTreeMap<String, SqliteValue>)>,
+) -> Vec<DataGridCell> {
+    let is_deleted = edit.is_some_and(|(deleted, _)| deleted);
+    let mut cells = Vec::with_capacity(raw_row.len());
+    for (col_idx, raw_val) in raw_row.iter().enumerate() {
+        let col_name = result
+            .columns
+            .get(col_idx)
+            .map(String::as_str)
+            .unwrap_or("");
+        let decl_type = result.column_types.get(col_idx).and_then(|t| t.as_deref());
+        let changed = edit.and_then(|(_, changes)| changes.get(col_name));
+        let mut cell = sqlite_value_to_grid_cell(changed.unwrap_or(raw_val), decl_type);
+        if is_deleted {
+            cell.display = format!("[DEL] {}", cell.display).into();
+        } else if changed.is_some() {
+            cell.display = format!("● {}", cell.display).into();
+        }
+        cells.push(cell);
+    }
+    cells
+}
+
 pub fn result_set_to_snapshot(
     result: &SqliteResultSet,
     sort: Option<(&str, SqliteSortDirection)>,
@@ -150,24 +176,7 @@ pub fn result_set_to_snapshot(
     for (row_idx, raw_row) in result.rows.iter().enumerate() {
         let identity = result.identities.get(row_idx).and_then(|k| k.as_deref());
         let edit = identity.and_then(|key| lookup.as_ref().and_then(|find| find(key)));
-        let is_deleted = edit.is_some_and(|(deleted, _)| deleted);
-        let mut cells = Vec::with_capacity(raw_row.len());
-        for (col_idx, raw_val) in raw_row.iter().enumerate() {
-            let col_name = result
-                .columns
-                .get(col_idx)
-                .map(String::as_str)
-                .unwrap_or("");
-            let decl_type = result.column_types.get(col_idx).and_then(|t| t.as_deref());
-            let changed = edit.and_then(|(_, changes)| changes.get(col_name));
-            let mut cell = sqlite_value_to_grid_cell(changed.unwrap_or(raw_val), decl_type);
-            if is_deleted {
-                cell.display = format!("[DEL] {}", cell.display).into();
-            } else if changed.is_some() {
-                cell.display = format!("● {}", cell.display).into();
-            }
-            cells.push(cell);
-        }
+        let cells = grid_row(result, raw_row, edit);
         row_keys.push(None);
         rows.push(cells);
     }

@@ -22,7 +22,14 @@ use crate::{
 
 impl Render for ConnectionCanvasView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(mut frame) = (self.bindings.frame)(cx) else {
+        let stamp = self.host_tools.read(cx).last_pool_refresh;
+        let cached = self
+            .projection
+            .take()
+            .filter(|_| !self.workspace_preview && self.projection_time == stamp);
+        let reuse = cached.is_some();
+        self.projection_time = stamp;
+        let Some(mut frame) = (self.bindings.frame)(cx, cached) else {
             return div().into_any_element();
         };
         let window_id = window.window_handle().window_id();
@@ -31,7 +38,7 @@ impl Render for ConnectionCanvasView {
             self.viewport = None;
         }
         let content = if let Some(topology) = frame.topology.take() {
-            self.render_canvas(&frame, topology, cx)
+            self.render_canvas(&frame, topology, reuse, cx)
         } else {
             self.layout = None;
             self.layouts = None;
@@ -100,6 +107,7 @@ impl ConnectionCanvasView {
         &mut self,
         frame: &CanvasFrameInput,
         mut topology: CanvasTopologyFrame,
+        reuse: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = frame.tokens.ui;
@@ -124,12 +132,16 @@ impl ConnectionCanvasView {
         let pulse_phase = host_tools.runtime_canvas_pulse_phase(frame.tokens.motion.enabled);
 
         self.layout = None;
-        let (full_layout, layout) = CanvasLayouts::resolve(
-            &mut self.layouts,
-            &mut topology,
-            &canvas_state.node_offsets,
-            filter,
-        );
+        let (full_layout, layout) = if reuse && let Some(layouts) = &mut self.layouts {
+            layouts.viewport(&canvas_state.node_offsets, filter, false)
+        } else {
+            CanvasLayouts::resolve(
+                &mut self.layouts,
+                &mut topology,
+                &canvas_state.node_offsets,
+                filter,
+            )
+        };
         self.layout = Some(layout.clone());
 
         let labels = CanvasLabels::from_i18n(&frame.i18n, self.workspace_preview);
@@ -375,7 +387,7 @@ impl ConnectionCanvasView {
             ));
         }
 
-        div()
+        let element = div()
             .size_full()
             .flex()
             .flex_col()
@@ -392,7 +404,11 @@ impl ConnectionCanvasView {
                 cx,
             ))
             .child(canvas_viewport)
-            .into_any_element()
+            .into_any_element();
+        if !self.workspace_preview {
+            self.projection = Some(topology);
+        }
+        element
     }
 
     // Layout preferences are shared; pointer geometry must come from the mount that received the event.

@@ -149,11 +149,20 @@ impl QuickCommandsView {
                         .text_size(px(self.tokens.metrics.ui_text_sm))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(rgb(theme.text))
-                        .child(self.i18n.t(if draft.id.is_some() {
-                            "terminal.quick_commands.edit_group"
-                        } else {
-                            "terminal.quick_commands.add_group"
-                        })),
+                        .child(
+                            self.i18n.t(
+                                if snapshot
+                                    .data
+                                    .categories
+                                    .iter()
+                                    .any(|c| Some(&c.id) == draft.id.as_ref())
+                                {
+                                    "terminal.quick_commands.edit_group"
+                                } else {
+                                    "terminal.quick_commands.add_group"
+                                },
+                            ),
+                        ),
                 )
             })
             .child(
@@ -483,11 +492,20 @@ impl QuickCommandsView {
                         .text_size(px(self.tokens.metrics.ui_text_sm))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(rgb(theme.text))
-                        .child(self.i18n.t(if draft.id.is_some() {
-                            "terminal.quick_commands.edit_command"
-                        } else {
-                            "terminal.quick_commands.add_command"
-                        })),
+                        .child(
+                            self.i18n.t(
+                                if snapshot
+                                    .data
+                                    .commands
+                                    .iter()
+                                    .any(|c| Some(&c.id) == draft.id.as_ref())
+                                {
+                                    "terminal.quick_commands.edit_command"
+                                } else {
+                                    "terminal.quick_commands.add_command"
+                                },
+                            ),
+                        ),
                 )
             })
             .child(
@@ -1190,20 +1208,30 @@ impl QuickCommandsView {
                 }
             });
         }
-        if self
+        if let Some(draft) = self
             .state
-            .update(cx, |terminal, _cx| terminal.save_command_editor())
+            .read(cx)
+            .store
+            .command_editor
+            .as_ref()
+            .filter(|d| quick_command_editor_can_save(d))
+            .cloned()
         {
-            cx.notify();
+            self.enqueue(Edit::Command(draft), cx);
         }
     }
 
-    pub(super) fn save_quick_command_category_editor(&mut self, cx: &mut Context<Self>) {
-        if self
+    pub fn save_quick_command_category_editor(&mut self, cx: &mut Context<Self>) {
+        if let Some(draft) = self
             .state
-            .update(cx, |terminal, _cx| terminal.save_category_editor())
+            .read(cx)
+            .store
+            .category_editor
+            .as_ref()
+            .filter(|d| quick_command_category_draft_can_save(d))
+            .cloned()
         {
-            cx.notify();
+            self.enqueue(Edit::Category(draft), cx);
         }
     }
 }

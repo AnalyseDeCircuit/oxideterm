@@ -23,7 +23,7 @@ use crate::{
     CanvasLabels, HostToolsEntity, HostToolsText, LocalGatewayTelemetry, RuntimeCanvasFilter,
 };
 
-type CanvasFrame = dyn Fn(&App) -> Option<CanvasFrameInput>;
+type CanvasFrame = dyn Fn(&App, Option<CanvasTopologyFrame>) -> Option<CanvasFrameInput>;
 type CanvasDispatch = dyn Fn(CanvasWindowRequest, &mut Window, &mut App);
 
 pub struct CanvasViewBindings {
@@ -102,6 +102,8 @@ pub struct ConnectionCanvasView {
     viewport: Option<CanvasViewport>,
     layout: Option<Rc<ConnectionCanvasLayout>>,
     layouts: Option<CanvasLayouts>,
+    projection: Option<CanvasTopologyFrame>,
+    projection_time: Option<crate::Instant>,
     _host_tools_observation: Subscription,
 }
 
@@ -128,8 +130,14 @@ impl ConnectionCanvasView {
             viewport: None,
             layout: None,
             layouts: None,
+            projection: None,
+            projection_time: None,
             _host_tools_observation: observation,
         }
+    }
+
+    pub fn invalidate_projection(&mut self) {
+        self.projection = None;
     }
 
     /// A workspace snapshot has no server-side connection pool or SSH administration.
@@ -239,6 +247,18 @@ impl CanvasLayouts {
             });
         }
         let cache = slot.as_mut().expect("layout initialized above");
+        cache.snapshot = snapshot.clone();
+        cache.viewport(offsets, filter, traffic)
+    }
+
+    fn viewport(
+        &mut self,
+        offsets: &HashMap<String, (f32, f32)>,
+        filter: RuntimeCanvasFilter,
+        traffic: bool,
+    ) -> (Rc<ConnectionCanvasLayout>, Rc<ConnectionCanvasLayout>) {
+        let cache = self;
+        let snapshot = &cache.snapshot;
         let moved = &cache.offsets != offsets;
         if moved || traffic {
             let refresh = |layout: &mut Rc<ConnectionCanvasLayout>| {

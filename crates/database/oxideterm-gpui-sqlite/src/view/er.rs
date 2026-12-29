@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::SqliteWorkbenchView;
-use crate::session::ErTabState;
+use crate::session::{ErScene, ErTabState};
 use gpui::{prelude::*, *};
 use oxideterm_gpui_ui::{
     StatusPillOptions, StatusTone,
@@ -12,31 +12,29 @@ use oxideterm_gpui_ui::{
     typography::tabular_nums_features,
 };
 use oxideterm_i18n::I18n;
-use oxideterm_sqlite::{ErGraph, ErTableNode};
 use oxideterm_theme::ThemeTokens;
-use std::collections::HashMap;
 
 const ER_CARD_HEADER_H: f32 = 36.0;
 const ER_CARD_ROW_H: f32 = 22.0;
 
-fn column_anchor_y(node: &ErTableNode, column: &str) -> f32 {
-    node.y
-        + node
-            .columns
-            .iter()
-            .position(|c| c.name.eq_ignore_ascii_case(column))
-            .map_or(ER_CARD_HEADER_H * 0.5, |idx| {
-                ER_CARD_HEADER_H + (idx as f32 + 0.5) * ER_CARD_ROW_H
-            })
+fn column_anchor_y(y: f32, column: Option<usize>) -> f32 {
+    y + column.map_or(ER_CARD_HEADER_H * 0.5, |idx| {
+        ER_CARD_HEADER_H + (idx as f32 + 0.5) * ER_CARD_ROW_H
+    })
 }
 
 fn render_er_canvas_backdrop_and_edges(
-    graph: ErGraph,
+    view: EntityId,
+    scene: &ErScene,
+    viewport: std::rc::Rc<std::cell::Cell<(f32, f32)>>,
     pan: (f32, f32),
     zoom: f32,
     selected_table: Option<String>,
     tokens: ThemeTokens,
 ) -> AnyElement {
+    let graph = scene.graph.clone();
+    let positions = scene.positions.clone();
+    let endpoints = scene.endpoints.clone();
     let theme = tokens.ui;
     let dot_color =
         surface::color_with_alpha(theme.border, if theme.is_light() { 0x66 } else { 0x44 });
@@ -50,6 +48,9 @@ fn render_er_canvas_backdrop_and_edges(
         move |bounds, _, window, _| {
             let width = f32::from(bounds.size.width);
             let height = f32::from(bounds.size.height);
+            if viewport.replace((width, height)) != (width, height) {
+                window.on_next_frame(move |_, cx| cx.notify(view));
+            }
             if width <= 1.0 || height <= 1.0 {
                 return;
             }
@@ -78,8 +79,6 @@ fn render_er_canvas_backdrop_and_edges(
                 y += step;
             }
 
-            let nodes: HashMap<&str, &ErTableNode> =
-                graph.nodes.iter().map(|n| (n.name.as_str(), n)).collect();
             let to_screen = |wx: f32, wy: f32| {
                 point(
                     bounds.origin.x + px(wx * zoom + pan.0),
@@ -89,28 +88,23 @@ fn render_er_canvas_backdrop_and_edges(
 
             // Paint unselected edges first so highlighted edges stay crisp on top.
             for pass in [false, true] {
-                for edge in &graph.edges {
+                for &(from, from_col, to, to_col) in endpoints.iter() {
+                    let (a, b) = (&graph.nodes[from], &graph.nodes[to]);
+                    let ((ax, ay), (bx, by)) = (positions[from], positions[to]);
                     let is_active = selected_table
                         .as_deref()
-                        .is_some_and(|sel| sel == edge.from_table || sel == edge.to_table);
+                        .is_some_and(|sel| sel == a.name || sel == b.name);
                     if is_active != pass {
                         continue;
                     }
-                    let (Some(a), Some(b)) = (
-                        nodes.get(edge.from_table.as_str()),
-                        nodes.get(edge.to_table.as_str()),
-                    ) else {
-                        continue;
-                    };
-
-                    let y0 = column_anchor_y(a, &edge.from_column);
-                    let y1 = column_anchor_y(b, &edge.to_column);
-                    let (x0, x1, dx0, dx1) = if a.x + a.width <= b.x {
-                        (a.x + a.width, b.x, 48.0, -48.0)
-                    } else if b.x + b.width <= a.x {
-                        (a.x, b.x + b.width, -48.0, 48.0)
+                    let y0 = column_anchor_y(ay, from_col);
+                    let y1 = column_anchor_y(by, to_col);
+                    let (x0, x1, dx0, dx1) = if ax + a.width <= bx {
+                        (ax + a.width, bx, 48.0, -48.0)
+                    } else if bx + b.width <= ax {
+                        (ax, bx + b.width, -48.0, 48.0)
                     } else {
-                        (a.x + a.width, b.x + b.width, 64.0, 64.0)
+                        (ax + a.width, bx + b.width, 64.0, 64.0)
                     };
                     let bend = if (y0 - y1).abs() < 1.0 && (x0 - x1).abs() < 1.0 {
                         38.0
@@ -118,6 +112,15 @@ fn render_er_canvas_backdrop_and_edges(
                         0.0
                     };
 
+                    // The curve is inside the hull of its four control points.
+                    let margin = 68.0 * zoom + 16.;
+                    if x0.max(x1) * zoom + pan.0 < -margin
+                        || x0.min(x1) * zoom + pan.0 > width + margin
+                        || y0.max(y1) * zoom + pan.1 < -margin
+                        || y0.min(y1) * zoom + pan.1 > height + margin
+                    {
+                        continue;
+                    }
                     let p0 = to_screen(x0, y0);
                     let c1 = to_screen(x0 + dx0, y0 - bend);
                     let c2 = to_screen(x1 + dx1, y1 + bend);
@@ -202,8 +205,8 @@ impl SqliteWorkbenchView {
         let zoom_in_entity = entity.clone();
         let export_entity = entity.clone();
 
-        let table_count = er.graph.as_ref().map_or(0, |g| g.nodes.len());
-        let edge_count = er.graph.as_ref().map_or(0, |g| g.edges.len());
+        let table_count = er.graph.as_ref().map_or(0, |g| g.graph.nodes.len());
+        let edge_count = er.graph.as_ref().map_or(0, |g| g.graph.edges.len());
         let zoom_pct = (er.zoom * 100.0).round() as i32;
 
         let toolbar = div()
@@ -391,7 +394,7 @@ impl SqliteWorkbenchView {
                 .child(i18n.t("plugin.status.loading"))
                 .into_any_element()
         } else if let Some(graph) = &er.graph
-            && !graph.nodes.is_empty()
+            && !graph.graph.nodes.is_empty()
         {
             let pan = er.pan;
             let zoom = er.zoom;
@@ -439,24 +442,38 @@ impl SqliteWorkbenchView {
                     }
                 }))
                 .child(render_er_canvas_backdrop_and_edges(
-                    graph.clone(),
+                    cx.entity_id(),
+                    graph,
+                    er.viewport.clone(),
                     pan,
                     zoom,
                     er.selected_table.clone(),
                     *tokens,
                 ));
 
-            for node in &graph.nodes {
+            let (width, height) = er.viewport.get();
+            for (index, node) in graph.graph.nodes.iter().enumerate() {
+                let start_pos = graph.positions[index];
+                let x = start_pos.0 * zoom + pan.0;
+                let y = start_pos.1 * zoom + pan.1;
+                let scaled_header = (ER_CARD_HEADER_H * zoom).max(20.0);
+                let scaled_row = (ER_CARD_ROW_H * zoom).max(14.0);
+                if width <= 0.
+                    || height <= 0.
+                    || x > width + 32.
+                    || y > height + 32.
+                    || x + node.width * zoom < -32.
+                    || y + scaled_header + scaled_row * (node.columns.len() as f32) < -32.
+                {
+                    continue;
+                }
                 let selected = er.selected_table.as_deref() == Some(node.name.as_str());
                 let table_name = node.name.clone();
                 let open_name = node.name.clone();
                 let select_name = node.name.clone();
-                let start_pos = (node.x, node.y);
                 let select_entity = entity.clone();
                 let open_entity = entity.clone();
 
-                let scaled_header = (ER_CARD_HEADER_H * zoom).max(20.0);
-                let scaled_row = (ER_CARD_ROW_H * zoom).max(14.0);
                 let title_size = (tokens.metrics.ui_text_xs * zoom).clamp(9.0, 16.0);
                 let col_size = (tokens.metrics.ui_text_2xs * zoom).clamp(8.0, 14.0);
                 let badge_size = (9.0 * zoom).clamp(7.0, 12.0);
@@ -480,8 +497,8 @@ impl SqliteWorkbenchView {
                         node.name
                     )))
                     .absolute()
-                    .left(px(node.x * zoom + pan.0))
-                    .top(px(node.y * zoom + pan.1))
+                    .left(px(x))
+                    .top(px(y))
                     .w(px(node.width * zoom))
                     .rounded(px(card_radius * zoom.clamp(0.6, 1.3)))
                     .border_1()
@@ -543,7 +560,15 @@ impl SqliteWorkbenchView {
                             ),
                     );
 
-                for col in &node.columns {
+                let first = (((0. - y - scaled_header) / scaled_row).floor() as usize)
+                    .saturating_sub(1)
+                    .min(node.columns.len());
+                let last = (((height - y - scaled_header) / scaled_row).ceil() as usize + 2)
+                    .clamp(first, node.columns.len());
+                if first > 0 {
+                    card = card.child(div().h(px(first as f32 * scaled_row)));
+                }
+                for col in &node.columns[first..last] {
                     card = card.child(
                         div()
                             .h(px(scaled_row))
@@ -611,6 +636,9 @@ impl SqliteWorkbenchView {
                     );
                 }
 
+                if last < node.columns.len() {
+                    card = card.child(div().h(px((node.columns.len() - last) as f32 * scaled_row)));
+                }
                 viewport = viewport.child(card);
             }
 

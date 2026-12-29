@@ -93,10 +93,29 @@ impl PublicMcpBackground {
         let (window_tx, window_rx) = tokio::sync::mpsc::channel(PUBLIC_MCP_BROKER_CAPACITY);
         let backend = self.clone();
         let task = self.forwarding_runtime.spawn(async move {
+            // Keep ordered mutations on the broker lane. Independent bounded
+            // reads and private file preparation must not delay cancellation.
+            let io_slots = Arc::new(tokio::sync::Semaphore::new(2));
             while let Some(message) = receiver.recv().await {
                 let (message, accepted) = match message {
                     DomainMessage::Request(request) => {
                         let backend = backend.clone();
+                        if matches!(
+                            &request.call,
+                            PublicToolCall::StageArtifact(_)
+                                | PublicToolCall::ReadArtifact(_)
+                                | PublicToolCall::RecordingsSearch(_)
+                                | PublicToolCall::RecordingsExport(_)
+                        ) {
+                            let Ok(slot) = io_slots.clone().acquire_owned().await else {
+                                break;
+                            };
+                            tokio::task::spawn_blocking(move || {
+                                let _slot = slot;
+                                let _ = backend.dispatch(*request);
+                            });
+                            continue;
+                        }
                         let request =
                             match tokio::task::spawn_blocking(move || backend.dispatch(*request))
                                 .await
@@ -201,8 +220,32 @@ impl PublicMcpBackground {
                 PublicToolCall::CommandState(_) => self.handle_public_mcp_command_state(request),
                 PublicToolCall::CommandOutput(_) => self.handle_public_mcp_command_output(request),
                 PublicToolCall::CancelCommand(_) => self.handle_public_mcp_cancel_command(request),
-                PublicToolCall::StageArtifact(_) => self.handle_public_mcp_stage_artifact(request),
-                PublicToolCall::ReadArtifact(_) => self.handle_public_mcp_read_artifact(request),
+                PublicToolCall::StageArtifact(_)
+                | PublicToolCall::ReadArtifact(_)
+                | PublicToolCall::RecordingsSearch(_)
+                | PublicToolCall::RecordingsExport(_) => {
+                    if !self.content_permitted(&request) {
+                        request
+                            .finish(ToolEnvelope::failed("The requested content is unavailable"));
+                        return Ok(());
+                    }
+                    drop(suspended);
+                    match &request.call {
+                        PublicToolCall::StageArtifact(_) => {
+                            self.handle_public_mcp_stage_artifact(request)
+                        }
+                        PublicToolCall::ReadArtifact(_) => {
+                            self.handle_public_mcp_read_artifact(request)
+                        }
+                        PublicToolCall::RecordingsSearch(_) => {
+                            self.handle_public_mcp_recordings_search(request)
+                        }
+                        PublicToolCall::RecordingsExport(_) => {
+                            self.handle_public_mcp_recordings_export(request)
+                        }
+                        _ => unreachable!(),
+                    }
+                }
                 PublicToolCall::AuditSearch(_) => self.handle_public_mcp_audit_search(request),
                 PublicToolCall::HostToolsCatalog(_) => {
                     self.handle_public_mcp_host_tools_catalog(request)
@@ -266,12 +309,6 @@ impl PublicMcpBackground {
                 }
                 PublicToolCall::QuickCommandsDescribe(_) => {
                     self.handle_public_mcp_quick_commands_describe(request)
-                }
-                PublicToolCall::RecordingsSearch(_) => {
-                    self.handle_public_mcp_recordings_search(request)
-                }
-                PublicToolCall::RecordingsExport(_) => {
-                    self.handle_public_mcp_recordings_export(request)
                 }
                 PublicToolCall::RecordingsStatus(args) => {
                     if let RecordingStatusTarget::Recording { recording_ref } = &args.target {
@@ -911,16 +948,39 @@ impl PublicMcpBackground {
             ));
     }
 
+    pub(super) fn content_permitted(&self, request: &DomainRequest) -> bool {
+        !request.is_cancelled()
+            && self
+                .state
+                .clients
+                .get(&request.client_ref)
+                .is_some_and(|client| {
+                    client.enabled
+                        && client.tool_groups.contains(&request.call.required_group())
+                        && request
+                            .call
+                            .additional_required_groups()
+                            .iter()
+                            .all(|g| client.tool_groups.contains(g))
+                })
+    }
+
     fn handle_public_mcp_stage_artifact(&self, request: DomainRequest) {
         let PublicToolCall::StageArtifact(args) = &request.call else {
             return;
         };
-        match self.state.artifacts.stage(
+        let prepared = self.state.artifacts.prepare(
             request.client_ref.clone(),
             &args.bytes,
             args.media_type.clone(),
             args.name.clone(),
-        ) {
+        );
+        let suspended = self.admission.lock();
+        if *suspended || !self.content_permitted(&request) {
+            request.finish(ToolEnvelope::failed("The requested content is unavailable"));
+            return;
+        }
+        match prepared.and_then(|artifact| artifact.publish()) {
             Ok(artifact) => finish_serialized(request, json!({ "artifact": artifact })),
             Err(error) => request.finish(ToolEnvelope::failed(error.to_string())),
         }
@@ -940,6 +1000,18 @@ impl PublicMcpBackground {
                 // Only the requested bounded page crosses the protocol boundary.
                 let bytes_base64 =
                     base64::engine::general_purpose::STANDARD.encode(page.bytes.as_slice());
+                let suspended = self.admission.lock();
+                if *suspended
+                    || !self.content_permitted(&request)
+                    || !self
+                        .state
+                        .artifacts
+                        .is_available(&request.client_ref, &args.artifact_ref)
+                {
+                    let _discard = zeroize::Zeroizing::new(bytes_base64);
+                    request.finish(ToolEnvelope::failed("The requested content is unavailable"));
+                    return;
+                }
                 finish_serialized(
                     request,
                     json!({

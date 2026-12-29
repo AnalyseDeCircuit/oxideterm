@@ -37,18 +37,25 @@ impl WorkspaceApp {
             self.host_tools
                 .update(cx, |host_tools, _| host_tools.reset_runtime_section());
         }
-        if let Some(view) = self.tab_host.read(cx).connection_canvases.get(&tab_id) {
+        if let Some(view) = self
+            .tab_host
+            .read(cx)
+            .connection_canvases
+            .get(&tab_id)
+            .cloned()
+        {
+            view.update(cx, |view, _| view.invalidate_projection());
             return view.clone().into_any_element();
         }
         let owner = cx.weak_entity();
         let frame_owner = owner.clone();
         let bindings = CanvasViewBindings {
-            frame: Rc::new(move |cx| {
+            frame: Rc::new(move |cx, cached| {
                 let owner = frame_owner.upgrade()?;
                 Some(
                     owner
                         .read(cx)
-                        .connection_canvas_frame(surface_key, owner.clone(), cx),
+                        .connection_canvas_frame(surface_key, owner.clone(), cached, cx),
                 )
             }),
             dispatch: Rc::new(move |request, window, cx| {
@@ -70,6 +77,7 @@ impl WorkspaceApp {
         &self,
         surface_key: &'static str,
         owner: Entity<Self>,
+        cached: Option<CanvasTopologyFrame>,
         cx: &App,
     ) -> CanvasFrameInput {
         CanvasFrameInput {
@@ -78,7 +86,12 @@ impl WorkspaceApp {
             mono_font: settings_mono_font_family(self.settings_store.settings()),
             has_background: self.background_surface_active(surface_key),
             selectable_text: self.host_tools_text_for_entity(owner, cx),
-            topology: self.project_canvas_topology(cx),
+            topology: cached
+                .or_else(|| self.project_canvas_topology(cx))
+                .map(|mut topology| {
+                    topology.ssh_tools = self.canvas_ssh_tools();
+                    topology
+                }),
         }
     }
 
@@ -114,22 +127,6 @@ impl WorkspaceApp {
                 .or_insert((endpoint_id, runtime));
         }
         let mut host_meta = HashMap::new();
-        let ssh_tools = self
-            .node_router
-            .available_ssh_tools_by_node()
-            .into_iter()
-            .map(|(node, tools)| {
-                (
-                    node.0,
-                    oxideterm_gpui_host_tools::CanvasNodeTools {
-                        sftp: tools.sftp,
-                        ide: tools.ide,
-                        port_forwarding: tools.port_forwarding,
-                        drill_down: tools.drill_down,
-                    },
-                )
-            })
-            .collect();
         let mut total_bytes_sent = 0_u64;
         let mut total_bytes_received = 0_u64;
 
@@ -272,10 +269,28 @@ impl WorkspaceApp {
         Some(CanvasTopologyFrame {
             snapshot,
             host_meta,
-            ssh_tools,
+            ssh_tools: HashMap::new(),
             pool_entries,
             telemetry,
         })
+    }
+
+    fn canvas_ssh_tools(&self) -> HashMap<String, oxideterm_gpui_host_tools::CanvasNodeTools> {
+        self.node_router
+            .available_ssh_tools_by_node()
+            .into_iter()
+            .map(|(node, tools)| {
+                (
+                    node.0,
+                    oxideterm_gpui_host_tools::CanvasNodeTools {
+                        sftp: tools.sftp,
+                        ide: tools.ide,
+                        port_forwarding: tools.port_forwarding,
+                        drill_down: tools.drill_down,
+                    },
+                )
+            })
+            .collect()
     }
 
     fn dispatch_canvas_request(

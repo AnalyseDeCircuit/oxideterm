@@ -164,45 +164,16 @@ impl QuickCommandsView {
     }
 
     pub(super) fn export_quick_commands(&mut self, cx: &mut Context<Self>) {
-        let export = self.state.read(cx).store.export_snapshot_json();
-        let Ok(snapshot_json) = export else {
-            self.push_workspace_notice(
-                QuickCommandsNotice {
-                    title: self.i18n.t("terminal.quick_commands.export_failed"),
-                    description: None,
-                    variant: QuickCommandsNoticeKind::Error,
-                },
-                cx,
-            );
-            return;
-        };
-        // Command bodies may contain user-entered sensitive literals during explicit export.
-        let snapshot_json = Zeroizing::new(snapshot_json);
         let receiver = cx.prompt_for_new_path(
             &quick_commands_export_directory(),
             Some("oxideterm-quick-commands.json"),
         );
         cx.spawn(async move |weak, cx| {
-            let result = match receiver.await {
-                Ok(Ok(Some(path))) => {
-                    oxideterm_atomic_file::durable_write(&path, snapshot_json.as_bytes())
-                        .map(|()| Some(path))
-                        .map_err(|_| ())
-                }
-                Ok(Ok(None)) => Ok(None),
-                Ok(Err(_)) | Err(_) => Err(()),
-            };
+            let result = receiver.await;
             let _ = weak.update(cx, |this, cx| match result {
-                Ok(Some(path)) => this.push_workspace_notice(
-                    QuickCommandsNotice {
-                        title: this.i18n.t("terminal.quick_commands.export_success"),
-                        description: Some(path.to_string_lossy().to_string()),
-                        variant: QuickCommandsNoticeKind::Success,
-                    },
-                    cx,
-                ),
-                Ok(None) => {}
-                Err(()) => this.push_workspace_notice(
+                Ok(Ok(Some(path))) => this.enqueue(Edit::Export(path), cx),
+                Ok(Ok(None)) => {}
+                _ => this.push_workspace_notice(
                     QuickCommandsNotice {
                         title: this.i18n.t("terminal.quick_commands.export_failed"),
                         description: None,
@@ -245,61 +216,7 @@ impl QuickCommandsView {
             let Some(path) = selected_path else {
                 return;
             };
-            let snapshot_json = fs::metadata(&path)
-                .map_err(|_| ())
-                .and_then(|metadata| {
-                    (metadata.len() <= oxideterm_quick_commands::MAX_QUICK_COMMANDS_FILE_BYTES)
-                        .then_some(())
-                        .ok_or(())
-                })
-                .and_then(|()| {
-                    fs::read_to_string(&path)
-                        .map(Zeroizing::new)
-                        .map_err(|_| ())
-                });
-            let _ = weak.update(cx, |this, cx| {
-                let Ok(snapshot_json) = snapshot_json else {
-                    this.push_workspace_notice(
-                        QuickCommandsNotice {
-                            title: this.i18n.t("terminal.quick_commands.import_failed"),
-                            description: None,
-                            variant: QuickCommandsNoticeKind::Error,
-                        },
-                        cx,
-                    );
-                    return;
-                };
-                let result = this.state.update(cx, |terminal, _cx| {
-                    // Desktop import keeps every existing record and renames conflicts.
-                    terminal
-                        .store
-                        .apply_snapshot_json(&snapshot_json, QuickCommandImportStrategy::Rename)
-                });
-                if result.errors.is_empty() {
-                    let title = this.i18n.t_count(
-                        "terminal.quick_commands.import_success",
-                        result.imported as u64,
-                    );
-                    this.push_workspace_notice(
-                        QuickCommandsNotice {
-                            title,
-                            description: None,
-                            variant: QuickCommandsNoticeKind::Success,
-                        },
-                        cx,
-                    );
-                    cx.notify();
-                } else {
-                    this.push_workspace_notice(
-                        QuickCommandsNotice {
-                            title: this.i18n.t("terminal.quick_commands.import_failed"),
-                            description: None,
-                            variant: QuickCommandsNoticeKind::Error,
-                        },
-                        cx,
-                    );
-                }
-            });
+            let _ = weak.update(cx, |this, cx| this.enqueue(Edit::Import(path), cx));
         })
         .detach();
     }
@@ -598,11 +515,12 @@ impl QuickCommandsView {
                         .on_drop(cx.listener({
                             let target = category_id.clone();
                             move |this, drag: &QuickCommandCategoryDrag, _, cx| {
-                                this.state.update(cx, |terminal, _| {
-                                    if terminal.manager_open() {
-                                        terminal.store.move_category(&drag.id, &target);
-                                    }
-                                });
+                                if this.state.read(cx).manager_open() {
+                                    this.enqueue(
+                                        Edit::MoveCategory(drag.id.clone(), target.clone()),
+                                        cx,
+                                    );
+                                }
                                 cx.stop_propagation();
                                 cx.notify();
                             }

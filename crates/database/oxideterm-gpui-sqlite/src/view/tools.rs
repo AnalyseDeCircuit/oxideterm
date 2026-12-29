@@ -20,6 +20,31 @@ use oxideterm_sqlite::{
 };
 use oxideterm_theme::ThemeTokens;
 
+fn compare_rows(state: &ListState, render: impl Fn(usize) -> AnyElement + 'static) -> AnyElement {
+    if state.item_count() <= 6 {
+        return div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .children((0..state.item_count()).map(render))
+            .into_any_element();
+    }
+    let bar = oxideterm_gpui_ui::scroll::Scrollbar::for_list(state).id("sqlite-compare-scroll");
+    div()
+        .relative()
+        .h(px(332.))
+        .w_full()
+        .flex_none()
+        .child(
+            list(state.clone(), move |i, _, _| {
+                div().pb(px(6.)).child(render(i)).into_any_element()
+            })
+            .size_full(),
+        )
+        .child(bar)
+        .into_any_element()
+}
+
 fn modal_radius(tokens: &ThemeTokens) -> f32 {
     if tokens.is_modern_shell() {
         tokens.radii.modern_modal()
@@ -615,7 +640,7 @@ impl SqliteWorkbenchView {
         let copy_e = entity.clone();
         let apply_e = entity.clone();
 
-        let has_sql = modal.sql().is_some();
+        let has_sql = modal.has_sql();
 
         let mode_chip = |id: &'static str, mode: CompareModalMode, label: String| {
             let active = modal.mode == mode;
@@ -707,173 +732,193 @@ impl SqliteWorkbenchView {
                         .child(i18n.t("sqlite.compare.no_diff")),
                 );
             } else {
-                for item in &report.items {
+                let report = report.clone();
+                let font = mono_font.clone();
+                let tokens = *tokens;
+                let i18n = i18n.clone();
+                report_body = report_body.child(compare_rows(&modal.report_list, move |index| {
+                    let tokens = &tokens;
+                    let mono_font = &font;
+                    let item = &report.items[index];
                     let (label_key, tone_hex) = match item.kind {
                         DiffKind::Added => ("sqlite.compare.added", theme.success),
                         DiffKind::Removed => ("sqlite.compare.removed", theme.error),
                         DiffKind::Modified => ("sqlite.compare.modified", theme.warning),
                     };
-                    report_body = report_body.child(
-                        div()
-                            .p(px(8.0))
-                            .rounded(px(tokens.radii.sm))
-                            .border_1()
-                            .border_color(hairline)
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.0))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.0))
-                                    .child(
-                                        div()
-                                            .px(px(5.0))
-                                            .py(px(1.0))
-                                            .rounded(px(3.0))
-                                            .bg(surface::color_with_alpha(tone_hex, 0x22))
-                                            .text_size(px(9.5))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(rgb(tone_hex))
-                                            .child(i18n.t(label_key)),
-                                    )
-                                    .child(
-                                        div()
-                                            .font_family(mono_font.clone())
-                                            .text_size(px(9.5))
-                                            .text_color(rgb(theme.text_muted))
-                                            .child(item.object_type),
-                                    )
-                                    .child(
-                                        div()
-                                            .font_family(mono_font.clone())
-                                            .text_size(px(tokens.metrics.ui_text_xs))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(rgb(theme.text_heading))
-                                            .child(item.name.clone()),
-                                    ),
-                            )
-                            .when_some(item.migration_sql.clone(), |box_el, sql| {
-                                box_el.child(
+
+                    div()
+                        .p(px(8.0))
+                        .rounded(px(tokens.radii.sm))
+                        .border_1()
+                        .border_color(hairline)
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(
                                     div()
-                                        .p(px(6.0))
-                                        .rounded(px(tokens.radii.xs))
-                                        .bg(surface::control_soft_fill_color(tokens))
-                                        .font_family(mono_font.clone())
-                                        .text_size(px(10.5))
-                                        .text_color(rgb(theme.text))
-                                        .child(sql),
+                                        .px(px(5.0))
+                                        .py(px(1.0))
+                                        .rounded(px(3.0))
+                                        .bg(surface::color_with_alpha(tone_hex, 0x22))
+                                        .text_size(px(9.5))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(tone_hex))
+                                        .child(i18n.t(label_key)),
                                 )
-                            }),
-                    );
-                }
+                                .child(
+                                    div()
+                                        .font_family(mono_font.clone())
+                                        .text_size(px(9.5))
+                                        .text_color(rgb(theme.text_muted))
+                                        .child(item.object_type),
+                                )
+                                .child(
+                                    div()
+                                        .font_family(mono_font.clone())
+                                        .text_size(px(tokens.metrics.ui_text_xs))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(theme.text_heading))
+                                        .child(item.name.clone()),
+                                ),
+                        )
+                        .when_some(item.migration_sql.clone(), |box_el, sql| {
+                            box_el.child(
+                                div()
+                                    .p(px(6.0))
+                                    .rounded(px(tokens.radii.xs))
+                                    .bg(surface::control_soft_fill_color(tokens))
+                                    .font_family(mono_font.clone())
+                                    .text_size(px(10.5))
+                                    .text_color(rgb(theme.text))
+                                    .child(sql),
+                            )
+                        })
+                        .into_any_element()
+                }));
             }
         } else if let Some(report) = &modal.data_report {
-            report_body = report_body.child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(6.0))
-                    .pb(px(4.0))
-                    .child(status_pill(
-                        tokens,
-                        format!(
-                            "{}: {}",
-                            i18n.t("sqlite.compare.identical"),
-                            report.identical_count
-                        ),
-                        StatusPillOptions::new(StatusTone::Neutral).compact(),
-                    ))
-                    .child(status_pill(
-                        tokens,
-                        format!(
-                            "{}: {}",
-                            i18n.t("sqlite.compare.only_source"),
-                            report.only_in_source
-                        ),
-                        StatusPillOptions::new(StatusTone::Success).compact(),
-                    ))
-                    .child(status_pill(
-                        tokens,
-                        format!(
-                            "{}: {}",
-                            i18n.t("sqlite.compare.only_target"),
-                            report.only_in_target
-                        ),
-                        StatusPillOptions::new(StatusTone::Error).compact(),
-                    ))
-                    .child(status_pill(
-                        tokens,
-                        format!("{}: {}", i18n.t("sqlite.compare.modified"), report.modified),
-                        StatusPillOptions::new(StatusTone::Warning).compact(),
-                    )),
-            );
-            if report.entries.is_empty() {
-                report_body = report_body.child(
-                    div()
-                        .py_6()
-                        .flex()
-                        .justify_center()
-                        .text_size(px(tokens.metrics.ui_text_xs))
-                        .text_color(rgb(theme.success))
-                        .child(i18n.t("sqlite.compare.no_diff")),
-                );
-            } else {
-                for entry in &report.entries {
-                    let (tag_key, hex) = match entry.kind {
-                        RowDiffKind::OnlyInSource => ("sqlite.compare.only_source", theme.success),
-                        RowDiffKind::OnlyInTarget => ("sqlite.compare.only_target", theme.error),
-                        RowDiffKind::Modified => ("sqlite.compare.modified", theme.warning),
-                    };
-                    report_body = report_body.child(
+            let report = report.clone();
+            let font = mono_font.clone();
+            let tokens = *tokens;
+            let i18n = i18n.clone();
+            report_body = report_body.child(compare_rows(&modal.report_list, move |index| {
+                let tokens = &tokens;
+                let mono_font = &font;
+                if index == 0 {
+                    let mut report_body = div().flex().flex_col().gap(px(6.)).child(
                         div()
-                            .p(px(8.0))
-                            .rounded(px(tokens.radii.sm))
-                            .border_1()
-                            .border_color(hairline)
                             .flex()
-                            .flex_col()
-                            .gap(px(3.0))
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(6.0))
+                            .pb(px(4.0))
+                            .child(status_pill(
+                                tokens,
+                                format!(
+                                    "{}: {}",
+                                    i18n.t("sqlite.compare.identical"),
+                                    report.identical_count
+                                ),
+                                StatusPillOptions::new(StatusTone::Neutral).compact(),
+                            ))
+                            .child(status_pill(
+                                tokens,
+                                format!(
+                                    "{}: {}",
+                                    i18n.t("sqlite.compare.only_source"),
+                                    report.only_in_source
+                                ),
+                                StatusPillOptions::new(StatusTone::Success).compact(),
+                            ))
+                            .child(status_pill(
+                                tokens,
+                                format!(
+                                    "{}: {}",
+                                    i18n.t("sqlite.compare.only_target"),
+                                    report.only_in_target
+                                ),
+                                StatusPillOptions::new(StatusTone::Error).compact(),
+                            ))
+                            .child(status_pill(
+                                tokens,
+                                format!(
+                                    "{}: {}",
+                                    i18n.t("sqlite.compare.modified"),
+                                    report.modified
+                                ),
+                                StatusPillOptions::new(StatusTone::Warning).compact(),
+                            )),
+                    );
+                    if report.entries.is_empty() {
+                        report_body = report_body.child(
+                            div()
+                                .py_6()
+                                .flex()
+                                .justify_center()
+                                .text_size(px(tokens.metrics.ui_text_xs))
+                                .text_color(rgb(theme.success))
+                                .child(i18n.t("sqlite.compare.no_diff")),
+                        );
+                    }
+                    return report_body.into_any_element();
+                }
+                let entry = &report.entries[index - 1];
+                let (tag_key, hex) = match entry.kind {
+                    RowDiffKind::OnlyInSource => ("sqlite.compare.only_source", theme.success),
+                    RowDiffKind::OnlyInTarget => ("sqlite.compare.only_target", theme.error),
+                    RowDiffKind::Modified => ("sqlite.compare.modified", theme.warning),
+                };
+
+                div()
+                    .p(px(8.0))
+                    .rounded(px(tokens.radii.sm))
+                    .border_1()
+                    .border_color(hairline)
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
                             .child(
                                 div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.0))
-                                    .child(
-                                        div()
-                                            .px(px(5.0))
-                                            .py(px(1.0))
-                                            .rounded(px(3.0))
-                                            .bg(surface::color_with_alpha(hex, 0x22))
-                                            .text_size(px(9.5))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(rgb(hex))
-                                            .child(i18n.t(tag_key)),
-                                    )
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .flex_1()
-                                            .truncate()
-                                            .font_family(mono_font.clone())
-                                            .text_size(px(tokens.metrics.ui_text_2xs))
-                                            .text_color(rgb(theme.text_heading))
-                                            .child(entry.key_label.clone()),
-                                    ),
+                                    .px(px(5.0))
+                                    .py(px(1.0))
+                                    .rounded(px(3.0))
+                                    .bg(surface::color_with_alpha(hex, 0x22))
+                                    .text_size(px(9.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(hex))
+                                    .child(i18n.t(tag_key)),
                             )
                             .child(
                                 div()
+                                    .min_w_0()
+                                    .flex_1()
                                     .truncate()
                                     .font_family(mono_font.clone())
-                                    .text_size(px(10.0))
-                                    .text_color(rgb(theme.text_muted))
-                                    .child(entry.sync_sql.clone()),
+                                    .text_size(px(tokens.metrics.ui_text_2xs))
+                                    .text_color(rgb(theme.text_heading))
+                                    .child(entry.key_label.clone()),
                             ),
-                    );
-                }
-            }
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .font_family(mono_font.clone())
+                            .text_size(px(10.0))
+                            .text_color(rgb(theme.text_muted))
+                            .child(entry.sync_sql.clone()),
+                    )
+                    .into_any_element()
+            }));
         } else if let Some(summary) = &modal.transfer_summary {
             report_body = report_body.child(
                 div()

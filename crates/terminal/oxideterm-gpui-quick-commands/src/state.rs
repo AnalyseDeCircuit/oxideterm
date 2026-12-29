@@ -71,7 +71,7 @@ impl QuickCommandInput {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct QuickCommandParameterEditorDraft {
     pub name: String,
     pub label: String,
@@ -81,7 +81,7 @@ pub(crate) struct QuickCommandParameterEditorDraft {
     pub required: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct QuickCommandEditorDraft {
     pub id: Option<String>,
     pub name: String,
@@ -888,7 +888,8 @@ impl TerminalQuickCommandsState {
         self.store.category_editor = None;
         self.manager_open = true;
         self.store.command_editor = Some(QuickCommandEditorDraft {
-            id: None,
+            // A second save while the first is in flight must target the same command.
+            id: Some(oxideterm_quick_commands::new_quick_command_id()),
             name: String::new(),
             command: String::new(),
             category: self.store.active_category.clone(),
@@ -951,7 +952,7 @@ impl TerminalQuickCommandsState {
         self.command_input = None;
         self.command_input_subscription = None;
         self.store.category_editor = Some(QuickCommandCategoryDraft {
-            id: None,
+            id: Some(oxideterm_quick_commands::new_quick_category_id()),
             name: String::new(),
             icon: QuickCommandIcon::Zap,
             icon_color: String::new(),
@@ -1090,27 +1091,6 @@ impl TerminalQuickCommandsState {
         self.store.category_editor = None;
         self.store.focused_input = None;
         self.store.highlighted_command = None;
-    }
-
-    pub(crate) fn save_command_editor(&mut self) -> bool {
-        let Some(draft) = self.store.command_editor.as_ref() else {
-            return false;
-        };
-        if !quick_command_editor_can_save(draft) {
-            return false;
-        }
-        let Some(draft) = self.store.command_editor.take() else {
-            return false;
-        };
-        if !self.store.upsert_editor_command(draft.clone()) {
-            self.store.command_editor = Some(draft);
-            return false;
-        }
-        self.command_input = None;
-        self.command_input_subscription = None;
-        self.store.focused_input = None;
-        self.store.highlighted_command = None;
-        true
     }
 
     pub fn save_category_editor(&mut self) -> bool {

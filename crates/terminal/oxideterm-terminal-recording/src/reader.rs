@@ -278,21 +278,37 @@ impl IndexedCast {
         self.pages.get(index).is_some_and(|p| p.first <= at)
     }
     pub fn page(&self, index: usize) -> std::io::Result<Vec<AsciicastEvent>> {
+        let mut events = Vec::new();
+        self.visit_page(index, &mut Vec::new(), |at, kind, text| {
+            events.push(AsciicastEvent {
+                at,
+                kind,
+                data: text.to_owned(),
+            });
+            true
+        })?;
+        Ok(events)
+    }
+    fn visit_page(
+        &self,
+        index: usize,
+        data: &mut Vec<u8>,
+        mut visit: impl FnMut(f64, AsciicastEventKind, &str) -> bool,
+    ) -> std::io::Result<bool> {
         let page = self
             .pages
             .get(index)
             .ok_or_else(|| std::io::Error::other(INVALID))?;
-        let mut data = vec![0; page.len];
+        data.resize(page.len, 0);
         {
             let mut f = self
                 .file
                 .lock()
                 .map_err(|_| std::io::Error::other(INVALID))?;
             f.seek(SeekFrom::Start(page.offset))?;
-            f.read_exact(&mut data)?;
+            f.read_exact(data)?;
         }
         let mut bytes = &data[..];
-        let mut events = Vec::new();
         while !bytes.is_empty() {
             let mut head = [0; 13];
             bytes.read_exact(&mut head)?;
@@ -309,14 +325,12 @@ impl IndexedCast {
                     .ok_or_else(|| std::io::Error::other(INVALID))?,
             )
             .map_err(|_| std::io::Error::other(INVALID))?;
-            events.push(AsciicastEvent {
-                at,
-                kind,
-                data: text.to_owned(),
-            });
+            if !visit(at, kind, text) {
+                return Ok(false);
+            }
             bytes = &bytes[n..];
         }
-        Ok(events)
+        Ok(true)
     }
     pub fn search(
         &self,
@@ -324,14 +338,15 @@ impl IndexedCast {
         cancelled: impl Fn() -> bool,
     ) -> std::io::Result<Vec<TerminalRecordingSearchResult>> {
         let mut search = search::Search::new(query);
+        let mut data = Vec::new();
         for i in 0..self.pages.len() {
             if cancelled() {
                 return Err(std::io::ErrorKind::Interrupted.into());
             }
-            for event in self.page(i)? {
-                if !search.push(&event) {
-                    return Ok(search.finish());
-                }
+            if !self.visit_page(i, &mut data, |at, kind, text| {
+                search.push_parts(at, kind, text)
+            })? {
+                break;
             }
         }
         Ok(search.finish())
