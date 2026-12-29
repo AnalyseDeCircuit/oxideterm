@@ -623,6 +623,28 @@ impl ControlStyle {
             }
             list.into_any_element()
         };
+        if control.size.as_deref() == Some("fill") {
+            return div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .when_some(
+                    self.render_native_plugin_control_label(control),
+                    |view, label| view.child(div().px_2().pt_2().pb_1().child(label)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .overflow_hidden()
+                        .child(body),
+                )
+                .into_any_element();
+        }
         div()
             .w_full()
             .flex()
@@ -1103,13 +1125,26 @@ impl SchemaLayout<'_> {
         surface_kind: &str,
         schema: &plugin_host::NativePluginDeclarativeUiSchema,
     ) -> Div {
-        let mut body = div()
-            .w_full()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(px(self.tokens.spacing.three));
-        if let Some(title) = &schema.title
+        let workbench = schema.kind == "workbench";
+        let mut body = if workbench {
+            div()
+                .flex_1()
+                .size_full()
+                .min_w_0()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+        } else {
+            div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(self.tokens.spacing.three))
+        };
+        if !workbench
+            && let Some(title) = &schema.title
             && surface_kind != "tab"
         {
             let mut options = oxideterm_gpui_ui::SectionHeaderOptions::new();
@@ -1125,8 +1160,17 @@ impl SchemaLayout<'_> {
             ));
         }
         if !schema.controls.is_empty() {
-            body = body
-                .child(self.render_native_plugin_declarative_controls("root", &schema.controls));
+            if workbench {
+                for control in &schema.controls {
+                    body = body.child(
+                        self.render_native_plugin_declarative_control("root", control, false),
+                    );
+                }
+            } else {
+                body = body.child(
+                    self.render_native_plugin_declarative_controls("root", &schema.controls),
+                );
+            }
         }
         for section in &schema.sections {
             body = body.child(self.render_native_plugin_declarative_section(section));
@@ -1256,55 +1300,76 @@ impl SchemaLayout<'_> {
                 .into_any_element(),
             "split" => {
                 let vertical = control.direction.as_deref() == Some("vertical");
+                let fill = control.size.as_deref() == Some("fill");
                 if vertical {
-                    div()
+                    let container = div()
                         .w_full()
                         .min_w_0()
                         .flex()
                         .flex_col()
                         .gap(px(gap))
-                        .children(children)
-                        .into_any_element()
+                        .children(children);
+                    if fill {
+                        container.flex_1().min_h_0().overflow_hidden()
+                    } else {
+                        container
+                    }
+                    .into_any_element()
                 } else {
                     let mut iter = children.into_iter();
                     let first = iter.next();
                     let rest: Vec<AnyElement> = iter.collect();
-                    let mut split = div()
-                        .w_full()
-                        .min_w_0()
-                        .flex()
-                        .flex_row()
-                        .items_start()
-                        .gap(px(gap));
+                    let seam = oxideterm_gpui_ui::chrome_seam_color(&self.tokens, false);
+                    let mut split = div().w_full().min_w_0().flex().flex_row().gap(px(gap));
+                    split = if fill {
+                        split.flex_1().min_h_0().items_stretch().overflow_hidden()
+                    } else {
+                        split.items_start()
+                    };
                     if let Some(first) = first {
                         let first_pane = if let Some(sidebar_width) = control.sidebar_width {
                             div()
                                 .w(px((sidebar_width as f32).clamp(160.0, 640.0)))
                                 .flex_none()
                                 .min_w_0()
-                                .child(first)
                         } else if let Some(ratio) = control.ratio {
                             let fraction = (ratio as f32).clamp(0.15, 0.85);
-                            div()
-                                .w(relative(fraction))
-                                .flex_none()
-                                .min_w(px(180.0))
+                            div().w(relative(fraction)).flex_none().min_w(px(180.0))
+                        } else {
+                            div().w(px(280.0)).flex_none().min_w_0()
+                        };
+                        let first_pane = if fill {
+                            first_pane
+                                .h_full()
+                                .min_h_0()
+                                .flex()
+                                .flex_col()
+                                .overflow_hidden()
+                                .when(gap <= 0.5, |pane| {
+                                    pane.bg(rgb(self.tokens.ui.bg_panel))
+                                        .border_r_1()
+                                        .border_color(seam)
+                                })
                                 .child(first)
                         } else {
-                            div().w(px(280.0)).flex_none().min_w_0().child(first)
+                            first_pane.child(first)
                         };
                         split = split.child(first_pane);
                     }
                     if !rest.is_empty() {
-                        split = split.child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .gap(px(gap))
-                                .children(rest),
-                        );
+                        let right_pane = div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(gap))
+                            .children(rest);
+                        let right_pane = if fill {
+                            right_pane.h_full().min_h_0().overflow_hidden()
+                        } else {
+                            right_pane
+                        };
+                        split = split.child(right_pane);
                     }
                     split.into_any_element()
                 }
@@ -1362,28 +1427,58 @@ impl SchemaLayout<'_> {
                 }
                 card.children(children).into_any_element()
             }
-            "toolbar" => oxideterm_gpui_ui::semantic_surface(
-                &self.tokens,
-                oxideterm_gpui_ui::SurfaceOptions::new(oxideterm_gpui_ui::SurfaceKind::InsetGroup)
-                    .padding(oxideterm_gpui_ui::SurfacePadding::Compact),
-            )
-            .w_full()
-            .min_w_0()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap(px(gap))
-            .children(children)
-            .into_any_element(),
-            _ => div()
-                .w_full()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(gap))
-                .children(children)
-                .into_any_element(),
+            "toolbar" => {
+                if control.size.as_deref() == Some("compact") {
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .flex_none()
+                        .px(px(10.0))
+                        .py(px(6.0))
+                        .border_b_1()
+                        .border_color(oxideterm_gpui_ui::chrome_seam_color(&self.tokens, false))
+                        .bg(rgb(self.tokens.ui.bg_panel))
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(gap))
+                        .children(children)
+                        .into_any_element()
+                } else {
+                    oxideterm_gpui_ui::semantic_surface(
+                        &self.tokens,
+                        oxideterm_gpui_ui::SurfaceOptions::new(
+                            oxideterm_gpui_ui::SurfaceKind::InsetGroup,
+                        )
+                        .padding(oxideterm_gpui_ui::SurfacePadding::Compact),
+                    )
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(gap))
+                    .children(children)
+                    .into_any_element()
+                }
+            }
+            _ => {
+                let stack = div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(gap))
+                    .children(children);
+                if control.size.as_deref() == Some("fill") {
+                    stack.flex_1().min_h_0().overflow_hidden()
+                } else {
+                    stack
+                }
+                .into_any_element()
+            }
         };
         if !header_in_card && let Some(title) = &control.label {
             let mut options = oxideterm_gpui_ui::SectionHeaderOptions::new().compact();

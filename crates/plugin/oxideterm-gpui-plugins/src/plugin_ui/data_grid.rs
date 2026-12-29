@@ -235,9 +235,13 @@ impl ControlSurface {
             section_id,
             control.id.as_deref().unwrap_or(&control.kind),
         );
-        // Declarative plugin panels live inside a vertical scroll container, so
-        // an omitted height falls back to a bounded default instead of collapsing.
-        let height = Some(control.height.map_or(340.0, |height| height as f32));
+        // Workbench grids with size="fill" and no explicit height fill their
+        // flex parent edge-to-edge; embedded form grids keep a bounded default.
+        let height = if control.size.as_deref() == Some("fill") && control.height.is_none() {
+            None
+        } else {
+            Some(control.height.map_or(340.0, |height| height as f32))
+        };
         self.plugin_entity.update(cx, |plugins, cx| {
             let ui = plugins.ui_state_mut();
             // A frame of an unchanged schema needs neither new context strings nor a draft hash.

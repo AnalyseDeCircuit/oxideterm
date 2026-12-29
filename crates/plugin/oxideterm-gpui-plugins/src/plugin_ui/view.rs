@@ -387,14 +387,33 @@ impl ControlPanel {
             "progress" => style.render_native_plugin_progress_control(control),
             "dataGrid" | "data-grid" => {
                 let grid = self.data_grid(section_id, control, render_generation, cx);
-                let field = div()
-                    .w_full()
-                    .min_w_0()
-                    .capture_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                        this.host.focus_editor(cx);
-                    }))
-                    .child(grid);
-                style.render_native_plugin_form_field_in(control, field, layout.in_horizontal)
+                let fill = control.size.as_deref() == Some("fill")
+                    && control.height.is_none()
+                    && control.label.is_none()
+                    && control.description.is_none();
+                if fill {
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .capture_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                            this.host.focus_editor(cx);
+                        }))
+                        .child(grid)
+                        .into_any_element()
+                } else {
+                    let field = div()
+                        .w_full()
+                        .min_w_0()
+                        .capture_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                            this.host.focus_editor(cx);
+                        }))
+                        .child(grid);
+                    style.render_native_plugin_form_field_in(control, field, layout.in_horizontal)
+                }
             }
             "table" | "list" => {
                 let context = native_plugin_ui_control_context(

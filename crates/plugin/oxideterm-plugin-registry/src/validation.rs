@@ -1128,7 +1128,7 @@ pub(crate) fn validate_declarative_form(
     validate_one_of(
         "runtime.declarativeUi.kind",
         &schema.kind,
-        &[NATIVE_PLUGIN_DECLARATIVE_UI_FORM_KIND],
+        &[NATIVE_PLUGIN_DECLARATIVE_UI_FORM_KIND, "workbench"],
     )?;
     if !allow_empty && schema.sections.is_empty() && schema.controls.is_empty() {
         return Err("Runtime declarative UI schema requires sections or controls".to_string());

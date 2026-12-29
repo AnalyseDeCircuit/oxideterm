@@ -413,23 +413,37 @@ impl WorkspaceApp {
             });
 
         let body: AnyElement = if let Some(schema) = schema {
-            div()
-                .id(gpui::ElementId::Name(
-                    format!("plugin-connection-scroll-{instance}").into(),
-                ))
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .overflow_y_scrollbar()
-                .on_scroll(cx.listener(|this, _event, _window, cx| {
-                    this.close_native_plugin_select(cx);
-                }))
-                .child(div().w_full().min_w_0().p_4().child(
-                    self.render_native_plugin_declarative_schema(
+            if schema.kind == "workbench" {
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .child(self.render_native_plugin_declarative_schema(
                         &plugin, "tab", instance, schema, cx,
-                    ),
-                ))
-                .into_any_element()
+                    ))
+                    .into_any_element()
+            } else {
+                div()
+                    .id(gpui::ElementId::Name(
+                        format!("plugin-connection-scroll-{instance}").into(),
+                    ))
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_y_scrollbar()
+                    .on_scroll(cx.listener(|this, _event, _window, cx| {
+                        this.close_native_plugin_select(cx);
+                    }))
+                    .child(div().w_full().min_w_0().p_4().child(
+                        self.render_native_plugin_declarative_schema(
+                            &plugin, "tab", instance, schema, cx,
+                        ),
+                    ))
+                    .into_any_element()
+            }
         } else {
             div()
                 .flex_1()
