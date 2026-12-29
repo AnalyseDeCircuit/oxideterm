@@ -1963,16 +1963,7 @@ mod tests {
         ] {
             let owner = projection.top_owner().expect("settings modal owner");
             assert_eq!(owner, expected);
-            if matches!(
-                owner,
-                ActiveWindowModalOwner::TerminalTriggerEditor
-                    | ActiveWindowModalOwner::SemanticSchemeEditor
-                    | ActiveWindowModalOwner::HighlightRuleEditor
-            ) {
-                assert!(owner.allows_modal_ime());
-            } else {
-                assert!(!owner.allows_modal_ime());
-            }
+            assert!(owner.allows_modal_ime(), "{owner:?} must allow IME");
             let escape = owner.key_route("escape");
             assert!(escape.consumes_key());
             assert_eq!(escape.dispatch_owner, Some(owner));
