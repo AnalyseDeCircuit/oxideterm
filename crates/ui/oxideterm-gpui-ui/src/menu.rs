@@ -1,11 +1,11 @@
 use gpui::{
-    div, prelude::*, px, rgb, svg, CursorStyle, Div, IntoElement, ParentElement, Rgba, Styled,
+    CursorStyle, Div, IntoElement, ParentElement, Rgba, Styled, div, prelude::*, px, rgb, svg,
 };
 use oxideterm_theme::ThemeTokens;
 
 use crate::surface::{
-    color_with_alpha, material_surface, surface_chrome, theme_overlay_surface_shadow, MaterialRole,
-    SurfaceKind, SurfaceOptions,
+    MaterialRole, SurfaceKind, SurfaceOptions, color_with_alpha, material_surface, surface_chrome,
+    theme_overlay_surface_shadow,
 };
 
 const MENU_FROSTED_BG_ALPHA: u32 = 0xf0;
