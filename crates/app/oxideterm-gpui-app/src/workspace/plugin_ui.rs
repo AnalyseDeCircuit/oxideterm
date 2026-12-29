@@ -743,11 +743,12 @@ mod tests {
                         "kind": "iconButton", "id": id, "label": "Refresh", "icon": "refresh-cw"
                     })
                 };
-                let schema = serde_json::from_value(serde_json::json!({
-                    "controls": [icon("first"), icon("second")],
-                    "sections": [{"id": "results", "controls": [icon("first")]}]
-                }))
-                .unwrap();
+                let schema: plugin_host::NativePluginDeclarativeUiSchema =
+                    serde_json::from_value(serde_json::json!({
+                        "controls": [icon("first"), icon("second")],
+                        "sections": [{"id": "results", "controls": [icon("first")]}]
+                    }))
+                    .unwrap();
                 self.0.update(cx, |app, cx| {
                     app.render_native_plugin_declarative_schema(
                         "com.example.refresh",
