@@ -3,12 +3,12 @@
 
 use super::SqliteWorkbenchView;
 use crate::session::{InspectorFormat, SqliteTabSession};
+use crate::state::MAX_INLINE_HEX_EDIT_BYTES;
 use gpui::{prelude::*, *};
 use oxideterm_gpui_ui::{
     ScrollableElement, StatusPillOptions, StatusTone,
     button::{ButtonTone, button},
     icons::LucideIcon,
-    motion::{self, MotionDuration},
     segmented_control, status_pill, surface,
 };
 
@@ -29,6 +29,7 @@ impl SqliteWorkbenchView {
     ) -> AnyElement {
         let theme = tokens.ui;
         let border = surface::control_border_color(tokens);
+        let seam = oxideterm_gpui_ui::chrome_seam_color(tokens, false);
         let tab_id = self.tab_id;
         let entity = self.entity.clone();
         let close_entity = entity.clone();
@@ -37,11 +38,12 @@ impl SqliteWorkbenchView {
         let null_entity = entity.clone();
 
         let mut pane = div()
-            .w(px(292.0))
+            .w(px(self.inspector_width))
+            .h_full()
             .flex_none()
             .min_h_0()
             .border_l_1()
-            .border_color(border)
+            .border_color(seam)
             .bg(self.chrome_bg(tokens, has_background))
             .flex()
             .flex_col();
@@ -53,7 +55,7 @@ impl SqliteWorkbenchView {
                         .h(px(34.0))
                         .px(px(10.0))
                         .border_b_1()
-                        .border_color(border)
+                        .border_color(seam)
                         .flex()
                         .items_center()
                         .justify_between()
@@ -101,19 +103,22 @@ impl SqliteWorkbenchView {
                         .text_color(rgb(theme.text_muted))
                         .child(i18n.t("sqlite.inspector.empty")),
                 );
-            return motion::slide_fade_in_x(
-                tokens,
-                ("sqlite-inspector-pane", tab_id.0),
-                empty,
-                14.0,
-                MotionDuration::Control,
-            );
+            return empty.into_any_element();
         };
 
-        let formatted = match session.inspector_format {
-            InspectorFormat::Pretty => format_value_pretty_json(&sel.value),
-            InspectorFormat::Raw => sel.value.display_raw(),
-            InspectorFormat::Hex => format_value_hex(&sel.value),
+        let formatted = match (&sel.value, session.inspector_format) {
+            (
+                oxideterm_sqlite::SqliteValue::Text(s),
+                InspectorFormat::Raw | InspectorFormat::Pretty,
+            ) if s.len() > 256 * 1024 => {
+                let end = s.floor_char_boundary(256 * 1024);
+                format!("{}…", &s[..end])
+            }
+            _ => match session.inspector_format {
+                InspectorFormat::Pretty => format_value_pretty_json(&sel.value),
+                InspectorFormat::Raw => sel.value.display_raw(),
+                InspectorFormat::Hex => format_value_hex(&sel.value),
+            },
         };
 
         pane = pane.child(
@@ -121,7 +126,7 @@ impl SqliteWorkbenchView {
                 .h(px(34.0))
                 .px(px(10.0))
                 .border_b_1()
-                .border_color(border)
+                .border_color(seam)
                 .flex()
                 .items_center()
                 .justify_between()
@@ -268,7 +273,7 @@ impl SqliteWorkbenchView {
                 .px(px(10.0))
                 .py(px(6.0))
                 .border_b_1()
-                .border_color(border)
+                .border_color(seam)
                 .flex()
                 .items_center()
                 .justify_between()
@@ -302,12 +307,102 @@ impl SqliteWorkbenchView {
                 .child(formatted),
         );
 
-        if sel.editable {
+        if matches!(sel.value, oxideterm_sqlite::SqliteValue::Deferred { .. })
+            && let Some(active) = session.active_tab()
+            && let crate::session::InnerTabKind::Query(query) = &active.kind
+            && query.result.as_ref().is_some_and(|r| r.rerun_sql.is_some())
+        {
+            let target = self.entity.clone();
+            pane = pane.child(
+                div()
+                    .px(px(10.0))
+                    .py(px(8.0))
+                    .border_t_1()
+                    .border_color(seam)
+                    .child(
+                        button(
+                            tokens,
+                            i18n.t("sqlite.work.rerun_cell"),
+                            ButtonTone::Secondary,
+                        )
+                        .h(px(24.0))
+                        .px(px(8.0))
+                        .w_full()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |_, _, _, cx| {
+                                target.update(cx, |s, cx| s.rerun_selected_cell(tab_id, cx));
+                                cx.stop_propagation();
+                            }),
+                        ),
+                    ),
+            );
+        }
+
+        let binary = matches!(sel.value, oxideterm_sqlite::SqliteValue::Blob(_));
+        let large_blob = binary && sel.value.byte_len() > MAX_INLINE_HEX_EDIT_BYTES;
+        if binary
+            || (sel.editable
+                && sel
+                    .column_type
+                    .as_deref()
+                    .is_some_and(|t| t.eq_ignore_ascii_case("blob")))
+        {
+            let mut actions = div()
+                .px(px(10.0))
+                .py(px(8.0))
+                .border_t_1()
+                .border_color(seam)
+                .flex()
+                .items_center()
+                .gap(px(6.0));
+            for (import, key) in [
+                (false, "sqlite.work.blob_out"),
+                (true, "sqlite.work.blob_in"),
+            ] {
+                if (import && !sel.editable) || (!import && !binary) {
+                    continue;
+                }
+                let target = self.entity.clone();
+                actions = actions.child(
+                    button(tokens, i18n.t(key), ButtonTone::Secondary)
+                        .h(px(24.0))
+                        .px(px(8.0))
+                        .flex_1()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |_, _, _, cx| {
+                                target.update(cx, |s, cx| s.binary_file(tab_id, import, cx));
+                                cx.stop_propagation();
+                            }),
+                        ),
+                );
+            }
+            if large_blob && sel.editable {
+                let large_null_entity = null_entity.clone();
+                actions = actions.child(
+                    button(tokens, "NULL".to_string(), ButtonTone::Secondary)
+                        .h(px(24.0))
+                        .px(px(8.0))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |_, _, _, cx| {
+                                large_null_entity.update(cx, |s, cx| {
+                                    s.stage_inspector_cell_edit(tab_id, true, cx);
+                                });
+                                cx.stop_propagation();
+                            }),
+                        ),
+                );
+            }
+            pane = pane.child(actions);
+        }
+        if sel.editable && !large_blob {
             pane = pane.child(
                 div()
                     .p(px(10.0))
                     .border_t_1()
-                    .border_color(border)
+                    .border_color(seam)
                     .flex()
                     .flex_col()
                     .gap(px(6.0))
@@ -316,7 +411,11 @@ impl SqliteWorkbenchView {
                             .text_size(px(tokens.metrics.ui_text_2xs))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(theme.text_muted))
-                            .child(i18n.t("sqlite.inspector.edit_value")),
+                            .child(if binary {
+                                "HEX".to_string()
+                            } else {
+                                i18n.t("sqlite.inspector.edit_value")
+                            }),
                     )
                     .child(session.inspector_edit_field.clone())
                     .child(
@@ -361,12 +460,12 @@ impl SqliteWorkbenchView {
             );
         }
 
-        let pane = pane.child(
+        pane.child(
             div()
-                .h(px(24.0))
+                .h(px(28.0))
                 .px(px(10.0))
                 .border_t_1()
-                .border_color(border)
+                .border_color(seam)
                 .flex()
                 .items_center()
                 .justify_between()
@@ -375,13 +474,7 @@ impl SqliteWorkbenchView {
                 .text_color(rgb(theme.text_muted))
                 .child(format!("Row {}", sel.row_index + 1))
                 .child(format!("{} B", sel.value.byte_len())),
-        );
-        motion::slide_fade_in_x(
-            tokens,
-            ("sqlite-inspector-pane", tab_id.0),
-            pane,
-            14.0,
-            MotionDuration::Control,
         )
+        .into_any_element()
     }
 }

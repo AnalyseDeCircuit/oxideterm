@@ -7,22 +7,59 @@ mod table;
 mod toolbar;
 mod tree;
 
-use crate::session::{InnerTabKind, SqliteTabSession};
+use crate::session::{InnerTabKind, SqliteTabSession, TableViewMode};
 use crate::state::SqliteWorkbenchEntity;
 use gpui::{prelude::*, *};
 use oxideterm_gpui_ui::{
+    disclosure_motion::DisclosureMotions,
     icons::LucideIcon,
-    motion::{self, MotionDuration, UserSegmentedControlMotionState},
+    motion::{self, DrawerEdge, MotionDuration, SidebarMotion, UserSegmentedControlMotionState},
     surface,
 };
 use oxideterm_sqlite::{ExportFormat, SqliteOpenMode};
 use oxideterm_theme::ThemeTokens;
 use oxideterm_workspace::TabId;
 
+pub(crate) const SQLITE_TREE_DEFAULT_WIDTH: f32 = 232.0;
+pub(crate) const SQLITE_TREE_MIN_WIDTH: f32 = 176.0;
+pub(crate) const SQLITE_TREE_MAX_WIDTH: f32 = 420.0;
+pub(crate) const SQLITE_INSPECTOR_DEFAULT_WIDTH: f32 = 292.0;
+pub(crate) const SQLITE_INSPECTOR_MIN_WIDTH: f32 = 220.0;
+pub(crate) const SQLITE_INSPECTOR_MAX_WIDTH: f32 = 520.0;
+pub(crate) const SQLITE_QUERY_EDITOR_DEFAULT_HEIGHT: f32 = 200.0;
+pub(crate) const SQLITE_QUERY_EDITOR_MIN_HEIGHT: f32 = 96.0;
+pub(crate) const SQLITE_STRUCTURE_DETAIL_DEFAULT_HEIGHT: f32 = 196.0;
+pub(crate) const SQLITE_STRUCTURE_DETAIL_MIN_HEIGHT: f32 = 104.0;
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum WorkbenchDrag {
+    Tree { start_x: f32, start_width: f32 },
+    Inspector { start_x: f32, start_width: f32 },
+    QuerySplit { start_y: f32, start_height: f32 },
+    StructureSplit { start_y: f32, start_height: f32 },
+}
+
+impl WorkbenchDrag {
+    fn cursor(self) -> CursorStyle {
+        match self {
+            Self::Tree { .. } | Self::Inspector { .. } => CursorStyle::ResizeColumn,
+            Self::QuerySplit { .. } | Self::StructureSplit { .. } => CursorStyle::ResizeRow,
+        }
+    }
+}
+
 pub struct SqliteWorkbenchView {
     pub(crate) tab_id: TabId,
     pub(crate) entity: Entity<SqliteWorkbenchEntity>,
     pub(crate) user_motion: UserSegmentedControlMotionState,
+    pub(crate) tree_motion: SidebarMotion,
+    pub(crate) inspector_motion: SidebarMotion,
+    pub(crate) disclosure_motions: DisclosureMotions,
+    pub(crate) tree_width: f32,
+    pub(crate) inspector_width: f32,
+    pub(crate) query_editor_height: f32,
+    pub(crate) structure_detail_height: f32,
+    pub(crate) active_drag: Option<WorkbenchDrag>,
     _observer: Subscription,
 }
 
@@ -32,13 +69,225 @@ impl SqliteWorkbenchView {
         entity: Entity<SqliteWorkbenchEntity>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let (initial_tree_width, initial_inspector_width) =
+            entity
+                .read(cx)
+                .session(tab_id)
+                .map_or((SQLITE_TREE_DEFAULT_WIDTH, 0.0), |session| {
+                    (
+                        if session.tree_visible {
+                            SQLITE_TREE_DEFAULT_WIDTH
+                        } else {
+                            0.0
+                        },
+                        if session.inspector_open {
+                            SQLITE_INSPECTOR_DEFAULT_WIDTH
+                        } else {
+                            0.0
+                        },
+                    )
+                });
         let observer = cx.observe(&entity, |_, _, cx| cx.notify());
         Self {
             tab_id,
             entity,
             user_motion: UserSegmentedControlMotionState::default(),
+            tree_motion: SidebarMotion::new(initial_tree_width),
+            inspector_motion: SidebarMotion::new(initial_inspector_width),
+            disclosure_motions: DisclosureMotions::default(),
+            tree_width: SQLITE_TREE_DEFAULT_WIDTH,
+            inspector_width: SQLITE_INSPECTOR_DEFAULT_WIDTH,
+            query_editor_height: SQLITE_QUERY_EDITOR_DEFAULT_HEIGHT,
+            structure_detail_height: SQLITE_STRUCTURE_DETAIL_DEFAULT_HEIGHT,
+            active_drag: None,
             _observer: observer,
         }
+    }
+
+    pub(crate) fn clamp_query_editor_height(&self, window: &Window) -> f32 {
+        let max_height = (f32::from(window.viewport_size().height) - 240.0).max(160.0);
+        self.query_editor_height
+            .clamp(SQLITE_QUERY_EDITOR_MIN_HEIGHT, max_height)
+    }
+
+    pub(crate) fn clamp_structure_detail_height(&self, window: &Window) -> f32 {
+        let max_height = (f32::from(window.viewport_size().height) - 260.0).max(140.0);
+        self.structure_detail_height
+            .clamp(SQLITE_STRUCTURE_DETAIL_MIN_HEIGHT, max_height)
+    }
+
+    pub(crate) fn begin_tree_resize(&mut self, mouse_x: f32, cx: &mut Context<Self>) {
+        self.tree_motion.settle(self.tree_width);
+        self.active_drag = Some(WorkbenchDrag::Tree {
+            start_x: mouse_x,
+            start_width: self.tree_width,
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn reset_tree_width(&mut self, cx: &mut Context<Self>) {
+        self.tree_width = SQLITE_TREE_DEFAULT_WIDTH;
+        self.tree_motion.settle(self.tree_width);
+        self.active_drag = None;
+        cx.notify();
+    }
+
+    pub(crate) fn begin_inspector_resize(&mut self, mouse_x: f32, cx: &mut Context<Self>) {
+        self.inspector_motion.settle(self.inspector_width);
+        self.active_drag = Some(WorkbenchDrag::Inspector {
+            start_x: mouse_x,
+            start_width: self.inspector_width,
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn reset_inspector_width(&mut self, cx: &mut Context<Self>) {
+        self.inspector_width = SQLITE_INSPECTOR_DEFAULT_WIDTH;
+        self.inspector_motion.settle(self.inspector_width);
+        self.active_drag = None;
+        cx.notify();
+    }
+
+    pub(crate) fn begin_query_split_resize(
+        &mut self,
+        mouse_y: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let start_height = self.clamp_query_editor_height(window);
+        self.query_editor_height = start_height;
+        self.active_drag = Some(WorkbenchDrag::QuerySplit {
+            start_y: mouse_y,
+            start_height,
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn reset_query_split_height(&mut self, cx: &mut Context<Self>) {
+        self.query_editor_height = SQLITE_QUERY_EDITOR_DEFAULT_HEIGHT;
+        self.active_drag = None;
+        cx.notify();
+    }
+
+    pub(crate) fn begin_structure_split_resize(
+        &mut self,
+        mouse_y: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let start_height = self.clamp_structure_detail_height(window);
+        self.structure_detail_height = start_height;
+        self.active_drag = Some(WorkbenchDrag::StructureSplit {
+            start_y: mouse_y,
+            start_height,
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn reset_structure_split_height(&mut self, cx: &mut Context<Self>) {
+        self.structure_detail_height = SQLITE_STRUCTURE_DETAIL_DEFAULT_HEIGHT;
+        self.active_drag = None;
+        cx.notify();
+    }
+
+    fn update_active_drag(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.end_active_drag(cx);
+            return;
+        }
+        let Some(drag) = self.active_drag else {
+            return;
+        };
+        let viewport = window.viewport_size();
+        match drag {
+            WorkbenchDrag::Tree {
+                start_x,
+                start_width,
+            } => {
+                let max_w = (f32::from(viewport.width) * 0.4).min(SQLITE_TREE_MAX_WIDTH);
+                let next = (start_width + (f32::from(event.position.x) - start_x))
+                    .clamp(SQLITE_TREE_MIN_WIDTH, max_w.max(SQLITE_TREE_MIN_WIDTH));
+                if (next - self.tree_width).abs() > 0.5 {
+                    self.tree_width = next;
+                    self.tree_motion.settle(next);
+                    cx.notify();
+                }
+            }
+            WorkbenchDrag::Inspector {
+                start_x,
+                start_width,
+            } => {
+                let max_w = (f32::from(viewport.width) * 0.45).min(SQLITE_INSPECTOR_MAX_WIDTH);
+                let next = (start_width - (f32::from(event.position.x) - start_x)).clamp(
+                    SQLITE_INSPECTOR_MIN_WIDTH,
+                    max_w.max(SQLITE_INSPECTOR_MIN_WIDTH),
+                );
+                if (next - self.inspector_width).abs() > 0.5 {
+                    self.inspector_width = next;
+                    self.inspector_motion.settle(next);
+                    cx.notify();
+                }
+            }
+            WorkbenchDrag::QuerySplit {
+                start_y,
+                start_height,
+            } => {
+                let max_h = (f32::from(viewport.height) - 240.0).max(160.0);
+                let next = (start_height + (f32::from(event.position.y) - start_y))
+                    .clamp(SQLITE_QUERY_EDITOR_MIN_HEIGHT, max_h);
+                if (next - self.query_editor_height).abs() > 0.5 {
+                    self.query_editor_height = next;
+                    cx.notify();
+                }
+            }
+            WorkbenchDrag::StructureSplit {
+                start_y,
+                start_height,
+            } => {
+                let max_h = (f32::from(viewport.height) - 260.0).max(140.0);
+                let next = (start_height - (f32::from(event.position.y) - start_y))
+                    .clamp(SQLITE_STRUCTURE_DETAIL_MIN_HEIGHT, max_h);
+                if (next - self.structure_detail_height).abs() > 0.5 {
+                    self.structure_detail_height = next;
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    fn end_active_drag(&mut self, cx: &mut Context<Self>) {
+        if self.active_drag.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn begin_disclosure_motion(
+        &mut self,
+        key: String,
+        expanded: bool,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) {
+        if !tokens.motion.enabled {
+            self.disclosure_motions.remove(&key);
+            return;
+        }
+        let generation = self.disclosure_motions.begin(key.clone(), expanded);
+        let delay = motion::duration(tokens, MotionDuration::Micro);
+        cx.spawn(async move |weak, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = weak.update(cx, |this, cx| {
+                if this.disclosure_motions.finish(&key, generation) {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn begin_segmented_transition(
@@ -99,7 +348,7 @@ impl SqliteWorkbenchView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = tokens.ui;
-        let border = surface::control_border_color(tokens);
+        let seam = oxideterm_gpui_ui::chrome_seam_color(tokens, false);
         let active_id = session.active_inner_tab;
         let tab_count = session.tabs.len();
         let tab_id = self.tab_id;
@@ -112,7 +361,7 @@ impl SqliteWorkbenchView {
             .flex_none()
             .px(px(6.0))
             .border_b_1()
-            .border_color(border)
+            .border_color(seam)
             .bg(self.chrome_bg(tokens, has_background))
             .flex()
             .items_center()
@@ -123,10 +372,7 @@ impl SqliteWorkbenchView {
             let inner_id = inner.id;
             let active = active_id == Some(inner_id);
             let is_table = matches!(inner.kind, InnerTabKind::Table(_));
-            let dirty = match &inner.kind {
-                InnerTabKind::Table(t) => !t.pending_edits.is_empty(),
-                InnerTabKind::Query(_) => false,
-            };
+            let dirty = inner.dirty();
             let icon = if is_table {
                 LucideIcon::Table
             } else {
@@ -215,9 +461,9 @@ impl SqliteWorkbenchView {
                                 .hover(|s| s.bg(rgb(theme.bg_hover)).text_color(rgb(theme.text)))
                                 .on_mouse_down(
                                     MouseButton::Left,
-                                    cx.listener(move |_, _, _, cx| {
+                                    cx.listener(move |_, _, window, cx| {
                                         close_entity.update(cx, |state, cx| {
-                                            state.close_inner_tab(tab_id, inner_id, cx);
+                                            state.request_inner_close(tab_id, inner_id, window, cx);
                                         });
                                         cx.stop_propagation();
                                     }),
@@ -269,13 +515,13 @@ impl SqliteWorkbenchView {
         &self,
         session: &SqliteTabSession,
         tokens: &ThemeTokens,
-        i18n: &oxideterm_i18n::I18n,
         mono_font: &SharedString,
         has_background: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = tokens.ui;
-        let border = surface::control_border_color(tokens);
+        let seam = oxideterm_gpui_ui::chrome_seam_color(tokens, false);
+        let hover_bg = surface::control_soft_hover_color(tokens);
         let tab_id = self.tab_id;
         let entity = self.entity.clone();
 
@@ -285,15 +531,8 @@ impl SqliteWorkbenchView {
             match &active.kind {
                 InnerTabKind::Table(table) => {
                     if let Some(ref res) = table.result {
-                        let total = res.total_rows.unwrap_or(res.rows.len() as u64);
                         (
-                            format!(
-                                "{} · {} / {} · {:.1} ms",
-                                table.table_name,
-                                res.rows.len(),
-                                total,
-                                res.duration_ms
-                            ),
+                            format!("{} · {:.1} ms", table.table_name, res.duration_ms),
                             false,
                         )
                     } else {
@@ -323,21 +562,38 @@ impl SqliteWorkbenchView {
             )
         });
         let can_export = session.active_tab().is_some_and(|tab| match &tab.kind {
-            InnerTabKind::Table(t) => t.result.is_some(),
+            InnerTabKind::Table(t) => t.mode == TableViewMode::Data && t.result.is_some(),
             InnerTabKind::Query(q) => q.result.is_some(),
         });
-        let mode_label = match session.mode() {
-            SqliteOpenMode::ReadOnly => i18n.t("sqlite.mode.readonly"),
-            SqliteOpenMode::ReadWrite => i18n.t("sqlite.mode.readwrite"),
-        };
+        let table_paging = session.active_tab().and_then(|tab| match &tab.kind {
+            InnerTabKind::Table(t) if t.mode == TableViewMode::Data => {
+                let total_rows = t.result.as_ref().and_then(|r| r.total_rows).unwrap_or(0) as usize;
+                let start_row = if total_rows == 0 {
+                    0
+                } else {
+                    t.page_index * t.page_size + 1
+                };
+                let end_row = ((t.page_index + 1) * t.page_size).min(total_rows);
+                Some((
+                    tab.id,
+                    start_row,
+                    end_row,
+                    total_rows,
+                    t.page_size,
+                    t.page_index > 0,
+                    end_row < total_rows,
+                ))
+            }
+            _ => None,
+        });
 
-        let mut bar = div()
+        let bar = div()
             .h(px(28.0))
             .w_full()
             .flex_none()
-            .px(px(12.0))
+            .px(px(10.0))
             .border_t_1()
-            .border_color(border)
+            .border_color(seam)
             .bg(self.chrome_bg(tokens, has_background))
             .flex()
             .items_center()
@@ -346,53 +602,155 @@ impl SqliteWorkbenchView {
             .text_size(px(tokens.metrics.ui_text_2xs))
             .font_family(mono_font.clone());
 
-        bar = bar.child(
-            div()
-                .min_w_0()
-                .flex_1()
-                .truncate()
-                .text_color(if left_summary.1 {
-                    rgb(theme.error)
-                } else {
-                    rgb(theme.text_muted)
-                })
-                .child(left_summary.0),
-        );
-
-        let mut right = div().flex_none().flex().items_center().gap(px(10.0));
+        let mut left = div()
+            .min_w_0()
+            .flex_1()
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(if left_summary.1 {
+                        rgb(theme.error)
+                    } else {
+                        rgb(theme.text_muted)
+                    })
+                    .child(left_summary.0),
+            );
         if let Some(coord) = cell_coord {
-            right = right.child(div().text_color(rgb(theme.text_muted)).child(coord));
+            left = left
+                .child(div().w(px(1.0)).h(px(11.0)).flex_none().bg(seam))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(rgb(theme.text_muted))
+                        .child(coord),
+                );
         }
-        right = right.child(
-            div()
-                .text_color(if session.mode() == SqliteOpenMode::ReadOnly {
-                    rgb(theme.warning)
-                } else {
-                    rgb(theme.success)
-                })
-                .child(mode_label),
-        );
-        if can_export {
+
+        let mut right = div().flex_none().flex().items_center().gap(px(8.0));
+        if let Some((inner_id, start_row, end_row, total_rows, page_size, can_prev, can_next)) =
+            table_paging
+        {
+            let prev_entity = entity.clone();
+            let next_entity = entity.clone();
+            let size_entity = entity.clone();
+            right = right.child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .text_color(rgb(theme.text_muted))
+                    .child(
+                        div()
+                            .id(("sqlite-page-size-cycle", inner_id))
+                            .px(px(5.0))
+                            .py(px(1.0))
+                            .rounded(px(tokens.radii.xs))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover_bg).text_color(rgb(theme.text)))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |_, _, _, cx| {
+                                    size_entity.update(cx, |s, cx| {
+                                        s.cycle_table_page_size(tab_id, inner_id, cx);
+                                    });
+                                    cx.stop_propagation();
+                                }),
+                            )
+                            .child(format!("{page_size}/p")),
+                    )
+                    .child(div().w(px(1.0)).h(px(11.0)).flex_none().bg(seam))
+                    .child(
+                        div()
+                            .id(("sqlite-page-prev", inner_id))
+                            .size(px(20.0))
+                            .rounded(px(tokens.radii.xs))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when(can_prev, |el| {
+                                el.cursor_pointer()
+                                    .hover(move |s| s.bg(hover_bg))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |_, _, _, cx| {
+                                            prev_entity.update(cx, |s, cx| {
+                                                s.step_table_page(tab_id, inner_id, -1, cx);
+                                            });
+                                            cx.stop_propagation();
+                                        }),
+                                    )
+                            })
+                            .when(!can_prev, |el| el.opacity(0.35))
+                            .child(
+                                svg()
+                                    .path(LucideIcon::ChevronLeft.path())
+                                    .size(px(12.0))
+                                    .text_color(rgb(theme.text_muted)),
+                            ),
+                    )
+                    .child(format!("{start_row}–{end_row} / {total_rows}"))
+                    .child(
+                        div()
+                            .id(("sqlite-page-next", inner_id))
+                            .size(px(20.0))
+                            .rounded(px(tokens.radii.xs))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when(can_next, |el| {
+                                el.cursor_pointer()
+                                    .hover(move |s| s.bg(hover_bg))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |_, _, _, cx| {
+                                            next_entity.update(cx, |s, cx| {
+                                                s.step_table_page(tab_id, inner_id, 1, cx);
+                                            });
+                                            cx.stop_propagation();
+                                        }),
+                                    )
+                            })
+                            .when(!can_next, |el| el.opacity(0.35))
+                            .child(
+                                svg()
+                                    .path(LucideIcon::ChevronRight.path())
+                                    .size(px(12.0))
+                                    .text_color(rgb(theme.text_muted)),
+                            ),
+                    ),
+            );
+        }
+
+        if can_export && session.busy.is_none() {
+            if table_paging.is_some() {
+                right = right.child(div().w(px(1.0)).h(px(11.0)).flex_none().bg(seam));
+            }
+            let mut export_row = div().flex().items_center().gap(px(2.0));
             for (label, fmt) in [
                 ("CSV", ExportFormat::Csv),
                 ("JSON", ExportFormat::Json),
                 ("SQL", ExportFormat::SqlInsert),
             ] {
                 let export_entity = entity.clone();
-                right = right.child(
+                export_row = export_row.child(
                     div()
                         .id(("sqlite-export", (tab_id.0 << 4) | fmt as u64))
                         .px(px(5.0))
                         .py(px(1.0))
                         .rounded(px(tokens.radii.xs))
                         .cursor_pointer()
-                        .text_color(rgb(theme.text))
-                        .hover(|s| s.bg(rgb(theme.bg_hover)).text_color(rgb(theme.accent)))
+                        .text_color(rgb(theme.text_muted))
+                        .hover(move |s| s.bg(hover_bg).text_color(rgb(theme.accent)))
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(move |_, _, _, cx| {
+                            cx.listener(move |_, _, window, cx| {
                                 export_entity.update(cx, |state, cx| {
-                                    state.export_active_result(tab_id, fmt, cx);
+                                    state.export_active_result(tab_id, fmt, window, cx);
                                 });
                                 cx.stop_propagation();
                             }),
@@ -400,14 +758,31 @@ impl SqliteWorkbenchView {
                         .child(label),
                 );
             }
+            right = right.child(export_row);
         }
 
-        bar.child(right).into_any_element()
+        bar.child(left).child(right).into_any_element()
     }
 }
 
 impl Render for SqliteWorkbenchView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (tree_visible, inspector_open) = {
+            let state = self.entity.read(cx);
+            state
+                .session(self.tab_id)
+                .map_or((false, false), |session| {
+                    (session.tree_visible, session.inspector_open)
+                })
+        };
+        self.tree_motion
+            .retarget(if tree_visible { self.tree_width } else { 0.0 });
+        self.inspector_motion.retarget(if inspector_open {
+            self.inspector_width
+        } else {
+            0.0
+        });
+
         let state = self.entity.read(cx);
         let tokens = state.env.tokens;
         let i18n = state.env.i18n.clone();
@@ -429,14 +804,15 @@ impl Render for SqliteWorkbenchView {
         let pragma_popover = session
             .pragma_popover_open
             .then(|| self.render_pragma_popover(session, &tokens, &i18n, &mono_font, cx));
-        let library_popover = session
-            .library_popover_open
-            .then(|| self.render_library_popover(&tokens, &i18n, &mono_font, cx));
         let drop_entity = self.entity.clone();
         let drop_tab_id = self.tab_id;
-        let tree_pane = session.tree_visible.then(|| {
-            self.render_object_tree(session, &tokens, &i18n, &mono_font, has_background, cx)
-        });
+        let tree_drawer = self.tree_motion.animate_drawer(
+            &tokens,
+            "sqlite-object-tree-drawer",
+            self.tree_width,
+            DrawerEdge::Left,
+            self.render_object_tree(session, &tokens, &i18n, &mono_font, has_background, cx),
+        );
         let tab_strip = self.render_inner_tab_strip(session, &tokens, has_background, cx);
         let active_inner_id = session.active_inner_tab.unwrap_or(0);
         let active_body = if let Some(inner) = session.active_tab() {
@@ -449,6 +825,7 @@ impl Render for SqliteWorkbenchView {
                     &i18n,
                     &mono_font,
                     has_background,
+                    window,
                     cx,
                 ),
                 InnerTabKind::Query(query) => self.render_query_tab(
@@ -478,11 +855,121 @@ impl Render for SqliteWorkbenchView {
         } else {
             div().flex_1().into_any_element()
         };
-        let inspector_pane = session.inspector_open.then(|| {
-            self.render_inspector(session, &tokens, &i18n, &mono_font, has_background, cx)
+        let inspector_drawer = self.inspector_motion.animate_drawer(
+            &tokens,
+            "sqlite-inspector-drawer",
+            self.inspector_width,
+            DrawerEdge::Right,
+            self.render_inspector(session, &tokens, &i18n, &mono_font, has_background, cx),
+        );
+        let status_bar = self.render_status_bar(session, &tokens, &mono_font, has_background, cx);
+
+        let accent_hover = surface::color_with_alpha(tokens.ui.accent, 0xcc);
+        let resizing_tree = matches!(self.active_drag, Some(WorkbenchDrag::Tree { .. }));
+        let resizing_inspector = matches!(self.active_drag, Some(WorkbenchDrag::Inspector { .. }));
+        let tree_resize_handle = tree_visible.then(|| {
+            div()
+                .id(("sqlite-tree-resize-handle", self.tab_id.0))
+                .group("sqlite-tree-resize-handle")
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(px(self.tree_width - 3.5))
+                .w(px(7.0))
+                .flex()
+                .justify_center()
+                .cursor(CursorStyle::ResizeColumn)
+                .occlude()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                        if event.click_count >= 2 {
+                            this.reset_tree_width(cx);
+                        } else {
+                            this.begin_tree_resize(f32::from(event.position.x), cx);
+                        }
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }),
+                )
+                .child(
+                    div()
+                        .h_full()
+                        .w(px(if resizing_tree { 2.0 } else { 1.0 }))
+                        .bg(if resizing_tree {
+                            rgb(tokens.ui.accent)
+                        } else {
+                            rgba(0x00000000)
+                        })
+                        .group_hover("sqlite-tree-resize-handle", move |bar| {
+                            bar.w(px(2.0)).bg(accent_hover)
+                        }),
+                )
         });
-        let status_bar =
-            self.render_status_bar(session, &tokens, &i18n, &mono_font, has_background, cx);
+        let inspector_resize_handle = inspector_open.then(|| {
+            div()
+                .id(("sqlite-inspector-resize-handle", self.tab_id.0))
+                .group("sqlite-inspector-resize-handle")
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .right(px(self.inspector_width - 3.5))
+                .w(px(7.0))
+                .flex()
+                .justify_center()
+                .cursor(CursorStyle::ResizeColumn)
+                .occlude()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                        if event.click_count >= 2 {
+                            this.reset_inspector_width(cx);
+                        } else {
+                            this.begin_inspector_resize(f32::from(event.position.x), cx);
+                        }
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }),
+                )
+                .child(
+                    div()
+                        .h_full()
+                        .w(px(if resizing_inspector { 2.0 } else { 1.0 }))
+                        .bg(if resizing_inspector {
+                            rgb(tokens.ui.accent)
+                        } else {
+                            rgba(0x00000000)
+                        })
+                        .group_hover("sqlite-inspector-resize-handle", move |bar| {
+                            bar.w(px(2.0)).bg(accent_hover)
+                        }),
+                )
+        });
+
+        let drag_cursor = self.active_drag.map(WorkbenchDrag::cursor);
+        let drag_capture = self.active_drag.is_some().then(|| {
+            let on_move = cx.listener(Self::update_active_drag);
+            let on_up = cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                this.end_active_drag(cx);
+            });
+            canvas(
+                |_, _, _| (),
+                move |_, _, window, _| {
+                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                        if phase == DispatchPhase::Capture {
+                            on_move(event, window, cx);
+                        }
+                    });
+                    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                        if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                            on_up(event, window, cx);
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .inset_0()
+        });
 
         div()
             .relative()
@@ -492,6 +979,7 @@ impl Render for SqliteWorkbenchView {
             .flex_col()
             .bg(self.canvas_bg(&tokens, has_background))
             .text_color(rgb(tokens.ui.text))
+            .when_some(drag_cursor, |root, cursor| root.cursor(cursor))
             .on_drop::<gpui::ExternalPaths>(cx.listener(
                 move |_, paths: &gpui::ExternalPaths, _, cx| {
                     for path in paths.paths() {
@@ -512,22 +1000,24 @@ impl Render for SqliteWorkbenchView {
             .child(top_bar)
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .w_full()
                     .flex()
                     .overflow_hidden()
-                    .when_some(tree_pane, |row, pane| row.child(pane))
+                    .child(tree_drawer)
                     .child(
                         div()
+                            .relative()
                             .flex_1()
                             .min_w_0()
                             .min_h_0()
                             .flex()
                             .flex_col()
-                            .child(tab_strip)
                             .child(
                                 div()
+                                    .relative()
                                     .flex_1()
                                     .min_h_0()
                                     .w_full()
@@ -540,15 +1030,28 @@ impl Render for SqliteWorkbenchView {
                                             .min_h_0()
                                             .flex()
                                             .flex_col()
-                                            .child(active_body),
+                                            .child(tab_strip)
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .min_h_0()
+                                                    .flex()
+                                                    .flex_col()
+                                                    .child(active_body),
+                                            ),
                                     )
-                                    .when_some(inspector_pane, |row, pane| row.child(pane)),
+                                    .child(inspector_drawer)
+                                    .when_some(inspector_resize_handle, |row, handle| {
+                                        row.child(handle)
+                                    }),
                             )
                             .child(status_bar),
-                    ),
+                    )
+                    .when_some(tree_resize_handle, |row, handle| row.child(handle)),
             )
             .when_some(pragma_popover, |root, popover| root.child(popover))
-            .when_some(library_popover, |root, popover| root.child(popover))
+            .when_some(drag_capture, |root, capture| root.child(capture))
             .into_any_element()
     }
 }

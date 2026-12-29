@@ -37,7 +37,6 @@ impl SqliteWorkbenchView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = tokens.ui;
-        let border = surface::control_border_color(tokens);
         let seam = oxideterm_gpui_ui::chrome_seam_color(tokens, false);
         let hover_bg = surface::control_soft_hover_color(tokens);
         let tokens_copy = *tokens;
@@ -45,17 +44,17 @@ impl SqliteWorkbenchView {
         let entity = self.entity.clone();
 
         let toggle_tree_entity = entity.clone();
-        let pin_entity = entity.clone();
-        let library_entity = entity.clone();
         let ro_entity = entity.clone();
-        let new_sql_entity = entity.clone();
         let refresh_entity = entity.clone();
         let pragma_entity = entity.clone();
         let inspector_entity = entity.clone();
 
-        let is_pinned = self.entity.read(cx).is_path_pinned(&session.path);
         let is_remote = session.remote_source_label.is_some();
-        let path_display = session.path.display().to_string();
+        let path_display = if is_remote {
+            i18n.t("sqlite.work.snapshot")
+        } else {
+            session.path.display().to_string()
+        };
         let size_display = session
             .pragma
             .as_ref()
@@ -64,18 +63,17 @@ impl SqliteWorkbenchView {
 
         let divider = || div().w(px(1.0)).h(px(14.0)).flex_none().bg(seam);
 
-        let library_tip = i18n.t("sqlite.library.button");
         let refresh_tip = i18n.t("fileManager.refresh");
         let pragma_tip = i18n.t("sqlite.pragma.title");
         let inspector_tip = i18n.t("sqlite.inspector.title");
 
         div()
-            .h(px(40.0))
+            .h(px(38.0))
             .w_full()
             .flex_none()
             .px(px(10.0))
             .border_b_1()
-            .border_color(border)
+            .border_color(seam)
             .bg(self.chrome_bg(tokens, has_background))
             .flex()
             .items_center()
@@ -87,7 +85,7 @@ impl SqliteWorkbenchView {
                     .flex_1()
                     .flex()
                     .items_center()
-                    .gap(px(6.0))
+                    .gap(px(8.0))
                     .child(
                         div()
                             .id(("sqlite-toggle-tree", tab_id.0))
@@ -129,37 +127,10 @@ impl SqliteWorkbenchView {
                     )
                     .child(
                         div()
-                            .id(("sqlite-library-btn", tab_id.0))
-                            .h(px(26.0))
-                            .px(px(7.0))
                             .flex_none()
-                            .rounded(px(tokens.radii.sm))
-                            .bg(if session.library_popover_open {
-                                hover_bg
-                            } else {
-                                rgba(0x00000000).into()
-                            })
-                            .hover(move |s| s.bg(hover_bg))
-                            .cursor_pointer()
                             .flex()
                             .items_center()
                             .gap(px(6.0))
-                            .tooltip(move |_window, cx| {
-                                oxideterm_gpui_ui::tooltip::tooltip_view(
-                                    tokens_copy,
-                                    library_tip.clone(),
-                                    None,
-                                    cx,
-                                )
-                            })
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |_, _, _, cx| {
-                                    library_entity
-                                        .update(cx, |s, cx| s.toggle_library_popover(tab_id, cx));
-                                    cx.stop_propagation();
-                                }),
-                            )
                             .child(
                                 svg()
                                     .path(LucideIcon::Database.path())
@@ -174,53 +145,12 @@ impl SqliteWorkbenchView {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(theme.text_heading))
                                     .child(session.display_name.clone()),
-                            )
-                            .child(
-                                svg()
-                                    .path(LucideIcon::ChevronDown.path())
-                                    .size(px(11.0))
-                                    .flex_none()
-                                    .text_color(rgb(theme.text_muted)),
                             ),
                     )
-                    .when(!is_remote, |row| {
-                        row.child(
-                            div()
-                                .id(("sqlite-pin-btn", tab_id.0))
-                                .size(px(24.0))
-                                .flex_none()
-                                .rounded(px(tokens.radii.sm))
-                                .hover(move |s| s.bg(hover_bg))
-                                .cursor_pointer()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |_, _, _, cx| {
-                                        pin_entity.update(cx, |s, cx| {
-                                            s.request_toggle_pin_current(tab_id, cx);
-                                        });
-                                        cx.stop_propagation();
-                                    }),
-                                )
-                                .child(
-                                    svg()
-                                        .path(LucideIcon::Star.path())
-                                        .size(px(13.0))
-                                        .text_color(if is_pinned {
-                                            rgb(theme.warning)
-                                        } else {
-                                            rgb(theme.text_muted)
-                                        }),
-                                ),
-                        )
-                    })
                     .child(
                         div()
                             .min_w_0()
                             .flex_1()
-                            .pl(px(2.0))
                             .truncate()
                             .font_family(mono_font.clone())
                             .text_size(px(tokens.metrics.ui_text_2xs))
@@ -245,88 +175,184 @@ impl SqliteWorkbenchView {
                     .flex()
                     .items_center()
                     .gap(px(6.0))
-                    .child(
-                        div()
-                            .id(("sqlite-ro-toggle", tab_id.0))
-                            .h(px(26.0))
-                            .px(px(8.0))
-                            .rounded(px(tokens.radii.sm))
-                            .border_1()
-                            .border_color(if is_ro {
-                                rgba((theme.warning << 8) | 0x38)
-                            } else {
-                                rgba((theme.success << 8) | 0x38)
-                            })
-                            .bg(if is_ro {
-                                rgba((theme.warning << 8) | 0x16)
-                            } else {
-                                rgba((theme.success << 8) | 0x16)
-                            })
-                            .hover(move |s| {
-                                s.bg(if is_ro {
-                                    rgba((theme.warning << 8) | 0x26)
-                                } else {
-                                    rgba((theme.success << 8) | 0x26)
-                                })
-                            })
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .gap(px(5.0))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |_, _, _, cx| {
-                                    ro_entity.update(cx, |s, cx| s.toggle_read_only(tab_id, cx));
-                                    cx.stop_propagation();
-                                }),
-                            )
-                            .child(
-                                svg()
-                                    .path(if is_ro {
-                                        LucideIcon::Lock.path()
-                                    } else {
-                                        LucideIcon::Pencil.path()
-                                    })
-                                    .size(px(11.5))
-                                    .text_color(if is_ro {
-                                        rgb(theme.warning)
-                                    } else {
-                                        rgb(theme.success)
+                    .when(session.busy.is_some(), |row| {
+                        let stop = entity.clone();
+                        row.child(
+                            button(tokens, i18n.t("sqlite.work.stop"), ButtonTone::Secondary)
+                                .h(px(24.0))
+                                .px(px(8.0))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |_, _, _, cx| {
+                                        stop.update(cx, |s, cx| s.stop(tab_id, cx));
+                                        cx.stop_propagation();
                                     }),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(tokens.metrics.ui_text_xs))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(if is_ro {
-                                        rgb(theme.warning)
-                                    } else {
-                                        rgb(theme.success)
-                                    })
-                                    .child(if is_ro {
-                                        i18n.t("sqlite.mode.readonly")
-                                    } else {
-                                        i18n.t("sqlite.mode.readwrite")
-                                    }),
-                            ),
-                    )
-                    .child(
-                        button(
-                            tokens,
-                            format!("+ {}", i18n.t("sqlite.toolbar.sql")),
-                            ButtonTone::Primary,
+                                ),
                         )
-                        .h(px(26.0))
-                        .px(px(10.0))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |_, _, _, cx| {
-                                new_sql_entity
-                                    .update(cx, |s, cx| s.open_query_tab(tab_id, None, cx));
-                                cx.stop_propagation();
-                            }),
-                        ),
-                    )
+                    })
+                    .when(session.busy.is_none() && session.transaction, |row| {
+                        let commit_entity = entity.clone();
+                        let rollback_entity = entity.clone();
+                        row.child(
+                            div()
+                                .h(px(26.0))
+                                .pl(px(8.0))
+                                .pr(px(4.0))
+                                .rounded(px(tokens.radii.sm))
+                                .border_1()
+                                .border_color(rgba((theme.warning << 8) | 0x44))
+                                .bg(rgba((theme.warning << 8) | 0x16))
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(
+                                    div()
+                                        .size(px(6.0))
+                                        .rounded_full()
+                                        .flex_none()
+                                        .bg(rgb(theme.warning)),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(tokens.metrics.ui_text_xs))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(theme.warning))
+                                        .child(i18n.t("sqlite.work.in_tx")),
+                                )
+                                .child(
+                                    div()
+                                        .id(("sqlite-tx-commit", tab_id.0))
+                                        .h(px(20.0))
+                                        .px(px(6.0))
+                                        .rounded(px(tokens.radii.xs))
+                                        .cursor_pointer()
+                                        .bg(rgba((theme.success << 8) | 0x22))
+                                        .hover(|s| s.bg(rgba((theme.success << 8) | 0x38)))
+                                        .flex()
+                                        .items_center()
+                                        .text_size(px(tokens.metrics.ui_text_2xs))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(theme.success))
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |_, _, _, cx| {
+                                                commit_entity.update(cx, |s, cx| {
+                                                    s.finish_transaction(tab_id, true, cx);
+                                                });
+                                                cx.stop_propagation();
+                                            }),
+                                        )
+                                        .child(i18n.t("sqlite.edits.commit")),
+                                )
+                                .child(
+                                    div()
+                                        .id(("sqlite-tx-rollback", tab_id.0))
+                                        .h(px(20.0))
+                                        .px(px(6.0))
+                                        .rounded(px(tokens.radii.xs))
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(hover_bg))
+                                        .flex()
+                                        .items_center()
+                                        .text_size(px(tokens.metrics.ui_text_2xs))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(theme.text))
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |_, _, _, cx| {
+                                                rollback_entity.update(cx, |s, cx| {
+                                                    s.finish_transaction(tab_id, false, cx);
+                                                });
+                                                cx.stop_propagation();
+                                            }),
+                                        )
+                                        .child(i18n.t("sqlite.work.rollback")),
+                                ),
+                        )
+                    })
+                    .when(is_remote, |row| {
+                        let copy = entity.clone();
+                        row.child(
+                            button(tokens, i18n.t("sqlite.work.copy"), ButtonTone::Secondary)
+                                .h(px(24.0))
+                                .px(px(8.0))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |_, _, _, cx| {
+                                        copy.update(cx, |s, cx| s.save_copy(tab_id, cx));
+                                        cx.stop_propagation();
+                                    }),
+                                ),
+                        )
+                    })
+                    .when(!is_remote, |row| {
+                        row.child(
+                            div()
+                                .id(("sqlite-ro-toggle", tab_id.0))
+                                .h(px(26.0))
+                                .px(px(8.0))
+                                .rounded(px(tokens.radii.sm))
+                                .border_1()
+                                .border_color(if is_ro {
+                                    rgba((theme.warning << 8) | 0x38)
+                                } else {
+                                    rgba((theme.success << 8) | 0x38)
+                                })
+                                .bg(if is_ro {
+                                    rgba((theme.warning << 8) | 0x16)
+                                } else {
+                                    rgba((theme.success << 8) | 0x16)
+                                })
+                                .hover(move |s| {
+                                    s.bg(if is_ro {
+                                        rgba((theme.warning << 8) | 0x26)
+                                    } else {
+                                        rgba((theme.success << 8) | 0x26)
+                                    })
+                                })
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .gap(px(5.0))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |_, _, _, cx| {
+                                        ro_entity
+                                            .update(cx, |s, cx| s.toggle_read_only(tab_id, cx));
+                                        cx.stop_propagation();
+                                    }),
+                                )
+                                .child(
+                                    svg()
+                                        .path(if is_ro {
+                                            LucideIcon::Lock.path()
+                                        } else {
+                                            LucideIcon::Pencil.path()
+                                        })
+                                        .size(px(11.5))
+                                        .text_color(if is_ro {
+                                            rgb(theme.warning)
+                                        } else {
+                                            rgb(theme.success)
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(tokens.metrics.ui_text_xs))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(if is_ro {
+                                            rgb(theme.warning)
+                                        } else {
+                                            rgb(theme.success)
+                                        })
+                                        .child(if is_ro {
+                                            i18n.t("sqlite.mode.readonly")
+                                        } else {
+                                            i18n.t("sqlite.mode.readwrite")
+                                        }),
+                                ),
+                        )
+                    })
                     .child(divider())
                     .child(
                         div()
@@ -635,277 +661,6 @@ impl SqliteWorkbenchView {
             card,
             -6.0,
             point(0.92, 0.0),
-        )
-    }
-
-    pub(super) fn render_library_popover(
-        &self,
-        tokens: &ThemeTokens,
-        i18n: &I18n,
-        mono_font: &SharedString,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let theme = tokens.ui;
-        let border = surface::control_border_color(tokens);
-        let tab_id = self.tab_id;
-        let entity = self.entity.clone();
-        let open_entity = entity.clone();
-        let create_entity = entity.clone();
-        let close_entity = entity.clone();
-        let entries = self.entity.read(cx).env.library_entries.clone();
-
-        let mut card = div()
-            .absolute()
-            .top(px(44.0))
-            .left(px(42.0))
-            .w(px(340.0))
-            .max_h(px(380.0))
-            .p(px(12.0))
-            .rounded(px(tokens.radii.md))
-            .border_1()
-            .border_color(border)
-            .bg(rgb(theme.bg_panel))
-            .shadow_lg()
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-
-        card = card.child(
-            div()
-                .pb(px(6.0))
-                .border_b_1()
-                .border_color(border)
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .text_size(px(tokens.metrics.ui_text_xs))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(theme.text_heading))
-                        .child(i18n.t("sqlite.library.title")),
-                )
-                .child(
-                    div()
-                        .id(("sqlite-lib-close", tab_id.0))
-                        .size(px(20.0))
-                        .rounded(px(tokens.radii.xs))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .hover(|s| s.bg(rgb(theme.bg_hover)))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |_, _, _, cx| {
-                                close_entity
-                                    .update(cx, |s, cx| s.toggle_library_popover(tab_id, cx));
-                                cx.stop_propagation();
-                            }),
-                        )
-                        .child(
-                            svg()
-                                .path(LucideIcon::X.path())
-                                .size(px(12.0))
-                                .text_color(rgb(theme.text_muted)),
-                        ),
-                ),
-        );
-
-        card = card.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .child(
-                    button(
-                        tokens,
-                        i18n.t("sqlite.library.open_existing"),
-                        ButtonTone::Secondary,
-                    )
-                    .h(px(26.0))
-                    .px(px(8.0))
-                    .flex_1()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |_, _, _, cx| {
-                            open_entity.update(cx, |s, cx| s.request_open_file_picker(tab_id, cx));
-                            cx.stop_propagation();
-                        }),
-                    ),
-                )
-                .child(
-                    button(
-                        tokens,
-                        i18n.t("sqlite.library.create_new"),
-                        ButtonTone::Primary,
-                    )
-                    .h(px(26.0))
-                    .px(px(8.0))
-                    .flex_1()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |_, _, _, cx| {
-                            create_entity.update(cx, |s, cx| s.request_create_database(tab_id, cx));
-                            cx.stop_propagation();
-                        }),
-                    ),
-                ),
-        );
-
-        if entries.is_empty() {
-            card = card.child(
-                div()
-                    .py(px(12.0))
-                    .text_size(px(tokens.metrics.ui_text_xs))
-                    .text_color(rgb(theme.text_muted))
-                    .child(i18n.t("sqlite.library.empty")),
-            );
-        } else {
-            let mut list = div()
-                .id(("sqlite-lib-list", tab_id.0))
-                .max_h(px(260.0))
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .gap(px(3.0));
-            for (idx, item) in entries.into_iter().enumerate() {
-                let open_item_entity = entity.clone();
-                let pin_item_entity = entity.clone();
-                let remove_item_entity = entity.clone();
-                let path_open = item.path.clone();
-                let name_open = item.name.clone();
-                let mode_open = if item.default_read_only {
-                    SqliteOpenMode::ReadOnly
-                } else {
-                    SqliteOpenMode::ReadWrite
-                };
-                let path_pin = item.path.clone();
-                let name_pin = item.name.clone();
-                let ro_pin = item.default_read_only;
-                let path_rm = item.path.clone();
-                let path_label = item.path.display().to_string();
-
-                list = list.child(
-                    div()
-                        .id(("sqlite-lib-row", (tab_id.0 << 8) | idx as u64))
-                        .px(px(8.0))
-                        .py(px(5.0))
-                        .rounded(px(tokens.radii.sm))
-                        .hover(|s| s.bg(rgb(theme.bg_hover)))
-                        .cursor_pointer()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |_, _, _, cx| {
-                                open_item_entity.update(cx, |s, cx| {
-                                    s.request_open_path(
-                                        tab_id,
-                                        path_open.clone(),
-                                        Some(name_open.clone()),
-                                        mode_open,
-                                        cx,
-                                    );
-                                });
-                                cx.stop_propagation();
-                            }),
-                        )
-                        .child(
-                            div()
-                                .min_w_0()
-                                .flex_1()
-                                .flex()
-                                .flex_col()
-                                .child(
-                                    div()
-                                        .truncate()
-                                        .text_size(px(tokens.metrics.ui_text_xs))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(rgb(theme.text))
-                                        .child(item.name),
-                                )
-                                .child(
-                                    div()
-                                        .truncate()
-                                        .font_family(mono_font.clone())
-                                        .text_size(px(tokens.metrics.ui_text_2xs))
-                                        .text_color(rgb(theme.text_muted))
-                                        .child(path_label),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .id(("sqlite-lib-pin", (tab_id.0 << 8) | idx as u64))
-                                .size(px(20.0))
-                                .rounded(px(tokens.radii.xs))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .hover(|s| s.bg(rgb(theme.bg_card)))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |_, _, _, cx| {
-                                        pin_item_entity.update(cx, |s, cx| {
-                                            s.request_toggle_pin_path(
-                                                path_pin.clone(),
-                                                name_pin.clone(),
-                                                ro_pin,
-                                                cx,
-                                            );
-                                        });
-                                        cx.stop_propagation();
-                                    }),
-                                )
-                                .child(
-                                    svg()
-                                        .path(LucideIcon::Star.path())
-                                        .size(px(12.0))
-                                        .text_color(if item.pinned {
-                                            rgb(theme.warning)
-                                        } else {
-                                            rgb(theme.text_muted)
-                                        }),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .id(("sqlite-lib-rm", (tab_id.0 << 8) | idx as u64))
-                                .size(px(20.0))
-                                .rounded(px(tokens.radii.xs))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .hover(|s| s.bg(rgb(theme.bg_card)))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |_, _, _, cx| {
-                                        remove_item_entity.update(cx, |s, cx| {
-                                            s.request_remove_bookmark(path_rm.clone(), cx);
-                                        });
-                                        cx.stop_propagation();
-                                    }),
-                                )
-                                .child(
-                                    svg()
-                                        .path(LucideIcon::X.path())
-                                        .size(px(11.0))
-                                        .text_color(rgb(theme.text_muted)),
-                                ),
-                        ),
-                );
-            }
-            card = card.child(list);
-        }
-
-        motion::popover_zoom_enter(
-            tokens,
-            ("sqlite-library-popover", tab_id.0),
-            card,
-            -6.0,
-            point(0.12, 0.0),
         )
     }
 }

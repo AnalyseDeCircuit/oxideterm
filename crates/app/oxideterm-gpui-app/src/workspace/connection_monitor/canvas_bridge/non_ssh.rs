@@ -190,6 +190,10 @@ impl WorkspaceApp {
                     RemoteDesktopSessionStatus::Disconnected => return None,
                 }
             }
+            Some(StandaloneConnectionSurface::Sqlite(tab_id)) => {
+                self.sqlite.entity.read(cx).session(tab_id)?;
+                ConnectionTopologyStatus::Active
+            }
             Some(StandaloneConnectionSurface::Terminal(session_id)) => {
                 let location = self.tab_host.read(cx).terminal_location(session_id)?;
                 let pane = self.tab_host.read(cx).panes().get(&location.pane_id)?;
@@ -246,7 +250,8 @@ impl WorkspaceApp {
                         self.focus_terminal_session(session_id, window, cx);
                         return;
                     }
-                    Some(StandaloneConnectionSurface::RemoteDesktop(tab_id)) => {
+                    Some(StandaloneConnectionSurface::RemoteDesktop(tab_id))
+                    | Some(StandaloneConnectionSurface::Sqlite(tab_id)) => {
                         if !self.focus_detached_tab_window(tab_id, cx) {
                             self.set_main_window_active_tab(Some(tab_id), cx);
                             self.active_surface = ActiveSurface::Terminal;
@@ -367,6 +372,7 @@ fn standalone_record_badge_and_detail(
         StandaloneConnectionKind::Rdp => "RDP",
         StandaloneConnectionKind::Vnc => "VNC",
         StandaloneConnectionKind::Spice => "SPICE",
+        StandaloneConnectionKind::Sqlite => "SQLITE",
     };
 
     let (subtitle, parent) = match &record.launch {
@@ -415,6 +421,14 @@ fn standalone_record_badge_and_detail(
         ),
         StandaloneConnectionLaunch::RestoredRemoteDesktop { profile } => {
             (format!("{}:{}", profile.host, profile.port), None)
+        }
+        StandaloneConnectionLaunch::Sqlite {
+            remote_source_label: Some(label),
+            ..
+        } => (label.clone(), None),
+        StandaloneConnectionLaunch::Sqlite { path, .. }
+        | StandaloneConnectionLaunch::SavedSqlite { path, .. } => {
+            (path.display().to_string(), None)
         }
         StandaloneConnectionLaunch::SavedMosh { .. }
         | StandaloneConnectionLaunch::SavedEt { .. }

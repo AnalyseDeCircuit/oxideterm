@@ -49,6 +49,10 @@ impl WorkspaceApp {
         } else if let Some(connection) = self
             .standalone_connections
             .connection_id_for_surface(StandaloneConnectionSurface::RemoteDesktop(tab_id))
+            .or_else(|| {
+                self.standalone_connections
+                    .connection_id_for_surface(StandaloneConnectionSurface::Sqlite(tab_id))
+            })
         {
             add(TabAffinity::Standalone(connection));
         } else if !matches!(
@@ -56,6 +60,7 @@ impl WorkspaceApp {
             TabKind::Sftp
                 | TabKind::Forwards
                 | TabKind::RemoteDesktop
+                | TabKind::Sqlite
                 | TabKind::SshTerminal
                 | TabKind::MoshTerminal
                 | TabKind::EtTerminal

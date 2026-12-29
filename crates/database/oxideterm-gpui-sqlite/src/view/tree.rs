@@ -4,15 +4,18 @@
 use super::SqliteWorkbenchView;
 use crate::session::{InnerTabKind, SqliteTabSession};
 use gpui::{prelude::*, *};
-use oxideterm_gpui_ui::{
-    ScrollableElement,
-    icons::LucideIcon,
-    motion::{self, MotionDuration},
-    surface,
-};
+use oxideterm_gpui_ui::{ScrollableElement, icons::LucideIcon, motion};
 use oxideterm_i18n::I18n;
 use oxideterm_sqlite::SqliteObjectEntry;
 use oxideterm_theme::ThemeTokens;
+
+fn tree_group_motion_key(tab_id: u64, group_idx: usize) -> String {
+    format!("sqlite:{tab_id}:grp:{group_idx}")
+}
+
+fn table_columns_motion_key(tab_id: u64, table_name: &str) -> String {
+    format!("sqlite:{tab_id}:tbl:{table_name}")
+}
 
 fn format_compact_count(count: u64) -> String {
     if count >= 1_000_000 {
@@ -35,7 +38,8 @@ impl SqliteWorkbenchView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = tokens.ui;
-        let border = surface::control_border_color(tokens);
+        let seam = oxideterm_gpui_ui::chrome_seam_color(tokens, false);
+        let active_row_bg = rgba((theme.accent << 8) | 0x1a);
         let tab_id = self.tab_id;
         let entity = self.entity.clone();
         let query = session
@@ -84,26 +88,32 @@ impl SqliteWorkbenchView {
             .gap(px(2.0));
 
         // Tables section
-        let tables_open = session.expanded_groups[0] || !query.is_empty();
+        let filter_active = !query.is_empty();
+        let tables_open = session.expanded_groups[0] || filter_active;
+        let tables_key = tree_group_motion_key(tab_id.0, 0);
         list = list.child(self.render_tree_group_header(
             0,
             i18n.t("sqlite.tree.tables"),
             tables.len(),
             tables_open,
+            filter_active,
             tokens,
             mono_font,
             cx,
         ));
-        if tables_open {
+        if self.disclosure_motions.retained(&tables_key, tables_open) && !tables.is_empty() {
+            let mut group_items = div().w_full().flex().flex_col().gap(px(2.0));
             for entry in tables {
                 let is_active = active_table_name == Some(entry.name.as_str());
                 let is_expanded = session.expanded_tables.contains(&entry.name);
+                let cols_key = table_columns_motion_key(tab_id.0, &entry.name);
                 let name_open = entry.name.clone();
                 let name_toggle = entry.name.clone();
                 let open_entity = entity.clone();
                 let toggle_entity = entity.clone();
+                let tokens_copy = *tokens;
 
-                list = list.child(
+                group_items = group_items.child(
                     div()
                         .pl(px(6.0))
                         .flex()
@@ -118,11 +128,17 @@ impl SqliteWorkbenchView {
                                 .px(px(6.0))
                                 .rounded(px(tokens.radii.sm))
                                 .bg(if is_active {
-                                    rgb(theme.bg_hover)
+                                    active_row_bg
                                 } else {
                                     rgba(0x00000000).into()
                                 })
-                                .hover(|s| s.bg(rgb(theme.bg_hover)))
+                                .hover(move |s| {
+                                    if is_active {
+                                        s
+                                    } else {
+                                        s.bg(rgb(theme.bg_hover))
+                                    }
+                                })
                                 .flex()
                                 .items_center()
                                 .gap(px(5.0))
@@ -149,7 +165,16 @@ impl SqliteWorkbenchView {
                                         .justify_center()
                                         .on_mouse_down(
                                             MouseButton::Left,
-                                            cx.listener(move |_, _, _, cx| {
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.begin_disclosure_motion(
+                                                    table_columns_motion_key(
+                                                        tab_id.0,
+                                                        &name_toggle,
+                                                    ),
+                                                    !is_expanded,
+                                                    &tokens_copy,
+                                                    cx,
+                                                );
                                                 toggle_entity.update(cx, |s, cx| {
                                                     s.toggle_table_columns(
                                                         tab_id,
@@ -160,16 +185,18 @@ impl SqliteWorkbenchView {
                                                 cx.stop_propagation();
                                             }),
                                         )
-                                        .child(
+                                        .child(motion::animated_chevron(
+                                            tokens,
+                                            SharedString::from(format!(
+                                                "sqlite-tree-tbl-chevron-{}-{}",
+                                                tab_id.0, entry.name
+                                            )),
                                             svg()
-                                                .path(if is_expanded {
-                                                    LucideIcon::ChevronDown.path()
-                                                } else {
-                                                    LucideIcon::ChevronRight.path()
-                                                })
+                                                .path(LucideIcon::ChevronRight.path())
                                                 .size(px(11.0))
                                                 .text_color(rgb(theme.text_muted)),
-                                        ),
+                                            is_expanded,
+                                        )),
                                 )
                                 .child(
                                     svg()
@@ -212,80 +239,95 @@ impl SqliteWorkbenchView {
                                     )
                                 }),
                         )
-                        .when(is_expanded, |container| {
-                            let mut cols = div()
-                                .ml(px(13.0))
-                                .pl(px(10.0))
-                                .py(px(2.0))
-                                .border_l_1()
-                                .border_color(border)
-                                .flex()
-                                .flex_col()
-                                .gap(px(1.0));
-                            for col in &entry.columns {
-                                let badge = if col.primary_key > 0 {
-                                    ("PK", rgb(theme.warning))
-                                } else if col.foreign_key.is_some() {
-                                    ("FK", rgb(theme.accent))
-                                } else {
-                                    ("·", rgb(theme.text_muted))
-                                };
-                                cols = cols.child(
-                                    div()
-                                        .h(px(22.0))
-                                        .px(px(4.0))
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(6.0))
-                                        .font_family(mono_font.clone())
-                                        .text_size(px(tokens.metrics.ui_text_2xs))
-                                        .child(
-                                            div()
-                                                .w(px(18.0))
-                                                .flex_none()
-                                                .text_color(badge.1)
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .child(badge.0),
-                                        )
-                                        .child(
-                                            div()
-                                                .min_w_0()
-                                                .flex_1()
-                                                .truncate()
-                                                .text_color(rgb(theme.text))
-                                                .child(col.name.clone()),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex_none()
-                                                .text_color(rgb(theme.text_muted))
-                                                .child(col.data_type.clone()),
-                                        ),
-                                );
-                            }
-                            container.child(cols)
-                        }),
+                        .when(
+                            self.disclosure_motions.retained(&cols_key, is_expanded),
+                            |container| {
+                                let mut cols = div()
+                                    .ml(px(13.0))
+                                    .pl(px(10.0))
+                                    .py(px(2.0))
+                                    .border_l_1()
+                                    .border_color(seam)
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(1.0));
+                                for col in &entry.columns {
+                                    let badge = if col.primary_key > 0 {
+                                        ("PK", rgb(theme.warning))
+                                    } else if col.foreign_key.is_some() {
+                                        ("FK", rgb(theme.accent))
+                                    } else {
+                                        ("·", rgb(theme.text_muted))
+                                    };
+                                    cols = cols.child(
+                                        div()
+                                            .h(px(22.0))
+                                            .px(px(4.0))
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.0))
+                                            .font_family(mono_font.clone())
+                                            .text_size(px(tokens.metrics.ui_text_2xs))
+                                            .child(
+                                                div()
+                                                    .w(px(18.0))
+                                                    .flex_none()
+                                                    .text_color(badge.1)
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .child(badge.0),
+                                            )
+                                            .child(
+                                                div()
+                                                    .min_w_0()
+                                                    .flex_1()
+                                                    .truncate()
+                                                    .text_color(rgb(theme.text))
+                                                    .child(col.name.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_none()
+                                                    .text_color(rgb(theme.text_muted))
+                                                    .child(col.data_type.clone()),
+                                            ),
+                                    );
+                                }
+                                container.child(
+                                    self.disclosure_motions
+                                        .render(&cols_key, tokens, cols, None),
+                                )
+                            },
+                        ),
                 );
             }
+            list =
+                list.child(
+                    self.disclosure_motions
+                        .render(&tables_key, tokens, group_items, None),
+                );
         }
 
         // Views section
-        let views_open = session.expanded_groups[1] || (!query.is_empty() && !views.is_empty());
+        let views_forced_open = filter_active && !views.is_empty();
+        let views_open = session.expanded_groups[1] || views_forced_open;
+        let views_key = tree_group_motion_key(tab_id.0, 1);
         list = list.child(self.render_tree_group_header(
             1,
             i18n.t("sqlite.tree.views"),
             views.len(),
             views_open,
+            views_forced_open,
             tokens,
             mono_font,
             cx,
         ));
-        if views_open {
+        if self.disclosure_motions.retained(&views_key, views_open) && !views.is_empty() {
+            let mut group_items = div().w_full().flex().flex_col().gap(px(2.0));
             for entry in views {
                 let is_active = active_table_name == Some(entry.name.as_str());
                 let name_open = entry.name.clone();
                 let open_entity = entity.clone();
-                list = list.child(
+                group_items = group_items.child(
                     div()
                         .id(SharedString::from(format!(
                             "sqlite-tree-view-{}-{}",
@@ -296,11 +338,17 @@ impl SqliteWorkbenchView {
                         .px(px(6.0))
                         .rounded(px(tokens.radii.sm))
                         .bg(if is_active {
-                            rgb(theme.bg_hover)
+                            active_row_bg
                         } else {
                             rgba(0x00000000).into()
                         })
-                        .hover(|s| s.bg(rgb(theme.bg_hover)))
+                        .hover(move |s| {
+                            if is_active {
+                                s
+                            } else {
+                                s.bg(rgb(theme.bg_hover))
+                            }
+                        })
                         .flex()
                         .items_center()
                         .gap(px(6.0))
@@ -336,24 +384,33 @@ impl SqliteWorkbenchView {
                         ),
                 );
             }
+            list =
+                list.child(
+                    self.disclosure_motions
+                        .render(&views_key, tokens, group_items, None),
+                );
         }
 
         // Indexes section
-        let idx_open = session.expanded_groups[2] || (!query.is_empty() && !indexes.is_empty());
+        let idx_forced_open = filter_active && !indexes.is_empty();
+        let idx_open = session.expanded_groups[2] || idx_forced_open;
+        let idx_key = tree_group_motion_key(tab_id.0, 2);
         list = list.child(self.render_tree_group_header(
             2,
             i18n.t("sqlite.tree.indexes"),
             indexes.len(),
             idx_open,
+            idx_forced_open,
             tokens,
             mono_font,
             cx,
         ));
-        if idx_open {
+        if self.disclosure_motions.retained(&idx_key, idx_open) && !indexes.is_empty() {
+            let mut group_items = div().w_full().flex().flex_col().gap(px(2.0));
             for entry in indexes {
                 let ddl = entry.ddl.clone();
                 let open_entity = entity.clone();
-                list = list.child(
+                group_items = group_items.child(
                     div()
                         .id(SharedString::from(format!(
                             "sqlite-tree-idx-{}-{}",
@@ -397,24 +454,32 @@ impl SqliteWorkbenchView {
                         ),
                 );
             }
+            list = list.child(
+                self.disclosure_motions
+                    .render(&idx_key, tokens, group_items, None),
+            );
         }
 
         // Triggers section
-        let trg_open = session.expanded_groups[3] || (!query.is_empty() && !triggers.is_empty());
+        let trg_forced_open = filter_active && !triggers.is_empty();
+        let trg_open = session.expanded_groups[3] || trg_forced_open;
+        let trg_key = tree_group_motion_key(tab_id.0, 3);
         list = list.child(self.render_tree_group_header(
             3,
             i18n.t("sqlite.tree.triggers"),
             triggers.len(),
             trg_open,
+            trg_forced_open,
             tokens,
             mono_font,
             cx,
         ));
-        if trg_open {
+        if self.disclosure_motions.retained(&trg_key, trg_open) && !triggers.is_empty() {
+            let mut group_items = div().w_full().flex().flex_col().gap(px(2.0));
             for entry in triggers {
                 let ddl = entry.ddl.clone();
                 let open_entity = entity.clone();
-                list = list.child(
+                group_items = group_items.child(
                     div()
                         .id(SharedString::from(format!(
                             "sqlite-tree-trg-{}-{}",
@@ -458,33 +523,35 @@ impl SqliteWorkbenchView {
                         ),
                 );
             }
+            list = list.child(
+                self.disclosure_motions
+                    .render(&trg_key, tokens, group_items, None),
+            );
         }
 
-        let pane = div()
-            .w(px(232.0))
+        div()
+            .w(px(self.tree_width))
+            .h_full()
             .flex_none()
             .min_h_0()
             .border_r_1()
-            .border_color(border)
+            .border_color(seam)
             .bg(self.chrome_bg(tokens, has_background))
             .flex()
             .flex_col()
             .child(
                 div()
-                    .p(px(8.0))
+                    .h(px(34.0))
+                    .flex_none()
+                    .px(px(6.0))
                     .border_b_1()
-                    .border_color(border)
-                    .child(session.tree_filter_field.clone()),
+                    .border_color(seam)
+                    .flex()
+                    .items_center()
+                    .child(div().w_full().child(session.tree_filter_field.clone())),
             )
-            .child(list);
-
-        motion::slide_fade_in_x(
-            tokens,
-            ("sqlite-object-tree-pane", tab_id.0),
-            pane,
-            -14.0,
-            MotionDuration::Control,
-        )
+            .child(list)
+            .into_any_element()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -494,6 +561,7 @@ impl SqliteWorkbenchView {
         label: String,
         count: usize,
         expanded: bool,
+        forced_open: bool,
         tokens: &ThemeTokens,
         mono_font: &SharedString,
         cx: &Context<Self>,
@@ -501,6 +569,7 @@ impl SqliteWorkbenchView {
         let theme = tokens.ui;
         let tab_id = self.tab_id;
         let entity = self.entity.clone();
+        let tokens_copy = *tokens;
         div()
             .id(("sqlite-tree-grp", (tab_id.0 << 3) | group_idx as u64))
             .h(px(26.0))
@@ -513,21 +582,31 @@ impl SqliteWorkbenchView {
             .gap(px(5.0))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |_, _, _, cx| {
+                cx.listener(move |this, _, _, cx| {
+                    if !forced_open {
+                        this.begin_disclosure_motion(
+                            tree_group_motion_key(tab_id.0, group_idx),
+                            !expanded,
+                            &tokens_copy,
+                            cx,
+                        );
+                    }
                     entity.update(cx, |s, cx| s.toggle_group(tab_id, group_idx, cx));
                     cx.stop_propagation();
                 }),
             )
-            .child(
+            .child(motion::animated_chevron(
+                tokens,
+                (
+                    "sqlite-tree-grp-chevron",
+                    (tab_id.0 << 3) | group_idx as u64,
+                ),
                 svg()
-                    .path(if expanded {
-                        LucideIcon::ChevronDown.path()
-                    } else {
-                        LucideIcon::ChevronRight.path()
-                    })
+                    .path(LucideIcon::ChevronRight.path())
                     .size(px(12.0))
                     .text_color(rgb(theme.text_muted)),
-            )
+                expanded,
+            ))
             .child(
                 div()
                     .flex_1()

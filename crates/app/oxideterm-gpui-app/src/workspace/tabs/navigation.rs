@@ -1270,6 +1270,21 @@ impl WorkspaceApp {
     }
 
     fn close_tab_at_index(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab) = self.tabs(cx).get(index)
+            && tab.kind == TabKind::Sqlite
+            && self.guard_sqlite_close(tab.id, false, window, cx)
+        {
+            return;
+        }
+        self.close_checked_tab_at_index(index, window, cx);
+    }
+
+    pub(in crate::workspace) fn close_checked_tab_at_index(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(tab) = self.tabs(cx).get(index) {
             tracing::debug!(tab_id = ?tab.id, kind = ?tab.kind, index, "closing workspace tab");
         }
@@ -1438,6 +1453,9 @@ impl WorkspaceApp {
             self.close_remote_desktop_tab(tab.id, window.as_deref_mut(), cx);
         }
         if tab.kind == TabKind::Sqlite {
+            self.standalone_connections.release_surface(
+                standalone_connections::StandaloneConnectionSurface::Sqlite(tab.id),
+            );
             self.close_sqlite_tab(tab.id, cx);
         }
         // Tauri keeps node SFTP alive when the SFTP tab is closed; the tab is

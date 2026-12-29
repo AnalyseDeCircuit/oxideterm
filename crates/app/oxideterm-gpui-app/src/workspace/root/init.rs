@@ -1122,7 +1122,6 @@ impl WorkspaceApp {
             view: knowledge_view,
         };
         let sqlite = sqlite::SqliteWorkbenchHandle::new(
-            settings_store.path().with_file_name("sqlite-library.json"),
             tokens,
             i18n.clone(),
             oxideterm_gpui_settings_view::components::settings_mono_font_family(

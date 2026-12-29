@@ -1,8 +1,8 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::SqliteWorkbenchView;
-use crate::session::{PAGE_SIZE_OPTIONS, TableTabState, TableViewMode};
+use super::{SqliteWorkbenchView, WorkbenchDrag};
+use crate::session::{InsertMode, StructureDetailTab, TableTabState, TableViewMode};
 use gpui::{prelude::*, *};
 use oxideterm_gpui_ui::{
     ScrollableElement,
@@ -27,10 +27,12 @@ impl SqliteWorkbenchView {
         i18n: &I18n,
         mono_font: &SharedString,
         has_background: bool,
+        window: &mut Window,
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = tokens.ui;
         let border = surface::control_border_color(tokens);
+        let seam = oxideterm_gpui_ui::chrome_seam_color(tokens, false);
         let tab_id = self.tab_id;
         let entity = self.entity.clone();
 
@@ -38,27 +40,14 @@ impl SqliteWorkbenchView {
         let struct_entity = entity.clone();
         let apply_where_entity = entity.clone();
         let clear_where_entity = entity.clone();
-        let prev_entity = entity.clone();
-        let next_entity = entity.clone();
         let insert_entity = entity.clone();
         let del_entity = entity.clone();
 
-        let total_rows = table
-            .result
-            .as_ref()
-            .and_then(|r| r.total_rows)
-            .unwrap_or(0) as usize;
-        let start_row = if total_rows == 0 {
-            0
-        } else {
-            table.page_index * table.page_size + 1
-        };
-        let end_row = ((table.page_index + 1) * table.page_size).min(total_rows);
-        let can_prev = table.page_index > 0;
-        let can_next = end_row < total_rows;
         let can_edit_rows = mode == SqliteOpenMode::ReadWrite
             && !table.is_view
-            && table.structure.as_ref().is_some_and(|s| s.has_rowid);
+            && table.structure.as_ref().is_some_and(|s| {
+                !s.is_view && (s.rowid_alias.is_some() || !s.key_columns.is_empty())
+            });
 
         let active_mode_index = usize::from(table.mode == TableViewMode::Structure);
         let previous_mode_index = self
@@ -86,12 +75,12 @@ impl SqliteWorkbenchView {
         let tokens_copy = *tokens;
 
         let mut toolbar = div()
-            .h(px(38.0))
+            .h(px(36.0))
             .w_full()
             .flex_none()
             .px(px(10.0))
             .border_b_1()
-            .border_color(border)
+            .border_color(seam)
             .bg(self.canvas_bg(tokens, has_background))
             .flex()
             .items_center()
@@ -309,123 +298,7 @@ impl SqliteWorkbenchView {
                             }),
                         ),
                     )
-                })
-                .child({
-                    let mut size_group = div()
-                        .flex_none()
-                        .p(px(2.0))
-                        .rounded(px(tokens.radii.sm))
-                        .border_1()
-                        .border_color(border)
-                        .bg(self.chrome_bg(tokens, has_background))
-                        .flex()
-                        .items_center()
-                        .gap(px(2.0));
-                    for &size in PAGE_SIZE_OPTIONS {
-                        let active = table.page_size == size;
-                        let size_entity = entity.clone();
-                        size_group = size_group.child(
-                            div()
-                                .id(("sqlite-page-size", (inner_id << 10) | size as u64))
-                                .px(px(5.0))
-                                .py(px(1.0))
-                                .rounded(px(tokens.radii.xs))
-                                .cursor_pointer()
-                                .bg(if active {
-                                    rgb(theme.bg_card)
-                                } else {
-                                    rgba(0x00000000).into()
-                                })
-                                .font_family(mono_font.clone())
-                                .text_size(px(tokens.metrics.ui_text_2xs))
-                                .text_color(if active {
-                                    rgb(theme.text_heading)
-                                } else {
-                                    rgb(theme.text_muted)
-                                })
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |_, _, _, cx| {
-                                        size_entity.update(cx, |s, cx| {
-                                            s.set_table_page_size(tab_id, inner_id, size, cx);
-                                        });
-                                        cx.stop_propagation();
-                                    }),
-                                )
-                                .child(size.to_string()),
-                        );
-                    }
-                    size_group
-                })
-                .child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .gap(px(4.0))
-                        .font_family(mono_font.clone())
-                        .text_size(px(tokens.metrics.ui_text_2xs))
-                        .text_color(rgb(theme.text_muted))
-                        .child(format!("{start_row}–{end_row} / {total_rows}"))
-                        .child(
-                            div()
-                                .id(("sqlite-page-prev", inner_id))
-                                .size(px(22.0))
-                                .rounded(px(tokens.radii.xs))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .when(can_prev, |el| {
-                                    el.cursor_pointer()
-                                        .hover(|s| s.bg(rgb(theme.bg_hover)))
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(move |_, _, _, cx| {
-                                                prev_entity.update(cx, |s, cx| {
-                                                    s.step_table_page(tab_id, inner_id, -1, cx);
-                                                });
-                                                cx.stop_propagation();
-                                            }),
-                                        )
-                                })
-                                .when(!can_prev, |el| el.opacity(0.35))
-                                .child(
-                                    svg()
-                                        .path(LucideIcon::ChevronLeft.path())
-                                        .size(px(12.0))
-                                        .text_color(rgb(theme.text_muted)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .id(("sqlite-page-next", inner_id))
-                                .size(px(22.0))
-                                .rounded(px(tokens.radii.xs))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .when(can_next, |el| {
-                                    el.cursor_pointer()
-                                        .hover(|s| s.bg(rgb(theme.bg_hover)))
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(move |_, _, _, cx| {
-                                                next_entity.update(cx, |s, cx| {
-                                                    s.step_table_page(tab_id, inner_id, 1, cx);
-                                                });
-                                                cx.stop_propagation();
-                                            }),
-                                        )
-                                })
-                                .when(!can_next, |el| el.opacity(0.35))
-                                .child(
-                                    svg()
-                                        .path(LucideIcon::ChevronRight.path())
-                                        .size(px(12.0))
-                                        .text_color(rgb(theme.text_muted)),
-                                ),
-                        ),
-                );
+                });
         }
 
         let mut body = div().flex_1().min_h_0().w_full().flex().flex_col();
@@ -451,7 +324,8 @@ impl SqliteWorkbenchView {
                 let stage_insert_entity = entity.clone();
                 let cancel_insert_entity = entity.clone();
                 let mut fields_grid = div().flex().flex_wrap().gap(px(8.0));
-                for field in &draft.fields {
+                for (col, field) in draft.fields.iter().enumerate() {
+                    let input_mode = entity.clone();
                     let meta = if field.primary_key {
                         format!("PK {}", field.data_type)
                     } else if field.not_null {
@@ -486,7 +360,62 @@ impl SqliteWorkbenchView {
                                             .child(meta),
                                     ),
                             )
-                            .child(field.field.clone()),
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(div().min_w_0().flex_1().child(field.field.clone()))
+                                    .child({
+                                        let mode_tip = match field.mode {
+                                            InsertMode::Auto => i18n.t("sqlite.edits.mode_auto"),
+                                            InsertMode::Value => i18n.t("sqlite.edits.mode_value"),
+                                            InsertMode::Null => "NULL".to_string(),
+                                            InsertMode::Default => "DEFAULT".to_string(),
+                                        };
+                                        div()
+                                            .id(("sqlite-ins-mode", (inner_id << 8) | col as u64))
+                                            .h(px(24.0))
+                                            .px(px(6.0))
+                                            .rounded(px(tokens.radii.xs))
+                                            .border_1()
+                                            .border_color(border)
+                                            .bg(self.canvas_bg(tokens, has_background))
+                                            .hover(|s| s.bg(rgb(theme.bg_hover)))
+                                            .cursor_pointer()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .font_family(mono_font.clone())
+                                            .text_size(px(tokens.metrics.ui_text_2xs))
+                                            .text_color(match field.mode {
+                                                InsertMode::Auto => rgb(theme.text_muted),
+                                                InsertMode::Value => rgb(theme.text),
+                                                InsertMode::Null => rgb(theme.warning),
+                                                InsertMode::Default => rgb(theme.accent),
+                                            })
+                                            .tooltip(move |_window, cx| {
+                                                oxideterm_gpui_ui::tooltip::tooltip_view(
+                                                    tokens_copy,
+                                                    mode_tip.clone(),
+                                                    None,
+                                                    cx,
+                                                )
+                                            })
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(move |_, _, _, cx| {
+                                                    input_mode.update(cx, |s, cx| {
+                                                        s.cycle_insert_mode(
+                                                            tab_id, inner_id, col, cx,
+                                                        )
+                                                    });
+                                                    cx.stop_propagation();
+                                                }),
+                                            )
+                                            .child(field.mode.label())
+                                    }),
+                            ),
                     );
                 }
                 body = body.child(
@@ -665,174 +594,301 @@ impl SqliteWorkbenchView {
             );
         } else {
             let copy_ddl_entity = entity.clone();
-            let mut scroll = div()
-                .id(("sqlite-struct-scroll", inner_id))
+            let detail_height = self.clamp_structure_detail_height(window);
+            let resizing_struct =
+                matches!(self.active_drag, Some(WorkbenchDrag::StructureSplit { .. }));
+            let split_hover_bar = surface::color_with_alpha(theme.accent, 0xcc);
+            let idx_count = table
+                .structure
+                .as_ref()
+                .map(|s| s.indexes.len())
+                .unwrap_or(0);
+            let fk_count = table
+                .structure
+                .as_ref()
+                .map(|s| s.foreign_keys.len())
+                .unwrap_or(0);
+
+            let mut detail_tabs = div()
+                .h(px(30.0))
+                .w_full()
+                .flex_none()
+                .px(px(10.0))
+                .border_t_1()
+                .border_b_1()
+                .border_color(seam)
+                .bg(self.chrome_bg(tokens, has_background))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0));
+
+            let mut tabs_row = div().flex().items_center().gap(px(4.0));
+            for (tab_kind, label) in [
+                (StructureDetailTab::Ddl, "DDL".to_string()),
+                (
+                    StructureDetailTab::Indexes,
+                    format!("{} ({idx_count})", i18n.t("sqlite.tree.indexes")),
+                ),
+                (
+                    StructureDetailTab::ForeignKeys,
+                    format!("{} ({fk_count})", i18n.t("sqlite.structure.foreign_keys")),
+                ),
+            ] {
+                let active = table.structure_detail_tab == tab_kind;
+                let tab_entity = entity.clone();
+                tabs_row = tabs_row.child(
+                    div()
+                        .id(("sqlite-struct-tab", (inner_id << 3) | tab_kind as u64))
+                        .px(px(8.0))
+                        .py(px(3.0))
+                        .rounded(px(tokens.radii.xs))
+                        .cursor_pointer()
+                        .bg(if active {
+                            rgb(theme.bg_card)
+                        } else {
+                            rgba(0x00000000).into()
+                        })
+                        .hover(|s| if active { s } else { s.bg(rgb(theme.bg_hover)) })
+                        .text_size(px(tokens.metrics.ui_text_xs))
+                        .font_weight(if active {
+                            FontWeight::MEDIUM
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .text_color(if active {
+                            rgb(theme.text_heading)
+                        } else {
+                            rgb(theme.text_muted)
+                        })
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |_, _, _, cx| {
+                                tab_entity.update(cx, |s, cx| {
+                                    s.set_structure_detail_tab(tab_id, inner_id, tab_kind, cx);
+                                });
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .child(label),
+                );
+            }
+            detail_tabs = detail_tabs.child(tabs_row).when(
+                table.structure_detail_tab == StructureDetailTab::Ddl,
+                |bar| {
+                    bar.child(
+                        button(
+                            tokens,
+                            i18n.t("sqlite.structure.copy_ddl"),
+                            ButtonTone::Secondary,
+                        )
+                        .h(px(20.0))
+                        .px(px(8.0))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |_, _, _, cx| {
+                                copy_ddl_entity.update(cx, |s, cx| {
+                                    s.copy_ddl(tab_id, inner_id, cx);
+                                });
+                                cx.stop_propagation();
+                            }),
+                        ),
+                    )
+                },
+            );
+
+            let detail_content: AnyElement = match table.structure_detail_tab {
+                StructureDetailTab::Ddl => div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_hidden()
+                    .child(table.ddl_editor.clone())
+                    .into_any_element(),
+                StructureDetailTab::Indexes => {
+                    let mut rows = div()
+                        .id(("sqlite-struct-idx-scroll", inner_id))
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .overflow_y_scrollbar()
+                        .flex()
+                        .flex_col();
+                    if let Some(structure) = &table.structure
+                        && !structure.indexes.is_empty()
+                    {
+                        for (idx, ix) in structure.indexes.iter().enumerate() {
+                            if idx > 0 {
+                                rows = rows.child(div().w_full().h(px(1.0)).bg(seam));
+                            }
+                            rows = rows.child(
+                                div()
+                                    .px(px(12.0))
+                                    .py(px(6.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(8.0))
+                                    .font_family(mono_font.clone())
+                                    .text_size(px(tokens.metrics.ui_text_xs))
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_color(rgb(theme.text))
+                                            .child(ix.name.clone()),
+                                    )
+                                    .child(
+                                        div().flex_none().text_color(rgb(theme.text_muted)).child(
+                                            format!(
+                                                "({}){}",
+                                                ix.columns.join(", "),
+                                                if ix.unique { " · UNIQUE" } else { "" }
+                                            ),
+                                        ),
+                                    ),
+                            );
+                        }
+                    } else {
+                        rows = rows.items_center().justify_center().child(
+                            div()
+                                .text_size(px(tokens.metrics.ui_text_xs))
+                                .text_color(rgb(theme.text_muted))
+                                .child(i18n.t("sqlite.table.empty")),
+                        );
+                    }
+                    rows.into_any_element()
+                }
+                StructureDetailTab::ForeignKeys => {
+                    let mut rows = div()
+                        .id(("sqlite-struct-fk-scroll", inner_id))
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .overflow_y_scrollbar()
+                        .flex()
+                        .flex_col();
+                    if let Some(structure) = &table.structure
+                        && !structure.foreign_keys.is_empty()
+                    {
+                        for (idx, fk) in structure.foreign_keys.iter().enumerate() {
+                            if idx > 0 {
+                                rows = rows.child(div().w_full().h(px(1.0)).bg(seam));
+                            }
+                            rows = rows.child(
+                                div()
+                                    .px(px(12.0))
+                                    .py(px(6.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(8.0))
+                                    .font_family(mono_font.clone())
+                                    .text_size(px(tokens.metrics.ui_text_xs))
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_color(rgb(theme.text))
+                                            .child(format!(
+                                                "{} → {}.{}",
+                                                fk.from_column, fk.to_table, fk.to_column
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .text_color(rgb(theme.text_muted))
+                                            .child(format!("ON DELETE {}", fk.on_delete)),
+                                    ),
+                            );
+                        }
+                    } else {
+                        rows = rows.items_center().justify_center().child(
+                            div()
+                                .text_size(px(tokens.metrics.ui_text_xs))
+                                .text_color(rgb(theme.text_muted))
+                                .child(i18n.t("sqlite.table.empty")),
+                        );
+                    }
+                    rows.into_any_element()
+                }
+            };
+
+            let split_handle = div()
+                .id(("sqlite-struct-split-handle", inner_id))
+                .group("sqlite-struct-split-handle")
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(px(detail_height - 3.5))
+                .h(px(7.0))
+                .flex()
+                .items_center()
+                .cursor(CursorStyle::ResizeRow)
+                .occlude()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                        if event.click_count >= 2 {
+                            this.reset_structure_split_height(cx);
+                        } else {
+                            this.begin_structure_split_resize(
+                                f32::from(event.position.y),
+                                window,
+                                cx,
+                            );
+                        }
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(if resizing_struct { 2.0 } else { 1.0 }))
+                        .bg(if resizing_struct {
+                            rgb(theme.accent)
+                        } else {
+                            rgba(0x00000000)
+                        })
+                        .group_hover("sqlite-struct-split-handle", move |bar| {
+                            bar.h(px(2.0)).bg(split_hover_bar)
+                        }),
+                );
+
+            let pane = div()
+                .relative()
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .overflow_y_scrollbar()
-                .p(px(12.0))
                 .flex()
                 .flex_col()
-                .gap(px(14.0));
-
-            scroll = scroll.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .text_size(px(tokens.metrics.ui_text_xs))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(theme.text_muted))
-                            .child(i18n.t("sqlite.structure.columns")),
-                    )
-                    .child(table.structure_grid.clone()),
-            );
-
-            if let Some(structure) = &table.structure {
-                if !structure.indexes.is_empty() {
-                    let mut idx_card = div()
-                        .rounded(px(tokens.radii.md))
-                        .border_1()
-                        .border_color(border)
-                        .bg(rgb(theme.bg_panel))
+                .overflow_hidden()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h(px(120.0))
+                        .w_full()
                         .flex()
-                        .flex_col();
-                    for ix in &structure.indexes {
-                        idx_card = idx_card.child(
-                            div()
-                                .px(px(10.0))
-                                .py(px(6.0))
-                                .border_b_1()
-                                .border_color(border)
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .font_family(mono_font.clone())
-                                .text_size(px(tokens.metrics.ui_text_xs))
-                                .child(div().text_color(rgb(theme.text)).child(ix.name.clone()))
-                                .child(div().text_color(rgb(theme.text_muted)).child(format!(
-                                    "({}){}",
-                                    ix.columns.join(", "),
-                                    if ix.unique { " · UNIQUE" } else { "" }
-                                ))),
-                        );
-                    }
-                    scroll = scroll.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.0))
-                            .child(
-                                div()
-                                    .text_size(px(tokens.metrics.ui_text_xs))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(theme.text_muted))
-                                    .child(i18n.t("sqlite.tree.indexes")),
-                            )
-                            .child(idx_card),
-                    );
-                }
-
-                if !structure.foreign_keys.is_empty() {
-                    let mut fk_card = div()
-                        .rounded(px(tokens.radii.md))
-                        .border_1()
-                        .border_color(border)
-                        .bg(rgb(theme.bg_panel))
+                        .flex_col()
+                        .overflow_hidden()
+                        .child(table.structure_grid.clone()),
+                )
+                .child(
+                    div()
+                        .h(px(detail_height))
+                        .flex_none()
+                        .w_full()
                         .flex()
-                        .flex_col();
-                    for fk in &structure.foreign_keys {
-                        fk_card = fk_card.child(
-                            div()
-                                .px(px(10.0))
-                                .py(px(6.0))
-                                .border_b_1()
-                                .border_color(border)
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .font_family(mono_font.clone())
-                                .text_size(px(tokens.metrics.ui_text_xs))
-                                .child(div().text_color(rgb(theme.text)).child(format!(
-                                    "{} → {}.{}",
-                                    fk.from_column, fk.to_table, fk.to_column
-                                )))
-                                .child(
-                                    div()
-                                        .text_color(rgb(theme.text_muted))
-                                        .child(format!("ON DELETE {}", fk.on_delete)),
-                                ),
-                        );
-                    }
-                    scroll = scroll.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.0))
-                            .child(
-                                div()
-                                    .text_size(px(tokens.metrics.ui_text_xs))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(theme.text_muted))
-                                    .child(i18n.t("sqlite.structure.foreign_keys")),
-                            )
-                            .child(fk_card),
-                    );
-                }
-            }
+                        .flex_col()
+                        .overflow_hidden()
+                        .child(detail_tabs)
+                        .child(detail_content),
+                )
+                .child(split_handle);
 
-            scroll = scroll.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_size(px(tokens.metrics.ui_text_xs))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(theme.text_muted))
-                                    .child("DDL"),
-                            )
-                            .child(
-                                button(
-                                    tokens,
-                                    i18n.t("sqlite.structure.copy_ddl"),
-                                    ButtonTone::Secondary,
-                                )
-                                .h(px(22.0))
-                                .px(px(8.0))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |_, _, _, cx| {
-                                        copy_ddl_entity.update(cx, |s, cx| {
-                                            s.copy_ddl(tab_id, inner_id, cx);
-                                        });
-                                        cx.stop_propagation();
-                                    }),
-                                ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .h(px(180.0))
-                            .w_full()
-                            .rounded(px(tokens.radii.md))
-                            .border_1()
-                            .border_color(border)
-                            .overflow_hidden()
-                            .child(table.ddl_editor.clone()),
-                    ),
-            );
-
-            body = body.child(scroll);
+            body = body.child(pane);
         }
 
         body.into_any_element()

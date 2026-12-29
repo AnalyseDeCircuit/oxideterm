@@ -14,6 +14,9 @@ use std::sync::Arc;
 
 pub fn sqlite_value_to_grid_cell(value: &SqliteValue, col_decl_type: Option<&str>) -> DataGridCell {
     match value {
+        SqliteValue::Deferred { .. } => {
+            DataGridCell::new_typed(DataGridCellKind::Binary, value.display_raw().into(), None)
+        }
         SqliteValue::Null => DataGridCell::new_typed(DataGridCellKind::Null, "NULL".into(), None),
         SqliteValue::Integer(n) => {
             let s: SharedString = n.to_string().into();
@@ -72,7 +75,7 @@ fn format_blob_chip(bytes: usize) -> String {
 fn column_align(
     decl_type: Option<&str>,
     col_idx: usize,
-    rows: &[Vec<SqliteValue>],
+    rows: &[Arc<[SqliteValue]>],
 ) -> DataGridAlign {
     let decl = decl_type.unwrap_or("").to_ascii_uppercase();
     if decl.contains("INT")
@@ -129,8 +132,8 @@ pub fn result_set_to_snapshot(
     let mut rows = Vec::with_capacity(result.rows.len());
     let mut row_keys = Vec::with_capacity(result.rows.len());
     for (row_idx, raw_row) in result.rows.iter().enumerate() {
-        let rowid = result.rowids.get(row_idx).copied().flatten();
-        let is_deleted = rowid.is_some_and(|id| pending.is_some_and(|p| p.deletes.contains(&id)));
+        let identity = result.identities.get(row_idx).and_then(|k| k.as_deref());
+        let is_deleted = identity.is_some_and(|id| pending.is_some_and(|p| p.deleted(id)));
         let mut cells = Vec::with_capacity(raw_row.len());
         for (col_idx, raw_val) in raw_row.iter().enumerate() {
             let col_name = result
@@ -139,31 +142,17 @@ pub fn result_set_to_snapshot(
                 .map(String::as_str)
                 .unwrap_or("");
             let decl_type = result.column_types.get(col_idx).and_then(|t| t.as_deref());
-            let effective_val = rowid
-                .and_then(|id| {
-                    pending.and_then(|p| {
-                        p.updates
-                            .iter()
-                            .find(|u| u.rowid == id && u.column == col_name)
-                            .map(|u| &u.value)
-                    })
-                })
-                .unwrap_or(raw_val);
-            let mut cell = sqlite_value_to_grid_cell(effective_val, decl_type);
+            let changed =
+                identity.and_then(|key| pending.and_then(|p| p.update_for(key, col_name)));
+            let mut cell = sqlite_value_to_grid_cell(changed.unwrap_or(raw_val), decl_type);
             if is_deleted {
                 cell.display = format!("[DEL] {}", cell.display).into();
-            } else if rowid.is_some_and(|id| {
-                pending.is_some_and(|p| {
-                    p.updates
-                        .iter()
-                        .any(|u| u.rowid == id && u.column == col_name)
-                })
-            }) {
+            } else if changed.is_some() {
                 cell.display = format!("● {}", cell.display).into();
             }
             cells.push(cell);
         }
-        row_keys.push(rowid.map(serde_json::Value::from));
+        row_keys.push(None);
         rows.push(cells);
     }
 
@@ -320,7 +309,7 @@ fn estimate_column_width(
     name: &str,
     decl_type: Option<&str>,
     col_idx: usize,
-    rows: &[Vec<SqliteValue>],
+    rows: &[Arc<[SqliteValue]>],
 ) -> f32 {
     let header_chars = name.chars().count() + decl_type.map_or(0, |t| t.chars().count() + 2);
     let sample_chars = rows
@@ -331,7 +320,7 @@ fn estimate_column_width(
             SqliteValue::Null => 4,
             SqliteValue::Integer(n) => n.to_string().len(),
             SqliteValue::Real(f) => f.to_string().len(),
-            SqliteValue::Blob(_) => 14,
+            SqliteValue::Blob(_) | SqliteValue::Deferred { .. } => 14,
             SqliteValue::Text(s) => s.chars().take(40).count(),
         })
         .max()

@@ -482,6 +482,29 @@ impl WorkspaceApp {
                 );
                 Ok(())
             }
+            StandaloneReconnectPlan::Sqlite {
+                path,
+                read_only,
+                saved_profile_id,
+            } => {
+                let mode = if read_only {
+                    oxideterm_sqlite::SqliteOpenMode::ReadOnly
+                } else {
+                    oxideterm_sqlite::SqliteOpenMode::ReadWrite
+                };
+                self.open_sqlite_tab_with_origin(
+                    path,
+                    Some(title),
+                    mode,
+                    None,
+                    None,
+                    saved_profile_id,
+                    Some(connection_attempt_id.clone()),
+                    window,
+                    cx,
+                );
+                Ok(())
+            }
         };
         if result.is_err() {
             self.standalone_connections
@@ -546,7 +569,8 @@ impl WorkspaceApp {
             StandaloneConnectionSurface::Terminal(session_id) => {
                 self.close_terminal_session(session_id, window, cx);
             }
-            StandaloneConnectionSurface::RemoteDesktop(tab_id) => {
+            StandaloneConnectionSurface::RemoteDesktop(tab_id)
+            | StandaloneConnectionSurface::Sqlite(tab_id) => {
                 self.request_close_tab_by_id(tab_id, window, cx);
             }
         }

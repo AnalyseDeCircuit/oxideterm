@@ -5,18 +5,55 @@ use gpui::{Entity, Subscription};
 use oxideterm_gpui_datagrid::DataGridView;
 use oxideterm_gpui_editor::{TextEditorView, line_edit::LineField};
 use oxideterm_sqlite::{
-    PendingEditBatch, SqlCompletionResult, SqliteDatabase, SqliteExplainRow, SqliteOpenMode,
-    SqlitePragmaInfo, SqliteResultSet, SqliteSchemaOverview, SqliteSortDirection,
+    DatabaseWorker, PendingEditBatch, RowIdentity, SqlCompletionResult, SqliteExplainRow,
+    SqliteOpenMode, SqlitePragmaInfo, SqliteResultSet, SqliteSchemaOverview, SqliteSortDirection,
     SqliteTableStructure, SqliteValue,
 };
 use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
+use std::sync::Arc;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InsertMode {
+    Auto,
+    Value,
+    Null,
+    Default,
+}
+
+impl InsertMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "AUTO",
+            Self::Value => "TEXT",
+            Self::Null => "NULL",
+            Self::Default => "DEF",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Auto => Self::Value,
+            Self::Value => Self::Null,
+            Self::Null => Self::Default,
+            Self::Default => Self::Auto,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StructureDetailTab {
+    Ddl,
+    Indexes,
+    ForeignKeys,
+}
 
 pub const MAX_QUERY_HISTORY: usize = 30;
 pub const DEFAULT_PAGE_SIZE: usize = 200;
 pub const PAGE_SIZE_OPTIONS: &[usize] = &[50, 100, 200, 500];
 
 pub struct InsertRowField {
+    pub mode: InsertMode,
     pub column_name: String,
     pub data_type: String,
     pub not_null: bool,
@@ -54,7 +91,7 @@ pub struct SelectedCellInfo {
     pub inner_tab_id: u64,
     pub row_index: usize,
     pub col_index: usize,
-    pub rowid: Option<i64>,
+    pub identity: Option<Arc<RowIdentity>>,
     pub column_name: String,
     pub column_type: Option<String>,
     pub value: SqliteValue,
@@ -65,6 +102,7 @@ pub struct TableTabState {
     pub table_name: String,
     pub is_view: bool,
     pub mode: TableViewMode,
+    pub structure_detail_tab: StructureDetailTab,
     pub where_field: Entity<LineField>,
     pub _where_sub: Subscription,
     pub applied_where: String,
@@ -72,8 +110,8 @@ pub struct TableTabState {
     pub sort_direction: SqliteSortDirection,
     pub page_size: usize,
     pub page_index: usize,
-    pub result: Option<SqliteResultSet>,
-    pub structure: Option<SqliteTableStructure>,
+    pub result: Option<Arc<SqliteResultSet>>,
+    pub structure: Option<Arc<SqliteTableStructure>>,
     pub data_grid: Entity<DataGridView>,
     pub _data_grid_sub: Subscription,
     pub structure_grid: Entity<DataGridView>,
@@ -85,12 +123,17 @@ pub struct TableTabState {
 }
 
 pub struct QueryTabState {
+    pub original: Arc<str>,
+    pub dirty: bool,
+    pub results: Vec<Arc<SqliteResultSet>>,
+    pub result_index: usize,
+    pub executed_text: Option<Arc<str>>,
     pub editor: Entity<TextEditorView>,
     pub _editor_observer: Subscription,
     pub completion: Option<SqlCompletionResult>,
     pub completion_index: usize,
     pub result_mode: QueryResultViewMode,
-    pub result: Option<SqliteResultSet>,
+    pub result: Option<Arc<SqliteResultSet>>,
     pub result_grid: Entity<DataGridView>,
     pub _result_grid_sub: Subscription,
     pub explain_rows: Vec<SqliteExplainRow>,
@@ -111,13 +154,26 @@ pub struct InnerTab {
     pub kind: InnerTabKind,
 }
 
+impl InnerTab {
+    pub fn dirty(&self) -> bool {
+        match &self.kind {
+            InnerTabKind::Table(t) => !t.pending_edits.is_empty() || t.insert_draft.is_some(),
+            InnerTabKind::Query(q) => q.dirty,
+        }
+    }
+}
+
 pub struct SqliteTabSession {
     pub path: PathBuf,
     pub display_name: String,
     pub remote_source_label: Option<String>,
-    pub temp_cleanup_dir: Option<PathBuf>,
-    pub database: SqliteDatabase,
+    pub worker: DatabaseWorker,
+    pub mode: SqliteOpenMode,
+    pub transaction: bool,
+    pub busy: Option<Arc<()>>,
+    pub stopped: bool,
     pub schema: SqliteSchemaOverview,
+    pub columns_loaded: bool,
     pub pragma: Option<SqlitePragmaInfo>,
     pub tree_visible: bool,
     pub tree_filter_field: Entity<LineField>,
@@ -136,21 +192,23 @@ pub struct SqliteTabSession {
     pub _inspector_edit_sub: Subscription,
     pub pragma_popover_open: bool,
     pub pragma_feedback: Option<(String, bool)>, // (message, is_error)
-    pub library_popover_open: bool,
     pub export_menu_open: bool,
     pub status_notice: Option<(String, bool)>,
 }
 
 impl SqliteTabSession {
     pub fn mode(&self) -> SqliteOpenMode {
-        self.database.mode()
+        self.mode
     }
 
     pub fn has_unsaved_changes(&self) -> bool {
-        self.tabs.iter().any(|tab| match &tab.kind {
-            InnerTabKind::Table(table) => !table.pending_edits.is_empty(),
-            InnerTabKind::Query(_) => false,
-        })
+        self.transaction || self.busy.is_some() || self.tabs.iter().any(InnerTab::dirty)
+    }
+
+    pub fn pending(&self) -> bool {
+        self.tabs
+            .iter()
+            .any(|t| matches!(&t.kind, InnerTabKind::Table(_)) && t.dirty())
     }
 
     pub fn active_tab(&self) -> Option<&InnerTab> {

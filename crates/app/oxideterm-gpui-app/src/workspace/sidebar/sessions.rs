@@ -538,6 +538,13 @@ impl WorkspaceApp {
                         .active_session_status(),
                 )
             },
+            |tab_id| {
+                self.sqlite
+                    .entity
+                    .read(cx)
+                    .session(tab_id)
+                    .map(|_| ActiveSessionReadiness::Ready)
+            },
             |session_id| {
                 let host = self.tab_host.read(cx);
                 let location = host.terminal_location(session_id)?;

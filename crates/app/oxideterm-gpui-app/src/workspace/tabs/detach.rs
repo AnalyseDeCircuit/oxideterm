@@ -257,6 +257,13 @@ impl WorkspaceApp {
                         .connection_store
                         .get_remote_desktop_profile(profile_id)
                         .map(|_| SessionManagerOpenTarget::RemoteDesktop(profile_id.clone())),
+                    standalone_connections::StandaloneConnectionLaunch::SavedSqlite {
+                        profile_id,
+                        ..
+                    } => self
+                        .connection_store
+                        .get_sqlite_profile(profile_id)
+                        .map(|_| SessionManagerOpenTarget::Sqlite(profile_id.clone())),
                     _ => None,
                 }
             };
@@ -295,6 +302,9 @@ impl WorkspaceApp {
             }
             TabKind::RemoteDesktop => saved_standalone_target(
                 standalone_connections::StandaloneConnectionSurface::RemoteDesktop(tab.id),
+            ),
+            TabKind::Sqlite => saved_standalone_target(
+                standalone_connections::StandaloneConnectionSurface::Sqlite(tab.id),
             ),
             TabKind::Sftp => {
                 if let Some(node_id) = self.sftp_tab_nodes.get(&tab.id) {
