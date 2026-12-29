@@ -134,20 +134,59 @@ impl SftpDialogView {
     ) -> AnyElement {
         let ui = self.sftp_ui_metrics();
         let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
+        let list_radius = if modern {
+            self.tokens.radii.modern_scaled(10.0, 12.0)
+        } else {
+            self.tokens.radii.sm
+        };
         div()
-            .px(px(16.0))
-            .py(px(12.0))
+            .px(px(if modern { 20.0 } else { 16.0 }))
+            .py(px(if modern { 10.0 } else { 12.0 }))
             .child(
                 div()
                     .id("sftp-drives-scroll")
-                    .max_h(px(128.0))
+                    .max_h(px(144.0))
                     .selectable_overflow_y_scroll(&self.sftp_view().read(cx).drives_scroll)
-                    .rounded(px(self.tokens.radii.sm))
-                    .bg(rgb(theme.bg_sunken))
-                    .p(px(8.0))
-                    .text_size(px(ui.text_xs))
-                    .text_color(rgb(theme.text_muted))
-                    .children(files.into_iter().map(|file| div().child(file))),
+                    .rounded(px(list_radius))
+                    .border_1()
+                    .border_color(if modern {
+                        oxideterm_gpui_ui::control_border_color(&self.tokens)
+                    } else {
+                        rgba((theme.border << 8) | SFTP_DIALOG_BORDER_HALF_ALPHA)
+                    })
+                    .bg(if modern {
+                        oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
+                    } else {
+                        rgb(theme.bg_sunken)
+                    })
+                    .px(px(10.0))
+                    .py(px(8.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .children(files.into_iter().map(|file| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .min_w(px(0.0))
+                            .child(render_lucide_icon(
+                                LucideIcon::File,
+                                ui.size(13.0),
+                                rgb(theme.text_muted),
+                            ))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .truncate()
+                                    .font_family(self.mono_font.clone())
+                                    .text_size(px(ui.text_xs))
+                                    .text_color(rgb(theme.text))
+                                    .child(file),
+                            )
+                    })),
             )
             .into_any_element()
     }
@@ -166,21 +205,32 @@ impl SftpDialogView {
                 sftp_view.dialog_value.clone(),
             )
         };
+        let modern = self.tokens.is_modern_shell();
         div()
-            .px(px(16.0))
-            .py(px(12.0))
+            .px(px(if modern { 20.0 } else { 16.0 }))
+            .py(px(if modern { 10.0 } else { 12.0 }))
             .child(
                 div()
                     .h(px(ui.size(36.0)))
                     .w_full()
-                    .rounded(px(self.tokens.radii.md))
+                    .rounded(px(if modern {
+                        self.tokens.radii.modern_scaled(10.0, 12.0)
+                    } else {
+                        self.tokens.radii.md
+                    }))
                     .border_1()
                     .border_color(if focused {
                         rgb(theme.accent)
+                    } else if modern {
+                        oxideterm_gpui_ui::control_border_color(&self.tokens)
                     } else {
                         rgb(theme.border)
                     })
-                    .bg(rgb(theme.bg))
+                    .bg(if modern {
+                        oxideterm_gpui_ui::control_field_fill_color(&self.tokens)
+                    } else {
+                        rgb(theme.bg)
+                    })
                     .px(px(12.0))
                     .flex()
                     .items_center()

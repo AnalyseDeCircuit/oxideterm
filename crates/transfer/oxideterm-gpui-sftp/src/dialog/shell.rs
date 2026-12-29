@@ -196,10 +196,19 @@ impl SftpDialogView {
             &dialog,
             SftpDialog::Preview { .. } | SftpDialog::Editor { .. } | SftpDialog::Diff { .. }
         );
+        let simple_prompt_dialog = matches!(
+            &dialog,
+            SftpDialog::Delete { .. } | SftpDialog::Rename { .. } | SftpDialog::NewFolder { .. }
+        );
 
         let modern = self.tokens.is_modern_shell();
+        let seamless_modern_prompt = modern && simple_prompt_dialog;
         let shell_radius = if modern {
-            self.tokens.radii.modern_modal()
+            if simple_prompt_dialog {
+                self.tokens.radii.modern_confirm()
+            } else {
+                self.tokens.radii.modern_modal()
+            }
         } else {
             self.tokens.radii.md
         };
@@ -263,16 +272,23 @@ impl SftpDialogView {
                         ))
                         .child(
                             div()
-                                .px(px(16.0))
-                                .py(px(header_py))
-                                .border_b_1()
-                                .border_color(header_divider)
-                                // Browser DialogContent clips this painted header
-                                // into the rounded shell. GPUI needs the edge child
-                                // to own the top corners to avoid rectangular leaks.
-                                .rounded_t(px(rounded_shell_child_radius(shell_radius)))
-                                // Mirrors DialogHeader bg-theme-bg-panel, not the tab background alpha path.
-                                .bg(rgb(theme.bg_panel))
+                                .px(px(if seamless_modern_prompt { 20.0 } else { 16.0 }))
+                                .when(seamless_modern_prompt, |header| {
+                                    header.pt(px(18.0)).pb(px(4.0))
+                                })
+                                .when(!seamless_modern_prompt, |header| {
+                                    header
+                                        .py(px(header_py))
+                                        .border_b_1()
+                                        .border_color(header_divider)
+                                })
+                                // Only edge-owned shells (preview/editor/diff) paint their own
+                                // header band; compact dialogs share one unified outer surface.
+                                .when(edge_owned_dialog, |header| {
+                                    header
+                                        .rounded_t(px(rounded_shell_child_radius(shell_radius)))
+                                        .bg(rgb(theme.bg_panel))
+                                })
                             .child(
                                 div()
                                     .flex()
@@ -281,6 +297,13 @@ impl SftpDialogView {
                                     .text_size(px(ui.text_sm))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(theme.text_heading))
+                                    .when(matches!(&dialog, SftpDialog::Delete { .. }), |row| {
+                                        row.child(render_lucide_icon(
+                                            LucideIcon::Trash2,
+                                            16.0,
+                                            rgb(theme.error),
+                                        ))
+                                    })
                                     .when(
                                         matches!(
                                             &dialog,
@@ -451,6 +474,14 @@ impl SftpDialogView {
     ) -> AnyElement {
         let ui = self.sftp_ui_metrics();
         let theme = self.tokens.ui;
+        let edge_owned_dialog = matches!(
+            &dialog,
+            SftpDialog::Preview { .. } | SftpDialog::Editor { .. } | SftpDialog::Diff { .. }
+        );
+        let simple_prompt_dialog = matches!(
+            &dialog,
+            SftpDialog::Delete { .. } | SftpDialog::Rename { .. } | SftpDialog::NewFolder { .. }
+        );
         let (footer_px, footer_py) = match dialog {
             SftpDialog::Preview { .. } | SftpDialog::Editor { .. } | SftpDialog::Diff { .. } => {
                 (8.0, 8.0)
@@ -458,8 +489,13 @@ impl SftpDialogView {
             _ => (16.0, 12.0),
         };
         let modern = self.tokens.is_modern_shell();
+        let seamless_modern_prompt = modern && simple_prompt_dialog;
         let shell_radius = if modern {
-            self.tokens.radii.modern_modal()
+            if simple_prompt_dialog {
+                self.tokens.radii.modern_confirm()
+            } else {
+                self.tokens.radii.modern_modal()
+            }
         } else {
             self.tokens.radii.md
         };
@@ -469,15 +505,27 @@ impl SftpDialogView {
             rgb(theme.border)
         };
         let footer = div()
-            .px(px(footer_px))
-            .py(px(footer_py))
-            .border_t_1()
-            .border_color(footer_divider)
-            // Keep the footer background inside the dialog shell radius just
-            // like Tauri's overflow-hidden DialogContent clipping.
-            .rounded_b(px(rounded_shell_child_radius(shell_radius)))
-            // Mirrors DialogFooter bg-theme-bg-panel, not the tab background alpha path.
-            .bg(rgb(theme.bg_panel))
+            .px(px(if seamless_modern_prompt {
+                20.0
+            } else {
+                footer_px
+            }))
+            .when(seamless_modern_prompt, |footer| {
+                footer.pt(px(6.0)).pb(px(16.0))
+            })
+            .when(!seamless_modern_prompt, |footer| {
+                footer
+                    .py(px(footer_py))
+                    .border_t_1()
+                    .border_color(footer_divider)
+            })
+            // Only edge-owned shells paint a separate opaque footer strip; compact
+            // dialogs stay on one unified dialog material surface.
+            .when(edge_owned_dialog, |footer| {
+                footer
+                    .rounded_b(px(rounded_shell_child_radius(shell_radius)))
+                    .bg(rgb(theme.bg_panel))
+            })
             .flex()
             .flex_row()
             .flex_wrap()
@@ -876,6 +924,8 @@ impl SftpDialogView {
             || (matches!(&dialog, SftpDialog::Elevate { .. })
                 && !self.sftp_view().read(cx).can_submit_elevation());
 
+        let primary_destructive = matches!(&dialog, SftpDialog::Delete { .. });
+
         footer
             .child(self.render_sftp_text_button(
                 self.i18n.t("sftp.dialogs.cancel"),
@@ -887,9 +937,15 @@ impl SftpDialogView {
                 }),
             ))
             .when_some(primary, |footer, label| {
-                footer.child(self.render_sftp_text_button_disabled(
+                let variant = if primary_destructive {
+                    SftpButtonVariant::Destructive
+                } else {
+                    SftpButtonVariant::Default
+                };
+                footer.child(crate::style::render_sftp_button_variant_with_disabled(
+                    &self.tokens,
                     label,
-                    true,
+                    variant,
                     primary_disabled,
                     cx.listener(|this, _event, _window, cx| {
                         this.send(SftpDialogRequest::Accept, _window, cx);

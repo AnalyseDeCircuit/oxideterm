@@ -114,13 +114,25 @@ pub(crate) fn render_sftp_button_variant_with_disabled(
             rgb(theme.error),
             Some(0.9),
         ),
-        SftpButtonVariant::Secondary => (
-            rgb(theme.bg_panel),
-            rgb(theme.border),
-            rgb(theme.text),
-            rgb(theme.bg_hover),
-            None,
-        ),
+        SftpButtonVariant::Secondary => {
+            if tokens.is_modern_shell() {
+                (
+                    oxideterm_gpui_ui::control_soft_fill_color(tokens),
+                    oxideterm_gpui_ui::control_border_color(tokens),
+                    rgb(theme.text),
+                    oxideterm_gpui_ui::control_soft_hover_color(tokens),
+                    None,
+                )
+            } else {
+                (
+                    rgb(theme.bg_panel),
+                    rgb(theme.border),
+                    rgb(theme.text),
+                    rgb(theme.bg_hover),
+                    None,
+                )
+            }
+        }
         SftpButtonVariant::Ghost => (
             rgba((theme.bg << 8) | SFTP_BUTTON_TRANSPARENT_ALPHA),
             rgba((theme.border << 8) | SFTP_BUTTON_TRANSPARENT_ALPHA),
