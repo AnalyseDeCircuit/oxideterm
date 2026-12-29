@@ -1,5 +1,5 @@
 use crate::{
-    ble::{BleEvent, BleProfile, WebBleLink, is_ble_node},
+    ble::{BleEvent, BleProfile, BleWriteError, WebBleLink, is_ble_node},
     host::Workspace,
     transport::{GatewayEvent, GatewayRequest, GatewaySessionState},
 };
@@ -638,7 +638,14 @@ impl Workspace {
             TextChunk(text) => self.try_input(id, text.as_bytes(), cx),
             RawBytes(bytes) => match &session.transport {
                 SessionTransport::Ble { link, .. } => {
-                    link.as_ref().is_some_and(|l| l.write_raw(bytes).is_ok())
+                    match link.as_ref().map(|link| link.write_raw(bytes)) {
+                        Some(Ok(())) => true,
+                        Some(Err(BleWriteError::Full)) => {
+                            self.notice("terminal.transport_input_full", cx);
+                            false
+                        }
+                        _ => false,
+                    }
                 }
                 SessionTransport::Gateway(_) => self.try_input(id, bytes, cx),
             },
@@ -656,8 +663,13 @@ impl Workspace {
         };
         match &s.transport {
             SessionTransport::Ble { link, .. } => {
-                let Some(Ok(echo)) = link.as_ref().map(|link| link.write(bytes)) else {
-                    return false;
+                let echo = match link.as_ref().map(|link| link.write(bytes)) {
+                    Some(Ok(echo)) => echo,
+                    Some(Err(BleWriteError::Full)) => {
+                        self.notice("terminal.transport_input_full", cx);
+                        return false;
+                    }
+                    _ => return false,
                 };
                 if let Some(echo) = echo {
                     s.view.update(cx, |v, cx| v.feed_local(&echo, cx));

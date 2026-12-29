@@ -9,9 +9,20 @@ use futures::{StreamExt, channel::mpsc};
 use gpui::{AsyncApp, Task};
 use js_sys::{Array, DataView, Function, Promise, Reflect, Uint8Array};
 use oxideterm_gpui_connections::{form_model::SerialLineEnding, form_state::WebBleServiceSummary};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 use uuid::Uuid;
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
+
+const BLE_INPUT_LIMIT: usize = 1024 * 1024;
+
+pub enum BleWriteError {
+    Full,
+    Unavailable,
+}
 
 const NUS_SERVICE_UUID: &str = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
 const NUS_TX_CHAR_UUID: &str = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
@@ -83,8 +94,8 @@ pub struct WebBleLink {
     gatt: JsValue,
     _lease: BleLease,
     _notifications: Option<BleSubscription>,
-    write_tx: Option<mpsc::UnboundedSender<zeroize::Zeroizing<Vec<u8>>>>,
-    chunk_size: usize,
+    write_tx: Option<RefCell<mpsc::Sender<zeroize::Zeroizing<Vec<u8>>>>>,
+    pending_bytes: Rc<Cell<usize>>,
     input_line_ending: SerialLineEnding,
     local_echo: bool,
     on_disconnect: Option<Closure<dyn FnMut(JsValue)>>,
@@ -392,7 +403,10 @@ impl WebBleLink {
             ],
         )?;
 
-        let (write_tx, mut write_rx) = mpsc::unbounded::<zeroize::Zeroizing<Vec<u8>>>();
+        let (write_tx, mut write_rx) = mpsc::channel::<zeroize::Zeroizing<Vec<u8>>>(255);
+        let pending_bytes = Rc::new(Cell::new(0usize));
+        let queued = pending_bytes.clone();
+        let chunk_size = usize::from(config.mtu.unwrap_or(247).saturating_sub(3)).clamp(20, 512);
         let has_tx = tx_char.is_some();
         let has_rx = rx_char.is_some();
         let prefer_without_response = config.write_without_response;
@@ -403,31 +417,30 @@ impl WebBleLink {
                 return;
             };
             let use_without_response = can_write_nr && (prefer_without_response || !can_write);
-            while let Some(chunk) = write_rx.next().await {
-                if chunk.is_empty() {
-                    continue;
+            while let Some(payload) = write_rx.next().await {
+                for chunk in payload.chunks(chunk_size) {
+                    let arr = Uint8Array::from(chunk);
+                    let arg: JsValue = arr.into();
+                    let call = if use_without_response {
+                        js_call(&ch, "writeValueWithoutResponse", &[arg.clone()])
+                            .or_else(|_| js_call(&ch, "writeValue", &[arg]))
+                    } else {
+                        js_call(&ch, "writeValueWithResponse", &[arg.clone()])
+                            .or_else(|_| js_call(&ch, "writeValue", &[arg]))
+                    };
+                    let written = match call {
+                        Ok(promise) => js_await(promise).await.is_ok(),
+                        Err(_) => false,
+                    };
+                    if !written {
+                        let _ = writer_events.unbounded_send(BleEvent::WriteFailed);
+                        return;
+                    }
                 }
-                let arr = Uint8Array::from(chunk.as_slice());
-                let arg: JsValue = arr.into();
-                let call = if use_without_response {
-                    js_call(&ch, "writeValueWithoutResponse", &[arg.clone()])
-                        .or_else(|_| js_call(&ch, "writeValue", &[arg]))
-                } else {
-                    js_call(&ch, "writeValueWithResponse", &[arg.clone()])
-                        .or_else(|_| js_call(&ch, "writeValue", &[arg]))
-                };
-                let written = match call {
-                    Ok(promise) => js_await(promise).await.is_ok(),
-                    Err(_) => false,
-                };
-                if !written {
-                    let _ = writer_events.unbounded_send(BleEvent::WriteFailed);
-                    break;
-                }
+                queued.set(queued.get() - payload.len());
             }
         });
 
-        let chunk_size = usize::from(config.mtu.unwrap_or(247).saturating_sub(3)).clamp(20, 512);
         let info = BleConnectionInfo {
             device_name: paired.name,
             service_label: known_service_label(service_uuid),
@@ -440,8 +453,8 @@ impl WebBleLink {
             gatt,
             _lease: lease,
             _notifications: on_notify,
-            write_tx: has_tx.then_some(write_tx),
-            chunk_size,
+            write_tx: has_tx.then(|| RefCell::new(write_tx)),
+            pending_bytes,
             input_line_ending: config.input_line_ending,
             local_echo: config.local_echo,
             on_disconnect: Some(disconnect_cb),
@@ -450,27 +463,45 @@ impl WebBleLink {
         Ok((link, info))
     }
 
-    /// Encodes terminal input according to the configured line ending, splits it
-    /// into MTU-safe ATT chunks, and returns optional local-echo bytes.
     pub fn writable(&self) -> bool {
-        self.write_tx.as_ref().is_some_and(|tx| !tx.is_closed()) && js_bool(&self.gatt, "connected")
+        self.write_tx
+            .as_ref()
+            .is_some_and(|tx| !tx.borrow().is_closed())
+            && js_bool(&self.gatt, "connected")
     }
 
-    pub fn write(&self, raw: &[u8]) -> Result<Option<Vec<u8>>, ()> {
-        let encoded = zeroize::Zeroizing::new(apply_input_line_ending(raw, self.input_line_ending));
-        self.write_raw(&encoded)?;
+    pub fn write(&self, raw: &[u8]) -> Result<Option<Vec<u8>>, BleWriteError> {
+        self.enqueue(raw, self.input_line_ending)?;
         Ok(self.local_echo.then(|| format_local_echo(raw)))
     }
 
-    pub fn write_raw(&self, bytes: &[u8]) -> Result<(), ()> {
-        let tx = self.write_tx.as_ref().ok_or(())?;
-        if !self.writable() || bytes.is_empty() {
-            return Err(());
+    pub fn write_raw(&self, bytes: &[u8]) -> Result<(), BleWriteError> {
+        self.enqueue(bytes, SerialLineEnding::None)
+    }
+
+    fn enqueue(&self, raw: &[u8], ending: SerialLineEnding) -> Result<(), BleWriteError> {
+        let tx = self.write_tx.as_ref().ok_or(BleWriteError::Unavailable)?;
+        if !self.writable() || raw.is_empty() {
+            return Err(BleWriteError::Unavailable);
         }
-        for chunk in bytes.chunks(self.chunk_size.max(20)) {
-            tx.unbounded_send(zeroize::Zeroizing::new(chunk.to_vec()))
-                .map_err(|_| ())?;
+        // Reserve the entire encoded frame, including the payload being written.
+        let remaining = BLE_INPUT_LIMIT - self.pending_bytes.get();
+        if raw.len() > remaining
+            || (ending == SerialLineEnding::CrLf
+                && raw.iter().filter(|&&byte| byte == b'\r').count() > remaining - raw.len())
+        {
+            return Err(BleWriteError::Full);
         }
+        let data = zeroize::Zeroizing::new(apply_input_line_ending(raw, ending));
+        let len = data.len();
+        tx.borrow_mut().try_send(data).map_err(|err| {
+            if err.is_full() {
+                BleWriteError::Full
+            } else {
+                BleWriteError::Unavailable
+            }
+        })?;
+        self.pending_bytes.set(self.pending_bytes.get() + len);
         Ok(())
     }
 }
