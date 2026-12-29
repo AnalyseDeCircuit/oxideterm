@@ -54,6 +54,22 @@ fn link_detection_preserves_ranges_and_prefers_explicit_targets() {
             "http://[::1]:8080/",
         ),
         (
+            "URL=https://[::1]:65535/docs.",
+            None,
+            TerminalLinkKind::Url,
+            4,
+            28,
+            "https://[::1]:65535/docs",
+        ),
+        (
+            "http://[::1]:1/",
+            None,
+            TerminalLinkKind::Url,
+            0,
+            15,
+            "http://[::1]:1/",
+        ),
+        (
             "[http://[::1]]",
             None,
             TerminalLinkKind::Url,
@@ -165,6 +181,20 @@ fn link_detection_preserves_ranges_and_prefers_explicit_targets() {
                 .collect::<Vec<_>>(),
             [(0, kind, start, end, target, explicit.is_some())],
             "{source}"
+        );
+    }
+
+    for port in ["0", "65536", "99999", "+80", "-1", ""] {
+        let text = format!("http://[::1]:{port}/ https://ok.test");
+        let snapshot = selection_snapshot(&text);
+        let links = detect_link_ranges_for_rows(&snapshot, 0..1, None);
+        assert_eq!(
+            links
+                .iter()
+                .map(|link| link.target.as_str())
+                .collect::<Vec<_>>(),
+            ["https://ok.test"],
+            "{text}"
         );
     }
 

@@ -41,6 +41,26 @@ fn word_selection_covers_shell_tokens_urls_and_soft_wrapped_rows() {
             Some(((0, 5), (0, 28))),
         ),
         (
+            selection_snapshot("https://a.test/path."),
+            (0, 19),
+            Some(((0, 0), (0, 18))),
+        ),
+        (
+            selection_snapshot("URL=https://example.com/docs"),
+            (0, 14),
+            Some(((0, 4), (0, 27))),
+        ),
+        (
+            selection_snapshot("URL=https://[::1]:65535/docs."),
+            (0, 28),
+            Some(((0, 4), (0, 27))),
+        ),
+        (
+            selection_snapshot("[docs](https://example.org/wiki/Foo_(bar))."),
+            (0, 42),
+            Some(((0, 7), (0, 40))),
+        ),
+        (
             selection_snapshot("[http://[::1]]"),
             (0, 10),
             Some(((0, 1), (0, 12))),

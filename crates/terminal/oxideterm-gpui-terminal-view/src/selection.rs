@@ -316,17 +316,23 @@ fn url_selection_at_point(
 
     let candidate = text_for_logical_range(snapshot, start, end)?;
     let (prefix, _) = candidate.split_once("://")?;
-    // Exclude Markdown labels and wrappers before balancing the URL's own delimiters.
-    let skip = prefix.rfind(['(', '[']).map_or(0, |i| i + 1);
-    let range = if matches!(&prefix[skip..], "http" | "https") {
+    // Map clicks on trailing prose back to the preceding URL. Only the hit
+    // position moves; the scanner still decides which balanced delimiters belong.
+    let offset = crate::links::trim_target(&candidate[..=offset])
+        .len()
+        .saturating_sub(1);
+    // An assignment such as URL=https://... is part of the shell token, not the URL.
+    let range = if prefix.ends_with("http") || prefix.ends_with("https") {
         crate::links::http_url_ranges(&candidate).find(|range| range.contains(&offset))?
     } else {
+        let skip = prefix.rfind(['(', '[']).map_or(0, |i| i + 1);
         let url = crate::links::trim_url_end(&candidate[skip..]);
-        skip..skip + url.len()
+        let range = skip..skip + url.len();
+        if !range.contains(&offset) {
+            return None;
+        }
+        range
     };
-    if !range.contains(&offset) {
-        return None;
-    }
     for _ in 0..range.start {
         start = next_logical_cell(snapshot, start)?;
     }

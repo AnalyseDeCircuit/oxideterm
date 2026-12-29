@@ -380,7 +380,7 @@ pub fn terminal_link_kind_for_target(target: &str) -> TerminalLinkKind {
     }
 }
 
-fn trim_target(text: &str) -> &str {
+pub(crate) fn trim_target(text: &str) -> &str {
     text.trim_end_matches(['.', ',', ':', ';', '!', '?', ')', ']'])
 }
 
@@ -456,13 +456,14 @@ pub(crate) fn http_url_ranges(text: &str) -> impl Iterator<Item = Range<usize>> 
             if url.len() <= len {
                 continue;
             }
-            // After the closing bracket only a numeric port may precede the path, query or fragment.
+            // A remote port must be a nonzero decimal u16. Parsing alone also accepts '+'.
             if rest[len..].starts_with('[') {
                 let suffix = &url[rest.len() - tail.len()..];
                 let authority = suffix.split(['/', '?', '#']).next().unwrap_or_default();
                 if !authority.is_empty()
                     && !authority.strip_prefix(':').is_some_and(|port| {
-                        !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit())
+                        port.bytes().all(|b| b.is_ascii_digit())
+                            && port.parse::<std::num::NonZeroU16>().is_ok()
                     })
                 {
                     continue;
