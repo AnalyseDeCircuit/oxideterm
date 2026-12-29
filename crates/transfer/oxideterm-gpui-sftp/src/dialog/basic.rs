@@ -12,117 +12,188 @@ impl SftpDialogView {
             Ok(drives) => drives,
             Err(error) => return div().child(error).into_any_element(),
         };
-        let drive_count = drives.len();
-        div()
-            .px(px(16.0))
-            .py(px(12.0))
-            .child(
+        let border = oxideterm_gpui_ui::surface::control_border_color(&self.tokens);
+        let seam = oxideterm_gpui_ui::chrome_seam_color(&self.tokens, false);
+        let hover_bg = oxideterm_gpui_ui::surface::control_soft_hover_color(&self.tokens);
+        let track_bg = rgba((theme.border << 8) | 0x66);
+        let mut group = div()
+            .w_full()
+            .rounded(px(self.tokens.radii.md))
+            .border_1()
+            .border_color(border)
+            .bg(rgb(theme.bg_card))
+            .overflow_hidden()
+            .flex()
+            .flex_col();
+
+        for (index, drive) in drives.into_iter().enumerate() {
+            if index > 0 {
+                group = group.child(div().w_full().h(px(1.0)).bg(seam));
+            }
+            let path = drive.path.clone();
+            let used_ratio = if drive.total_space > 0 {
+                let used = drive.total_space.saturating_sub(drive.available_space);
+                (used as f64 / drive.total_space as f64).clamp(0.0, 1.0) as f32
+            } else {
+                0.0
+            };
+            let bar_color = if used_ratio >= 0.92 {
+                rgb(theme.error)
+            } else if used_ratio >= 0.80 {
+                rgb(theme.warning)
+            } else {
+                rgb(theme.accent)
+            };
+            let capacity = if drive.total_space > 0 {
+                format!(
+                    "{} {} / {}",
+                    format_file_size(drive.available_space),
+                    self.i18n.t("sftp.dialogs.available"),
+                    format_file_size(drive.total_space),
+                )
+            } else {
+                String::new()
+            };
+
+            let mut meta = div()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(
+                    div()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .min_w(px(0.0))
+                                .flex_1()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(
+                                    div()
+                                        .min_w(px(0.0))
+                                        .truncate()
+                                        .text_size(px(ui.text_sm))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(rgb(theme.text_heading))
+                                        .child(drive.name),
+                                )
+                                .when(drive.read_only, |row| {
+                                    row.child(oxideterm_gpui_ui::status_pill(
+                                        &self.tokens,
+                                        self.i18n.t("sftp.dialogs.readOnly"),
+                                        oxideterm_gpui_ui::StatusPillOptions::new(
+                                            oxideterm_gpui_ui::StatusTone::Warning,
+                                        )
+                                        .compact(),
+                                    ))
+                                }),
+                        )
+                        .when(!capacity.is_empty(), |row| {
+                            row.child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(ui.text_small))
+                                    .text_color(rgb(theme.text_muted))
+                                    .font_features(
+                                        oxideterm_gpui_ui::typography::tabular_nums_features(),
+                                    )
+                                    .child(capacity),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .truncate()
+                        .text_size(px(ui.text_xs))
+                        .text_color(rgb(theme.text_muted))
+                        .child(path.clone()),
+                );
+
+            if drive.total_space > 0 {
+                meta = meta.child(
+                    div()
+                        .w_full()
+                        .h(px(3.0))
+                        .mt(px(2.0))
+                        .rounded_full()
+                        .bg(track_bg)
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .h_full()
+                                .w(gpui::relative(used_ratio))
+                                .rounded_full()
+                                .bg(bar_color),
+                        ),
+                );
+            }
+
+            group = group.child(
                 div()
-                    .rounded(px(self.tokens.radii.md))
-                    .border_1()
-                    .border_color(rgb(theme.border))
-                    .overflow_hidden()
-                    .children(drives.into_iter().enumerate().map(|(index, drive)| {
-                        let path = drive.path.clone();
-                        let is_first = index == 0;
-                        let is_last = index + 1 == drive_count;
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(11.0))
+                    .px(px(12.0))
+                    .py(px(10.0))
+                    .hover(move |row| row.bg(hover_bg))
+                    .cursor_pointer()
+                    .child(
                         div()
-                            .w_full()
+                            .size(px(32.0))
+                            .flex_none()
+                            .rounded(px(self.tokens.radii.sm))
+                            .bg(rgba((theme.bg_hover << 8) | 0xb3))
                             .flex()
                             .items_center()
-                            .gap(px(12.0))
-                            .px(px(12.0))
-                            .py(px(10.0))
-                            .border_b_1()
-                            .border_color(rgba((theme.border << 8) | SFTP_DIALOG_BORDER_HALF_ALPHA))
-                            // Browser overflow clips the first and last painted
-                            // rows into the rounded drive list; GPUI needs the
-                            // edge rows to own those corners explicitly.
-                            .when(is_first, |row| {
-                                row.rounded_t(px(rounded_shell_child_radius(self.tokens.radii.md)))
-                            })
-                            .when(is_last, |row| {
-                                row.rounded_b(px(rounded_shell_child_radius(self.tokens.radii.md)))
-                            })
-                            .bg(rgb(theme.bg_panel))
-                            .hover(move |row| row.bg(rgb(theme.bg_hover)))
-                            .cursor_pointer()
+                            .justify_center()
                             .child(render_lucide_icon(
                                 if drive.drive_type == "network" {
                                     LucideIcon::Network
                                 } else {
                                     LucideIcon::HardDrive
                                 },
-                                16.0,
+                                15.0,
                                 rgb(theme.text_muted),
-                            ))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(6.0))
-                                            .text_size(px(ui.text_sm))
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(rgb(theme.text))
-                                            .child(drive.name)
-                                            .when(drive.read_only, |row| {
-                                                row.child(
-                                                    div()
-                                                        .rounded(px(self.tokens.radii.xs))
-                                                        .px(px(4.0))
-                                                        .py(px(2.0))
-                                                        .text_size(px(ui.text_small))
-                                                        .bg(rgba(
-                                                            (theme.warning << 8)
-                                                                | SFTP_READONLY_BADGE_BG_ALPHA,
-                                                        ))
-                                                        .text_color(rgb(theme.warning))
-                                                        .child(
-                                                            self.i18n.t("sftp.dialogs.readOnly"),
-                                                        ),
-                                                )
-                                            }),
-                                    )
-                                    .child(
-                                        div()
-                                            .mt(px(2.0))
-                                            .text_size(px(ui.text_xs))
-                                            .text_color(rgb(theme.text_muted))
-                                            .child(path.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .mt(px(2.0))
-                                            .text_size(px(ui.text_small))
-                                            .text_color(rgb(theme.text_muted))
-                                            .child(format!(
-                                                "{} {} / {}",
-                                                format_file_size(drive.available_space),
-                                                self.i18n.t("sftp.dialogs.available"),
-                                                format_file_size(drive.total_space),
-                                            )),
-                                    ),
-                            )
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _event, _window, cx| {
-                                    this.sftp_view().update(cx, |sftp_view, cx| {
-                                        sftp_view.open_picked_local_folder(
-                                            path.clone(),
-                                            BrowseAudit::capture(),
-                                            cx,
-                                        );
-                                    });
-                                    this.send(SftpDialogRequest::Close, _window, cx);
-                                    cx.stop_propagation();
-                                }),
-                            )
-                    })),
-            )
+                            )),
+                    )
+                    .child(meta)
+                    .child(div().flex_none().opacity(0.4).child(render_lucide_icon(
+                        LucideIcon::ChevronRight,
+                        13.0,
+                        rgb(theme.text_muted),
+                    )))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _event, _window, cx| {
+                            this.sftp_view().update(cx, |sftp_view, cx| {
+                                sftp_view.open_picked_local_folder(
+                                    path.clone(),
+                                    BrowseAudit::capture(),
+                                    cx,
+                                );
+                            });
+                            this.send(SftpDialogRequest::Close, _window, cx);
+                            cx.stop_propagation();
+                        }),
+                    ),
+            );
+        }
+
+        div()
+            .px(px(14.0))
+            .py(px(12.0))
+            .child(group)
             .into_any_element()
     }
 
