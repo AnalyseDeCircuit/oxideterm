@@ -984,18 +984,6 @@ impl<T> Term<T> {
         self.resize_generation
     }
 
-    /// The shell observer has a read-only grid and has already selected the
-    /// authoritative prompt producer. No command text crosses this boundary.
-    pub fn shell_command_started(&self) where T: EventListener {
-        self.signals.get_or_init(Default::default).command_started(&self.event_proxy);
-    }
-
-    pub fn shell_command_finished(&self, code: Option<i32>) where T: EventListener {
-        if let Some(signals) = self.signals.get() {
-            signals.command_finished(&self.event_proxy, code);
-        }
-    }
-
     /// Alternate-screen scrolling must not move primary-screen annotations.
     pub fn primary_scrolled_out_lines(&self) -> usize {
         self.primary_grid().scrolled_out_lines()
