@@ -48,3 +48,14 @@ bump-version version *options:
 # Build native release packages for an optional target triple.
 package target="":
     {{ python }} scripts/release/package_native.py {{ target }}
+
+# Preview a GitHub and AtomGit withdrawal. Append --apply only after reviewing the Actions summary.
+[positional-arguments]
+withdraw-release withdraw_tag restore_tag reason mode="--dry-run":
+    @case "$4" in \
+        --dry-run) dry_run=true ;; \
+        --apply) dry_run=false ;; \
+        *) echo 'Expected --dry-run or --apply' >&2; exit 2 ;; \
+    esac; \
+    gh workflow run emergency-withdraw-release.yml --repo AnalyseDeCircuit/oxideterm --ref main \
+        -f "withdraw_tag=$1" -f "restore_tag=$2" -f "reason=$3" -f "dry_run=$dry_run"

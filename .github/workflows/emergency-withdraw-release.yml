@@ -1,0 +1,58 @@
+name: Emergency Withdraw Release
+run-name: ${{ inputs.dry_run && 'Preview withdrawal' || 'Withdraw' }} ${{ inputs.withdraw_tag }} → ${{ inputs.restore_tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      withdraw_tag:
+        description: 'Affected stable tag, e.g. v2.6.1'
+        required: true
+        type: string
+      restore_tag:
+        description: 'Known-good older stable tag on both hosts, e.g. v2.6.0'
+        required: true
+        type: string
+      reason:
+        description: 'Public, single-line reason for withdrawal (no secrets)'
+        required: true
+        type: string
+      dry_run:
+        description: 'Validate and show the plan without publishing changes'
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: emergency-withdraw-release
+  cancel-in-progress: false
+
+jobs:
+  withdraw:
+    if: github.repository == 'AnalyseDeCircuit/oxideterm' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts
+            crates/app/oxideterm-update/src
+      - name: Install the updater signature verifier
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y minisign
+      - name: Verify signed recovery packages and reconcile both update sources
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
+          WITHDRAW_TAG: ${{ inputs.withdraw_tag }}
+          RESTORE_TAG: ${{ inputs.restore_tag }}
+          WITHDRAW_REASON: ${{ inputs.reason }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: python3 -Bu .github/scripts/withdraw_release.py

@@ -37,6 +37,9 @@ jobs:
             if (sourceRelease.draft || sourceRelease.prerelease) {
               throw new Error(`${sourceTag} must be a published non-prerelease release`);
             }
+            if ((sourceRelease.name || '').startsWith('[WITHDRAWN] ')) {
+              throw new Error(`Refusing to promote withdrawn release ${sourceTag}`);
+            }
 
             const manifestAsset = sourceRelease.assets.find((asset) => asset.name === 'latest.json');
             if (!manifestAsset) {

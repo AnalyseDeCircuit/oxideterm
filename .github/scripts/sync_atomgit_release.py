@@ -49,6 +49,7 @@ MAX_WORKERS = 4
 TEMPORARY_FAILURE = 75
 METADATA = ("sha256sums.txt", "latest.json")
 BETA_UPDATER_TAG = "updater-beta"
+WITHDRAWN_PREFIX = "[WITHDRAWN] "
 OBS_MIN_SPEED_BYTES = 65536
 OBS_LOW_SPEED_TIME_S = 180
 OBS_CONNECT_TIMEOUT_S = 30
@@ -335,6 +336,9 @@ def github_release(gh_repo: str, tag: str) -> dict[str, Any]:
         )
         if release["tagName"] != tag or release["isDraft"]:
             raise SystemExit(f"Expected a published GitHub release for {tag}.")
+        # A manual replay must not put a withdrawn stable build back on updater-beta.
+        if (release.get("name") or "").startswith(WITHDRAWN_PREFIX):
+            raise SystemExit(f"Refusing to mirror withdrawn release {tag}.")
         assets = release["assets"]
         names = {asset["name"] for asset in assets}
         if (

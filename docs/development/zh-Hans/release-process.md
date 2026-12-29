@@ -67,7 +67,18 @@ gh workflow run native-package.yml \
 
 检查 GitHub Release 的渠道、标签、发布说明、六组平台与架构资产、校验和，以及 `latest.json` 中带签名的平台条目。Native Package 在上传后验证资产及校验和覆盖情况；生成清单后会移除签名辅助文件。为支持 1.x 升级，稳定版必须包含兼容 Tauri 的 macOS `.app.tar.gz` 资产和更新清单中对应的键。[Promote Native Stable](../../../.github/workflows/promote-native-stable.yml)可以验证已经发布的正式标签并将其标为 Latest，但不能构建或发布缺失的安装包。
 
-[当前客户端的更新渠道代码](../../../crates/app/oxideterm-update/src/channel.rs)从 Latest 读取稳定版，从 `updater-beta/latest.json` 读取 Beta 版。打包工作流将 `latest.json` 写入对应版本的 Release，并把旧版 GPUI 预览清单镜像到 `updater-gpui-preview`。该工作流不会更新 Beta 别名；确认 Beta 已通过应用内更新渠道发布前，单独验证该别名。
+[当前客户端](../../../crates/app/oxideterm-update/src/channel.rs)从 Latest 读取稳定版，从 `updater-beta/latest.json` 读取 Beta 版。正式版也可能成为 Beta 渠道的最新版本。旧 GPUI 预览版使用独立的 `updater-gpui-preview`。
+
+## 紧急撤回正式版
+
+登录 GitHub CLI 后，运行 `just withdraw-release v2.6.1 v2.6.0 "启动异常"` 在 Actions 中预检。核对摘要后，在同一命令末尾加上 `--apply` 才会执行撤版。
+
+1. 暂停发版、推广、资产修复和 AtomGit 同步。确认 GitHub 和 AtomGit 都有可用的旧正式版，且仓库已配置同步使用的 `ATOMGIT_TOKEN`。
+2. 在 Actions → [Emergency Withdraw Release](../../../.github/workflows/emergency-withdraw-release.yml) 选择 `main`，填写问题标签 `withdraw_tag`、更早的恢复标签 `restore_tag` 和会公开显示的单行 `reason`。例如从 `v2.6.1` 恢复到 `v2.6.0`。默认勾选 `dry_run`，只预检。
+3. 核对摘要后，用相同参数取消勾选 `dry_run` 执行。每次运行都按当前稳定版平台清单检查 GitHub 安装包的 SHA-256，用客户端公钥验证更新包的 Minisign 签名，并核对 AtomGit 附件、校验和文件和更新清单。无需签名私钥。
+4. 确认摘要中两端的公开更新入口都验证成功。工作流将问题版本标为 `[WITHDRAWN]` 和预发布，保留原说明、安装包、标签和提交；两端 Latest 指回恢复版。只有仍分发问题版的 Beta 别名会改用恢复版清单。
+
+两端不能原子切换。出错时先检查两端 Latest 和 Beta；排除故障后用原标签重跑，已成功的步骤不会反向切回问题版。若出现第三个 Latest，先核对是否已有新版本发布。不要重发或重新镜像问题标签。撤版不会阻止手动下载，也不会让已安装的客户端降级；另行公告恢复办法，涉及数据迁移时优先发布修复版。
 
 ## 保持已发布标签不变并恢复发布
 

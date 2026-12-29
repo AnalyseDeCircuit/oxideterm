@@ -67,7 +67,18 @@ For an artifacts-only run, select the source ref, omit `release_tag` and use `up
 
 Check the GitHub release's channel, tag, notes, six platform/architecture groups, checksums and the signed platform entries in `latest.json`. Native Package verifies assets and checksum coverage after upload; the signature helper files are removed after manifest generation. Stable must have the Tauri-compatible macOS `.app.tar.gz` assets and corresponding updater keys for supported 1.x upgrades. [Promote Native Stable](../../.github/workflows/promote-native-stable.yml) can validate and mark an already published final tag as Latest; it cannot build or publish a missing package.
 
-The [current client's update channel code](../../crates/app/oxideterm-update/src/channel.rs) reads stable from Latest and beta from `updater-beta/latest.json`. The package workflow writes `latest.json` to the individual version release and mirrors the legacy GPUI preview manifest to `updater-gpui-preview`. It does not update the Beta alias. Verify that alias separately before declaring an in-app beta rollout complete.
+The [current client](../../crates/app/oxideterm-update/src/channel.rs) reads stable from Latest and beta from `updater-beta/latest.json`. A stable build can also be the newest Beta update. Legacy GPUI previews use the separate `updater-gpui-preview` alias.
+
+## Emergency stable withdrawal
+
+With GitHub CLI authenticated, run `just withdraw-release v2.6.1 v2.6.0 "Startup failure"` to preview in Actions. After reviewing the summary, append `--apply` to the same command to execute.
+
+1. Pause publication, promotion, asset repair and AtomGit sync. Confirm that both hosts have the known-good release and the mirror's `ATOMGIT_TOKEN` is configured.
+2. Run [Emergency Withdraw Release](../../.github/workflows/emergency-withdraw-release.yml) from `main`. Supply the affected `withdraw_tag`, an older `restore_tag` (for example, `v2.6.1` → `v2.6.0`) and a public single-line `reason`. The default `dry_run` only previews the operation.
+3. Review the summary and repeat with `dry_run` unchecked to apply. Each run checks the current stable platform roster, verifies GitHub package SHA-256 checksums and updater Minisign signatures with the client public key, and compares AtomGit's attachment inventory, checksum file and manifest. No signing secret is required.
+4. Confirm public updater verification for both hosts in the summary. Affected releases are marked `[WITHDRAWN]` and prerelease; notes, packages, tags and commits remain. Both Latest endpoints return to the recovery build. Only Beta aliases serving the withdrawn build switch to the recovery manifest.
+
+The two hosts cannot switch atomically. On failure inspect both Latest and Beta feeds, resolve the error and rerun with the same tags; successful steps are not rolled back. Investigate any third Latest before proceeding. Do not republish or mirror the bad tag. Direct downloads remain possible and installed clients will not downgrade. Publish recovery guidance separately; prefer a corrective release if data was migrated.
 
 ## Recover Without Moving Published Tags
 

@@ -4,6 +4,100 @@ Keep the newest beta release entry first. The native package workflow extracts
 the section whose heading matches the release version, so older beta entries can
 remain in this file.
 
+## 2.7.0-beta.3
+
+### 中文
+
+2.7.0 的第三个 Beta 在 `v2.7.0-beta.2` 的基础上，将右侧主机工具栏收敛为三大类分组与按需固定快捷入口，全面扩展三层隐私模式（系统防截屏、悬停窥视毛玻璃幕布、终端渲染层实时打码与脱敏复制、工作区文件名遮罩），新增 SSH 登录动作与终端触发器的历史输出匹配及捕获复用，完善命令与 Agent 的 OSC 协议界面呈现，并将新配置默认界面切换为 Modern UI。
+
+#### ✨ 本版必看亮点
+
+- **右侧主机工具栏三大类收敛**：12 个主机工具默认收拢为「监控 / 运维 / 工具」3 个大类图标，每组记住上次使用的工具，标题栏直接内嵌零增高下拉切换器并支持悬停固定高频工具为独立入口。
+- **三层隐私保护体系**：新增系统级防截屏/录屏、当前窗格悬停窥视毛玻璃幕布、终端渲染层密钥与 IP 实时打码及「脱敏复制」，并支持按需遮罩仪表盘名称与 SFTP / 本地文件管理器文件名和路径。
+- **SSH 登录动作与终端触发器捕获复用**：支持匹配此前终端输出并在后续登录动作与触发器指令中复用正则捕获值（PR [#1042](https://github.com/AnalyseDeCircuit/oxideterm/pull/1042)）。
+- **命令/Agent 状态与全套 OSC 界面打磨**：支持从 OSC 133/633 自动推导命令运行状态、重绘 OSC 7501 / 9;4 标签与侧栏语义胶囊及内嵌进度条，并补齐 OSC 7577 应用内恢复弹窗、OSC 8 链接预览、OSC 3008 上下文胶囊与 OSC 9/99/777 后台标签高亮。
+
+#### 🧭 主机工具与侧栏体验
+
+- **右侧栏分组与按需固定**：默认将 12 个主机工具按现有结构收敛为「监控（系统监控 / 进程 / GPU / 容器）」「运维（服务 / 日志 / 端口 / Tmux）」「工具（文件系统 / 计划任务 / 软件包 / Redis）」3 个入口；大类图标悬停显示当前记忆项（如「监控 · 容器」），面板标题栏左上角升级为同组下拉触发器（不增加垂直高度），悬停菜单行可一键固定或取消固定单个工具到右侧栏；右键右侧栏随时可切换回经典 12 图标平铺模式并保留原有隐藏配置。
+- **底栏快捷监控打磨**：将原独立的 SSH 延迟（Ping）收拢进快捷监控读数最前端，并为快捷监控读数条补齐弹簧展开/收起动画与右键菜单缩放淡入效果。
+
+#### 🔒 隐私模式与安全保护
+
+- **全界面脱敏补齐**：补全动态 OSC 标签/窗口标题、Toast/通知与审计记录、主机工具、远程桌面、Known Hosts 与 AI Runbook/悬浮审批卡片的隐私打码，并在标题栏提供可点击的隐私模式常驻提示胶囊。
+- **演示防采集与局部模糊**：新增独立的 OS 级防截屏/防共享保护（macOS `NSWindowSharingType` 与 Windows `SetWindowDisplayAffinity`）及工作台悬停窥视毛玻璃幕布，支持在「设置 → 通用 → 隐私」和命令面板中快速开关。
+- **终端渲染层实时打码与工作区文件名遮罩**：在不改动 PTY 缓冲与交互的前提下对终端可见输出中的常见密钥/令牌与 IP 实时脱敏（鼠标悬停临时窥视），右键菜单新增「脱敏复制」；并新增按需遮罩仪表盘/欢迎页名称、SFTP 文件名与路径、本地文件管理器文件名与路径的选项。
+
+#### 🖥️ 终端、OSC 协议与工作区打磨
+
+- **命令与 Agent 状态指示**：未上报原生 OSC 7501 状态的普通命令现可复用 OSC 133/633 的 C/D 边界自动显示运行中、完成或失败；标签页与活动会话侧栏统一改用 Lucide 语义胶囊与内嵌 2px 进度条，标签宽随状态徽章自动延展；新增面向 Gemini CLI、OpenCode 1 与旧版 GitHub Copilot CLI 的本地可选 OSC 7501 状态适配器（`scripts/agent-status/`）。
+- **其余 OSC 协议界面补全**：OSC 7577 程序恢复改用应用内主题确认弹窗展示命令、参数与工作目录；OSC 8 显式超链接悬停显示清洗脱敏后的真实目标 URI 与点击提示；OSC 3008 上下文栈在桌面端与 Web 端底栏独立展示胶囊；后台标签收到 OSC 9/99/777 通知请求时同步点亮注意高亮且不泄露远端文本。
+- **终端视觉与交互微调**：美化命令选区块卡片与毛玻璃悬浮操作条，重调 4 种终端视觉响铃特效（`SoftFlash`、`EdgeGlow`、`HeaderStrip`、`CursorPulse`）；终端底栏现支持在右键菜单、终端右键子菜单与命令面板中一键隐藏或恢复；标签颜色圆点纳入标签自适应宽度并支持再次点击取消；新用户配置默认启用 Modern UI（老配置保持 Classic 并保留引导提示）。
+- **细节与文案统一**：插件市场已生效插件状态徽章同步 16 种语言统一改为「已启用 / Enabled」；通知与审计页补齐 1280px 居中限宽；调整「设置 → 帮助 → 诊断」条目顺序。
+
+#### ⚙️ 自动化、SSH 与平台修复
+
+- **登录动作与触发器增强**：SSH 登录动作与终端触发器支持匹配此前输出并在后续发送文本中复用捕获结果，同时将登录捕获限定到新提示符并加固终端替换边界（PR [#1042](https://github.com/AnalyseDeCircuit/oxideterm/pull/1042)）。
+- **OxideSens 安全模式实时生效**：切换会话安全模式时立即作用于当前进行中与排队中的对话轮次，在工具分派前重新核验权限。
+- **SFTP 与 SSH 体验修复**：改善空闲 SSH 提示符识别与确认后的目录跟随表现，修复关闭 SSH 会话后 SFTP 侧栏未能继续跟随当前焦点的问题。
+- **平台修复与发布保障**：修复 macOS 上从外部唤起 OxideTerm 时窗口未能切至前台的问题；修复本地 PowerShell 的 OSC 7 输出路径格式使其生成合规绝对 `file://` URI；新增面向正式版的双源紧急撤版工作流与防重放校验。
+
+#### 👥 贡献者
+
+感谢以下外部贡献者参与本次更新：
+
+- @BilityLeu：为 SSH 登录动作与终端触发器新增历史输出匹配与正则捕获复用能力（PR [#1042](https://github.com/AnalyseDeCircuit/oxideterm/pull/1042)）。
+
+#### 升级与验证
+
+此 Beta 会替换已有的 OxideTerm 安装；macOS 安装包已完成 Developer ID 签名与 Apple 公证，更新清单已同步发布到 GitHub 与 AtomGit。升级后建议重点验证右侧主机工具 3 大类分组/标题下拉/悬停固定与平铺切换、快捷监控展开收起动画、三层隐私模式（防截屏、悬停窥视幕布、终端打码与脱敏复制）、OSC 7501/133 状态胶囊与 OSC 8 链接悬停预览、SSH 登录动作捕获复用以及 OxideSens 运行中切换安全模式。
+
+### English
+
+The third 2.7.0 beta builds on `v2.7.0-beta.2` by consolidating the right-side Host Tools rail into three default groups with on-demand pinning, expanding Privacy Mode across OS capture protection, blur curtains, render-layer terminal redaction, and optional file masking, adding previous-output matching and capture reuse to SSH login actions and terminal triggers, polishing OSC protocol UI surfaces, and defaulting new user profiles to Modern UI.
+
+#### ✨ Key Highlights
+
+- **Grouped right-rail Host Tools with pinning**: Collapsed 12 host tool icons into three default groups (Monitor, Operations, Tools) with per-group last-used memory, a zero-height inline titlebar switcher with hover-to-pin shortcuts, and a right-click toggle back to the classic 12-icon flat rail.
+- **Three-layer Privacy Mode**: Added OS screen-capture protection, a hover-to-peek blur curtain for active panes, render-layer secret/endpoint redaction with Copy Redacted, and optional masking for Dashboard names, SFTP files/paths, and Local File Manager files/paths.
+- **Previous-output captures in SSH login actions & triggers**: Match earlier terminal output and reuse regex captures across subsequent SSH login steps and terminal trigger actions (PR [#1042](https://github.com/AnalyseDeCircuit/oxideterm/pull/1042)).
+- **Command/Agent status & full OSC UI polish**: Derived running/done/error status from OSC 133/633 shell markers, redesigned OSC 7501 / 9;4 badges and recessed tab progress tracks, and added an in-app OSC 7577 resume modal, OSC 8 hyperlink hover previews, an OSC 3008 context chip, and OSC 9/99/777 background tab attention.
+
+#### 🧭 Host Tools & Sidebar
+
+- **Three-group rail & hover pinning**: Grouped the 12 host tools into Monitor (Monitor, Processes, GPU, Container), Operations (Services, Logs, Ports, Tmux), and Tools (Filesystems, Schedules, Packages, Redis). Each group remembers its last active tool (shown in the rail tooltip, e.g., `Monitor · Container`), switches in place via a zero-height titlebar dropdown, lets you pin frequent tools as standalone rail shortcuts, and offers a right-click toggle back to the flat 12-icon layout while preserving prior hidden-item settings.
+- **Quick Monitor polish**: Folded SSH latency into the front of Quick Monitor readings and added smooth spring expand/collapse motion plus zoom-fade animation for its context menu.
+
+#### 🔒 Privacy Mode & Security
+
+- **Complete UI masking**: Closed remaining privacy masking gaps across dynamic OSC tab/window titles, Toasts, Notifications & Audit, Host Tools, Remote Desktop, Known Hosts, and AI Runbooks/floating approvals, and added a clickable active Privacy Mode pill in the titlebar.
+- **Capture protection & blur curtain**: Added independent OS screen-capture protection (macOS `NSWindowSharingType` and Windows `SetWindowDisplayAffinity`) and a hover-to-peek workbench blur curtain, controllable from Settings → General → Privacy and the Command Palette.
+- **Render-layer redaction & surface masking**: Added non-destructive render-layer redaction for common secrets/tokens and endpoints with hover-to-peek and a right-click **Copy Redacted** action, plus optional toggles to mask Dashboard/Welcome names, SFTP filenames and paths, and Local File Manager filenames and paths.
+
+#### 🖥️ Terminal, OSC Protocols & Workspace
+
+- **Command & Agent status indicators**: Commands without native OSC 7501 reports now derive working, done, and error states from OSC 133/633 shell boundaries. Redesigned OSC 7501 / 9;4 indicators into semantic Lucide pills and recessed 2px tab progress tracks with auto-expanding tab width across both the tab strip and active-session sidebar, and added opt-in local OSC 7501 adapters for Gemini CLI, OpenCode 1, and legacy GitHub Copilot CLI (`scripts/agent-status/`).
+- **Complete OSC UI surfaces**: Replaced native OS prompts for OSC 7577 program resume with a themed in-app confirmation modal; added sanitized target URI hover previews for explicit OSC 8 hyperlinks; surfaced OSC 3008 context stacks as a bottom-bar chip on desktop and web; and linked OSC 9/99/777 notifications to background tab attention without exposing remote text.
+- **Terminal & workspace polish**: Refined command selection cards, the frosted floating action bar, and all four visual bell effects (`SoftFlash`, `EdgeGlow`, `HeaderStrip`, `CursorPulse`); added hide/restore controls for the terminal bottom bar across the right-click customize menu, terminal context menu, and Command Palette; auto-sized tab width for color tags with click-to-clear toggle; and set Modern UI as the default for new profiles while keeping existing profiles on Classic with the optional switch prompt.
+- **Copy & layout consistency**: Updated the plugin marketplace status badge from "Active" to "Enabled" across all 16 locales, centered Notifications & Audit to the 1280px content width, and reordered the Diagnostics rows in Settings → Help.
+
+#### ⚙️ Automation, SSH & Platform Fixes
+
+- **Login actions & triggers**: Added previous-output matching and regex capture reuse to SSH login actions and terminal triggers, scoped login captures to fresh prompts, and hardened terminal substitutions (PR [#1042](https://github.com/AnalyseDeCircuit/oxideterm/pull/1042)).
+- **Live OxideSens safety modes**: Safety mode changes now take effect immediately across active and queued turns, rechecking tool permissions before dispatch.
+- **SFTP & SSH reliability**: Improved idle SSH prompt detection and confirmed directory following, and kept the SFTP sidebar tracking focus after an SSH session closes.
+- **Platform & release reliability**: Fixed external macOS launches not bringing OxideTerm to the foreground, fixed local PowerShell OSC 7 directory reports to emit valid absolute `file://` URIs, and added an Emergency Withdraw Release workflow with public-key Minisign verification and replay protection.
+
+#### 👥 Contributors
+
+Thank you to the external contributors to this release:
+
+- @BilityLeu: Added previous-output matching and regex capture reuse for SSH login actions and terminal triggers (PR [#1042](https://github.com/AnalyseDeCircuit/oxideterm/pull/1042)).
+
+#### Upgrade & Verification
+
+This beta replaces an existing OxideTerm installation. macOS packages are Developer ID signed and Apple notarized, and beta updater manifests are published to both GitHub and AtomGit. After upgrading, please verify the three-group Host Tools right rail, titlebar dropdown, hover pinning and flat-mode toggle, Quick Monitor animations, three-layer Privacy Mode (capture protection, blur curtain, terminal redaction and Copy Redacted), OSC 7501/133 status pills and OSC 8 link previews, SSH login-action capture reuse, and live OxideSens safety mode switches.
+
 ## 2.7.0-beta.2
 
 ### 中文

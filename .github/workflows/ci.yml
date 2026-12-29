@@ -108,7 +108,9 @@ jobs:
         run: python scripts/quality/audit_crate_versions.py
 
       - name: Test native packaging helpers
-        run: python -m unittest scripts.tests.test_package_native scripts.tests.test_verify_native_package scripts.tests.test_compose_release_notes
+        run: >-
+          python -m unittest scripts.tests.test_package_native scripts.tests.test_verify_native_package
+          scripts.tests.test_compose_release_notes scripts.tests.test_withdraw_release
 
   repository-policy:
     name: Repository automation policies
