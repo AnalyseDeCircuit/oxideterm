@@ -73,6 +73,8 @@
       "confirm_batch_delete": "Seçili {{count}} bağlantı silinsin mi?"
     },
     "batch": {
+      "clear_field": "{{field}} alanını temizle",
+      "undo_field": "{{field}} alanındaki değişiklikleri geri al",
       "edit": "Toplu düzenle",
       "edit_title": "Bağlantıları düzenle ({{count}})",
       "save": "{{count}} bağlantıya kaydet",

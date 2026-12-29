@@ -73,6 +73,8 @@
       "confirm_batch_delete": "선택한 {{count}}개 연결을 삭제하시겠습니까?"
     },
     "batch": {
+      "clear_field": "{{field}} 지우기",
+      "undo_field": "{{field}} 변경 사항 실행 취소",
       "edit": "일괄 편집",
       "edit_title": "연결 일괄 편집({{count}}개)",
       "save": "연결 {{count}}개에 저장",

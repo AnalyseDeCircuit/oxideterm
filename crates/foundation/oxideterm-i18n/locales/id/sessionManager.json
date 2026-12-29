@@ -73,6 +73,8 @@
       "confirm_batch_delete": "Hapus {{count}} koneksi yang dipilih?"
     },
     "batch": {
+      "clear_field": "Kosongkan {{field}}",
+      "undo_field": "Urungkan perubahan pada {{field}}",
       "edit": "Edit massal",
       "edit_title": "Edit koneksi ({{count}})",
       "save": "Simpan ke {{count}} koneksi",

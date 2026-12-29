@@ -77,6 +77,8 @@
       "confirm_batch_delete_many": "Видалити {{count}} вибраних з’єднань?"
     },
     "batch": {
+      "clear_field": "Очистити поле «{{field}}»",
+      "undo_field": "Скасувати зміни в полі «{{field}}»",
       "edit": "Групове редагування",
       "edit_title": "Редагування з’єднань ({{count}})",
       "save": "Зберегти для {{count}} з’єднань",

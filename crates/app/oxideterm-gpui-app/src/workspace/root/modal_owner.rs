@@ -1303,6 +1303,42 @@ impl WorkspaceApp {
             return false;
         }
         if owner == ActiveWindowModalOwner::NewConnection
+            && self
+                .plugin_entity
+                .read(cx)
+                .connections
+                .form
+                .as_ref()
+                .is_some_and(|form| form.batch.is_some())
+            && self.plugin_ui_state(cx).open_select.is_none()
+        {
+            let modifiers = &event.keystroke.modifiers;
+            let ui = self.plugin_ui_state(cx);
+            if event.keystroke.key == "tab"
+                && !modifiers.control
+                && !modifiers.alt
+                && !modifiers.platform
+                && (modifiers.shift || ui.focused_text_area_context(window, cx).is_none())
+                && let Some(handle) = ui.next_batch_action(modifiers.shift, window)
+            {
+                self.blur_native_plugin_ui_input(cx);
+                window.focus(&handle, cx);
+                return true;
+            }
+            if matches!(event.keystroke.key.as_str(), "enter" | "space")
+                && !modifiers.modified()
+                && let Some(key) = ui.focused_batch_action(window)
+            {
+                if !event.is_held {
+                    self.update_plugin_ui_state(cx, |ui| ui.activate_batch_action(key));
+                    window.focus(&self.focus_handle, cx);
+                    self.connections.notify_form_input(cx);
+                    cx.notify();
+                }
+                return true;
+            }
+        }
+        if owner == ActiveWindowModalOwner::NewConnection
             && self.plugin_entity.read(cx).connections.form.is_some()
             && event.keystroke.key != "escape"
             && self

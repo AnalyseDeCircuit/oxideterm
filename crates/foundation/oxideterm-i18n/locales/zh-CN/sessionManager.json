@@ -73,6 +73,8 @@
       "confirm_batch_delete": "删除选中的 {{count}} 个连接？"
     },
     "batch": {
+      "clear_field": "清空「{{field}}」",
+      "undo_field": "撤销对「{{field}}」的更改",
       "edit": "批量编辑",
       "edit_title": "批量编辑连接（{{count}}）",
       "save": "保存到 {{count}} 个连接",

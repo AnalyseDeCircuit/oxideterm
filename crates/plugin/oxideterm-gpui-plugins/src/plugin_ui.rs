@@ -101,6 +101,8 @@ impl NativePluginDataState {
 #[derive(Default)]
 pub struct NativePluginUiState {
     controls: HashMap<u64, NativePluginUiControlState>,
+    // Only currently rendered batch actions participate in the modal's Tab order.
+    batch_actions: Vec<(u64, u64, FocusHandle)>,
     workbenches: HashMap<u64, Entity<PluginTextWorkbench>>,
     text_areas: HashMap<u64, (Entity<PluginTextArea>, Subscription)>,
     data_views: HashMap<u64, NativePluginDataState>,
@@ -115,6 +117,54 @@ pub struct NativePluginUiState {
 }
 
 impl NativePluginUiState {
+    fn batch_action_handle(&mut self, key: u64, generation: u64, cx: &App) -> FocusHandle {
+        let handle = self
+            .batch_actions
+            .iter()
+            .position(|(id, _, _)| *id == key)
+            .map(|index| self.batch_actions.remove(index).2)
+            .unwrap_or_else(|| cx.focus_handle());
+        self.batch_actions.push((key, generation, handle.clone()));
+        handle
+    }
+
+    pub fn next_batch_action(&self, reverse: bool, window: &Window) -> Option<FocusHandle> {
+        let count = self.batch_actions.len();
+        if count == 0 {
+            return None;
+        }
+        let current = self
+            .batch_actions
+            .iter()
+            .position(|(_, _, handle)| handle.is_focused(window));
+        let index = if reverse {
+            (current.unwrap_or(0) + count - 1) % count
+        } else {
+            current.map_or(0, |index| (index + 1) % count)
+        };
+        Some(self.batch_actions[index].2.clone())
+    }
+
+    pub fn focused_batch_action(&self, window: &Window) -> Option<u64> {
+        self.batch_actions
+            .iter()
+            .find(|(_, _, handle)| handle.is_focused(window))
+            .map(|entry| entry.0)
+    }
+
+    pub fn activate_batch_action(&mut self, key: u64) {
+        if !self.batch_actions.iter().any(|entry| entry.0 == key) {
+            return;
+        }
+        if self.connection_changed(key) {
+            self.controls.remove(&key);
+            self.text_areas.remove(&key);
+            self.clear_stale_focus();
+        } else if let Some(control) = self.controls.get_mut(&key) {
+            control.explicit_assignment = true;
+        }
+    }
+
     pub fn focused_text_area_context(
         &self,
         window: &Window,
@@ -336,6 +386,10 @@ impl NativePluginUiState {
         surface_id: &str,
         render_generation: u64,
     ) {
+        if surface_kind == "connectionForm" {
+            self.batch_actions
+                .retain(|(_, generation, _)| *generation == render_generation);
+        }
         self.controls.retain(|_, state| {
             state.context.plugin_id != plugin_id
                 || state.context.surface_kind != surface_kind
@@ -364,6 +418,8 @@ impl NativePluginUiState {
     }
 
     fn clear_stale_focus(&mut self) {
+        self.batch_actions
+            .retain(|(key, _, _)| self.controls.contains_key(key));
         self.text_areas.retain(|key, _| {
             self.controls.get(key).is_some_and(|state| {
                 matches!(

@@ -77,6 +77,8 @@
       "confirm_batch_delete_many": "Usunąć {{count}} zaznaczonych połączeń?"
     },
     "batch": {
+      "clear_field": "Wyczyść pole {{field}}",
+      "undo_field": "Cofnij zmiany w polu {{field}}",
       "edit": "Edytuj zbiorczo",
       "edit_title": "Edycja połączeń ({{count}})",
       "save": "Zapisz dla {{count}} połączeń",

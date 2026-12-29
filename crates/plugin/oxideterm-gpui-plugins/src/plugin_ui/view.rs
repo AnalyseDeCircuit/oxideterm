@@ -441,7 +441,22 @@ impl ControlPanel {
         if surface_kind != "connectionForm"
             || !matches!(
                 control.kind.as_str(),
-                "text" | "number" | "password" | "textarea" | "checkbox" | "select"
+                "text"
+                    | "number"
+                    | "password"
+                    | "textarea"
+                    | "checkbox"
+                    | "select"
+                    | "codeEditor"
+                    | "code-editor"
+                    | "searchBar"
+                    | "search-bar"
+                    | "switch"
+                    | "radioGroup"
+                    | "radio-group"
+                    | "segmentedControl"
+                    | "segmented-control"
+                    | "slider"
             )
         {
             return element;
@@ -466,7 +481,10 @@ impl ControlPanel {
         let key = native_plugin_ui_control_key(&context);
         let changed = self.plugin_ui_state(cx).connection_changed(key);
         let clear = !control.disabled
-            && matches!(control.kind.as_str(), "text" | "textarea")
+            && matches!(
+                control.kind.as_str(),
+                "text" | "textarea" | "codeEditor" | "code-editor" | "searchBar" | "search-bar"
+            )
             && batch
                 .mixed
                 .contains(&format!("{section_id}/{}", context.control_id))
@@ -474,6 +492,23 @@ impl ControlPanel {
         if !changed && !clear {
             return element;
         }
+        let focus = self.plugin_entity.update(cx, |plugins, cx| {
+            plugins
+                .ui_state_mut()
+                .batch_action_handle(key, render_generation, cx)
+        });
+        let label = self
+            .i18n
+            .t(if clear {
+                "sessionManager.batch.clear_field"
+            } else {
+                "sessionManager.batch.undo_field"
+            })
+            .replace(
+                "{{field}}",
+                &native_plugin_control_label(control, &context.control_id),
+            );
+        let tokens = self.tokens;
         div()
             .flex()
             .items_center()
@@ -481,27 +516,26 @@ impl ControlPanel {
             .child(div().flex_1().min_w_0().child(element))
             .child(
                 div()
+                    .id(("batch-field-action", key))
+                    .track_focus(&focus)
+                    .tab_stop(true)
+                    .role(gpui::Role::Button)
+                    .aria_label(label.clone())
+                    .tooltip(move |_, cx| {
+                        oxideterm_gpui_ui::tooltip::tooltip_view(tokens, label.clone(), None, cx)
+                    })
+                    .focus_visible(|style| {
+                        style.shadow(oxideterm_gpui_ui::button::tauri_focus_visible_ring(&tokens))
+                    })
                     .cursor_pointer()
                     .text_color(rgb(self.tokens.ui.accent))
                     .child(if clear { "×" } else { "↶" })
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.update_plugin_ui_state(cx, |ui| {
-                                if clear {
-                                    if let Some(s) = ui.controls.get_mut(&key) {
-                                        s.explicit_assignment = true;
-                                    }
-                                } else {
-                                    ui.controls.remove(&key);
-                                    ui.text_areas.remove(&key);
-                                    ui.clear_stale_focus();
-                                }
-                            });
-                            this.host.refresh(cx);
-                            cx.stop_propagation();
-                        }),
-                    ),
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.update_plugin_ui_state(cx, |ui| ui.activate_batch_action(key));
+                        this.host.refresh(cx);
+                        cx.stop_propagation();
+                    })),
             )
             .into_any_element()
     }

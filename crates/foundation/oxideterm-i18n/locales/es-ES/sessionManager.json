@@ -75,6 +75,8 @@
       "confirm_batch_delete": "¿Eliminar {{count}} conexiones seleccionadas?"
     },
     "batch": {
+      "clear_field": "Vaciar {{field}}",
+      "undo_field": "Deshacer cambios en {{field}}",
       "edit": "Edición en lote",
       "edit_title": "Editar conexiones ({{count}})",
       "save": "Guardar en {{count}} conexiones",

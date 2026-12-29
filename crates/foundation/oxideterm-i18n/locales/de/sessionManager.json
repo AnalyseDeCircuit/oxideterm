@@ -75,6 +75,8 @@
       "confirm_batch_delete": "{{count}} ausgewählte Verbindungen löschen?"
     },
     "batch": {
+      "clear_field": "{{field}} leeren",
+      "undo_field": "Änderungen an {{field}} rückgängig machen",
       "edit": "Mehrere bearbeiten",
       "edit_title": "Verbindungen bearbeiten ({{count}})",
       "save": "Für {{count}} Verbindungen speichern",

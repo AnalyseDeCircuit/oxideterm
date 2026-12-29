@@ -75,6 +75,8 @@
       "confirm_batch_delete": "Delete {{count}} selected connections?"
     },
     "batch": {
+      "clear_field": "Clear {{field}}",
+      "undo_field": "Undo changes to {{field}}",
       "edit": "Batch edit",
       "edit_title": "Edit connections ({{count}})",
       "save": "Save to {{count}} connections",

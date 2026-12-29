@@ -73,6 +73,8 @@
       "confirm_batch_delete": "刪除選取的 {{count}} 個連線？"
     },
     "batch": {
+      "clear_field": "清空「{{field}}」",
+      "undo_field": "復原對「{{field}}」的變更",
       "edit": "批次編輯",
       "edit_title": "批次編輯連線（{{count}}）",
       "save": "儲存至 {{count}} 個連線",

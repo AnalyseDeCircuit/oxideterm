@@ -75,6 +75,8 @@
       "confirm_batch_delete": "Supprimer les {{count}} connexions sélectionnées ?"
     },
     "batch": {
+      "clear_field": "Effacer {{field}}",
+      "undo_field": "Annuler les modifications de {{field}}",
       "edit": "Modifier par lot",
       "edit_title": "Modifier les connexions ({{count}})",
       "save": "Enregistrer pour {{count}} connexions",

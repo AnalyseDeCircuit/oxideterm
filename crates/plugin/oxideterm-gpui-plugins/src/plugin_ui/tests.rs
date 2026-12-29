@@ -140,6 +140,47 @@ fn password_event_is_redacted_without_sensitive_approval() {
     assert!(!payload.to_string().contains(representative_secret));
 }
 
+#[gpui::test]
+fn batch_edit_plugin_focus_tracks_visible_actions_and_undo_restores_mixed_fields(
+    cx: &mut gpui::TestAppContext,
+) {
+    let mut ui = NativePluginUiState::default();
+    cx.add_empty_window().update(|window, cx| {
+        let [first, last] = ["host", "group"].map(|id| {
+            let control =
+                serde_json::from_value(serde_json::json!({"kind":"text","id":id})).unwrap();
+            let context = native_plugin_ui_control_context(
+                "provider",
+                "connectionForm",
+                "a",
+                "root",
+                &control,
+            );
+            let key = ui.sync_control(context, &control, 1);
+            ui.batch_action_handle(key, 1, cx);
+            key
+        });
+        window.focus(&ui.next_batch_action(false, window).unwrap(), cx);
+        assert_eq!(ui.focused_batch_action(window), Some(first));
+        window.focus(&ui.next_batch_action(true, window).unwrap(), cx);
+        let selected = ui.focused_batch_action(window).unwrap();
+        assert_eq!(selected, last);
+        ui.activate_batch_action(selected);
+        assert_eq!(
+            ui.connection_changes("a"),
+            ["root/group".to_string()].into()
+        );
+        assert_eq!(ui.connection_values("provider", "a").0["root/group"], "");
+        ui.activate_batch_action(selected);
+        assert!(ui.connection_changes("a").is_empty());
+        assert!(ui.focused_batch_action(window).is_none());
+        window.focus(&ui.next_batch_action(false, window).unwrap(), cx);
+        assert_eq!(ui.focused_batch_action(window), Some(first));
+        ui.finish_surface_render("provider", "connectionForm", "a", 2);
+        assert!(ui.next_batch_action(false, window).is_none());
+    });
+}
+
 #[test]
 fn connection_form_drafts_keep_secrets_out_of_saved_config_and_isolate_profiles() {
     let mut state = NativePluginUiState::default();

@@ -73,6 +73,8 @@
       "confirm_batch_delete": "Xóa {{count}} kết nối đã chọn?"
     },
     "batch": {
+      "clear_field": "Xóa nội dung {{field}}",
+      "undo_field": "Hoàn tác thay đổi ở {{field}}",
       "edit": "Sửa hàng loạt",
       "edit_title": "Sửa kết nối ({{count}})",
       "save": "Lưu cho {{count}} kết nối",
