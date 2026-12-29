@@ -451,37 +451,45 @@ impl CatalogView {
                 })
                 .child(
                     div()
-                        .id("session-group-manager-scroll")
-                        .max_h(px(320.0))
-                        .overflow_y_scroll().track_scroll(&self.group_scroll)
                         .rounded(px(self.tokens.radii.md))
                         .border_1()
                         .border_color(rgb(theme.border))
-                        .when(!group_actions_disabled, |list| {
-                            list.on_mouse_down(
-                                MouseButton::Right,
-                                cx.listener(|this, event: &MouseDownEvent, _window, cx| {
-                                    // Empty list space represents the top-level group root.
-                                    this.open_session_manager_context_menu(
-                                        SessionManagerRowActionTarget::GroupRoot,
-                                        f32::from(event.position.x),
-                                        f32::from(event.position.y),
-                                        cx,
-                                    );
-                                    cx.stop_propagation();
+                        .when(self.tokens.radii.md > 0.0, |el| el.clip_rounded())
+                        .child(
+                            div()
+                                .id("session-group-manager-scroll")
+                                .max_h(px(320.0))
+                                .overflow_y_scroll()
+                                .track_scroll(&self.group_scroll)
+                                .when(!group_actions_disabled, |list| {
+                                    list.on_mouse_down(
+                                        MouseButton::Right,
+                                        cx.listener(|this, event: &MouseDownEvent, _window, cx| {
+                                            // Empty list space represents the top-level group root.
+                                            this.open_session_manager_context_menu(
+                                                SessionManagerRowActionTarget::GroupRoot,
+                                                f32::from(event.position.x),
+                                                f32::from(event.position.y),
+                                                cx,
+                                            );
+                                            cx.stop_propagation();
+                                        }),
+                                    )
+                                })
+                                .children(group_rows)
+                                .when(!has_groups, |list| {
+                                    list.child(
+                                        div()
+                                            .p_3()
+                                            .text_size(px(self.tokens.metrics.ui_text_sm))
+                                            .text_color(rgb(theme.text_muted))
+                                            .child(
+                                                self.i18n
+                                                    .t("sessionManager.folder_tree.no_groups"),
+                                            ),
+                                    )
                                 }),
-                            )
-                        })
-                        .children(group_rows)
-                        .when(!has_groups, |list| {
-                            list.child(
-                                div()
-                                    .p_3()
-                                    .text_size(px(self.tokens.metrics.ui_text_sm))
-                                    .text_color(rgb(theme.text_muted))
-                                    .child(self.i18n.t("sessionManager.folder_tree.no_groups")),
-                            )
-                        }),
+                        ),
                 )
                 .when(!group_actions_disabled, |dialog| {
                     dialog.child(div().flex().justify_end().child(
