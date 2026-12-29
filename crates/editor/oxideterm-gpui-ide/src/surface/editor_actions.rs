@@ -732,7 +732,7 @@ impl IdeSurface {
                 column: hit.column,
             };
             self.pending_search_queries
-                .insert(tab_id, (self.search.query.clone(), target));
+                .insert(tab_id, (self.search.query.trim().to_owned(), target));
             self.apply_pending_search_query(tab_id, cx);
         }
     }
@@ -3239,7 +3239,7 @@ mod shared_text_tests {
             });
             surface.put_search_cache(query.cache_key(), group_search_matches(hits.into()), false);
             surface.search.open = true;
-            surface.search.query = query.pattern;
+            surface.search.query = format!("  {}  ", query.pattern);
             surface.run_project_search(cx);
             original
         });
@@ -3283,6 +3283,9 @@ mod shared_text_tests {
             let editor = surface.editors[&original].read(cx);
             assert_eq!(editor.find_query(), "original");
             assert_eq!(editor.active_find_position(), Some((2, 2)));
+            let selection = editor.cursor().selection().range();
+            assert_eq!(selection.start.0, "original\nother\n".len());
+            assert_eq!(editor.buffer().slice(selection).unwrap(), "original");
         });
     }
 
