@@ -320,7 +320,6 @@ impl SessionTree<'_> {
         };
         let theme = self.tokens.ui;
         let mono_font_family = settings_mono_font_family(self.settings);
-        let muted_text = rgb(theme.text_muted);
         let row_text = rgb(theme.text);
         // Tab ownership lights the header icon regardless of the accent bar,
         // which now marks row selection. Local rows derive ownership from the
@@ -332,10 +331,12 @@ impl SessionTree<'_> {
         } else {
             self.focus.owns(&node_id)
         };
+        let sidebar_surface = theme.shell_bg();
+        let sidebar_dark_surface = crate::icons::is_dark_surface(sidebar_surface);
         let owned_tab_icon_color = if owns_active_tab {
             rgb(theme.accent)
         } else {
-            muted_text
+            crate::icons::readable_unlit_icon_color(&theme, sidebar_surface)
         };
         let port_text = format!(":{}", node.port);
         let terminal_count = if self.tokens.is_modern_shell() {
@@ -377,12 +378,14 @@ impl SessionTree<'_> {
                 SESSION_TREE_ICON_SIZE,
                 owned_tab_icon_color,
                 owns_active_tab,
+                sidebar_dark_surface,
             )
         } else {
             self.metadata.icon(&node_id).render(
                 SESSION_TREE_ICON_SIZE,
                 owned_tab_icon_color,
                 owns_active_tab,
+                sidebar_dark_surface,
             )
         };
         let show_ssh_badge = !local_group && self.settings.sidebar_ui.show_connection_type_badges;

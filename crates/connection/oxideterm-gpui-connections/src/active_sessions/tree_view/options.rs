@@ -35,10 +35,11 @@ impl SessionTree<'_> {
                 let active = self.focus.terminal == Some(session_id);
                 let (text, icon) = self.metadata.terminal_label(session_id, index, cx);
                 let activity = self.metadata.terminal_activity(session_id, cx);
+                let sidebar_surface = theme.shell_bg();
                 let icon_color = if active {
                     rgb(theme.accent)
                 } else {
-                    rgb(theme.text_muted)
+                    crate::icons::readable_unlit_icon_color(&theme, sidebar_surface)
                 };
                 let close = self.active_sessions.dispatch.clone();
                 let focus = close.clone();
@@ -47,7 +48,12 @@ impl SessionTree<'_> {
                     session_id,
                     active,
                     text,
-                    icon.render(SESSION_TREE_CHILD_ICON_SIZE, icon_color, active),
+                    icon.render(
+                        SESSION_TREE_CHILD_ICON_SIZE,
+                        icon_color,
+                        active,
+                        crate::icons::is_dark_surface(sidebar_surface),
+                    ),
                     activity,
                     move |_, window, cx| {
                         close(SessionRequest::Close(session_id), window, cx);
@@ -107,10 +113,11 @@ impl SessionTree<'_> {
                 let active = self.focus.terminal == Some(session_id);
                 let (text, icon) = self.metadata.terminal_label(session_id, index, cx);
                 let activity = self.metadata.terminal_activity(session_id, cx);
+                let sidebar_surface = theme.shell_bg();
                 let icon_color = if active {
                     rgb(theme.accent)
                 } else {
-                    rgb(theme.text_muted)
+                    crate::icons::readable_unlit_icon_color(&theme, sidebar_surface)
                 };
                 let close = self.active_sessions.dispatch.clone();
                 let focus = close.clone();
@@ -119,7 +126,12 @@ impl SessionTree<'_> {
                     session_id,
                     active,
                     text,
-                    icon.render(SESSION_TREE_CHILD_ICON_SIZE, icon_color, active),
+                    icon.render(
+                        SESSION_TREE_CHILD_ICON_SIZE,
+                        icon_color,
+                        active,
+                        crate::icons::is_dark_surface(sidebar_surface),
+                    ),
                     activity,
                     move |_, window, cx| {
                         close(SessionRequest::Close(session_id), window, cx);

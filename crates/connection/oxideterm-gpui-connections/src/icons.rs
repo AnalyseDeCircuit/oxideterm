@@ -1,4 +1,6 @@
-use gpui::{AnyElement, IntoElement, Rgba, Styled, StyledImage, img, px};
+use gpui::{
+    AnyElement, IntoElement, ParentElement, Rgba, Styled, StyledImage, div, img, px, rgb, rgba,
+};
 use oxideterm_gpui_ui::icons::LucideIcon;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -13,25 +15,130 @@ impl From<LucideIcon> for SessionIcon {
     }
 }
 
-/// Dimming applied to distro brand artwork when its row is unlit. The image
-/// renderer preserves brand colors, so the unlit state dims instead of
-/// recoloring the way Lucide glyphs do.
-pub const UNLIT_DISTRO_OPACITY: f32 = 0.35;
+/// Dimming applied to distro brand artwork when its row is unlit. Kept high
+/// enough that both multi-color logos and dark-surface tinted icons stay above
+/// WCAG 3:1 graphical contrast on dark themes while still distinguishing active rows.
+pub const UNLIT_DISTRO_OPACITY: f32 = 0.78;
+
+/// Minimum contrast ratio for inactive/unselected monochrome icons against
+/// their immediate surface (WCAG 3:1 non-text floor plus margin at 14-18px).
+const MIN_UNLIT_ICON_CONTRAST: f32 = 3.5;
+
+fn srgb_channel_linear(channel: u8) -> f32 {
+    let c = channel as f32 / 255.0;
+    if c <= 0.03928 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn relative_luminance(rgb24: u32) -> f32 {
+    let r = srgb_channel_linear(((rgb24 >> 16) & 0xff) as u8);
+    let g = srgb_channel_linear(((rgb24 >> 8) & 0xff) as u8);
+    let b = srgb_channel_linear((rgb24 & 0xff) as u8);
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+pub(crate) fn contrast_ratio(a: u32, b: u32) -> f32 {
+    let la = relative_luminance(a);
+    let lb = relative_luminance(b);
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// Returns whether a 24-bit RGB background surface is dark enough that dark
+/// monochrome brand artwork needs a lifted tint to remain legible.
+pub fn is_dark_surface(rgb24: u32) -> bool {
+    relative_luminance(rgb24) < 0.20
+}
+
+fn blend_rgb24(from: u32, to: u32, t: f32) -> u32 {
+    let mix = |shift: u32| -> u32 {
+        let a = ((from >> shift) & 0xff) as f32;
+        let b = ((to >> shift) & 0xff) as f32;
+        (a + (b - a) * t).round().clamp(0.0, 255.0) as u32
+    };
+    (mix(16) << 16) | (mix(8) << 8) | mix(0)
+}
+
+pub(crate) fn readable_unlit_icon_rgb(muted: u32, primary: u32, surface: u32) -> u32 {
+    if contrast_ratio(muted, surface) >= MIN_UNLIT_ICON_CONTRAST {
+        return muted;
+    }
+    for step in 1..=8 {
+        let candidate = blend_rgb24(muted, primary, step as f32 / 8.0);
+        if contrast_ratio(candidate, surface) >= MIN_UNLIT_ICON_CONTRAST {
+            return candidate;
+        }
+    }
+    primary
+}
+
+/// Returns a legible color for inactive or unselected monochrome icons on
+/// `surface`, lifting `theme.text_muted` toward `theme.text` only as far as
+/// needed to clear `MIN_UNLIT_ICON_CONTRAST`.
+pub fn readable_unlit_icon_color(theme: &oxideterm_theme::AppUiColors, surface: u32) -> Rgba {
+    rgb(readable_unlit_icon_rgb(
+        theme.text_muted,
+        theme.text,
+        surface,
+    ))
+}
 
 impl SessionIcon {
-    pub fn render(self, size: f32, color: Rgba, lit: bool) -> AnyElement {
+    pub fn render(self, size: f32, color: Rgba, lit: bool, dark_surface: bool) -> AnyElement {
         match self {
             Self::Lucide(icon) => gpui::svg()
                 .path(icon.path())
                 .size(px(size))
                 .text_color(color)
                 .into_any_element(),
-            // Use the color-preserving image renderer; a theme mask would alter the brand artwork.
-            Self::Distro(icon) => img(icon.path)
-                .size(px(size))
-                .object_fit(gpui::ObjectFit::Contain)
-                .opacity(if lit { 1.0 } else { UNLIT_DISTRO_OPACITY })
-                .into_any_element(),
+            Self::Distro(icon) => {
+                // On dark surfaces, pure monochrome brand icons whose canonical
+                // ink sinks into dark backgrounds (e.g. CentOS #262577) render
+                // via the SVG alpha mask with a lifted brand-matched tint.
+                if dark_surface && let Some(tint) = icon.dark_tint {
+                    let alpha = if lit {
+                        0xff
+                    } else {
+                        (UNLIT_DISTRO_OPACITY * 255.0).round() as u32
+                    };
+                    let tinted = rgba((tint << 8) | alpha);
+                    if let Some((w, h)) = icon.viewbox_aspect {
+                        let aspect = w as f32 / h as f32;
+                        let (draw_w, draw_h) = if aspect >= 1.0 {
+                            (size, size / aspect)
+                        } else {
+                            (size * aspect, size)
+                        };
+                        return div()
+                            .size(px(size))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                gpui::svg()
+                                    .path(icon.path)
+                                    .w(px(draw_w))
+                                    .h(px(draw_h))
+                                    .text_color(tinted),
+                            )
+                            .into_any_element();
+                    }
+                    return gpui::svg()
+                        .path(icon.path)
+                        .size(px(size))
+                        .text_color(tinted)
+                        .into_any_element();
+                }
+                // Multi-color logos and light-surface rendering preserve the original brand artwork.
+                img(icon.path)
+                    .size(px(size))
+                    .object_fit(gpui::ObjectFit::Contain)
+                    .opacity(if lit { 1.0 } else { UNLIT_DISTRO_OPACITY })
+                    .into_any_element()
+            }
         }
     }
 }
@@ -501,6 +608,60 @@ mod tests {
             SessionIcon::Lucide(LucideIcon::Server)
         );
     }
+
+    #[test]
+    fn dark_theme_distro_tints_and_unlit_icon_colors_clear_contrast_floors() {
+        const ONE_DARK_BG: u32 = 0x282C34;
+        const ONE_DARK_ELEVATED: u32 = 0x323844;
+        const ONE_DARK_MUTED: u32 = 0x5C6370;
+        const ONE_DARK_TEXT: u32 = 0xABB2BF;
+
+        assert!(is_dark_surface(ONE_DARK_BG));
+        assert!(is_dark_surface(ONE_DARK_ELEVATED));
+        assert!(!is_dark_surface(0xFFFFFF));
+        assert!(!is_dark_surface(0xF5F6F8));
+
+        let centos = DISTRO_ICONS
+            .iter()
+            .find(|icon| icon.id == "centos")
+            .expect("centos distro icon must exist");
+        assert!(
+            centos.dark_tint.is_some(),
+            "centos dark brand ink requires a lifted dark-surface tint"
+        );
+
+        for icon in DISTRO_ICONS.iter().filter(|icon| icon.dark_tint.is_some()) {
+            let tint = icon.dark_tint.unwrap();
+            let lit_contrast = contrast_ratio(tint, ONE_DARK_BG);
+            assert!(
+                lit_contrast >= 4.0,
+                "{} dark tint {tint:#06X} contrast {lit_contrast:.2} is below 4.0 on One Dark",
+                icon.id
+            );
+            let unlit_composited = blend_rgb24(ONE_DARK_BG, tint, UNLIT_DISTRO_OPACITY);
+            let unlit_contrast = contrast_ratio(unlit_composited, ONE_DARK_BG);
+            assert!(
+                unlit_contrast >= 3.0,
+                "{} unlit tint contrast {unlit_contrast:.2} is below 3.0 on One Dark",
+                icon.id
+            );
+        }
+
+        for surface in [ONE_DARK_BG, ONE_DARK_ELEVATED] {
+            let lifted = readable_unlit_icon_rgb(ONE_DARK_MUTED, ONE_DARK_TEXT, surface);
+            assert_ne!(lifted, ONE_DARK_MUTED);
+            assert!(
+                contrast_ratio(lifted, surface) >= MIN_UNLIT_ICON_CONTRAST,
+                "lifted icon color {lifted:#06X} failed contrast floor on {surface:#06X}"
+            );
+        }
+
+        // Light themes whose muted tone already clears the floor stay untouched.
+        assert_eq!(
+            readable_unlit_icon_rgb(0x6B7280, 0x1F2937, 0xFFFFFF),
+            0x6B7280
+        );
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -508,203 +669,94 @@ pub struct DistroIcon {
     pub id: &'static str,
     pub name: &'static str,
     pub path: &'static str,
+    /// Lifted monochrome tint applied on dark surfaces when the canonical
+    /// single-color SVG ink would lose legibility against dark backgrounds.
+    pub dark_tint: Option<u32>,
+    /// Explicit viewBox aspect ratio `(width, height)` for non-square SVGs so
+    /// alpha-mask rendering matches `ObjectFit::Contain`.
+    pub viewbox_aspect: Option<(u32, u32)>,
+}
+
+const fn distro_icon(id: &'static str, name: &'static str, path: &'static str) -> DistroIcon {
+    DistroIcon {
+        id,
+        name,
+        path,
+        dark_tint: None,
+        viewbox_aspect: None,
+    }
+}
+
+const fn dark_tinted_distro_icon(
+    id: &'static str,
+    name: &'static str,
+    path: &'static str,
+    dark_tint: u32,
+) -> DistroIcon {
+    DistroIcon {
+        id,
+        name,
+        path,
+        dark_tint: Some(dark_tint),
+        viewbox_aspect: None,
+    }
 }
 
 // Distribution artwork is bundled with source attribution and brand usage notes.
 pub const DISTRO_ICONS: &[DistroIcon] = &[
-    DistroIcon {
-        id: "ubuntu",
-        name: "Ubuntu",
-        path: "distro-icons/ubuntu.svg",
-    },
-    DistroIcon {
-        id: "archlinux",
-        name: "Arch Linux",
-        path: "distro-icons/archlinux.svg",
-    },
+    distro_icon("ubuntu", "Ubuntu", "distro-icons/ubuntu.svg"),
+    distro_icon("archlinux", "Arch Linux", "distro-icons/archlinux.svg"),
     DistroIcon {
         id: "debian",
         name: "Debian",
         path: "distro-icons/debian.svg",
+        dark_tint: Some(0xF25C84),
+        viewbox_aspect: Some((87, 108)),
     },
-    DistroIcon {
-        id: "gentoo",
-        name: "Gentoo",
-        path: "distro-icons/gentoo.svg",
-    },
-    DistroIcon {
-        id: "nixos",
-        name: "NixOS",
-        path: "distro-icons/nixos.svg",
-    },
-    DistroIcon {
-        id: "rocky",
-        name: "Rocky Linux",
-        path: "distro-icons/rocky.svg",
-    },
-    DistroIcon {
-        id: "linuxmint",
-        name: "Linux Mint",
-        path: "distro-icons/linuxmint.svg",
-    },
-    DistroIcon {
-        id: "almalinux",
-        name: "AlmaLinux",
-        path: "distro-icons/almalinux.svg",
-    },
-    DistroIcon {
-        id: "opensuse",
-        name: "openSUSE",
-        path: "distro-icons/opensuse.svg",
-    },
-    DistroIcon {
-        id: "alpine",
-        name: "Alpine Linux",
-        path: "distro-icons/alpine.svg",
-    },
-    DistroIcon {
-        id: "fedora",
-        name: "Fedora",
-        path: "distro-icons/fedora.svg",
-    },
-    DistroIcon {
-        id: "centos",
-        name: "CentOS",
-        path: "distro-icons/centos.svg",
-    },
-    DistroIcon {
-        id: "kali",
-        name: "Kali Linux",
-        path: "distro-icons/kali.svg",
-    },
-    DistroIcon {
-        id: "manjaro",
-        name: "Manjaro",
-        path: "distro-icons/manjaro.svg",
-    },
-    DistroIcon {
-        id: "endeavouros",
-        name: "EndeavourOS",
-        path: "distro-icons/endeavouros.svg",
-    },
-    DistroIcon {
-        id: "cachyos",
-        name: "CachyOS",
-        path: "distro-icons/cachyos.svg",
-    },
-    DistroIcon {
-        id: "void",
-        name: "Void Linux",
-        path: "distro-icons/void.svg",
-    },
-    DistroIcon {
-        id: "deepin",
-        name: "Deepin",
-        path: "distro-icons/deepin.svg",
-    },
-    DistroIcon {
-        id: "popos",
-        name: "Pop!_OS",
-        path: "distro-icons/popos.svg",
-    },
-    DistroIcon {
-        id: "elementary",
-        name: "elementary OS",
-        path: "distro-icons/elementary.svg",
-    },
-    DistroIcon {
-        id: "zorin",
-        name: "Zorin OS",
-        path: "distro-icons/zorin.svg",
-    },
-    DistroIcon {
-        id: "artix",
-        name: "Artix Linux",
-        path: "distro-icons/artix.svg",
-    },
-    DistroIcon {
-        id: "freebsd",
-        name: "FreeBSD",
-        path: "distro-icons/freebsd.svg",
-    },
-    DistroIcon {
-        id: "openbsd",
-        name: "OpenBSD",
-        path: "distro-icons/openbsd.svg",
-    },
-    DistroIcon {
-        id: "openwrt",
-        name: "OpenWrt",
-        path: "distro-icons/openwrt.svg",
-    },
-    DistroIcon {
-        id: "proxmox",
-        name: "Proxmox VE",
-        path: "distro-icons/proxmox.svg",
-    },
-    DistroIcon {
-        id: "truenas",
-        name: "TrueNAS",
-        path: "distro-icons/truenas.svg",
-    },
-    DistroIcon {
-        id: "unraid",
-        name: "Unraid",
-        path: "distro-icons/unraid.svg",
-    },
-    DistroIcon {
-        id: "raspberrypi",
-        name: "Raspberry Pi OS",
-        path: "distro-icons/raspberrypi.svg",
-    },
-    DistroIcon {
-        id: "netbsd",
-        name: "NetBSD",
-        path: "distro-icons/netbsd.svg",
-    },
-    DistroIcon {
-        id: "opnsense",
-        name: "OPNsense",
-        path: "distro-icons/opnsense.svg",
-    },
-    DistroIcon {
-        id: "talos",
-        name: "Talos Linux",
-        path: "distro-icons/talos.svg",
-    },
-    DistroIcon {
-        id: "parrot",
-        name: "Parrot OS",
-        path: "distro-icons/parrot.svg",
-    },
-    DistroIcon {
-        id: "qubesos",
-        name: "Qubes OS",
-        path: "distro-icons/qubesos.svg",
-    },
-    DistroIcon {
-        id: "solus",
-        name: "Solus",
-        path: "distro-icons/solus.svg",
-    },
-    DistroIcon {
-        id: "kubuntu",
-        name: "Kubuntu",
-        path: "distro-icons/kubuntu.svg",
-    },
-    DistroIcon {
-        id: "xubuntu",
-        name: "Xubuntu",
-        path: "distro-icons/xubuntu.svg",
-    },
-    DistroIcon {
-        id: "lubuntu",
-        name: "Lubuntu",
-        path: "distro-icons/lubuntu.svg",
-    },
-    DistroIcon {
-        id: "android",
-        name: "Android",
-        path: "distro-icons/android.svg",
-    },
+    distro_icon("gentoo", "Gentoo", "distro-icons/gentoo.svg"),
+    distro_icon("nixos", "NixOS", "distro-icons/nixos.svg"),
+    distro_icon("rocky", "Rocky Linux", "distro-icons/rocky.svg"),
+    distro_icon("linuxmint", "Linux Mint", "distro-icons/linuxmint.svg"),
+    distro_icon("almalinux", "AlmaLinux", "distro-icons/almalinux.svg"),
+    distro_icon("opensuse", "openSUSE", "distro-icons/opensuse.svg"),
+    dark_tinted_distro_icon(
+        "alpine",
+        "Alpine Linux",
+        "distro-icons/alpine.svg",
+        0x4DB4E6,
+    ),
+    distro_icon("fedora", "Fedora", "distro-icons/fedora.svg"),
+    dark_tinted_distro_icon("centos", "CentOS", "distro-icons/centos.svg", 0x9B8CFF),
+    dark_tinted_distro_icon("kali", "Kali Linux", "distro-icons/kali.svg", 0x7EB3D4),
+    distro_icon("manjaro", "Manjaro", "distro-icons/manjaro.svg"),
+    distro_icon("endeavouros", "EndeavourOS", "distro-icons/endeavouros.svg"),
+    distro_icon("cachyos", "CachyOS", "distro-icons/cachyos.svg"),
+    dark_tinted_distro_icon("void", "Void Linux", "distro-icons/void.svg", 0x6CBF91),
+    distro_icon("deepin", "Deepin", "distro-icons/deepin.svg"),
+    distro_icon("popos", "Pop!_OS", "distro-icons/popos.svg"),
+    distro_icon("elementary", "elementary OS", "distro-icons/elementary.svg"),
+    distro_icon("zorin", "Zorin OS", "distro-icons/zorin.svg"),
+    distro_icon("artix", "Artix Linux", "distro-icons/artix.svg"),
+    dark_tinted_distro_icon("freebsd", "FreeBSD", "distro-icons/freebsd.svg", 0xF46A66),
+    distro_icon("openbsd", "OpenBSD", "distro-icons/openbsd.svg"),
+    distro_icon("openwrt", "OpenWrt", "distro-icons/openwrt.svg"),
+    distro_icon("proxmox", "Proxmox VE", "distro-icons/proxmox.svg"),
+    distro_icon("truenas", "TrueNAS", "distro-icons/truenas.svg"),
+    distro_icon("unraid", "Unraid", "distro-icons/unraid.svg"),
+    dark_tinted_distro_icon(
+        "raspberrypi",
+        "Raspberry Pi OS",
+        "distro-icons/raspberrypi.svg",
+        0xF06488,
+    ),
+    distro_icon("netbsd", "NetBSD", "distro-icons/netbsd.svg"),
+    distro_icon("opnsense", "OPNsense", "distro-icons/opnsense.svg"),
+    distro_icon("talos", "Talos Linux", "distro-icons/talos.svg"),
+    distro_icon("parrot", "Parrot OS", "distro-icons/parrot.svg"),
+    dark_tinted_distro_icon("qubesos", "Qubes OS", "distro-icons/qubesos.svg", 0x6AA3F8),
+    distro_icon("solus", "Solus", "distro-icons/solus.svg"),
+    dark_tinted_distro_icon("kubuntu", "Kubuntu", "distro-icons/kubuntu.svg", 0x4BB2F0),
+    dark_tinted_distro_icon("xubuntu", "Xubuntu", "distro-icons/xubuntu.svg", 0x5EA1FF),
+    dark_tinted_distro_icon("lubuntu", "Lubuntu", "distro-icons/lubuntu.svg", 0x58A6FF),
+    distro_icon("android", "Android", "distro-icons/android.svg"),
 ];
