@@ -197,6 +197,7 @@ pub enum ConnectionRouteTarget {
 pub enum NewConnectionField {
     Name,
     LocalCwd,
+    SqlitePath,
     Host,
     Port,
     Username,
@@ -964,6 +965,9 @@ pub struct NewConnectionForm {
     pub transport: NewConnectionTransport,
     pub local_profile_id: Option<String>,
     pub local_cwd: String,
+    pub sqlite_profile_id: Option<String>,
+    pub sqlite_path: String,
+    pub sqlite_read_only: bool,
     /// Selects a discovered shell without retaining environment credentials.
     pub local_shell_id: Option<String>,
     pub name: String,
@@ -1853,6 +1857,9 @@ impl Default for NewConnectionForm {
             local_shell_id: None,
             local_profile_id: None,
             local_cwd: String::new(),
+            sqlite_profile_id: None,
+            sqlite_path: String::new(),
+            sqlite_read_only: true,
             name: String::new(),
             host: String::new(),
             port: SSH_DEFAULT_PORT_TEXT.to_string(),

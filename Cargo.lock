@@ -7773,6 +7773,7 @@ dependencies = [
  "oxideterm-gpui-settings-view",
  "oxideterm-gpui-sftp",
  "oxideterm-gpui-shell",
+ "oxideterm-gpui-sqlite",
  "oxideterm-gpui-ssh-runtime",
  "oxideterm-gpui-terminal",
  "oxideterm-gpui-terminal-tools",
@@ -7801,6 +7802,7 @@ dependencies = [
  "oxideterm-sftp",
  "oxideterm-sftp-console",
  "oxideterm-skills",
+ "oxideterm-sqlite",
  "oxideterm-ssh",
  "oxideterm-ssh-launch",
  "oxideterm-terminal",
@@ -8402,6 +8404,23 @@ dependencies = [
  "serde",
  "serde_json",
  "web-time",
+]
+
+[[package]]
+name = "oxideterm-gpui-sqlite"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "gpui",
+ "oxideterm-editor-syntax",
+ "oxideterm-gpui-datagrid",
+ "oxideterm-gpui-editor",
+ "oxideterm-gpui-ui",
+ "oxideterm-i18n",
+ "oxideterm-sqlite",
+ "oxideterm-theme",
+ "oxideterm-workspace",
+ "serde_json",
 ]
 
 [[package]]
@@ -9224,6 +9243,16 @@ dependencies = [
  "serde_yaml",
  "sha2 0.10.9",
  "thiserror 2.0.20",
+]
+
+[[package]]
+name = "oxideterm-sqlite"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "rusqlite",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

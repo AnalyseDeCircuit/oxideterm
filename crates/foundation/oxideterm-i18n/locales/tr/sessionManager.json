@@ -374,6 +374,11 @@
       "container_not_found": "Kayıtlı adla eşleşen konteyner yok; kaldırılmış veya yeniden adlandırılmış olabilir.",
       "confirm_delete": "\"{{name}}\" konteyner profili silinsin mi?",
       "delete_failed": "Konteyner profili silinemedi"
+    },
+    "sqlite_profiles": {
+      "delete": "SQLite Bağlantısını Sil",
+      "delete_failed": "SQLite bağlantısı silinemedi",
+      "confirm_delete": "\"{{name}}\" SQLite bağlantısı silinsin mi? Diskteki veritabanı dosyası silinmeyecektir."
     }
   }
 }

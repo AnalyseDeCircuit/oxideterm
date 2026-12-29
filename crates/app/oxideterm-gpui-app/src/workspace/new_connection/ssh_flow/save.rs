@@ -118,6 +118,7 @@ impl WorkspaceApp {
             Some(Effect::LocalTerminal(plan)) => {
                 self.open_local_terminal_from_form(plan, window, cx)
             }
+            Some(Effect::Sqlite(plan)) => self.open_sqlite_from_form(plan, window, cx),
             Some(Effect::Console(open)) => self.open_console_from_form(open, window, cx),
             Some(Effect::Ble(open)) => {
                 self.start_ble_open_flow(open, cx);

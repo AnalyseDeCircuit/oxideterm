@@ -14,6 +14,7 @@ pub enum ProfileKind {
     Ftp,
     Plugin,
     LocalTerminal,
+    Sqlite,
 }
 
 impl ConnectionStore {
@@ -82,6 +83,7 @@ impl ConnectionStore {
         });
         remove!(Serial, serial_profiles, serial_tombstones, p, {});
         remove!(Container, container_profiles, container_tombstones, p, {});
+        remove!(Sqlite, sqlite_profiles, sqlite_tombstones, p, {});
         remove!(Ble, ble_profiles, ble_tombstones, p, {});
         remove!(
             LocalTerminal,

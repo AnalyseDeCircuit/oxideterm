@@ -374,6 +374,11 @@
       "container_not_found": "저장된 이름과 일치하는 컨테이너가 없습니다. 제거되었거나 이름이 변경되었을 수 있습니다.",
       "confirm_delete": "컨테이너 프로필 \"{{name}}\"을(를) 삭제할까요?",
       "delete_failed": "컨테이너 프로필 삭제에 실패했습니다"
+    },
+    "sqlite_profiles": {
+      "delete": "SQLite 연결 삭제",
+      "delete_failed": "SQLite 연결 삭제에 실패했습니다",
+      "confirm_delete": "SQLite 연결 \"{{name}}\"을(를) 삭제하시겠습니까? 디스크의 데이터베이스 파일은 삭제되지 않습니다."
     }
   }
 }

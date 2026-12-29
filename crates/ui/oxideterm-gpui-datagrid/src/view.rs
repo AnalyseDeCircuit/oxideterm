@@ -126,6 +126,12 @@ impl DataGridView {
                 key: state.snapshot.row_keys.get(focus.row).cloned().flatten(),
             });
         }
+        if previous.is_none_or(|old| old.focus != focus) {
+            cx.emit(DataGridEvent::CellSelected {
+                row: focus.row,
+                col: focus.col,
+            });
+        }
         cx.notify();
     }
 

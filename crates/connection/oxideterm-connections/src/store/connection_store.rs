@@ -177,6 +177,17 @@ impl ConnectionStore {
             .find(|profile| profile.id == id)
     }
 
+    pub fn sqlite_profiles(&self) -> &[SqliteProfile] {
+        &self.data.sqlite_profiles
+    }
+
+    pub fn get_sqlite_profile(&self, id: &str) -> Option<&SqliteProfile> {
+        self.data
+            .sqlite_profiles
+            .iter()
+            .find(|profile| profile.id == id)
+    }
+
     pub fn ble_profiles(&self) -> &[BleProfile] {
         &self.data.ble_profiles
     }
@@ -492,11 +503,26 @@ impl ConnectionStore {
         // reference retires that cleanup request rather than its current secret.
         let mut active_ids = self.credential_reference_ids();
         // Proxy commands are deliberately excluded from sync credential bindings.
-        active_ids.extend(self.data.connections.iter().filter_map(|p|
-            p.proxy_command.as_ref()?.keychain_id.clone()));
+        active_ids.extend(
+            self.data
+                .connections
+                .iter()
+                .filter_map(|p| p.proxy_command.as_ref()?.keychain_id.clone()),
+        );
         for profile in &self.data.standalone_sftp_profiles {
-            active_ids.extend(profile.proxy_command.as_ref().and_then(|p|p.keychain_id.clone()));
-            active_ids.extend(profile.secondary_endpoint.as_ref().and_then(|s|s.proxy_command.as_ref()).and_then(|p|p.keychain_id.clone()));
+            active_ids.extend(
+                profile
+                    .proxy_command
+                    .as_ref()
+                    .and_then(|p| p.keychain_id.clone()),
+            );
+            active_ids.extend(
+                profile
+                    .secondary_endpoint
+                    .as_ref()
+                    .and_then(|s| s.proxy_command.as_ref())
+                    .and_then(|p| p.keychain_id.clone()),
+            );
         }
         let active_privilege_ids = collect_active_privilege_keychain_ids(&self.data);
         self.data
@@ -796,7 +822,8 @@ impl ConnectionStore {
     }
 
     pub fn delete(&mut self, id: &str) -> Result<bool> {
-        self.delete_profiles(&[(ProfileKind::Connection, id)]).map(|removed| removed[0])
+        self.delete_profiles(&[(ProfileKind::Connection, id)])
+            .map(|removed| removed[0])
     }
 
     pub fn set_connection_managed_ssh_key(
@@ -1211,6 +1238,16 @@ impl ConnectionStore {
                     profile.updated_at = now;
                 }
             }
+            for profile in &mut self.data.sqlite_profiles {
+                if profile
+                    .group
+                    .as_deref()
+                    .is_some_and(|group| group_path_is_within(group, &name))
+                {
+                    profile.group = None;
+                    profile.updated_at = now;
+                }
+            }
             self.save()
         })();
         audit.result(&audit_result);
@@ -1357,6 +1394,17 @@ impl ConnectionStore {
                     updated += 1;
                 }
             }
+            for profile in &mut self.data.sqlite_profiles {
+                if let Some(renamed) = profile
+                    .group
+                    .as_deref()
+                    .and_then(|group| rename_group_path(group, &old_name, &new_name))
+                {
+                    profile.group = Some(renamed);
+                    profile.updated_at = now;
+                    updated += 1;
+                }
+            }
             if updated > 0 {
                 self.normalize();
                 self.save()?;
@@ -1378,6 +1426,52 @@ impl ConnectionStore {
 
     pub fn move_to_group(&mut self, ids: &[String], group: Option<&str>) -> Result<usize> {
         self.move_session_assets_to_group(ids, &[], &[], &[], &[], &[], &[], &[], &[], &[], group)
+    }
+
+    pub fn move_sqlite_profiles_to_group(
+        &mut self,
+        sqlite_profile_ids: &[String],
+        group: Option<&str>,
+    ) -> Result<usize> {
+        let original_groups = self.data.groups.clone();
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_save",
+            None,
+            Some("group_assignment"),
+        );
+        let audit_result = (|| {
+            let group = normalize_optional_group_name(group)?;
+            let id_set = sqlite_profile_ids.iter().collect::<HashSet<_>>();
+            let now = Utc::now();
+            let mut updated = 0;
+            for profile in &mut self.data.sqlite_profiles {
+                if id_set.contains(&profile.id) && profile.group != group {
+                    profile.group = group.clone();
+                    profile.updated_at = now;
+                    updated += 1;
+                }
+            }
+            if updated > 0 {
+                self.normalize();
+                self.save()?;
+            }
+            Ok(updated)
+        })();
+        if audit_result.is_err() {
+            self.data.groups = original_groups;
+        }
+        audit.finish(
+            match &audit_result {
+                Ok(0) => oxideterm_audit::AuditOutcome::Unchanged,
+                Ok(_) => oxideterm_audit::AuditOutcome::Succeeded,
+                Err(_) => oxideterm_audit::AuditOutcome::Failed,
+            },
+            oxideterm_audit::AuditEvidence::Protocol,
+            None,
+            None,
+        );
+        audit_result
     }
 
     /// Moves container profile group assignments in one metadata save. Kept
@@ -1682,6 +1776,7 @@ impl ConnectionStore {
         }
         touch!(Local, local_terminal_profiles);
         touch!(Plugin, plugin_profiles);
+        touch!(Sqlite, sqlite_profiles);
         touch!(Serial, serial_profiles, updated_at);
         touch!(Telnet, telnet_profiles, updated_at);
         touch!(Mosh, mosh_profiles, updated_at);
@@ -1997,7 +2092,8 @@ impl ConnectionStore {
     }
 
     pub fn delete_serial_profile(&mut self, id: &str) -> Result<bool> {
-        self.delete_profiles(&[(ProfileKind::Serial, id)]).map(|removed| removed[0])
+        self.delete_profiles(&[(ProfileKind::Serial, id)])
+            .map(|removed| removed[0])
     }
 
     pub fn mark_serial_profile_used(&mut self, id: &str) -> Result<bool> {
@@ -2095,7 +2191,8 @@ impl ConnectionStore {
     }
 
     pub fn delete_container_profile(&mut self, id: &str) -> Result<bool> {
-        self.delete_profiles(&[(ProfileKind::Container, id)]).map(|removed| removed[0])
+        self.delete_profiles(&[(ProfileKind::Container, id)])
+            .map(|removed| removed[0])
     }
 
     pub fn mark_container_profile_used(&mut self, id: &str) -> Result<bool> {
@@ -2110,6 +2207,93 @@ impl ConnectionStore {
         let now = Utc::now();
         profile.last_used_at = Some(now);
         profile.updated_at = now;
+        self.save()?;
+        Ok(true)
+    }
+
+    pub fn upsert_sqlite_profile(
+        &mut self,
+        request: SaveSqliteProfileRequest,
+    ) -> Result<SqliteProfile> {
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_save",
+            request.id.as_deref(),
+            Some(&request.name),
+        );
+        let audit_result = (|| {
+            let group = normalize_optional_group_name(request.group.as_deref())?;
+            let now = Utc::now();
+            let id = request.id.unwrap_or_else(|| Uuid::new_v4().to_string());
+            let mut profile = self
+                .data
+                .sqlite_profiles
+                .iter()
+                .find(|profile| profile.id == id)
+                .cloned()
+                .unwrap_or_else(|| {
+                    SqliteProfile::new(request.name.trim(), request.path.trim(), request.read_only)
+                });
+            profile.id = id.clone();
+            profile.name = request.name.trim().to_string();
+            profile.group = group;
+            profile.path = request.path.trim().to_string();
+            profile.read_only = request.read_only;
+            profile.icon = normalize_optional_text(request.icon);
+            profile.color = normalize_optional_text(request.color);
+            profile.icon_background_color = normalize_optional_text(request.icon_background_color);
+            profile.notes = normalize_optional_text(request.notes);
+            profile.tags = request
+                .tags
+                .into_iter()
+                .map(|tag| tag.trim().to_string())
+                .filter(|tag| !tag.is_empty())
+                .collect();
+            if !self
+                .data
+                .sqlite_profiles
+                .iter()
+                .any(|existing| existing.id == id)
+            {
+                profile.created_at = now;
+            }
+            profile.updated_at = now;
+            profile.validate()?;
+
+            if let Some(existing) = self
+                .data
+                .sqlite_profiles
+                .iter_mut()
+                .find(|existing| existing.id == id)
+            {
+                *existing = profile.clone();
+            } else {
+                self.data.sqlite_profiles.push(profile.clone());
+            }
+            self.data.sqlite_tombstones.retain(|t| t.id != profile.id);
+            self.normalize();
+            self.save()?;
+            Ok(profile)
+        })();
+        audit.result(&audit_result);
+        audit_result
+    }
+
+    pub fn delete_sqlite_profile(&mut self, id: &str) -> Result<bool> {
+        self.delete_profiles(&[(ProfileKind::Sqlite, id)])
+            .map(|removed| removed[0])
+    }
+
+    pub fn mark_sqlite_profile_used(&mut self, id: &str) -> Result<bool> {
+        let Some(profile) = self
+            .data
+            .sqlite_profiles
+            .iter_mut()
+            .find(|profile| profile.id == id)
+        else {
+            return Ok(false);
+        };
+        profile.last_used_at = Some(Utc::now());
         self.save()?;
         Ok(true)
     }
@@ -2204,7 +2388,8 @@ impl ConnectionStore {
     }
 
     pub fn delete_ble_profile(&mut self, id: &str) -> Result<bool> {
-        self.delete_profiles(&[(ProfileKind::Ble, id)]).map(|removed| removed[0])
+        self.delete_profiles(&[(ProfileKind::Ble, id)])
+            .map(|removed| removed[0])
     }
 
     pub fn mark_ble_profile_used(&mut self, id: &str) -> Result<bool> {
@@ -2424,7 +2609,8 @@ impl ConnectionStore {
     }
 
     pub fn delete_telnet_profile(&mut self, id: &str) -> Result<bool> {
-        self.delete_profiles(&[(ProfileKind::Telnet, id)]).map(|removed| removed[0])
+        self.delete_profiles(&[(ProfileKind::Telnet, id)])
+            .map(|removed| removed[0])
     }
 
     pub fn mark_telnet_profile_used(&mut self, id: &str) -> Result<bool> {
@@ -2557,7 +2743,8 @@ impl ConnectionStore {
     }
 
     pub fn delete_mosh_profile(&mut self, id: &str) -> Result<bool> {
-        self.delete_profiles(&[(ProfileKind::Mosh, id)]).map(|removed| removed[0])
+        self.delete_profiles(&[(ProfileKind::Mosh, id)])
+            .map(|removed| removed[0])
     }
 
     pub fn load_mosh_profile_runtime_secrets(
@@ -2882,7 +3069,8 @@ impl ConnectionStore {
     }
 
     pub fn delete_et_profile(&mut self, id: &str) -> Result<bool> {
-        self.delete_profiles(&[(ProfileKind::Et, id)]).map(|removed| removed[0])
+        self.delete_profiles(&[(ProfileKind::Et, id)])
+            .map(|removed| removed[0])
     }
 
     pub fn load_et_profile_runtime_secrets(
@@ -3261,7 +3449,8 @@ impl ConnectionStore {
     }
 
     pub fn delete_standalone_sftp_profile(&mut self, id: &str) -> Result<bool> {
-        self.delete_profiles(&[(ProfileKind::StandaloneSftp, id)]).map(|removed| removed[0])
+        self.delete_profiles(&[(ProfileKind::StandaloneSftp, id)])
+            .map(|removed| removed[0])
     }
 
     pub fn mark_standalone_sftp_profile_used(&mut self, id: &str) -> Result<bool> {
@@ -3466,7 +3655,8 @@ impl ConnectionStore {
     }
 
     pub fn delete_remote_desktop_profile(&mut self, id: &str) -> Result<bool> {
-        self.delete_profiles(&[(ProfileKind::RemoteDesktop, id)]).map(|removed| removed[0])
+        self.delete_profiles(&[(ProfileKind::RemoteDesktop, id)])
+            .map(|removed| removed[0])
     }
 
     pub fn mark_remote_desktop_profile_used(&mut self, id: &str) -> Result<bool> {
@@ -5683,6 +5873,12 @@ impl ConnectionStore {
             .chain(
                 self.data
                     .container_profiles
+                    .iter()
+                    .filter_map(|profile| profile.group.as_deref()),
+            )
+            .chain(
+                self.data
+                    .sqlite_profiles
                     .iter()
                     .filter_map(|profile| profile.group.as_deref()),
             )

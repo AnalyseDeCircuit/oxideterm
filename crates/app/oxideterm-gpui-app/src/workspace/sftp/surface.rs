@@ -306,6 +306,11 @@ impl WorkspaceApp {
             SftpBrowserRequest::Preview(pane, file) => {
                 self.open_or_preview_sftp_file(pane, &file, cx)
             }
+            SftpBrowserRequest::OpenInSqlite(pane, file) => {
+                if let Some(window) = window {
+                    self.open_sftp_file_in_sqlite(pane, &file, window, cx);
+                }
+            }
             SftpBrowserRequest::EditFile(pane, file) => {
                 self.open_sftp_file_with_default_editor(pane, &file, cx)
             }

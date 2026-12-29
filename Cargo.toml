@@ -42,6 +42,8 @@ members = [
   "crates/desktop/oxideterm-remote-surface",
 
   "crates/editor/oxideterm-editor-core",
+  "crates/database/oxideterm-sqlite",
+  "crates/database/oxideterm-gpui-sqlite",
   "crates/editor/oxideterm-editor-syntax",
   "crates/editor/oxideterm-gpui-editor",
   "crates/editor/oxideterm-gpui-ide",
@@ -196,6 +198,8 @@ oxideterm-desktop-presence = { path = "crates/app/oxideterm-desktop-presence" }
 oxideterm-discovery = { path = "crates/connection/oxideterm-discovery" }
 oxideterm-docker = { path = "crates/connection/oxideterm-docker" }
 oxideterm-editor-core = { path = "crates/editor/oxideterm-editor-core" }
+oxideterm-sqlite = { path = "crates/database/oxideterm-sqlite" }
+oxideterm-gpui-sqlite = { path = "crates/database/oxideterm-gpui-sqlite" }
 oxideterm-editor-syntax = { path = "crates/editor/oxideterm-editor-syntax" }
 oxideterm-environment = { path = "crates/foundation/oxideterm-environment" }
 oxideterm-et = { path = "crates/connection/oxideterm-et", default-features = false }

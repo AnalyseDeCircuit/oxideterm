@@ -202,6 +202,9 @@ impl ConnectionFormView {
                 LucideIcon::FolderSync,
                 self.i18n.t("modals.new_connection.transport_ftp"),
             ),
+            NewConnectionTransport::Sqlite => {
+                (LucideIcon::Database, self.i18n.t("sqlite.tab_title"))
+            }
         }
     }
 
@@ -462,6 +465,10 @@ impl ConnectionFormView {
                 ),
                 ProtocolEntry::BuiltIn(NewConnectionTransport::Ftp, NewConnectionField::Name),
                 ProtocolEntry::Tunnel,
+                ProtocolEntry::BuiltIn(
+                    NewConnectionTransport::Sqlite,
+                    NewConnectionField::SqlitePath,
+                ),
             ],
         ];
 
@@ -475,7 +482,10 @@ impl ConnectionFormView {
                 group.retain(|entry| {
                     !matches!(
                         entry,
-                        ProtocolEntry::BuiltIn(NewConnectionTransport::WslGraphics, _)
+                        ProtocolEntry::BuiltIn(
+                            NewConnectionTransport::WslGraphics | NewConnectionTransport::Sqlite,
+                            _
+                        )
                     )
                 });
             }

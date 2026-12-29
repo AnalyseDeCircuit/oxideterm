@@ -106,7 +106,7 @@ impl WorkspaceApp {
         }
     }
 
-    pub(in crate::workspace::sftp) fn sftp_pane_backend(
+    pub(in crate::workspace) fn sftp_pane_backend(
         &self,
         pane: SftpPane,
         remote_id: &SftpRemoteId,

@@ -426,6 +426,7 @@ impl WorkspaceApp {
                         | TabKind::Plugin { .. }
                         | TabKind::CloudSync
                         | TabKind::Knowledge
+                        | TabKind::Sqlite
                         | TabKind::RemoteDesktop
                         | TabKind::Onboarding
                 )
@@ -474,6 +475,7 @@ impl WorkspaceApp {
                 }
                 (TabKind::CloudSync, _) => self.render_cloud_sync_surface(),
                 (TabKind::Knowledge, _) => self.render_knowledge_workspace_surface(),
+                (TabKind::Sqlite, _) => self.render_sqlite_surface(*tab_id, cx),
                 (TabKind::RemoteDesktop, _) => {
                     self.render_remote_desktop_surface(*tab_id, window, cx)
                 }
@@ -1219,7 +1221,26 @@ impl WorkspaceApp {
             }),
         )
         .when(!disclaimer_locked, |root| {
-            root.on_action(cx.listener(|this, _: &NewTerminal, window, cx| {
+            root.on_drop::<gpui::ExternalPaths>(cx.listener(
+                |this, paths: &gpui::ExternalPaths, window, cx| {
+                    let sqlite_paths: Vec<PathBuf> = paths
+                        .paths()
+                        .iter()
+                        .filter(|p| oxideterm_sqlite::is_sqlite_database_path(p))
+                        .cloned()
+                        .collect();
+                    for path in sqlite_paths {
+                        this.open_sqlite_tab(
+                            path,
+                            None,
+                            oxideterm_sqlite::SqliteOpenMode::ReadOnly,
+                            window,
+                            cx,
+                        );
+                    }
+                },
+            ))
+            .on_action(cx.listener(|this, _: &NewTerminal, window, cx| {
                 let _ = this.create_local_terminal_tab(window, cx);
             }))
             .on_action(cx.listener(

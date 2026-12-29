@@ -374,6 +374,11 @@
       "container_not_found": "保存された名前に一致するコンテナがありません。削除または名前変更された可能性があります。",
       "confirm_delete": "コンテナプロファイル「{{name}}」を削除しますか？",
       "delete_failed": "コンテナプロファイルの削除に失敗しました"
+    },
+    "sqlite_profiles": {
+      "delete": "SQLite 接続を削除",
+      "delete_failed": "SQLite 接続の削除に失敗しました",
+      "confirm_delete": "SQLite 接続「{{name}}」を削除しますか？ディスク上のファイルは削除されません。"
     }
   }
 }

@@ -100,6 +100,14 @@ impl DataGridCell {
         }
     }
 
+    pub fn new_typed(
+        kind: DataGridCellKind,
+        display: SharedString,
+        raw: Option<SharedString>,
+    ) -> Self {
+        Self { kind, display, raw }
+    }
+
     fn new(kind: DataGridCellKind, raw: SharedString) -> Self {
         Self {
             kind,
@@ -193,6 +201,10 @@ pub enum DataGridEvent {
     RowSelected {
         row: usize,
         key: Option<Value>,
+    },
+    CellSelected {
+        row: usize,
+        col: usize,
     },
     CellActivated {
         row: usize,

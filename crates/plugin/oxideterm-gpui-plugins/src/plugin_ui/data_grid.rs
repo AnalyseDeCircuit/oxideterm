@@ -188,6 +188,7 @@ impl GridSource {
             DataGridEvent::RowSelected { row, key } => self
                 .selectable
                 .then(|| ("select", key.clone().unwrap_or_else(|| json!(row)))),
+            DataGridEvent::CellSelected { .. } => None,
         }
     }
 }

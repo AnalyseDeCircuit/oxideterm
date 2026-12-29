@@ -70,6 +70,7 @@ pub enum UsageKind {
     Ftp,
     Desktop,
     Plugin,
+    Sqlite,
 }
 pub use credential_sync::{
     CLEARED_PROFILE_CREDENTIAL_KIND, CredentialOwner, CredentialSlot, CredentialSyncSelection,

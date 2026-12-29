@@ -58,6 +58,7 @@ impl CatalogRow {
             Mosh(_) => LucideIcon::Wifi,
             Et(_) => LucideIcon::Terminal,
             RemoteDesktop(_) => LucideIcon::Monitor,
+            Sqlite(_) => LucideIcon::Database,
         }
         .into();
         let name = name.into();
@@ -94,7 +95,7 @@ impl CatalogRow {
         match &self.target {
             Tunnel(id) | Plugin(id) | Connection(id) | SshConfig(id) | Serial(id)
             | Container(id) | Ble(id) | LocalTerminal(id) | Telnet(id) | Ftp(id) | Mosh(id)
-            | Et(id) | StandaloneSftp(id) | RemoteDesktop(id) => id,
+            | Et(id) | StandaloneSftp(id) | RemoteDesktop(id) | Sqlite(id) => id,
             Discovery(_) => &self.discovery_row_id,
         }
     }
@@ -104,7 +105,7 @@ impl CatalogRow {
         use SessionManagerOpenTarget as Open;
         use oxideterm_gpui_ui::StatusTone;
         match &self.target {
-            Open::RemoteDesktop(_) => StatusTone::Info,
+            Open::RemoteDesktop(_) | Open::Sqlite(_) => StatusTone::Info,
             Open::StandaloneSftp(_) | Open::Ftp(_) => StatusTone::Warning,
             Open::Serial(_) | Open::Ble(_) | Open::Container(_) => StatusTone::Success,
             _ => StatusTone::Neutral,
@@ -151,6 +152,7 @@ impl CatalogRow {
             Open::Et(id) => Row::Et(id.clone()),
             Open::StandaloneSftp(id) => Row::StandaloneSftp(id.clone()),
             Open::RemoteDesktop(id) => Row::RemoteDesktop(id.clone()),
+            Open::Sqlite(id) => Row::Sqlite(id.clone()),
         }
     }
 }

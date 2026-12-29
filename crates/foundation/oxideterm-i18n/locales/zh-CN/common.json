@@ -231,7 +231,9 @@
     "cmd_kermit_receive": "终端：Kermit 接收",
     "cmd_privacy_curtain": "切换隐私磨砂幕布",
     "cmd_screen_capture_protection": "切换防截屏保护",
-    "cmd_toggle_terminal_command_bar": "切换终端底部栏"
+    "cmd_toggle_terminal_command_bar": "切换终端底部栏",
+    "cmd_open_sqlite_workbench": "打开 SQLite 数据库…",
+    "cmd_create_sqlite_database": "新建 SQLite 数据库"
   },
   "shortcuts_modal": {
     "title": "键盘快捷键",
@@ -1762,6 +1764,96 @@
       "curtain": "隐私幕布",
       "capture_protected": "防截屏",
       "tooltip": "隐私保护已开启（左键切换，右键开关磨砂幕布）"
+    }
+  },
+  "sqlite": {
+    "tab_title": "SQLite",
+    "open_database": "打开 SQLite 数据库",
+    "empty_session": "当前标签页未加载 SQLite 数据库。",
+    "mode": {
+      "readonly": "只读",
+      "readwrite": "可读写",
+      "switched_readonly": "已切换为只读保护模式。",
+      "switched_readwrite": "已切换为可读写模式。"
+    },
+    "toolbar": {
+      "sql": "SQL"
+    },
+    "pragma": {
+      "title": "SQLite 数据库信息"
+    },
+    "tree": {
+      "filter_placeholder": "过滤表、视图、索引…",
+      "tables": "数据表",
+      "views": "视图",
+      "indexes": "索引",
+      "triggers": "触发器"
+    },
+    "table": {
+      "data": "数据",
+      "structure": "结构",
+      "where_placeholder": "例如 status = 'active'",
+      "apply_filter": "筛选",
+      "empty": "暂无数据"
+    },
+    "structure": {
+      "columns": "列定义",
+      "foreign_keys": "外键",
+      "copy_ddl": "复制 DDL"
+    },
+    "edits": {
+      "delete_row": "标记/取消删除行",
+      "pending_count": "{{count}} 处未提交变更",
+      "preview_sql": "预览 SQL",
+      "discard": "放弃",
+      "commit": "提交",
+      "committed": "已提交 {{count}} 处变更。",
+      "insert_row": "插入行",
+      "stage_insert": "暂存插入",
+      "insert_empty_error": "请至少填写一列数据后再插入新行"
+    },
+    "query": {
+      "run": "运行",
+      "explain": "执行计划",
+      "history": "历史",
+      "result": "结果",
+      "messages": "消息",
+      "explain_plan": "查询计划",
+      "empty_result": "运行 SQL 查询以查看结果。",
+      "empty_plan": "点击「执行计划」查看 SQLite 查询计划。"
+    },
+    "inspector": {
+      "title": "值检查器",
+      "empty": "点击任意单元格查看完整内容。",
+      "edit_value": "编辑单元格（暂存到事务）",
+      "edit_placeholder": "输入新值…",
+      "stage_edit": "暂存修改"
+    },
+    "notify": {
+      "copied": "已复制单元格内容。",
+      "ddl_copied": "已复制 DDL。",
+      "exported": "已导出 SQLite 数据",
+      "downloading_remote": "正在下载 {{name}} 并在 SQLite 工作台打开…"
+    },
+    "grid": {
+      "counts": "网格",
+      "selected": "已选 {{count}} 格"
+    },
+    "library": {
+      "button": "数据库",
+      "title": "SQLite 数据库",
+      "open_existing": "打开文件…",
+      "create_new": "新建数据库…",
+      "empty": "暂无收藏或最近打开的 SQLite 数据库"
+    },
+    "form": {
+      "title": "SQLite 数据库",
+      "description": "将本地 SQLite 数据库文件保存为正式连接，并在内置工作台中打开浏览与查询。",
+      "database_path": "数据库文件",
+      "path_placeholder": "/path/to/database.db",
+      "path_required": "请选择或输入 SQLite 数据库文件路径",
+      "read_only_label": "默认以只读模式打开",
+      "read_only_hint": "防止误写入，打开后可在工作台顶栏随时切换为读写模式。"
     }
   }
 }

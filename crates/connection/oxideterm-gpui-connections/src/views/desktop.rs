@@ -109,6 +109,8 @@ pub enum ConnectionsWindowRequest {
     SubmitForm(NewConnectionSubmitAction),
     TestForm(SshConnectionIntent),
     OpenTunnel,
+    BrowseSqliteFile,
+    CreateSqliteFile,
     LeaveTunnel,
     CloseTunnel,
     SaveTunnel {
@@ -178,6 +180,8 @@ pub(super) fn form_dispatch(dispatch: &ConnectionsDispatch) -> FormDispatch {
             FormAction::CloseForm => ConnectionsWindowRequest::CloseForm,
             FormAction::SubmitForm(a) => ConnectionsWindowRequest::SubmitForm(a),
             FormAction::OpenTunnel => ConnectionsWindowRequest::OpenTunnel,
+            FormAction::BrowseSqliteFile => ConnectionsWindowRequest::BrowseSqliteFile,
+            FormAction::CreateSqliteFile => ConnectionsWindowRequest::CreateSqliteFile,
             FormAction::LeaveTunnel => ConnectionsWindowRequest::LeaveTunnel,
             FormAction::CloseTunnel => ConnectionsWindowRequest::CloseTunnel,
             FormAction::SaveTunnel { start } => ConnectionsWindowRequest::SaveTunnel { start },

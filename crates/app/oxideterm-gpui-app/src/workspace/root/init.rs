@@ -1121,6 +1121,17 @@ impl WorkspaceApp {
             state: knowledge_state,
             view: knowledge_view,
         };
+        let sqlite = sqlite::SqliteWorkbenchHandle::new(
+            settings_store.path().with_file_name("sqlite-library.json"),
+            tokens,
+            i18n.clone(),
+            oxideterm_gpui_settings_view::components::settings_mono_font_family(
+                settings_store.settings(),
+            )
+            .into(),
+            window.window_handle(),
+            cx,
+        );
         let mut make_strip = |right: bool| {
             let host = cx.weak_entity();
             let request_host = host.clone();
@@ -1362,6 +1373,7 @@ impl WorkspaceApp {
             ide_workspace,
             _ide_workspace_subscription: ide_workspace_subscription,
             knowledge_workspace,
+            sqlite,
             sftp_view,
             sftp_pages: HashMap::new(),
             sftp_dispatch_surface: Rc::new(Cell::new(None)),

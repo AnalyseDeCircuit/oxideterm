@@ -1055,6 +1055,34 @@ impl TextEditorView {
         self.replace_selection_ranges(self.cursor.selection().range(), text, cx);
     }
 
+    /// Replaces a specific byte range through the editor's normal transaction,
+    /// undo/redo, syntax highlighting, and cursor update path.
+    pub fn replace_range_external(
+        &mut self,
+        start: usize,
+        end: usize,
+        text: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.read_only {
+            return;
+        }
+        let len = self.buffer.len();
+        let start = start.min(len);
+        let end = end.min(len).max(start);
+        let text = text.into();
+        let text = if self.preserve_line_endings {
+            text
+        } else {
+            normalize_editor_text(text)
+        };
+        self.replace_selection_ranges(
+            TextRange::new(BufferOffset(start), BufferOffset(end)),
+            text,
+            cx,
+        );
+    }
+
     /// Exposes undo to embedding surfaces without bypassing editor history bookkeeping.
     pub fn undo_external(&mut self, cx: &mut Context<Self>) {
         self.undo(cx);

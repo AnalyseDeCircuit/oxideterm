@@ -16,6 +16,7 @@ pub struct ConnectionSubmission {
 pub enum ConnectionSubmissionEffect {
     Ftp,
     LocalTerminal(LocalFormSubmission),
+    Sqlite(SqliteFormSubmission),
     Console(ConsoleFormOpen),
     Ble(BleOpenRequest),
     Container(crate::submission::ContainerOpenRequest),
@@ -78,6 +79,37 @@ fn effect(effect: ConnectionSubmissionEffect) -> ConnectionSubmission {
     }
 }
 
+pub struct SqliteFormSubmission {
+    request: oxideterm_connections::SaveSqliteProfileRequest,
+    save: bool,
+    pub launch: bool,
+}
+
+impl SqliteFormSubmission {
+    pub fn profile_id(&self) -> Option<&str> {
+        self.request.id.as_deref()
+    }
+
+    pub fn path(&self) -> &str {
+        &self.request.path
+    }
+
+    pub fn read_only(&self) -> bool {
+        self.request.read_only
+    }
+
+    pub fn display_name(&self) -> String {
+        if !self.request.name.is_empty() {
+            return self.request.name.clone();
+        }
+        std::path::Path::new(&self.request.path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("SQLite")
+            .to_string()
+    }
+}
+
 pub struct LocalFormSubmission {
     request: oxideterm_connections::SaveLocalTerminalProfileRequest,
     save: bool,
@@ -119,6 +151,66 @@ impl LocalFormSubmission {
 }
 
 impl ConnectionFlowEntity {
+    fn prepare_sqlite_form(
+        &mut self,
+        action: NewConnectionSubmitAction,
+        i18n: &I18n,
+        cx: &mut Context<Self>,
+    ) -> Option<SqliteFormSubmission> {
+        let form = self.form.form.as_ref()?;
+        let save = action != NewConnectionSubmitAction::Connect;
+        let path = form.sqlite_path.trim();
+        if path.is_empty() {
+            self.set_local_form_error(i18n.t("sqlite.form.path_required"), cx);
+            return None;
+        }
+        let fallback_name = std::path::Path::new(path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("SQLite")
+            .to_string();
+        let name = if form.name.trim().is_empty() {
+            fallback_name
+        } else {
+            form.name.trim().to_owned()
+        };
+        Some(SqliteFormSubmission {
+            request: oxideterm_connections::SaveSqliteProfileRequest {
+                id: form.sqlite_profile_id.clone(),
+                name,
+                group: (!connection_group_is_ungrouped(&form.group, i18n))
+                    .then(|| form.group.trim().to_owned()),
+                path: path.to_owned(),
+                read_only: form.sqlite_read_only,
+                icon: (!form.icon.is_empty()).then(|| form.icon.clone()),
+                color: (!form.color.is_empty()).then(|| form.color.clone()),
+                icon_background_color: (!form.icon_background_color.is_empty())
+                    .then(|| form.icon_background_color.clone()),
+                notes: (!form.notes.trim().is_empty()).then(|| form.notes.trim().to_owned()),
+                tags: Vec::new(),
+            },
+            save,
+            launch: action != NewConnectionSubmitAction::Save,
+        })
+    }
+
+    pub fn persist_sqlite_form(
+        &mut self,
+        plan: SqliteFormSubmission,
+        store: &mut ConnectionStore,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<Option<String>> {
+        if !plan.save {
+            return Ok(None);
+        }
+        let profile = store.upsert_sqlite_profile(plan.request)?;
+        if let Some(form) = self.form.form.as_mut() {
+            form.sqlite_profile_id = Some(profile.id.clone());
+            cx.notify();
+        }
+        Ok(Some(profile.id))
+    }
+
     fn prepare_local_form(
         &mut self,
         action: NewConnectionSubmitAction,
@@ -236,6 +328,7 @@ impl ConnectionFlowEntity {
             FormSubmission::LocalTerminal => {
                 effect(LocalTerminal(self.prepare_local_form(action, i18n, cx)?))
             }
+            FormSubmission::Sqlite => effect(Sqlite(self.prepare_sqlite_form(action, i18n, cx)?)),
             FormSubmission::Serial => self
                 .submit_serial(store, i18n, action, cx)?
                 .into_effect(|open| Console(ConsoleFormOpen::Serial(open))),

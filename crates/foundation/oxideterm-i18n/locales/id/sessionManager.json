@@ -374,6 +374,11 @@
       "container_not_found": "Tidak ada kontainer yang cocok dengan nama tersimpan; mungkin sudah dihapus atau diubah namanya.",
       "confirm_delete": "Hapus profil kontainer \"{{name}}\"?",
       "delete_failed": "Gagal menghapus profil kontainer"
+    },
+    "sqlite_profiles": {
+      "delete": "Hapus Koneksi SQLite",
+      "delete_failed": "Gagal menghapus koneksi SQLite",
+      "confirm_delete": "Hapus koneksi SQLite \"{{name}}\"? File database di disk tidak akan dihapus."
     }
   }
 }

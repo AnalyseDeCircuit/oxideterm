@@ -1,0 +1,283 @@
+// Copyright (C) 2026 AnalyseDeCircuit
+// SPDX-License-Identifier: GPL-3.0-only
+
+use rusqlite::types::ValueRef;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+/// Typed SQLite value preserving exact storage class without lossy JSON coercion.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum SqliteValue {
+    Null,
+    Integer(i64),
+    Real(f64),
+    Text(String),
+    Blob(Vec<u8>),
+}
+
+impl SqliteValue {
+    pub fn from_value_ref(value: ValueRef<'_>) -> Self {
+        match value {
+            ValueRef::Null => Self::Null,
+            ValueRef::Integer(v) => Self::Integer(v),
+            ValueRef::Real(v) => Self::Real(v),
+            ValueRef::Text(bytes) => Self::Text(String::from_utf8_lossy(bytes).into_owned()),
+            ValueRef::Blob(bytes) => Self::Blob(bytes.to_vec()),
+        }
+    }
+
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Self::Null => "NULL",
+            Self::Integer(_) => "INTEGER",
+            Self::Real(_) => "REAL",
+            Self::Text(text) if looks_like_json(text) => "JSON",
+            Self::Text(_) => "TEXT",
+            Self::Blob(_) => "BLOB",
+        }
+    }
+
+    pub fn byte_len(&self) -> usize {
+        match self {
+            Self::Null => 0,
+            Self::Integer(_) | Self::Real(_) => 8,
+            Self::Text(text) => text.len(),
+            Self::Blob(bytes) => bytes.len(),
+        }
+    }
+
+    pub fn display_raw(&self) -> String {
+        match self {
+            Self::Null => "NULL".to_string(),
+            Self::Integer(v) => v.to_string(),
+            Self::Real(v) => v.to_string(),
+            Self::Text(text) => text.clone(),
+            Self::Blob(bytes) => format_bytes_hex(bytes),
+        }
+    }
+
+    pub fn sql_literal(&self) -> String {
+        match self {
+            Self::Null => "NULL".to_string(),
+            Self::Integer(v) => v.to_string(),
+            Self::Real(v) => {
+                if v.is_finite() {
+                    v.to_string()
+                } else {
+                    "NULL".to_string()
+                }
+            }
+            Self::Text(text) => format!("'{}'", text.replace('\'', "''")),
+            Self::Blob(bytes) => {
+                let mut out = String::with_capacity(bytes.len() * 2 + 3);
+                out.push_str("X'");
+                for byte in bytes {
+                    use std::fmt::Write;
+                    let _ = write!(&mut out, "{byte:02X}");
+                }
+                out.push('\'');
+                out
+            }
+        }
+    }
+}
+
+pub fn looks_like_json(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.len() < 2 {
+        return false;
+    }
+    let starts_json = (trimmed.starts_with('{') && trimmed.ends_with('}'))
+        || (trimmed.starts_with('[') && trimmed.ends_with(']'));
+    starts_json && serde_json::from_str::<serde_json::Value>(trimmed).is_ok()
+}
+
+pub fn format_value_pretty_json(value: &SqliteValue) -> String {
+    match value {
+        SqliteValue::Text(text) => serde_json::from_str::<serde_json::Value>(text.trim())
+            .and_then(|parsed| serde_json::to_string_pretty(&parsed))
+            .unwrap_or_else(|_| text.clone()),
+        other => other.display_raw(),
+    }
+}
+
+pub fn format_value_hex(value: &SqliteValue) -> String {
+    match value {
+        SqliteValue::Null => "NULL".to_string(),
+        SqliteValue::Blob(bytes) => format_bytes_hex(bytes),
+        SqliteValue::Text(text) => format_bytes_hex(text.as_bytes()),
+        SqliteValue::Integer(v) => format_bytes_hex(&v.to_be_bytes()),
+        SqliteValue::Real(v) => format_bytes_hex(&v.to_be_bytes()),
+    }
+}
+
+fn format_bytes_hex(bytes: &[u8]) -> String {
+    const MAX_HEX_BYTES: usize = 64 * 1024;
+    let slice = &bytes[..bytes.len().min(MAX_HEX_BYTES)];
+    let mut out = String::new();
+    for (row_idx, chunk) in slice.chunks(16).enumerate() {
+        use std::fmt::Write;
+        if row_idx > 0 {
+            out.push('\n');
+        }
+        let _ = write!(&mut out, "{:06X}  ", row_idx * 16);
+        for (i, byte) in chunk.iter().enumerate() {
+            let _ = write!(&mut out, "{byte:02X} ");
+            if i == 7 {
+                out.push(' ');
+            }
+        }
+        for i in chunk.len()..16 {
+            out.push_str("   ");
+            if i == 7 {
+                out.push(' ');
+            }
+        }
+        out.push(' ');
+        for &byte in chunk {
+            let ch = if (0x20..=0x7E).contains(&byte) {
+                byte as char
+            } else {
+                '.'
+            };
+            out.push(ch);
+        }
+    }
+    if bytes.len() > MAX_HEX_BYTES {
+        use std::fmt::Write;
+        let _ = write!(
+            &mut out,
+            "\n… ({} more bytes omitted)",
+            bytes.len() - MAX_HEX_BYTES
+        );
+    }
+    out
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SqliteObjectKind {
+    Table,
+    View,
+    Index,
+    Trigger,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SqliteObjectEntry {
+    pub kind: SqliteObjectKind,
+    pub name: String,
+    pub table_name: Option<String>,
+    pub row_count: Option<u64>,
+    pub columns: Vec<SqliteColumnInfo>,
+    pub ddl: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SqliteColumnInfo {
+    pub cid: i64,
+    pub name: String,
+    pub data_type: String,
+    pub not_null: bool,
+    pub default_value: Option<String>,
+    pub primary_key: i64,
+    pub foreign_key: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SqliteIndexInfo {
+    pub name: String,
+    pub unique: bool,
+    pub origin: String,
+    pub columns: Vec<String>,
+    pub partial: bool,
+    pub ddl: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SqliteForeignKeyInfo {
+    pub id: i64,
+    pub from_column: String,
+    pub to_table: String,
+    pub to_column: String,
+    pub on_update: String,
+    pub on_delete: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SqliteTableStructure {
+    pub name: String,
+    pub is_view: bool,
+    pub has_rowid: bool,
+    pub row_count: u64,
+    pub columns: Vec<SqliteColumnInfo>,
+    pub indexes: Vec<SqliteIndexInfo>,
+    pub foreign_keys: Vec<SqliteForeignKeyInfo>,
+    pub ddl: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SqliteSchemaOverview {
+    pub tables: Vec<SqliteObjectEntry>,
+    pub views: Vec<SqliteObjectEntry>,
+    pub indexes: Vec<SqliteObjectEntry>,
+    pub triggers: Vec<SqliteObjectEntry>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SqlitePragmaInfo {
+    pub path: PathBuf,
+    pub file_size_bytes: u64,
+    pub sqlite_version: String,
+    pub journal_mode: String,
+    pub foreign_keys: bool,
+    pub page_size: i64,
+    pub page_count: i64,
+    pub encoding: String,
+    pub schema_version: i64,
+    pub busy_timeout_ms: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SqliteSortDirection {
+    Asc,
+    Desc,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SqliteTableBrowseRequest {
+    pub table: String,
+    pub where_clause: Option<String>,
+    pub sort_column: Option<String>,
+    pub sort_direction: SqliteSortDirection,
+    pub limit: usize,
+    pub offset: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SqliteResultSet {
+    pub columns: Vec<String>,
+    pub column_types: Vec<Option<String>>,
+    pub rows: Vec<Vec<SqliteValue>>,
+    /// When browsing a table with an implicit or explicit rowid, stores each row's `_rowid_`
+    /// so inline cell edits and deletes target the exact row safely.
+    pub rowids: Vec<Option<i64>>,
+    pub total_rows: Option<u64>,
+    pub duration_ms: f64,
+    pub truncated: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SqliteExplainRow {
+    pub id: i64,
+    pub parent: i64,
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SqliteQueryOutcome {
+    pub result_set: Option<SqliteResultSet>,
+    pub rows_affected: usize,
+    pub statements_executed: usize,
+    pub duration_ms: f64,
+    pub message: String,
+}

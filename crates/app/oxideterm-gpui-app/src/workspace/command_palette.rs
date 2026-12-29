@@ -553,6 +553,8 @@ impl WorkspaceApp {
             PaletteAction::OpenTopology => self.open_topology_tab(window, cx),
             PaletteAction::OpenPluginManager => self.open_plugin_manager_tab(window, cx),
             PaletteAction::OpenCloudSync => self.open_cloud_sync_tab(window, cx),
+            PaletteAction::OpenSqliteWorkbench => self.open_sqlite_file_picker(window, cx),
+            PaletteAction::CreateSqliteDatabase => self.create_sqlite_database_picker(window, cx),
             PaletteAction::ManageTerminalTriggers => {
                 self.open_terminal_trigger_settings(window, cx)
             }

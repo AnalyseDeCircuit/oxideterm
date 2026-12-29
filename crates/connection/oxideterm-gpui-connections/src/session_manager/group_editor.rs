@@ -152,6 +152,7 @@ impl SessionManagerState {
             Row::Connection(id) => name.map(|name| Confirm::Single { id, name }),
             Row::Serial(id) => name.map(|name| Confirm::SerialProfile { id, name }),
             Row::Container(id) => name.map(|name| Confirm::ContainerProfile { id, name }),
+            Row::Sqlite(id) => name.map(|name| Confirm::SqliteProfile { id, name }),
             Row::Ble(id) => name.map(|name| Confirm::BleProfile { id, name }),
             Row::LocalTerminal(id) => name.map(|name| Confirm::LocalTerminalProfile { id, name }),
             Row::Telnet(id) => name.map(|name| Confirm::TelnetProfile { id, name }),
@@ -218,6 +219,7 @@ impl SessionManagerState {
             Confirm::Single { id, .. } => SessionManagerSelectionTarget::Connection(id),
             Confirm::SerialProfile { id, .. } => SessionManagerSelectionTarget::Serial(id),
             Confirm::ContainerProfile { id, .. } => SessionManagerSelectionTarget::Container(id),
+            Confirm::SqliteProfile { id, .. } => SessionManagerSelectionTarget::Sqlite(id),
             Confirm::BleProfile { id, .. } => SessionManagerSelectionTarget::Ble(id),
             Confirm::LocalTerminalProfile { id, .. } => {
                 SessionManagerSelectionTarget::LocalTerminal(id)

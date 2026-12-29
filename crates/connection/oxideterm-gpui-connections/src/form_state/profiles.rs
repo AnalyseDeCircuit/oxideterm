@@ -394,6 +394,31 @@ fn saved_et_tunnel_endpoint(endpoint: oxideterm_et::EtTunnelEndpoint) -> SavedEt
 }
 
 #[cfg(not(target_family = "wasm"))]
+pub fn form_from_sqlite_profile(
+    profile: &oxideterm_connections::SqliteProfile,
+    ungrouped_label: String,
+    duplicate: bool,
+) -> NewConnectionForm {
+    let mut form = NewConnectionForm::default();
+    form.transport = NewConnectionTransport::Sqlite;
+    form.sqlite_profile_id = (!duplicate).then(|| profile.id.clone());
+    form.name = if duplicate {
+        format!("{} (Copy)", profile.name)
+    } else {
+        profile.name.clone()
+    };
+    form.group = profile.group.clone().unwrap_or(ungrouped_label);
+    form.sqlite_path = profile.path.clone();
+    form.sqlite_read_only = profile.read_only;
+    form.notes = profile.notes.clone().unwrap_or_default();
+    form.icon = profile.icon.clone().unwrap_or_default();
+    form.color = profile.color.clone().unwrap_or_default();
+    form.icon_background_color = profile.icon_background_color.clone().unwrap_or_default();
+    form.focused_field = NewConnectionField::SqlitePath;
+    form
+}
+
+#[cfg(not(target_family = "wasm"))]
 pub fn form_from_serial_profile(
     profile: &SerialProfile,
     ungrouped_label: String,

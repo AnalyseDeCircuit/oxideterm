@@ -123,6 +123,9 @@ pub fn session_manager_row_menu_selection_target(
         SessionManagerRowActionTarget::RemoteDesktop(id) => {
             Some(SessionManagerSelectionTarget::RemoteDesktop(id.clone()))
         }
+        SessionManagerRowActionTarget::Sqlite(id) => {
+            Some(SessionManagerSelectionTarget::Sqlite(id.clone()))
+        }
         SessionManagerRowActionTarget::SshConfig(_)
         | SessionManagerRowActionTarget::DiscoverySource(_)
         | SessionManagerRowActionTarget::Discovery(_)

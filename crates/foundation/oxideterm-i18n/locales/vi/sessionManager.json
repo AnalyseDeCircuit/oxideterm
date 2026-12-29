@@ -374,6 +374,11 @@
       "container_not_found": "Không có container nào khớp với tên đã lưu; nó có thể đã bị xóa hoặc đổi tên.",
       "confirm_delete": "Xóa hồ sơ container \"{{name}}\"?",
       "delete_failed": "Xóa hồ sơ container thất bại"
+    },
+    "sqlite_profiles": {
+      "delete": "Xóa kết nối SQLite",
+      "delete_failed": "Không thể xóa kết nối SQLite",
+      "confirm_delete": "Xóa kết nối SQLite \"{{name}}\"? Tệp cơ sở dữ liệu trên đĩa sẽ không bị xóa."
     }
   }
 }

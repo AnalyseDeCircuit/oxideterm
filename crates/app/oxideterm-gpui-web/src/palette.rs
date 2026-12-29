@@ -252,6 +252,7 @@ fn tab_detail_key(kind: &TabKind) -> &'static str {
         TabKind::Plugin { .. } => "sidebar.panels.plugins",
         TabKind::CloudSync => "plugin.cloud_sync.panel_title",
         TabKind::Knowledge => "sidebar.panels.knowledge",
+        TabKind::Sqlite => "sqlite.tab_title",
         TabKind::RemoteDesktop => "settings_view.terminal.bg_tab_remote_desktop",
         TabKind::Forwards => "sidebar.panels.forwarding",
         TabKind::Sftp => "sidebar.panels.sftp",

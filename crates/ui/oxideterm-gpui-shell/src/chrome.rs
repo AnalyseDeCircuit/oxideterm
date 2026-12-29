@@ -198,6 +198,7 @@ pub fn tab_icon(kind: &TabKind) -> LucideIcon {
         TabKind::PluginManager | TabKind::Plugin { .. } => LucideIcon::Puzzle,
         TabKind::CloudSync => LucideIcon::Cloud,
         TabKind::Knowledge => LucideIcon::BookOpen,
+        TabKind::Sqlite => LucideIcon::Database,
         TabKind::Settings => LucideIcon::Settings,
         TabKind::Onboarding => LucideIcon::Sparkles,
     }

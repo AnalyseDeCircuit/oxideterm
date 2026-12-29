@@ -174,6 +174,7 @@ pub enum SessionManagerDisplayItem<'a> {
     Et(&'a SavedEtProfile),
     StandaloneSftp(&'a oxideterm_connections::StandaloneSftpProfile),
     RemoteDesktop(&'a RemoteDesktopProfile),
+    Sqlite(&'a oxideterm_connections::SqliteProfile),
 }
 
 pub fn saved_catalog_profile_form(
@@ -186,7 +187,8 @@ pub fn saved_catalog_profile_form(
         configuration::form_from_standalone_sftp_profile,
         form_state::{
             form_from_container_profile, form_from_et_profile, form_from_mosh_profile,
-            form_from_remote_desktop_profile, form_from_serial_profile, form_from_telnet_profile,
+            form_from_remote_desktop_profile, form_from_serial_profile, form_from_sqlite_profile,
+            form_from_telnet_profile,
         },
     };
     use SessionManagerOpenTarget as Open;
@@ -215,6 +217,9 @@ pub fn saved_catalog_profile_form(
         }
         Open::RemoteDesktop(id) => {
             form_from_remote_desktop_profile(store.get_remote_desktop_profile(id)?, ungrouped())
+        }
+        Open::Sqlite(id) => {
+            form_from_sqlite_profile(store.get_sqlite_profile(id)?, ungrouped(), false)
         }
         _ => return None,
     })
@@ -353,6 +358,7 @@ impl SessionManagerDisplayItem<'_> {
             Self::Et(profile) => &profile.id,
             Self::StandaloneSftp(profile) => &profile.id,
             Self::RemoteDesktop(profile) => &profile.id,
+            Self::Sqlite(profile) => &profile.id,
         }
     }
 
@@ -390,6 +396,9 @@ impl SessionManagerDisplayItem<'_> {
             Self::RemoteDesktop(profile) => Some(SessionManagerSelectionTarget::RemoteDesktop(
                 profile.id.clone(),
             )),
+            Self::Sqlite(profile) => {
+                Some(SessionManagerSelectionTarget::Sqlite(profile.id.clone()))
+            }
             Self::SshConfig(_) => None,
             Self::Discovery(_) => None,
         }
@@ -428,6 +437,9 @@ impl SessionManagerDisplayItem<'_> {
             Self::RemoteDesktop(profile) => Some(SessionManagerRowActionTarget::RemoteDesktop(
                 profile.id.clone(),
             )),
+            Self::Sqlite(profile) => {
+                Some(SessionManagerRowActionTarget::Sqlite(profile.id.clone()))
+            }
             Self::SshConfig(host) => {
                 Some(SessionManagerRowActionTarget::SshConfig(host.alias.clone()))
             }
@@ -460,6 +472,7 @@ impl SessionManagerDisplayItem<'_> {
             Self::RemoteDesktop(profile) => {
                 SessionManagerOpenTarget::RemoteDesktop(profile.id.clone())
             }
+            Self::Sqlite(profile) => SessionManagerOpenTarget::Sqlite(profile.id.clone()),
         }
     }
 
@@ -480,6 +493,7 @@ impl SessionManagerDisplayItem<'_> {
             Self::Et(profile) => &profile.name,
             Self::StandaloneSftp(profile) => &profile.name,
             Self::RemoteDesktop(profile) => &profile.name,
+            Self::Sqlite(profile) => &profile.name,
         }
     }
 
@@ -500,6 +514,7 @@ impl SessionManagerDisplayItem<'_> {
             Self::Et(profile) => profile.group.as_deref(),
             Self::StandaloneSftp(profile) => profile.group.as_deref(),
             Self::RemoteDesktop(profile) => profile.group.as_deref(),
+            Self::Sqlite(profile) => profile.group.as_deref(),
         }
     }
 
@@ -520,6 +535,7 @@ impl SessionManagerDisplayItem<'_> {
             Self::Et(profile) => profile.last_used_at.map(|time| time.to_rfc3339()),
             Self::StandaloneSftp(profile) => profile.last_used_at.map(|time| time.to_rfc3339()),
             Self::RemoteDesktop(profile) => profile.last_used_at.map(|time| time.to_rfc3339()),
+            Self::Sqlite(profile) => profile.last_used_at.map(|time| time.to_rfc3339()),
         }
     }
 
@@ -544,6 +560,7 @@ impl SessionManagerDisplayItem<'_> {
             Self::Et(profile) => &profile.host,
             Self::StandaloneSftp(profile) => &profile.host,
             Self::RemoteDesktop(profile) => &profile.host,
+            Self::Sqlite(profile) => &profile.path,
         }
     }
 
@@ -564,6 +581,7 @@ impl SessionManagerDisplayItem<'_> {
             Self::Et(profile) => u32::from(profile.ssh_port),
             Self::StandaloneSftp(profile) => u32::from(profile.port),
             Self::RemoteDesktop(profile) => u32::from(profile.port),
+            Self::Sqlite(_) => 0,
         }
     }
 
@@ -574,7 +592,11 @@ impl SessionManagerDisplayItem<'_> {
             Self::Connection(connection) => &connection.username,
             Self::SshConfig(host) => host.user.as_deref().unwrap_or_default(),
             Self::Discovery(_) => "",
-            Self::Serial(_) | Self::Container(_) | Self::Ble(_) | Self::Telnet(_) => "",
+            Self::Serial(_)
+            | Self::Container(_)
+            | Self::Ble(_)
+            | Self::Telnet(_)
+            | Self::Sqlite(_) => "",
             Self::LocalTerminal(_) => "",
             Self::Ftp(profile) => &profile.username,
             Self::Mosh(profile) => &profile.username,
@@ -601,6 +623,7 @@ impl SessionManagerDisplayItem<'_> {
             Self::Et(_) => "et".to_string(),
             Self::StandaloneSftp(profile) => auth_label(profile.auth.auth_type()).to_lowercase(),
             Self::RemoteDesktop(profile) => profile.protocol.provider_id().to_string(),
+            Self::Sqlite(_) => "sqlite".to_string(),
         }
     }
 
@@ -633,6 +656,11 @@ impl SessionManagerDisplayItem<'_> {
             Self::Container(profile) => Some(match &profile.engine {
                 oxideterm_docker::EngineTarget::DockerSocket { .. } => "DOCKER".to_owned(),
                 oxideterm_docker::EngineTarget::Kube { .. } => "KUBE".to_owned(),
+            }),
+            Self::Sqlite(profile) => Some(if profile.read_only {
+                "SQLITE · RO".to_owned()
+            } else {
+                "SQLITE".to_owned()
             }),
         }
     }
@@ -716,6 +744,7 @@ impl SessionManagerDisplayItem<'_> {
                 }
                 _ => format!("{}:{}", profile.host, profile.port),
             },
+            Self::Sqlite(profile) => profile.path.clone(),
         }
     }
 
@@ -862,6 +891,12 @@ impl SessionManagerDisplayItem<'_> {
                 profile.port,
                 profile.group.as_deref().unwrap_or_default()
             ),
+            Self::Sqlite(profile) => format!(
+                "{}\n{}\n{}\nsqlite database",
+                profile.name,
+                profile.path,
+                profile.group.as_deref().unwrap_or_default()
+            ),
         }
     }
 
@@ -903,6 +938,8 @@ impl SessionManagerDisplayItem<'_> {
                 session_icons::session_icon_from_id(profile.icon.as_deref())
                     .unwrap_or(LucideIcon::Monitor.into())
             }
+            Self::Sqlite(profile) => session_icons::session_icon_from_id(profile.icon.as_deref())
+                .unwrap_or(LucideIcon::Database.into()),
         }
     }
 
@@ -921,6 +958,7 @@ impl SessionManagerDisplayItem<'_> {
             Self::Et(profile) => profile.color.as_deref(),
             Self::StandaloneSftp(profile) => profile.color.as_deref(),
             Self::RemoteDesktop(profile) => profile.color.as_deref(),
+            Self::Sqlite(profile) => profile.color.as_deref(),
             Self::SshConfig(_) => None,
             Self::Discovery(_) => None,
         }
@@ -941,6 +979,7 @@ impl SessionManagerDisplayItem<'_> {
             Self::Et(profile) => profile.icon_background_color.as_deref(),
             Self::StandaloneSftp(profile) => profile.icon_background_color.as_deref(),
             Self::RemoteDesktop(profile) => profile.icon_background_color.as_deref(),
+            Self::Sqlite(profile) => profile.icon_background_color.as_deref(),
             Self::SshConfig(_) => None,
             Self::Discovery(_) => None,
         }
@@ -1003,6 +1042,12 @@ pub(super) fn saved_profiles(
                 .container_profiles()
                 .iter()
                 .map(SessionManagerDisplayItem::Container),
+        )
+        .chain(
+            store
+                .sqlite_profiles()
+                .iter()
+                .map(SessionManagerDisplayItem::Sqlite),
         )
         .chain(
             store

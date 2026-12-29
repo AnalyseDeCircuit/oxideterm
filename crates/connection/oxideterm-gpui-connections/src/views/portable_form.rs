@@ -377,6 +377,8 @@ impl PortableConnectionFormView {
                 TestForm { .. }
                     | RevealSavedPassword
                     | OpenTunnel
+                    | BrowseSqliteFile
+                    | CreateSqliteFile
                     | SaveTunnel { .. }
                     | OpenPluginForm { .. }
                     | LeavePluginForm
@@ -456,6 +458,7 @@ impl PortableConnectionFormView {
                 }
             }
             CloseForm | CloseTunnel => cx.emit(Event::Cancel),
+            BrowseSqliteFile | CreateSqliteFile => {}
             OpenTunnel => {
                 self.input.clear();
                 let mut draft = self.fresh_form(cx);
@@ -596,6 +599,7 @@ impl PortableConnectionFormView {
                             || f.ftp_profile_id.is_some()
                             || f.standalone_sftp_profile_id.is_some()
                             || f.local_profile_id.is_some()
+                            || f.sqlite_profile_id.is_some()
                     })
                 {
                     PortableConnectionFormEvent::Save

@@ -122,6 +122,7 @@ pub fn current_connection_field_mut(form: &mut NewConnectionForm) -> &mut String
     match form.focused_field {
         NewConnectionField::Name => &mut form.name,
         NewConnectionField::LocalCwd => &mut form.local_cwd,
+        NewConnectionField::SqlitePath => &mut form.sqlite_path,
         NewConnectionField::Host => &mut form.host,
         NewConnectionField::TunnelTargetHost => &mut form.tunnel_target_host,
         NewConnectionField::TunnelTargetPort => &mut form.tunnel_target_port,
@@ -341,6 +342,7 @@ pub fn current_connection_field(form: &NewConnectionForm) -> &str {
     match form.focused_field {
         NewConnectionField::Name => &form.name,
         NewConnectionField::LocalCwd => &form.local_cwd,
+        NewConnectionField::SqlitePath => &form.sqlite_path,
         NewConnectionField::Host => &form.host,
         NewConnectionField::TunnelTargetHost => &form.tunnel_target_host,
         NewConnectionField::TunnelTargetPort => &form.tunnel_target_port,

@@ -87,6 +87,7 @@ fn start_app_quit(cx: &mut App) {
                     .read(cx)
                     .connections
                     .has_unsaved_or_busy_sessions()
+                || ws.sqlite.entity.read(cx).has_unsaved_changes()
         })
     });
     let task = cx.spawn(async move |cx| {

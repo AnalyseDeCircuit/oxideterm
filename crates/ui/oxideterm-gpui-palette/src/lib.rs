@@ -72,6 +72,8 @@ pub enum PaletteAction {
     OpenTopology,
     OpenPluginManager,
     OpenCloudSync,
+    OpenSqliteWorkbench,
+    CreateSqliteDatabase,
     ManageTerminalTriggers,
     ReloadWindow,
     CloseTab,

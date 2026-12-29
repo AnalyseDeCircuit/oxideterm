@@ -394,6 +394,11 @@
       "container_not_found": "Żaden kontener nie pasuje do zapisanej nazwy; mógł zostać usunięty lub przemianowany.",
       "confirm_delete": "Usunąć profil kontenera „{{name}}”?",
       "delete_failed": "Nie udało się usunąć profilu kontenera"
+    },
+    "sqlite_profiles": {
+      "delete": "Usuń połączenie SQLite",
+      "delete_failed": "Nie udało się usunąć połączenia SQLite",
+      "confirm_delete": "Usunąć połączenie SQLite „{{name}}”? Plik bazy danych na dysku nie zostanie usunięty."
     }
   }
 }

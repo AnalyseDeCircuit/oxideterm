@@ -546,6 +546,12 @@ impl WorkspaceApp {
                 self.start_new_connection_flow(intent, window, cx)
             }
             ConnectionsWindowRequest::OpenTunnel => self.open_ssh_tunnel_form(None, window, cx),
+            ConnectionsWindowRequest::BrowseSqliteFile => {
+                self.browse_sqlite_file_for_form(window, cx);
+            }
+            ConnectionsWindowRequest::CreateSqliteFile => {
+                self.create_sqlite_file_for_form(window, cx);
+            }
             ConnectionsWindowRequest::LeaveTunnel => self.open_new_connection_form(window, cx),
             ConnectionsWindowRequest::CloseTunnel => self.close_ssh_tunnel_form(window, cx),
             ConnectionsWindowRequest::SaveTunnel { start } => {

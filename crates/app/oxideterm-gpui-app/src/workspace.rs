@@ -34,6 +34,7 @@ mod onboarding;
 mod overlay;
 mod pane_tree;
 mod plugin_connections;
+mod sqlite;
 use oxideterm_gpui_plugins::plugin_entity;
 mod plugin_discovery;
 mod plugin_lifecycle;
@@ -567,6 +568,7 @@ pub(crate) struct WorkspaceApp {
     ide_workspace: Entity<ide::IdeWorkspaceEntity>,
     _ide_workspace_subscription: Subscription,
     knowledge_workspace: oxideterm_gpui_ai::knowledge::workspace::KnowledgeViews,
+    sqlite: sqlite::SqliteWorkbenchHandle,
     sftp_view: Entity<sftp::SftpWorkspaceEntity>,
     sftp_pages: HashMap<TabId, sftp::views::SftpPage>,
     sftp_dispatch_surface: Rc<Cell<Option<sftp::SftpSurfaceId>>>,

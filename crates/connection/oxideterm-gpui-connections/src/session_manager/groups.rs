@@ -243,6 +243,9 @@ pub(super) fn group_members<'a>(store: &'a ConnectionStore, group: &str) -> Vec<
     members!(store.container_profiles(), |p| GroupMember::Plain(
         Open::Container(p.id.clone())
     ));
+    members!(store.sqlite_profiles(), |p| GroupMember::Plain(
+        Open::Sqlite(p.id.clone())
+    ));
     targets
 }
 
@@ -505,6 +508,7 @@ impl CatalogGroups<'_> {
         let mut plugin_ids = Vec::new();
         let mut tunnel_ids = Vec::new();
         let mut container_profile_ids = Vec::new();
+        let mut sqlite_profile_ids = Vec::new();
         // Match by family and ID once. Missing targets and same-group drops are no-ops.
         macro_rules! selected_ids {
             ($kind:ident) => {
@@ -561,6 +565,7 @@ impl CatalogGroups<'_> {
             Container,
             container_profile_ids
         );
+        collect_moves!(self.store.sqlite_profiles(), Sqlite, sqlite_profile_ids);
         let selected = selected_ids!(Tunnel);
         for saved in &self.tunnels {
             if saved
@@ -584,7 +589,8 @@ impl CatalogGroups<'_> {
             || !mosh_profile_ids.is_empty()
             || !et_profile_ids.is_empty()
             || !standalone_sftp_profile_ids.is_empty()
-            || !remote_desktop_ids.is_empty();
+            || !remote_desktop_ids.is_empty()
+            || !sqlite_profile_ids.is_empty();
         if !has_group_changes {
             if interaction == SessionManagerMoveInteraction::BatchMenu {
                 self.manager.update(cx, |session_manager, cx| {
@@ -632,7 +638,17 @@ impl CatalogGroups<'_> {
                     });
                     return;
                 };
-                let count = count + container_count + tunnel_ids.len();
+                let sqlite_result = self
+                    .store
+                    .move_sqlite_profiles_to_group(&sqlite_profile_ids, group);
+                let Ok(sqlite_count) = sqlite_result else {
+                    let error = sqlite_result.unwrap_err().to_string();
+                    self.manager.update(cx, |session_manager, cx| {
+                        session_manager.set_status(Some(error), cx)
+                    });
+                    return;
+                };
+                let count = count + container_count + sqlite_count + tunnel_ids.len();
                 self.manager.update(cx, |session_manager, cx| {
                     match interaction {
                         SessionManagerMoveInteraction::BatchMenu => {

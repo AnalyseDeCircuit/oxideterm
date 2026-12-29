@@ -384,6 +384,11 @@
       "container_not_found": "Kein Container passt zum gespeicherten Namen; er wurde möglicherweise entfernt oder umbenannt.",
       "confirm_delete": "Container-Profil „{{name}}“ löschen?",
       "delete_failed": "Container-Profil konnte nicht gelöscht werden"
+    },
+    "sqlite_profiles": {
+      "delete": "SQLite-Verbindung löschen",
+      "delete_failed": "SQLite-Verbindung konnte nicht gelöscht werden",
+      "confirm_delete": "SQLite-Verbindung \"{{name}}\" löschen? Die Datenbankdatei auf der Festplatte bleibt erhalten."
     }
   }
 }

@@ -92,6 +92,7 @@ pub enum SftpBrowserRequest {
     Transfer(SftpPane, SftpTransferDirection),
     TreeDownload(SftpFileEntry),
     Preview(SftpPane, SftpFileEntry),
+    OpenInSqlite(SftpPane, SftpFileEntry),
     EditFile(SftpPane, SftpFileEntry),
     EditFileBuiltIn(SftpPane, SftpFileEntry),
     EditFileExternal(

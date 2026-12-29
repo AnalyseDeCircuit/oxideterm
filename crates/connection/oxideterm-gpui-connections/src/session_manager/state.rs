@@ -41,6 +41,7 @@ pub enum SessionManagerOpenTarget {
     Et(String),
     StandaloneSftp(String),
     RemoteDesktop(String),
+    Sqlite(String),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -207,6 +208,10 @@ pub enum SessionManagerDeleteConfirm {
         id: String,
         name: String,
     },
+    SqliteProfile {
+        id: String,
+        name: String,
+    },
     BleProfile {
         id: String,
         name: String,
@@ -258,6 +263,7 @@ pub enum SessionManagerSelectionTarget {
     Et(String),
     StandaloneSftp(String),
     RemoteDesktop(String),
+    Sqlite(String),
 }
 
 impl SessionManagerSelectionTarget {
@@ -277,6 +283,7 @@ impl SessionManagerSelectionTarget {
             Self::Et(id) => format!("et:{id}"),
             Self::StandaloneSftp(id) => format!("standalone_sftp:{id}"),
             Self::RemoteDesktop(id) => format!("remote_desktop:{id}"),
+            Self::Sqlite(id) => format!("sqlite:{id}"),
         }
     }
 }
@@ -342,6 +349,7 @@ pub enum SessionManagerRowActionTarget {
     Et(String),
     StandaloneSftp(String),
     RemoteDesktop(String),
+    Sqlite(String),
     DiscoverySource(String),
     GroupRoot,
     Group(String),
@@ -367,6 +375,7 @@ impl SessionManagerRowActionTarget {
             Self::Et(id) => Some(SessionManagerOpenTarget::Et(id.clone())),
             Self::StandaloneSftp(id) => Some(SessionManagerOpenTarget::StandaloneSftp(id.clone())),
             Self::RemoteDesktop(id) => Some(SessionManagerOpenTarget::RemoteDesktop(id.clone())),
+            Self::Sqlite(id) => Some(SessionManagerOpenTarget::Sqlite(id.clone())),
             Self::DiscoverySource(_) | Self::GroupRoot | Self::Group(_) => None,
         }
     }

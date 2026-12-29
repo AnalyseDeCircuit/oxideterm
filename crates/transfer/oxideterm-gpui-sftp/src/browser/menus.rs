@@ -258,6 +258,16 @@ impl SftpBrowserView {
                         );
                     let can_open_with =
                         !cfg!(target_family = "wasm") && is_sftp_remote && selected_count == 1;
+                    let is_sqlite_file = !cfg!(target_family = "wasm")
+                        && selected_count == 1
+                        && std::path::Path::new(&file.name)
+                            .extension()
+                            .and_then(|ext| ext.to_str())
+                            .is_some_and(|ext| {
+                                ["db", "sqlite", "sqlite3", "db3", "s3db", "sl3"]
+                                    .iter()
+                                    .any(|candidate| ext.eq_ignore_ascii_case(candidate))
+                            });
                     let open_with_menu = menu.clone();
                     menu_el
                         .child(self.render_sftp_context_menu_guarded_item(
@@ -279,6 +289,30 @@ impl SftpBrowserView {
                             },
                             cx,
                         ))
+                        .when(is_sqlite_file, |menu_el| {
+                            menu_el.child(self.render_sftp_context_menu_guarded_item(
+                                LucideIcon::Database,
+                                self.i18n.t("sftp.context.open_in_sqlite"),
+                                false,
+                                false,
+                                pane_loading,
+                                has_background,
+                                {
+                                    let file = file.clone();
+                                    move |this, _event, window, cx| {
+                                        this.send(
+                                            SftpBrowserRequest::OpenInSqlite(
+                                                menu.pane,
+                                                file.clone(),
+                                            ),
+                                            Some(window),
+                                            cx,
+                                        );
+                                    }
+                                },
+                                cx,
+                            ))
+                        })
                         .when(selected_count == 1, |menu_el| {
                             menu_el.child(self.render_sftp_context_menu_guarded_item(
                                 LucideIcon::FileCode,

@@ -1497,6 +1497,7 @@ pub(crate) fn prepare_mosh_with_secrets(
 enum FormSubmission {
     Ftp,
     LocalTerminal,
+    Sqlite,
     Serial,
     Telnet,
     Container,
@@ -1561,6 +1562,7 @@ fn plan_form_submission(
     if parent.is_none() && mode == NewConnectionFormMode::NewConnection {
         let native = match transport {
             NewConnectionTransport::LocalTerminal => Some(FormSubmission::LocalTerminal),
+            NewConnectionTransport::Sqlite => Some(FormSubmission::Sqlite),
             NewConnectionTransport::Serial => Some(FormSubmission::Serial),
             NewConnectionTransport::Telnet => Some(FormSubmission::Telnet),
             NewConnectionTransport::Container => Some(FormSubmission::Container),

@@ -53,6 +53,9 @@ impl WorkspaceApp {
             SessionManagerOpenTarget::RemoteDesktop(profile_id) => {
                 self.open_saved_remote_desktop_profile(&profile_id, window, cx)
             }
+            SessionManagerOpenTarget::Sqlite(profile_id) => {
+                self.open_saved_sqlite_profile(&profile_id, window, cx)
+            }
         }
     }
 }

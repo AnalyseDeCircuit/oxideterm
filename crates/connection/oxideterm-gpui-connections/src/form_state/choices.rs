@@ -32,6 +32,7 @@ pub enum ConnectionTransport {
     Vnc,
     Spice,
     WslGraphics,
+    Sqlite,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -54,7 +55,8 @@ pub fn transport_default_port(transport: ConnectionTransport) -> Option<&'static
         ConnectionTransport::Spice => Some(SPICE_DEFAULT_PORT_TEXT),
         ConnectionTransport::Serial
         | ConnectionTransport::Ble
-        | ConnectionTransport::WslGraphics => None,
+        | ConnectionTransport::WslGraphics
+        | ConnectionTransport::Sqlite => None,
     }
 }
 

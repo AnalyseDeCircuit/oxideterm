@@ -551,6 +551,12 @@ impl CatalogView {
                     .replace("{{name}}", name),
                 self.i18n.t("sessionManager.container_profiles.delete"),
             ),
+            SessionManagerDeleteConfirm::SqliteProfile { name, .. } => (
+                self.i18n
+                    .t("sessionManager.sqlite_profiles.confirm_delete")
+                    .replace("{{name}}", name),
+                self.i18n.t("sessionManager.sqlite_profiles.delete"),
+            ),
             SessionManagerDeleteConfirm::BleProfile { name, .. } => (
                 self.i18n
                     .t("sessionManager.ble_profiles.confirm_delete")

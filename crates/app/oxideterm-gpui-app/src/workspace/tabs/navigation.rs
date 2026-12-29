@@ -1437,6 +1437,9 @@ impl WorkspaceApp {
             );
             self.close_remote_desktop_tab(tab.id, window.as_deref_mut(), cx);
         }
+        if tab.kind == TabKind::Sqlite {
+            self.close_sqlite_tab(tab.id, cx);
+        }
         // Tauri keeps node SFTP alive when the SFTP tab is closed; the tab is
         // only a view over the node-owned ConnectionEntry session.
         self.close_sftp_page(tab.id);

@@ -384,6 +384,11 @@
       "container_not_found": "Aucun conteneur ne correspond au nom enregistré ; il a peut-être été supprimé ou renommé.",
       "confirm_delete": "Supprimer le profil de conteneur « {{name}} » ?",
       "delete_failed": "Échec de la suppression du profil de conteneur"
+    },
+    "sqlite_profiles": {
+      "delete": "Supprimer la connexion SQLite",
+      "delete_failed": "Échec de la suppression de la connexion SQLite",
+      "confirm_delete": "Supprimer la connexion SQLite « {{name}} » ? Le fichier sur le disque ne sera pas supprimé."
     }
   }
 }

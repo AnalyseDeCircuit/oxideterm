@@ -23,6 +23,8 @@ struct ConnectionFormModalSnapshot {
     standalone_sftp_profile_id: Option<String>,
     serial_profile_id: Option<String>,
     local_profile_id: Option<String>,
+    sqlite_profile_id: Option<String>,
+    sqlite_path: String,
     telnet_profile_id: Option<String>,
     ble_profile_id: Option<String>,
     saved_password_keychain_id: Option<String>,
@@ -122,6 +124,8 @@ impl ConnectionFormModalSnapshot {
             standalone_sftp_profile_id: form.standalone_sftp_profile_id.clone(),
             serial_profile_id: form.serial_profile_id.clone(),
             local_profile_id: form.local_profile_id.clone(),
+            sqlite_profile_id: form.sqlite_profile_id.clone(),
+            sqlite_path: form.sqlite_path.clone(),
             telnet_profile_id: form.telnet_profile_id.clone(),
             ble_profile_id: form.ble.profile_id.clone(),
             container_can_open: form.container.selected_container_index.is_some(),
@@ -302,6 +306,7 @@ impl ConnectionFormView {
             || remote_desktop_edit_mode
             || bootstrap_edit_mode
             || form.local_profile_id.is_some()
+            || form.sqlite_profile_id.is_some()
             || serial_edit_mode
             || telnet_edit_mode
             || standalone_sftp_edit_mode
@@ -318,6 +323,11 @@ impl ConnectionFormView {
             && !edit_properties_mode
             && !drill_down_mode
             && form.transport == NewConnectionTransport::LocalTerminal;
+        let sqlite_mode = !prompt_mode
+            && !duplicate_mode
+            && !edit_properties_mode
+            && !drill_down_mode
+            && form.transport == NewConnectionTransport::Sqlite;
         let serial_mode = !prompt_mode
             && !duplicate_mode
             && !edit_properties_mode
@@ -376,6 +386,7 @@ impl ConnectionFormView {
         let ftp_mode = form.transport == NewConnectionTransport::Ftp;
         let remote_desktop_mode = remote_desktop_protocol.is_some();
         let ssh_submission_mode = !local_terminal_mode
+            && !sqlite_mode
             && !ftp_mode
             && !local_transport_mode
             && !remote_desktop_mode
@@ -396,6 +407,8 @@ impl ConnectionFormView {
         } else if local_terminal_mode {
             self.i18n
                 .t("modals.new_connection.transport_local_terminal")
+        } else if sqlite_mode {
+            self.i18n.t("sqlite.form.title")
         } else if drill_down_mode {
             self.i18n.t("ssh.drill_down.title")
         } else if prompt_mode || form.ftp_login_prompt || form.discovery {
@@ -425,6 +438,8 @@ impl ConnectionFormView {
         let description = if local_terminal_mode {
             self.i18n
                 .t("modals.new_connection.local_terminal_description")
+        } else if sqlite_mode {
+            self.i18n.t("sqlite.form.description")
         } else if drill_down_mode {
             let parent_host = self
                 .connection_form_state(cx)
@@ -496,6 +511,8 @@ impl ConnectionFormView {
                 .is_ok_and(|count| count > 0);
         let has_required_fields = if local_terminal_mode {
             true
+        } else if sqlite_mode {
+            !form.sqlite_path.trim().is_empty()
         } else if serial_mode {
             !form.serial_port_path.trim().is_empty()
                 && form
@@ -584,6 +601,7 @@ impl ConnectionFormView {
             && !serial_mode
             && !ble_mode
             && !local_terminal_mode
+            && !sqlite_mode
             && !telnet_mode
             && !ftp_mode
             && !wsl_graphics_mode
@@ -600,7 +618,8 @@ impl ConnectionFormView {
                 || container_mode
                 || telnet_mode
                 || ftp_mode
-                || local_terminal_mode);
+                || local_terminal_mode
+                || sqlite_mode);
         let show_general_page = !uses_summary_navigation || form.active_drawer.is_none();
         let login_page =
             form.active_drawer == Some(crate::form_state::ConnectionFormDrawer::LoginActions);
@@ -840,6 +859,13 @@ impl ConnectionFormView {
                                                 cx,
                                             ))
                                         })
+                                        .when(sqlite_mode, |content| {
+                                            content.child(self.render_sqlite_form_branch(
+                                                form.active_drawer,
+                                                studio_layout,
+                                                cx,
+                                            ))
+                                        })
                                         .when(serial_mode, |content| {
                                             content.child(self.render_serial_form_branch(
                                                 form.active_drawer,
@@ -903,6 +929,7 @@ impl ConnectionFormView {
                                                 && !ble_mode
                                                 && !container_mode
                                                 && !local_terminal_mode
+                                                && !sqlite_mode
                                                 && !telnet_mode
                                                 && !ftp_mode
                                                 && !wsl_graphics_mode
@@ -2119,8 +2146,9 @@ impl ConnectionFormView {
                                 && !wsl_graphics_mode
                                 && !container_mode,
                             |footer| {
-                                let primary_label = if local_transport_mode || local_terminal_mode {
-                                    self.i18n.t("modals.new_connection.local_save_and_open")
+                                let primary_label =
+                                    if local_transport_mode || local_terminal_mode || sqlite_mode {
+                                        self.i18n.t("modals.new_connection.local_save_and_open")
                                 } else if standalone_sftp_mode {
                                     self.i18n.t("sftp.standalone.save_and_open")
                                 } else if form.pending && drill_down_mode {

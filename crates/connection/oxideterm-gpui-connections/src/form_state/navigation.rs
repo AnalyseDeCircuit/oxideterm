@@ -22,6 +22,18 @@ pub fn next_connection_field(
             .unwrap_or(0);
         return fields[(index + if forward { 1 } else { fields.len() - 1 }) % fields.len()];
     }
+    if transport == NewConnectionTransport::Sqlite {
+        let fields = [
+            NewConnectionField::Name,
+            NewConnectionField::SqlitePath,
+            NewConnectionField::Group,
+        ];
+        let index = fields
+            .iter()
+            .position(|candidate| *candidate == field)
+            .unwrap_or(0);
+        return fields[(index + if forward { 1 } else { fields.len() - 1 }) % fields.len()];
+    }
     if transport == NewConnectionTransport::WslGraphics {
         return NewConnectionField::Name;
     }

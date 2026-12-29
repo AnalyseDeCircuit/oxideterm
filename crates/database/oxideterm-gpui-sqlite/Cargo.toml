@@ -1,0 +1,21 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-gpui-sqlite"
+edition.workspace = true
+license.workspace = true
+version = "0.1.0"
+
+[dependencies]
+anyhow.workspace = true
+gpui.workspace = true
+oxideterm-editor-syntax.workspace = true
+oxideterm-gpui-datagrid.workspace = true
+oxideterm-gpui-editor.workspace = true
+oxideterm-gpui-ui.workspace = true
+oxideterm-i18n.workspace = true
+oxideterm-sqlite.workspace = true
+oxideterm-theme.workspace = true
+oxideterm-workspace.workspace = true
+serde_json.workspace = true

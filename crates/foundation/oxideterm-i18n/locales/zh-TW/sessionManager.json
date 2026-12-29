@@ -374,6 +374,11 @@
       "container_not_found": "沒有符合已儲存名稱的容器，可能已被移除或重新命名。",
       "confirm_delete": "刪除容器設定檔「{{name}}」？",
       "delete_failed": "刪除容器設定檔失敗"
+    },
+    "sqlite_profiles": {
+      "delete": "刪除 SQLite 連線",
+      "delete_failed": "刪除 SQLite 連線失敗",
+      "confirm_delete": "確定要刪除 SQLite 連線「{{name}}」嗎？磁碟上的資料庫檔案不會被刪除。"
     }
   }
 }

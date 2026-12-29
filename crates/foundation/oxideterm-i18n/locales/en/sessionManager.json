@@ -384,6 +384,11 @@
       "container_not_found": "No container matches the saved name; it may have been removed or renamed.",
       "confirm_delete": "Delete container profile \"{{name}}\"?",
       "delete_failed": "Failed to delete container profile"
+    },
+    "sqlite_profiles": {
+      "delete": "Delete SQLite Connection",
+      "delete_failed": "Failed to delete SQLite connection",
+      "confirm_delete": "Delete SQLite connection \"{{name}}\"? The database file on disk will not be removed."
     }
   }
 }

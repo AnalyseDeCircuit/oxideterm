@@ -29,6 +29,7 @@ pub fn ai_tab_kind_label(kind: &TabKind) -> &'static str {
         TabKind::Plugin { .. } => "plugin",
         TabKind::CloudSync => "cloud_sync",
         TabKind::Knowledge => "knowledge",
+        TabKind::Sqlite => "sqlite",
         TabKind::RemoteDesktop => "remote_desktop",
         TabKind::Onboarding => "onboarding",
     }

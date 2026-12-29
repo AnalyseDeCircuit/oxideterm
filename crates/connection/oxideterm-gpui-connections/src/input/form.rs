@@ -92,6 +92,7 @@ pub(crate) fn field_value(form: &NewConnectionForm, field: NewConnectionField) -
     Some(match field {
         NewConnectionField::Name => &form.name,
         NewConnectionField::LocalCwd => &form.local_cwd,
+        NewConnectionField::SqlitePath => &form.sqlite_path,
         NewConnectionField::Host => &form.host,
         NewConnectionField::TunnelTargetHost => &form.tunnel_target_host,
         NewConnectionField::TunnelTargetPort => &form.tunnel_target_port,
@@ -255,6 +256,7 @@ fn connection_field_value_mut(
     match field {
         NewConnectionField::Name => &mut form.name,
         NewConnectionField::LocalCwd => &mut form.local_cwd,
+        NewConnectionField::SqlitePath => &mut form.sqlite_path,
         NewConnectionField::Host => &mut form.host,
         NewConnectionField::TunnelTargetHost => &mut form.tunnel_target_host,
         NewConnectionField::TunnelTargetPort => &mut form.tunnel_target_port,

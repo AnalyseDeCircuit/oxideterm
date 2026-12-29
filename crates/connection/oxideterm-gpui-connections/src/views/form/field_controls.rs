@@ -145,6 +145,7 @@ fn default_icon_for_transport(transport: NewConnectionTransport) -> LucideIcon {
         NewConnectionTransport::Rdp | NewConnectionTransport::WslGraphics => LucideIcon::Monitor,
         NewConnectionTransport::Vnc => LucideIcon::Layers,
         NewConnectionTransport::Spice => LucideIcon::Gpu,
+        NewConnectionTransport::Sqlite => LucideIcon::Database,
     }
 }
 
@@ -3973,6 +3974,180 @@ impl ConnectionFormView {
             .child(self.form_hairline())
             .child(self.render_connection_disclosure_row(
                 "local-summary-Notes",
+                LucideIcon::Sparkles,
+                self.i18n.t("ssh.form.appearance"),
+                notes_summary,
+                notes_highlighted,
+                ConnectionFormDrawer::Notes,
+                cx,
+            ))
+            .into_any_element()
+    }
+
+    pub(super) fn render_sqlite_form_branch(
+        &self,
+        active_drawer: Option<crate::form_state::ConnectionFormDrawer>,
+        layout: composer::StudioLayoutMetrics,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use crate::form_state::ConnectionFormDrawer;
+        let Some((name, group, path, read_only, notes, appearance_customized)) =
+            self.connection_form_state(cx).form.as_ref().map(|form| {
+                (
+                    form.name.clone(),
+                    form.group.clone(),
+                    form.sqlite_path.clone(),
+                    form.sqlite_read_only,
+                    form.notes.clone(),
+                    !form.icon.trim().is_empty()
+                        || !form.color.trim().is_empty()
+                        || !form.icon_background_color.trim().is_empty(),
+                )
+            })
+        else {
+            return div().into_any_element();
+        };
+        if active_drawer == Some(ConnectionFormDrawer::Notes) {
+            return div()
+                .flex()
+                .flex_col()
+                .gap(px(self.tokens.metrics.modal_section_gap))
+                .child(self.render_connection_appearance_options(cx))
+                .child(self.form_hairline())
+                .child(self.render_connection_notes_fields(&notes, cx))
+                .into_any_element();
+        }
+        let notes_trimmed = notes.trim();
+        let notes_highlighted = !notes_trimmed.is_empty() || appearance_customized;
+        let notes_summary = if !notes_trimmed.is_empty() {
+            notes_trimmed
+                .lines()
+                .next()
+                .unwrap_or(notes_trimmed)
+                .to_string()
+        } else if appearance_customized {
+            self.i18n.t("ssh.form.ssh_algorithms_custom")
+        } else {
+            self.i18n.t("ssh.form.ssh_algorithms_default")
+        };
+
+        let path_row = div()
+            .flex()
+            .flex_col()
+            .gap(px(self.tokens.spacing.two))
+            .child(self.render_connection_field(
+                self.i18n.t("sqlite.form.database_path"),
+                &path,
+                self.i18n.t("sqlite.form.path_placeholder"),
+                NewConnectionField::SqlitePath,
+                false,
+                cx,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(self.tokens.spacing.two))
+                    .child(
+                        button(
+                            &self.tokens,
+                            self.i18n.t("sqlite.library.open_existing"),
+                            ButtonTone::Secondary,
+                        )
+                        .h(px(self.tokens.metrics.ui_control_height))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                this.request(FormAction::BrowseSqliteFile, Some(window), cx);
+                                cx.stop_propagation();
+                            }),
+                        ),
+                    )
+                    .child(
+                        button(
+                            &self.tokens,
+                            self.i18n.t("sqlite.library.create_new"),
+                            ButtonTone::Secondary,
+                        )
+                        .h(px(self.tokens.metrics.ui_control_height))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                this.request(FormAction::CreateSqliteFile, Some(window), cx);
+                                cx.stop_propagation();
+                            }),
+                        ),
+                    ),
+            );
+
+        let mode_row = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(self.tokens.spacing.three))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .text_size(px(self.tokens.metrics.ui_text_sm))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rgb(self.tokens.ui.text))
+                            .child(self.i18n.t("sqlite.form.read_only_label")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                            .text_color(rgb(self.tokens.ui.text_muted))
+                            .child(self.i18n.t("sqlite.form.read_only_hint")),
+                    ),
+            )
+            .child(
+                oxideterm_gpui_ui::switch::switch(
+                    &self.tokens,
+                    "sqlite-form-read-only-switch",
+                    "",
+                    read_only,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.update_connection_form_state(cx, |state| {
+                            if let Some(form) = state.form.as_mut() {
+                                form.sqlite_read_only = !form.sqlite_read_only;
+                            }
+                        });
+                        cx.notify();
+                        cx.stop_propagation();
+                    }),
+                ),
+            );
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(self.render_identity_row(
+                self.i18n.t("ssh.form.name"),
+                &name,
+                self.i18n.t("ssh.form.name_placeholder"),
+                NewConnectionField::Name,
+                Some((self.i18n.t("ssh.form.group"), &group)),
+                true,
+                layout,
+                cx,
+            ))
+            .child(self.form_hairline())
+            .child(path_row)
+            .child(self.form_hairline())
+            .child(mode_row)
+            .child(self.form_hairline())
+            .child(self.render_connection_disclosure_row(
+                "sqlite-summary-Notes",
                 LucideIcon::Sparkles,
                 self.i18n.t("ssh.form.appearance"),
                 notes_summary,

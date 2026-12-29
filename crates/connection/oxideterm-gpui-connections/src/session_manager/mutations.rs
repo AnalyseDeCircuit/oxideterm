@@ -23,6 +23,7 @@ impl SessionManagerState {
                 .find(|p| p.id == *id)
                 .map(|p| &p.name),
             Row::Container(id) => store.get_container_profile(id).map(|p| &p.name),
+            Row::Sqlite(id) => store.get_sqlite_profile(id).map(|p| &p.name),
             Row::Ble(id) => store
                 .ble_profiles()
                 .iter()
@@ -63,6 +64,10 @@ impl SessionManagerState {
             Target::Container(_) => (
                 "sessionManager.container_profiles.delete",
                 "sessionManager.container_profiles.delete_failed",
+            ),
+            Target::Sqlite(_) => (
+                "sessionManager.sqlite_profiles.delete",
+                "sessionManager.sqlite_profiles.delete_failed",
             ),
             Target::Ble(_) => (
                 "sessionManager.ble_profiles.delete",
@@ -136,6 +141,7 @@ impl Target {
             Self::Ftp(id) => (ProfileKind::Ftp, id),
             Self::Plugin(id) => (ProfileKind::Plugin, id),
             Self::LocalTerminal(id) => (ProfileKind::LocalTerminal, id),
+            Self::Sqlite(id) => (ProfileKind::Sqlite, id),
         })
     }
 }
