@@ -222,7 +222,6 @@ use oxideterm_ai::{
     },
     tool_result_protocol::rejected_ai_tool_result,
 };
-use oxideterm_terminal::TerminalCommandMarkDetectionSource;
 use tokio::sync::{oneshot, watch};
 
 use crate::conversation::terminal_watch::{
@@ -396,15 +395,20 @@ impl AiTerminalRequest<'_> {
                     lease.dispatched();
                 }
                 let command = request.with_terminal_cwd();
-                let id = pane.update(&mut **cx, |pane, cx| {
-                    let id = pane.begin_command_mark(
-                        &command,
-                        TerminalCommandMarkDetectionSource::Ai,
-                        cx,
-                    );
-                    pane.send_command_line(&command, cx);
-                    id
-                });
+                let Ok(id) = pane.update(&mut **cx, |pane, cx| {
+                    pane.send_ai_command_line(&command, cx)
+                }) else {
+                    let action = reply
+                        .snapshot
+                        .fail(
+                            "Failed to send terminal command.",
+                            "terminal_send_failed",
+                            "The terminal writer is no longer available.",
+                            "interactive",
+                        )
+                        .with_optional_target(target);
+                    return reply.complete(action);
+                };
                 let record = resource(OwnedResourceKind::TerminalCommand, command_label, cx);
                 monitor(id.clone(), &before, leases.clone(), record, cx);
                 if !request.await_output {

@@ -4352,6 +4352,23 @@ impl TerminalPane {
         true
     }
 
+    pub fn send_ai_command_line(
+        &mut self,
+        command: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<Option<String>> {
+        // Capture the prompt before a fast echo can change it. A failed write
+        // must not leave a pending command waiting for output that never came.
+        let id = self.begin_command_mark(command, TerminalCommandMarkDetectionSource::Ai, cx);
+        if !self.send_command_line(command, cx) {
+            if id.is_some() {
+                self.invalidate_open_marks(TerminalCommandMarkClosedBy::Unknown);
+            }
+            anyhow::bail!("Terminal command write failed");
+        }
+        Ok(id)
+    }
+
     pub fn send_command_line_with_mark(
         &mut self,
         command: &str,
@@ -6085,6 +6102,7 @@ impl TerminalPane {
                             let provisional = self.command_marks.remove(index);
                             let shell_command_id =
                                 std::mem::replace(&mut mark.command_id, provisional.command_id);
+                            mark.command = mark.command.or(provisional.command);
                             mark.submitted_by = Some(submitted_by);
                             self.command_mark_id_aliases
                                 .insert(shell_command_id, mark.command_id.clone());
@@ -6129,6 +6147,9 @@ impl TerminalPane {
                             .find(|candidate| candidate.command_id == mark.command_id);
                         if let Some(old) = &existing {
                             mark.submitted_by = old.submitted_by.or(mark.submitted_by);
+                            if mark.submitted_by.is_some() && mark.command.is_none() {
+                                mark.command = old.command.clone();
+                            }
                         }
                         self.command_fact_ledger.close_from_mark(&mark);
                         if let Some(existing) = existing {
@@ -8549,32 +8570,30 @@ mod tests {
             })
         });
         pane.update(cx, |pane, cx| {
+            pane.test_accepts_input = true;
+            pane.terminal
+                .lock()
+                .feed_recording_output(b"\x1b]133;A\x07dev@box:~$ \x1b]133;B\x07");
+            pane.tick(cx);
             let id = pane
-                .begin_command_mark("printf done", TerminalCommandMarkDetectionSource::Ai, cx)
+                .send_ai_command_line("printf done", cx)
+                .unwrap()
                 .expect("AI completion tracking must not depend on visual marks");
             assert_eq!(
                 pane.ai_command_status(&id),
                 Some(crate::TerminalCommandFactStatus::Open)
             );
             assert_eq!(pane.command_mark_gutter_width(), 0.0);
-            let mut shell = pane.command_marks.last().unwrap().clone();
-            shell.command_id = "shell-command".into();
-            shell.detection_source = TerminalCommandMarkDetectionSource::ShellIntegration;
-            pane.handle_terminal_event(
-                TerminalEvent::CommandMark(TerminalCommandMarkEvent::Created(shell.clone())),
-                cx,
-            );
+            pane.terminal
+                .lock()
+                .feed_recording_output(b"printf done\r\n\x1b]133;C\x07done");
+            pane.tick(cx);
             // Reapplying hidden-mark preferences must keep the shell/frontend ID association.
             pane.set_preferences(pane.preferences.clone(), cx);
-            shell.is_closed = true;
-            shell.closed_by = Some(TerminalCommandMarkClosedBy::ShellIntegration);
-            shell.end_line = Some(shell.start_line + 1);
-            shell.exit_code = Some(0);
-            shell.finished_at = Some(shell.started_at + 10);
-            pane.handle_terminal_event(
-                TerminalEvent::CommandMark(TerminalCommandMarkEvent::Closed(shell)),
-                cx,
-            );
+            pane.terminal
+                .lock()
+                .feed_recording_output(b"\x1b]133;D;0\x07");
+            pane.tick(cx);
             assert_eq!(
                 pane.ai_command_status(&id),
                 Some(crate::TerminalCommandFactStatus::Closed)
@@ -8589,6 +8608,51 @@ mod tests {
                 ("printf done", Some(0))
             );
             assert_eq!(pane.command_mark_gutter_width(), 0.0);
+
+            // Without B, the shell gives us output boundaries but no command text.
+            pane.terminal
+                .lock()
+                .feed_recording_output(b"\r\n\x1b]133;A\x07dev@box[15:45:34] ~ > ");
+            pane.tick(cx);
+            let second = pane.send_ai_command_line("false", cx).unwrap().unwrap();
+            pane.terminal
+                .lock()
+                .feed_recording_output(b"\rdev@box[15:45:35] ~ > false\r\n\x1b]133;C\x07");
+            pane.tick(cx);
+            assert_eq!(pane.ai_pending_command_id(), Some(second.as_str()));
+            pane.terminal
+                .lock()
+                .feed_recording_output(b"\x1b]133;D;1\x07");
+            pane.tick(cx);
+            let records = pane.ai_command_records();
+            assert_eq!(records.len(), 2);
+            assert_eq!(records[1].command_id, second);
+            assert_eq!(records[1].command, "false");
+            assert_eq!(records[1].source, TerminalCommandMarkDetectionSource::Ai);
+            assert_eq!(records[1].exit_code, Some(1));
+            assert!(!pane.ai_command_input_pending());
+
+            // A different echo at the same coordinates must not supply the AI exit code.
+            pane.terminal
+                .lock()
+                .feed_recording_output(b"\x1b]133;A\x07dev@box[15:45:36] ~ > ");
+            pane.tick(cx);
+            let third = pane.send_ai_command_line("false", cx).unwrap().unwrap();
+            pane.terminal
+                .lock()
+                .feed_recording_output(b"echo false\r\n\x1b]133;C\x07\x1b]133;D;0\x07");
+            pane.tick(cx);
+            let records = pane.ai_command_records();
+            assert_eq!(records[2].command_id, third);
+            assert_eq!(records[2].exit_code, None);
+
+            pane.input_locked = true;
+            assert!(pane.send_ai_command_line("echo ping", cx).is_err());
+            assert_eq!(
+                pane.ai_command_records().last().unwrap().status,
+                crate::TerminalCommandFactStatus::Stale
+            );
+            assert!(!pane.ai_command_input_pending());
         });
     }
 

@@ -725,8 +725,27 @@ impl TerminalPane {
         {
             return None;
         }
-        let command = mark.command.as_deref()?.trim();
-        (!command.is_empty() && candidate.command.as_deref()?.trim() == command)
+        let submitted = candidate.command.as_deref()?.trim();
+        if let Some(command) = mark.command.as_deref() {
+            return (!submitted.is_empty() && submitted == command.trim())
+                .then_some((index, candidate.detection_source));
+        }
+        // Some shells emit OSC 133 C without B. Neither timing nor a nearby
+        // line alone proves that this boundary belongs to the AI submission.
+        let prompt = self.ai_command_prompt.as_ref()?;
+        if candidate.detection_source != TerminalCommandMarkDetectionSource::Ai
+            || candidate.command_id != prompt.command_id
+            || candidate.grid.is_none()
+            || candidate.command_line != mark.command_line
+        {
+            return None;
+        }
+        let expected = prompt.prompt.as_deref()?;
+        let echoed = self
+            .terminal
+            .lock()
+            .try_command_echo_prompt(mark, submitted)?;
+        (expected.as_str() == echoed.as_str() || same_prompt_except_clock(expected, &echoed))
             .then_some((index, candidate.detection_source))
     }
 
@@ -772,17 +791,21 @@ impl TerminalPane {
         rows: usize,
         mut marks: Vec<TerminalCommandMark>,
     ) {
-        let submitted_by: HashMap<&str, _> = self
+        let submissions: HashMap<&str, _> = self
             .command_marks
             .iter()
-            .map(|mark| (mark.command_id.as_str(), mark.submitted_by))
+            .filter(|mark| mark.submitted_by.is_some())
+            .map(|mark| (mark.command_id.as_str(), mark))
             .collect();
         for mark in &mut marks {
             if let Some(id) = self.command_mark_id_aliases.get(&mark.command_id) {
                 mark.command_id = id.clone();
             }
-            if let Some(source) = submitted_by.get(mark.command_id.as_str()) {
-                mark.submitted_by = *source;
+            if let Some(old) = submissions.get(mark.command_id.as_str()) {
+                mark.submitted_by = old.submitted_by;
+                if mark.command.is_none() {
+                    mark.command = old.command.clone();
+                }
             }
         }
         // Heuristic ranges have no terminal anchors. Preserve their durable facts
@@ -826,8 +849,9 @@ fn now_millis() -> u64 {
 }
 
 fn next_command_mark_id() -> String {
+    // Shell integration has its own sequence and can emit C in the same millisecond.
     format!(
-        "term-cmd-{}-{}",
+        "term-cmd-ui-{}-{}",
         now_millis(),
         NEXT_COMMAND_MARK_ID.fetch_add(1, Ordering::Relaxed)
     )
@@ -1616,6 +1640,82 @@ fn prompt_identity(prompt: &str) -> Option<PromptIdentity<'_>> {
 
 const AI_PROMPT_QUIET: Duration = Duration::from_millis(750);
 
+// Preserve both sides so that a changing clock cannot hide a different command or host.
+fn split_prompt_clock(text: &str) -> Option<(&str, &str)> {
+    for (at, ch) in text.char_indices() {
+        if ch == '[' {
+            if let Some((time, tail)) = text[at + 1..].split_once(']')
+                && time.parse::<chrono::NaiveTime>().is_ok()
+            {
+                return Some((&text[..at], tail));
+            }
+        } else if ch.is_ascii_digit() && (at == 0 || text[..at].ends_with(char::is_whitespace)) {
+            let token = text[at..].split_whitespace().next()?;
+            if token.parse::<chrono::NaiveTime>().is_ok() {
+                return Some((&text[..at], &text[at + token.len()..]));
+            }
+        }
+    }
+    None
+}
+
+fn same_prompt_except_clock(expected: &str, current: &str) -> bool {
+    split_prompt_clock(expected).is_some_and(|parts| Some(parts) == split_prompt_clock(current))
+}
+
+// Match a shell identity, not a particular shell's theme. Keep this separate
+// from empty_ssh_directory_prompt, which authorizes automatic command injection.
+fn ai_prompt_identity(prompt: &str) -> Option<PromptIdentity<'_>> {
+    let body = strip_leading_prompt_prefixes(prompt);
+    let suffix = body.chars().last()?;
+    if body.contains('@') && matches!(suffix, '>' | '$' | '#' | '%' | '›' | '»') {
+        let prefix = body.strip_suffix(suffix)?.trim_end();
+        // A clock may precede the host, sit directly after it, or follow the path.
+        let (left, right) = split_prompt_clock(prefix).unwrap_or((prefix, ""));
+        let (host_path, trailing) = if left.is_empty() {
+            (right.trim_start(), "")
+        } else {
+            (left.trim_end(), right.trim_start())
+        };
+        let (host, rest) = host_path
+            .split_once([':', ' ', '\t'])
+            .unwrap_or((host_path, ""));
+        let path = match (rest.trim(), trailing) {
+            ("", path) => path.strip_prefix(':').unwrap_or(path).trim_start(),
+            (path, "") => path,
+            _ => return prompt_identity(prompt),
+        };
+        if let Some((user, machine)) = host.split_once('@')
+            && !user.is_empty()
+            && !machine.is_empty()
+            && !machine.contains('@')
+            && host
+                .chars()
+                .all(|ch| ch.is_alphanumeric() || "@._-".contains(ch))
+            && (path == "~" || path.starts_with("~/") || path.starts_with('/'))
+            && !path.contains(['$', '#', '%', '>', '<', ';', '|', '&'])
+            && !path.contains(char::is_whitespace)
+        {
+            return Some(PromptIdentity::UserHost { host, suffix });
+        }
+    }
+    prompt_identity(prompt)
+}
+
+fn ai_prompt_matches(expected: &str, current: &str) -> bool {
+    if expected == current {
+        return true;
+    }
+    if let Some(identity) = ai_prompt_identity(expected) {
+        return Some(identity) == ai_prompt_identity(current);
+    }
+    // A changing clock alone cannot turn a menu or continuation into a shell.
+    (expected.ends_with(['$', '#', '%', '❯', '➜', 'λ', '›', '»'])
+        || (expected.ends_with('>')
+            && strip_leading_prompt_prefixes(expected).starts_with(['~', '/'])))
+        && same_prompt_except_clock(expected, current)
+}
+
 impl AiCommandPrompt {
     fn returned(
         &self,
@@ -1641,12 +1741,9 @@ impl AiCommandPrompt {
         let Some(expected) = self.prompt.as_deref() else {
             // If the starting prompt could not be captured (for example due to an
             // unrecognized preamble), allow recovery only on a structured shell prompt.
-            return prompt_identity(&current).is_some();
+            return ai_prompt_identity(&current).is_some();
         };
-        if expected.as_str() == current.as_str() {
-            return true;
-        }
-        prompt_identity(expected).is_some_and(|id| Some(id) == prompt_identity(&current))
+        ai_prompt_matches(expected, &current)
     }
 }
 
@@ -1847,6 +1944,55 @@ mod ai_prompt_return_tests {
             .into(),
             images: Vec::new(),
         }
+    }
+
+    #[test]
+    fn dynamic_prompts_require_a_matching_shell_and_fresh_idle_input() {
+        let snapshot = |text: &str| snapshot_with_row(text, text.chars().count(), 12);
+        let quiet = Duration::from_secs(60);
+        let tracker = |text: &str| AiCommandPrompt {
+            command_id: "cmd".into(),
+            start_line: 12,
+            start_output_generation: 1,
+            prompt: ai_idle_prompt(&snapshot(text)),
+        };
+        for (before, after) in [
+            ("dev@box[15:45:34] ~ > ", "dev@box[15:45:35] ~ > "),
+            ("dev@box[15:45:34] ~ > ", "dev@box[16:01:00] /tmp > "),
+            (
+                "(env) dev@box ~/src [12:01:02] % ",
+                "dev@box /tmp [12:01:03] % ",
+            ),
+            ("12:01:02 dev@box:~$ ", "12:01:04 dev@box:/tmp$ "),
+            ("work [12:01:02.123] $ ", "work [12:01:03.456] $ "),
+        ] {
+            let command = tracker(before);
+            let current = snapshot(after);
+            assert!(!command.returned(&current, 1, quiet, false));
+            assert!(!command.returned(&current, 2, Duration::ZERO, false));
+            assert!(!command.returned(&current, 2, quiet, true));
+            assert!(command.returned(&current, 2, quiet, false), "{after}");
+        }
+        let command = tracker("dev@box[15:45:34] ~ > ");
+        for other in [
+            "dev@other[15:45:35] ~ > ",
+            "root@box[15:45:35] ~ > ",
+            "dev@box[15:45:35] ~ $ ",
+            "dev@box[15:45:35] ~ > echo > ",
+            "dev@box[15:45:35] Password > ",
+            "dev@box[15:45:35] ~ > ls",
+            "Select [15:45:35] > ",
+            ">>> ",
+            "> ",
+        ] {
+            assert!(
+                !command.returned(&snapshot(other), 2, quiet, false),
+                "{other}"
+            );
+        }
+        assert!(!empty_ssh_directory_prompt(&snapshot(
+            "dev@box[15:45:35] ~ > "
+        )));
     }
 
     #[test]

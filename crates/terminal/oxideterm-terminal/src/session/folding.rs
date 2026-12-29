@@ -91,6 +91,44 @@ impl TerminalSession {
         result
     }
 
+    /// OSC 133 C without B has no command text. Verify the echo against the
+    /// submitted command and return only the prompt preceding it.
+    pub fn try_command_echo_prompt(
+        &self,
+        mark: &TerminalCommandMark,
+        command: &str,
+    ) -> Option<zeroize::Zeroizing<String>> {
+        let end = mark.output_start?;
+        let grid = mark.grid.as_ref()?;
+        let mut result = None;
+        self.backend
+            .try_fold_access(FoldAccess(&mut |term, _, _, _| {
+                if term
+                    .mode()
+                    .intersects(TermMode::ALT_SCREEN | TermMode::MOUSE_MODE)
+                    || *grid != crate::CommandGrid::capture(term)
+                    || end.line > term.total_lines()
+                    || end.column > term.columns()
+                    || end.line.saturating_sub(mark.command_line) > command.len() + 1
+                {
+                    return;
+                }
+                let start = crate::TerminalCommandPosition {
+                    line: mark.command_line,
+                    column: 0,
+                };
+                let mut echo = zeroize::Zeroizing::new(
+                    crate::shell_integration::text_between_positions(term, start, end, None),
+                );
+                if let Some(prefix) = echo.trim_end().strip_suffix(command) {
+                    let len = prefix.trim_end().len();
+                    echo.truncate(len);
+                    result = Some(echo);
+                }
+            }))?;
+        result
+    }
+
     pub fn try_command_output(
         &self,
         mark: &TerminalCommandMark,
