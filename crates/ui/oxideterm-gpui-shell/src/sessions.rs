@@ -30,7 +30,7 @@ pub fn grouped_context_menu<H: 'static>(
     cx: &Context<H>,
 ) -> AnyElement {
     use oxideterm_gpui_ui::{
-        menu::{MenuItemKind, menu_content, menu_item, menu_separator},
+        menu::{menu_content, menu_item_with_icon, menu_separator},
         modal::popover_backdrop,
     };
     let non_empty_groups: Vec<Vec<AnyElement>> =
@@ -58,13 +58,30 @@ pub fn grouped_context_menu<H: 'static>(
         popup = popup.child(menu_separator(tokens));
     }
     popup = popup.child(
-        menu_item(
+        menu_item_with_icon(
             tokens,
+            if private {
+                LucideIcon::EyeOff.path()
+            } else {
+                LucideIcon::Eye.path()
+            },
             i18n.t("sessionManager.toolbar.privacy_mode"),
-            MenuItemKind::Checkbox(private),
             false,
             false,
         )
+        .when(private, |item| {
+            item.child(
+                svg()
+                    .path(LucideIcon::Check.path())
+                    .size(px(tokens.metrics.ui_menu_indicator_size))
+                    .flex_none()
+                    .text_color(rgb(if tokens.ui.is_light() {
+                        tokens.ui.text
+                    } else {
+                        tokens.ui.accent
+                    })),
+            )
+        })
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |h, _, _, cx| {
