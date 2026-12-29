@@ -225,9 +225,11 @@ impl ConnectionFormView {
             return div().into_any_element();
         };
         let preview_color = parse_rgb24_hex(&color_value).unwrap_or(theme.accent);
-        let preview_bg = parse_rgb24_hex(&bg_value)
+        let preview_bg_rgb = parse_rgb24_hex(&bg_value);
+        let preview_bg = preview_bg_rgb
             .map(rgb)
             .unwrap_or_else(|| rgba((preview_color << 8) | 0x20));
+        let preview_dark_surface = is_dark_surface(preview_bg_rgb.unwrap_or(theme.bg_card));
         let (default_icon, _) = self.transport_display_meta(transport);
         let active_icon = session_icon_from_id(Some(&icon_value)).unwrap_or(default_icon.into());
 
@@ -241,7 +243,7 @@ impl ConnectionFormView {
             .flex()
             .items_center()
             .justify_center()
-            .child(active_icon.render(icon_px, rgb(preview_color), true))
+            .child(active_icon.render(icon_px, rgb(preview_color), true, preview_dark_surface))
             .into_any_element()
     }
 

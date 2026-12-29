@@ -3591,9 +3591,13 @@ impl ConnectionFormView {
     ) -> AnyElement {
         let theme = self.tokens.ui;
         let preview_color = parse_rgb24_hex(color_value).unwrap_or(theme.accent);
-        let preview_background = parse_rgb24_hex(background_color_value)
+        let preview_bg_rgb = parse_rgb24_hex(background_color_value);
+        let preview_background = preview_bg_rgb
             .map(rgb)
             .unwrap_or_else(|| rgba((preview_color << 8) | 0x22));
+        let preview_dark_surface = is_dark_surface(preview_bg_rgb.unwrap_or(theme.bg));
+        let picker_dark_surface = is_dark_surface(theme.bg);
+        let picker_unselected_color = readable_unlit_icon_color(&theme, theme.bg);
         // An empty (or unknown) icon id means "use the transport default"; the
         // preview must show that same icon so clearing the picker is visible.
         let active_icon = session_icon_from_id(Some(icon_value)).unwrap_or(default_icon.into());
@@ -3648,9 +3652,10 @@ impl ConnectionFormView {
                         if selected {
                             rgb(theme.accent)
                         } else {
-                            rgb(theme.text_muted)
+                            picker_unselected_color
                         },
-                        selected,
+                        true,
+                        picker_dark_surface,
                     ))
                     .on_mouse_down(
                         MouseButton::Left,
@@ -3693,7 +3698,12 @@ impl ConnectionFormView {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(active_icon.render(18.0, rgb(preview_color), true)),
+                                .child(active_icon.render(
+                                    18.0,
+                                    rgb(preview_color),
+                                    true,
+                                    preview_dark_surface,
+                                )),
                         )
                         .child(
                             button(

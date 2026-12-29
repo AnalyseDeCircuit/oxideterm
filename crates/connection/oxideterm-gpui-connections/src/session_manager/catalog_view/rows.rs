@@ -519,6 +519,7 @@ impl CatalogView {
                         MANAGER_RECENT_ICON_GLYPH_SIZE,
                         rgb(theme.accent),
                         true,
+                        crate::icons::is_dark_surface(theme.bg_card),
                     )),
             )
             .child(
@@ -2159,12 +2160,12 @@ impl CatalogView {
         let configured_foreground = item.icon_color().and_then(parse_hex_color);
         // Older assets used one accent for both layers; keep that appearance
         // until an explicit background is selected.
-        let bg = item
-            .icon_background_color()
-            .and_then(parse_hex_color)
+        let explicit_bg = item.icon_background_color().and_then(parse_hex_color);
+        let bg = explicit_bg
             .map(rgb)
             .or_else(|| configured_foreground.map(|color| rgba((color << 8) | 0x33)))
             .unwrap_or_else(|| rgba(default_background));
+        let dark_surface = crate::icons::is_dark_surface(explicit_bg.unwrap_or(ui.bg_card));
         let fg = configured_foreground
             .map(rgb)
             .unwrap_or_else(|| rgb(default_foreground));
@@ -2177,7 +2178,7 @@ impl CatalogView {
             .items_center()
             .justify_center()
             .bg(bg)
-            .child(item.icon.render(glyph_size, fg, true))
+            .child(item.icon.render(glyph_size, fg, true, dark_surface))
             .when(
                 matches!(
                     &item.target,

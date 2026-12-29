@@ -188,11 +188,7 @@ impl HostToolsToolbar {
             .child(div().flex_none().child(render_lucide_icon(
                 "lucide/server.svg",
                 12.,
-                rgb(if running {
-                    theme.success
-                } else {
-                    theme.text_muted
-                }),
+                rgb(if running { theme.success } else { theme.text }),
             )))
             .child(
                 div()
@@ -311,8 +307,10 @@ impl HostToolsToolbar {
                         14.0,
                         if selected {
                             rgb(tokens.ui.accent)
+                        } else if highlighted {
+                            rgb(tokens.ui.text_heading)
                         } else {
-                            rgb(tokens.ui.text_muted)
+                            rgb(tokens.ui.text)
                         },
                     )))
                     .child(

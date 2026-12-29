@@ -2,7 +2,10 @@
 use super::ConnectionsViewBindings;
 use super::algorithms::{FormAlgorithmCapabilities, SshAlgorithmEditor};
 use crate::form_state::restore_saved_password_placeholder_if_empty;
-use crate::icons::{DISTRO_ICONS, SESSION_ICON_CHOICES, SessionIcon, session_icon_from_id};
+use crate::icons::{
+    DISTRO_ICONS, SESSION_ICON_CHOICES, SessionIcon, is_dark_surface, readable_unlit_icon_color,
+    session_icon_from_id,
+};
 use gpui::{
     AnchoredPositionMode, AnyElement, App, ClipboardItem, Context, Corner, Div, Entity,
     KeyDownEvent, MouseButton, MouseMoveEvent, ParentElement, Render, Rgba, ScrollHandle,
