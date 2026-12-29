@@ -1,11 +1,11 @@
 use gpui::{
-    CursorStyle, Div, IntoElement, ParentElement, Rgba, Styled, div, prelude::*, px, rgb, svg,
+    div, prelude::*, px, rgb, svg, CursorStyle, Div, IntoElement, ParentElement, Rgba, Styled,
 };
 use oxideterm_theme::ThemeTokens;
 
 use crate::surface::{
-    MaterialRole, SurfaceKind, SurfaceOptions, color_with_alpha, material_surface, surface_chrome,
-    theme_overlay_surface_shadow,
+    color_with_alpha, material_surface, surface_chrome, theme_overlay_surface_shadow, MaterialRole,
+    SurfaceKind, SurfaceOptions,
 };
 
 const MENU_FROSTED_BG_ALPHA: u32 = 0xf0;
@@ -108,10 +108,10 @@ pub(crate) fn menu_indicator_icon(tokens: &ThemeTokens, checked: bool, radio: bo
                     .bg(rgb(tokens.ui.accent)),
             )
         } else {
-            slot.child(
+            slot.p(px(1.0)).child(
                 svg()
                     .path(MENU_CHECK_ICON_PATH)
-                    .size(px(tokens.metrics.ui_menu_indicator_size - 1.0))
+                    .size_full()
                     .text_color(rgb(tokens.ui.accent)),
             )
         };

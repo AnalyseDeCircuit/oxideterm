@@ -18,11 +18,10 @@ const SWITCH_THUMB_SIZE: f32 = 16.0;
 const SWITCH_THUMB_INSET: f32 = 1.0;
 const SWITCH_THUMB_TRAVEL: f32 =
     SWITCH_TRACK_WIDTH - 2.0 - SWITCH_THUMB_SIZE - SWITCH_THUMB_INSET * 2.0;
-// Modern elongated pill-thumb switch proportions (42x20 borderless track with 25x16 capsule thumb).
+// Modern elongated pill-thumb switch proportions (42x20 borderless track with 25px capsule thumb).
 const MODERN_SWITCH_TRACK_WIDTH: f32 = 42.0;
 const MODERN_SWITCH_TRACK_HEIGHT: f32 = 20.0;
 const MODERN_SWITCH_THUMB_WIDTH: f32 = 25.0;
-const MODERN_SWITCH_THUMB_HEIGHT: f32 = 16.0;
 const MODERN_SWITCH_THUMB_INSET: f32 = 2.0;
 const MODERN_SWITCH_THUMB_TRAVEL: f32 =
     MODERN_SWITCH_TRACK_WIDTH - MODERN_SWITCH_THUMB_WIDTH - MODERN_SWITCH_THUMB_INSET * 2.0;
@@ -76,26 +75,23 @@ pub fn switch_with(
     let thumb_id = ElementId::NamedChild(Arc::new(id.clone()), "switch-thumb".into());
 
     let modern = tokens.is_modern_shell();
-    let (track_width, track_height, thumb_width, thumb_height, thumb_inset, thumb_travel) =
-        if modern {
-            (
-                MODERN_SWITCH_TRACK_WIDTH,
-                MODERN_SWITCH_TRACK_HEIGHT,
-                MODERN_SWITCH_THUMB_WIDTH,
-                MODERN_SWITCH_THUMB_HEIGHT,
-                MODERN_SWITCH_THUMB_INSET,
-                MODERN_SWITCH_THUMB_TRAVEL,
-            )
-        } else {
-            (
-                SWITCH_TRACK_WIDTH,
-                SWITCH_TRACK_HEIGHT,
-                SWITCH_THUMB_SIZE,
-                SWITCH_THUMB_SIZE,
-                SWITCH_THUMB_INSET,
-                SWITCH_THUMB_TRAVEL,
-            )
-        };
+    let (track_width, track_height, thumb_width, thumb_inset, thumb_travel) = if modern {
+        (
+            MODERN_SWITCH_TRACK_WIDTH,
+            MODERN_SWITCH_TRACK_HEIGHT,
+            MODERN_SWITCH_THUMB_WIDTH,
+            MODERN_SWITCH_THUMB_INSET,
+            MODERN_SWITCH_THUMB_TRAVEL,
+        )
+    } else {
+        (
+            SWITCH_TRACK_WIDTH,
+            SWITCH_TRACK_HEIGHT,
+            SWITCH_THUMB_SIZE,
+            SWITCH_THUMB_INSET,
+            SWITCH_THUMB_TRAVEL,
+        )
+    };
 
     let track_bg = if checked {
         rgba((theme.accent << 8) | 0xff)
@@ -150,12 +146,16 @@ pub fn switch_with(
         ]
     };
 
+    // Pinning the thumb to the padded inner track's top/bottom and left/right
+    // edges keeps all four margins identical across fractional Windows DPI
+    // scales (125%, 150%, 175%) where fixed heights and logical-pixel offsets
+    // round asymmetrically under round_half_toward_zero.
     let thumb = crate::surface::opaque_control_surface(
         div()
-            .relative()
-            .flex_none()
+            .absolute()
+            .top_0()
+            .bottom_0()
             .w(px(thumb_width))
-            .h(px(thumb_height))
             .rounded_full()
             .bg(rgb(SWITCH_THUMB_COLOR))
             .shadow(thumb_shadows)
@@ -163,26 +163,28 @@ pub fn switch_with(
                 thumb_id,
                 glide_spring(tokens, if checked { 1.0 } else { 0.0 }),
                 move |thumb, progress| {
-                    let left = lerp(
-                        thumb_inset,
-                        thumb_inset + thumb_travel,
-                        progress.clamp(0.0, 1.0),
-                    );
-                    thumb.left(px(left))
+                    let progress = progress.clamp(0.0, 1.0);
+                    if progress <= 0.0 {
+                        thumb.left_0()
+                    } else if progress >= 1.0 {
+                        thumb.right_0()
+                    } else {
+                        thumb.left(px(lerp(0.0, thumb_travel, progress)))
+                    }
                 },
             ),
     );
 
     let mut track = div()
         .flex()
-        .items_center()
         .flex_none()
         .w(px(track_width))
         .h(px(track_height))
+        .p(px(thumb_inset))
         .rounded_full()
         .when(!modern, |track| track.border_1().border_color(track_border))
         .bg(track_bg)
-        .child(thumb);
+        .child(div().relative().size_full().child(thumb));
 
     if options.focused {
         track = track.shadow(switch_focus_ring(tokens));

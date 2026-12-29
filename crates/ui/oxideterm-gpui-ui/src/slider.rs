@@ -1,6 +1,6 @@
 use gpui::{
-    BoxShadow, CursorStyle, Div, ElementId, InteractiveElement, ParentElement, SharedString,
-    Stateful, Styled, div, point, prelude::FluentBuilder, px, relative, rgb, rgba,
+    div, point, prelude::FluentBuilder, px, relative, rgb, rgba, BoxShadow, CursorStyle, Div,
+    ElementId, InteractiveElement, ParentElement, SharedString, Stateful, Styled,
 };
 use oxideterm_theme::ThemeTokens;
 
@@ -9,9 +9,11 @@ const SLIDER_THUMB_COLOR: u32 = 0xffffff;
 const SLIDER_THUMB_LIGHT_BORDER_ALPHA: u32 = 0x29;
 const SLIDER_THUMB_DARK_BORDER_ALPHA: u32 = 0x18;
 const SLIDER_THUMB_DROP_SHADOW_ALPHA: u32 = 0x33;
-// Modern elongated horizontal capsule slider thumb (25x16px over a 5px track).
-const MODERN_SLIDER_THUMB_EXTRA_WIDTH: f32 = 9.0;
-const MODERN_SLIDER_THUMB_MIN_WIDTH: f32 = 25.0;
+// Modern elongated horizontal capsule slider thumb (24x16px over a 4px track).
+// Keeping the thumb width divisible by 8 ensures thumb_width / 2 stays an exact
+// integer at 100%/125%/150%/175%/200% Windows DPI scales without 1px edge drift.
+const MODERN_SLIDER_THUMB_EXTRA_WIDTH: f32 = 8.0;
+const MODERN_SLIDER_THUMB_MIN_WIDTH: f32 = 24.0;
 
 /// Horizontal thumb width for the active shell style; pointer mapping must use
 /// this width so dragging aligns with the thumb center at 0% and 100%.
@@ -57,10 +59,13 @@ pub fn slider(tokens: &ThemeTokens, view: SliderView) -> Div {
     let thumb_width = slider_thumb_width(tokens);
     let thumb_height = tokens.metrics.ui_slider_thumb_size;
     let track_height = if modern {
-        (tokens.metrics.ui_slider_track_height - 1.0).max(4.0)
+        (tokens.metrics.ui_slider_track_height - 2.0).max(4.0)
     } else {
         tokens.metrics.ui_slider_track_height
     };
+    // Symmetric vertical padding on the track layer guarantees equal device-pixel
+    // insets above and below the track relative to the full-height thumb at every DPI.
+    let track_inset_y = ((thumb_height - track_height) / 2.0).max(0.0);
     let track_bg = if modern {
         rgba((tokens.ui.text << 8) | if tokens.ui.is_light() { 0x1f } else { 0x26 })
     } else {
@@ -101,13 +106,37 @@ pub fn slider(tokens: &ThemeTokens, view: SliderView) -> Div {
         }]
     };
     let focus_ring = crate::button::tauri_focus_visible_ring(tokens);
+    let thumb = crate::surface::opaque_control_surface(
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .w(px(thumb_width))
+            .rounded_full()
+            .when(!modern, |thumb| {
+                thumb.border_1().border_color(classic_thumb_border)
+            })
+            .bg(rgb(SLIDER_THUMB_COLOR))
+            .shadow(thumb_shadows)
+            .when(pct <= 0.0, |thumb| thumb.left_0())
+            .when(pct >= 1.0, |thumb| thumb.right_0())
+            .when(pct > 0.0 && pct < 1.0, |thumb| {
+                thumb.left(relative(pct)).ml(px(-thumb_width / 2.0))
+            }),
+    );
+    let thumb_layer = if pct > 0.0 && pct < 1.0 {
+        div()
+            .absolute()
+            .inset_0()
+            .px(px(thumb_width / 2.0))
+            .child(div().relative().size_full().child(thumb))
+    } else {
+        div().absolute().inset_0().child(thumb)
+    };
     div()
         .relative()
         .w_full()
-        .h(px(tokens.metrics.ui_slider_thumb_size))
-        .flex()
-        .items_center()
-        .px(px(thumb_width / 2.0))
+        .h(px(thumb_height))
         .rounded_full()
         .cursor(if view.disabled {
             CursorStyle::OperationNotAllowed
@@ -118,38 +147,29 @@ pub fn slider(tokens: &ThemeTokens, view: SliderView) -> Div {
         .focus_visible(move |style| style.shadow(focus_ring))
         .child(
             div()
-                .relative()
-                .h(px(track_height))
-                .w_full()
-                .rounded_full()
-                .bg(track_bg)
+                .absolute()
+                .inset_0()
+                .px(px(thumb_width / 2.0))
+                .py(px(track_inset_y))
                 .child(
                     div()
-                        .absolute()
-                        .left_0()
-                        .top_0()
-                        .bottom_0()
+                        .relative()
+                        .size_full()
                         .rounded_full()
-                        .bg(rgb(tokens.ui.accent))
-                        .w(relative(pct)),
-                )
-                .child(crate::surface::opaque_control_surface(
-                    div()
-                        .absolute()
-                        .w(px(thumb_width))
-                        .h(px(thumb_height))
-                        .rounded_full()
-                        .when(!modern, |thumb| {
-                            thumb.border_1().border_color(classic_thumb_border)
-                        })
-                        .bg(rgb(SLIDER_THUMB_COLOR))
-                        .shadow(thumb_shadows)
-                        .left(relative(pct))
-                        .top(relative(0.5))
-                        .ml(px(-thumb_width / 2.0))
-                        .mt(px(-thumb_height / 2.0)),
-                )),
+                        .bg(track_bg)
+                        .child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .top_0()
+                                .bottom_0()
+                                .rounded_full()
+                                .bg(rgb(tokens.ui.accent))
+                                .w(relative(pct)),
+                        ),
+                ),
         )
+        .child(thumb_layer)
 }
 
 /// Renders a stateful slider with `Role::Slider` and numeric accessibility metadata.
