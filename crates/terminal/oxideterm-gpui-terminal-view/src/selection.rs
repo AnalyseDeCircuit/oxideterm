@@ -298,10 +298,13 @@ fn url_selection_at_point(
     point: TerminalPoint,
 ) -> Option<TerminalSelection> {
     let mut start = point;
+    let mut offset = 0;
     while let Some(previous) = previous_logical_cell(snapshot, start)
         && is_url_selection_char(snapshot.lines[previous.row].cells[previous.col].ch)
     {
         start = previous;
+        // The URL selection alphabet is ASCII, so each logical cell adds one byte.
+        offset += 1;
     }
 
     let mut end = point;
@@ -312,11 +315,28 @@ fn url_selection_at_point(
     }
 
     let candidate = text_for_logical_range(snapshot, start, end)?;
-    if !candidate.contains("://") {
-        return None;
+    let (prefix, _) = candidate.split_once("://")?;
+    // Map clicks on trailing prose back to the preceding URL. Only the hit
+    // position moves; the scanner still decides which balanced delimiters belong.
+    let offset = crate::links::trim_target(&candidate[..=offset])
+        .len()
+        .saturating_sub(1);
+    // An assignment such as URL=https://... is part of the shell token, not the URL.
+    let range = if prefix.ends_with("http") || prefix.ends_with("https") {
+        crate::links::http_url_ranges(&candidate).find(|range| range.contains(&offset))?
+    } else {
+        let skip = prefix.rfind(['(', '[']).map_or(0, |i| i + 1);
+        let url = crate::links::trim_url_end(&candidate[skip..]);
+        let range = skip..skip + url.len();
+        if !range.contains(&offset) {
+            return None;
+        }
+        range
+    };
+    for _ in 0..range.start {
+        start = next_logical_cell(snapshot, start)?;
     }
-
-    while end != start && is_trailing_url_punctuation(snapshot.lines[end.row].cells[end.col].ch) {
+    for _ in range.end..candidate.len() {
         end = previous_logical_cell(snapshot, end)?;
     }
     end.col = include_trailing_wide_spacer(&snapshot.lines[end.row], end.col);
@@ -636,11 +656,4 @@ fn is_url_selection_char(ch: char) -> bool {
                 | '~'
                 | '%'
         )
-}
-
-fn is_trailing_url_punctuation(ch: char) -> bool {
-    matches!(
-        ch,
-        '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '}' | '>'
-    )
 }

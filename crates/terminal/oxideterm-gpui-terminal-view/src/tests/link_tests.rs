@@ -46,6 +46,94 @@ fn link_detection_preserves_ranges_and_prefers_explicit_targets() {
             "https://example.com/docs",
         ),
         (
+            "open http://[::1]:8080/",
+            None,
+            TerminalLinkKind::Url,
+            5,
+            23,
+            "http://[::1]:8080/",
+        ),
+        (
+            "URL=https://[::1]:65535/docs.",
+            None,
+            TerminalLinkKind::Url,
+            4,
+            28,
+            "https://[::1]:65535/docs",
+        ),
+        (
+            "http://[::1]:1/",
+            None,
+            TerminalLinkKind::Url,
+            0,
+            15,
+            "http://[::1]:1/",
+        ),
+        (
+            "[http://[::1]]",
+            None,
+            TerminalLinkKind::Url,
+            1,
+            13,
+            "http://[::1]",
+        ),
+        (
+            "[docs](https://example.org/wiki/Foo_(bar)).",
+            None,
+            TerminalLinkKind::Url,
+            7,
+            41,
+            "https://example.org/wiki/Foo_(bar)",
+        ),
+        (
+            "http://[bad] https://ok.test.",
+            None,
+            TerminalLinkKind::Url,
+            13,
+            28,
+            "https://ok.test",
+        ),
+        (
+            "http://[::1]suffix https://ok.test.",
+            None,
+            TerminalLinkKind::Url,
+            19,
+            34,
+            "https://ok.test",
+        ),
+        (
+            "http://[::1]:80suffix https://ok.test.",
+            None,
+            TerminalLinkKind::Url,
+            22,
+            37,
+            "https://ok.test",
+        ),
+        (
+            "(http://[::1]:8080).",
+            None,
+            TerminalLinkKind::Url,
+            1,
+            18,
+            "http://[::1]:8080",
+        ),
+        (
+            "http://[::1]?q=1#here.",
+            None,
+            TerminalLinkKind::Url,
+            0,
+            21,
+            "http://[::1]?q=1#here",
+        ),
+        (
+            "https://[::1]",
+            Some("https://example.com/osc8"),
+            TerminalLinkKind::Url,
+            0,
+            13,
+            "https://example.com/osc8",
+        ),
+        (
             "see ./crates/oxideterm-gpui-app/src/main.rs",
             None,
             TerminalLinkKind::Path,
@@ -88,12 +176,37 @@ fn link_detection_preserves_ranges_and_prefers_explicit_targets() {
                     link.start_col,
                     link.end_col,
                     link.target.as_ref(),
+                    link.explicit,
                 ))
                 .collect::<Vec<_>>(),
-            [(0, kind, start, end, target)],
+            [(0, kind, start, end, target, explicit.is_some())],
             "{source}"
         );
     }
+
+    for port in ["0", "65536", "99999", "+80", "-1", ""] {
+        let text = format!("http://[::1]:{port}/ https://ok.test");
+        let snapshot = selection_snapshot(&text);
+        let links = detect_link_ranges_for_rows(&snapshot, 0..1, None);
+        assert_eq!(
+            links
+                .iter()
+                .map(|link| link.target.as_str())
+                .collect::<Vec<_>>(),
+            ["https://ok.test"],
+            "{text}"
+        );
+    }
+
+    let adjacent = selection_snapshot("[https://a.test](https://b.test)");
+    let links = detect_link_ranges_for_rows(&adjacent, 0..1, None);
+    assert_eq!(
+        links
+            .iter()
+            .map(|link| (link.start_col, link.end_col, link.target.as_str()))
+            .collect::<Vec<_>>(),
+        [(1, 15, "https://a.test"), (17, 31, "https://b.test")]
+    );
 }
 
 #[test]

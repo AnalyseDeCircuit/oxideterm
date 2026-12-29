@@ -380,8 +380,32 @@ pub fn terminal_link_kind_for_target(target: &str) -> TerminalLinkKind {
     }
 }
 
-fn trim_target(text: &str) -> &str {
+pub(crate) fn trim_target(text: &str) -> &str {
     text.trim_end_matches(['.', ',', ':', ';', '!', '?', ')', ']'])
+}
+
+pub(crate) fn trim_url_end(text: &str) -> &str {
+    let text = text.trim_end_matches(['.', ',', ':', ';', '!', '?']);
+    if !text.ends_with([')', ']']) {
+        return text;
+    }
+
+    // Count only delimiters inside the URL, not surrounding prose or Markdown.
+    let mut parens = 0;
+    let mut brackets = 0;
+    let mut end = 0;
+    for (index, byte) in text.bytes().enumerate() {
+        match byte {
+            b'(' => parens += 1,
+            b'[' => brackets += 1,
+            b')' if parens > 0 => parens -= 1,
+            b']' if brackets > 0 => brackets -= 1,
+            b'.' | b',' | b':' | b';' | b'!' | b'?' | b')' | b']' => continue,
+            _ => {}
+        }
+        end = index + 1;
+    }
+    &text[..end]
 }
 
 fn detect_url_ranges(
@@ -390,34 +414,65 @@ fn detect_url_ranges(
 ) -> Vec<TerminalLinkRange> {
     let text = line.text();
     let mut ranges = Vec::new();
-    let mut index = 0;
-    while let Some(offset) = text[index..].find("http") {
-        let start = index + offset;
-        let rest = &text[start..];
-        let len = if rest.starts_with("https://") {
-            8
-        } else if rest.starts_with("http://") {
-            7
-        } else {
-            index = start + 4;
-            continue;
-        };
-        index = rest
-            .find(is_link_terminator)
-            .map_or(text.len(), |n| start + n);
-        let url = trim_target(&text[start..index]);
-        if url.len() <= len {
-            continue;
-        }
+    for range in http_url_ranges(text) {
         line.append_target(
             &mut ranges,
             (existing, 0),
-            start,
-            url,
+            range.start,
+            &text[range],
             TerminalLinkKind::Url,
         );
     }
     ranges
+}
+
+pub(crate) fn http_url_ranges(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
+    let mut index = 0;
+    std::iter::from_fn(move || {
+        while let Some(offset) = text[index..].find("http") {
+            let start = index + offset;
+            let rest = &text[start..];
+            let len = if rest.starts_with("https://") {
+                8
+            } else if rest.starts_with("http://") {
+                7
+            } else {
+                index = start + 4;
+                continue;
+            };
+            let mut tail = &rest[len..];
+            // Only a valid IPv6 host may bypass the usual square-bracket boundary.
+            if let Some(host) = tail.strip_prefix('[')
+                && let Some(end) = host.find(is_link_terminator)
+                && host[end..].starts_with(']')
+                && host[..end].parse::<std::net::Ipv6Addr>().is_ok()
+            {
+                tail = &host[end + 1..];
+            }
+            index = tail
+                .find(is_link_terminator)
+                .map_or(text.len(), |n| text.len() - tail.len() + n);
+            let url = trim_url_end(&text[start..index]);
+            if url.len() <= len {
+                continue;
+            }
+            // A remote port must be a nonzero decimal u16. Parsing alone also accepts '+'.
+            if rest[len..].starts_with('[') {
+                let suffix = &url[rest.len() - tail.len()..];
+                let authority = suffix.split(['/', '?', '#']).next().unwrap_or_default();
+                if !authority.is_empty()
+                    && !authority.strip_prefix(':').is_some_and(|port| {
+                        port.bytes().all(|b| b.is_ascii_digit())
+                            && port.parse::<std::num::NonZeroU16>().is_ok()
+                    })
+                {
+                    continue;
+                }
+            }
+            return Some(start..start + url.len());
+        }
+        None
+    })
 }
 
 fn detect_path_ranges(
