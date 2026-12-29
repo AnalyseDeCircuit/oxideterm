@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::SqliteWorkbenchView;
-use crate::session::{InspectorFormat, SqliteTabSession};
+use crate::session::{InnerTabKind, InspectorFormat, SqliteTabSession};
 use crate::state::MAX_INLINE_HEX_EDIT_BYTES;
 use gpui::{prelude::*, *};
 use oxideterm_gpui_ui::{
@@ -131,6 +131,36 @@ impl SqliteWorkbenchView {
             cached.as_ref().unwrap().1.clone()
         };
 
+        let col_constraints = session
+            .tabs
+            .iter()
+            .find(|t| t.id == sel.inner_tab_id)
+            .and_then(|t| match &t.kind {
+                InnerTabKind::Table(table) => table.structure.as_deref(),
+                _ => None,
+            })
+            .and_then(|structure| {
+                let col = structure
+                    .columns
+                    .iter()
+                    .find(|c| c.name.eq_ignore_ascii_case(&sel.column_name))?;
+                let is_unique = structure.indexes.iter().any(|idx| {
+                    idx.unique
+                        && idx.columns.len() == 1
+                        && idx.columns[0].eq_ignore_ascii_case(&col.name)
+                });
+                let fk = col
+                    .foreign_key
+                    .as_deref()
+                    .map(|s| s.trim_end_matches('.').to_owned());
+                (col.primary_key > 0 || fk.is_some() || is_unique || col.not_null).then_some((
+                    col.primary_key > 0,
+                    fk,
+                    is_unique && col.primary_key == 0,
+                    col.not_null,
+                ))
+            });
+
         pane = pane.child(
             div()
                 .h(px(34.0))
@@ -189,6 +219,48 @@ impl SqliteWorkbenchView {
                         ),
                 ),
         );
+
+        if let Some((is_pk, fk, is_unique, not_null)) = col_constraints {
+            pane = pane.child(
+                div()
+                    .px(px(10.0))
+                    .py(px(6.0))
+                    .border_b_1()
+                    .border_color(seam)
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(5.0))
+                    .when(is_pk, |row| {
+                        row.child(status_pill(
+                            tokens,
+                            "PK",
+                            StatusPillOptions::new(StatusTone::Warning).compact(),
+                        ))
+                    })
+                    .when_some(fk, |row, target| {
+                        row.child(status_pill(
+                            tokens,
+                            format!("FK → {target}"),
+                            StatusPillOptions::new(StatusTone::Info).compact(),
+                        ))
+                    })
+                    .when(is_unique, |row| {
+                        row.child(status_pill(
+                            tokens,
+                            "UNIQUE",
+                            StatusPillOptions::new(StatusTone::Neutral).compact(),
+                        ))
+                    })
+                    .when(not_null, |row| {
+                        row.child(status_pill(
+                            tokens,
+                            "NOT NULL",
+                            StatusPillOptions::new(StatusTone::Neutral).compact(),
+                        ))
+                    }),
+            );
+        }
 
         let active_fmt_index = match session.inspector_format {
             InspectorFormat::Pretty => 0usize,

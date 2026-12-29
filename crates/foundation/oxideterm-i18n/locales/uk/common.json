@@ -1814,9 +1814,8 @@
       "transfer": "Перенести дані",
       "mock_data": "Згенерувати тестові дані",
       "codegen": "Словник даних і генерація коду",
-      "diagnostics": "Діагностика",
-      "dashboard": "Панель діаграм",
-      "create_trigger": "Створити тригер"
+      "create_trigger": "Створити тригер",
+      "overview": "Огляд"
     },
     "er": {
       "title": "ER-діаграма",
@@ -1881,7 +1880,6 @@
       "empty": "Немає таблиць для експорту"
     },
     "diagnostics": {
-      "title": "Діагностика",
       "refresh": "Оновити",
       "checkpoint": "Створити контрольну точку WAL",
       "checkpoint_done": "Контрольна точка WAL: {{checkpointed}} з {{log}} стор. · Зайнято: {{busy}}",
@@ -1891,7 +1889,6 @@
       "freelist": "Вільні сторінки",
       "cache_size": "Розмір кешу",
       "wal_autocheckpoint": "Автоматична контрольна точка WAL",
-      "objects_summary": "Таблиці: {{tables}} · Подання: {{views}} · Індекси: {{indexes}} · Тригери: {{triggers}}",
       "table_storage": "Статистика таблиць",
       "rows": "Рядки",
       "indexes": "Індекси",
@@ -1903,24 +1900,12 @@
       "dimension": "Вимір",
       "measure": "Показник",
       "aggregation": "Агрегація",
-      "pin": "Закріпити на панелі",
-      "pinned": "Діаграму закріплено на панелі.",
-      "pin_query_only": "Можна закріпити лише запити на читання без параметрів.",
       "export_svg": "Експорт у SVG",
       "export_png": "Експорт у PNG",
       "clear_filter": "Очистити фільтр",
       "filtered_by": "Фільтр: {{column}} = {{value}}",
       "empty": "Немає даних для діаграми",
       "no_numeric": "Немає числових значень. Використайте COUNT або виберіть інший показник."
-    },
-    "dashboard": {
-      "title": "Панель діаграм",
-      "refresh_all": "Оновити все",
-      "empty": "Закріпіть діаграму запиту, щоб побачити її тут.",
-      "unpin": "Відкріпити",
-      "cross_filter": "Перехресний фільтр: {{column}} = {{value}}",
-      "clear_filter": "Очистити фільтр",
-      "cards_count": "Діаграм: {{count}}"
     },
     "ddl": {
       "create_trigger": "Створити тригер",
@@ -1962,7 +1947,8 @@
       "replace_view": "Замінити наявне подання",
       "select_sql": "Запит SELECT",
       "execute": "Застосувати зміни",
-      "unsupported": "Конструктор не може зберегти всі обмеження цієї таблиці. Скористайтеся редактором SQL."
+      "unsupported": "Конструктор не може зберегти всі обмеження цієї таблиці. Скористайтеся редактором SQL.",
+      "drop_table": "Видалити таблицю"
     },
     "filter": {
       "title": "Конструктор фільтрів",
@@ -2016,12 +2002,6 @@
       "delete": "Видалити фрагмент",
       "empty": "Немає збережених фрагментів",
       "required": "Введіть назву й код SQL, щоб зберегти фрагмент."
-    },
-    "ai": {
-      "generate": "Створити SQL за допомогою ШІ",
-      "fix": "Виправити SQL за допомогою ШІ",
-      "prompt": "Опишіть потрібний запит",
-      "send": "Надіслати ШІ"
     },
     "work": {
       "rerun_cell": "Запитати значення ще раз",
@@ -2107,7 +2087,11 @@
       "messages": "Messages",
       "explain_plan": "Explain Plan",
       "empty_result": "Run a SQL query to see results.",
-      "empty_plan": "Click Explain to inspect the SQLite query plan."
+      "empty_plan": "Click Explain to inspect the SQLite query plan.",
+      "save": "Зберегти",
+      "save_as": "Зберегти як…",
+      "open_sql": "Відкрити SQL",
+      "new": "Новий запит"
     },
     "inspector": {
       "title": "Value Inspector",
@@ -2120,7 +2104,8 @@
       "copied": "Value copied to clipboard.",
       "ddl_copied": "DDL copied to clipboard.",
       "exported": "Exported SQLite data",
-      "downloading_remote": "Завантаження {{name}} для SQLite Workbench…"
+      "downloading_remote": "Завантаження {{name}} для SQLite Workbench…",
+      "query_saved": "SQL-запит збережено"
     },
     "grid": {
       "counts": "Grid",
@@ -2144,6 +2129,42 @@
       "path_is_directory": "Вибраний шлях є каталогом, а не файлом бази даних SQLite.",
       "path_not_found": "Файл не знайдено. Виберіть наявний файл або створіть базу даних.",
       "invalid_sqlite_file": "Вибраний файл не є коректною базою даних SQLite 3."
+    },
+    "ctx": {
+      "open_data": "Відкрити дані",
+      "open_structure": "Переглянути структуру",
+      "open_ddl": "Відкрити DDL у запиті",
+      "select_rows": "Новий SELECT-запит",
+      "copy_name": "Копіювати назву",
+      "copy_ddl": "Копіювати DDL",
+      "copy_value": "Копіювати значення",
+      "copy_row_json": "Копіювати рядок як JSON",
+      "copy_row_sql": "Копіювати рядок як INSERT SQL",
+      "filter_equal": "Фільтрувати за значенням",
+      "filter_not_equal": "Виключити це значення",
+      "jump_fk": "Перейти до {{target}}",
+      "edit_cell": "Редагувати комірку",
+      "set_null": "Встановити NULL",
+      "delete_row": "Видалити рядок",
+      "sort_asc": "За зростанням",
+      "sort_desc": "За спаданням",
+      "clear_sort": "Скинути сортування",
+      "hide_column": "Приховати стовпець",
+      "show_all_columns": "Показати всі стовпці",
+      "close_tab": "Закрити",
+      "close_other_tabs": "Закрити інші вкладки",
+      "close_tabs_right": "Закрити вкладки праворуч"
+    },
+    "overview": {
+      "title": "Огляд",
+      "db_size": "Розмір бази даних",
+      "total_rows": "Усього рядків",
+      "schema_objects": "Об'єкти схеми",
+      "fragmentation": "Вільний простір",
+      "clean": "Компактно",
+      "engine": "Рушій і PRAGMA",
+      "no_tables": "У цій базі даних ще немає таблиць.",
+      "integrity_check": "Перевірка цілісності"
     }
   }
 }

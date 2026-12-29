@@ -86,6 +86,8 @@
     "agent_optin_enable": "启用 Agent",
     "agent_remove_btn": "移除 Agent",
     "agent_deploy_btn": "部署 Agent",
+    "agent_update_btn": "更新 Agent 至 v{{version}}",
+    "agent_update_failed": "Agent 更新失败。",
     "agent_remove_confirm_title": "移除远程 Agent？",
     "agent_remove_confirm_desc": "这将停止 Agent 进程并从远程主机上删除二进制文件。IDE 模式将回退到 SFTP。",
     "agent_remove_confirm_btn": "移除",

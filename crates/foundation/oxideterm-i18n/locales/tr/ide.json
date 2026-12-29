@@ -86,6 +86,8 @@
     "agent_optin_enable": "Aracıyı Etkinleştir",
     "agent_remove_btn": "Aracıyı Kaldır",
     "agent_deploy_btn": "Aracıyı Kur",
+    "agent_update_btn": "Aracıyı v{{version}} sürümüne güncelle",
+    "agent_update_failed": "Aracı güncellenemedi.",
     "agent_remove_confirm_title": "Uzak Aracı Kaldırılsın mı?",
     "agent_remove_confirm_desc": "Bu işlem aracı sürecini durduracak ve uzak sunucudaki ikili dosyayı silecektir. IDE modu SFTP'ye geri dönecektir.",
     "agent_remove_confirm_btn": "Kaldır",

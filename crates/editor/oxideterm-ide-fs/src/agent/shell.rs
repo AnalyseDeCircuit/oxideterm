@@ -13,6 +13,7 @@ impl AgentTransport {
     pub(super) async fn from_shell(
         mut channel: IdeChannel,
         progress: Option<watch::Sender<AgentInstallProgress>>,
+        update: Option<AgentUpdate>,
     ) -> Result<Self, AgentError> {
         if let Some(progress) = &progress {
             progress.send_replace(AgentInstallProgress::Checking);
@@ -36,17 +37,24 @@ impl AgentTransport {
                 .strip_prefix(&prefix)
                 .and_then(|probe| probe.split_once(':'))
                 .ok_or_else(|| AgentError::StartFailed("Shell bootstrap failed".into()))?;
-            if matches!(
-                parse_remote_version_output(version),
-                RemoteAgentInstallState::Current
-            ) {
+            let install = parse_remote_version_output(version);
+            if install.reuse_for(arch, update) {
                 channel
                     .write(b"reuse\n")
                     .await
                     .map_err(|_| AgentError::ChannelClosed)?;
             } else {
-                let binary = resolve_agent_binary(arch_to_target(arch)?)?;
-                let binary = Zeroizing::new(read_agent_binary_payload(&binary).await?);
+                let (source, action) = match update {
+                    Some(pack) => (pack.binary(arch)?, format!("update {}\n", pack.version())),
+                    None => (
+                        resolve_agent_binary(arch_to_target(arch)?)?,
+                        "upload\n".to_owned(),
+                    ),
+                };
+                let binary = Zeroizing::new(read_agent_binary_payload(&source).await?);
+                if let Some(pack) = update {
+                    pack.check_source(arch, &source)?;
+                }
                 let total = binary.len();
                 let encoded =
                     Zeroizing::new(base64::engine::general_purpose::STANDARD.encode(&*binary));
@@ -57,7 +65,7 @@ impl AgentTransport {
                     });
                 }
                 channel
-                    .write(b"upload\n")
+                    .write(action.as_bytes())
                     .await
                     .map_err(|_| AgentError::ChannelClosed)?;
                 let mut acknowledged = 0;
@@ -90,6 +98,9 @@ impl AgentTransport {
                             total,
                         });
                     }
+                }
+                if let Some(pack) = update {
+                    pack.check_source(arch, &source)?;
                 }
                 channel
                     .write(b".\n")
@@ -215,7 +226,7 @@ printf '\036%s:PROBE:%s:%s\n' '{token}' "$(uname -m)" "$oxide_version"
 IFS= read -r oxide_action || exit 1
 case "$oxide_action" in
  reuse) [ -x "$oxide_agent" ] || exit 1;;
- upload)
+ upload|update\ *)
   (
    umask 077
    oxide_upload="$oxide_agent.upload-{token}"
@@ -235,7 +246,12 @@ case "$oxide_action" in
    done
    base64 -d "$oxide_encoded" > "$oxide_upload" || exit 1
    chmod 700 "$oxide_upload" || exit 1
-   "$oxide_upload" --version </dev/null >/dev/null 2>&1 || exit 1
+   oxide_new=$("$oxide_upload" --version </dev/null 2>/dev/null) || exit 1
+   if [ "$oxide_action" != upload ]; then
+    [ "$oxide_new" = "oxideterm-agent ${{oxide_action#update }} compat {CURRENT_AGENT_COMPATIBILITY_VERSION}" ] || exit 1
+    oxide_current=$("$oxide_agent" --version </dev/null 2>/dev/null) || oxide_current=NOT_FOUND
+    [ "$oxide_current" = "$oxide_version" ] || exit 1
+   fi
    mv -f -- "$oxide_upload" "$oxide_agent" || exit 1
   ) || exit 1;;
  *) exit 1;;
@@ -378,7 +394,7 @@ path=os.path.join(directory,'oxideterm-agent')
 with open(path,'w') as f: f.write('#!/bin/sh\necho oxideterm-agent old compat 0\n')
 os.chmod(path,0o700)
 try:
- for action in ['install','reuse','invalid upload','cancel upload']:
+ for action in ['install','reuse','invalid upload','cancel upload','wrong version','update']:
   master,slave=pty.openpty()
   baseline=termios.tcgetattr(master)
   environment=dict(os.environ,HOME=root,TMPDIR='/unavailable/temporary-directory')
@@ -406,25 +422,27 @@ try:
    if action=='reuse':
     send(b'reuse\n')
    else:
-    send(b'upload\n')
+    send(b'update 1.0.1\n' if action in ['wrong version','update'] else b'upload\n')
     if action=='cancel upload':
      send(('#oxideterm-cancel-'+p['token']+'\n').encode())
     else:
-     payload=p['agent'].encode() if action=='install' else b'not an executable\n'
+     payload=p['agent'].encode() if action in ['install','wrong version','update'] else b'not an executable\n'
+     if action=='update': payload=payload.replace(b'fixture', b'1.0.1')
      encoded=base64.b64encode(payload)
      send(encoded+b'\n.\n')
      assert line()==('\x1e'+p['token']+':UPLOADED:'+str(len(encoded))).encode()
-   if action in ['install','reuse']:
+   if action in ['install','reuse','update']:
     assert line()==('\x1e'+p['token']+':READY').encode()
-    send(b'quit\n' if action=='install' else b'fail\n')
+    send(b'fail\n' if action=='reuse' else b'quit\n')
    marker=('\x1e'+p['token']+':RESTORED\x1f').encode()
    while marker not in buffer: receive()
-   assert process.wait(timeout=10)==(0 if action=='install' else 1 if action!='reuse' else 69)
+   assert process.wait(timeout=10)==(0 if action in ['install','update'] else 1 if action!='reuse' else 69)
    assert termios.tcgetattr(master)==baseline
-   with open(path) as f: assert f.read()==p['agent']
+   with open(path) as f: assert f.read()==(p['agent'].replace('fixture','1.0.1') if action=='update' else p['agent'])
    assert stat.S_IMODE(os.stat(path).st_mode)==0o700
    assert os.listdir(directory)==['oxideterm-agent']
    if action=='install': installed_inode=os.stat(path).st_ino
+   elif action=='update': assert os.stat(path).st_ino!=installed_inode
    else: assert os.stat(path).st_ino==installed_inode
   finally:
    if process.poll() is None: process.kill();process.wait()

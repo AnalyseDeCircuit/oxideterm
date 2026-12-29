@@ -280,6 +280,7 @@ impl WorkspaceApp {
         self.theme_transition = None;
         let settings = self.settings_store.settings();
         self.tokens = tokens_from_settings(settings, dark);
+        oxideterm_gpui_ui::app_prompt::sync_app_prompt_tokens(self.tokens, cx);
         self.active_background = settings.resolved_background(dark);
         // Appearance events update visual state without saving settings or resetting PTYs.
         let panes: Vec<_> = self

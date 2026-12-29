@@ -7,7 +7,7 @@ use oxideterm_gpui_ui::choice_dialog::{
     ChoiceDetails, ChoiceDialog, ChoiceIssue, choice_dialog_with_issue,
 };
 use oxideterm_ide_core::IdeFileErrorKind;
-use oxideterm_ide_fs::{IdeBindStage, RemoteAccess};
+use oxideterm_ide_fs::{AgentUpdate, IdeBindStage, RemoteAccess};
 use oxideterm_ssh::{CommandChannelState, SshConnectionHandle};
 use oxideterm_theme::ThemeTokens;
 
@@ -103,13 +103,14 @@ impl IdeWorkspaceEntity {
             let handle = fs.ide_connection(&node.0);
             labels.ssh_access_issue(handle.as_ref())
         };
+        let update = AgentUpdate::available();
         let show = move |labels: &IdeLabels,
                          ssh_only: bool,
                          disabled: Option<ChoiceIssue>,
                          window: &mut Window,
                          cx: &mut App| {
             let dialog = if ssh_only {
-                labels.ssh_access_dialog()
+                labels.ssh_access_dialog(update)
             } else {
                 ChoiceDialog {
                     title: labels.access_title.clone(),
@@ -137,11 +138,7 @@ impl IdeWorkspaceEntity {
                                 (false, 0) => return Some(RemoteAccess::Sftp),
                                 (false, _) => ssh_only = issue(&labels).is_none(),
                                 (true, index) if issue(&labels).is_none() => {
-                                    return Some(if index == 0 {
-                                        RemoteAccess::Commands
-                                    } else {
-                                        RemoteAccess::Agent
-                                    });
+                                    return IdeLabels::shell_access_choice(index, update);
                                 }
                                 (true, _) => ssh_only = false,
                             }
@@ -178,11 +175,34 @@ impl IdeWorkspaceEntity {
 }
 
 impl IdeLabels {
-    pub(crate) fn ssh_access_dialog(&self) -> ChoiceDialog {
+    pub fn shell_access_choice(index: usize, update: Option<AgentUpdate>) -> Option<RemoteAccess> {
+        match index {
+            0 => Some(RemoteAccess::Commands),
+            1 => Some(RemoteAccess::Agent),
+            2 => update.map(RemoteAccess::UpdateAgent),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn agent_update_label(&self, update: AgentUpdate) -> String {
+        self.i18n
+            .t("ide.agent_update_btn")
+            .replace("{{version}}", &update.version())
+    }
+
+    pub fn shell_access_choices(&self, update: Option<AgentUpdate>) -> Vec<String> {
+        let mut choices = self.agent_choices.to_vec();
+        if let Some(update) = update {
+            choices.push(self.agent_update_label(update));
+        }
+        choices
+    }
+
+    pub(crate) fn ssh_access_dialog(&self, update: Option<AgentUpdate>) -> ChoiceDialog {
         ChoiceDialog {
             title: self.access_modes[1].clone(),
             description: Some(self.agent_choice_hint.clone()),
-            choices: self.agent_choices.to_vec(),
+            choices: self.shell_access_choices(update),
             cancel: self.cancel.clone(),
             confirm: self.confirm.clone(),
         }

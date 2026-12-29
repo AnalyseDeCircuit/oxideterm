@@ -86,6 +86,8 @@
     "agent_optin_enable": "Увімкнути агента",
     "agent_remove_btn": "Вилучити агента",
     "agent_deploy_btn": "Розгорнути агента",
+    "agent_update_btn": "Оновити агент до v{{version}}",
+    "agent_update_failed": "Не вдалося оновити агент.",
     "agent_remove_confirm_title": "Вилучити віддаленого агента?",
     "agent_remove_confirm_desc": "Процес агента буде зупинено, а виконуваний файл видалено з віддаленого хоста. Режим IDE повернеться до SFTP.",
     "agent_remove_confirm_btn": "Вилучити",

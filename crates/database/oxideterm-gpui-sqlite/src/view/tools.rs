@@ -3,8 +3,8 @@
 
 use super::SqliteWorkbenchView;
 use crate::session::{
-    CodegenModalState, CompareModalMode, CompareModalState, DiagnosticsModalState,
-    GlobalSearchModalState, GlobalSearchMode, MockModalState, SqliteTabSession,
+    CodegenModalState, CompareModalMode, CompareModalState, GlobalSearchModalState,
+    GlobalSearchMode, MockModalState, SqliteTabSession,
 };
 use gpui::{prelude::*, *};
 use oxideterm_gpui_ui::{
@@ -12,7 +12,6 @@ use oxideterm_gpui_ui::{
     button::{ButtonTone, button},
     icons::LucideIcon,
     status_pill, surface,
-    typography::tabular_nums_features,
 };
 use oxideterm_i18n::I18n;
 use oxideterm_sqlite::{
@@ -260,10 +259,10 @@ impl SqliteWorkbenchView {
                 Box::new(move |s, cx| s.open_er_tab(tab_id, cx)),
             ))
             .child(item(
-                "sqlite-tool-dash",
-                LucideIcon::Layers,
-                i18n.t("sqlite.tools.dashboard"),
-                Box::new(move |s, cx| s.open_dashboard_tab(tab_id, cx)),
+                "sqlite-tool-overview",
+                LucideIcon::Gauge,
+                i18n.t("sqlite.tools.overview"),
+                Box::new(move |s, cx| s.open_overview_tab(tab_id, cx)),
             ))
             .child(item(
                 "sqlite-tool-search",
@@ -314,13 +313,7 @@ impl SqliteWorkbenchView {
                     i18n.t("sqlite.tools.create_trigger"),
                     Box::new(move |s, cx| s.open_create_trigger_dialog(tab_id, None, cx)),
                 ))
-            })
-            .child(item(
-                "sqlite-tool-diag",
-                LucideIcon::Gauge,
-                i18n.t("sqlite.tools.diagnostics"),
-                Box::new(move |s, cx| s.open_diagnostics_modal(tab_id, cx)),
-            ));
+            });
 
         div()
             .id(("sqlite-tools-backdrop", tab_id.0))
@@ -1645,314 +1638,6 @@ impl SqliteWorkbenchView {
 
         modal_backdrop(("sqlite-codegen-modal", tab_id.0), card, move |_, cx| {
             close_bg.update(cx, |s, cx| s.close_codegen_modal(tab_id, cx));
-        })
-    }
-
-    pub(super) fn render_diagnostics_modal(
-        &self,
-        modal: &DiagnosticsModalState,
-        is_rw: bool,
-        tokens: &ThemeTokens,
-        i18n: &I18n,
-        mono_font: &SharedString,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let theme = tokens.ui;
-        let tab_id = self.tab_id;
-        let entity = self.entity.clone();
-        let border = surface::control_border_color(tokens);
-        let hairline = surface::hairline_divider_color(tokens, false);
-        let close_bg = entity.clone();
-        let close_hdr = entity.clone();
-        let refresh_e = entity.clone();
-        let cp_e = entity.clone();
-
-        let metric_tile = |label: String, value: String| {
-            div()
-                .flex_1()
-                .min_w_0()
-                .p(px(10.0))
-                .rounded(px(tokens.radii.sm))
-                .border_1()
-                .border_color(hairline)
-                .bg(surface::control_soft_fill_color(tokens))
-                .flex()
-                .flex_col()
-                .gap(px(3.0))
-                .child(
-                    div()
-                        .text_size(px(tokens.metrics.ui_text_2xs))
-                        .text_color(rgb(theme.text_muted))
-                        .child(label),
-                )
-                .child(
-                    div()
-                        .font_family(mono_font.clone())
-                        .font_features(tabular_nums_features())
-                        .text_size(px(tokens.metrics.ui_text_sm))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(theme.text_heading))
-                        .child(value),
-                )
-        };
-
-        let mut content = div()
-            .id(("sqlite-diag-body", tab_id.0))
-            .flex_1()
-            .min_h(px(240.0))
-            .max_h(px(420.0))
-            .overflow_y_scrollbar()
-            .p_4()
-            .flex()
-            .flex_col()
-            .gap(px(12.0));
-
-        if modal.loading && modal.info.is_none() {
-            content = content.child(
-                div()
-                    .py_8()
-                    .flex()
-                    .justify_center()
-                    .text_size(px(tokens.metrics.ui_text_xs))
-                    .text_color(rgb(theme.text_muted))
-                    .child(i18n.t("plugin.status.loading")),
-            );
-        } else if let Some(err) = &modal.error {
-            content = content.child(
-                div()
-                    .text_size(px(tokens.metrics.ui_text_xs))
-                    .text_color(rgb(theme.error))
-                    .child(err.clone()),
-            );
-        } else if let Some(info) = &modal.info {
-            content = content
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(8.0))
-                        .child(metric_tile(
-                            i18n.t("sqlite.diagnostics.journal_mode"),
-                            info.pragma.journal_mode.to_ascii_uppercase(),
-                        ))
-                        .child(metric_tile(
-                            i18n.t("sqlite.diagnostics.page_size"),
-                            format!("{} B", info.pragma.page_size),
-                        ))
-                        .child(metric_tile(
-                            i18n.t("sqlite.diagnostics.page_count"),
-                            info.pragma.page_count.to_string(),
-                        )),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(8.0))
-                        .child(metric_tile(
-                            i18n.t("sqlite.diagnostics.freelist"),
-                            info.freelist_count.to_string(),
-                        ))
-                        .child(metric_tile(
-                            i18n.t("sqlite.diagnostics.cache_size"),
-                            info.cache_size.to_string(),
-                        ))
-                        .child(metric_tile(
-                            i18n.t("sqlite.diagnostics.wal_autocheckpoint"),
-                            info.wal_autocheckpoint.to_string(),
-                        )),
-                )
-                .child(
-                    div()
-                        .text_size(px(tokens.metrics.ui_text_xs))
-                        .text_color(rgb(theme.text_muted))
-                        .child(
-                            i18n.t("sqlite.diagnostics.objects_summary")
-                                .replace("{{tables}}", &info.total_tables.to_string())
-                                .replace("{{views}}", &info.total_views.to_string())
-                                .replace("{{indexes}}", &info.total_indexes.to_string())
-                                .replace("{{triggers}}", &info.total_triggers.to_string()),
-                        ),
-                )
-                .when_some(modal.checkpoint_msg.clone(), |col, msg| {
-                    col.child(
-                        div()
-                            .p(px(8.0))
-                            .rounded(px(tokens.radii.sm))
-                            .border_1()
-                            .border_color(surface::color_with_alpha(theme.success, 0x55))
-                            .bg(surface::color_with_alpha(theme.success, 0x16))
-                            .font_family(mono_font.clone())
-                            .text_size(px(tokens.metrics.ui_text_2xs))
-                            .text_color(rgb(theme.success))
-                            .child(msg),
-                    )
-                });
-
-            if !info.table_stats.is_empty() {
-                let mut table_box = div()
-                    .rounded(px(tokens.radii.sm))
-                    .border_1()
-                    .border_color(hairline)
-                    .overflow_hidden()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .h(px(26.0))
-                            .px(px(10.0))
-                            .border_b_1()
-                            .border_color(hairline)
-                            .bg(surface::control_soft_fill_color(tokens))
-                            .flex()
-                            .items_center()
-                            .text_size(px(tokens.metrics.ui_text_2xs))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(theme.text_muted))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .child(i18n.t("sqlite.diagnostics.table_storage")),
-                            )
-                            .child(
-                                div()
-                                    .w(px(72.0))
-                                    .flex()
-                                    .justify_end()
-                                    .child(i18n.t("sqlite.diagnostics.rows")),
-                            )
-                            .child(
-                                div()
-                                    .w(px(64.0))
-                                    .flex()
-                                    .justify_end()
-                                    .child(i18n.t("sqlite.diagnostics.columns")),
-                            )
-                            .child(
-                                div()
-                                    .w(px(64.0))
-                                    .flex()
-                                    .justify_end()
-                                    .child(i18n.t("sqlite.diagnostics.indexes")),
-                            ),
-                    );
-
-                for stat in &info.table_stats {
-                    table_box = table_box.child(
-                        div()
-                            .h(px(26.0))
-                            .px(px(10.0))
-                            .border_b_1()
-                            .border_color(hairline)
-                            .flex()
-                            .items_center()
-                            .font_family(mono_font.clone())
-                            .font_features(tabular_nums_features())
-                            .text_size(px(tokens.metrics.ui_text_2xs))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .flex_1()
-                                    .truncate()
-                                    .text_color(rgb(theme.text))
-                                    .child(stat.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .w(px(72.0))
-                                    .flex()
-                                    .justify_end()
-                                    .text_color(rgb(theme.text))
-                                    .child(stat.row_count.to_string()),
-                            )
-                            .child(
-                                div()
-                                    .w(px(64.0))
-                                    .flex()
-                                    .justify_end()
-                                    .text_color(rgb(theme.text_muted))
-                                    .child(stat.column_count.to_string()),
-                            )
-                            .child(
-                                div()
-                                    .w(px(64.0))
-                                    .flex()
-                                    .justify_end()
-                                    .text_color(rgb(theme.text_muted))
-                                    .child(stat.index_count.to_string()),
-                            ),
-                    );
-                }
-                content = content.child(table_box);
-            }
-        }
-
-        let card = div()
-            .w(px(620.0))
-            .max_w_full()
-            .rounded(px(modal_radius(tokens)))
-            .border_1()
-            .border_color(border)
-            .bg(card_surface(tokens))
-            .shadow_lg()
-            .flex()
-            .flex_col()
-            .child(modal_header(
-                i18n.t("sqlite.diagnostics.title"),
-                LucideIcon::Gauge,
-                ("sqlite-diag-close", tab_id.0),
-                tokens,
-                cx.listener(move |_, _, _, cx| {
-                    close_hdr.update(cx, |s, cx| s.close_diagnostics_modal(tab_id, cx));
-                    cx.stop_propagation();
-                }),
-            ))
-            .child(content)
-            .child(
-                div()
-                    .h(px(48.0))
-                    .px_4()
-                    .border_t_1()
-                    .border_color(hairline)
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        button(
-                            tokens,
-                            i18n.t("sqlite.diagnostics.refresh"),
-                            ButtonTone::Secondary,
-                        )
-                        .h(px(28.0))
-                        .px(px(12.0))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |_, _, _, cx| {
-                                refresh_e.update(cx, |s, cx| s.refresh_diagnostics(tab_id, cx));
-                                cx.stop_propagation();
-                            }),
-                        ),
-                    )
-                    .when(is_rw, |row| {
-                        row.child(
-                            button(
-                                tokens,
-                                i18n.t("sqlite.diagnostics.checkpoint"),
-                                ButtonTone::Primary,
-                            )
-                            .h(px(28.0))
-                            .px(px(12.0))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |_, _, _, cx| {
-                                    cp_e.update(cx, |s, cx| s.run_wal_checkpoint(tab_id, cx));
-                                    cx.stop_propagation();
-                                }),
-                            ),
-                        )
-                    }),
-            );
-
-        modal_backdrop(("sqlite-diag-modal", tab_id.0), card, move |_, cx| {
-            close_bg.update(cx, |s, cx| s.close_diagnostics_modal(tab_id, cx));
         })
     }
 }

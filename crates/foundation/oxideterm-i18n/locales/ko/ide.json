@@ -86,6 +86,8 @@
     "agent_optin_enable": "에이전트 활성화",
     "agent_remove_btn": "에이전트 제거",
     "agent_deploy_btn": "에이전트 배포",
+    "agent_update_btn": "에이전트를 v{{version}}(으)로 업데이트",
+    "agent_update_failed": "에이전트를 업데이트하지 못했습니다.",
     "agent_remove_confirm_title": "원격 에이전트를 제거하시겠습니까?",
     "agent_remove_confirm_desc": "에이전트 프로세스를 중지하고 원격 호스트에서 바이너리를 삭제합니다. IDE 모드는 SFTP로 전환됩니다.",
     "agent_remove_confirm_btn": "제거",

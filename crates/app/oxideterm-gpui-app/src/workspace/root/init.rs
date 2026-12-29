@@ -277,6 +277,7 @@ impl WorkspaceApp {
             gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
         );
         let tokens = tokens_from_settings(settings, system_dark);
+        oxideterm_gpui_ui::app_prompt::install_app_prompt_builder(tokens, cx);
         let audit = Self::mount_audit(audit_state, tokens, &i18n, cx);
         let mut rails =
             WorkspaceRails::from_settings(&settings.sidebar_ui, settings.ai.enabled, true, &tokens);

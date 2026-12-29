@@ -49,15 +49,14 @@ impl WorkspaceApp {
         };
         let fallback_cwd = self.pane_default_project_directory(pane_id, cx);
         let source_session = pane.read(cx).shared_session();
+        let labels = self.ide_labels();
+        let update = oxideterm_ide_fs::AgentUpdate::available();
         let prompt = choice_dialog(
             self.tokens,
             ChoiceDialog {
                 title: self.i18n.t("terminal.shell_ide.convert"),
                 description: Some(self.i18n.t("terminal.shell_ide.confirm")),
-                choices: vec![
-                    self.i18n.t("terminal.shell_ide.commands"),
-                    self.i18n.t("terminal.shell_ide.agent"),
-                ],
+                choices: labels.shell_access_choices(update),
                 cancel: self.i18n.t("common.actions.cancel"),
                 confirm: self.i18n.t("common.actions.confirm"),
             },
@@ -68,7 +67,6 @@ impl WorkspaceApp {
         let opener = self.ide_workspace.read(cx).shell_opener();
         let (progress_tx, mut progress_rx) =
             tokio::sync::watch::channel(oxideterm_ide_fs::AgentInstallProgress::Checking);
-        let labels = self.ide_labels();
         let progress_pane = weak_pane.clone();
         let progress_task = cx.spawn(async move |_weak, cx| {
             while progress_rx.changed().await.is_ok() {
@@ -83,10 +81,10 @@ impl WorkspaceApp {
             // The startup task owns the progress observer, including prompt cancellation.
             let _progress_task = progress_task;
             let result = async {
-                let access = match prompt.await {
-                    Some(0) => oxideterm_ide_fs::RemoteAccess::Commands,
-                    Some(1) => oxideterm_ide_fs::RemoteAccess::Agent,
-                    _ => return Ok(None),
+                let Some(access) = prompt.await.and_then(|index| {
+                    oxideterm_gpui_ide::IdeLabels::shell_access_choice(index, update)
+                }) else {
+                    return Ok(None);
                 };
                 let acquisition = weak
                     .update(cx, |this, cx| {

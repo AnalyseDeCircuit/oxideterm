@@ -83,7 +83,7 @@ impl NodeAgentIdeFileSystem {
             })?;
         let mut fs = self.scoped_owner();
         fs.mode = NodeAgentMode::Enabled;
-        fs.access = access;
+        fs.access = access.bound();
         fs.binding = Some(Arc::new(RemoteBinding {
             id,
             owner_id: fs.owner_id,
@@ -103,7 +103,10 @@ impl NodeAgentIdeFileSystem {
     ) -> Result<Arc<AgentSession>, IdeBindError> {
         let selected = channel.dedicated_kind();
         let transport = match access {
-            RemoteAccess::Agent => AgentTransport::from_shell(channel, progress).await,
+            RemoteAccess::Agent => AgentTransport::from_shell(channel, progress, None).await,
+            RemoteAccess::UpdateAgent(update) => {
+                AgentTransport::from_shell(channel, progress, Some(update)).await
+            }
             RemoteAccess::Commands => AgentTransport::commands_terminal(channel).await,
             _ => {
                 return Err(IdeFileError::new(
@@ -249,7 +252,7 @@ impl NodeAgentIdeFileSystem {
         let mut fs = self.scoped_owner();
         fs.binding = None;
         fs.scope = None;
-        fs.access = access;
+        fs.access = access.bound();
         let node_id = NodeId::new(node);
         let owner = Arc::new(BoundNodeOwner {
             sessions: fs.ide_sessions.clone(),

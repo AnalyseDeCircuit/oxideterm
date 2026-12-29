@@ -1776,9 +1776,8 @@
       "transfer": "数据传输",
       "mock_data": "生成模拟数据",
       "codegen": "数据字典与代码生成",
-      "diagnostics": "数据库诊断",
-      "dashboard": "仪表板",
-      "create_trigger": "创建触发器"
+      "create_trigger": "创建触发器",
+      "overview": "库概览"
     },
     "er": {
       "title": "实体关系图",
@@ -1843,7 +1842,6 @@
       "empty": "没有可导出的表"
     },
     "diagnostics": {
-      "title": "数据库诊断",
       "refresh": "刷新",
       "checkpoint": "执行 WAL 检查点",
       "checkpoint_done": "WAL 检查点：已写回 {{checkpointed}} / {{log}} 页 · 忙碌状态：{{busy}}",
@@ -1853,7 +1851,6 @@
       "freelist": "空闲页数",
       "cache_size": "缓存大小",
       "wal_autocheckpoint": "WAL 自动检查点",
-      "objects_summary": "表 {{tables}} · 视图 {{views}} · 索引 {{indexes}} · 触发器 {{triggers}}",
       "table_storage": "表统计",
       "rows": "行数",
       "indexes": "索引数",
@@ -1865,24 +1862,12 @@
       "dimension": "维度",
       "measure": "度量",
       "aggregation": "聚合方式",
-      "pin": "固定到仪表板",
-      "pinned": "图表已固定到仪表板。",
-      "pin_query_only": "只能固定不含参数的只读查询。",
       "export_svg": "导出 SVG",
       "export_png": "导出 PNG",
       "clear_filter": "清除筛选",
       "filtered_by": "筛选：{{column}} = {{value}}",
       "empty": "暂无可绘制的数据",
       "no_numeric": "没有数值。请选择其他度量或使用 COUNT。"
-    },
-    "dashboard": {
-      "title": "仪表板",
-      "refresh_all": "全部刷新",
-      "empty": "将查询图表固定到这里即可查看。",
-      "unpin": "取消固定",
-      "cross_filter": "联动筛选：{{column}} = {{value}}",
-      "clear_filter": "清除筛选",
-      "cards_count": "{{count}} 张图表"
     },
     "ddl": {
       "create_trigger": "创建触发器",
@@ -1924,7 +1909,8 @@
       "replace_view": "替换已有视图",
       "select_sql": "SELECT 语句",
       "execute": "应用更改",
-      "unsupported": "设计器无法保留此表的部分约束，请使用 SQL 编辑器。"
+      "unsupported": "设计器无法保留此表的部分约束，请使用 SQL 编辑器。",
+      "drop_table": "删除表"
     },
     "filter": {
       "title": "组合筛选",
@@ -1978,12 +1964,6 @@
       "delete": "删除片段",
       "empty": "暂无已保存的片段",
       "required": "请输入片段名称和 SQL。"
-    },
-    "ai": {
-      "generate": "AI 生成 SQL",
-      "fix": "AI 修复 SQL",
-      "prompt": "描述你想查询的内容",
-      "send": "发送给 AI"
     },
     "work": {
       "rerun_cell": "重新查询此值",
@@ -2069,7 +2049,11 @@
       "messages": "消息",
       "explain_plan": "查询计划",
       "empty_result": "运行 SQL 查询以查看结果。",
-      "empty_plan": "点击「执行计划」查看 SQLite 查询计划。"
+      "empty_plan": "点击「执行计划」查看 SQLite 查询计划。",
+      "save": "保存",
+      "save_as": "另存为…",
+      "open_sql": "打开 SQL",
+      "new": "新建查询"
     },
     "inspector": {
       "title": "值检查器",
@@ -2082,7 +2066,8 @@
       "copied": "已复制单元格内容。",
       "ddl_copied": "已复制 DDL。",
       "exported": "已导出 SQLite 数据",
-      "downloading_remote": "正在下载 {{name}} 并在 SQLite 工作台打开…"
+      "downloading_remote": "正在下载 {{name}} 并在 SQLite 工作台打开…",
+      "query_saved": "SQL 查询已保存"
     },
     "grid": {
       "counts": "网格",
@@ -2106,6 +2091,42 @@
       "path_is_directory": "所选路径是文件夹，不是 SQLite 数据库文件。",
       "path_not_found": "文件不存在。请选择已有文件，或使用“新建数据库”。",
       "invalid_sqlite_file": "所选文件不是有效的 SQLite 3 数据库。"
+    },
+    "ctx": {
+      "open_data": "打开数据",
+      "open_structure": "查看结构",
+      "open_ddl": "在查询中打开 DDL",
+      "select_rows": "生成 SELECT 查询",
+      "copy_name": "复制名称",
+      "copy_ddl": "复制 DDL",
+      "copy_value": "复制值",
+      "copy_row_json": "复制整行为 JSON",
+      "copy_row_sql": "复制整行为 INSERT SQL",
+      "filter_equal": "按此值筛选",
+      "filter_not_equal": "排除此值",
+      "jump_fk": "跳转到 {{target}}",
+      "edit_cell": "编辑单元格",
+      "set_null": "设为 NULL",
+      "delete_row": "删除此行",
+      "sort_asc": "升序排序",
+      "sort_desc": "降序排序",
+      "clear_sort": "清除排序",
+      "hide_column": "隐藏此列",
+      "show_all_columns": "显示全部列",
+      "close_tab": "关闭",
+      "close_other_tabs": "关闭其他标签",
+      "close_tabs_right": "关闭右侧标签"
+    },
+    "overview": {
+      "title": "库概览",
+      "db_size": "文件大小",
+      "total_rows": "总行数",
+      "schema_objects": "架构对象",
+      "fragmentation": "空闲空间",
+      "clean": "紧凑",
+      "engine": "引擎与 PRAGMA",
+      "no_tables": "当前数据库还没有数据表。",
+      "integrity_check": "完整性检查"
     }
   }
 }

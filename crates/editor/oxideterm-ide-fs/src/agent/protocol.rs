@@ -167,7 +167,7 @@ struct RemoteAgentVersionInfo {
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum RemoteAgentInstallState {
     Missing,
-    Current,
+    Current(String),
     Incompatible(RemoteAgentVersionInfo),
 }
 

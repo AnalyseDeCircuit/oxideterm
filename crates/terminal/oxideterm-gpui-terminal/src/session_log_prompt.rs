@@ -77,7 +77,7 @@ pub fn prompt_session_log_directory(
         &[PromptButton::new(confirm), PromptButton::cancel(cancel)],
         cx,
     );
-    cx.reset_prompt_builder();
+    oxideterm_gpui_ui::app_prompt::restore_app_prompt_builder(cx);
     async move { session_log_prompt_response(response.await.ok()?) }
 }
 

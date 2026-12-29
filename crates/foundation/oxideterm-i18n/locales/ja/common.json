@@ -1776,9 +1776,8 @@
       "transfer": "データを転送",
       "mock_data": "テストデータを生成",
       "codegen": "データ辞書とコード生成",
-      "diagnostics": "データベース診断",
-      "dashboard": "ダッシュボード",
-      "create_trigger": "トリガーを作成"
+      "create_trigger": "トリガーを作成",
+      "overview": "概要"
     },
     "er": {
       "title": "ER 図",
@@ -1843,7 +1842,6 @@
       "empty": "エクスポートするテーブルがありません"
     },
     "diagnostics": {
-      "title": "データベース診断",
       "refresh": "更新",
       "checkpoint": "WAL チェックポイントを実行",
       "checkpoint_done": "WAL チェックポイント：{{checkpointed}} / {{log}} ページ · ビジー：{{busy}}",
@@ -1853,7 +1851,6 @@
       "freelist": "空きページ数",
       "cache_size": "キャッシュサイズ",
       "wal_autocheckpoint": "WAL 自動チェックポイント",
-      "objects_summary": "テーブル {{tables}} · ビュー {{views}} · インデックス {{indexes}} · トリガー {{triggers}}",
       "table_storage": "テーブル統計",
       "rows": "行数",
       "indexes": "インデックス数",
@@ -1865,24 +1862,12 @@
       "dimension": "ディメンション",
       "measure": "指標",
       "aggregation": "集計方法",
-      "pin": "ダッシュボードに固定",
-      "pinned": "グラフをダッシュボードに固定しました。",
-      "pin_query_only": "固定できるのはパラメーターのない読み取り専用クエリだけです。",
       "export_svg": "SVG をエクスポート",
       "export_png": "PNG をエクスポート",
       "clear_filter": "フィルターを解除",
       "filtered_by": "フィルター：{{column}} = {{value}}",
       "empty": "グラフに表示するデータがありません",
       "no_numeric": "数値がありません。COUNT または別の指標を選択してください。"
-    },
-    "dashboard": {
-      "title": "ダッシュボード",
-      "refresh_all": "すべて更新",
-      "empty": "クエリのグラフを固定すると、ここに表示されます。",
-      "unpin": "固定を解除",
-      "cross_filter": "クロスフィルター：{{column}} = {{value}}",
-      "clear_filter": "フィルターを解除",
-      "cards_count": "グラフ数：{{count}}"
     },
     "ddl": {
       "create_trigger": "トリガーを作成",
@@ -1924,7 +1909,8 @@
       "replace_view": "既存のビューを置換",
       "select_sql": "SELECT 文",
       "execute": "変更を適用",
-      "unsupported": "このテーブルにはデザイナーで保持できない制約があります。SQL エディターを使用してください。"
+      "unsupported": "このテーブルにはデザイナーで保持できない制約があります。SQL エディターを使用してください。",
+      "drop_table": "テーブルを削除"
     },
     "filter": {
       "title": "フィルターの設定",
@@ -1978,12 +1964,6 @@
       "delete": "スニペットを削除",
       "empty": "保存済みスニペットはありません",
       "required": "スニペット名と SQL を入力してください。"
-    },
-    "ai": {
-      "generate": "AI で SQL を生成",
-      "fix": "AI で SQL を修正",
-      "prompt": "必要なクエリの内容を入力",
-      "send": "AI に送信"
     },
     "work": {
       "rerun_cell": "再実行して値を取得",
@@ -2069,7 +2049,11 @@
       "messages": "Messages",
       "explain_plan": "Explain Plan",
       "empty_result": "Run a SQL query to see results.",
-      "empty_plan": "Click Explain to inspect the SQLite query plan."
+      "empty_plan": "Click Explain to inspect the SQLite query plan.",
+      "save": "保存",
+      "save_as": "名前を付けて保存…",
+      "open_sql": "SQL を開く",
+      "new": "新しいクエリ"
     },
     "inspector": {
       "title": "Value Inspector",
@@ -2082,7 +2066,8 @@
       "copied": "Value copied to clipboard.",
       "ddl_copied": "DDL copied to clipboard.",
       "exported": "Exported SQLite data",
-      "downloading_remote": "SQLite ワークベンチ用に {{name}} をダウンロード中…"
+      "downloading_remote": "SQLite ワークベンチ用に {{name}} をダウンロード中…",
+      "query_saved": "SQL クエリを保存しました"
     },
     "grid": {
       "counts": "Grid",
@@ -2106,6 +2091,42 @@
       "path_is_directory": "選択したパスはディレクトリであり、SQLite データベースファイルではありません。",
       "path_not_found": "ファイルがありません。既存のファイルを選択するか、新規作成してください。",
       "invalid_sqlite_file": "選択したファイルは有効な SQLite 3 データベースではありません。"
+    },
+    "ctx": {
+      "open_data": "データを開く",
+      "open_structure": "構造を表示",
+      "open_ddl": "クエリで DDL を開く",
+      "select_rows": "新しい SELECT クエリ",
+      "copy_name": "名前をコピー",
+      "copy_ddl": "DDL をコピー",
+      "copy_value": "値をコピー",
+      "copy_row_json": "行を JSON としてコピー",
+      "copy_row_sql": "行を INSERT SQL としてコピー",
+      "filter_equal": "この値で絞り込む",
+      "filter_not_equal": "この値を除外する",
+      "jump_fk": "{{target}} へ移動",
+      "edit_cell": "セルを編集",
+      "set_null": "NULL に設定",
+      "delete_row": "行を削除",
+      "sort_asc": "昇順で並べ替え",
+      "sort_desc": "降順で並べ替え",
+      "clear_sort": "並べ替えを解除",
+      "hide_column": "列を非表示",
+      "show_all_columns": "すべての列を表示",
+      "close_tab": "閉じる",
+      "close_other_tabs": "他のタブを閉じる",
+      "close_tabs_right": "右側のタブを閉じる"
+    },
+    "overview": {
+      "title": "概要",
+      "db_size": "データベースサイズ",
+      "total_rows": "総行数",
+      "schema_objects": "スキーマオブジェクト",
+      "fragmentation": "空き領域",
+      "clean": "最適",
+      "engine": "エンジンと PRAGMA",
+      "no_tables": "このデータベースにはまだテーブルがありません。",
+      "integrity_check": "整合性チェック"
     }
   }
 }

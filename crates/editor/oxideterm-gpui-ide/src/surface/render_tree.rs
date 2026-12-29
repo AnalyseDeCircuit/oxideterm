@@ -72,7 +72,7 @@ impl SshStartupFailure {
     }
 
     fn description(&self, labels: &IdeLabels) -> String {
-        use oxideterm_ide_fs::{IdeBindStage, RemoteAccess};
+        use oxideterm_ide_fs::IdeBindStage;
         use oxideterm_ssh::{RemoteEnvFailure, SshCommandChannel};
 
         let i18n = &labels.i18n;
@@ -85,7 +85,7 @@ impl SshStartupFailure {
         };
         let access = self
             .access
-            .map(|access| labels.agent_choices[usize::from(access == RemoteAccess::Agent)].as_str())
+            .map(|access| labels.agent_choices[usize::from(access.is_agent())].as_str())
             .unwrap_or_default();
         let attempt = |channel, probe: &oxideterm_ssh::RemoteEnvProbe| {
             let mut stage = i18n.t(&format!("profiler.probe.{}", probe.stage.code()));

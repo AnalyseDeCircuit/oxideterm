@@ -529,6 +529,7 @@ impl WorkspaceApp {
         // A new settings update supersedes an in-flight appearance transition.
         self.theme_transition = None;
         self.tokens = tokens_from_settings(&settings, self.system_dark);
+        oxideterm_gpui_ui::app_prompt::sync_app_prompt_tokens(self.tokens, cx);
         self.active_background = settings.resolved_background(self.system_dark);
         self.render_policy = compute_render_policy(
             self.render_profile_override

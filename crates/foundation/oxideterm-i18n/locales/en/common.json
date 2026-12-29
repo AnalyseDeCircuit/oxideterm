@@ -1795,9 +1795,8 @@
       "transfer": "Transfer data",
       "mock_data": "Generate mock data",
       "codegen": "Data dictionary & code generation",
-      "diagnostics": "Diagnostics",
-      "dashboard": "Dashboard",
-      "create_trigger": "Create trigger"
+      "create_trigger": "Create trigger",
+      "overview": "Overview"
     },
     "er": {
       "title": "ER diagram",
@@ -1862,7 +1861,6 @@
       "empty": "No tables to export"
     },
     "diagnostics": {
-      "title": "Diagnostics",
       "refresh": "Refresh",
       "checkpoint": "Run WAL checkpoint",
       "checkpoint_done": "WAL checkpoint: {{checkpointed}} of {{log}} pages · Busy: {{busy}}",
@@ -1872,7 +1870,6 @@
       "freelist": "Free pages",
       "cache_size": "Cache size",
       "wal_autocheckpoint": "Automatic WAL checkpoint",
-      "objects_summary": "Tables: {{tables}} · Views: {{views}} · Indexes: {{indexes}} · Triggers: {{triggers}}",
       "table_storage": "Table statistics",
       "rows": "Rows",
       "indexes": "Indexes",
@@ -1884,24 +1881,12 @@
       "dimension": "Dimension",
       "measure": "Measure",
       "aggregation": "Aggregation",
-      "pin": "Pin to dashboard",
-      "pinned": "Chart pinned to dashboard.",
-      "pin_query_only": "Only read-only queries without parameters can be pinned.",
       "export_svg": "Export SVG",
       "export_png": "Export PNG",
       "clear_filter": "Clear filter",
       "filtered_by": "Filter: {{column}} = {{value}}",
       "empty": "No data to plot",
       "no_numeric": "No numeric values. Try COUNT or choose another measure."
-    },
-    "dashboard": {
-      "title": "Dashboard",
-      "refresh_all": "Refresh all",
-      "empty": "Pin a query chart to see it here.",
-      "unpin": "Unpin",
-      "cross_filter": "Cross-filter: {{column}} = {{value}}",
-      "clear_filter": "Clear filter",
-      "cards_count": "Charts: {{count}}"
     },
     "ddl": {
       "create_trigger": "Create trigger",
@@ -1943,7 +1928,8 @@
       "replace_view": "Replace existing view",
       "select_sql": "SELECT statement",
       "execute": "Apply changes",
-      "unsupported": "This table has constraints the designer cannot preserve. Use the SQL editor."
+      "unsupported": "This table has constraints the designer cannot preserve. Use the SQL editor.",
+      "drop_table": "Drop table"
     },
     "filter": {
       "title": "Filter builder",
@@ -1997,12 +1983,6 @@
       "delete": "Delete snippet",
       "empty": "No saved snippets",
       "required": "Enter a name and SQL to save a snippet."
-    },
-    "ai": {
-      "generate": "Generate SQL with AI",
-      "fix": "Fix SQL with AI",
-      "prompt": "Describe the query you need",
-      "send": "Send to AI"
     },
     "work": {
       "rerun_cell": "Rerun to load value",
@@ -2088,7 +2068,11 @@
       "messages": "Messages",
       "explain_plan": "Explain Plan",
       "empty_result": "Run a SQL query to see results.",
-      "empty_plan": "Click Explain to inspect the SQLite query plan."
+      "empty_plan": "Click Explain to inspect the SQLite query plan.",
+      "save": "Save",
+      "save_as": "Save As…",
+      "open_sql": "Open SQL",
+      "new": "New Query"
     },
     "inspector": {
       "title": "Value Inspector",
@@ -2101,7 +2085,8 @@
       "copied": "Value copied to clipboard.",
       "ddl_copied": "DDL copied to clipboard.",
       "exported": "Exported SQLite data",
-      "downloading_remote": "Downloading {{name}} for SQLite Workbench…"
+      "downloading_remote": "Downloading {{name}} for SQLite Workbench…",
+      "query_saved": "Saved SQL query"
     },
     "grid": {
       "counts": "Grid",
@@ -2125,6 +2110,42 @@
       "path_is_directory": "Selected path is a directory, not a SQLite database file.",
       "path_not_found": "File not found. Select an existing file or use New Database.",
       "invalid_sqlite_file": "Selected file is not a valid SQLite 3 database."
+    },
+    "ctx": {
+      "open_data": "Open data",
+      "open_structure": "View structure",
+      "open_ddl": "Open DDL in query",
+      "select_rows": "New SELECT query",
+      "copy_name": "Copy name",
+      "copy_ddl": "Copy DDL",
+      "copy_value": "Copy value",
+      "copy_row_json": "Copy row as JSON",
+      "copy_row_sql": "Copy row as INSERT SQL",
+      "filter_equal": "Filter by this value",
+      "filter_not_equal": "Exclude this value",
+      "jump_fk": "Go to {{target}}",
+      "edit_cell": "Edit cell",
+      "set_null": "Set to NULL",
+      "delete_row": "Delete row",
+      "sort_asc": "Sort ascending",
+      "sort_desc": "Sort descending",
+      "clear_sort": "Clear sort",
+      "hide_column": "Hide column",
+      "show_all_columns": "Show all columns",
+      "close_tab": "Close",
+      "close_other_tabs": "Close other tabs",
+      "close_tabs_right": "Close tabs to the right"
+    },
+    "overview": {
+      "title": "Overview",
+      "db_size": "Database size",
+      "total_rows": "Total rows",
+      "schema_objects": "Schema objects",
+      "fragmentation": "Free space",
+      "clean": "Clean",
+      "engine": "Engine & PRAGMA",
+      "no_tables": "This database has no tables yet.",
+      "integrity_check": "Integrity Check"
     }
   }
 }

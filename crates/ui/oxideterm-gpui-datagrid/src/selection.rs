@@ -100,26 +100,48 @@ pub fn format_selection_for_clipboard(
         return String::new();
     };
     let (start, end) = range.normalized();
+    format_columns(
+        snapshot,
+        start.row..=end.row,
+        &(start.col..=end.col).collect::<Vec<_>>(),
+    )
+}
+
+pub(crate) fn format_columns(
+    snapshot: &DataGridSnapshot,
+    rows: std::ops::RangeInclusive<usize>,
+    columns: &[usize],
+) -> String {
     let mut output = String::new();
-    for row in start.row..=end.row {
-        if row != start.row {
+    let multiple = rows.start() != rows.end() || columns.len() > 1;
+    for (index, row) in rows.enumerate() {
+        if index != 0 {
             output.push('\n');
         }
-        for col in start.col..=end.col {
-            if col != start.col {
+        for (i, &col) in columns.iter().enumerate() {
+            if i != 0 {
                 output.push('\t');
             }
             let value = snapshot.rows[row]
                 .get(col)
                 .map_or("NULL", |cell| cell.copy_text());
-            if start != end && value.contains(['\t', '\n', '\r', '"']) {
-                output.push('"');
-                output.push_str(&value.replace('"', "\"\""));
-                output.push('"');
-            } else {
-                output.push_str(value);
-            }
+            append_tsv_field(&mut output, value, multiple);
         }
     }
     output
+}
+
+pub fn append_tsv_field(output: &mut String, value: &str, multiple: bool) {
+    if !multiple || !value.contains(['\t', '\n', '\r', '"']) {
+        output.push_str(value);
+        return;
+    }
+    output.push('"');
+    for piece in value.split_inclusive('"') {
+        output.push_str(piece);
+        if piece.ends_with('"') {
+            output.push('"');
+        }
+    }
+    output.push('"');
 }

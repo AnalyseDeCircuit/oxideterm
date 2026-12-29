@@ -86,6 +86,8 @@
     "agent_optin_enable": "Aktifkan Agen",
     "agent_remove_btn": "Hapus Agen",
     "agent_deploy_btn": "Pasang Agen",
+    "agent_update_btn": "Perbarui agen ke v{{version}}",
+    "agent_update_failed": "Gagal memperbarui agen.",
     "agent_remove_confirm_title": "Hapus Agen Jarak Jauh?",
     "agent_remove_confirm_desc": "Tindakan ini akan menghentikan proses agen dan menghapus binernya dari host jarak jauh. Mode IDE akan kembali menggunakan SFTP.",
     "agent_remove_confirm_btn": "Hapus",

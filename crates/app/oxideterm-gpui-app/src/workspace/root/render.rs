@@ -966,6 +966,14 @@ impl WorkspaceApp {
             {
                 window.prevent_default();
                 cx.stop_propagation();
+            } else if active_ime_target.is_none()
+                && this.active_window_modal_owner(cx).is_none()
+                && !(this.ai_sidebar_visible()
+                    && this.ai.state.read(cx).sidebar_keyboard_target_focused())
+                && this.handle_sqlite_key(event, window, cx)
+            {
+                window.prevent_default();
+                cx.stop_propagation();
             } else if this.dispatch_workspace_keybinding(event, window, cx) {
                 window.prevent_default();
                 cx.stop_propagation();

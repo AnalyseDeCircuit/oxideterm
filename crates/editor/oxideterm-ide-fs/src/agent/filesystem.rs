@@ -122,6 +122,7 @@ impl NodeAgentIdeFileSystem {
             ));
         }
         let node_id = NodeId::new(node_id.into());
+        let _guard = self.deploy_lock.lock().await;
         self.ensure_ide_session_for_node(&node_id).await?;
         let resolved = self
             .acquire_ide_connection(&node_id)
@@ -982,7 +983,7 @@ impl NodeAgentIdeFileSystem {
 
         match target {
             Ok(target) => {
-                if !matches!(install_state, RemoteAgentInstallState::Current) {
+                if !matches!(install_state, RemoteAgentInstallState::Current(_)) {
                     let binary = resolve_agent_binary(target)?;
                     upload_agent(
                         &resolved.handle,
@@ -998,7 +999,7 @@ impl NodeAgentIdeFileSystem {
                 RemoteAgentInstallState::Missing => {
                     return Ok(AgentStatus::ManualUploadRequired { arch, remote_path });
                 }
-                RemoteAgentInstallState::Current => {}
+                RemoteAgentInstallState::Current(_) => {}
                 RemoteAgentInstallState::Incompatible(version) => {
                     return Ok(AgentStatus::ManualUpdateRequired {
                         arch,
@@ -1014,15 +1015,26 @@ impl NodeAgentIdeFileSystem {
             }
         }
 
-        let channel = resolved
-            .handle
-            .open_exec_channel()
-            .await
-            .map_err(|error| AgentError::StartFailed(format!("Channel open failed: {error}")))?;
-        let transport = AgentTransport::new(channel, &remote_path)
+        self.start_exec_agent(node_id, &resolved, None).await
+    }
+
+    async fn start_exec_agent(
+        &self,
+        node_id: &NodeId,
+        resolved: &ResolvedConnection,
+        expected: Option<AgentUpdate>,
+    ) -> Result<AgentStatus, AgentError> {
+        let channel =
+            resolved.handle.open_exec_channel().await.map_err(|error| {
+                AgentError::StartFailed(format!("Channel open failed: {error}"))
+            })?;
+        let transport = AgentTransport::new(channel, AGENT_REMOTE_PATH)
             .await
             .map_err(|error| AgentError::StartFailed(error.to_string()))?;
         let info = handshake_agent(&transport).await?;
+        if expected.is_some_and(|pack| pack.version() != info.version) {
+            return Err(AgentError::Handshake("Unexpected agent version".into()));
+        }
         let status = AgentStatus::Ready {
             version: info.version.clone(),
             arch: info.arch.clone(),
@@ -1034,6 +1046,57 @@ impl NodeAgentIdeFileSystem {
         );
         self.set_status_for_node(node_id, Some(&resolved.connection_id), status.clone());
         Ok(status)
+    }
+
+    pub async fn update_agent_for_node(
+        &self,
+        node: String,
+        update: AgentUpdate,
+    ) -> Result<(), IdeFileError> {
+        if self.is_bound() || self.mode == NodeAgentMode::Disabled {
+            return Err(IdeFileError::new(
+                IdeFileErrorKind::Unsupported,
+                "Agent update unavailable",
+            ));
+        }
+        let node = NodeId::new(node);
+        let _guard = self.deploy_lock.lock().await;
+        let resolved = self
+            .acquire_ide_connection(&node)
+            .await
+            .map_err(crate::node_sftp::map_route_error)?;
+        let session = self
+            .registry
+            .get(&resolved.connection_id)
+            .filter(|s| AgentUpdate::for_status(&s.status()) == Some(update))
+            .ok_or_else(|| ide_error_from_agent_error(AgentError::ChannelClosed))?;
+        let path = remote_agent_path();
+        let RemoteAgentInstallState::Current(current) =
+            probe_remote_install(&resolved.handle, &path).await
+        else {
+            return Err(ide_error_from_agent_error(AgentError::ChannelClosed));
+        };
+        if update.newer_than(&current) {
+            update
+                .replace_exec_binary(&resolved.handle, &session.info.arch, &current)
+                .await
+                .map_err(ide_error_from_agent_error)?;
+        } else if current != update.version() {
+            return Err(ide_error_from_agent_error(AgentError::ChannelClosed));
+        }
+        // Swap only after handshake. Existing operations keep their Arc and
+        // drain on the old channel without disconnecting the shared SSH node.
+        let live = self
+            .acquire_ide_connection(&node)
+            .await
+            .map_err(crate::node_sftp::map_route_error)?;
+        if live.connection_id != resolved.connection_id {
+            return Err(ide_error_from_agent_error(AgentError::ChannelClosed));
+        }
+        self.start_exec_agent(&node, &resolved, Some(update))
+            .await
+            .map(drop)
+            .map_err(ide_error_from_agent_error)
     }
 
     async fn probe_agent_status(&self, node_id: &NodeId) -> Result<AgentStatus, AgentError> {
@@ -1055,7 +1118,7 @@ impl NodeAgentIdeFileSystem {
                 RemoteAgentInstallState::Missing => {
                     Ok(AgentStatus::ManualUploadRequired { arch, remote_path })
                 }
-                RemoteAgentInstallState::Current => Ok(AgentStatus::NotDeployed),
+                RemoteAgentInstallState::Current(_) => Ok(AgentStatus::NotDeployed),
                 RemoteAgentInstallState::Incompatible(version) => {
                     Ok(AgentStatus::ManualUpdateRequired {
                         arch,

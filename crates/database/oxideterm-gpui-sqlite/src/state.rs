@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 mod dba;
+mod grid_copy;
 mod jobs;
 use crate::convert::{foreign_key_target, result_set_to_snapshot, structure_columns_snapshot};
 use crate::session::*;
@@ -45,6 +46,16 @@ pub enum SqliteHostRequest {
         suggested_name: String,
         content: String,
     },
+    SaveQueryFile {
+        tab_id: TabId,
+        inner_id: u64,
+        path: Option<PathBuf>,
+        suggested_name: String,
+        content: String,
+    },
+    OpenQueryFile {
+        tab_id: TabId,
+    },
     ExportChartPng {
         tab_id: TabId,
         suggested_name: String,
@@ -57,10 +68,6 @@ pub enum SqliteHostRequest {
     },
     PickRestoreSqlFile {
         tab_id: TabId,
-    },
-    AskAiSql {
-        tab_id: TabId,
-        prompt: String,
     },
     ExportFile {
         suggested_name: String,
@@ -81,7 +88,6 @@ pub enum SqliteHostRequest {
 }
 
 pub struct SqliteWorkbenchEntity {
-    pub(crate) dashboard_store: oxideterm_sqlite::BiDashboardStore,
     pub(crate) snippet_store: SqlSnippetStore,
     pub(crate) sessions: HashMap<TabId, SqliteTabSession>,
     pub(crate) env: SqliteWorkspaceEnvironment,
@@ -94,18 +100,12 @@ impl SqliteWorkbenchEntity {
         Self {
             sessions: HashMap::new(),
             snippet_store: SqlSnippetStore::in_memory(),
-            dashboard_store: oxideterm_sqlite::BiDashboardStore::in_memory(),
             env,
         }
     }
 
     pub fn with_snippet_store(mut self, store: SqlSnippetStore) -> Self {
         self.snippet_store = store;
-        self
-    }
-
-    pub fn with_dashboard_store(mut self, store: oxideterm_sqlite::BiDashboardStore) -> Self {
-        self.dashboard_store = store;
         self
     }
 
@@ -144,7 +144,6 @@ impl SqliteWorkbenchEntity {
                 field.update(cx, |f, cx| f.environment(tokens, i18n.t(key), cx));
             };
             sync(&session.snippet_title_field, "sqlite.snippets.name");
-            sync(&session.ai_prompt_field, "sqlite.ai.prompt");
             if let Some(search) = &session.global_search_modal {
                 sync(&search.query_field, "sqlite.search.placeholder");
             }
@@ -195,7 +194,7 @@ impl SqliteWorkbenchEntity {
             for tab in &mut session.tabs {
                 match &tab.kind {
                     InnerTabKind::ErDiagram(_) => tab.title = i18n.t("sqlite.er.title"),
-                    InnerTabKind::Dashboard(_) => tab.title = i18n.t("sqlite.dashboard.title"),
+                    InnerTabKind::Overview(_) => tab.title = i18n.t("sqlite.overview.title"),
                     InnerTabKind::Table(table) => {
                         for rule in &table.filter_rules {
                             rule.value_field.update(cx, |f, cx| {
@@ -227,11 +226,10 @@ impl SqliteWorkbenchEntity {
                                 i18n.t("sqlite.table.empty").into(),
                             );
                             table.data_grid.update(cx, |grid, cx| {
-                                grid.update_definition(
+                                grid.refresh_rows(
                                     snap,
                                     tokens,
                                     mono_font.clone(),
-                                    None,
                                     grid_labels.clone(),
                                     cx,
                                 );
@@ -243,11 +241,10 @@ impl SqliteWorkbenchEntity {
                                 i18n.t("sqlite.table.empty").into(),
                             );
                             table.structure_grid.update(cx, |grid, cx| {
-                                grid.update_definition(
+                                grid.refresh_rows(
                                     snap,
                                     tokens,
                                     mono_font.clone(),
-                                    None,
                                     grid_labels.clone(),
                                     cx,
                                 );
@@ -292,11 +289,10 @@ impl SqliteWorkbenchEntity {
                                 i18n.t("sqlite.table.empty").into(),
                             );
                             query.result_grid.update(cx, |grid, cx| {
-                                grid.update_definition(
+                                grid.refresh_rows(
                                     snap,
                                     tokens,
                                     mono_font.clone(),
-                                    None,
                                     grid_labels.clone(),
                                     cx,
                                 );
@@ -412,11 +408,11 @@ impl SqliteWorkbenchEntity {
             pragma_feedback: None,
             export_menu_open: false,
             tools_menu_open: false,
+            context_menu: None,
             global_search_modal: None,
             compare_modal: None,
             mock_modal: None,
             codegen_modal: None,
-            diagnostics_modal: None,
             ddl_dialog: None,
             import_modal: None,
             restore_progress: None,
@@ -424,8 +420,6 @@ impl SqliteWorkbenchEntity {
             pending_risk_confirm: None,
             snippets_open: false,
             snippet_title_field: self.new_field("sqlite.snippets.name", "", cx),
-            ai_prompt_open: false,
-            ai_prompt_field: self.new_field("sqlite.ai.prompt", "", cx),
             status_notice: None,
         };
         self.sessions.insert(tab_id, session);
@@ -599,6 +593,7 @@ impl SqliteWorkbenchEntity {
                 grid_labels.clone(),
                 cx,
             )
+            .with_host_copy()
             .with_footer(false)
         });
         let data_grid_sub =
@@ -692,6 +687,7 @@ impl SqliteWorkbenchEntity {
         });
         let result_grid = cx.new(|cx| {
             DataGridView::new(empty_snap, tokens, mono_font, None, grid_labels, cx)
+                .with_host_copy()
                 .with_footer(false)
         });
         let result_grid_sub = cx.subscribe(
@@ -733,6 +729,7 @@ impl SqliteWorkbenchEntity {
             title,
             kind: InnerTabKind::Query(QueryTabState {
                 original,
+                saved_path: None,
                 dirty: false,
                 results: Vec::new(),
                 result_index: 0,
@@ -775,6 +772,16 @@ impl SqliteWorkbenchEntity {
             session.selected_cell = None;
             session.active_inner_tab = Some(inner_id);
             session.close_popovers();
+            if let Some(tab) = session.active_tab() {
+                let grid = match &tab.kind {
+                    InnerTabKind::Table(table) => Some(&table.data_grid),
+                    InnerTabKind::Query(query) => Some(&query.result_grid),
+                    _ => None,
+                };
+                if let Some(grid) = grid {
+                    grid.update(cx, |g, cx| g.clear_selection(cx));
+                }
+            }
             session.status_notice = None;
             if session
                 .active_tab()
@@ -790,9 +797,6 @@ impl SqliteWorkbenchEntity {
         let Some(session) = self.sessions.get_mut(&tab_id) else {
             return;
         };
-        if session.tabs.len() <= 1 {
-            return;
-        }
         if let Some(pos) = session.tabs.iter().position(|t| t.id == inner_id) {
             if session
                 .pending_param_prompt
@@ -1009,6 +1013,7 @@ impl SqliteWorkbenchEntity {
         {
             session.selected_cell = None;
             query.result_mode = mode;
+            query.result_grid.update(cx, |g, cx| g.clear_selection(cx));
             if mode == QueryResultViewMode::Chart
                 && query.chart_data.is_none()
                 && query.chart_error.is_none()
@@ -1136,60 +1141,6 @@ impl SqliteWorkbenchEntity {
             }
             cx.notify();
         }
-    }
-
-    pub fn toggle_ai_prompt(&mut self, id: TabId, cx: &mut Context<Self>) {
-        if let Some(s) = self.sessions.get_mut(&id) {
-            let open = !s.ai_prompt_open;
-            s.close_popovers();
-            s.ai_prompt_open = open;
-            cx.notify();
-        }
-    }
-
-    fn ai_schema(s: &SqliteTabSession) -> String {
-        let structures = s
-            .tabs
-            .iter()
-            .filter_map(|t| match &t.kind {
-                InnerTabKind::Table(table) => table.structure.clone(),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        oxideterm_sqlite::format_schema_for_ai(&s.schema, &structures)
-    }
-
-    pub fn submit_ai_generate_sql(&mut self, id: TabId, cx: &mut Context<Self>) {
-        let Some(s) = self.sessions.get_mut(&id) else {
-            return;
-        };
-        let question = s.ai_prompt_field.read(cx).text().trim();
-        if question.is_empty() {
-            return;
-        }
-        let prompt = oxideterm_sqlite::build_ai_generate_sql_prompt(&Self::ai_schema(s), question);
-        s.ai_prompt_open = false;
-        s.ai_prompt_field
-            .update(cx, |field, cx| field.sync_value("", cx));
-        cx.emit(SqliteHostRequest::AskAiSql { tab_id: id, prompt });
-        cx.notify();
-    }
-
-    pub fn request_ai_fix_sql(&mut self, id: TabId, inner: u64, cx: &mut Context<Self>) {
-        let Some(sql) = self.query_sql(id, inner, cx) else {
-            return;
-        };
-        if sql.trim().is_empty() {
-            return;
-        }
-        // SQLite diagnostics can contain actual values (including trigger output).
-        // Only send editor source, never substituted SQL, errors or result cells.
-        let prompt = oxideterm_sqlite::build_ai_fix_sql_prompt(
-            &Self::ai_schema(&self.sessions[&id]),
-            &sql,
-            "",
-        );
-        cx.emit(SqliteHostRequest::AskAiSql { tab_id: id, prompt });
     }
 
     pub fn refresh_query_completion(
@@ -1699,6 +1650,9 @@ impl SqliteWorkbenchEntity {
             session.selected_cell = None;
             table.pending_edits.clear();
             table.show_sql_preview = false;
+            table
+                .data_grid
+                .update(cx, |grid, cx| grid.clear_selection(cx));
             self.refresh_table_grid_snapshot(tab_id, inner_id, cx);
         }
     }
@@ -1733,7 +1687,7 @@ impl SqliteWorkbenchEntity {
                 empty_label,
             );
             table.data_grid.update(cx, |grid, cx| {
-                grid.update_definition(snap, tokens, mono_font, None, grid_labels, cx);
+                grid.refresh_rows(snap, tokens, mono_font, grid_labels, cx);
             });
         }
         cx.notify();
@@ -2071,6 +2025,10 @@ impl SqliteWorkbenchEntity {
             return;
         }
         match event {
+            DataGridEvent::CopyRequested { rows, columns } => {
+                self.copy_grid_selection(tab_id, inner_id, true, rows.clone(), columns.clone(), cx)
+            }
+            DataGridEvent::SelectionCleared => self.clear_grid_selection(tab_id, inner_id, cx),
             DataGridEvent::SortChanged(sort) => {
                 if let Some(session) = self.sessions.get_mut(&tab_id)
                     && let Some(InnerTab {
@@ -2104,6 +2062,32 @@ impl SqliteWorkbenchEntity {
             DataGridEvent::ForeignKeyJump { row, col, .. } => {
                 self.jump_to_foreign_key(tab_id, inner_id, *row, *col, cx)
             }
+            DataGridEvent::CellContextMenu { row, col, position } => {
+                self.select_cell_from_table(tab_id, inner_id, *row, *col, false, cx);
+                self.open_context_menu(
+                    tab_id,
+                    *position,
+                    SqliteContextMenuTarget::GridCell {
+                        inner_id,
+                        is_table: true,
+                        row: *row,
+                        col: *col,
+                    },
+                    cx,
+                );
+            }
+            DataGridEvent::HeaderContextMenu { col, position } => {
+                self.open_context_menu(
+                    tab_id,
+                    *position,
+                    SqliteContextMenuTarget::GridHeader {
+                        inner_id,
+                        is_table: true,
+                        col: *col,
+                    },
+                    cx,
+                );
+            }
             DataGridEvent::UndoRequested => self.undo_pending_edits(tab_id, inner_id, cx),
             DataGridEvent::RedoRequested => self.redo_pending_edits(tab_id, inner_id, cx),
         }
@@ -2120,13 +2104,55 @@ impl SqliteWorkbenchEntity {
             return;
         }
         match event {
+            DataGridEvent::CopyRequested { rows, columns } => {
+                self.copy_grid_selection(tab_id, inner_id, false, rows.clone(), columns.clone(), cx)
+            }
+            DataGridEvent::SelectionCleared => self.clear_grid_selection(tab_id, inner_id, cx),
             DataGridEvent::CellSelected { row, col } => {
                 self.select_cell_from_query(tab_id, inner_id, *row, *col, false, cx);
             }
             DataGridEvent::CellActivated { row, col, .. } => {
                 self.select_cell_from_query(tab_id, inner_id, *row, *col, true, cx);
             }
+            DataGridEvent::CellContextMenu { row, col, position } => {
+                self.select_cell_from_query(tab_id, inner_id, *row, *col, false, cx);
+                self.open_context_menu(
+                    tab_id,
+                    *position,
+                    SqliteContextMenuTarget::GridCell {
+                        inner_id,
+                        is_table: false,
+                        row: *row,
+                        col: *col,
+                    },
+                    cx,
+                );
+            }
+            DataGridEvent::HeaderContextMenu { col, position } => {
+                self.open_context_menu(
+                    tab_id,
+                    *position,
+                    SqliteContextMenuTarget::GridHeader {
+                        inner_id,
+                        is_table: false,
+                        col: *col,
+                    },
+                    cx,
+                );
+            }
             _ => {}
+        }
+    }
+
+    fn clear_grid_selection(&mut self, id: TabId, inner: u64, cx: &mut Context<Self>) {
+        if let Some(session) = self.sessions.get_mut(&id)
+            && session
+                .selected_cell
+                .as_ref()
+                .is_some_and(|sel| sel.inner_tab_id == inner)
+        {
+            session.selected_cell = None;
+            cx.notify();
         }
     }
 
@@ -2263,7 +2289,15 @@ impl SqliteWorkbenchEntity {
             if force_open {
                 session.inspector_open = true;
             }
-            session.selected_cell = Some(info);
+            // Re-selecting the same query cell must not discard an explicit
+            // rerun when the display snapshot still holds the placeholder.
+            if !matches!(info.value, SqliteValue::Deferred { .. })
+                || !session.selected_cell.as_ref().is_some_and(|old| {
+                    (old.inner_tab_id, old.row_index, old.col_index) == (inner_id, row, col)
+                })
+            {
+                session.selected_cell = Some(info);
+            }
             cx.notify();
         }
     }
@@ -2328,6 +2362,7 @@ impl DdlDialogKind {
             Self::CreateTable => "sqlite.ddl.create_table",
             Self::AlterTable { .. } => "sqlite.ddl.alter_table",
             Self::RenameTable { .. } => "sqlite.ddl.rename_table",
+            Self::DropTable { .. } => "sqlite.ddl.drop_table",
             Self::AddColumn { .. } => "sqlite.ddl.add_column",
             Self::RenameColumn { .. } => "sqlite.ddl.rename_column",
             Self::DropColumn { .. } => "sqlite.ddl.drop_column",

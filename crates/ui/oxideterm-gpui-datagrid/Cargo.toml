@@ -14,3 +14,6 @@ oxideterm-gpui-editor.workspace = true
 oxideterm-gpui-ui.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

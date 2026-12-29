@@ -1814,9 +1814,8 @@
       "transfer": "Перенести данные",
       "mock_data": "Сгенерировать тестовые данные",
       "codegen": "Словарь данных и генерация кода",
-      "diagnostics": "Диагностика",
-      "dashboard": "Панель диаграмм",
-      "create_trigger": "Создать триггер"
+      "create_trigger": "Создать триггер",
+      "overview": "Обзор"
     },
     "er": {
       "title": "ER-диаграмма",
@@ -1881,7 +1880,6 @@
       "empty": "Нет таблиц для экспорта"
     },
     "diagnostics": {
-      "title": "Диагностика",
       "refresh": "Обновить",
       "checkpoint": "Создать контрольную точку WAL",
       "checkpoint_done": "Контрольная точка WAL: {{checkpointed}} из {{log}} стр. · Занято: {{busy}}",
@@ -1891,7 +1889,6 @@
       "freelist": "Свободные страницы",
       "cache_size": "Размер кеша",
       "wal_autocheckpoint": "Автоматическая контрольная точка WAL",
-      "objects_summary": "Таблицы: {{tables}} · Представления: {{views}} · Индексы: {{indexes}} · Триггеры: {{triggers}}",
       "table_storage": "Статистика таблиц",
       "rows": "Строки",
       "indexes": "Индексы",
@@ -1903,24 +1900,12 @@
       "dimension": "Измерение",
       "measure": "Показатель",
       "aggregation": "Агрегация",
-      "pin": "Закрепить на панели",
-      "pinned": "Диаграмма закреплена на панели.",
-      "pin_query_only": "Можно закрепить только запросы на чтение без параметров.",
       "export_svg": "Экспорт в SVG",
       "export_png": "Экспорт в PNG",
       "clear_filter": "Сбросить фильтр",
       "filtered_by": "Фильтр: {{column}} = {{value}}",
       "empty": "Нет данных для диаграммы",
       "no_numeric": "Нет числовых значений. Используйте COUNT или выберите другой показатель."
-    },
-    "dashboard": {
-      "title": "Панель диаграмм",
-      "refresh_all": "Обновить всё",
-      "empty": "Закрепите диаграмму из запроса, чтобы увидеть её здесь.",
-      "unpin": "Открепить",
-      "cross_filter": "Перекрёстный фильтр: {{column}} = {{value}}",
-      "clear_filter": "Сбросить фильтр",
-      "cards_count": "Диаграмм: {{count}}"
     },
     "ddl": {
       "create_trigger": "Создать триггер",
@@ -1962,7 +1947,8 @@
       "replace_view": "Заменить существующее представление",
       "select_sql": "Запрос SELECT",
       "execute": "Применить изменения",
-      "unsupported": "Конструктор не может сохранить все ограничения этой таблицы. Используйте редактор SQL."
+      "unsupported": "Конструктор не может сохранить все ограничения этой таблицы. Используйте редактор SQL.",
+      "drop_table": "Удалить таблицу"
     },
     "filter": {
       "title": "Конструктор фильтров",
@@ -2016,12 +2002,6 @@
       "delete": "Удалить фрагмент",
       "empty": "Нет сохранённых фрагментов",
       "required": "Введите имя и код SQL, чтобы сохранить фрагмент."
-    },
-    "ai": {
-      "generate": "Создать SQL с помощью ИИ",
-      "fix": "Исправить SQL с помощью ИИ",
-      "prompt": "Опишите нужный запрос",
-      "send": "Отправить ИИ"
     },
     "work": {
       "rerun_cell": "Запросить значение снова",
@@ -2107,7 +2087,11 @@
       "messages": "Messages",
       "explain_plan": "Explain Plan",
       "empty_result": "Run a SQL query to see results.",
-      "empty_plan": "Click Explain to inspect the SQLite query plan."
+      "empty_plan": "Click Explain to inspect the SQLite query plan.",
+      "save": "Сохранить",
+      "save_as": "Сохранить как…",
+      "open_sql": "Открыть SQL",
+      "new": "Новый запрос"
     },
     "inspector": {
       "title": "Value Inspector",
@@ -2120,7 +2104,8 @@
       "copied": "Value copied to clipboard.",
       "ddl_copied": "DDL copied to clipboard.",
       "exported": "Exported SQLite data",
-      "downloading_remote": "Загрузка {{name}} для SQLite Workbench…"
+      "downloading_remote": "Загрузка {{name}} для SQLite Workbench…",
+      "query_saved": "SQL-запрос сохранён"
     },
     "grid": {
       "counts": "Grid",
@@ -2144,6 +2129,42 @@
       "path_is_directory": "Выбранный путь является каталогом, а не файлом базы данных SQLite.",
       "path_not_found": "Файл не найден. Выберите существующий файл или создайте базу.",
       "invalid_sqlite_file": "Выбранный файл не является корректной базой данных SQLite 3."
+    },
+    "ctx": {
+      "open_data": "Открыть данные",
+      "open_structure": "Показать структуру",
+      "open_ddl": "Открыть DDL в запросе",
+      "select_rows": "Новый SELECT-запрос",
+      "copy_name": "Копировать имя",
+      "copy_ddl": "Копировать DDL",
+      "copy_value": "Копировать значение",
+      "copy_row_json": "Копировать строку как JSON",
+      "copy_row_sql": "Копировать строку как INSERT SQL",
+      "filter_equal": "Фильтровать по значению",
+      "filter_not_equal": "Исключить это значение",
+      "jump_fk": "Перейти к {{target}}",
+      "edit_cell": "Изменить ячейку",
+      "set_null": "Задать NULL",
+      "delete_row": "Удалить строку",
+      "sort_asc": "По возрастанию",
+      "sort_desc": "По убыванию",
+      "clear_sort": "Сбросить сортировку",
+      "hide_column": "Скрыть столбец",
+      "show_all_columns": "Показать все столбцы",
+      "close_tab": "Закрыть",
+      "close_other_tabs": "Закрыть остальные вкладки",
+      "close_tabs_right": "Закрыть вкладки справа"
+    },
+    "overview": {
+      "title": "Обзор",
+      "db_size": "Размер базы данных",
+      "total_rows": "Всего строк",
+      "schema_objects": "Объекты схемы",
+      "fragmentation": "Свободное место",
+      "clean": "Компактно",
+      "engine": "Движок и PRAGMA",
+      "no_tables": "В этой базе данных пока нет таблиц.",
+      "integrity_check": "Проверка целостности"
     }
   }
 }

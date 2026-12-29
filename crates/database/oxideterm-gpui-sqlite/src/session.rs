@@ -114,6 +114,7 @@ pub enum DdlDialogKind {
     CreateTable,
     AlterTable { original_table: String },
     RenameTable { old_name: String },
+    DropTable { name: String },
     AddColumn { table: String },
     RenameColumn { table: String, old_name: String },
     DropColumn { table: String, column: String },
@@ -259,6 +260,7 @@ impl DdlDialogState {
                 sql::build_alter_table_rebuild_sql(current, &target, &renames)
             }
             RenameTable { old_name } => sql::build_rename_table_sql(old_name, &name),
+            DropTable { name } => sql::build_drop_table_sql(name),
             AddColumn { table } => {
                 let first = self
                     .columns
@@ -362,13 +364,6 @@ pub struct CodegenModalState {
     pub error: Option<String>,
 }
 
-pub struct DiagnosticsModalState {
-    pub info: Option<sql::SqliteDiagnostics>,
-    pub checkpoint_msg: Option<String>,
-    pub loading: bool,
-    pub error: Option<String>,
-}
-
 pub struct ImportModalState {
     pub path: PathBuf,
     pub preview: Arc<ImportPreview>,
@@ -433,6 +428,7 @@ pub struct TableTabState {
 
 pub struct QueryTabState {
     pub original: Arc<str>,
+    pub saved_path: Option<PathBuf>,
     pub dirty: bool,
     pub results: Vec<Arc<SqliteResultSet>>,
     pub result_index: usize,
@@ -510,28 +506,19 @@ pub struct ErTabState {
     pub error: Option<String>,
 }
 
-pub struct DashboardCardRuntime {
-    pub card: sql::BiDashboardCard,
-    pub(crate) cache_bytes: usize,
-    pub(crate) columns: Vec<String>,
-    pub result: Option<Arc<SqliteResultSet>>,
-    pub data: Option<sql::ChartSeriesData>,
-    pub error: Option<String>,
-    pub loading: bool,
-}
-
 #[derive(Default)]
-pub struct DashboardTabState {
-    pub cards: Vec<DashboardCardRuntime>,
-    pub cross_filter: Option<(String, String)>,
+pub struct OverviewTabState {
+    pub info: Option<sql::SqliteDiagnostics>,
     pub loading: bool,
+    pub error: Option<String>,
+    pub feedback: Option<(String, bool)>,
 }
 
 pub enum InnerTabKind {
     Table(TableTabState),
     Query(QueryTabState),
     ErDiagram(ErTabState),
-    Dashboard(DashboardTabState),
+    Overview(OverviewTabState),
 }
 
 pub struct InnerTab {
@@ -545,9 +532,58 @@ impl InnerTab {
         match &self.kind {
             InnerTabKind::Table(t) => !t.pending_edits.is_empty() || t.insert_draft.is_some(),
             InnerTabKind::Query(q) => q.dirty,
-            InnerTabKind::ErDiagram(_) | InnerTabKind::Dashboard(_) => false,
+            InnerTabKind::ErDiagram(_) | InnerTabKind::Overview(_) => false,
         }
     }
+}
+
+#[derive(Clone, Debug)]
+pub enum SqliteContextMenuTarget {
+    TreeTable {
+        name: String,
+    },
+    TreeView {
+        name: String,
+    },
+    TreeColumn {
+        table: String,
+        column: String,
+    },
+    TreeIndex {
+        name: String,
+        table: Option<String>,
+        ddl: Option<String>,
+    },
+    TreeTrigger {
+        name: String,
+        ddl: Option<String>,
+    },
+    TreeEmpty,
+    GridCell {
+        inner_id: u64,
+        is_table: bool,
+        row: usize,
+        col: usize,
+    },
+    GridHeader {
+        inner_id: u64,
+        is_table: bool,
+        col: usize,
+    },
+    InnerTab {
+        inner_id: u64,
+    },
+    ErNode {
+        table: String,
+    },
+    ErCanvas,
+}
+
+#[derive(Clone, Debug)]
+pub struct SqliteContextMenu {
+    pub x: f32,
+    pub y: f32,
+    pub target: SqliteContextMenuTarget,
 }
 
 pub struct SqliteTabSession {
@@ -583,11 +619,11 @@ pub struct SqliteTabSession {
     pub pragma_feedback: Option<(String, bool)>, // (message, is_error)
     pub export_menu_open: bool,
     pub tools_menu_open: bool,
+    pub context_menu: Option<SqliteContextMenu>,
     pub global_search_modal: Option<GlobalSearchModalState>,
     pub compare_modal: Option<CompareModalState>,
     pub mock_modal: Option<MockModalState>,
     pub codegen_modal: Option<CodegenModalState>,
-    pub diagnostics_modal: Option<DiagnosticsModalState>,
     pub ddl_dialog: Option<DdlDialogState>,
     pub import_modal: Option<ImportModalState>,
     pub restore_progress: Option<RestoreProgressState>,
@@ -595,18 +631,16 @@ pub struct SqliteTabSession {
     pub pending_risk_confirm: Option<PendingRiskConfirm>,
     pub snippets_open: bool,
     pub snippet_title_field: Entity<LineField>,
-    pub ai_prompt_open: bool,
-    pub ai_prompt_field: Entity<LineField>,
     pub status_notice: Option<(String, bool)>,
 }
 
 impl SqliteTabSession {
     pub(crate) fn close_popovers(&mut self) {
         self.tools_menu_open = false;
+        self.context_menu = None;
         self.export_menu_open = false;
         self.pragma_popover_open = false;
         self.snippets_open = false;
-        self.ai_prompt_open = false;
     }
 
     pub fn mode(&self) -> SqliteOpenMode {

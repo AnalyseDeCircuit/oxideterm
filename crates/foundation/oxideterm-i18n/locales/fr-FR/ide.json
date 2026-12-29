@@ -86,6 +86,8 @@
     "agent_optin_enable": "Activer l'agent",
     "agent_remove_btn": "Supprimer l'agent",
     "agent_deploy_btn": "Déployer l'agent",
+    "agent_update_btn": "Mettre à jour l’agent vers la v{{version}}",
+    "agent_update_failed": "Impossible de mettre à jour l’agent.",
     "agent_remove_confirm_title": "Supprimer l'agent distant ?",
     "agent_remove_confirm_desc": "Cela arrêtera le processus de l'agent et supprimera le binaire de l'hôte distant. Le mode IDE passera en mode SFTP.",
     "agent_remove_confirm_btn": "Supprimer",

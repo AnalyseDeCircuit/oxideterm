@@ -86,6 +86,8 @@
     "agent_optin_enable": "Включить агент",
     "agent_remove_btn": "Удалить агент",
     "agent_deploy_btn": "Развернуть агент",
+    "agent_update_btn": "Обновить агент до v{{version}}",
+    "agent_update_failed": "Не удалось обновить агент.",
     "agent_remove_confirm_title": "Удалить удалённый агент?",
     "agent_remove_confirm_desc": "Процесс агента будет остановлен, а бинарный файл удалён с удалённого хоста. Режим IDE переключится на SFTP.",
     "agent_remove_confirm_btn": "Удалить",

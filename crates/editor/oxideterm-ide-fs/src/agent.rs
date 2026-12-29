@@ -61,7 +61,19 @@ pub enum RemoteAccess {
     Automatic,
     Sftp,
     Agent,
+    /// A one-shot choice, never retained by an installed binding or a reconnect.
+    UpdateAgent(AgentUpdate),
     Commands,
+}
+
+impl RemoteAccess {
+    pub fn is_agent(self) -> bool {
+        matches!(self, Self::Agent | Self::UpdateAgent(_))
+    }
+
+    fn bound(self) -> Self {
+        if self.is_agent() { Self::Agent } else { self }
+    }
 }
 
 /// Upload counts advance only after the selected remote shell acknowledges receipt.

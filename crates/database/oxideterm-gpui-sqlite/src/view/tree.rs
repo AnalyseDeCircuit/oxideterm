@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::SqliteWorkbenchView;
-use crate::session::{InnerTabKind, SqliteTabSession};
+use crate::session::{InnerTabKind, SqliteContextMenuTarget, SqliteTabSession};
 use gpui::{prelude::*, *};
 use oxideterm_gpui_ui::{ScrollableElement, icons::LucideIcon, motion};
 use oxideterm_i18n::I18n;
@@ -193,6 +193,7 @@ impl SqliteWorkbenchView {
                 }))
                 .into_any_element()
         };
+        let empty_ctx_entity = self.entity.clone();
         div()
             .w(px(self.tree_width))
             .h_full()
@@ -203,6 +204,20 @@ impl SqliteWorkbenchView {
             .bg(self.chrome_bg(tokens, has_background))
             .flex()
             .flex_col()
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |_, event: &MouseDownEvent, _, cx| {
+                    empty_ctx_entity.update(cx, |s, cx| {
+                        s.open_context_menu(
+                            tab_id,
+                            event.position,
+                            SqliteContextMenuTarget::TreeEmpty,
+                            cx,
+                        );
+                    });
+                    cx.stop_propagation();
+                }),
+            )
             .child(
                 div()
                     .h(px(34.0))
@@ -274,8 +289,10 @@ impl SqliteWorkbenchView {
                     let cols_key = table_columns_motion_key(tab_id.0, &entry.name);
                     let name_open = entry.name.clone();
                     let name_toggle = entry.name.clone();
+                    let name_ctx = entry.name.clone();
                     let open_entity = entity.clone();
                     let toggle_entity = entity.clone();
+                    let tbl_ctx_entity = entity.clone();
                     let tokens_copy = *tokens;
 
                     group_items = group_items.child(
@@ -316,6 +333,22 @@ impl SqliteWorkbenchView {
                                                     tab_id,
                                                     name_open.clone(),
                                                     false,
+                                                    cx,
+                                                );
+                                            });
+                                            cx.stop_propagation();
+                                        }),
+                                    )
+                                    .on_mouse_down(
+                                        MouseButton::Right,
+                                        cx.listener(move |_, event: &MouseDownEvent, _, cx| {
+                                            tbl_ctx_entity.update(cx, |s, cx| {
+                                                s.open_context_menu(
+                                                    tab_id,
+                                                    event.position,
+                                                    SqliteContextMenuTarget::TreeTable {
+                                                        name: name_ctx.clone(),
+                                                    },
                                                     cx,
                                                 );
                                             });
@@ -422,19 +455,38 @@ impl SqliteWorkbenchView {
                                         .flex_col()
                                         .gap(px(1.0));
                                     for col in &entry.columns {
-                                        let badge = if col.primary_key > 0 {
-                                            ("PK", rgb(theme.warning))
-                                        } else if col.foreign_key.is_some() {
-                                            ("FK", rgb(theme.accent))
-                                        } else {
-                                            ("·", rgb(theme.text_muted))
+                                        let is_pk = col.primary_key > 0;
+                                        let fk_target = col
+                                            .foreign_key
+                                            .as_deref()
+                                            .map(|s| s.trim_end_matches('.'));
+                                        let col_tooltip = {
+                                            let mut parts = Vec::new();
+                                            if !col.data_type.is_empty() {
+                                                parts.push(col.data_type.clone());
+                                            }
+                                            if is_pk {
+                                                parts.push("PK".to_string());
+                                            }
+                                            if let Some(fk) = fk_target {
+                                                parts.push(format!("FK → {fk}"));
+                                            }
+                                            if col.not_null {
+                                                parts.push("NOT NULL".to_string());
+                                            }
+                                            (!parts.is_empty()).then(|| {
+                                                format!("{} · {}", col.name, parts.join(" · "))
+                                            })
                                         };
                                         let ren_e = entity.clone();
                                         let drop_e = entity.clone();
+                                        let col_ctx_e = entity.clone();
                                         let tbl_for_ren = entry.name.clone();
                                         let col_for_ren = col.name.clone();
                                         let tbl_for_drop = entry.name.clone();
                                         let col_for_drop = col.name.clone();
+                                        let tbl_for_ctx = entry.name.clone();
+                                        let col_for_ctx = col.name.clone();
                                         let col_group: SharedString = format!(
                                             "sqlite-tree-col-{}-{}-{}",
                                             tab_id.0, entry.name, col.name
@@ -442,6 +494,10 @@ impl SqliteWorkbenchView {
                                         .into();
                                         cols = cols.child(
                                             div()
+                                                .id(SharedString::from(format!(
+                                                    "sqlite-tree-col-row-{}-{}-{}",
+                                                    tab_id.0, entry.name, col.name
+                                                )))
                                                 .group(col_group.clone())
                                                 .h(px(22.0))
                                                 .px(px(4.0))
@@ -449,16 +505,78 @@ impl SqliteWorkbenchView {
                                                 .hover(|s| s.bg(rgb(theme.bg_hover)))
                                                 .flex()
                                                 .items_center()
-                                                .gap(px(5.0))
+                                                .gap(px(4.0))
                                                 .font_family(mono_font.clone())
                                                 .text_size(px(tokens.metrics.ui_text_2xs))
+                                                .on_mouse_down(
+                                                    MouseButton::Right,
+                                                    cx.listener(
+                                                        move |_, event: &MouseDownEvent, _, cx| {
+                                                            col_ctx_e.update(cx, |s, cx| {
+                                                                s.open_context_menu(
+                                                                    tab_id,
+                                                                    event.position,
+                                                                    SqliteContextMenuTarget::TreeColumn {
+                                                                        table: tbl_for_ctx.clone(),
+                                                                        column: col_for_ctx.clone(),
+                                                                    },
+                                                                    cx,
+                                                                );
+                                                            });
+                                                            cx.stop_propagation();
+                                                        },
+                                                    ),
+                                                )
+                                                .when_some(col_tooltip, |row, tip| {
+                                                    row.tooltip(move |_, cx| {
+                                                        oxideterm_gpui_ui::tooltip::tooltip_view(
+                                                            tokens_copy,
+                                                            tip.clone(),
+                                                            None,
+                                                            cx,
+                                                        )
+                                                    })
+                                                })
                                                 .child(
                                                     div()
-                                                        .w(px(18.0))
+                                                        .min_w(px(14.0))
                                                         .flex_none()
-                                                        .text_color(badge.1)
-                                                        .font_weight(FontWeight::SEMIBOLD)
-                                                        .child(badge.0),
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap(px(2.0))
+                                                        .when(is_pk, |icons| {
+                                                            icons.child(
+                                                                svg()
+                                                                    .path(
+                                                                        LucideIcon::KeyRound.path(),
+                                                                    )
+                                                                    .size(px(10.5))
+                                                                    .text_color(rgb(theme.warning)),
+                                                            )
+                                                        })
+                                                        .when(fk_target.is_some(), |icons| {
+                                                            icons.child(
+                                                                svg()
+                                                                    .path(LucideIcon::Link2.path())
+                                                                    .size(px(10.5))
+                                                                    .text_color(rgb(theme.accent)),
+                                                            )
+                                                        })
+                                                        .when(
+                                                            !is_pk && fk_target.is_none(),
+                                                            |icons| {
+                                                                icons.child(
+                                                                    div()
+                                                                        .w(px(14.0))
+                                                                        .flex()
+                                                                        .justify_center()
+                                                                        .text_color(rgb(
+                                                                            theme.text_muted
+                                                                        ))
+                                                                        .child("·"),
+                                                                )
+                                                            },
+                                                        ),
                                                 )
                                                 .child(
                                                     div()
@@ -570,8 +688,10 @@ impl SqliteWorkbenchView {
                     let is_active = active_table_name == Some(entry.name.as_str());
                     let name_open = entry.name.clone();
                     let name_drop = entry.name.clone();
+                    let name_ctx = entry.name.clone();
                     let open_entity = entity.clone();
                     let drop_entity = entity.clone();
+                    let view_ctx_entity = entity.clone();
                     let view_group: SharedString =
                         format!("sqlite-tree-view-grp-{}-{}", tab_id.0, entry.name).into();
                     group_items = group_items.child(
@@ -606,6 +726,22 @@ impl SqliteWorkbenchView {
                                 cx.listener(move |_, _, _, cx| {
                                     open_entity.update(cx, |s, cx| {
                                         s.open_table_tab(tab_id, name_open.clone(), true, cx);
+                                    });
+                                    cx.stop_propagation();
+                                }),
+                            )
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |_, event: &MouseDownEvent, _, cx| {
+                                    view_ctx_entity.update(cx, |s, cx| {
+                                        s.open_context_menu(
+                                            tab_id,
+                                            event.position,
+                                            SqliteContextMenuTarget::TreeView {
+                                                name: name_ctx.clone(),
+                                            },
+                                            cx,
+                                        );
                                     });
                                     cx.stop_propagation();
                                 }),
@@ -670,9 +806,13 @@ impl SqliteWorkbenchView {
                 }
                 2 => {
                     let ddl = entry.ddl.clone();
+                    let ddl_ctx = entry.ddl.clone();
                     let name_drop = entry.name.clone();
+                    let name_ctx = entry.name.clone();
+                    let tbl_ctx = entry.table_name.clone();
                     let open_entity = entity.clone();
                     let drop_entity = entity.clone();
+                    let idx_ctx_entity = entity.clone();
                     let idx_group: SharedString =
                         format!("sqlite-tree-idx-grp-{}-{}", tab_id.0, entry.name).into();
                     let can_drop = is_rw && !entry.name.starts_with("sqlite_autoindex_");
@@ -700,6 +840,24 @@ impl SqliteWorkbenchView {
                                             s.open_query_tab(tab_id, Some(sql), cx);
                                         });
                                     }
+                                    cx.stop_propagation();
+                                }),
+                            )
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |_, event: &MouseDownEvent, _, cx| {
+                                    idx_ctx_entity.update(cx, |s, cx| {
+                                        s.open_context_menu(
+                                            tab_id,
+                                            event.position,
+                                            SqliteContextMenuTarget::TreeIndex {
+                                                name: name_ctx.clone(),
+                                                table: tbl_ctx.clone(),
+                                                ddl: ddl_ctx.clone(),
+                                            },
+                                            cx,
+                                        );
+                                    });
                                     cx.stop_propagation();
                                 }),
                             )
@@ -759,9 +917,12 @@ impl SqliteWorkbenchView {
                 }
                 3 => {
                     let ddl = entry.ddl.clone();
+                    let ddl_ctx = entry.ddl.clone();
                     let open_entity = entity.clone();
                     let drop_entity = entity.clone();
+                    let trg_ctx_entity = entity.clone();
                     let name_drop = entry.name.clone();
+                    let name_ctx = entry.name.clone();
                     let trg_group = SharedString::from(format!(
                         "sqlite-tree-trg-grp-{}-{}",
                         tab_id.0, entry.name
@@ -790,6 +951,23 @@ impl SqliteWorkbenchView {
                                             s.open_query_tab(tab_id, Some(sql), cx);
                                         });
                                     }
+                                    cx.stop_propagation();
+                                }),
+                            )
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |_, event: &MouseDownEvent, _, cx| {
+                                    trg_ctx_entity.update(cx, |s, cx| {
+                                        s.open_context_menu(
+                                            tab_id,
+                                            event.position,
+                                            SqliteContextMenuTarget::TreeTrigger {
+                                                name: name_ctx.clone(),
+                                                ddl: ddl_ctx.clone(),
+                                            },
+                                            cx,
+                                        );
+                                    });
                                     cx.stop_propagation();
                                 }),
                             )

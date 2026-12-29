@@ -86,6 +86,8 @@
     "agent_optin_enable": "Kích hoạt tác vụ",
     "agent_remove_btn": "Xóa tác vụ",
     "agent_deploy_btn": "Triển khai tác vụ",
+    "agent_update_btn": "Cập nhật Agent lên v{{version}}",
+    "agent_update_failed": "Không thể cập nhật Agent.",
     "agent_remove_confirm_title": "Xóa tác vụ từ xa?",
     "agent_remove_confirm_desc": "Thao tác này sẽ dừng tiến trình tác vụ và xóa tệp nhị phân khỏi máy chủ từ xa. Chế độ IDE sẽ chuyển sang SFTP.",
     "agent_remove_confirm_btn": "Xóa",

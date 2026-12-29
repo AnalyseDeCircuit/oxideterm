@@ -923,6 +923,7 @@ impl PluginWorkspaceEntity {
                 }
                 binaries.push(oxideterm_ide_fs::PluginRemoteAgentBinary {
                     plugin_id: plugin.manifest.id.clone(),
+                    plugin_version: plugin.manifest.version.clone(),
                     target: target.clone(),
                     compatibility_version: remote_agents.compatibility_version,
                     path: canonical_candidate,

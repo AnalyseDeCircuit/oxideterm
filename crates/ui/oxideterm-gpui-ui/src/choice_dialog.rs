@@ -140,7 +140,7 @@ pub fn choice_dialog_with_issue(
         &actions,
         cx,
     );
-    cx.reset_prompt_builder();
+    crate::app_prompt::restore_app_prompt_builder(cx);
     (
         async move { response.await.ok().filter(|index| *index < count) },
         ChoiceDialogHandle(owner),

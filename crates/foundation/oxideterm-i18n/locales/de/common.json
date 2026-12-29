@@ -1795,9 +1795,8 @@
       "transfer": "Daten übertragen",
       "mock_data": "Testdaten erzeugen",
       "codegen": "Datenwörterbuch und Codegenerierung",
-      "diagnostics": "Diagnose",
-      "dashboard": "Dashboard",
-      "create_trigger": "Trigger erstellen"
+      "create_trigger": "Trigger erstellen",
+      "overview": "Übersicht"
     },
     "er": {
       "title": "ER-Diagramm",
@@ -1862,7 +1861,6 @@
       "empty": "Keine Tabellen zum Exportieren"
     },
     "diagnostics": {
-      "title": "Diagnose",
       "refresh": "Aktualisieren",
       "checkpoint": "WAL-Checkpoint ausführen",
       "checkpoint_done": "WAL-Checkpoint: {{checkpointed}} von {{log}} Seiten · Belegt: {{busy}}",
@@ -1872,7 +1870,6 @@
       "freelist": "Freie Seiten",
       "cache_size": "Cache-Größe",
       "wal_autocheckpoint": "Automatischer WAL-Checkpoint",
-      "objects_summary": "Tabellen: {{tables}} · Ansichten: {{views}} · Indizes: {{indexes}} · Trigger: {{triggers}}",
       "table_storage": "Tabellenstatistik",
       "rows": "Zeilen",
       "indexes": "Indizes",
@@ -1884,24 +1881,12 @@
       "dimension": "Dimension",
       "measure": "Kennzahl",
       "aggregation": "Aggregation",
-      "pin": "An Dashboard anheften",
-      "pinned": "Diagramm an Dashboard angeheftet.",
-      "pin_query_only": "Nur schreibgeschützte Abfragen ohne Parameter können angeheftet werden.",
       "export_svg": "SVG exportieren",
       "export_png": "PNG exportieren",
       "clear_filter": "Filter löschen",
       "filtered_by": "Filter: {{column}} = {{value}}",
       "empty": "Keine Daten für das Diagramm",
       "no_numeric": "Keine Zahlenwerte. Verwenden Sie COUNT oder eine andere Kennzahl."
-    },
-    "dashboard": {
-      "title": "Dashboard",
-      "refresh_all": "Alle aktualisieren",
-      "empty": "Heften Sie ein Abfragediagramm an, um es hier zu sehen.",
-      "unpin": "Loslösen",
-      "cross_filter": "Kreuzfilter: {{column}} = {{value}}",
-      "clear_filter": "Filter löschen",
-      "cards_count": "Diagramme: {{count}}"
     },
     "ddl": {
       "create_trigger": "Trigger erstellen",
@@ -1943,7 +1928,8 @@
       "replace_view": "Vorhandene Sicht ersetzen",
       "select_sql": "SELECT-Anweisung",
       "execute": "Änderungen anwenden",
-      "unsupported": "Der Designer kann nicht alle Einschränkungen dieser Tabelle erhalten. Verwenden Sie den SQL-Editor."
+      "unsupported": "Der Designer kann nicht alle Einschränkungen dieser Tabelle erhalten. Verwenden Sie den SQL-Editor.",
+      "drop_table": "Tabelle löschen"
     },
     "filter": {
       "title": "Filter erstellen",
@@ -1997,12 +1983,6 @@
       "delete": "Snippet löschen",
       "empty": "Keine gespeicherten Snippets",
       "required": "Geben Sie einen Namen und SQL-Code ein."
-    },
-    "ai": {
-      "generate": "SQL mit KI generieren",
-      "fix": "SQL mit KI korrigieren",
-      "prompt": "Beschreiben Sie die gewünschte Abfrage",
-      "send": "An KI senden"
     },
     "work": {
       "rerun_cell": "Wert erneut abfragen",
@@ -2088,7 +2068,11 @@
       "messages": "Messages",
       "explain_plan": "Explain Plan",
       "empty_result": "Run a SQL query to see results.",
-      "empty_plan": "Click Explain to inspect the SQLite query plan."
+      "empty_plan": "Click Explain to inspect the SQLite query plan.",
+      "save": "Speichern",
+      "save_as": "Speichern unter…",
+      "open_sql": "SQL öffnen",
+      "new": "Neue Abfrage"
     },
     "inspector": {
       "title": "Value Inspector",
@@ -2101,7 +2085,8 @@
       "copied": "Value copied to clipboard.",
       "ddl_copied": "DDL copied to clipboard.",
       "exported": "Exported SQLite data",
-      "downloading_remote": "{{name}} wird für SQLite-Workbench heruntergeladen…"
+      "downloading_remote": "{{name}} wird für SQLite-Workbench heruntergeladen…",
+      "query_saved": "SQL-Abfrage gespeichert"
     },
     "grid": {
       "counts": "Grid",
@@ -2125,6 +2110,42 @@
       "path_is_directory": "Der ausgewählte Pfad ist ein Verzeichnis, keine SQLite-Datenbankdatei.",
       "path_not_found": "Datei nicht gefunden. Datei auswählen oder „Neue Datenbank“ verwenden.",
       "invalid_sqlite_file": "Die ausgewählte Datei ist keine gültige SQLite-3-Datenbank."
+    },
+    "ctx": {
+      "open_data": "Daten öffnen",
+      "open_structure": "Struktur anzeigen",
+      "open_ddl": "DDL in Abfrage öffnen",
+      "select_rows": "Neue SELECT-Abfrage",
+      "copy_name": "Namen kopieren",
+      "copy_ddl": "DDL kopieren",
+      "copy_value": "Wert kopieren",
+      "copy_row_json": "Zeile als JSON kopieren",
+      "copy_row_sql": "Zeile als INSERT SQL kopieren",
+      "filter_equal": "Nach diesem Wert filtern",
+      "filter_not_equal": "Diesen Wert ausschließen",
+      "jump_fk": "Gehe zu {{target}}",
+      "edit_cell": "Zelle bearbeiten",
+      "set_null": "Auf NULL setzen",
+      "delete_row": "Zeile löschen",
+      "sort_asc": "Aufsteigend sortieren",
+      "sort_desc": "Absteigend sortieren",
+      "clear_sort": "Sortierung aufheben",
+      "hide_column": "Spalte ausblenden",
+      "show_all_columns": "Alle Spalten anzeigen",
+      "close_tab": "Schließen",
+      "close_other_tabs": "Andere Tabs schließen",
+      "close_tabs_right": "Tabs rechts schließen"
+    },
+    "overview": {
+      "title": "Übersicht",
+      "db_size": "Datenbankgröße",
+      "total_rows": "Zeilen gesamt",
+      "schema_objects": "Schemaobjekte",
+      "fragmentation": "Freier Speicher",
+      "clean": "Kompakt",
+      "engine": "Engine & PRAGMA",
+      "no_tables": "Diese Datenbank enthält noch keine Tabellen.",
+      "integrity_check": "Integritätsprüfung"
     }
   }
 }

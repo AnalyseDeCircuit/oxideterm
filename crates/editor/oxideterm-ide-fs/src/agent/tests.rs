@@ -48,7 +48,20 @@ mod tests {
         }
         assert_eq!(
             parse_remote_version_output("oxideterm-agent 2.2.4 compat 7"),
-            RemoteAgentInstallState::Current
+            RemoteAgentInstallState::Current("2.2.4".into())
+        );
+        let update = AgentUpdate([1, 0, 10]);
+        let older = parse_remote_version_output("oxideterm-agent 1.0.9 compat 7");
+        assert!(older.reuse_for("x86_64", None));
+        assert!(!older.reuse_for("x86_64", Some(update)));
+        assert!(older.reuse_for("riscv64", Some(update)));
+        for current in ["1.0.10", "1.0.11", "custom"] {
+            let probe = parse_remote_version_output(&format!("oxideterm-agent {current} compat 7"));
+            assert!(probe.reuse_for("aarch64", Some(update)));
+        }
+        assert_eq!(
+            RemoteAccess::UpdateAgent(update).bound(),
+            RemoteAccess::Agent
         );
     }
 
@@ -110,34 +123,46 @@ mod tests {
     #[test]
     fn drops_agent_registry_without_tokio_reactor() {
         let registry = AgentRegistry::default();
-        let (write_tx, _write_rx) = mpsc::channel::<zeroize::Zeroizing<String>>(1);
-        let (shutdown_tx, _shutdown_rx) = mpsc::channel::<()>(1);
-        let (watch_tx, _) = broadcast::channel::<AgentWatchEvent>(1);
-        let transport = AgentTransport {
-            _worker: None,
-            request_limit: None,
-            write_tx,
-            pending: Arc::new(Mutex::new(HashMap::new())),
-            watch_tx,
-            shutdown_tx,
-            alive: Arc::new(AtomicBool::new(false)),
-        };
-        registry.register(
-            "conn-1".to_string(),
-            AgentSession::new(
-                transport,
-                SysInfoResult {
-                    version: "0.12.1".to_string(),
-                    compatibility_version: CURRENT_AGENT_COMPATIBILITY_VERSION,
-                    arch: "x86_64".to_string(),
-                    os: "linux".to_string(),
-                    pid: 42,
-                    capabilities: Vec::new(),
-                },
-            ),
-        );
+        let register = |pid| {
+            let (write_tx, _write_rx) = mpsc::channel::<zeroize::Zeroizing<String>>(1);
+            let (shutdown_tx, shutdown_rx) = mpsc::channel::<()>(1);
+            let (watch_tx, _) = broadcast::channel::<AgentWatchEvent>(1);
+            let transport = AgentTransport {
+                _worker: None,
+                request_limit: None,
+                write_tx,
+                pending: Arc::new(Mutex::new(HashMap::new())),
+                watch_tx,
+                shutdown_tx,
+                alive: Arc::new(AtomicBool::new(false)),
+            };
+            registry.register(
+                "conn-1".to_string(),
+                AgentSession::new(
+                    transport,
+                    SysInfoResult {
+                        version: "0.12.1".to_string(),
+                        compatibility_version: CURRENT_AGENT_COMPATIBILITY_VERSION,
+                        arch: "x86_64".to_string(),
+                        os: "linux".to_string(),
+                        pid,
+                        capabilities: Vec::new(),
+                    },
+                ),
+            );
 
+            shutdown_rx
+        };
+        let mut old = register(42);
+        let in_flight = registry.get("conn-1").unwrap();
+        let mut replacement = register(43);
+        assert_eq!(registry.get("conn-1").unwrap().info.pid, 43);
+        assert_eq!(in_flight.info.pid, 42);
+        assert_eq!(old.try_recv(), Err(mpsc::error::TryRecvError::Empty));
+        drop(in_flight);
+        assert_eq!(old.try_recv(), Ok(()));
         drop(registry);
+        assert_eq!(replacement.try_recv(), Ok(()));
     }
 
     #[tokio::test]
@@ -180,6 +205,7 @@ mod tests {
 
         set_plugin_remote_agents(vec![PluginRemoteAgentBinary {
             plugin_id: "com.oxideterm.ide.agent".to_string(),
+            plugin_version: "1.0.1".to_string(),
             target: "x86_64-linux-musl".to_string(),
             compatibility_version: CURRENT_REMOTE_AGENT_COMPATIBILITY_VERSION,
             path: binary_path.clone(),
@@ -206,6 +232,7 @@ mod tests {
         std::fs::write(&binary_path, non_elf).unwrap();
         set_plugin_remote_agents(vec![PluginRemoteAgentBinary {
             plugin_id: "com.oxideterm.ide.agent".to_string(),
+            plugin_version: "1.0.1".to_string(),
             target: "x86_64-linux-musl".to_string(),
             compatibility_version: CURRENT_REMOTE_AGENT_COMPATIBILITY_VERSION,
             path: binary_path.clone(),
@@ -223,6 +250,7 @@ mod tests {
         // Incompatible protocol versions must not be selected.
         set_plugin_remote_agents(vec![PluginRemoteAgentBinary {
             plugin_id: "com.oxideterm.ide.agent".to_string(),
+            plugin_version: "1.0.1".to_string(),
             target: "x86_64-linux-musl".to_string(),
             compatibility_version: CURRENT_REMOTE_AGENT_COMPATIBILITY_VERSION.saturating_sub(1),
             path: binary_path,

@@ -82,6 +82,13 @@ impl PendingEditBatch {
     pub fn clear(&mut self) {
         *self = Self::default();
     }
+    /// Share the pending rows without retaining insert payloads or undo history.
+    pub fn grid_changes(&self) -> Self {
+        let mut snapshot = Self::default();
+        snapshot.current.rows.clone_from(&self.current.rows);
+        snapshot
+    }
+
     pub fn grid_edit(&self, key: &RowIdentity) -> Option<(bool, &BTreeMap<String, SqliteValue>)> {
         let row = self
             .current
@@ -312,6 +319,12 @@ impl RowIdentity {
 
 impl SqliteDatabase {
     pub fn read_cell(&self, key: &RowIdentity, index: usize) -> Result<SqliteValue> {
+        let mut row = self.read_row(key)?;
+        ensure!(index < row.len(), "sqlite.work.conflict");
+        Ok(row.swap_remove(index))
+    }
+
+    pub fn read_row(&self, key: &RowIdentity) -> Result<Vec<SqliteValue>> {
         let read = if self.in_transaction() {
             None
         } else {
@@ -322,12 +335,11 @@ impl SqliteDatabase {
                 && self.data_version()? == key.version,
             "sqlite.work.conflict"
         );
-        let mut row = key.fetch(self.conn())?;
-        ensure!(index < row.len(), "sqlite.work.conflict");
+        let row = key.fetch(self.conn())?;
         if let Some(tx) = read {
             tx.commit()?;
         }
-        Ok(row.swap_remove(index))
+        Ok(row)
     }
 
     pub fn commit_edits(&mut self, table: &str, batch: &PendingEditBatch) -> Result<usize> {

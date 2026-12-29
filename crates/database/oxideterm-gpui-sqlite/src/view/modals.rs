@@ -127,7 +127,8 @@ impl SqliteWorkbenchView {
 
         let is_destructive = matches!(
             ddl.kind,
-            DdlDialogKind::DropColumn { .. }
+            DdlDialogKind::DropTable { .. }
+                | DdlDialogKind::DropColumn { .. }
                 | DdlDialogKind::DropIndex { .. }
                 | DdlDialogKind::DropView { .. }
                 | DdlDialogKind::DropTrigger { .. }
@@ -677,7 +678,8 @@ impl SqliteWorkbenchView {
                         .child(format!("{table}.{column}")),
                 );
             }
-            DdlDialogKind::DropIndex { name }
+            DdlDialogKind::DropTable { name }
+            | DdlDialogKind::DropIndex { name }
             | DdlDialogKind::DropView { name }
             | DdlDialogKind::DropTrigger { name } => {
                 form = form.child(
@@ -1917,122 +1919,6 @@ impl SqliteWorkbenchView {
         modal_backdrop(("sqlite-risk-backdrop", tab_id.0), card, move |_, cx| {
             backdrop_e.update(cx, |s, cx| s.cancel_risk_execution(tab_id, cx));
         })
-    }
-
-    pub(super) fn render_ai_prompt_popover(
-        &self,
-        session: &SqliteTabSession,
-        tokens: &ThemeTokens,
-        i18n: &I18n,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let theme = tokens.ui;
-        let tab_id = self.tab_id;
-        let border = surface::control_border_color(tokens);
-        let hairline = surface::hairline_divider_color(tokens, false);
-        let hover_bg = surface::control_soft_hover_color(tokens);
-        let close_e = self.entity.clone();
-        let send_e = self.entity.clone();
-
-        let card = div()
-            .absolute()
-            .top(px(78.0))
-            .right(px(16.0))
-            .w(px(400.0))
-            .p(px(12.0))
-            .rounded(px(tokens.radii.md))
-            .border_1()
-            .border_color(border)
-            .bg(rgb(theme.bg_panel))
-            .shadow_lg()
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                div()
-                    .pb(px(6.0))
-                    .border_b_1()
-                    .border_color(hairline)
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .child(
-                                svg()
-                                    .path(LucideIcon::Sparkles.path())
-                                    .size(px(13.0))
-                                    .text_color(rgb(theme.accent)),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(tokens.metrics.ui_text_xs))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(theme.text_heading))
-                                    .child(i18n.t("sqlite.ai.generate")),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id(("sqlite-ai-close", tab_id.0))
-                            .size(px(20.0))
-                            .rounded(px(tokens.radii.xs))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover_bg))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |_, _, _, cx| {
-                                    close_e.update(cx, |s, cx| s.toggle_ai_prompt(tab_id, cx));
-                                    cx.stop_propagation();
-                                }),
-                            )
-                            .child(
-                                svg()
-                                    .path(LucideIcon::X.path())
-                                    .size(px(12.0))
-                                    .text_color(rgb(theme.text_muted)),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(session.ai_prompt_field.clone()),
-                    )
-                    .child(
-                        button(tokens, i18n.t("sqlite.ai.send"), ButtonTone::Primary)
-                            .h(px(26.0))
-                            .px(px(10.0))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |_, _, _, cx| {
-                                    send_e.update(cx, |s, cx| s.submit_ai_generate_sql(tab_id, cx));
-                                    cx.stop_propagation();
-                                }),
-                            ),
-                    ),
-            );
-
-        motion::popover_zoom_enter(
-            tokens,
-            ("sqlite-ai-popover", tab_id.0),
-            card,
-            -6.0,
-            point(0.9, 0.0),
-        )
     }
 
     pub(super) fn render_snippets_popover(

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::SqliteWorkbenchView;
-use crate::session::{ErScene, ErTabState};
+use crate::session::{ErScene, ErTabState, SqliteContextMenuTarget};
 use gpui::{prelude::*, *};
 use oxideterm_gpui_ui::{
     StatusPillOptions, StatusTone,
@@ -400,6 +400,7 @@ impl SqliteWorkbenchView {
             let zoom = er.zoom;
             let wheel_entity = entity.clone();
             let clear_select_entity = entity.clone();
+            let canvas_ctx_entity = entity.clone();
             let card_bg = rgb(theme.bg_panel);
             let card_radius = if tokens.is_modern_shell() {
                 tokens.radii.modern_scaled(8.0, 12.0)
@@ -427,6 +428,20 @@ impl SqliteWorkbenchView {
                             cx,
                         );
                         window.prevent_default();
+                        cx.stop_propagation();
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |_, event: &MouseDownEvent, _, cx| {
+                        canvas_ctx_entity.update(cx, |s, cx| {
+                            s.open_context_menu(
+                                tab_id,
+                                event.position,
+                                SqliteContextMenuTarget::ErCanvas,
+                                cx,
+                            );
+                        });
                         cx.stop_propagation();
                     }),
                 )
@@ -471,8 +486,11 @@ impl SqliteWorkbenchView {
                 let table_name = node.name.clone();
                 let open_name = node.name.clone();
                 let select_name = node.name.clone();
+                let ctx_name = node.name.clone();
+
                 let select_entity = entity.clone();
                 let open_entity = entity.clone();
+                let card_ctx_entity = entity.clone();
 
                 let title_size = (tokens.metrics.ui_text_xs * zoom).clamp(9.0, 16.0);
                 let col_size = (tokens.metrics.ui_text_2xs * zoom).clamp(8.0, 14.0);
@@ -506,7 +524,25 @@ impl SqliteWorkbenchView {
                     .bg(card_bg)
                     .shadow_md()
                     .overflow_hidden()
+                    .clip_rounded()
                     .cursor(CursorStyle::PointingHand)
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |_, event: &MouseDownEvent, _, cx| {
+                            card_ctx_entity.update(cx, |s, cx| {
+                                s.select_er_node(tab_id, Some(ctx_name.clone()), cx);
+                                s.open_context_menu(
+                                    tab_id,
+                                    event.position,
+                                    SqliteContextMenuTarget::ErNode {
+                                        table: ctx_name.clone(),
+                                    },
+                                    cx,
+                                );
+                            });
+                            cx.stop_propagation();
+                        }),
+                    )
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, event: &MouseDownEvent, window, cx| {

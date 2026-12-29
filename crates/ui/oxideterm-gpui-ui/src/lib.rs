@@ -5,6 +5,7 @@ pub const WORKSPACE_STATUS_BAR_HEIGHT: f32 = 32.0;
 pub mod a11y;
 pub mod action_row;
 pub mod ai;
+pub mod app_prompt;
 pub mod badge;
 pub mod bounds_probe;
 pub mod button;

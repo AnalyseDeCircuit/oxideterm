@@ -1776,9 +1776,8 @@
       "transfer": "Transfer data",
       "mock_data": "Buat data uji",
       "codegen": "Kamus data dan pembuatan kode",
-      "diagnostics": "Diagnostik",
-      "dashboard": "Dasbor",
-      "create_trigger": "Buat pemicu"
+      "create_trigger": "Buat pemicu",
+      "overview": "Ringkasan"
     },
     "er": {
       "title": "Diagram ER",
@@ -1843,7 +1842,6 @@
       "empty": "Tidak ada tabel untuk diekspor"
     },
     "diagnostics": {
-      "title": "Diagnostik",
       "refresh": "Muat ulang",
       "checkpoint": "Jalankan checkpoint WAL",
       "checkpoint_done": "Checkpoint WAL: {{checkpointed}} dari {{log}} halaman · Sibuk: {{busy}}",
@@ -1853,7 +1851,6 @@
       "freelist": "Halaman kosong",
       "cache_size": "Ukuran cache",
       "wal_autocheckpoint": "Checkpoint WAL otomatis",
-      "objects_summary": "Tabel: {{tables}} · Tampilan: {{views}} · Indeks: {{indexes}} · Pemicu: {{triggers}}",
       "table_storage": "Statistik tabel",
       "rows": "Baris",
       "indexes": "Indeks",
@@ -1865,24 +1862,12 @@
       "dimension": "Dimensi",
       "measure": "Ukuran",
       "aggregation": "Agregasi",
-      "pin": "Sematkan ke dasbor",
-      "pinned": "Grafik disematkan ke dasbor.",
-      "pin_query_only": "Hanya kueri baca-saja tanpa parameter yang dapat disematkan.",
       "export_svg": "Ekspor SVG",
       "export_png": "Ekspor PNG",
       "clear_filter": "Hapus filter",
       "filtered_by": "Filter: {{column}} = {{value}}",
       "empty": "Tidak ada data untuk grafik",
       "no_numeric": "Tidak ada nilai numerik. Gunakan COUNT atau pilih ukuran lain."
-    },
-    "dashboard": {
-      "title": "Dasbor",
-      "refresh_all": "Muat ulang semua",
-      "empty": "Sematkan grafik kueri untuk melihatnya di sini.",
-      "unpin": "Lepas sematan",
-      "cross_filter": "Filter silang: {{column}} = {{value}}",
-      "clear_filter": "Hapus filter",
-      "cards_count": "{{count}} grafik"
     },
     "ddl": {
       "create_trigger": "Buat pemicu",
@@ -1924,7 +1909,8 @@
       "replace_view": "Ganti tampilan yang ada",
       "select_sql": "Pernyataan SELECT",
       "execute": "Terapkan perubahan",
-      "unsupported": "Perancang tidak dapat mempertahankan semua batasan tabel ini. Gunakan editor SQL."
+      "unsupported": "Perancang tidak dapat mempertahankan semua batasan tabel ini. Gunakan editor SQL.",
+      "drop_table": "Hapus tabel"
     },
     "filter": {
       "title": "Pembuat filter",
@@ -1978,12 +1964,6 @@
       "delete": "Hapus cuplikan",
       "empty": "Belum ada cuplikan tersimpan",
       "required": "Masukkan nama dan kode SQL untuk menyimpan cuplikan."
-    },
-    "ai": {
-      "generate": "Buat SQL dengan AI",
-      "fix": "Perbaiki SQL dengan AI",
-      "prompt": "Jelaskan kueri yang Anda perlukan",
-      "send": "Kirim ke AI"
     },
     "work": {
       "rerun_cell": "Kueri ulang nilai",
@@ -2069,7 +2049,11 @@
       "messages": "Messages",
       "explain_plan": "Explain Plan",
       "empty_result": "Run a SQL query to see results.",
-      "empty_plan": "Click Explain to inspect the SQLite query plan."
+      "empty_plan": "Click Explain to inspect the SQLite query plan.",
+      "save": "Simpan",
+      "save_as": "Simpan Sebagai…",
+      "open_sql": "Buka SQL",
+      "new": "Kueri Baru"
     },
     "inspector": {
       "title": "Value Inspector",
@@ -2082,7 +2066,8 @@
       "copied": "Value copied to clipboard.",
       "ddl_copied": "DDL copied to clipboard.",
       "exported": "Exported SQLite data",
-      "downloading_remote": "Mengunduh {{name}} untuk SQLite Workbench…"
+      "downloading_remote": "Mengunduh {{name}} untuk SQLite Workbench…",
+      "query_saved": "Kueri SQL disimpan"
     },
     "grid": {
       "counts": "Grid",
@@ -2106,6 +2091,42 @@
       "path_is_directory": "Jalur yang dipilih adalah direktori, bukan file basis data SQLite.",
       "path_not_found": "Berkas tidak ditemukan. Pilih berkas yang ada atau buat basis data baru.",
       "invalid_sqlite_file": "File yang dipilih bukan basis data SQLite 3 yang valid."
+    },
+    "ctx": {
+      "open_data": "Buka data",
+      "open_structure": "Lihat struktur",
+      "open_ddl": "Buka DDL di kueri",
+      "select_rows": "Kueri SELECT baru",
+      "copy_name": "Salin nama",
+      "copy_ddl": "Salin DDL",
+      "copy_value": "Salin nilai",
+      "copy_row_json": "Salin baris sebagai JSON",
+      "copy_row_sql": "Salin baris sebagai INSERT SQL",
+      "filter_equal": "Filter dengan nilai ini",
+      "filter_not_equal": "Kecualikan nilai ini",
+      "jump_fk": "Buka {{target}}",
+      "edit_cell": "Edit sel",
+      "set_null": "Atur ke NULL",
+      "delete_row": "Hapus baris",
+      "sort_asc": "Urut naik",
+      "sort_desc": "Urut turun",
+      "clear_sort": "Hapus urutan",
+      "hide_column": "Sembunyikan kolom",
+      "show_all_columns": "Tampilkan semua kolom",
+      "close_tab": "Tutup",
+      "close_other_tabs": "Tutup tab lain",
+      "close_tabs_right": "Tutup tab di kanan"
+    },
+    "overview": {
+      "title": "Ringkasan",
+      "db_size": "Ukuran basis data",
+      "total_rows": "Total baris",
+      "schema_objects": "Objek skema",
+      "fragmentation": "Ruang kosong",
+      "clean": "Rapi",
+      "engine": "Mesin & PRAGMA",
+      "no_tables": "Basis data ini belum memiliki tabel.",
+      "integrity_check": "Pemeriksaan Integritas"
     }
   }
 }

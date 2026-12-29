@@ -426,393 +426,114 @@ impl SqliteWorkbenchEntity {
     }
 }
 
-fn dashboard_key(session: &SqliteTabSession) -> String {
-    session.path.to_string_lossy().into_owned()
-}
-
-fn validate_card_query(card: &sql::BiDashboardCard) -> Result<()> {
-    // Reuse the engine's single SELECT/WITH/VALUES check, including its
-    // handling of comments and quoted delimiters. No view is executed.
-    sql::build_create_view_sql(&sql::CreateViewSpec {
-        name: card.id.clone(),
-        select_sql: card.sql.clone(),
-        replace: false,
-    })?;
-    Ok(())
-}
-
-fn dashboard_query(
-    db: &SqliteDatabase,
-    card: &sql::BiDashboardCard,
-) -> Result<Arc<SqliteResultSet>> {
-    validate_card_query(card)?;
-    // SQLite also checks each prepared statement for writes (including WITH … RETURNING).
-    let mut outcome = db.execute_script(&card.sql, true)?;
-    outcome
-        .results
-        .pop()
-        .map(Arc::new)
-        .ok_or_else(|| anyhow::anyhow!("sqlite.work.empty"))
-}
-
-fn chart_bytes(result: &SqliteResultSet) -> usize {
-    result
-        .rows
-        .iter()
-        .map(|row| {
-            row.len() * std::mem::size_of::<SqliteValue>()
-                + row
-                    .iter()
-                    .map(|v| match v {
-                        SqliteValue::Blob(b) => b.capacity(),
-                        SqliteValue::Text(s) => s.capacity(),
-                        _ => 0,
-                    })
-                    .sum::<usize>()
-        })
-        .sum()
-}
-
-impl DashboardTabState {
-    fn bound_cache(&mut self) {
-        // Keep rendered series independently of the bounded raw results.
-        let mut room = 64 * 1024 * 1024;
-        for card in &mut self.cards {
-            if card.cache_bytes > room {
-                card.result = None;
-                card.cache_bytes = 0;
-            } else {
-                room -= card.cache_bytes;
-            }
-        }
-    }
-}
-
 impl SqliteWorkbenchEntity {
-    pub fn pin_query_chart_to_dashboard(
-        &mut self,
-        id: TabId,
-        inner_id: u64,
-        cx: &mut Context<Self>,
-    ) {
-        if self.idle(id).is_none() {
-            return;
-        }
-        let Some(q) = self.query(id, inner_id) else {
-            return;
-        };
-        let (Some(config), Some(result), Some(_)) = (
-            &q.chart_config,
-            q.results.get(q.result_index),
-            &q.chart_data,
-        ) else {
-            return;
-        };
-        // The replay SQL contains expanded parameter values. Keep those out of the JSON store.
-        let Some(statement) = result.rerun_sql.as_ref().filter(|_| !q.result_has_params) else {
-            cx.emit(SqliteHostRequest::Notify {
-                message: self.env.i18n.t("sqlite.chart.pin_query_only"),
-                is_error: true,
-            });
-            return;
-        };
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default();
-        let card = sql::BiDashboardCard {
-            id: now.as_nanos().to_string(),
-            db_key: dashboard_key(&self.sessions[&id]),
-            title: config.title.clone(),
-            sql: statement.clone(),
-            config: config.clone(),
-            created_at: now.as_millis() as i64,
-        };
-        if validate_card_query(&card).is_err() {
-            cx.emit(SqliteHostRequest::Notify {
-                message: self.env.i18n.t("sqlite.chart.pin_query_only"),
-                is_error: true,
-            });
-            return;
-        }
-        let result = result.clone();
-        if let Err(e) = self.dashboard_store.upsert(card.clone()) {
-            cx.emit(SqliteHostRequest::Notify {
-                message: failure(e, &self.env.i18n),
-                is_error: true,
-            });
-            return;
-        }
-        if let Some((inner, dash)) = self.sessions.get_mut(&id).and_then(|s| {
-            s.tabs.iter_mut().find_map(|t| match &mut t.kind {
-                InnerTabKind::Dashboard(dash) => Some((t.id, dash)),
-                _ => None,
-            })
-        }) {
-            dash.cards.insert(
-                0,
-                DashboardCardRuntime {
-                    card,
-                    columns: result.columns.clone(),
-                    cache_bytes: 0,
-                    result: Some(result),
-                    data: None,
-                    error: None,
-                    loading: true,
-                },
-            );
-            self.next_dashboard_card(id, inner, cx);
-        }
-        cx.emit(SqliteHostRequest::Notify {
-            message: self.env.i18n.t("sqlite.chart.pinned"),
-            is_error: false,
-        });
-        cx.notify();
-    }
-
-    pub fn open_dashboard_tab(&mut self, id: TabId, cx: &mut Context<Self>) {
+    pub fn open_overview_tab(&mut self, id: TabId, cx: &mut Context<Self>) {
         if self.open_tool_tab(
             id,
-            self.env.i18n.t("sqlite.dashboard.title"),
-            InnerTabKind::Dashboard(Default::default()),
+            self.env.i18n.t("sqlite.overview.title"),
+            InnerTabKind::Overview(Default::default()),
             cx,
         ) {
-            self.refresh_dashboard_tab(id, cx);
+            self.refresh_overview_tab(id, cx);
         }
     }
 
-    pub fn refresh_dashboard_tab(&mut self, id: TabId, cx: &mut Context<Self>) {
-        let Some(s) = self.sessions.get_mut(&id).filter(|s| s.busy.is_none()) else {
-            return;
-        };
-        let key = dashboard_key(s);
-        let Some(InnerTab {
-            id: inner,
-            kind: InnerTabKind::Dashboard(dash),
-            ..
-        }) = s.active_tab_mut()
-        else {
-            return;
-        };
-        let inner = *inner;
-        dash.cards = self
-            .dashboard_store
-            .cards_for_db(&key)
-            .into_iter()
-            .map(|card| DashboardCardRuntime {
-                card: card.clone(),
-                columns: Vec::new(),
-                cache_bytes: 0,
-                result: None,
-                data: None,
-                error: None,
-                loading: true,
-            })
-            .collect();
-        if dash.cards.is_empty() {
-            dash.cross_filter = None;
+    pub fn refresh_overview_tab(&mut self, id: TabId, cx: &mut Context<Self>) {
+        self.overview_job(id, false, cx);
+    }
+
+    pub fn run_overview_checkpoint(&mut self, id: TabId, cx: &mut Context<Self>) {
+        if self.write_allowed(id, cx) {
+            self.overview_job(id, true, cx);
+        }
+    }
+
+    pub fn clear_overview_feedback(&mut self, id: TabId, cx: &mut Context<Self>) {
+        if let Some(s) = self.sessions.get_mut(&id) {
+            for tab in &mut s.tabs {
+                if let InnerTabKind::Overview(ov) = &mut tab.kind {
+                    ov.feedback = None;
+                }
+            }
             cx.notify();
-            return;
         }
-        self.next_dashboard_card(id, inner, cx);
     }
 
-    fn next_dashboard_card(&mut self, id: TabId, inner: u64, cx: &mut Context<Self>) {
-        let Some(InnerTab {
-            kind: InnerTabKind::Dashboard(dash),
-            ..
-        }) = self
-            .sessions
-            .get_mut(&id)
-            .and_then(|s| s.tabs.iter_mut().find(|t| t.id == inner))
-        else {
+    pub(crate) fn set_overview_feedback(
+        &mut self,
+        id: TabId,
+        feedback: (String, bool),
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(s) = self.sessions.get_mut(&id) {
+            for tab in &mut s.tabs {
+                if let InnerTabKind::Overview(ov) = &mut tab.kind {
+                    ov.feedback = Some(feedback.clone());
+                }
+            }
+            cx.notify();
+        }
+    }
+
+    fn overview_job(&mut self, id: TabId, checkpoint: bool, cx: &mut Context<Self>) {
+        let Some(s) = self.idle(id) else {
             return;
         };
-        let Some(index) = dash.cards.iter().position(|c| c.loading) else {
-            dash.loading = false;
+        let Some(inner_id) = s.tabs.iter_mut().find_map(|t| match &mut t.kind {
+            InnerTabKind::Overview(ov) => {
+                ov.loading = true;
+                ov.error = None;
+                if checkpoint {
+                    ov.feedback = None;
+                }
+                Some(t.id)
+            }
+            _ => None,
+        }) else {
             return;
         };
-        dash.loading = true;
-        let card = dash.cards[index].card.clone();
-        let cached = dash.cards[index].result.clone();
-        let filter = dash.cross_filter.clone();
-        let requested = filter.clone();
-        let i18n = self.env.i18n.clone();
         self.submit_result(
             id,
             move |db| {
-                let result = match cached {
-                    Some(result) => Ok(result),
-                    None => dashboard_query(db, &card),
-                };
-                Ok(result
-                    .map(|page| {
-                        let active = filter
-                            .as_ref()
-                            .filter(|(col, _)| page.columns.contains(col))
-                            .map(|(c, v)| (c.as_str(), v.as_str()));
-                        let series = sql::compute_chart_data(&page, &card.config, active)
-                            .map_err(|e| failure(e, &i18n));
-                        (chart_bytes(&page), page, series)
-                    })
-                    .map_err(|e| failure(e, &i18n)))
+                let status = checkpoint.then(|| db.wal_checkpoint()).transpose()?;
+                Ok((db.load_diagnostics()?, status))
             },
-            move |this, id, response, cx| {
+            move |this, id, result, _| {
                 let Some(s) = this.sessions.get_mut(&id) else {
                     return;
                 };
-                let stopped = s.stopped;
-                let Some(InnerTab {
-                    kind: InnerTabKind::Dashboard(dash),
-                    ..
-                }) = s.tabs.iter_mut().find(|t| t.id == inner)
+                let Some(ov) =
+                    s.tabs
+                        .iter_mut()
+                        .find(|t| t.id == inner_id)
+                        .and_then(|t| match &mut t.kind {
+                            InnerTabKind::Overview(ov) => Some(ov),
+                            _ => None,
+                        })
                 else {
                     return;
                 };
-                if stopped || response.is_err() {
-                    let message = response
-                        .err()
-                        .unwrap_or_else(|| this.env.i18n.t("sqlite.work.stopped"));
-                    for c in dash.cards.iter_mut().filter(|c| c.loading) {
-                        c.error = Some(message.clone());
-                        c.loading = false;
-                        c.data = None;
-                    }
-                    dash.loading = false;
-                    return;
-                }
-                let runtime = &mut dash.cards[index];
-                runtime.loading = false;
-                match response.flatten() {
-                    Ok((bytes, page, series)) => {
-                        runtime.columns = page.columns.clone();
-                        runtime.cache_bytes = bytes;
-                        runtime.result = Some(page);
-                        let relevant = |f: &Option<(String, String)>| {
-                            f.as_ref()
-                                .is_some_and(|(col, _)| runtime.columns.contains(col))
-                        };
-                        runtime.loading = requested != dash.cross_filter
-                            && (relevant(&requested) || relevant(&dash.cross_filter));
-                        match series {
-                            Ok(series) => {
-                                runtime.error = None;
-                                runtime.data = Some(series);
-                            }
-                            Err(message) => {
-                                runtime.error = Some(message);
-                                runtime.data = None;
-                            }
+                ov.loading = false;
+                match result {
+                    Ok((info, status)) => {
+                        s.pragma = Some(info.pragma.clone());
+                        ov.info = Some(info);
+                        if let Some((busy, log, checkpointed)) = status {
+                            let msg = this
+                                .env
+                                .i18n
+                                .t("sqlite.diagnostics.checkpoint_done")
+                                .replace("{{busy}}", &busy.to_string())
+                                .replace("{{log}}", &log.to_string())
+                                .replace("{{checkpointed}}", &checkpointed.to_string());
+                            ov.feedback = Some((msg, busy != 0));
                         }
                     }
-                    Err(message) => {
-                        runtime.error = Some(message);
-                        runtime.data = None;
-                    }
+                    Err(e) => ov.error = Some(e),
                 }
-                dash.bound_cache();
-                this.next_dashboard_card(id, inner, cx);
             },
             cx,
         );
-    }
-
-    pub fn delete_dashboard_card(&mut self, id: TabId, card_id: &str, cx: &mut Context<Self>) {
-        let Some(InnerTab {
-            kind: InnerTabKind::Dashboard(dash),
-            ..
-        }) = self
-            .sessions
-            .get_mut(&id)
-            .filter(|s| s.busy.is_none())
-            .and_then(SqliteTabSession::active_tab_mut)
-        else {
-            return;
-        };
-        if !dash.cards.iter().any(|c| c.card.id == card_id) {
-            return;
-        }
-        match self.dashboard_store.delete(card_id) {
-            Ok(_) => {
-                dash.cards.retain(|c| c.card.id != card_id);
-                if dash.cards.is_empty() {
-                    dash.cross_filter = None;
-                }
-                cx.notify();
-            }
-            Err(e) => cx.emit(SqliteHostRequest::Notify {
-                message: failure(e, &self.env.i18n),
-                is_error: true,
-            }),
-        }
-    }
-
-    pub fn toggle_dashboard_cross_filter(
-        &mut self,
-        id: TabId,
-        dimension_col: String,
-        value: String,
-        cx: &mut Context<Self>,
-    ) {
-        self.change_cross_filter(id, Some((dimension_col, value)), cx);
-    }
-
-    pub fn clear_dashboard_cross_filter(&mut self, id: TabId, cx: &mut Context<Self>) {
-        self.change_cross_filter(id, None, cx);
-    }
-
-    fn change_cross_filter(
-        &mut self,
-        id: TabId,
-        filter: Option<(String, String)>,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(s) = self.sessions.get_mut(&id) else {
-            return;
-        };
-        let busy = s.busy.is_some();
-        if let Some(InnerTab {
-            id: inner,
-            kind: InnerTabKind::Dashboard(dash),
-            ..
-        }) = s.active_tab_mut()
-        {
-            if busy && !dash.loading {
-                return;
-            }
-            let inner = *inner;
-            let old = dash.cross_filter.take();
-            dash.cross_filter = if old == filter { None } else { filter };
-            for card in &mut dash.cards {
-                card.loading |= old
-                    .iter()
-                    .chain(&dash.cross_filter)
-                    .any(|(name, _)| card.columns.contains(name));
-            }
-            if !dash.loading {
-                self.next_dashboard_card(id, inner, cx);
-            }
-            cx.notify();
-        }
-    }
-
-    pub fn export_dashboard_card_svg(&mut self, id: TabId, card_id: &str, cx: &mut Context<Self>) {
-        self.export_dashboard_card(id, card_id, false, cx);
-    }
-
-    pub fn export_dashboard_card_png(&mut self, id: TabId, card_id: &str, cx: &mut Context<Self>) {
-        self.export_dashboard_card(id, card_id, true, cx);
-    }
-
-    fn export_dashboard_card(&self, id: TabId, card_id: &str, png: bool, cx: &mut Context<Self>) {
-        if let Some(InnerTab {
-            kind: InnerTabKind::Dashboard(dash),
-            ..
-        }) = self.session(id).and_then(SqliteTabSession::active_tab)
-            && let Some(card) = dash.cards.iter().find(|c| c.card.id == card_id)
-            && let Some(data) = &card.data
-        {
-            export_chart(id, data, &card.card.config, png, cx);
-        }
     }
 }
 
@@ -1623,73 +1344,430 @@ impl SqliteWorkbenchEntity {
         }
     }
 
-    pub fn open_diagnostics_modal(&mut self, id: TabId, cx: &mut Context<Self>) {
-        let Some(s) = self.idle(id) else { return };
-        s.close_popovers();
-        s.diagnostics_modal = Some(DiagnosticsModalState {
-            info: None,
-            checkpoint_msg: None,
-            loading: false,
-            error: None,
+    pub fn save_query(&mut self, id: TabId, inner_id: u64, save_as: bool, cx: &mut Context<Self>) {
+        let Some(session) = self.session(id) else {
+            return;
+        };
+        let Some(tab) = session.tabs.iter().find(|t| t.id == inner_id) else {
+            return;
+        };
+        let InnerTabKind::Query(query) = &tab.kind else {
+            return;
+        };
+        let content = query.editor.read(cx).buffer().text_snapshot().to_string();
+        let path = if save_as {
+            None
+        } else {
+            query.saved_path.clone()
+        };
+        let suggested_name = query
+            .saved_path
+            .as_ref()
+            .and_then(|p| p.file_name().and_then(|n| n.to_str()))
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                let stem = tab
+                    .title
+                    .trim()
+                    .replace(['/', '\\', ':', ' '], "_")
+                    .to_ascii_lowercase();
+                if stem.ends_with(".sql") {
+                    stem
+                } else {
+                    format!("{stem}.sql")
+                }
+            });
+        cx.emit(SqliteHostRequest::SaveQueryFile {
+            tab_id: id,
+            inner_id,
+            path,
+            suggested_name,
+            content,
         });
-        self.refresh_diagnostics(id, cx);
     }
 
-    pub fn close_diagnostics_modal(&mut self, id: TabId, cx: &mut Context<Self>) {
-        if let Some(s) = self.idle(id) {
-            s.diagnostics_modal = None;
+    pub fn mark_query_saved(
+        &mut self,
+        id: TabId,
+        inner_id: u64,
+        path: PathBuf,
+        saved_text: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.sessions.get_mut(&id) else {
+            return;
+        };
+        let Some(tab) = session.tabs.iter_mut().find(|t| t.id == inner_id) else {
+            return;
+        };
+        let InnerTabKind::Query(query) = &mut tab.kind else {
+            return;
+        };
+        if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+            tab.title = name.to_owned();
+        }
+        query.saved_path = Some(path);
+        query.original = Arc::from(saved_text.as_str());
+        let current = query.editor.read(cx).buffer().text_snapshot();
+        query.dirty = current.as_ref() != query.original.as_ref();
+        session.status_notice = Some((self.env.i18n.t("sqlite.notify.query_saved"), false));
+        cx.notify();
+    }
+
+    pub fn request_open_query_file(&mut self, id: TabId, cx: &mut Context<Self>) {
+        if self.session(id).is_some() {
+            cx.emit(SqliteHostRequest::OpenQueryFile { tab_id: id });
+        }
+    }
+
+    pub fn open_query_file(
+        &mut self,
+        id: TabId,
+        path: PathBuf,
+        sql: String,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(existing_id) = self.session(id).and_then(|s| {
+            s.tabs.iter().find_map(|t| match &t.kind {
+                InnerTabKind::Query(q) if q.saved_path.as_ref() == Some(&path) => Some(t.id),
+                _ => None,
+            })
+        }) {
+            self.select_inner_tab(id, existing_id, cx);
+            return;
+        }
+        self.open_query_tab(id, Some(sql), cx);
+        if let Some(tab) = self
+            .sessions
+            .get_mut(&id)
+            .and_then(SqliteTabSession::active_tab_mut)
+            && let InnerTabKind::Query(query) = &mut tab.kind
+        {
+            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                tab.title = name.to_owned();
+            }
+            query.saved_path = Some(path);
+            query.dirty = false;
             cx.notify();
         }
     }
 
-    pub fn refresh_diagnostics(&mut self, id: TabId, cx: &mut Context<Self>) {
-        self.diagnostics_job(id, false, cx);
+    pub fn step_inner_tab(&mut self, id: TabId, delta: isize, cx: &mut Context<Self>) {
+        let Some(s) = self.session(id) else {
+            return;
+        };
+        if s.tabs.len() <= 1 {
+            return;
+        }
+        let cur = s
+            .active_inner_tab
+            .and_then(|aid| s.tabs.iter().position(|t| t.id == aid))
+            .unwrap_or(0);
+        let next = (cur as isize + delta).rem_euclid(s.tabs.len() as isize) as usize;
+        let next_id = s.tabs[next].id;
+        self.select_inner_tab(id, next_id, cx);
     }
 
-    pub fn run_wal_checkpoint(&mut self, id: TabId, cx: &mut Context<Self>) {
-        if self.write_allowed(id, cx) {
-            self.diagnostics_job(id, true, cx);
+    pub fn dismiss_active_overlay(&mut self, id: TabId, cx: &mut Context<Self>) -> bool {
+        let Some(s) = self.sessions.get_mut(&id) else {
+            return false;
+        };
+        if let Some(InnerTab {
+            kind: InnerTabKind::Query(q),
+            ..
+        }) = s.active_tab_mut()
+            && q.completion.take().is_some()
+        {
+            cx.notify();
+            return true;
+        }
+        if s.context_menu.take().is_some() {
+            cx.notify();
+            return true;
+        }
+        if s.tools_menu_open || s.export_menu_open || s.pragma_popover_open || s.snippets_open {
+            s.close_popovers();
+            cx.notify();
+            return true;
+        }
+        if let Some(InnerTab {
+            kind: InnerTabKind::Table(t),
+            ..
+        }) = s.active_tab_mut()
+            && (t.column_picker_open || t.filter_builder_open)
+        {
+            t.column_picker_open = false;
+            t.filter_builder_open = false;
+            cx.notify();
+            return true;
+        }
+        if let Some(InnerTab {
+            kind: InnerTabKind::Query(q),
+            ..
+        }) = s.active_tab_mut()
+            && q.show_history
+        {
+            q.show_history = false;
+            cx.notify();
+            return true;
+        }
+        if s.pending_risk_confirm.take().is_some()
+            || s.pending_param_prompt.take().is_some()
+            || s.ddl_dialog.take().is_some()
+            || s.import_modal.take().is_some()
+            || s.compare_modal.take().is_some()
+            || s.mock_modal.take().is_some()
+            || s.codegen_modal.take().is_some()
+        {
+            cx.notify();
+            return true;
+        }
+        if s.global_search_modal.is_some() {
+            self.close_global_search(id, cx);
+            return true;
+        }
+        if s.busy.is_some() {
+            self.stop(id, cx);
+            return true;
+        }
+        false
+    }
+
+    pub fn open_context_menu(
+        &mut self,
+        id: TabId,
+        position: gpui::Point<gpui::Pixels>,
+        target: SqliteContextMenuTarget,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(s) = self.sessions.get_mut(&id) {
+            s.close_popovers();
+            s.context_menu = Some(SqliteContextMenu {
+                x: f32::from(position.x),
+                y: f32::from(position.y),
+                target,
+            });
+            cx.notify();
         }
     }
 
-    fn diagnostics_job(&mut self, id: TabId, checkpoint: bool, cx: &mut Context<Self>) {
-        let Some(m) = self.idle(id).and_then(|s| s.diagnostics_modal.as_mut()) else {
+    pub fn close_context_menu(&mut self, id: TabId, cx: &mut Context<Self>) {
+        if let Some(s) = self.sessions.get_mut(&id)
+            && s.context_menu.take().is_some()
+        {
+            cx.notify();
+        }
+    }
+
+    pub fn open_drop_table_dialog(&mut self, id: TabId, name: String, cx: &mut Context<Self>) {
+        self.open_ddl(id, DdlDialogKind::DropTable { name }, cx);
+    }
+
+    pub fn open_table_structure(
+        &mut self,
+        id: TabId,
+        name: String,
+        is_view: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_table_tab(id, name, is_view, cx);
+        if let Some(InnerTab {
+            kind: InnerTabKind::Table(table),
+            ..
+        }) = self
+            .sessions
+            .get_mut(&id)
+            .and_then(SqliteTabSession::active_tab_mut)
+        {
+            table.mode = TableViewMode::Structure;
+            cx.notify();
+        }
+    }
+
+    pub fn open_select_query_for_table(&mut self, id: TabId, table: &str, cx: &mut Context<Self>) {
+        let quoted = sql::quote_sqlite_ident(table);
+        self.open_query_tab(id, Some(format!("SELECT * FROM {quoted} LIMIT 200;")), cx);
+    }
+
+    pub fn copy_plain_text(&mut self, text: String, notice_key: &str, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        cx.emit(SqliteHostRequest::Notify {
+            message: self.env.i18n.t(notice_key),
+            is_error: false,
+        });
+    }
+
+    pub fn copy_object_ddl(&mut self, id: TabId, name: &str, cx: &mut Context<Self>) {
+        let ddl = self.session(id).and_then(|s| {
+            s.schema
+                .tables
+                .iter()
+                .chain(&s.schema.views)
+                .chain(&s.schema.indexes)
+                .chain(&s.schema.triggers)
+                .find(|e| e.name.eq_ignore_ascii_case(name))
+                .and_then(|e| e.ddl.clone())
+        });
+        if let Some(ddl) = ddl {
+            self.copy_plain_text(ddl, "sqlite.notify.ddl_copied", cx);
+        }
+    }
+
+    pub fn filter_table_by_cell(
+        &mut self,
+        id: TabId,
+        inner_id: u64,
+        row: usize,
+        col: usize,
+        exclude: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let clause = {
+            let Some(s) = self.session(id) else { return };
+            let Some(InnerTab {
+                kind: InnerTabKind::Table(table),
+                ..
+            }) = s.tabs.iter().find(|t| t.id == inner_id)
+            else {
+                return;
+            };
+            let Some(result) = &table.result else { return };
+            let Some(col_name) = result.columns.get(col) else {
+                return;
+            };
+            let Some(raw_val) = result.rows.get(row).and_then(|r| r.get(col)) else {
+                return;
+            };
+            let qcol = sql::quote_sqlite_ident(col_name);
+            match raw_val {
+                SqliteValue::Null => {
+                    if exclude {
+                        format!("{qcol} IS NOT NULL")
+                    } else {
+                        format!("{qcol} IS NULL")
+                    }
+                }
+                val => {
+                    let op = if exclude { "!=" } else { "=" };
+                    format!("{qcol} {op} {}", val.sql_literal())
+                }
+            }
+        };
+        if let Some(InnerTab {
+            kind: InnerTabKind::Table(table),
+            ..
+        }) = self
+            .sessions
+            .get_mut(&id)
+            .and_then(|s| s.tabs.iter_mut().find(|t| t.id == inner_id))
+        {
+            table.applied_where = clause.clone();
+            table.page_index = 0;
+            table
+                .where_field
+                .update(cx, |field, cx| field.sync_value(&clause, cx));
+        }
+        self.reload_table_tab(id, inner_id, cx);
+    }
+
+    pub fn stage_grid_cell_null(
+        &mut self,
+        id: TabId,
+        inner_id: u64,
+        row: usize,
+        col: usize,
+        cx: &mut Context<Self>,
+    ) {
+        self.stage_inline_cell_edit(id, inner_id, row, col, None, cx);
+    }
+
+    pub fn start_grid_cell_edit(
+        &mut self,
+        id: TabId,
+        inner_id: u64,
+        row: usize,
+        col: usize,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        let grid = self.session(id).and_then(|s| {
+            s.tabs
+                .iter()
+                .find(|t| t.id == inner_id)
+                .and_then(|t| match &t.kind {
+                    InnerTabKind::Table(table) => Some(table.data_grid.clone()),
+                    _ => None,
+                })
+        });
+        if let Some(grid) = grid {
+            grid.update(cx, |g, cx| g.start_editing_cell(row, col, window, cx));
+        }
+    }
+
+    pub fn set_table_sort_explicit(
+        &mut self,
+        id: TabId,
+        inner_id: u64,
+        sort: Option<(String, SqliteSortDirection)>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(InnerTab {
+            kind: InnerTabKind::Table(table),
+            ..
+        }) = self
+            .sessions
+            .get_mut(&id)
+            .and_then(|s| s.tabs.iter_mut().find(|t| t.id == inner_id))
+        else {
             return;
         };
-        m.loading = true;
-        m.error = None;
-        m.checkpoint_msg = None;
-        self.submit_result(
-            id,
-            move |db| {
-                let status = checkpoint.then(|| db.wal_checkpoint()).transpose()?;
-                Ok((db.load_diagnostics()?, status))
-            },
-            |this, id, result, _| {
-                let Some(s) = this.sessions.get_mut(&id) else {
-                    return;
-                };
-                let Some(m) = &mut s.diagnostics_modal else {
-                    return;
-                };
-                m.loading = false;
-                match result {
-                    Ok((info, status)) => {
-                        s.pragma = Some(info.pragma.clone());
-                        m.info = Some(info);
-                        m.checkpoint_msg = status.map(|(busy, log, checkpointed)| {
-                            this.env
-                                .i18n
-                                .t("sqlite.diagnostics.checkpoint_done")
-                                .replace("{{busy}}", &busy.to_string())
-                                .replace("{{log}}", &log.to_string())
-                                .replace("{{checkpointed}}", &checkpointed.to_string())
-                        });
-                    }
-                    Err(e) => m.error = Some(e),
-                }
-            },
-            cx,
-        );
+        match sort {
+            Some((col, dir)) => {
+                table.sort_column = Some(col);
+                table.sort_direction = dir;
+            }
+            None => {
+                table.sort_column = None;
+                table.sort_direction = SqliteSortDirection::Asc;
+            }
+        }
+        table.page_index = 0;
+        self.reload_table_tab(id, inner_id, cx);
+    }
+
+    pub fn close_other_inner_tabs(&mut self, id: TabId, keep_id: u64, cx: &mut Context<Self>) {
+        let to_close: Vec<u64> = self
+            .session(id)
+            .map(|s| {
+                s.tabs
+                    .iter()
+                    .filter(|t| t.id != keep_id && !t.dirty())
+                    .map(|t| t.id)
+                    .collect()
+            })
+            .unwrap_or_default();
+        for tid in to_close {
+            self.close_inner_tab(id, tid, cx);
+        }
+        self.select_inner_tab(id, keep_id, cx);
+    }
+
+    pub fn close_inner_tabs_to_right(&mut self, id: TabId, anchor_id: u64, cx: &mut Context<Self>) {
+        let to_close: Vec<u64> = self
+            .session(id)
+            .and_then(|s| {
+                let pos = s.tabs.iter().position(|t| t.id == anchor_id)?;
+                Some(
+                    s.tabs[pos + 1..]
+                        .iter()
+                        .filter(|t| !t.dirty())
+                        .map(|t| t.id)
+                        .collect(),
+                )
+            })
+            .unwrap_or_default();
+        for tid in to_close {
+            self.close_inner_tab(id, tid, cx);
+        }
     }
 }

@@ -37,11 +37,11 @@ impl SqliteWorkbenchView {
         let current_entity = entity.clone();
         let run_key_entity = entity.clone();
         let completion_key_entity = entity.clone();
+        let save_entity = entity.clone();
+        let open_sql_entity = entity.clone();
         let explain_entity = entity.clone();
         let format_entity = entity.clone();
         let snippets_entity = entity.clone();
-        let ai_entity = entity.clone();
-        let fix_ai_entity = entity.clone();
         let history_entity = entity.clone();
         let res_entity = entity.clone();
         let chart_entity = entity.clone();
@@ -124,6 +124,125 @@ impl SqliteWorkbenchView {
                                 }),
                             ),
                     )
+                    .child({
+                        let tokens_copy = *tokens;
+                        let save_tip = format!(
+                            "{} ({})",
+                            i18n.t("sqlite.query.save"),
+                            if cfg!(target_os = "macos") {
+                                "⌘S"
+                            } else {
+                                "Ctrl+S"
+                            }
+                        );
+                        div()
+                            .id(("sqlite-query-save-btn", inner_id))
+                            .h(px(24.0))
+                            .px(px(8.0))
+                            .rounded(px(tokens.radii.sm))
+                            .border_1()
+                            .border_color(if query.dirty {
+                                surface::color_with_alpha(theme.accent, 0x66)
+                            } else {
+                                border
+                            })
+                            .bg(if query.dirty {
+                                surface::color_with_alpha(theme.accent, 0x16)
+                            } else {
+                                surface::control_soft_fill_color(tokens)
+                            })
+                            .hover(move |s| s.bg(hover_bg))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap(px(5.0))
+                            .text_size(px(tokens.metrics.ui_text_xs))
+                            .font_weight(if query.dirty {
+                                FontWeight::MEDIUM
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .text_color(if query.dirty {
+                                rgb(theme.accent)
+                            } else {
+                                rgb(theme.text)
+                            })
+                            .tooltip(move |_, cx| {
+                                oxideterm_gpui_ui::tooltip::tooltip_view(
+                                    tokens_copy,
+                                    save_tip.clone(),
+                                    None,
+                                    cx,
+                                )
+                            })
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |_, event: &MouseDownEvent, _, cx| {
+                                    let save_as = event.modifiers.shift;
+                                    save_entity.update(cx, |s, cx| {
+                                        s.save_query(tab_id, inner_id, save_as, cx);
+                                    });
+                                    cx.stop_propagation();
+                                }),
+                            )
+                            .child(
+                                svg()
+                                    .path(LucideIcon::Save.path())
+                                    .size(px(12.0))
+                                    .text_color(if query.dirty {
+                                        rgb(theme.accent)
+                                    } else {
+                                        rgb(theme.text_muted)
+                                    }),
+                            )
+                            .child(i18n.t("sqlite.query.save"))
+                    })
+                    .child({
+                        let tokens_copy = *tokens;
+                        let open_tip = format!(
+                            "{} ({})",
+                            i18n.t("sqlite.query.open_sql"),
+                            if cfg!(target_os = "macos") {
+                                "⌘O"
+                            } else {
+                                "Ctrl+O"
+                            }
+                        );
+                        div()
+                            .id(("sqlite-query-open-btn", inner_id))
+                            .size(px(24.0))
+                            .rounded(px(tokens.radii.sm))
+                            .border_1()
+                            .border_color(border)
+                            .bg(surface::control_soft_fill_color(tokens))
+                            .hover(move |s| s.bg(hover_bg))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .tooltip(move |_, cx| {
+                                oxideterm_gpui_ui::tooltip::tooltip_view(
+                                    tokens_copy,
+                                    open_tip.clone(),
+                                    None,
+                                    cx,
+                                )
+                            })
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |_, _, _, cx| {
+                                    open_sql_entity
+                                        .update(cx, |s, cx| s.request_open_query_file(tab_id, cx));
+                                    cx.stop_propagation();
+                                }),
+                            )
+                            .child(
+                                svg()
+                                    .path(LucideIcon::FolderOpen.path())
+                                    .size(px(12.0))
+                                    .text_color(rgb(theme.text_muted)),
+                            )
+                    })
                     .child(
                         button(
                             tokens,
@@ -148,41 +267,6 @@ impl SqliteWorkbenchView {
                                 cx.stop_propagation();
                             }),
                         ),
-                    )
-                    .child(
-                        div()
-                            .id(("sqlite-query-ai-btn", inner_id))
-                            .h(px(24.0))
-                            .px(px(8.0))
-                            .rounded(px(tokens.radii.sm))
-                            .border_1()
-                            .border_color(surface::color_with_alpha(theme.accent, 0x55))
-                            .bg(surface::color_with_alpha(
-                                theme.accent,
-                                if session.ai_prompt_open { 0x26 } else { 0x14 },
-                            ))
-                            .hover(move |s| s.bg(surface::color_with_alpha(theme.accent, 0x24)))
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .gap(px(5.0))
-                            .text_size(px(tokens.metrics.ui_text_xs))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(theme.accent))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |_, _, _, cx| {
-                                    ai_entity.update(cx, |s, cx| s.toggle_ai_prompt(tab_id, cx));
-                                    cx.stop_propagation();
-                                }),
-                            )
-                            .child(
-                                svg()
-                                    .path(LucideIcon::Sparkles.path())
-                                    .size(px(12.0))
-                                    .text_color(rgb(theme.accent)),
-                            )
-                            .child(i18n.t("sqlite.ai.generate")),
                     )
                     .when(!session.query_history.is_empty(), |row| {
                         row.child(
@@ -215,9 +299,9 @@ impl SqliteWorkbenchView {
                     .text_size(px(tokens.metrics.ui_text_2xs))
                     .text_color(rgb(theme.text_muted))
                     .child(if cfg!(target_os = "macos") {
-                        "⌘↵"
+                        "⌘↵ · ⌘S"
                     } else {
-                        "Ctrl+↵"
+                        "Ctrl+↵ · Ctrl+S"
                     }),
             );
 
@@ -453,48 +537,7 @@ impl SqliteWorkbenchView {
                     .font_family(mono_font.clone())
                     .text_size(px(tokens.metrics.ui_text_xs));
                 if let Some(err) = &query.last_error {
-                    box_div = box_div
-                        .child(div().text_color(rgb(theme.error)).child(err.clone()))
-                        .child(
-                            div().pt(px(4.0)).child(
-                                div()
-                                    .id(("sqlite-query-ai-fix", inner_id))
-                                    .h(px(26.0))
-                                    .px(px(10.0))
-                                    .rounded(px(tokens.radii.sm))
-                                    .border_1()
-                                    .border_color(surface::color_with_alpha(theme.accent, 0x55))
-                                    .bg(surface::color_with_alpha(theme.accent, 0x16))
-                                    .hover(move |s| {
-                                        s.bg(surface::color_with_alpha(theme.accent, 0x26))
-                                    })
-                                    .cursor_pointer()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(5.0))
-                                    .w(px(140.0))
-                                    .justify_center()
-                                    .text_size(px(tokens.metrics.ui_text_xs))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(theme.accent))
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |_, _, _, cx| {
-                                            fix_ai_entity.update(cx, |s, cx| {
-                                                s.request_ai_fix_sql(tab_id, inner_id, cx);
-                                            });
-                                            cx.stop_propagation();
-                                        }),
-                                    )
-                                    .child(
-                                        svg()
-                                            .path(LucideIcon::Sparkles.path())
-                                            .size(px(12.0))
-                                            .text_color(rgb(theme.accent)),
-                                    )
-                                    .child(i18n.t("sqlite.ai.fix")),
-                            ),
-                        );
+                    box_div = box_div.child(div().text_color(rgb(theme.error)).child(err.clone()));
                 } else if let Some(msg) = &query.message {
                     box_div =
                         box_div.child(div().text_color(rgb(theme.success)).child(msg.clone()));

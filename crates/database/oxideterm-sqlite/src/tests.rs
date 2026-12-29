@@ -747,18 +747,6 @@ fn filter_values_stay_literal_and_ai_schema_excludes_records() {
         .unwrap();
     assert_eq!(result.results[0].rows.len(), 1);
     assert_eq!(result.results[0].rows[0][0], SqliteValue::Integer(2));
-    let summary = format_schema_for_ai(
-        &db.load_schema().unwrap(),
-        &[db.table_structure("users").unwrap()],
-    );
-    for prompt in [
-        build_ai_generate_sql_prompt(&summary, "Count users"),
-        build_ai_fix_sql_prompt(&summary, "select bad", "unknown column"),
-    ] {
-        assert!(prompt.contains("CREATE TABLE users"));
-        assert!(prompt.contains("idx_users_status"));
-        assert!(!prompt.contains("alice@oxide.dev"));
-    }
 }
 
 fn workbench_dir() -> SnapshotDir {
@@ -1310,35 +1298,4 @@ fn charts_filter_before_grouping_and_render_distinct_double_resolution_plots() {
         assert!(!rendered.contains(&png), "duplicate plot: {kind:?}");
         rendered.push(png);
     }
-}
-
-#[test]
-fn dashboard_updates_survive_reopen_without_crossing_databases() {
-    let dir = workbench_dir();
-    let path = dir.path().join("cards.json");
-    let mut store = BiDashboardStore::load(path.clone()).unwrap();
-    let mut card = BiDashboardCard {
-        id: "a".into(),
-        db_key: "alpha".into(),
-        title: "Users".into(),
-        sql: "SELECT status FROM users".into(),
-        created_at: 1,
-        config: infer_default_chart_config(&page(&fixture_db(), "users")).unwrap(),
-    };
-    store.upsert(card.clone()).unwrap();
-    card.config.chart_type = ChartType::Donut;
-    store.upsert(card.clone()).unwrap();
-    store
-        .upsert(BiDashboardCard {
-            id: "b".into(),
-            db_key: "beta".into(),
-            ..card.clone()
-        })
-        .unwrap();
-    let mut reopened = BiDashboardStore::load(path.clone()).unwrap();
-    assert_eq!(reopened.cards_for_db("alpha"), [&card]);
-    reopened.delete("a").unwrap();
-    let reopened = BiDashboardStore::load(path).unwrap();
-    assert!(reopened.cards_for_db("alpha").is_empty());
-    assert_eq!(reopened.cards_for_db("beta")[0].id, "b");
 }

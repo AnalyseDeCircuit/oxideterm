@@ -332,14 +332,22 @@ impl SqliteWorkbenchEntity {
                 session.schema = schema;
                 session.schema_epoch += 1;
                 session.pragma = Some(pragma);
-                if let Some(InnerTab {
-                    id: inner,
-                    kind: InnerTabKind::Table(_),
-                    ..
-                }) = session.active_tab()
-                {
-                    let inner = *inner;
-                    this.reload_table_tab(id, inner, cx);
+                match session.active_tab() {
+                    Some(InnerTab {
+                        id: inner,
+                        kind: InnerTabKind::Table(_),
+                        ..
+                    }) => {
+                        let inner = *inner;
+                        this.reload_table_tab(id, inner, cx);
+                    }
+                    Some(InnerTab {
+                        kind: InnerTabKind::Overview(_),
+                        ..
+                    }) => {
+                        this.refresh_overview_tab(id, cx);
+                    }
+                    _ => {}
                 }
             },
             cx,
@@ -761,9 +769,11 @@ impl SqliteWorkbenchEntity {
         self.submit(
             id,
             |db| db.integrity_check(),
-            |this, id, lines, _| {
+            |this, id, lines, cx| {
                 let ok = lines.len() == 1 && lines[0].eq_ignore_ascii_case("ok");
-                this.sessions.get_mut(&id).unwrap().pragma_feedback = Some((lines.join("; "), !ok));
+                let feedback = (lines.join("; "), !ok);
+                this.sessions.get_mut(&id).unwrap().pragma_feedback = Some(feedback.clone());
+                this.set_overview_feedback(id, feedback, cx);
             },
             cx,
         );
@@ -776,8 +786,9 @@ impl SqliteWorkbenchEntity {
             id,
             |db| db.vacuum(),
             |this, id, _, cx| {
-                this.sessions.get_mut(&id).unwrap().pragma_feedback =
-                    Some(("VACUUM ✓".into(), false));
+                let feedback = ("VACUUM ✓".into(), false);
+                this.sessions.get_mut(&id).unwrap().pragma_feedback = Some(feedback.clone());
+                this.set_overview_feedback(id, feedback, cx);
                 this.refresh_all(id, cx);
             },
             cx,
@@ -790,9 +801,10 @@ impl SqliteWorkbenchEntity {
         self.submit(
             id,
             |db| db.analyze(),
-            |this, id, _, _| {
-                this.sessions.get_mut(&id).unwrap().pragma_feedback =
-                    Some(("ANALYZE ✓".into(), false));
+            |this, id, _, cx| {
+                let feedback = ("ANALYZE ✓".into(), false);
+                this.sessions.get_mut(&id).unwrap().pragma_feedback = Some(feedback.clone());
+                this.set_overview_feedback(id, feedback, cx);
             },
             cx,
         );
@@ -1411,7 +1423,7 @@ impl SqliteWorkbenchEntity {
                 }
                 "query_result".into()
             }
-            InnerTabKind::ErDiagram(_) | InnerTabKind::Dashboard(_) => return,
+            InnerTabKind::ErDiagram(_) | InnerTabKind::Overview(_) => return,
         };
         if options.is_empty() {
             cx.emit(SqliteHostRequest::Notify {
@@ -1420,21 +1432,21 @@ impl SqliteWorkbenchEntity {
             });
             return;
         }
-        let mut labels = options
+        let choices = options
             .iter()
-            .map(|(label, _)| label.as_str())
+            .map(|(label, _)| label.clone())
             .collect::<Vec<_>>();
-        let cancel = i18n.t("common.actions.cancel");
-        labels.push(&cancel);
-        let prompt = window.prompt(
-            gpui::PromptLevel::Info,
-            &i18n.t("sqlite.work.scope"),
-            None,
-            &labels,
-            cx,
-        );
+        let dialog = oxideterm_gpui_ui::choice_dialog::ChoiceDialog {
+            title: i18n.t("sqlite.work.scope"),
+            description: None,
+            choices,
+            cancel: i18n.t("common.actions.cancel"),
+            confirm: i18n.t("sqlite.codegen.export"),
+        };
+        let prompt =
+            oxideterm_gpui_ui::choice_dialog::choice_dialog(self.env.tokens, dialog, window, cx);
         cx.spawn(async move |owner, cx| {
-            if let Ok(index) = prompt.await
+            if let Some(index) = prompt.await
                 && let Some((_, source)) = options.into_iter().nth(index)
             {
                 let _ = owner.update(cx, |this, cx| {
@@ -1670,8 +1682,8 @@ impl SqliteWorkbenchEntity {
             &t.t("sqlite.work.discard"),
             None,
             &[
-                t.t("common.actions.cancel").as_str(),
-                t.t("sqlite.edits.discard").as_str(),
+                gpui::PromptButton::cancel(t.t("common.actions.cancel")),
+                gpui::PromptButton::new(t.t("sqlite.edits.discard")),
             ],
             cx,
         );

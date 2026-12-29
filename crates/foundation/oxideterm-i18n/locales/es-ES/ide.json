@@ -86,6 +86,8 @@
     "agent_optin_enable": "Habilitar agente",
     "agent_remove_btn": "Eliminar agente",
     "agent_deploy_btn": "Desplegar agente",
+    "agent_update_btn": "Actualizar el agente a v{{version}}",
+    "agent_update_failed": "No se pudo actualizar el agente.",
     "agent_remove_confirm_title": "¿Eliminar agente remoto?",
     "agent_remove_confirm_desc": "Esto detendrá el proceso del agente y eliminará el binario del host remoto. El modo IDE pasará a SFTP.",
     "agent_remove_confirm_btn": "Eliminar",

@@ -297,6 +297,10 @@ pub fn build_drop_view_sql(name: &str) -> Result<String> {
     Ok(format!("DROP VIEW {};", ident(name)?))
 }
 
+pub fn build_drop_table_sql(name: &str) -> Result<String> {
+    Ok(format!("DROP TABLE {};", ident(name)?))
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CreateTriggerSpec {
     pub name: String,

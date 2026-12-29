@@ -1776,9 +1776,8 @@
       "transfer": "Chuyển dữ liệu",
       "mock_data": "Tạo dữ liệu mẫu",
       "codegen": "Từ điển dữ liệu và tạo mã",
-      "diagnostics": "Chẩn đoán",
-      "dashboard": "Bảng điều khiển",
-      "create_trigger": "Tạo trình kích hoạt"
+      "create_trigger": "Tạo trình kích hoạt",
+      "overview": "Tổng quan"
     },
     "er": {
       "title": "Sơ đồ ER",
@@ -1843,7 +1842,6 @@
       "empty": "Không có bảng để xuất"
     },
     "diagnostics": {
-      "title": "Chẩn đoán",
       "refresh": "Làm mới",
       "checkpoint": "Chạy điểm kiểm tra WAL",
       "checkpoint_done": "Điểm kiểm tra WAL: {{checkpointed}} / {{log}} trang · Bận: {{busy}}",
@@ -1853,7 +1851,6 @@
       "freelist": "Trang trống",
       "cache_size": "Kích thước bộ nhớ đệm",
       "wal_autocheckpoint": "Điểm kiểm tra WAL tự động",
-      "objects_summary": "Bảng: {{tables}} · Khung nhìn: {{views}} · Chỉ mục: {{indexes}} · Trình kích hoạt: {{triggers}}",
       "table_storage": "Thống kê bảng",
       "rows": "Hàng",
       "indexes": "Chỉ mục",
@@ -1865,24 +1862,12 @@
       "dimension": "Chiều dữ liệu",
       "measure": "Chỉ số",
       "aggregation": "Tổng hợp",
-      "pin": "Ghim vào bảng điều khiển",
-      "pinned": "Đã ghim biểu đồ vào bảng điều khiển.",
-      "pin_query_only": "Chỉ có thể ghim truy vấn chỉ đọc không có tham số.",
       "export_svg": "Xuất SVG",
       "export_png": "Xuất PNG",
       "clear_filter": "Xóa bộ lọc",
       "filtered_by": "Bộ lọc: {{column}} = {{value}}",
       "empty": "Không có dữ liệu để vẽ biểu đồ",
       "no_numeric": "Không có giá trị số. Hãy dùng COUNT hoặc chọn chỉ số khác."
-    },
-    "dashboard": {
-      "title": "Bảng điều khiển",
-      "refresh_all": "Làm mới tất cả",
-      "empty": "Ghim biểu đồ truy vấn để xem tại đây.",
-      "unpin": "Bỏ ghim",
-      "cross_filter": "Lọc chéo: {{column}} = {{value}}",
-      "clear_filter": "Xóa bộ lọc",
-      "cards_count": "{{count}} biểu đồ"
     },
     "ddl": {
       "create_trigger": "Tạo trình kích hoạt",
@@ -1924,7 +1909,8 @@
       "replace_view": "Thay thế khung nhìn hiện có",
       "select_sql": "Câu lệnh SELECT",
       "execute": "Áp dụng thay đổi",
-      "unsupported": "Trình thiết kế không thể giữ lại tất cả ràng buộc của bảng này. Hãy dùng trình soạn thảo SQL."
+      "unsupported": "Trình thiết kế không thể giữ lại tất cả ràng buộc của bảng này. Hãy dùng trình soạn thảo SQL.",
+      "drop_table": "Xóa bảng"
     },
     "filter": {
       "title": "Trình tạo bộ lọc",
@@ -1978,12 +1964,6 @@
       "delete": "Xóa đoạn mã",
       "empty": "Chưa có đoạn mã nào được lưu",
       "required": "Nhập tên và mã SQL để lưu đoạn mã."
-    },
-    "ai": {
-      "generate": "Tạo SQL bằng AI",
-      "fix": "Sửa SQL bằng AI",
-      "prompt": "Mô tả truy vấn bạn cần",
-      "send": "Gửi cho AI"
     },
     "work": {
       "rerun_cell": "Truy vấn lại giá trị",
@@ -2069,7 +2049,11 @@
       "messages": "Messages",
       "explain_plan": "Explain Plan",
       "empty_result": "Run a SQL query to see results.",
-      "empty_plan": "Click Explain to inspect the SQLite query plan."
+      "empty_plan": "Click Explain to inspect the SQLite query plan.",
+      "save": "Lưu",
+      "save_as": "Lưu thành…",
+      "open_sql": "Mở SQL",
+      "new": "Truy vấn mới"
     },
     "inspector": {
       "title": "Value Inspector",
@@ -2082,7 +2066,8 @@
       "copied": "Value copied to clipboard.",
       "ddl_copied": "DDL copied to clipboard.",
       "exported": "Exported SQLite data",
-      "downloading_remote": "Đang tải {{name}} cho SQLite Workbench…"
+      "downloading_remote": "Đang tải {{name}} cho SQLite Workbench…",
+      "query_saved": "Đã lưu truy vấn SQL"
     },
     "grid": {
       "counts": "Grid",
@@ -2106,6 +2091,42 @@
       "path_is_directory": "Đường dẫn đã chọn là thư mục, không phải tệp cơ sở dữ liệu SQLite.",
       "path_not_found": "Không tìm thấy tệp. Chọn tệp có sẵn hoặc tạo cơ sở dữ liệu mới.",
       "invalid_sqlite_file": "Tệp đã chọn không phải là cơ sở dữ liệu SQLite 3 hợp lệ."
+    },
+    "ctx": {
+      "open_data": "Mở dữ liệu",
+      "open_structure": "Xem cấu trúc",
+      "open_ddl": "Mở DDL trong truy vấn",
+      "select_rows": "Tạo truy vấn SELECT",
+      "copy_name": "Sao chép tên",
+      "copy_ddl": "Sao chép DDL",
+      "copy_value": "Sao chép giá trị",
+      "copy_row_json": "Sao chép hàng dạng JSON",
+      "copy_row_sql": "Sao chép hàng dạng INSERT SQL",
+      "filter_equal": "Lọc theo giá trị này",
+      "filter_not_equal": "Loại trừ giá trị này",
+      "jump_fk": "Đi tới {{target}}",
+      "edit_cell": "Sửa ô",
+      "set_null": "Đặt thành NULL",
+      "delete_row": "Xóa hàng",
+      "sort_asc": "Sắp xếp tăng dần",
+      "sort_desc": "Sắp xếp giảm dần",
+      "clear_sort": "Xóa sắp xếp",
+      "hide_column": "Ẩn cột",
+      "show_all_columns": "Hiện tất cả cột",
+      "close_tab": "Đóng",
+      "close_other_tabs": "Đóng các thẻ khác",
+      "close_tabs_right": "Đóng các thẻ bên phải"
+    },
+    "overview": {
+      "title": "Tổng quan",
+      "db_size": "Dung lượng cơ sở dữ liệu",
+      "total_rows": "Tổng số dòng",
+      "schema_objects": "Đối tượng lược đồ",
+      "fragmentation": "Dung lượng trống",
+      "clean": "Gọn",
+      "engine": "Động cơ & PRAGMA",
+      "no_tables": "Cơ sở dữ liệu này chưa có bảng nào.",
+      "integrity_check": "Kiểm tra toàn vẹn"
     }
   }
 }

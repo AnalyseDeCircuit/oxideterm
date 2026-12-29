@@ -1776,9 +1776,8 @@
       "transfer": "데이터 전송",
       "mock_data": "테스트 데이터 생성",
       "codegen": "데이터 사전 및 코드 생성",
-      "diagnostics": "데이터베이스 진단",
-      "dashboard": "대시보드",
-      "create_trigger": "트리거 만들기"
+      "create_trigger": "트리거 만들기",
+      "overview": "개요"
     },
     "er": {
       "title": "ER 다이어그램",
@@ -1843,7 +1842,6 @@
       "empty": "내보낼 테이블이 없습니다"
     },
     "diagnostics": {
-      "title": "데이터베이스 진단",
       "refresh": "새로 고침",
       "checkpoint": "WAL 체크포인트 실행",
       "checkpoint_done": "WAL 체크포인트: {{checkpointed}} / {{log}}페이지 · 사용 중: {{busy}}",
@@ -1853,7 +1851,6 @@
       "freelist": "빈 페이지 수",
       "cache_size": "캐시 크기",
       "wal_autocheckpoint": "WAL 자동 체크포인트",
-      "objects_summary": "테이블 {{tables}} · 뷰 {{views}} · 인덱스 {{indexes}} · 트리거 {{triggers}}",
       "table_storage": "테이블 통계",
       "rows": "행 수",
       "indexes": "인덱스 수",
@@ -1865,24 +1862,12 @@
       "dimension": "차원",
       "measure": "측정값",
       "aggregation": "집계",
-      "pin": "대시보드에 고정",
-      "pinned": "차트를 대시보드에 고정했습니다.",
-      "pin_query_only": "매개변수가 없는 읽기 전용 쿼리만 고정할 수 있습니다.",
       "export_svg": "SVG로 내보내기",
       "export_png": "PNG로 내보내기",
       "clear_filter": "필터 지우기",
       "filtered_by": "필터: {{column}} = {{value}}",
       "empty": "차트에 표시할 데이터가 없습니다",
       "no_numeric": "숫자 값이 없습니다. COUNT 또는 다른 측정값을 선택하세요."
-    },
-    "dashboard": {
-      "title": "대시보드",
-      "refresh_all": "모두 새로 고침",
-      "empty": "쿼리 차트를 고정하면 여기에 표시됩니다.",
-      "unpin": "고정 해제",
-      "cross_filter": "교차 필터: {{column}} = {{value}}",
-      "clear_filter": "필터 지우기",
-      "cards_count": "차트 {{count}}개"
     },
     "ddl": {
       "create_trigger": "트리거 만들기",
@@ -1924,7 +1909,8 @@
       "replace_view": "기존 뷰 바꾸기",
       "select_sql": "SELECT 문",
       "execute": "변경 사항 적용",
-      "unsupported": "디자이너에서 유지할 수 없는 제약 조건이 있습니다. SQL 편집기를 사용하세요."
+      "unsupported": "디자이너에서 유지할 수 없는 제약 조건이 있습니다. SQL 편집기를 사용하세요.",
+      "drop_table": "테이블 삭제"
     },
     "filter": {
       "title": "필터 설정",
@@ -1978,12 +1964,6 @@
       "delete": "스니펫 삭제",
       "empty": "저장된 스니펫 없음",
       "required": "스니펫 이름과 SQL을 입력하세요."
-    },
-    "ai": {
-      "generate": "AI로 SQL 생성",
-      "fix": "AI로 SQL 수정",
-      "prompt": "원하는 쿼리를 설명하세요",
-      "send": "AI에 보내기"
     },
     "work": {
       "rerun_cell": "다시 실행해 값 가져오기",
@@ -2069,7 +2049,11 @@
       "messages": "Messages",
       "explain_plan": "Explain Plan",
       "empty_result": "Run a SQL query to see results.",
-      "empty_plan": "Click Explain to inspect the SQLite query plan."
+      "empty_plan": "Click Explain to inspect the SQLite query plan.",
+      "save": "저장",
+      "save_as": "다른 이름으로 저장…",
+      "open_sql": "SQL 열기",
+      "new": "새 쿼리"
     },
     "inspector": {
       "title": "Value Inspector",
@@ -2082,7 +2066,8 @@
       "copied": "Value copied to clipboard.",
       "ddl_copied": "DDL copied to clipboard.",
       "exported": "Exported SQLite data",
-      "downloading_remote": "SQLite 워크벤치용 {{name}} 다운로드 중…"
+      "downloading_remote": "SQLite 워크벤치용 {{name}} 다운로드 중…",
+      "query_saved": "SQL 쿼리가 저장되었습니다"
     },
     "grid": {
       "counts": "Grid",
@@ -2106,6 +2091,42 @@
       "path_is_directory": "선택한 경로는 디렉터리이며 SQLite 데이터베이스 파일이 아닙니다.",
       "path_not_found": "파일이 없습니다. 기존 파일을 선택하거나 새 데이터베이스를 만드세요.",
       "invalid_sqlite_file": "선택한 파일은 올바른 SQLite 3 데이터베이스가 아닙니다."
+    },
+    "ctx": {
+      "open_data": "데이터 열기",
+      "open_structure": "구조 보기",
+      "open_ddl": "쿼리에서 DDL 열기",
+      "select_rows": "새 SELECT 쿼리",
+      "copy_name": "이름 복사",
+      "copy_ddl": "DDL 복사",
+      "copy_value": "값 복사",
+      "copy_row_json": "행을 JSON으로 복사",
+      "copy_row_sql": "행을 INSERT SQL로 복사",
+      "filter_equal": "이 값으로 필터링",
+      "filter_not_equal": "이 값 제외",
+      "jump_fk": "{{target}}(으)로 이동",
+      "edit_cell": "셀 편집",
+      "set_null": "NULL로 설정",
+      "delete_row": "행 삭제",
+      "sort_asc": "오름차순 정렬",
+      "sort_desc": "내림차순 정렬",
+      "clear_sort": "정렬 해제",
+      "hide_column": "열 숨기기",
+      "show_all_columns": "모든 열 표시",
+      "close_tab": "닫기",
+      "close_other_tabs": "다른 탭 닫기",
+      "close_tabs_right": "오른쪽 탭 닫기"
+    },
+    "overview": {
+      "title": "개요",
+      "db_size": "데이터베이스 크기",
+      "total_rows": "총 행 수",
+      "schema_objects": "스키마 개체",
+      "fragmentation": "여유 공간",
+      "clean": "최적",
+      "engine": "엔진 및 PRAGMA",
+      "no_tables": "이 데이터베이스에는 아직 테이블이 없습니다.",
+      "integrity_check": "무결성 검사"
     }
   }
 }

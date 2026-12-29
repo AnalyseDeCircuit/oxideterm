@@ -2,16 +2,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 mod charts;
+mod context_menu;
 mod er;
 mod inspector;
 mod modals;
+mod overview;
 mod query;
 mod table;
 mod toolbar;
 mod tools;
 mod tree;
 
-use crate::session::{InnerTabKind, SqliteTabSession, TableViewMode};
+use crate::session::{
+    InnerTab, InnerTabKind, SqliteContextMenuTarget, SqliteTabSession, TableViewMode,
+};
 use crate::state::SqliteWorkbenchEntity;
 use gpui::{prelude::*, *};
 use oxideterm_gpui_ui::{
@@ -77,6 +81,7 @@ impl WorkbenchDrag {
 pub struct SqliteWorkbenchView {
     pub(crate) tab_id: TabId,
     pub(crate) entity: Entity<SqliteWorkbenchEntity>,
+    pub(crate) focus_handle: FocusHandle,
     pub(crate) user_motion: UserSegmentedControlMotionState,
     pub(crate) tree_motion: SidebarMotion,
     pub(crate) inspector_motion: SidebarMotion,
@@ -118,6 +123,7 @@ impl SqliteWorkbenchView {
         Self {
             tab_id,
             entity,
+            focus_handle: cx.focus_handle(),
             user_motion: UserSegmentedControlMotionState::default(),
             tree_motion: SidebarMotion::new(initial_tree_width),
             inspector_motion: SidebarMotion::new(initial_inspector_width),
@@ -344,6 +350,306 @@ impl SqliteWorkbenchView {
         }
     }
 
+    pub fn handle_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let mods = event.keystroke.modifiers;
+        let key = event.keystroke.key.as_str();
+        let primary = if cfg!(target_os = "macos") {
+            mods.platform && !mods.control
+        } else {
+            mods.control && !mods.platform
+        };
+        let tab_id = self.tab_id;
+
+        if key == "escape" && !mods.platform && !mods.control && !mods.alt {
+            let dismissed = self
+                .entity
+                .update(cx, |s, cx| s.dismiss_active_overlay(tab_id, cx));
+            if dismissed {
+                return true;
+            }
+            return false;
+        }
+
+        if key.eq_ignore_ascii_case("f5") && !mods.platform && !mods.control && !mods.alt {
+            self.refresh_active_view(cx);
+            return true;
+        }
+
+        // Format SQL: Alt+Shift+F inside a query tab
+        if mods.alt
+            && mods.shift
+            && !mods.platform
+            && !mods.control
+            && key.eq_ignore_ascii_case("f")
+        {
+            if let Some(inner_id) = self.active_query_inner_id(cx) {
+                self.entity
+                    .update(cx, |s, cx| s.format_query_sql(tab_id, inner_id, cx));
+                return true;
+            }
+            return false;
+        }
+
+        // Ctrl+PageUp / Ctrl+PageDown inner tab navigation (cross-platform)
+        if mods.control && !mods.platform && !mods.alt && !mods.shift {
+            if key == "pageup" {
+                self.entity
+                    .update(cx, |s, cx| s.step_inner_tab(tab_id, -1, cx));
+                return true;
+            }
+            if key == "pagedown" {
+                self.entity
+                    .update(cx, |s, cx| s.step_inner_tab(tab_id, 1, cx));
+                return true;
+            }
+        }
+
+        if !primary || mods.alt {
+            return false;
+        }
+
+        match key.to_ascii_lowercase().as_str() {
+            "s" => {
+                let save_as = mods.shift;
+                let active = self.entity.read(cx).session(tab_id).and_then(|s| {
+                    let tab = s.active_tab()?;
+                    match &tab.kind {
+                        InnerTabKind::Query(_) => Some((tab.id, true, false)),
+                        InnerTabKind::Table(t) => {
+                            Some((tab.id, false, !t.pending_edits.is_empty()))
+                        }
+                        _ => None,
+                    }
+                });
+                match active {
+                    Some((inner_id, true, _)) => {
+                        self.entity
+                            .update(cx, |s, cx| s.save_query(tab_id, inner_id, save_as, cx));
+                        true
+                    }
+                    Some((inner_id, false, true)) if !save_as => {
+                        self.entity
+                            .update(cx, |s, cx| s.commit_pending_edits(tab_id, inner_id, cx));
+                        true
+                    }
+                    _ => false,
+                }
+            }
+            "o" if !mods.shift => {
+                self.entity
+                    .update(cx, |s, cx| s.request_open_query_file(tab_id, cx));
+                true
+            }
+            "enter" => {
+                let Some(inner_id) = self.active_query_inner_id(cx) else {
+                    return false;
+                };
+                self.entity.update(cx, |s, cx| {
+                    if mods.shift {
+                        s.run_current(tab_id, inner_id, cx);
+                    } else {
+                        s.run_query(tab_id, inner_id, cx);
+                    }
+                });
+                true
+            }
+            "e" if mods.shift => {
+                let Some(inner_id) = self.active_query_inner_id(cx) else {
+                    return false;
+                };
+                self.entity
+                    .update(cx, |s, cx| s.explain_query(tab_id, inner_id, cx));
+                true
+            }
+            "f" if mods.shift => {
+                self.entity
+                    .update(cx, |s, cx| s.open_global_search(tab_id, cx));
+                if let Some(field) = self
+                    .entity
+                    .read(cx)
+                    .session(tab_id)
+                    .and_then(|s| s.global_search_modal.as_ref())
+                    .map(|m| m.query_field.clone())
+                {
+                    window.focus(&field.focus_handle(cx), cx);
+                }
+                true
+            }
+            "f" if !mods.shift => {
+                let where_field = self.entity.read(cx).session(tab_id).and_then(|s| {
+                    match &s.active_tab()?.kind {
+                        InnerTabKind::Table(t) => Some(t.where_field.clone()),
+                        _ => None,
+                    }
+                });
+                if let Some(field) = where_field {
+                    window.focus(&field.focus_handle(cx), cx);
+                    true
+                } else {
+                    false
+                }
+            }
+            "r" if !mods.shift => {
+                self.refresh_active_view(cx);
+                true
+            }
+            "n" if !mods.shift => {
+                self.entity
+                    .update(cx, |s, cx| s.open_query_tab(tab_id, None, cx));
+                if let Some(editor) =
+                    self.entity
+                        .read(cx)
+                        .session(tab_id)
+                        .and_then(|s| match &s.active_tab()?.kind {
+                            InnerTabKind::Query(q) => Some(q.editor.clone()),
+                            _ => None,
+                        })
+                {
+                    window.focus(&editor.focus_handle(cx), cx);
+                }
+                true
+            }
+            "w" if mods.shift => {
+                let inner_to_close = self
+                    .entity
+                    .read(cx)
+                    .session(tab_id)
+                    .and_then(|s| s.active_inner_tab);
+                if let Some(inner_id) = inner_to_close {
+                    self.entity.update(cx, |s, cx| {
+                        s.request_inner_close(tab_id, inner_id, window, cx)
+                    });
+                    true
+                } else {
+                    false
+                }
+            }
+            "[" if !mods.shift => {
+                self.entity
+                    .update(cx, |s, cx| s.step_inner_tab(tab_id, -1, cx));
+                true
+            }
+            "]" if !mods.shift => {
+                self.entity
+                    .update(cx, |s, cx| s.step_inner_tab(tab_id, 1, cx));
+                true
+            }
+            "i" if !mods.shift => {
+                self.entity
+                    .update(cx, |s, cx| s.toggle_inspector(tab_id, cx));
+                true
+            }
+            "\\" if !mods.shift => {
+                self.entity.update(cx, |s, cx| s.toggle_tree(tab_id, cx));
+                true
+            }
+            "z" => {
+                if self.text_input_focused(window, cx) {
+                    return false;
+                }
+                let inner_id = self.entity.read(cx).session(tab_id).and_then(|s| {
+                    let tab = s.active_tab()?;
+                    matches!(tab.kind, InnerTabKind::Table(_)).then_some(tab.id)
+                });
+                if let Some(inner_id) = inner_id {
+                    self.entity.update(cx, |s, cx| {
+                        if mods.shift {
+                            s.redo_pending_edits(tab_id, inner_id, cx);
+                        } else {
+                            s.undo_pending_edits(tab_id, inner_id, cx);
+                        }
+                    });
+                    true
+                } else {
+                    false
+                }
+            }
+            "y" if !cfg!(target_os = "macos") && !mods.shift => {
+                if self.text_input_focused(window, cx) {
+                    return false;
+                }
+                let inner_id = self.entity.read(cx).session(tab_id).and_then(|s| {
+                    let tab = s.active_tab()?;
+                    matches!(tab.kind, InnerTabKind::Table(_)).then_some(tab.id)
+                });
+                if let Some(inner_id) = inner_id {
+                    self.entity
+                        .update(cx, |s, cx| s.redo_pending_edits(tab_id, inner_id, cx));
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
+    }
+
+    fn active_query_inner_id(&self, cx: &App) -> Option<u64> {
+        let s = self.entity.read(cx).session(self.tab_id)?;
+        let tab = s.active_tab()?;
+        matches!(tab.kind, InnerTabKind::Query(_)).then_some(tab.id)
+    }
+
+    fn refresh_active_view(&mut self, cx: &mut Context<Self>) {
+        let tab_id = self.tab_id;
+        let kind = self.entity.read(cx).session(tab_id).and_then(|s| {
+            Some(match &s.active_tab()?.kind {
+                InnerTabKind::ErDiagram(_) => 1u8,
+                InnerTabKind::Overview(_) => 2u8,
+                _ => 0u8,
+            })
+        });
+        match kind {
+            Some(1) => self.entity.update(cx, |s, cx| s.refresh_er_tab(tab_id, cx)),
+            Some(2) => self
+                .entity
+                .update(cx, |s, cx| s.refresh_overview_tab(tab_id, cx)),
+            Some(_) => self.entity.update(cx, |s, cx| s.refresh_all(tab_id, cx)),
+            None => {}
+        }
+    }
+
+    fn text_input_focused(&self, window: &Window, cx: &App) -> bool {
+        let Some(s) = self.entity.read(cx).session(self.tab_id) else {
+            return false;
+        };
+        if s.tree_filter_field.focus_handle(cx).is_focused(window)
+            || s.inspector_edit_field.focus_handle(cx).is_focused(window)
+            || s.snippet_title_field.focus_handle(cx).is_focused(window)
+            || s.global_search_modal.is_some()
+            || s.ddl_dialog.is_some()
+            || s.mock_modal.is_some()
+            || s.import_modal.is_some()
+            || s.pending_param_prompt.is_some()
+        {
+            return true;
+        }
+        if let Some(InnerTab {
+            kind: InnerTabKind::Table(t),
+            ..
+        }) = s.active_tab()
+        {
+            if t.where_field.focus_handle(cx).is_focused(window)
+                || t.filter_rules
+                    .iter()
+                    .any(|r| r.value_field.focus_handle(cx).is_focused(window))
+                || t.insert_draft.as_ref().is_some_and(|d| {
+                    d.fields
+                        .iter()
+                        .any(|f| f.field.focus_handle(cx).is_focused(window))
+                })
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     pub(crate) fn begin_disclosure_motion(
         &mut self,
         key: String,
@@ -428,7 +734,6 @@ impl SqliteWorkbenchView {
         let theme = tokens.ui;
         let seam = oxideterm_gpui_ui::chrome_seam_color(tokens, false);
         let active_id = session.active_inner_tab;
-        let tab_count = session.tabs.len();
         let tab_id = self.tab_id;
         let entity = self.entity.clone();
 
@@ -454,10 +759,12 @@ impl SqliteWorkbenchView {
                 InnerTabKind::Table(_) => LucideIcon::Table,
                 InnerTabKind::Query(_) => LucideIcon::Terminal,
                 InnerTabKind::ErDiagram(_) => LucideIcon::GitFork,
-                InnerTabKind::Dashboard(_) => LucideIcon::Layers,
+                InnerTabKind::Overview(_) => LucideIcon::Gauge,
             };
             let select_entity = entity.clone();
             let close_entity = entity.clone();
+            let mid_close_entity = entity.clone();
+            let ctx_entity = entity.clone();
 
             strip = strip.child(
                 div()
@@ -486,6 +793,29 @@ impl SqliteWorkbenchView {
                         cx.listener(move |_, _, _, cx| {
                             select_entity.update(cx, |state, cx| {
                                 state.select_inner_tab(tab_id, inner_id, cx);
+                            });
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Middle,
+                        cx.listener(move |_, _, window, cx| {
+                            mid_close_entity.update(cx, |state, cx| {
+                                state.request_inner_close(tab_id, inner_id, window, cx);
+                            });
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |_, event: &MouseDownEvent, _, cx| {
+                            ctx_entity.update(cx, |state, cx| {
+                                state.open_context_menu(
+                                    tab_id,
+                                    event.position,
+                                    SqliteContextMenuTarget::InnerTab { inner_id },
+                                    cx,
+                                );
                             });
                             cx.stop_propagation();
                         }),
@@ -526,34 +856,32 @@ impl SqliteWorkbenchView {
                                 .bg(rgb(theme.warning)),
                         )
                     })
-                    .when(tab_count > 1, |row| {
-                        row.child(
-                            div()
-                                .id(("sqlite-inner-tab-close", inner_id))
-                                .size(px(16.0))
-                                .rounded(px(tokens.radii.xs))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_color(rgb(theme.text_muted))
-                                .hover(|s| s.bg(rgb(theme.bg_hover)).text_color(rgb(theme.text)))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |_, _, window, cx| {
-                                        close_entity.update(cx, |state, cx| {
-                                            state.request_inner_close(tab_id, inner_id, window, cx);
-                                        });
-                                        cx.stop_propagation();
-                                    }),
-                                )
-                                .child(
-                                    svg()
-                                        .path(LucideIcon::X.path())
-                                        .size(px(11.0))
-                                        .text_color(rgb(theme.text_muted)),
-                                ),
-                        )
-                    }),
+                    .child(
+                        div()
+                            .id(("sqlite-inner-tab-close", inner_id))
+                            .size(px(16.0))
+                            .rounded(px(tokens.radii.xs))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_color(rgb(theme.text_muted))
+                            .hover(|s| s.bg(rgb(theme.bg_hover)).text_color(rgb(theme.text)))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |_, _, window, cx| {
+                                    close_entity.update(cx, |state, cx| {
+                                        state.request_inner_close(tab_id, inner_id, window, cx);
+                                    });
+                                    cx.stop_propagation();
+                                }),
+                            )
+                            .child(
+                                svg()
+                                    .path(LucideIcon::X.path())
+                                    .size(px(11.0))
+                                    .text_color(rgb(theme.text_muted)),
+                            ),
+                    ),
             );
         }
 
@@ -643,8 +971,15 @@ impl SqliteWorkbenchView {
                         (active.title.clone(), false)
                     }
                 }
-                InnerTabKind::Dashboard(dash) => {
-                    (format!("{} · {}", active.title, dash.cards.len()), false)
+                InnerTabKind::Overview(ov) => {
+                    if let Some(info) = &ov.info {
+                        (
+                            format!("{} · SQLite {}", active.title, info.pragma.sqlite_version),
+                            false,
+                        )
+                    } else {
+                        (active.title.clone(), false)
+                    }
                 }
             }
         } else {
@@ -662,7 +997,7 @@ impl SqliteWorkbenchView {
         let can_export = session.active_tab().is_some_and(|tab| match &tab.kind {
             InnerTabKind::Table(t) => t.mode == TableViewMode::Data && t.result.is_some(),
             InnerTabKind::Query(q) => q.result.is_some(),
-            InnerTabKind::ErDiagram(_) | InnerTabKind::Dashboard(_) => false,
+            InnerTabKind::ErDiagram(_) | InnerTabKind::Overview(_) => false,
         });
         let table_paging = session.active_tab().and_then(|tab| match &tab.kind {
             InnerTabKind::Table(t) if t.mode == TableViewMode::Data => {
@@ -866,6 +1201,12 @@ impl SqliteWorkbenchView {
     }
 }
 
+impl Focusable for SqliteWorkbenchView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
 impl Render for SqliteWorkbenchView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (tree_visible, inspector_open) = {
@@ -909,13 +1250,14 @@ impl Render for SqliteWorkbenchView {
         let tools_popover = session
             .tools_menu_open
             .then(|| self.render_tools_menu_popover(session, &tokens, &i18n, cx));
+        let context_menu_overlay = session
+            .context_menu
+            .as_ref()
+            .map(|menu| self.render_context_menu(menu, session, &tokens, &i18n, window, cx));
         let active_query_inner = session.active_tab().and_then(|tab| match tab.kind {
             InnerTabKind::Query(_) => Some(tab.id),
             _ => None,
         });
-        let ai_prompt_popover = session
-            .ai_prompt_open
-            .then(|| self.render_ai_prompt_popover(session, &tokens, &i18n, cx));
         let snippets_popover = session.snippets_open.then(|| {
             self.render_snippets_popover(
                 session,
@@ -961,9 +1303,6 @@ impl Render for SqliteWorkbenchView {
             .codegen_modal
             .as_ref()
             .map(|modal| self.render_codegen_modal(modal, &tokens, &i18n, &mono_font, cx));
-        let diagnostics_modal = session.diagnostics_modal.as_ref().map(|modal| {
-            self.render_diagnostics_modal(modal, is_rw, &tokens, &i18n, &mono_font, cx)
-        });
         let drop_entity = self.entity.clone();
         let drop_tab_id = self.tab_id;
         let tree_drawer = self.tree_motion.animate_drawer(
@@ -1006,9 +1345,10 @@ impl Render for SqliteWorkbenchView {
                 InnerTabKind::ErDiagram(er) => {
                     self.render_er_tab(inner.id, er, &tokens, &i18n, &mono_font, has_background, cx)
                 }
-                InnerTabKind::Dashboard(dash) => self.render_dashboard_tab(
+                InnerTabKind::Overview(overview) => self.render_overview_tab(
                     inner.id,
-                    dash,
+                    overview,
+                    session,
                     &tokens,
                     &i18n,
                     &mono_font,
@@ -1029,7 +1369,108 @@ impl Render for SqliteWorkbenchView {
                 MotionDuration::Micro,
             )
         } else {
-            div().flex_1().into_any_element()
+            let tab_id = self.tab_id;
+            let new_q_e = self.entity.clone();
+            let open_q_e = self.entity.clone();
+            let er_e = self.entity.clone();
+            let dash_e = self.entity.clone();
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(12.0))
+                .p_6()
+                .child(
+                    svg()
+                        .path(LucideIcon::Database.path())
+                        .size(px(24.0))
+                        .text_color(rgb(tokens.ui.text_muted)),
+                )
+                .child(
+                    div()
+                        .text_size(px(tokens.metrics.ui_text_sm))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(tokens.ui.text_heading))
+                        .child(session.display_name.clone()),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(8.0))
+                        .child(
+                            oxideterm_gpui_ui::button::button(
+                                &tokens,
+                                i18n.t("sqlite.query.new"),
+                                oxideterm_gpui_ui::button::ButtonTone::Primary,
+                            )
+                            .h(px(28.0))
+                            .px(px(12.0))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |_, _, _, cx| {
+                                    new_q_e.update(cx, |s, cx| s.open_query_tab(tab_id, None, cx));
+                                    cx.stop_propagation();
+                                }),
+                            ),
+                        )
+                        .child(
+                            oxideterm_gpui_ui::button::button(
+                                &tokens,
+                                i18n.t("sqlite.query.open_sql"),
+                                oxideterm_gpui_ui::button::ButtonTone::Secondary,
+                            )
+                            .h(px(28.0))
+                            .px(px(10.0))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |_, _, _, cx| {
+                                    open_q_e.update(cx, |s, cx| {
+                                        s.request_open_query_file(tab_id, cx);
+                                    });
+                                    cx.stop_propagation();
+                                }),
+                            ),
+                        )
+                        .child(
+                            oxideterm_gpui_ui::button::button(
+                                &tokens,
+                                i18n.t("sqlite.tools.er_diagram"),
+                                oxideterm_gpui_ui::button::ButtonTone::Secondary,
+                            )
+                            .h(px(28.0))
+                            .px(px(10.0))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |_, _, _, cx| {
+                                    er_e.update(cx, |s, cx| s.open_er_tab(tab_id, cx));
+                                    cx.stop_propagation();
+                                }),
+                            ),
+                        )
+                        .child(
+                            oxideterm_gpui_ui::button::button(
+                                &tokens,
+                                i18n.t("sqlite.tools.overview"),
+                                oxideterm_gpui_ui::button::ButtonTone::Secondary,
+                            )
+                            .h(px(28.0))
+                            .px(px(10.0))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |_, _, _, cx| {
+                                    dash_e.update(cx, |s, cx| s.open_overview_tab(tab_id, cx));
+                                    cx.stop_propagation();
+                                }),
+                            ),
+                        ),
+                )
+                .into_any_element()
         };
         let inspector_drawer = self.inspector_motion.animate_drawer(
             &tokens,
@@ -1157,6 +1598,13 @@ impl Render for SqliteWorkbenchView {
             .min_h_0()
             .flex()
             .flex_col()
+            .track_focus(&self.focus_handle)
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.handle_key_down(event, window, cx) {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }))
             .bg(self.canvas_bg(&tokens, has_background))
             .text_color(rgb(tokens.ui.text))
             .when_some(drag_cursor, |root, cursor| root.cursor(cursor))
@@ -1232,7 +1680,7 @@ impl Render for SqliteWorkbenchView {
             )
             .when_some(pragma_popover, |root, popover| root.child(popover))
             .when_some(tools_popover, |root, popover| root.child(popover))
-            .when_some(ai_prompt_popover, |root, popover| root.child(popover))
+            .when_some(context_menu_overlay, |root, menu| root.child(menu))
             .when_some(snippets_popover, |root, popover| root.child(popover))
             .when_some(ddl_modal, |root, modal| root.child(modal))
             .when_some(import_modal, |root, modal| root.child(modal))
@@ -1243,7 +1691,6 @@ impl Render for SqliteWorkbenchView {
             .when_some(compare_modal, |root, modal| root.child(modal))
             .when_some(mock_modal, |root, modal| root.child(modal))
             .when_some(codegen_modal, |root, modal| root.child(modal))
-            .when_some(diagnostics_modal, |root, modal| root.child(modal))
             .when_some(drag_capture, |root, capture| root.child(capture))
             .into_any_element()
     }

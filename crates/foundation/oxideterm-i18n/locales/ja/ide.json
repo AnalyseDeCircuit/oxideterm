@@ -86,6 +86,8 @@
     "agent_optin_enable": "エージェントを有効化",
     "agent_remove_btn": "エージェントを削除",
     "agent_deploy_btn": "エージェントをデプロイ",
+    "agent_update_btn": "エージェントを v{{version}} に更新",
+    "agent_update_failed": "エージェントを更新できませんでした。",
     "agent_remove_confirm_title": "リモートエージェントを削除しますか？",
     "agent_remove_confirm_desc": "エージェントプロセスを停止し、リモートホストからバイナリを削除します。IDE モードは SFTP にフォールバックします。",
     "agent_remove_confirm_btn": "削除",

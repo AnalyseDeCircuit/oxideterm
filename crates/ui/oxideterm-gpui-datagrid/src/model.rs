@@ -117,7 +117,11 @@ impl DataGridCell {
     }
 
     pub(crate) fn copy_text(&self) -> &str {
-        self.raw.as_deref().unwrap_or("NULL")
+        if self.kind == DataGridCellKind::Null {
+            "NULL"
+        } else {
+            self.raw.as_deref().unwrap_or(&self.display)
+        }
     }
 }
 
@@ -161,6 +165,11 @@ pub struct DataGridColumn {
     pub max_width: f32,
     pub align: DataGridAlign,
     pub sortable: bool,
+    pub is_primary_key: bool,
+    pub is_foreign_key: bool,
+    pub is_unique: bool,
+    pub not_null: bool,
+    pub fk_display: Option<SharedString>,
     pub fk_target: Option<SharedString>,
     pub editable: bool,
 }
@@ -199,6 +208,11 @@ pub struct DataGridSnapshot {
 }
 
 pub enum DataGridEvent {
+    CopyRequested {
+        rows: std::ops::RangeInclusive<usize>,
+        columns: Vec<usize>,
+    },
+    SelectionCleared,
     SortChanged(Option<DataGridSort>),
     RowSelected {
         row: usize,
@@ -224,6 +238,15 @@ pub enum DataGridEvent {
         col: usize,
         column_key: SharedString,
         cell: DataGridCell,
+    },
+    CellContextMenu {
+        row: usize,
+        col: usize,
+        position: gpui::Point<gpui::Pixels>,
+    },
+    HeaderContextMenu {
+        col: usize,
+        position: gpui::Point<gpui::Pixels>,
     },
     UndoRequested,
     RedoRequested,

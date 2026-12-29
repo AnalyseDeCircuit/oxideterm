@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use oxideterm_gpui_ai::conversation::actions::AiChatActions as _;
 use oxideterm_gpui_settings_view::components::settings_mono_font_family;
 use oxideterm_gpui_sftp::{SftpPane, SftpRemoteId, native::SftpRoutes};
 use oxideterm_gpui_sqlite::{
@@ -40,16 +39,7 @@ impl SqliteWorkbenchHandle {
             tracing::warn!("SQLite snippets unavailable; using an in-memory library");
             oxideterm_sqlite::SqlSnippetStore::in_memory()
         });
-        let path = default_settings_path().with_file_name("sqlite-bi-dashboards.json");
-        let dashboards = oxideterm_sqlite::BiDashboardStore::load(path).unwrap_or_else(|_| {
-            tracing::warn!("SQLite dashboards unavailable; using in-memory dashboards");
-            oxideterm_sqlite::BiDashboardStore::in_memory()
-        });
-        let entity = cx.new(|_| {
-            SqliteWorkbenchEntity::new(env)
-                .with_snippet_store(snippets)
-                .with_dashboard_store(dashboards)
-        });
+        let entity = cx.new(|_| SqliteWorkbenchEntity::new(env).with_snippet_store(snippets));
         let subscription =
             cx.subscribe(&entity, move |this, _, request: &SqliteHostRequest, cx| {
                 this.handle_sqlite_host_request(request.clone(), window_handle, cx);
@@ -659,8 +649,8 @@ impl WorkspaceApp {
             &self.i18n.t("sqlite.work.discard"),
             None,
             &[
-                self.i18n.t("common.actions.cancel").as_str(),
-                self.i18n.t("sqlite.edits.discard").as_str(),
+                gpui::PromptButton::cancel(self.i18n.t("common.actions.cancel")),
+                gpui::PromptButton::new(self.i18n.t("sqlite.edits.discard")),
             ],
             cx,
         );
@@ -693,6 +683,24 @@ impl WorkspaceApp {
         self.sqlite.entity.update(cx, |state, cx| {
             state.close_tab(tab_id, cx);
         });
+    }
+
+    pub(in crate::workspace) fn handle_sqlite_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(tab) = self.active_content_tab(cx) else {
+            return false;
+        };
+        if tab.kind != TabKind::Sqlite {
+            return false;
+        }
+        let Some(view) = self.sqlite.views.get(&tab.id).cloned() else {
+            return false;
+        };
+        view.update(cx, |v, cx| v.handle_key_down(event, window, cx))
     }
 
     pub(in crate::workspace) fn render_sqlite_surface(
@@ -744,6 +752,18 @@ impl WorkspaceApp {
                     cx,
                 );
             }
+            SqliteHostRequest::SaveQueryFile {
+                tab_id,
+                inner_id,
+                path,
+                suggested_name,
+                content,
+            } => {
+                self.save_sqlite_query_file(tab_id, inner_id, path, suggested_name, content, cx);
+            }
+            SqliteHostRequest::OpenQueryFile { tab_id } => {
+                self.open_sqlite_query_file(tab_id, cx);
+            }
             SqliteHostRequest::ExportChartPng {
                 tab_id,
                 suggested_name,
@@ -777,18 +797,6 @@ impl WorkspaceApp {
                     },
                     cx,
                 );
-            }
-            SqliteHostRequest::AskAiSql { tab_id, prompt } => {
-                if self.sqlite.entity.read(cx).session(tab_id).is_none()
-                    || !self.open_context_sidebar_panel(ContextSidebarPanel::Assistant, cx)
-                {
-                    return;
-                }
-                let sanitized = oxideterm_ai::sanitize_for_ai(&prompt);
-                self.ai
-                    .state
-                    .update(cx, |ai, _| ai.set_chat_draft(sanitized));
-                self.send_ai_chat_draft(cx);
             }
             SqliteHostRequest::Notify { message, is_error } => {
                 self.push_sqlite_notice(
@@ -835,6 +843,153 @@ impl WorkspaceApp {
                 .detach();
             }
         }
+    }
+
+    fn save_sqlite_query_file(
+        &self,
+        tab_id: TabId,
+        inner_id: u64,
+        existing_path: Option<PathBuf>,
+        suggested_name: String,
+        content: String,
+        cx: &mut Context<Self>,
+    ) {
+        let receiver = if existing_path.is_none() {
+            let dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            Some(cx.prompt_for_new_path(&dir, Some(&suggested_name)))
+        } else {
+            None
+        };
+        cx.spawn(async move |workspace, cx| {
+            let target = if let Some(path) = existing_path {
+                path
+            } else if let Some(rx) = receiver {
+                match rx.await {
+                    Ok(Ok(Some(path))) => path,
+                    Ok(Err(err)) => {
+                        let _ = workspace.update(cx, |this, cx| {
+                            this.push_sqlite_notice(
+                                err.to_string(),
+                                TerminalNoticeVariant::Error,
+                                cx,
+                            );
+                        });
+                        return;
+                    }
+                    _ => return,
+                }
+            } else {
+                return;
+            };
+
+            let Ok(Some(databases)) = workspace.update(cx, |this, cx| {
+                let state = this.sqlite.entity.read(cx);
+                state.session(tab_id)?;
+                Some(
+                    this.sqlite
+                        .views
+                        .keys()
+                        .filter_map(|id| state.session(*id))
+                        .map(|s| s.path.clone())
+                        .collect::<Vec<_>>(),
+                )
+            }) else {
+                return;
+            };
+
+            let write_path = target.clone();
+            let write_content = content.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    if let Ok(dest) = write_path.canonicalize() {
+                        anyhow::ensure!(
+                            !databases
+                                .iter()
+                                .any(|db| db.canonicalize().ok().as_ref() == Some(&dest)),
+                            "sqlite.work.conflict"
+                        );
+                    }
+                    oxideterm_atomic_file::durable_write(&write_path, write_content.as_bytes())?;
+                    Ok::<(), anyhow::Error>(())
+                })
+                .await;
+
+            let _ = workspace.update(cx, |this, cx| match result {
+                Ok(()) => {
+                    this.sqlite.entity.update(cx, |state, cx| {
+                        state.mark_query_saved(tab_id, inner_id, target, content, cx);
+                    });
+                    this.push_sqlite_notice(
+                        this.i18n.t("sqlite.notify.query_saved"),
+                        TerminalNoticeVariant::Success,
+                        cx,
+                    );
+                }
+                Err(err) => {
+                    let msg = err.to_string();
+                    let msg = if msg.starts_with("sqlite.work.") {
+                        this.i18n.t(&msg)
+                    } else {
+                        msg
+                    };
+                    this.push_sqlite_notice(msg, TerminalNoticeVariant::Error, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn open_sqlite_query_file(&self, tab_id: TabId, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(self.i18n.t("sqlite.query.open_sql").into()),
+        });
+        cx.spawn(async move |workspace, cx| {
+            let path = match receiver.await {
+                Ok(Ok(Some(paths))) => match paths.into_iter().next() {
+                    Some(p) => p,
+                    None => return,
+                },
+                Ok(Err(err)) => {
+                    let _ = workspace.update(cx, |this, cx| {
+                        this.push_sqlite_notice(err.to_string(), TerminalNoticeVariant::Error, cx);
+                    });
+                    return;
+                }
+                _ => return,
+            };
+            let read_path = path.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    const MAX_SQL_FILE_BYTES: u64 = 8 * 1024 * 1024;
+                    let meta = std::fs::metadata(&read_path)?;
+                    anyhow::ensure!(meta.len() <= MAX_SQL_FILE_BYTES, "sqlite.work.limit");
+                    let sql = std::fs::read_to_string(&read_path)?;
+                    Ok::<String, anyhow::Error>(sql)
+                })
+                .await;
+            let _ = workspace.update(cx, |this, cx| match result {
+                Ok(sql) => {
+                    this.sqlite.entity.update(cx, |state, cx| {
+                        state.open_query_file(tab_id, path, sql, cx);
+                    });
+                }
+                Err(err) => {
+                    let msg = err.to_string();
+                    let msg = if msg.starts_with("sqlite.work.") {
+                        this.i18n.t(&msg)
+                    } else {
+                        msg
+                    };
+                    this.push_sqlite_notice(msg, TerminalNoticeVariant::Error, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     fn save_sqlite_output(

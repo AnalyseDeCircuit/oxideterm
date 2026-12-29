@@ -58,6 +58,11 @@ fn grid_column(
             _ => DataGridAlign::Left,
         },
         sortable: enabled && definition.and_then(|d| d.sortable).unwrap_or(true),
+        is_primary_key: false,
+        is_foreign_key: false,
+        is_unique: false,
+        not_null: false,
+        fk_display: None,
         fk_target: None,
         editable: false,
     }
@@ -190,9 +195,13 @@ impl GridSource {
             DataGridEvent::RowSelected { row, key } => self
                 .selectable
                 .then(|| ("select", key.clone().unwrap_or_else(|| json!(row)))),
-            DataGridEvent::CellSelected { .. }
+            DataGridEvent::CopyRequested { .. }
+            | DataGridEvent::SelectionCleared
+            | DataGridEvent::CellSelected { .. }
             | DataGridEvent::CellEdited { .. }
             | DataGridEvent::ForeignKeyJump { .. }
+            | DataGridEvent::CellContextMenu { .. }
+            | DataGridEvent::HeaderContextMenu { .. }
             | DataGridEvent::UndoRequested
             | DataGridEvent::RedoRequested => None,
         }

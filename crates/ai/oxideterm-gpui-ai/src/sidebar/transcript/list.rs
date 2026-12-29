@@ -560,6 +560,9 @@ impl AiAssistantSidebarView {
             .border_color(border)
             .bg(card_bg)
             .overflow_hidden()
+            // Clip row hover fills and hairline seams to the card's rounded corners;
+            // GPUI's overflow_hidden alone applies a rectangular clip mask.
+            .when(card_radius > 0.0, |card| card.clip_rounded())
             .flex()
             .flex_col();
         for (index, (icon, label, prompt)) in prompts.into_iter().enumerate() {

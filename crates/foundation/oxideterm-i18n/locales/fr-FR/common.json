@@ -1795,9 +1795,8 @@
       "transfer": "Transférer les données",
       "mock_data": "Générer des données de test",
       "codegen": "Dictionnaire de données et génération de code",
-      "diagnostics": "Diagnostic",
-      "dashboard": "Tableau de bord",
-      "create_trigger": "Créer un déclencheur"
+      "create_trigger": "Créer un déclencheur",
+      "overview": "Vue d’ensemble"
     },
     "er": {
       "title": "Diagramme entité-association",
@@ -1862,7 +1861,6 @@
       "empty": "Aucune table à exporter"
     },
     "diagnostics": {
-      "title": "Diagnostic",
       "refresh": "Actualiser",
       "checkpoint": "Exécuter un point de contrôle WAL",
       "checkpoint_done": "Point de contrôle WAL : {{checkpointed}} pages sur {{log}} · Occupé : {{busy}}",
@@ -1872,7 +1870,6 @@
       "freelist": "Pages libres",
       "cache_size": "Taille du cache",
       "wal_autocheckpoint": "Point de contrôle WAL automatique",
-      "objects_summary": "Tables : {{tables}} · Vues : {{views}} · Index : {{indexes}} · Déclencheurs : {{triggers}}",
       "table_storage": "Statistiques des tables",
       "rows": "Lignes",
       "indexes": "Index",
@@ -1884,24 +1881,12 @@
       "dimension": "Dimension",
       "measure": "Mesure",
       "aggregation": "Agrégation",
-      "pin": "Épingler au tableau de bord",
-      "pinned": "Graphique épinglé au tableau de bord.",
-      "pin_query_only": "Seules les requêtes en lecture seule sans paramètres peuvent être épinglées.",
       "export_svg": "Exporter en SVG",
       "export_png": "Exporter en PNG",
       "clear_filter": "Effacer le filtre",
       "filtered_by": "Filtre : {{column}} = {{value}}",
       "empty": "Aucune donnée à représenter",
       "no_numeric": "Aucune valeur numérique. Utilisez COUNT ou choisissez une autre mesure."
-    },
-    "dashboard": {
-      "title": "Tableau de bord",
-      "refresh_all": "Tout actualiser",
-      "empty": "Épinglez un graphique de requête pour le voir ici.",
-      "unpin": "Détacher",
-      "cross_filter": "Filtre croisé : {{column}} = {{value}}",
-      "clear_filter": "Effacer le filtre",
-      "cards_count": "Graphiques : {{count}}"
     },
     "ddl": {
       "create_trigger": "Créer un déclencheur",
@@ -1943,7 +1928,8 @@
       "replace_view": "Remplacer la vue existante",
       "select_sql": "Instruction SELECT",
       "execute": "Appliquer les modifications",
-      "unsupported": "Le concepteur ne peut pas conserver toutes les contraintes de cette table. Utilisez l’éditeur SQL."
+      "unsupported": "Le concepteur ne peut pas conserver toutes les contraintes de cette table. Utilisez l’éditeur SQL.",
+      "drop_table": "Supprimer la table"
     },
     "filter": {
       "title": "Créer un filtre",
@@ -1997,12 +1983,6 @@
       "delete": "Supprimer l’extrait",
       "empty": "Aucun extrait enregistré",
       "required": "Saisissez un nom et du code SQL pour enregistrer l’extrait."
-    },
-    "ai": {
-      "generate": "Générer du SQL avec l’IA",
-      "fix": "Corriger le SQL avec l’IA",
-      "prompt": "Décrivez la requête souhaitée",
-      "send": "Envoyer à l’IA"
     },
     "work": {
       "rerun_cell": "Relancer pour lire la valeur",
@@ -2088,7 +2068,11 @@
       "messages": "Messages",
       "explain_plan": "Explain Plan",
       "empty_result": "Run a SQL query to see results.",
-      "empty_plan": "Click Explain to inspect the SQLite query plan."
+      "empty_plan": "Click Explain to inspect the SQLite query plan.",
+      "save": "Enregistrer",
+      "save_as": "Enregistrer sous…",
+      "open_sql": "Ouvrir SQL",
+      "new": "Nouvelle requête"
     },
     "inspector": {
       "title": "Value Inspector",
@@ -2101,7 +2085,8 @@
       "copied": "Value copied to clipboard.",
       "ddl_copied": "DDL copied to clipboard.",
       "exported": "Exported SQLite data",
-      "downloading_remote": "Téléchargement de {{name}} pour SQLite Workbench…"
+      "downloading_remote": "Téléchargement de {{name}} pour SQLite Workbench…",
+      "query_saved": "Requête SQL enregistrée"
     },
     "grid": {
       "counts": "Grid",
@@ -2125,6 +2110,42 @@
       "path_is_directory": "Le chemin sélectionné est un dossier et non un fichier de base de données SQLite.",
       "path_not_found": "Fichier introuvable. Sélectionnez un fichier existant ou utilisez Nouvelle base de données.",
       "invalid_sqlite_file": "Le fichier sélectionné n'est pas une base de données SQLite 3 valide."
+    },
+    "ctx": {
+      "open_data": "Ouvrir les données",
+      "open_structure": "Voir la structure",
+      "open_ddl": "Ouvrir le DDL en requête",
+      "select_rows": "Nouvelle requête SELECT",
+      "copy_name": "Copier le nom",
+      "copy_ddl": "Copier le DDL",
+      "copy_value": "Copier la valeur",
+      "copy_row_json": "Copier la ligne en JSON",
+      "copy_row_sql": "Copier la ligne en INSERT SQL",
+      "filter_equal": "Filtrer sur cette valeur",
+      "filter_not_equal": "Exclure cette valeur",
+      "jump_fk": "Aller vers {{target}}",
+      "edit_cell": "Modifier la cellule",
+      "set_null": "Définir à NULL",
+      "delete_row": "Supprimer la ligne",
+      "sort_asc": "Tri croissant",
+      "sort_desc": "Tri décroissant",
+      "clear_sort": "Effacer le tri",
+      "hide_column": "Masquer la colonne",
+      "show_all_columns": "Afficher toutes les colonnes",
+      "close_tab": "Fermer",
+      "close_other_tabs": "Fermer les autres onglets",
+      "close_tabs_right": "Fermer les onglets à droite"
+    },
+    "overview": {
+      "title": "Vue d’ensemble",
+      "db_size": "Taille de la base",
+      "total_rows": "Lignes totales",
+      "schema_objects": "Objets du schéma",
+      "fragmentation": "Espace libre",
+      "clean": "Compact",
+      "engine": "Moteur et PRAGMA",
+      "no_tables": "Cette base de données ne contient encore aucune table.",
+      "integrity_check": "Vérification d’intégrité"
     }
   }
 }

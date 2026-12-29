@@ -49,7 +49,7 @@ fn parse_remote_version_output(output: &str) -> RemoteAgentInstallState {
     }
 
     if compatibility_version == CURRENT_AGENT_COMPATIBILITY_VERSION {
-        RemoteAgentInstallState::Current
+        RemoteAgentInstallState::Current(version)
     } else {
         RemoteAgentInstallState::Incompatible(RemoteAgentVersionInfo {
             version,
@@ -68,6 +68,7 @@ const ELF_MAGIC: &[u8; 4] = b"\x7fELF";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginRemoteAgentBinary {
     pub plugin_id: String,
+    pub plugin_version: String,
     pub target: String,
     pub compatibility_version: u32,
     pub path: PathBuf,
@@ -82,6 +83,126 @@ struct ResolvedAgentBinary {
 
 static PLUGIN_REMOTE_AGENTS: LazyLock<StdRwLock<Vec<PluginRemoteAgentBinary>>> =
     LazyLock::new(|| StdRwLock::new(Vec::new()));
+
+/// Only the official pack from 1.0.1 onwards checks the executable version
+/// against its manifest. Protocol compatibility alone does not imply freshness.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AgentUpdate([u64; 3]);
+
+impl RemoteAgentInstallState {
+    fn reuse_for(&self, arch: &str, update: Option<AgentUpdate>) -> bool {
+        matches!(self, Self::Current(version) if arch_to_target(arch).is_err()
+            || !update.is_some_and(|pack| pack.newer_than(version)))
+    }
+}
+
+impl AgentUpdate {
+    fn from_pack(entry: &PluginRemoteAgentBinary) -> Option<Self> {
+        if entry.plugin_id != "com.oxideterm.ide.agent"
+            || entry.compatibility_version != CURRENT_AGENT_COMPATIBILITY_VERSION
+        {
+            return None;
+        }
+        let v = semver::Version::parse(&entry.plugin_version).ok()?;
+        let parts = [v.major, v.minor, v.patch];
+        (parts >= [1, 0, 1] && v.pre.is_empty() && v.build.is_empty()).then_some(Self(parts))
+    }
+
+    pub fn available() -> Option<Self> {
+        if std::env::var_os("OXIDETERM_AGENT_DIR").is_some() {
+            return None;
+        }
+        PLUGIN_REMOTE_AGENTS
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .find_map(Self::from_pack)
+    }
+
+    pub fn version(self) -> String {
+        let [major, minor, patch] = self.0;
+        format!("{major}.{minor}.{patch}")
+    }
+
+    fn newer_than(self, installed: &str) -> bool {
+        let [major, minor, patch] = self.0;
+        semver::Version::parse(installed).is_ok_and(|v| {
+            semver::Version::new(major, minor, patch)
+                .cmp_precedence(&v)
+                .is_gt()
+        })
+    }
+
+    pub fn for_status(status: &AgentStatus) -> Option<Self> {
+        let AgentStatus::Ready { version, arch, .. } = status else {
+            return None;
+        };
+        Self::available().filter(|update| update.newer_than(version) && update.binary(arch).is_ok())
+    }
+
+    fn binary(self, arch: &str) -> Result<ResolvedAgentBinary, AgentError> {
+        let target = arch_to_target(arch)?;
+        let guard = PLUGIN_REMOTE_AGENTS
+            .read()
+            .unwrap_or_else(|p| p.into_inner());
+        let entry = guard
+            .iter()
+            .find(|entry| entry.target == target && Self::from_pack(entry) == Some(self))
+            .ok_or_else(|| AgentError::BinaryNotFound(target.to_owned()))?;
+        Ok(ResolvedAgentBinary {
+            path: entry.path.clone(),
+            expected_sha256: Some(entry.sha256.clone()),
+        })
+    }
+
+    fn check_source(self, arch: &str, source: &ResolvedAgentBinary) -> Result<(), AgentError> {
+        if Self::available() == Some(self)
+            && self.binary(arch)?.expected_sha256 == source.expected_sha256
+        {
+            return Ok(());
+        }
+        Err(AgentError::BinaryNotFound(arch.to_owned()))
+    }
+
+    // The exec backend has no terminal lease. Use the exact connection that
+    // owns the running agent, not a newly routed SFTP session.
+    async fn replace_exec_binary(
+        self,
+        handle: &SshConnectionHandle,
+        arch: &str,
+        current: &str,
+    ) -> Result<(), AgentError> {
+        let binary = self.binary(arch)?;
+        let bytes = zeroize::Zeroizing::new(read_agent_binary_payload(&binary).await?);
+        self.check_source(arch, &binary)?;
+        let script = format!(
+            r#"set -eu
+umask 077
+agent={path}
+candidate=$(mktemp "$agent.update.XXXXXXXX")
+trap 'rm -f -- "$candidate"' EXIT
+trap 'exit 1' HUP INT TERM
+cat > "$candidate"
+test "$(wc -c < "$candidate")" -eq {size}
+chmod 700 "$candidate"
+test "$("$candidate" --version </dev/null)" = "oxideterm-agent {version} compat {CURRENT_AGENT_COMPATIBILITY_VERSION}"
+test "$("$agent" --version </dev/null)" = 'oxideterm-agent {old} compat {CURRENT_AGENT_COMPATIBILITY_VERSION}'
+mv -f -- "$candidate" "$agent""#,
+            path = shell_path_arg(AGENT_REMOTE_PATH),
+            size = bytes.len(),
+            version = self.version(),
+            old = shell_single_quote(current),
+        );
+        let output = handle
+            .run_command_capture_with_stdin(&script, bytes, Duration::from_secs(60), 2048)
+            .await
+            .map_err(|_| AgentError::ChannelClosed)?;
+        if output.exit_code != Some(0) {
+            return Err(AgentError::Upload("Agent update failed".into()));
+        }
+        Ok(())
+    }
+}
 
 /// Replace the active set of plugin-provided remote agent binaries.
 pub fn set_plugin_remote_agents(binaries: Vec<PluginRemoteAgentBinary>) {

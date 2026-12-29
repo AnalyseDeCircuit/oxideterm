@@ -86,6 +86,8 @@
     "agent_optin_enable": "Włącz agenta",
     "agent_remove_btn": "Usuń agenta",
     "agent_deploy_btn": "Wdróż agenta",
+    "agent_update_btn": "Zaktualizuj agenta do v{{version}}",
+    "agent_update_failed": "Nie udało się zaktualizować agenta.",
     "agent_remove_confirm_title": "Usunąć zdalnego agenta?",
     "agent_remove_confirm_desc": "Spowoduje to zatrzymanie procesu agenta i usunięcie pliku binarnego ze zdalnego hosta. Tryb IDE powróci do SFTP.",
     "agent_remove_confirm_btn": "Usuń",

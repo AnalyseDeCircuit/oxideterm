@@ -11,7 +11,6 @@ mod charts;
 mod codegen;
 mod compare;
 mod completion;
-mod dashboard;
 mod ddl;
 mod edits;
 mod engine;
@@ -43,13 +42,13 @@ pub use compare::{
     TransferSummary, compare_sqlite_schemas, compare_table_data, transfer_table_data,
 };
 pub use completion::{SqlCompletionItem, SqlCompletionKind, SqlCompletionResult, complete_sql};
-pub use dashboard::{BiDashboardCard, BiDashboardStore};
 pub use ddl::{
     ColumnDefSpec, CreateIndexSpec, CreateTableSpec, CreateTriggerSpec, CreateViewSpec,
     ForeignKeySpec, SqliteDiagnostics, TableStorageStat, build_add_column_sql,
     build_alter_table_rebuild_sql, build_create_index_sql, build_create_table_sql,
     build_create_trigger_sql, build_create_view_sql, build_drop_column_sql, build_drop_index_sql,
-    build_drop_trigger_sql, build_drop_view_sql, build_rename_column_sql, build_rename_table_sql,
+    build_drop_table_sql, build_drop_trigger_sql, build_drop_view_sql, build_rename_column_sql,
+    build_rename_table_sql,
 };
 pub use edits::PendingEditBatch;
 pub use engine::{
@@ -76,9 +75,8 @@ pub use search::{GlobalSearchHit, GlobalSearchMatchKind, search_schema_objects};
 pub use snippets::{SqlSnippet, SqlSnippetLibraryData, SqlSnippetStore};
 pub use sql_tools::{
     FilterCombinator, FilterOp, SqlParamKind, SqlParamSpec, SqlRiskFinding, SqlRiskLevel,
-    WhereFilterRule, build_ai_fix_sql_prompt, build_ai_generate_sql_prompt, build_where_clause,
-    classify_sql_risk, extract_sql_params, format_schema_for_ai, format_sql, split_sql_statements,
-    substitute_sql_params,
+    WhereFilterRule, build_where_clause, classify_sql_risk, extract_sql_params, format_sql,
+    split_sql_statements, substitute_sql_params,
 };
 pub use worker::{DatabaseWorker, OpenedDatabase, SnapshotDir};
 

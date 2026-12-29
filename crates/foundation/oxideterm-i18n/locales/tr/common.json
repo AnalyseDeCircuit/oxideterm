@@ -1776,9 +1776,8 @@
       "transfer": "Veri aktar",
       "mock_data": "Test verisi oluştur",
       "codegen": "Veri sözlüğü ve kod üretimi",
-      "diagnostics": "Tanılama",
-      "dashboard": "Pano",
-      "create_trigger": "Tetikleyici oluştur"
+      "create_trigger": "Tetikleyici oluştur",
+      "overview": "Genel Bakış"
     },
     "er": {
       "title": "ER diyagramı",
@@ -1843,7 +1842,6 @@
       "empty": "Dışa aktarılacak tablo yok"
     },
     "diagnostics": {
-      "title": "Tanılama",
       "refresh": "Yenile",
       "checkpoint": "WAL denetim noktası oluştur",
       "checkpoint_done": "WAL denetim noktası: {{checkpointed}} / {{log}} sayfa · Meşgul: {{busy}}",
@@ -1853,7 +1851,6 @@
       "freelist": "Boş sayfalar",
       "cache_size": "Önbellek boyutu",
       "wal_autocheckpoint": "Otomatik WAL denetim noktası",
-      "objects_summary": "Tablolar: {{tables}} · Görünümler: {{views}} · Dizinler: {{indexes}} · Tetikleyiciler: {{triggers}}",
       "table_storage": "Tablo istatistikleri",
       "rows": "Satırlar",
       "indexes": "Dizinler",
@@ -1865,24 +1862,12 @@
       "dimension": "Boyut",
       "measure": "Ölçü",
       "aggregation": "Toplama işlevi",
-      "pin": "Panoya sabitle",
-      "pinned": "Grafik panoya sabitlendi.",
-      "pin_query_only": "Yalnızca parametresiz, salt okunur sorgular sabitlenebilir.",
       "export_svg": "SVG olarak dışa aktar",
       "export_png": "PNG olarak dışa aktar",
       "clear_filter": "Filtreyi temizle",
       "filtered_by": "Filtre: {{column}} = {{value}}",
       "empty": "Grafik için veri yok",
       "no_numeric": "Sayısal değer yok. COUNT kullanın veya başka bir ölçü seçin."
-    },
-    "dashboard": {
-      "title": "Pano",
-      "refresh_all": "Tümünü yenile",
-      "empty": "Burada görmek için bir sorgu grafiğini sabitleyin.",
-      "unpin": "Sabitlemeyi kaldır",
-      "cross_filter": "Çapraz filtre: {{column}} = {{value}}",
-      "clear_filter": "Filtreyi temizle",
-      "cards_count": "{{count}} grafik"
     },
     "ddl": {
       "create_trigger": "Tetikleyici oluştur",
@@ -1924,7 +1909,8 @@
       "replace_view": "Mevcut görünümü değiştir",
       "select_sql": "SELECT ifadesi",
       "execute": "Değişiklikleri uygula",
-      "unsupported": "Tasarımcı bu tablodaki tüm kısıtlamaları koruyamıyor. SQL düzenleyicisini kullanın."
+      "unsupported": "Tasarımcı bu tablodaki tüm kısıtlamaları koruyamıyor. SQL düzenleyicisini kullanın.",
+      "drop_table": "Tabloyu sil"
     },
     "filter": {
       "title": "Filtre oluşturucu",
@@ -1978,12 +1964,6 @@
       "delete": "Parçacığı sil",
       "empty": "Kayıtlı parçacık yok",
       "required": "Kaydetmek için bir ad ve SQL kodu girin."
-    },
-    "ai": {
-      "generate": "Yapay zekâ ile SQL oluştur",
-      "fix": "Yapay zekâ ile SQL’i düzelt",
-      "prompt": "İstediğiniz sorguyu açıklayın",
-      "send": "Yapay zekâya gönder"
     },
     "work": {
       "rerun_cell": "Değeri yeniden sorgula",
@@ -2069,7 +2049,11 @@
       "messages": "Messages",
       "explain_plan": "Explain Plan",
       "empty_result": "Run a SQL query to see results.",
-      "empty_plan": "Click Explain to inspect the SQLite query plan."
+      "empty_plan": "Click Explain to inspect the SQLite query plan.",
+      "save": "Kaydet",
+      "save_as": "Farklı Kaydet…",
+      "open_sql": "SQL Aç",
+      "new": "Yeni Sorgu"
     },
     "inspector": {
       "title": "Value Inspector",
@@ -2082,7 +2066,8 @@
       "copied": "Value copied to clipboard.",
       "ddl_copied": "DDL copied to clipboard.",
       "exported": "Exported SQLite data",
-      "downloading_remote": "SQLite Çalışma Alanı için {{name}} indiriliyor…"
+      "downloading_remote": "SQLite Çalışma Alanı için {{name}} indiriliyor…",
+      "query_saved": "SQL sorgusu kaydedildi"
     },
     "grid": {
       "counts": "Grid",
@@ -2106,6 +2091,42 @@
       "path_is_directory": "Seçilen yol bir dizin, SQLite veritabanı dosyası değil.",
       "path_not_found": "Dosya bulunamadı. Mevcut bir dosya seçin veya yeni veritabanı oluşturun.",
       "invalid_sqlite_file": "Seçilen dosya geçerli bir SQLite 3 veritabanı değil."
+    },
+    "ctx": {
+      "open_data": "Verileri aç",
+      "open_structure": "Yapıyı görüntüle",
+      "open_ddl": "DDL'yi sorguda aç",
+      "select_rows": "Yeni SELECT sorgusu",
+      "copy_name": "Adı kopyala",
+      "copy_ddl": "DDL'yi kopyala",
+      "copy_value": "Değeri kopyala",
+      "copy_row_json": "Satırı JSON olarak kopyala",
+      "copy_row_sql": "Satırı INSERT SQL olarak kopyala",
+      "filter_equal": "Bu değere göre filtrele",
+      "filter_not_equal": "Bu değeri hariç tut",
+      "jump_fk": "{{target}} hedefine git",
+      "edit_cell": "Hücreyi düzenle",
+      "set_null": "NULL yap",
+      "delete_row": "Satırı sil",
+      "sort_asc": "Artan sırala",
+      "sort_desc": "Azalan sırala",
+      "clear_sort": "Sıralamayı temizle",
+      "hide_column": "Sütunu gizle",
+      "show_all_columns": "Tüm sütunları göster",
+      "close_tab": "Kapat",
+      "close_other_tabs": "Diğer sekmeleri kapat",
+      "close_tabs_right": "Sağdaki sekmeleri kapat"
+    },
+    "overview": {
+      "title": "Genel Bakış",
+      "db_size": "Veritabanı boyutu",
+      "total_rows": "Toplam satır",
+      "schema_objects": "Şema nesneleri",
+      "fragmentation": "Boş alan",
+      "clean": "Temiz",
+      "engine": "Motor ve PRAGMA",
+      "no_tables": "Bu veritabanında henüz tablo yok.",
+      "integrity_check": "Bütünlük Denetimi"
     }
   }
 }

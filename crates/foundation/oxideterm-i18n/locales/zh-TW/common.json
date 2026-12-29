@@ -1776,9 +1776,8 @@
       "transfer": "資料傳輸",
       "mock_data": "產生模擬資料",
       "codegen": "資料字典與程式碼產生器",
-      "diagnostics": "資料庫診斷",
-      "dashboard": "儀表板",
-      "create_trigger": "建立觸發器"
+      "create_trigger": "建立觸發器",
+      "overview": "資料庫概覽"
     },
     "er": {
       "title": "實體關聯圖",
@@ -1843,7 +1842,6 @@
       "empty": "沒有可匯出的資料表"
     },
     "diagnostics": {
-      "title": "資料庫診斷",
       "refresh": "重新整理",
       "checkpoint": "執行 WAL 檢查點",
       "checkpoint_done": "WAL 檢查點：已寫回 {{checkpointed}} / {{log}} 頁 · 忙碌狀態：{{busy}}",
@@ -1853,7 +1851,6 @@
       "freelist": "可用頁數",
       "cache_size": "快取大小",
       "wal_autocheckpoint": "WAL 自動檢查點",
-      "objects_summary": "資料表 {{tables}} · 檢視表 {{views}} · 索引 {{indexes}} · 觸發器 {{triggers}}",
       "table_storage": "資料表統計",
       "rows": "列數",
       "indexes": "索引數",
@@ -1865,24 +1862,12 @@
       "dimension": "維度",
       "measure": "量值",
       "aggregation": "彙總方式",
-      "pin": "釘選到儀表板",
-      "pinned": "已將圖表釘選到儀表板。",
-      "pin_query_only": "只能釘選不含參數的唯讀查詢。",
       "export_svg": "匯出 SVG",
       "export_png": "匯出 PNG",
       "clear_filter": "清除篩選",
       "filtered_by": "篩選：{{column}} = {{value}}",
       "empty": "沒有可繪製的資料",
       "no_numeric": "沒有數值。請改用 COUNT 或其他量值。"
-    },
-    "dashboard": {
-      "title": "儀表板",
-      "refresh_all": "全部重新整理",
-      "empty": "釘選查詢圖表即可在此檢視。",
-      "unpin": "取消釘選",
-      "cross_filter": "交叉篩選：{{column}} = {{value}}",
-      "clear_filter": "清除篩選",
-      "cards_count": "{{count}} 張圖表"
     },
     "ddl": {
       "create_trigger": "建立觸發器",
@@ -1924,7 +1909,8 @@
       "replace_view": "取代現有檢視表",
       "select_sql": "SELECT 陳述式",
       "execute": "套用變更",
-      "unsupported": "設計工具無法保留此資料表的部分條件約束，請使用 SQL 編輯器。"
+      "unsupported": "設計工具無法保留此資料表的部分條件約束，請使用 SQL 編輯器。",
+      "drop_table": "刪除資料表"
     },
     "filter": {
       "title": "組合篩選條件",
@@ -1978,12 +1964,6 @@
       "delete": "刪除片段",
       "empty": "尚無儲存的片段",
       "required": "請輸入片段名稱和 SQL。"
-    },
-    "ai": {
-      "generate": "用 AI 產生 SQL",
-      "fix": "用 AI 修正 SQL",
-      "prompt": "描述想查詢的內容",
-      "send": "傳送給 AI"
     },
     "work": {
       "rerun_cell": "重新查詢此值",
@@ -2069,7 +2049,11 @@
       "messages": "訊息",
       "explain_plan": "查詢計畫",
       "empty_result": "執行 SQL 查詢以檢視結果。",
-      "empty_plan": "點擊「執行計畫」檢視 SQLite 查詢計畫。"
+      "empty_plan": "點擊「執行計畫」檢視 SQLite 查詢計畫。",
+      "save": "儲存",
+      "save_as": "另存新檔…",
+      "open_sql": "開啟 SQL",
+      "new": "新增查詢"
     },
     "inspector": {
       "title": "數值檢查器",
@@ -2082,7 +2066,8 @@
       "copied": "已複製儲存格內容。",
       "ddl_copied": "已複製 DDL。",
       "exported": "已匯出 SQLite 資料",
-      "downloading_remote": "正在下載 {{name}} 並於 SQLite 工作台開啟…"
+      "downloading_remote": "正在下載 {{name}} 並於 SQLite 工作台開啟…",
+      "query_saved": "已儲存 SQL 查詢"
     },
     "grid": {
       "counts": "格線",
@@ -2106,6 +2091,42 @@
       "path_is_directory": "所選路徑是資料夾，不是 SQLite 資料庫檔案。",
       "path_not_found": "檔案不存在。請選擇現有檔案或使用「新增資料庫」。",
       "invalid_sqlite_file": "所選檔案不是有效的 SQLite 3 資料庫。"
+    },
+    "ctx": {
+      "open_data": "開啟資料",
+      "open_structure": "檢視結構",
+      "open_ddl": "在查詢中開啟 DDL",
+      "select_rows": "產生 SELECT 查詢",
+      "copy_name": "複製名稱",
+      "copy_ddl": "複製 DDL",
+      "copy_value": "複製值",
+      "copy_row_json": "複製整列為 JSON",
+      "copy_row_sql": "複製整列為 INSERT SQL",
+      "filter_equal": "依此值篩選",
+      "filter_not_equal": "排除此值",
+      "jump_fk": "跳轉至 {{target}}",
+      "edit_cell": "編輯儲存格",
+      "set_null": "設為 NULL",
+      "delete_row": "刪除此列",
+      "sort_asc": "遞增排序",
+      "sort_desc": "遞減排序",
+      "clear_sort": "清除排序",
+      "hide_column": "隱藏此欄",
+      "show_all_columns": "顯示全部欄位",
+      "close_tab": "關閉",
+      "close_other_tabs": "關閉其他分頁",
+      "close_tabs_right": "關閉右側分頁"
+    },
+    "overview": {
+      "title": "資料庫概覽",
+      "db_size": "檔案大小",
+      "total_rows": "總列數",
+      "schema_objects": "結構描述物件",
+      "fragmentation": "可用空間",
+      "clean": "緊湊",
+      "engine": "引擎與 PRAGMA",
+      "no_tables": "目前資料庫尚無資料表。",
+      "integrity_check": "完整性檢查"
     }
   }
 }
