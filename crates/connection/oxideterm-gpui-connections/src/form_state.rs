@@ -442,7 +442,7 @@ pub fn toggle_remote_desktop_feature(
     }
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct NewConnectionProxyHop {
     pub shared_credential_id: Option<String>,
     pub(crate) login_credential_awaits_endpoint: bool,
@@ -942,6 +942,8 @@ pub enum TerminalLaunchOrigin {
 }
 
 pub struct NewConnectionForm {
+    #[cfg(not(target_family = "wasm"))]
+    pub batch_edit: Option<Box<crate::batch_edit::BatchEdit>>,
     pub terminal_origin: TerminalLaunchOrigin,
     #[cfg(not(target_family = "wasm"))]
     pub discovery_origin: Option<oxideterm_discovery::DiscoveryOrigin>,
@@ -951,6 +953,7 @@ pub struct NewConnectionForm {
     pub(crate) ssh_config_auth: Option<Box<oxideterm_connections::SshImportPolicy>>,
     #[cfg(not(target_family = "wasm"))]
     pub(crate) host_tool_source_node: Option<oxideterm_ssh::NodeId>,
+    pub tunnel_startup: bool,
     pub tunnel_target_host: String,
     pub tunnel_target_port: String,
     pub shared_credential_id: Option<String>,
@@ -1836,7 +1839,10 @@ impl fmt::Debug for NewConnectionForm {
 impl Default for NewConnectionForm {
     fn default() -> Self {
         Self {
+            #[cfg(not(target_family = "wasm"))]
+            batch_edit: None,
             terminal_origin: TerminalLaunchOrigin::Manual,
+            tunnel_startup: false,
             tunnel_target_host: String::new(),
             tunnel_target_port: String::new(),
             shared_credential_id: None,
@@ -2041,6 +2047,37 @@ pub(crate) fn is_container_transport(transport: NewConnectionTransport) -> bool 
 }
 
 impl NewConnectionForm {
+    pub(crate) fn toggle_ssh_channel_strategy(&mut self) {
+        if self.ssh_channel_strategy.requires_dedicated_consumers() {
+            self.ssh_channel_strategy = SshChannelStrategy::Multiplexed;
+            return;
+        }
+        self.ssh_channel_strategy = SshChannelStrategy::DedicatedPerConsumer;
+        // A batch applies this policy to each merged row. Keep independent
+        // forwarding edits intact in the draft so undoing the strategy is lossless.
+        #[cfg(not(target_family = "wasm"))]
+        if self.batch_edit.is_some() {
+            return;
+        }
+        self.agent_forwarding = false;
+        self.x11_forwarding.enabled = false;
+    }
+
+    pub(crate) fn apply_serial_ports(&mut self, ports: Vec<form_model::SerialPortInfo>) {
+        // An empty batch field can stand for several different saved devices.
+        #[cfg(not(target_family = "wasm"))]
+        let choose_default = self.batch_edit.is_none();
+        #[cfg(target_family = "wasm")]
+        let choose_default = true;
+        if choose_default
+            && self.serial_port_path.trim().is_empty()
+            && let Some(port) = ports.first()
+        {
+            self.serial_port_path.clone_from(&port.port_path);
+        }
+        self.serial_ports = ports;
+    }
+
     pub(crate) fn normalized_project_directory(&self) -> Option<String> {
         let path = self.default_project_directory.trim();
         (!path.is_empty()).then(|| path.to_owned())
@@ -2079,6 +2116,19 @@ impl NewConnectionForm {
     }
 
     pub fn unbind_credential_before_endpoint_edit(&mut self, field: NewConnectionField) {
+        // Batch drafts only express intent. Re-evaluate binding ownership on
+        // the merged endpoint, never on an intermediate empty input buffer.
+        #[cfg(not(target_family = "wasm"))]
+        if self.batch_edit.is_some()
+            && !matches!(
+                field,
+                NewConnectionField::JumpHost
+                    | NewConnectionField::JumpPort
+                    | NewConnectionField::JumpUsername
+            )
+        {
+            return;
+        }
         // A bound secret must not follow an edited endpoint without a new selection.
         match field {
             NewConnectionField::Host | NewConnectionField::Port | NewConnectionField::Username

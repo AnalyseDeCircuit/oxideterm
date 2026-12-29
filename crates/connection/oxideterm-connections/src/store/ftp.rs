@@ -203,7 +203,9 @@ impl ConnectionStore {
             let reference = profile
                 .password_keychain_id
                 .get_or_insert_with(|| format!("ftp-{}", profile.id));
-            self.keychain.store(reference, &password)?;
+            *reference = self.write_profile_secret(reference.clone(), &password, || {
+                format!("ftp-{}", Uuid::new_v4())
+            })?;
         }
         if let Some(old) = self
             .data

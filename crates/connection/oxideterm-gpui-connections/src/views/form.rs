@@ -97,6 +97,7 @@ mod ble_portable;
 mod desktop;
 mod owner;
 pub(super) use owner::FormOwner;
+mod batch;
 mod composer;
 mod field_controls;
 mod form_modal;
@@ -184,6 +185,9 @@ pub struct PluginFormEnvironment {
     pub type_id: String,
     pub title: String,
     pub subtitle: String,
+    pub batch_count: Option<usize>,
+    pub dirty: bool,
+    pub failed_target: Option<String>,
     pub editing: bool,
     pub available: bool,
     pub error: bool,

@@ -150,6 +150,7 @@ pub fn form_from_ble_profile(profile: &BleProfile, ungrouped_label: String) -> N
     form.transport = NewConnectionTransport::Ble;
     form.ble.profile_id = Some(profile.id.clone());
     form.ble.profile_name = profile.name.clone();
+    form.pre_connect_command = profile.pre_connect_command.clone().unwrap_or_default();
     form.group = profile.group.clone().unwrap_or(ungrouped_label);
     form.notes = profile.notes.clone().unwrap_or_default();
     form.icon = profile.icon.clone().unwrap_or_default();

@@ -298,7 +298,8 @@ impl ConnectionFormView {
         // Saved non-SSH profiles edit persisted assets without acquiring a
         // runtime owner. BLE joins this list so its editor hides the
         // transport selector like every other saved profile type.
-        let saved_profile_edit_mode = remote_desktop_edit_mode
+        let saved_profile_edit_mode = self.batch_mode(cx)
+            || remote_desktop_edit_mode
             || bootstrap_edit_mode
             || form.local_profile_id.is_some()
             || serial_edit_mode
@@ -389,7 +390,10 @@ impl ConnectionFormView {
             && !drill_down_mode;
         let demo_ssh = ssh_submission_mode && self.environment.browser.is_some();
         let shows_icon_field = connection_icon_field_visible(mode, drill_down_mode, form.transport);
-        let title = if local_terminal_mode {
+        let batch = self.batch_footer(cx);
+        let title = if let Some((title, _, _)) = &batch {
+            title.clone()
+        } else if local_terminal_mode {
             self.i18n
                 .t("modals.new_connection.transport_local_terminal")
         } else if drill_down_mode {
@@ -1031,7 +1035,7 @@ impl ConnectionFormView {
                                 .when(show_general_page && !demo_ssh, |content| content.child({
                                     let offer_login_credential = (form.discovery && form.shared_credential)
                                         || (self.offers_login_credentials(cx) && (form.shared_credential || !self.environment.login_credentials.is_empty()));
-                                    let local_auth_tab = (!form.shared_credential).then_some(form.auth_tab);
+                                    let local_auth_tab = (!form.shared_credential && !self.mixed("auth_tab",cx)).then_some(form.auth_tab);
                                     let selector = self.render_auth_selector(
                                         form.auth_tab,
                                         if prompt_mode {
@@ -1219,7 +1223,7 @@ impl ConnectionFormView {
                                         && !bootstrap_edit_mode
                                         && !standalone_sftp_edit_mode;
                                     let empty_password_switch = self.render_connection_switch_row(
-                                        "ssh-empty-password",
+                                        "empty_password", "ssh-empty-password",
                                         self.i18n.t("ssh.form.use_empty_password"),
                                         form.empty_password,
                                         false,
@@ -1248,7 +1252,7 @@ impl ConnectionFormView {
                                             .gap(px(18.0))
                                             .child(div().flex_1().min_w_0().child(
                                                 self.render_connection_switch_row(
-                                                    "ssh-save-password",
+                                                    "save_password", "ssh-save-password",
                                                     self.i18n.t("ssh.form.save_password"),
                                                     form.save_password,
                                                     false,
@@ -1265,7 +1269,7 @@ impl ConnectionFormView {
                                             .gap(px(2.0))
                                             .when(shows_save_checkbox, |rows| {
                                                 rows.child(self.render_connection_switch_row(
-                                                    "ssh-save-password",
+                                                    "save_password", "ssh-save-password",
                                                     self.i18n.t("ssh.form.save_password"),
                                                     form.save_password,
                                                     false,
@@ -1279,7 +1283,7 @@ impl ConnectionFormView {
                                 })
                                 .when(prompt_mode && !shared_prompt, |content| {
                                     content.child(self.render_connection_switch_row(
-                                        "ssh-save-credentials",
+                                        "save_password", "ssh-save-credentials",
                                         self.i18n.t("ssh.form.save_credentials_after_login"),
                                         form.save_password,
                                         false,
@@ -1517,7 +1521,7 @@ impl ConnectionFormView {
                                                 .gap(px(10.0))
                                                 .child(self.form_hairline())
                                                 .child(self.render_connection_switch_row(
-                                                    "ssh-kerberos",
+                                                    "gssapi_enabled", "ssh-kerberos",
                                                     self.i18n.t("ssh.form.kerberos_preferred"),
                                                     form.gssapi_enabled,
                                                     false,
@@ -1549,7 +1553,7 @@ impl ConnectionFormView {
                                                     )
                                                     .child(
                                                         self.render_connection_switch_row_with_warning(
-                                                            "kerberos-delegation-help",
+                                                            "gssapi_delegate_credentials", "kerberos-delegation-help",
                                                             "kerberos-delegation-tooltip",
                                                             "ssh.form.gssapi_delegate_credentials",
                                                             "ssh.form.gssapi_delegation_warning",
@@ -2023,7 +2027,7 @@ impl ConnectionFormView {
                         ),
                 )
                 .child({
-                    let show_test_button = self.environment.browser.is_none() && !form.discovery && !reauthentication_mode
+                    let show_test_button = batch.is_none() && self.environment.browser.is_none() && !form.discovery && !reauthentication_mode
                         && !edit_properties_mode
                         && self.connection_form_state(cx).saved_connection_prompt_action.is_none()
                         && !drill_down_mode
@@ -2095,6 +2099,8 @@ impl ConnectionFormView {
                             false,
                             cx,
                         ))
+                        .when_some(batch.clone(),|footer,(_,label,disabled)|footer.child(self.render_connection_button(label,true,ConnectionButtonAction::Save,disabled,cx)))
+                        .when(batch.is_none(),|footer|footer
                         .when(reauthentication_mode || form.discovery, |footer| {
                             footer.child(self.render_connection_button(
                                 self.i18n.t("ssh.form.connect"),
@@ -2237,7 +2243,7 @@ impl ConnectionFormView {
                                     cx,
                                 ))
                             },
-                        );
+                        ));
 
                     modal_footer(&self.tokens)
                         .flex_none()

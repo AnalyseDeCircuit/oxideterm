@@ -179,6 +179,14 @@ impl ConnectionFlowEntity {
 
 impl ConnectionFlowEntity {
     pub fn default_submit_action(&self) -> NewConnectionSubmitAction {
+        if self
+            .form
+            .form
+            .as_ref()
+            .is_some_and(|f| f.batch_edit.is_some())
+        {
+            return NewConnectionSubmitAction::Save;
+        }
         if self.form.form.as_ref().is_some_and(|form| {
             form.standalone_connection_id.is_some()
                 || form.discovery_origin.is_some()
@@ -2682,12 +2690,16 @@ pub fn prepare_ftp_form(
                 password = read_password(store, &profile)?;
             }
         }
-        let proxy = oxideterm_session_adapter::upstream_proxy_config_from_saved_policy(
-            store,
-            settings,
-            &profile.upstream_proxy,
-        )
-        .map_err(|_| i18n.t("modals.new_connection.ftp_proxy_failed"))?;
+        let proxy = if connecting {
+            oxideterm_session_adapter::upstream_proxy_config_from_saved_policy(
+                store,
+                settings,
+                &profile.upstream_proxy,
+            )
+            .map_err(|_| i18n.t("modals.new_connection.ftp_proxy_failed"))?
+        } else {
+            Default::default()
+        };
         let options = oxideterm_ftp::ConnectOptions {
             host: profile.host.clone(),
             port: profile.port,

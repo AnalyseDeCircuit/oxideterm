@@ -63,8 +63,8 @@ struct StandaloneSftpModalSnapshot {
 
 impl StandaloneSftpModalSnapshot {
     fn from_form(form: &NewConnectionForm) -> Self {
-        let remote_to_remote =
-            form.standalone_sftp_transfer_mode == StandaloneSftpTransferMode::RemoteRemote;
+        let remote_to_remote = !form.mixed("standalone_sftp_transfer_mode")
+            && form.standalone_sftp_transfer_mode == StandaloneSftpTransferMode::RemoteRemote;
         let primary_route_customized = form.proxy_command_enabled
             || !form.proxy_hops.is_empty()
             || form.upstream_proxy_policy != NewConnectionUpstreamProxyPolicy::UseGlobal;
@@ -177,7 +177,8 @@ impl ConnectionFormView {
             self.ensure_kerberos_credentials_availability(cx);
         }
         let theme = self.tokens.ui;
-        let remote_to_remote = form.transfer_mode == StandaloneSftpTransferMode::RemoteRemote;
+        let remote_to_remote = !self.mixed("standalone_sftp_transfer_mode", cx)
+            && form.transfer_mode == StandaloneSftpTransferMode::RemoteRemote;
         let modal_max_height = f32::from(window.viewport_size().height)
             * self.tokens.metrics.modal_max_viewport_height_ratio;
         let (modal_width, studio_height) = composer::studio_modal_size(
@@ -208,7 +209,10 @@ impl ConnectionFormView {
                     .parse::<u64>()
                     .is_ok_and(|seconds| seconds > 0));
         let primary_disabled = form.pending || !primary_complete || !secondary_complete;
-        let title = if form.profile_id.is_some() {
+        let batch = self.batch_footer(cx);
+        let title = if let Some((title, _, _)) = &batch {
+            title.clone()
+        } else if form.profile_id.is_some() {
             self.i18n.t("sessionManager.edit_properties.title")
         } else {
             self.i18n.t("sftp.standalone.form_title")
@@ -337,7 +341,7 @@ impl ConnectionFormView {
                 .child(self.form_hairline())
                 .child(self.render_connection_notes_fields(&form.notes, cx))
                 .into_any_element(),
-            _ => self.render_standalone_sftp_basic_page(&form, studio_layout, cx),
+            _ => self.render_standalone_sftp_basic_page(&form, studio_layout, remote_to_remote, cx),
         };
 
         let fields_scroll = self.selectable_text_scroll_handle("standalone-sftp-form-scroll");
@@ -444,7 +448,16 @@ impl ConnectionFormView {
                                     )
                                 })
                         })
-                        .when(form.profile_id.is_some(), |footer| {
+                        .when_some(batch.clone(), |footer, (_, label, disabled)| {
+                            footer.child(self.render_connection_button(
+                                label,
+                                true,
+                                ConnectionButtonAction::Save,
+                                disabled,
+                                cx,
+                            ))
+                        })
+                        .when(form.profile_id.is_some() && batch.is_none(), |footer| {
                             footer.child(self.render_connection_button(
                                 self.i18n.t("sessionManager.edit_properties.save"),
                                 true,
@@ -501,9 +514,9 @@ impl ConnectionFormView {
         &self,
         form: &StandaloneSftpModalSnapshot,
         layout: composer::StudioLayoutMetrics,
+        remote_to_remote: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let remote_to_remote = form.transfer_mode == StandaloneSftpTransferMode::RemoteRemote;
         let total_hops = form.proxy_hops_len
             + if remote_to_remote {
                 form.secondary_proxy_hops_len
@@ -741,13 +754,14 @@ impl ConnectionFormView {
                 self.render_sunken_segmented_tab(
                     SharedString::from(format!("standalone-sftp-mode-{mode:?}")),
                     self.i18n.t(label),
-                    mode == selected,
+                    !self.mixed("standalone_sftp_transfer_mode", cx) && mode == selected,
                 )
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _event, _window, cx| {
                         this.update_connection_form_state(cx, |state| {
                             if let Some(form) = state.form.as_mut() {
+                                form.assign("standalone_sftp_transfer_mode");
                                 form.set_standalone_sftp_transfer_mode(mode);
                                 form.error = None;
                             }
@@ -767,6 +781,7 @@ impl ConnectionFormView {
                 self.i18n.t("sftp.standalone.transfer_mode"),
                 self.render_sunken_segmented_track().children(tabs),
             ))
+            .children(self.batch_reset("standalone_sftp_transfer_mode", false, cx))
             .child(self.render_connection_hint(self.i18n.t(match selected {
                 StandaloneSftpTransferMode::LocalRemote => "sftp.standalone.mode_local_remote_hint",
                 StandaloneSftpTransferMode::RemoteRemote => {

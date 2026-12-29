@@ -24,8 +24,12 @@ pub struct LoginEditor {
     pub credentials: Vec<Credential>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct LoginDraft {
+    // An edit or reorder keeps the original step; adding a replacement does not.
+    pub(crate) batch_original: bool,
+    // The mapping travels with the step on reordering, never with its list index.
+    pub(crate) batch_credentials: std::collections::BTreeMap<String, String>,
     step: LoginStep,
     original_literal: Option<std::sync::Arc<Zeroizing<String>>>,
     pub lookback: String,
@@ -41,6 +45,8 @@ impl From<LoginStep> for LoginDraft {
             // Editing the host or reordering steps must not reinterpret a saved literal reply.
             original_literal: (!step.template && LoginPattern::has_variables(&step.text))
                 .then(|| std::sync::Arc::new(Zeroizing::new(step.text.clone()))),
+            batch_original: false,
+            batch_credentials: Default::default(),
             lookback: history.lines.to_string(),
             history,
             check_history,
@@ -154,6 +160,14 @@ impl LoginEditor {
         &mut self.steps[self.selected]
     }
 
+    pub(crate) fn is_empty_draft(&self) -> bool {
+        !self.enabled
+            && self.steps.len() == 1
+            && !self.current().check_history
+            && self.current().expect.is_empty()
+            && self.current().text.is_empty()
+    }
+
     pub fn save(&self, i18n: &I18n) -> Result<(LoginActions, Option<String>), String> {
         // The text field is for menu choices, never a password store. Also
         // validate disabled drafts so toggling off cannot persist a password.
@@ -164,12 +178,7 @@ impl LoginEditor {
         }) {
             return Err(i18n.t("ssh.login_actions.credential_hint"));
         }
-        if !self.enabled
-            && self.steps.len() == 1
-            && !self.current().check_history
-            && self.current().expect.is_empty()
-            && self.current().text.is_empty()
-        {
+        if self.is_empty_draft() {
             return Ok((LoginActions::default(), None));
         }
         let timeout_secs = self

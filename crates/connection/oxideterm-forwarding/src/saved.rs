@@ -450,6 +450,56 @@ impl SavedForwardStore {
         })
     }
 
+    /// Apply only explicitly edited metadata. Running rules and their
+    /// owner remain untouched, just like a single catalog profile edit.
+    pub fn edit_tunnel_profiles(
+        &self,
+        originals: &[PersistedForward],
+        name: Option<&str>,
+        group: Option<Option<&str>>,
+        startup: Option<bool>,
+    ) -> Result<(), SavedForwardError> {
+        self.commit_update_if(|data| {
+            let mut changed = false;
+            for old in originals {
+                let missing = || SavedForwardError::NotFound(old.id.clone());
+                let before = old.tunnel.as_ref().ok_or_else(missing)?;
+                let row = data
+                    .forwards
+                    .iter_mut()
+                    .find(|p| p.id == old.id)
+                    .ok_or_else(missing)?;
+                let current = row.tunnel.as_mut().ok_or_else(missing)?;
+                if row.owner_connection_id != old.owner_connection_id
+                    || row.rule != old.rule
+                    || name.is_some() && current.name != before.name
+                    || group.is_some() && current.group != before.group
+                    || startup.is_some() && current.connect_on_startup != before.connect_on_startup
+                {
+                    return Err(SavedForwardError::InvalidSnapshot {
+                        message: old.id.clone(),
+                    });
+                }
+                let mut next = current.clone();
+                if let Some(name) = name {
+                    next.name = name.to_owned();
+                }
+                if let Some(group) = group {
+                    next.group = group.map(str::to_owned);
+                }
+                if let Some(startup) = startup {
+                    next.connect_on_startup = startup;
+                }
+                if *current != next {
+                    *current = next;
+                    row.mark_updated();
+                    changed = true;
+                }
+            }
+            Ok(((), changed))
+        })
+    }
+
     pub fn update_tunnel_groups(
         &self,
         groups: &[(String, Option<String>)],
@@ -1316,6 +1366,60 @@ mod tests {
             sample_rule(id, port),
             false,
         )
+    }
+
+    #[test]
+    fn batch_edit_tunnels_rebases_only_metadata_and_never_publishes_partial_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tunnels.json");
+        let store = SavedForwardStore::load(&path).unwrap();
+        for (id, port) in [("first", 1001), ("second", 1002)] {
+            let mut row = persisted_forward(id, "session", Some("owner"), port);
+            row.tunnel = Some(SshTunnelProfile {
+                name: id.into(),
+                group: None,
+                connect_on_startup: false,
+            });
+            store.persist_forward(row).unwrap();
+        }
+        let initial = store.load_saved_tunnels();
+        assert_eq!(initial.len(), 2);
+        store
+            .update_tunnel_groups(&[("second".into(), Some("other".into()))])
+            .unwrap();
+        let bytes = fs::read(&path).unwrap();
+        assert!(
+            store
+                .edit_tunnel_profiles(&initial, None, Some(Some("overwrite")), None)
+                .is_err()
+        );
+        inject_atomic_replace_failure();
+        assert!(matches!(
+            store.edit_tunnel_profiles(&initial, None, None, Some(true)),
+            Err(SavedForwardError::Io(_))
+        ));
+        assert_eq!(bytes, fs::read(&path).unwrap());
+        assert!(
+            store.load_saved_tunnels().iter().all(|r| !r
+                .tunnel
+                .as_ref()
+                .unwrap()
+                .connect_on_startup)
+        );
+        store
+            .edit_tunnel_profiles(&initial, None, None, Some(true))
+            .unwrap();
+        let saved = SavedForwardStore::load(&path).unwrap().load_saved_tunnels();
+        for original in initial {
+            let row = saved.iter().find(|row| row.id == original.id).unwrap();
+            assert_eq!(row.rule, original.rule);
+            let profile = row.tunnel.as_ref().unwrap();
+            assert!(profile.connect_on_startup);
+            assert_eq!(
+                profile.group.as_deref(),
+                (row.id == "second").then_some("other")
+            );
+        }
     }
 
     #[test]

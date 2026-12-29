@@ -90,6 +90,28 @@ impl WorkspaceApp {
             .unwrap_or_default()
     }
 
+    pub(in crate::workspace) fn edit_tunnel_selection(
+        &mut self,
+        targets: Vec<oxideterm_gpui_connections::session_manager::SessionManagerOpenTarget>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(oxideterm_gpui_connections::session_manager::SessionManagerOpenTarget::Tunnel(id)) =
+            targets.first().cloned()
+        else {
+            return;
+        };
+        let Some(draft) = oxideterm_gpui_connections::batch_edit::open_tunnels(
+            &self.connection_store,
+            targets,
+            self.saved_ssh_tunnels(),
+        ) else {
+            return;
+        };
+        self.open_ssh_tunnel_form(Some(&id), window, cx);
+        self.update_connection_form_state(cx, |state| state.replace_with_new_form(draft));
+    }
+
     pub(in crate::workspace) fn open_ssh_tunnel_form(
         &mut self,
         id: Option<&str>,
@@ -169,6 +191,34 @@ impl WorkspaceApp {
         let Some(draft) = self.connection_form_state(cx).form.as_ref() else {
             return;
         };
+        if draft.batch_edit.is_some() {
+            let result = self
+                .forwarding_service
+                .registry()
+                .saved_store()
+                .ok_or_else(|| self.i18n.t("ssh_tunnel.save_failed"))
+                .and_then(|store| {
+                    oxideterm_gpui_connections::batch_edit::save_tunnels(
+                        draft,
+                        &store,
+                        &self.connection_store,
+                        &self.i18n,
+                    )
+                });
+            match result {
+                Ok(()) => {
+                    self.close_ssh_tunnel_form(window, cx);
+                    self.queue_cloud_sync_dirty_refresh(cx);
+                }
+                Err(error) => self.update_connection_form_state(cx, |state| {
+                    if let Some(form) = state.form.as_mut() {
+                        form.error = Some(error);
+                    }
+                }),
+            }
+            cx.notify();
+            return;
+        }
         let name = draft.name.trim().to_string();
         let group = if self.connection_form_group_is_ungrouped(&draft.group) {
             String::new()

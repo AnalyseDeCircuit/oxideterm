@@ -6,6 +6,8 @@
 #[cfg(not(target_family = "wasm"))]
 pub mod active_sessions;
 #[cfg(not(target_family = "wasm"))]
+pub mod batch_edit;
+#[cfg(not(target_family = "wasm"))]
 pub mod ble;
 #[cfg(not(target_family = "wasm"))]
 pub mod configuration;

@@ -150,6 +150,106 @@ fn studio_switches_protocols_without_replaying_the_backdrop_or_dialog(
 }
 
 #[gpui::test]
+fn batch_edit_appearance_clears_and_restores_mixed_and_shared_values(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::form_state::ConnectionFormDrawer;
+    use crate::session_manager::SessionManagerOpenTarget::Telnet;
+    use crate::views::{PortableConnectionFormEnvironment, PortableConnectionFormView};
+    use oxideterm_connections::{ConnectionStore, TelnetProfile};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("catalog.json");
+    let profiles = [
+        ("a", "server", "#112233", "#667788"),
+        ("b", "terminal", "#445566", "#99aabb"),
+        ("c", "server", "#112233", "#667788"),
+    ]
+    .map(|(id, icon, color, background)| {
+        let mut row = TelnetProfile::new(id, "host.test", 23);
+        row.id = id.into();
+        row.icon = Some(icon.into());
+        row.color = Some(color.into());
+        row.icon_background_color = Some(background.into());
+        row
+    });
+    std::fs::write(
+        &path,
+        serde_json::json!({"connections":[], "telnet_profiles":profiles}).to_string(),
+    )
+    .unwrap();
+    let store = ConnectionStore::load_read_only(&path).unwrap();
+    for (other, mixed) in [("b", true), ("c", false)] {
+        let (view, window) = cx.add_window_view(|_, cx| {
+            let mut tokens = oxideterm_theme::default_tokens();
+            tokens.apply_motion(oxideterm_theme::UiMotionProfile::Off);
+            let i18n = I18n::new(Locale::En);
+            let mut form = crate::batch_edit::open(
+                &store,
+                vec![Telnet("a".into()), Telnet(other.into())],
+                &i18n,
+            )
+            .unwrap();
+            form.active_drawer = Some(ConnectionFormDrawer::Notes);
+            let env =
+                PortableConnectionFormEnvironment::new(ConnectionsEnvironment { tokens, i18n });
+            PortableConnectionFormView::from_form(form, env, cx)
+        });
+        window.simulate_resize(gpui::size(px(1280.), px(1000.)));
+        let original = if mixed {
+            ["", "", ""]
+        } else {
+            ["server", "#112233", "#667788"]
+        };
+        let check_values = |form: &crate::form_state::NewConnectionForm, expected: [&str; 3]| {
+            assert_eq!(
+                [
+                    form.icon.as_str(),
+                    form.color.as_str(),
+                    form.icon_background_color.as_str()
+                ],
+                expected
+            );
+        };
+        view.read_with(window, |view, app| {
+            check_values(view.form(app).unwrap(), original)
+        });
+        for (index, (key, clear, undo)) in [
+            ("icon", "appearance-default-icon", "batch-reset-icon"),
+            ("color", "appearance-clear-color", "batch-reset-color"),
+            (
+                "icon_background_color",
+                "appearance-clear-icon_background_color",
+                "batch-reset-icon_background_color",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for (action, clearing) in [(clear, true), (undo, false)] {
+                window.update(|w, app| w.draw(app).clear(app));
+                let bounds = window
+                    .debug_bounds(action)
+                    .unwrap_or_else(|| panic!("missing {action}"));
+                window.simulate_click(bounds.center(), gpui::Modifiers::default());
+                view.read_with(window, |view, app| {
+                    let form = view.form(app).unwrap();
+                    let mut expected = original;
+                    if clearing {
+                        expected[index] = "";
+                    }
+                    check_values(form, expected);
+                    assert_eq!(form.mixed(key), mixed && !clearing, "{action}");
+                    let edits = form.batch_changes();
+                    assert_eq!(edits.len(), usize::from(clearing), "{action}");
+                    assert_eq!(edits.contains(key), clearing, "{action}");
+                });
+            }
+        }
+    }
+}
+
+#[gpui::test]
 fn portable_catalog_duplicate_submits_a_new_ssh_profile_without_connecting(
     cx: &mut gpui::TestAppContext,
 ) {

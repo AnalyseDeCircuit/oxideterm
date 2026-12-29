@@ -119,9 +119,16 @@ pub struct PluginConnections {
 
 #[derive(Clone)]
 pub struct PluginConnectionForm {
+    pub batch: Option<Arc<PluginBatch>>,
+    pub failed_target: Option<String>,
     pub profile: PluginConnectionProfile,
     pub definition: Option<plugin_host::NativePluginConnectionDef>,
     pub error: bool,
+}
+
+pub struct PluginBatch {
+    pub originals: Vec<PluginConnectionProfile>,
+    pub mixed: std::collections::BTreeSet<String>,
 }
 
 pub struct PluginConnectionSession {

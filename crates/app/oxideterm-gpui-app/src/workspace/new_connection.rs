@@ -23,9 +23,11 @@ use oxideterm_gpui_connections::views::{
 use super::{WorkspaceApp, ime::WorkspaceImeTarget, selectable_text::selectable_text_id};
 
 pub(super) use entity::{ConnectionFlowEvent, NativeProxyConnectRun};
+#[cfg(test)]
+pub(super) use form_state::NewConnectionTransport;
 pub(super) use form_state::{
     CONNECTION_NOTES_LINE_HEIGHT, CONNECTION_NOTES_VERTICAL_PADDING, NewConnectionField,
-    NewConnectionForm, NewConnectionSelect, NewConnectionTransport, SavedConnectionPromptAction,
+    NewConnectionForm, NewConnectionSelect, SavedConnectionPromptAction,
     terminal_serial_flow_from_profile, terminal_serial_parity_from_profile,
     terminal_serial_runtime_options_from_ble_profile, terminal_serial_runtime_options_from_profile,
     terminal_telnet_line_endings_from_profile,
@@ -560,7 +562,7 @@ impl WorkspaceApp {
                 self.close_plugin_connection_modal(window, cx);
             }
             ConnectionsWindowRequest::SavePluginForm { connect } => {
-                self.save_plugin_connection_form(connect, window, cx);
+                self.save_plugin_connection_form(connect, false, window, cx);
             }
             ConnectionsWindowRequest::OpenMoshPlugin => self.open_mosh_plugin(window, cx),
             ConnectionsWindowRequest::OpenEtPlugin => self.open_et_plugin(window, cx),
@@ -614,6 +616,9 @@ impl WorkspaceApp {
                 PluginFormEnvironment {
                     plugin_id: form.profile.plugin_id.clone(),
                     type_id: form.profile.type_id.clone(),
+                    batch_count: form.batch.as_ref().map(|batch| batch.originals.len()),
+                    dirty: form.batch.is_none() || plugins.batch_dirty(),
+                    failed_target: form.failed_target.clone(),
                     title: form
                         .definition
                         .as_ref()

@@ -385,6 +385,24 @@ impl CatalogView {
                             ))
                         },
                     )
+                    .when(cfg!(not(target_family = "wasm")), |row| {
+                        row.child(self.render_batch_action_button(
+                            LucideIcon::Pencil,
+                            self.i18n.t("sessionManager.batch.edit"),
+                            ButtonVariant::Ghost,
+                            self.environment.edit_targets.is_none(),
+                            cx.listener(|this, _event, window, cx| {
+                                if let Some(targets) = this.environment.edit_targets.clone() {
+                                    this.action(
+                                        CatalogAction::EditSelected((*targets).clone()),
+                                        Some(window),
+                                        cx,
+                                    );
+                                }
+                                cx.stop_propagation();
+                            }),
+                        ))
+                    })
                     .child(select_anchor_probe(
                         SelectAnchorId::SessionManagerBatchMove,
                         self.render_batch_action_button(
@@ -1021,6 +1039,35 @@ impl CatalogView {
                     .flex()
                     .items_center()
                     .gap(px(2.0))
+                    .when(cfg!(not(target_family = "wasm")), |row| {
+                        row.child(self.workspace_tooltip_icon_button(
+                            LucideIcon::Pencil,
+                            14.0,
+                            rgb(if self.environment.edit_targets.is_some() {
+                                theme.text
+                            } else {
+                                theme.text_muted
+                            }),
+                            IconButtonOptions {
+                                disabled: self.environment.edit_targets.is_none(),
+                                ..IconButtonOptions::opaque_toolbar(24.0, ButtonRadius::Sm)
+                            },
+                            self.i18n.t("sessionManager.batch.edit"),
+                            "sidebar-batch-edit",
+                            true,
+                            cx.listener(|this, _event, window, cx| {
+                                if let Some(targets) = this.environment.edit_targets.clone() {
+                                    this.action(
+                                        CatalogAction::EditSelected((*targets).clone()),
+                                        Some(window),
+                                        cx,
+                                    );
+                                }
+                                cx.stop_propagation();
+                            }),
+                            cx.entity(),
+                        ))
+                    })
                     .child(move_button)
                     .child(delete_button)
                     .child(done_button),

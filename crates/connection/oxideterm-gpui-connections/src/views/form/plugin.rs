@@ -27,6 +27,13 @@ impl ConnectionFormView {
             shows_transport_selector,
         );
         let available = form.available;
+        let can_connect = available && form.batch_count.is_none();
+        let dirty = form.dirty;
+        let counted = |key: &str, fallback: String| {
+            form.batch_count
+                .map(|count| self.i18n.t(key).replace("{{count}}", &count.to_string()))
+                .unwrap_or(fallback)
+        };
         let mut body = div()
             .w_full()
             .min_w_0()
@@ -44,16 +51,18 @@ impl ConnectionFormView {
                 ));
         }
         if form.error {
-            body = body.child(
-                self.render_prompt_feedback_box(self.i18n.t("plugin.connections.failed"), false),
-            );
+            let mut message = self.i18n.t("plugin.connections.failed");
+            if let Some(target) = &form.failed_target {
+                message = format!("{target} · {message}");
+            }
+            body = body.child(self.render_prompt_feedback_box(message, false));
         }
 
         let scroll = self.selectable_text_scroll_handle("plugin-connection-form-scroll");
         let dialog = self
             .studio_dialog(modal_width, Some(studio_height), modal_max_height)
             .child(self.render_studio_top_chrome(
-                form.title.clone(),
+                counted("sessionManager.batch.edit_title", form.title.clone()),
                 Some(form.subtitle.clone()),
                 shows_transport_selector,
                 false,
@@ -113,9 +122,13 @@ impl ConnectionFormView {
                     .child(
                         button_with(
                             &self.tokens,
-                            self.i18n.t("plugin.connections.save"),
+                            counted(
+                                "sessionManager.batch.save",
+                                self.i18n.t("plugin.connections.save"),
+                            ),
                             ButtonOptions {
-                                variant: if available {
+                                disabled: !dirty,
+                                variant: if can_connect {
                                     ButtonVariant::Outline
                                 } else {
                                     ButtonVariant::Default
@@ -125,17 +138,20 @@ impl ConnectionFormView {
                         )
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(|this, _, window, cx| {
+                            cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                if !dirty {
+                                    return;
+                                }
                                 this.request(
                                     FormAction::SavePluginForm { connect: false },
                                     Some(window),
                                     cx,
                                 );
-                                cx.stop_propagation();
                             }),
                         ),
                     )
-                    .when(available, |footer| {
+                    .when(can_connect, |footer| {
                         footer.child(
                             button_with(
                                 &self.tokens,

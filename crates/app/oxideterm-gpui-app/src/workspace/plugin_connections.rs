@@ -52,6 +52,35 @@ impl WorkspaceApp {
         cx.notify();
     }
 
+    pub(in crate::workspace) fn edit_plugin_selection(
+        &mut self,
+        targets: Vec<oxideterm_gpui_connections::session_manager::SessionManagerOpenTarget>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use oxideterm_gpui_connections::session_manager::SessionManagerOpenTarget::Plugin;
+        let Some(ids) = targets
+            .into_iter()
+            .map(|t| if let Plugin(id) = t { Some(id) } else { None })
+            .collect::<Option<Vec<_>>>()
+        else {
+            return;
+        };
+        let Some(first) = ids.first() else { return };
+        self.edit_plugin_connection(first, window, cx);
+        let opened = self.plugin_entity.update(cx, |plugins, _| {
+            plugins.connections.form.as_mut().is_some_and(|form| {
+                &form.profile.id == first && form.begin_batch(&self.connection_store, &ids)
+            })
+        });
+        if !opened {
+            self.close_plugin_connection_modal(window, cx);
+        } else {
+            self.connections.notify_form_input(cx);
+            cx.notify();
+        }
+    }
+
     pub(in crate::workspace) fn edit_plugin_connection(
         &mut self,
         id: &str,
@@ -102,14 +131,87 @@ impl WorkspaceApp {
     ) {
         self.update_plugin_ui_state(cx, |ui| ui.set_context_value(context, value));
         self.connections.notify_form_input(cx);
+        cx.notify();
     }
 
     pub(in crate::workspace) fn save_plugin_connection_form(
         &mut self,
         connect: bool,
+        confirmed: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(batch) = self
+            .plugin_entity
+            .read(cx)
+            .connections
+            .form
+            .as_ref()
+            .and_then(|f| f.batch.clone())
+        {
+            match self
+                .plugin_entity
+                .read(cx)
+                .save_plugin_batch(&mut self.connection_store, confirmed)
+            {
+                Ok(Some(edit)) => {
+                    self.close_plugin_connection_modal(window, cx);
+                    if edit != oxideterm_connections::ProfileEdit::Unchanged {
+                        self.queue_cloud_sync_dirty_refresh(cx);
+                    }
+                    if edit == oxideterm_connections::ProfileEdit::DirectorySyncFailed {
+                        self.push_command_palette_toast(
+                            self.i18n.t("sessionManager.batch.sync_warning"),
+                            None,
+                            TerminalNoticeVariant::Warning,
+                            cx,
+                        );
+                    }
+                }
+                Ok(None) => {
+                    let title = self.i18n.t("sessionManager.batch.confirm");
+                    let details = self.i18n.t("sessionManager.batch.remove_credential");
+                    let cancel = self.i18n.t("common.actions.cancel");
+                    let save = self.i18n.t("sessionManager.edit_properties.save");
+                    let prompt = window.prompt(
+                        gpui::PromptLevel::Warning,
+                        &title,
+                        Some(&details),
+                        &[cancel.as_str(), save.as_str()],
+                        cx,
+                    );
+                    cx.spawn_in(window, async move |workspace, cx| {
+                        if let Ok(1) = prompt.await {
+                            let _ = workspace.update_in(cx, |this, window, cx| {
+                                if this
+                                    .plugin_entity
+                                    .read(cx)
+                                    .connections
+                                    .form
+                                    .as_ref()
+                                    .and_then(|f| f.batch.as_ref())
+                                    .is_some_and(|b| std::sync::Arc::ptr_eq(b, &batch))
+                                {
+                                    this.save_plugin_connection_form(false, true, window, cx);
+                                }
+                            });
+                        }
+                    })
+                    .detach();
+                }
+                Err(name) => {
+                    self.plugin_entity.update(cx, |plugins, _| {
+                        if let Some(f) = plugins.connections.form.as_mut() {
+                            f.error = true;
+                            f.failed_target = Some(name);
+                        }
+                    });
+                }
+            }
+            self.connections.notify_form_input(cx);
+            cx.notify();
+            return;
+        }
         let Some((profile, secrets)) = self.plugin_entity.read(cx).connection_draft() else {
             return;
         };

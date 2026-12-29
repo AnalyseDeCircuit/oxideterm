@@ -71,9 +71,15 @@ pub struct PluginTextArea {
 
 impl gpui::EventEmitter<TextAreaChanged> for PluginTextArea {}
 
+impl Focusable for PluginTextArea {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.editor.read(cx).focus_handle(cx)
+    }
+}
+
 impl PluginTextArea {
     pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
-        self.editor.read(cx).focus_handle(cx).is_focused(window)
+        self.focus_handle(cx).is_focused(window)
     }
     pub fn new(
         control: &plugin_host::NativePluginDeclarativeUiControl,

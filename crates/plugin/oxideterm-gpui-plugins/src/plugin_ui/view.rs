@@ -241,7 +241,7 @@ impl ControlPanel {
         let style = ControlStyle {
             tokens: self.tokens,
         };
-        match control.kind.as_str() {
+        let element = match control.kind.as_str() {
             "textarea" | "codeEditor" | "code-editor" => self.render_native_plugin_text_area(
                 native_plugin_ui_control_context(
                     plugin_id,
@@ -437,7 +437,126 @@ impl ControlPanel {
                 style.render_native_plugin_key_value_control(control, layout.in_horizontal)
             }
             _ => self.render_native_plugin_text_block_control(control, false, cx),
+        };
+        if surface_kind != "connectionForm"
+            || !matches!(
+                control.kind.as_str(),
+                "text"
+                    | "number"
+                    | "password"
+                    | "textarea"
+                    | "checkbox"
+                    | "select"
+                    | "codeEditor"
+                    | "code-editor"
+                    | "searchBar"
+                    | "search-bar"
+                    | "switch"
+                    | "radioGroup"
+                    | "radio-group"
+                    | "segmentedControl"
+                    | "segmented-control"
+                    | "slider"
+            )
+        {
+            return element;
         }
+        let Some(batch) = self
+            .plugin_entity
+            .read(cx)
+            .connections
+            .form
+            .as_ref()
+            .and_then(|f| f.batch.as_ref())
+        else {
+            return element;
+        };
+        let context = native_plugin_ui_control_context(
+            plugin_id,
+            surface_kind,
+            surface_id,
+            section_id,
+            control,
+        );
+        let key = native_plugin_ui_control_key(&context);
+        let changed = self.plugin_ui_state(cx).connection_changed(key);
+        let clear = !control.disabled
+            && matches!(
+                control.kind.as_str(),
+                "text" | "textarea" | "codeEditor" | "code-editor" | "searchBar" | "search-bar"
+            )
+            && batch
+                .mixed
+                .contains(&format!("{section_id}/{}", context.control_id))
+            && !changed;
+        if !control.disabled
+            && matches!(
+                control.kind.as_str(),
+                "text"
+                    | "password"
+                    | "number"
+                    | "searchBar"
+                    | "search-bar"
+                    | "textarea"
+                    | "codeEditor"
+                    | "code-editor"
+            )
+        {
+            self.plugin_entity.update(cx, |plugins, cx| {
+                plugins
+                    .ui_state_mut()
+                    .batch_field_stop(key, render_generation, cx);
+            });
+        }
+        if !changed && !clear {
+            return element;
+        }
+        let focus = self.plugin_entity.update(cx, |plugins, cx| {
+            plugins
+                .ui_state_mut()
+                .batch_action_handle(key, render_generation, cx)
+        });
+        let label = self
+            .i18n
+            .t(if clear {
+                "sessionManager.batch.clear_field"
+            } else {
+                "sessionManager.batch.undo_field"
+            })
+            .replace(
+                "{{field}}",
+                &native_plugin_control_label(control, &context.control_id),
+            );
+        let tokens = self.tokens;
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(div().flex_1().min_w_0().child(element))
+            .child(
+                div()
+                    .id(("batch-field-action", key))
+                    .track_focus(&focus)
+                    .tab_stop(true)
+                    .role(gpui::Role::Button)
+                    .aria_label(label.clone())
+                    .tooltip(move |_, cx| {
+                        oxideterm_gpui_ui::tooltip::tooltip_view(tokens, label.clone(), None, cx)
+                    })
+                    .focus_visible(|style| {
+                        style.shadow(oxideterm_gpui_ui::button::tauri_focus_visible_ring(&tokens))
+                    })
+                    .cursor_pointer()
+                    .text_color(rgb(self.tokens.ui.accent))
+                    .child(if clear { "×" } else { "↶" })
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.update_plugin_ui_state(cx, |ui| ui.activate_batch_action(key));
+                        this.host.refresh(cx);
+                        cx.stop_propagation();
+                    })),
+            )
+            .into_any_element()
     }
 
     fn render_native_plugin_text_area(
@@ -577,6 +696,18 @@ impl ControlPanel {
             button.into_any_element()
         }
     }
+    fn sync_choice(
+        &self,
+        context: NativePluginUiControlContext,
+        control: &plugin_host::NativePluginDeclarativeUiControl,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) -> (u64, Option<serde_json::Value>) {
+        self.plugin_entity.update(cx, |plugins, _| {
+            plugins.sync_choice(context, control, generation)
+        })
+    }
+
     fn render_native_plugin_checkbox_control(
         &self,
         plugin_id: &str,
@@ -594,20 +725,23 @@ impl ControlPanel {
             section_id,
             control,
         );
-        let (key, checked) = self.update_plugin_ui_state(cx, |ui| {
-            let key = ui.sync_control(context, control, render_generation);
-            let checked = ui
-                .value(key)
-                .as_ref()
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false);
-            (key, checked)
-        });
-        let checkbox = oxideterm_gpui_ui::checkbox_with(
+        let (key, value) = self.sync_choice(context, control, render_generation, cx);
+        let mixed = value.is_none();
+        let checked = value
+            .as_ref()
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        let checkbox = oxideterm_gpui_ui::checkbox_with_state(
             &self.tokens,
             format!("plugin-checkbox-{key:?}"),
             native_plugin_control_label(control, ""),
-            checked,
+            if mixed {
+                oxideterm_gpui_ui::CheckboxState::Indeterminate
+            } else if checked {
+                oxideterm_gpui_ui::CheckboxState::Checked
+            } else {
+                oxideterm_gpui_ui::CheckboxState::Unchecked
+            },
             oxideterm_gpui_ui::CheckboxOptions {
                 focused: false,
                 disabled: control.disabled,
@@ -649,22 +783,33 @@ impl ControlPanel {
             section_id,
             control,
         );
-        let (key, checked) = self.update_plugin_ui_state(cx, |ui| {
-            let key = ui.sync_control(context, control, render_generation);
-            let checked = ui
-                .value(key)
-                .as_ref()
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false);
-            (key, checked)
-        });
-        let toggle = oxideterm_gpui_ui::switch::switch_with(
-            &self.tokens,
-            format!("plugin-switch-{key:?}"),
-            native_plugin_control_label(control, ""),
-            checked,
-            oxideterm_gpui_ui::switch::SwitchOptions::default().disabled(control.disabled),
-        );
+        let (key, value) = self.sync_choice(context, control, render_generation, cx);
+        let checked = value
+            .as_ref()
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        let id = format!("plugin-switch-{key:?}");
+        let label = native_plugin_control_label(control, "");
+        let toggle = if value.is_none() {
+            oxideterm_gpui_ui::checkbox_with_state(
+                &self.tokens,
+                id,
+                label,
+                oxideterm_gpui_ui::CheckboxState::Indeterminate,
+                oxideterm_gpui_ui::CheckboxOptions {
+                    focused: false,
+                    disabled: control.disabled,
+                },
+            )
+        } else {
+            oxideterm_gpui_ui::switch::switch_with(
+                &self.tokens,
+                id,
+                label,
+                checked,
+                oxideterm_gpui_ui::switch::SwitchOptions::default().disabled(control.disabled),
+            )
+        };
         let toggle = if control.disabled {
             toggle.into_any_element()
         } else {
@@ -971,19 +1116,13 @@ impl ControlPanel {
             section_id,
             control,
         );
-        let (key, value, open) = self.update_plugin_ui_state(cx, |ui| {
-            let key = ui.sync_control(context, control, render_generation);
-            (
-                key,
-                ui.value(key).unwrap_or(serde_json::Value::Null),
-                ui.open_select == Some(key),
-            )
-        });
+        let (key, value) = self.sync_choice(context, control, render_generation, cx);
+        let open = self.plugin_ui_state(cx).open_select == Some(key);
         let options = control.options.clone().unwrap_or_default();
         let effectively_disabled = control.disabled || options.is_empty();
         let selected_label = options
             .iter()
-            .find(|option| option.value == value)
+            .find(|option| Some(&option.value) == value.as_ref())
             .map(|option| option.label.clone());
         let trigger = oxideterm_gpui_ui::select::select_trigger_with_focus_visible(
             &self.tokens,
@@ -1049,10 +1188,7 @@ impl ControlPanel {
             section_id,
             control,
         );
-        let (key, value) = self.update_plugin_ui_state(cx, |ui| {
-            let key = ui.sync_control(context, control, render_generation);
-            (key, ui.value(key).unwrap_or(serde_json::Value::Null))
-        });
+        let (key, value) = self.sync_choice(context, control, render_generation, cx);
         let mut group = oxideterm_gpui_ui::radio_group::radio_group(&self.tokens);
         for (option_idx, option) in control
             .options
@@ -1061,7 +1197,7 @@ impl ControlPanel {
             .into_iter()
             .enumerate()
         {
-            let selected = option.value == value;
+            let selected = value.as_ref() == Some(&option.value);
             let option_value = option.value.clone();
             let row = div()
                 .flex()
@@ -1108,22 +1244,21 @@ impl ControlPanel {
             section_id,
             control,
         );
-        let (key, value) = self.update_plugin_ui_state(cx, |ui| {
-            let key = ui.sync_control(context, control, render_generation);
-            (key, ui.value(key).unwrap_or(serde_json::Value::Null))
-        });
+        let (key, value) = self.sync_choice(context, control, render_generation, cx);
         let options = control.options.clone().unwrap_or_default();
-        let active_index = options
-            .iter()
-            .position(|option| option.value == value)
-            .unwrap_or(0);
+        let active_index = value.as_ref().map(|value| {
+            options
+                .iter()
+                .position(|option| &option.value == value)
+                .unwrap_or(0)
+        });
         let mut items = Vec::with_capacity(options.len());
         for (index, option) in options.into_iter().enumerate() {
             let option_value = option.value.clone();
             let item = oxideterm_gpui_ui::segmented_control_item(
                 &self.tokens,
                 option.label,
-                index == active_index,
+                Some(index) == active_index,
             );
             let item = if control.disabled {
                 item.opacity(0.5)
@@ -1138,16 +1273,31 @@ impl ControlPanel {
             };
             items.push(item.into_any_element());
         }
-        let segmented = oxideterm_gpui_ui::segmented_control(
-            &self.tokens,
-            ("native-plugin-segmented", key),
-            oxideterm_gpui_ui::SegmentedControlOptions::new(
-                active_index,
-                active_index,
-                items.len(),
-            ),
-            items,
-        );
+        let segmented = if let Some(active_index) = active_index {
+            oxideterm_gpui_ui::segmented_control(
+                &self.tokens,
+                ("native-plugin-segmented", key),
+                oxideterm_gpui_ui::SegmentedControlOptions::new(
+                    active_index,
+                    active_index,
+                    items.len(),
+                ),
+                items,
+            )
+        } else {
+            // The animated control always paints a selection pill, even for an invalid index.
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_color(rgb(self.tokens.ui.text_muted))
+                        .text_size(px(self.tokens.metrics.ui_text_sm))
+                        .child(self.i18n.t("sessionManager.batch.mixed")),
+                )
+                .child(oxideterm_gpui_ui::segmented_tabs(&self.tokens).children(items))
+        };
         ControlStyle {
             tokens: self.tokens,
         }
@@ -1171,30 +1321,37 @@ impl ControlPanel {
             section_id,
             control,
         );
-        let key = self.update_plugin_ui_state(cx, |ui| {
-            ui.sync_control(context, control, render_generation)
-        });
+        let (key, value) = self.sync_choice(context, control, render_generation, cx);
         let min = control.min.unwrap_or(0.0) as f32;
         let max = control.max.unwrap_or(100.0).max(f64::from(min)) as f32;
         let step = control.step.unwrap_or(1.0).max(f64::EPSILON) as f32;
-        let value = self
-            .plugin_ui_state(cx)
-            .value(key)
-            .as_ref()
-            .and_then(serde_json::Value::as_f64)
-            .unwrap_or(f64::from(min)) as f32;
         let bounds = Rc::new(Cell::new(None));
         let down = bounds.clone();
         let drag = bounds.clone();
-        let slider = oxideterm_gpui_ui::slider::slider(
-            &self.tokens,
-            oxideterm_gpui_ui::slider::SliderView {
-                min,
-                max,
-                value,
-                disabled: control.disabled,
-            },
-        )
+        let slider = if let Some(value) = value {
+            let value = value.as_f64().unwrap_or(f64::from(min)) as f32;
+            oxideterm_gpui_ui::slider::slider(
+                &self.tokens,
+                oxideterm_gpui_ui::slider::SliderView {
+                    min,
+                    max,
+                    value,
+                    disabled: control.disabled,
+                },
+            )
+        } else {
+            // Keep the same pointer hit area without suggesting a minimum value.
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(self.tokens.radii.md))
+                .bg(oxideterm_gpui_ui::control_soft_fill_color(&self.tokens))
+                .text_size(px(self.tokens.metrics.ui_text_sm))
+                .text_color(rgb(self.tokens.ui.text_muted))
+                .child(self.i18n.t("sessionManager.batch.mixed"))
+        }
         .h(px(self.tokens.metrics.ui_control_height));
         let slider = if control.disabled {
             slider

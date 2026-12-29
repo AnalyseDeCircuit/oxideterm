@@ -1,4 +1,3 @@
-use super::new_connection::NewConnectionTransport;
 use super::*;
 use oxideterm_gpui_connections::submission::LocalFormSubmission;
 use oxideterm_gpui_settings_view::local_terminal::{
@@ -541,20 +540,7 @@ impl WorkspaceApp {
             return;
         };
         self.open_new_connection_form(window, cx);
-        let mut form = NewConnectionForm::default();
-        form.transport = NewConnectionTransport::LocalTerminal;
-        form.local_profile_id = Some(profile.id);
-        form.name = profile.name;
-        form.icon = profile.icon.unwrap_or_default();
-        form.color = profile.color.unwrap_or_default();
-        form.icon_background_color = profile.icon_background_color.unwrap_or_default();
-        form.local_shell_id = profile.shell_id;
-        form.local_cwd = profile.cwd.unwrap_or_default();
-        form.pre_connect_command = profile.pre_connect_command.unwrap_or_default();
-        form.terminal = profile.terminal;
-        form.group = profile
-            .group
-            .unwrap_or_else(|| self.i18n.t("ssh.form.ungrouped"));
+        let form = oxideterm_gpui_connections::batch_edit::local_form(profile, &self.i18n);
         self.update_connection_form_state(cx, |state| state.replace_with_new_form(form));
         cx.notify();
     }

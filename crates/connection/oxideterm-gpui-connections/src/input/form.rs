@@ -56,6 +56,9 @@ pub(crate) fn replace_text(
     let Some(form) = state.form.as_mut() else {
         return false;
     };
+    if !text.is_empty() && !protected(field) {
+        form.assign(field.batch_key());
+    }
     if form.selected_field == Some(field) && replacement_range.is_none() {
         // A revealed password may own the old allocation; scrub before replacement.
         connection_field_value_mut(form, field).zeroize();
