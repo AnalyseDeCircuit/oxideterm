@@ -87,11 +87,11 @@ impl GroupHeader<'_> {
             .into_any_element();
         let icon_selector = format!("session-header-icon-{}", id);
         let title_selector = format!("session-header-title-{}", id);
-        // Both levels share the unified header geometry: 12px chevron, 6px gap,
-        // 14px centered icon slot, 6px gap, and medium-weight title.
+        // Highlight the group header fill only when collapsed (hiding the active
+        // child) or part of a batch selection; the icon still indicates focus.
         let header = tree::node_row(
             tokens,
-            focused || in_selection,
+            (focused && !expanded) || in_selection,
             in_selection,
             tree::node_height(tokens),
         )
@@ -370,8 +370,10 @@ pub fn user_row<T>(
                         .id(SharedString::from(format!("session-group-options-{}", id)))
                         .debug_selector(|| "session-group-options".to_string())
                         .w_full()
+                        .pt(px(2.0))
                         .flex()
                         .flex_col()
+                        .gap(px(2.0))
                         .children(items)
                         .into_any_element(),
                 ),

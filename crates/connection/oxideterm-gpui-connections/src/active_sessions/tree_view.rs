@@ -348,9 +348,7 @@ impl SessionTree<'_> {
                 .selected
                 .contains(&target)
                 .hash(&mut hasher);
-            if self.tokens.is_modern_shell() {
-                (self.active_sessions.selection.selected.len() > 1).hash(&mut hasher);
-            }
+            (self.active_sessions.selection.selected.len() > 1).hash(&mut hasher);
         }
         if let Some(group) = &row.group {
             group.user_level.hash(&mut hasher);
@@ -395,12 +393,11 @@ impl SessionTree<'_> {
             .unwrap_or(LucideIcon::Terminal.into())
     }
 
-    /// In Modern mode, single-clicking a host row expands/focuses it without
-    /// painting a competing blue batch bar over the active child pill; only
-    /// multi-row selections (`len > 1`) show the batch accent wash and bar.
+    /// Single-clicking a host/group row expands or focuses it without painting a
+    /// competing blue batch bar over the active child row; only multi-row
+    /// selections (`len > 1`) show the batch accent wash and bar.
     pub(super) fn show_batch_selection_bar(&self, in_selection: bool) -> bool {
-        in_selection
-            && (!self.tokens.is_modern_shell() || self.active_sessions.selection.selected.len() > 1)
+        in_selection && self.active_sessions.selection.selected.len() > 1
     }
 
     fn session_sidebar_row(&self, selected: bool, accent_bar: bool, height: f32) -> gpui::Div {

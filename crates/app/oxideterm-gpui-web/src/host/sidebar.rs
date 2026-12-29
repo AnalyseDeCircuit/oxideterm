@@ -1231,17 +1231,11 @@ impl Workspace {
                 cx.notify();
             };
         let selected = self.session_list.selected.contains(&group.node_id);
-        let show_bar = selected && (!t.is_modern_shell() || self.session_list.selected.len() > 1);
-        let row = tree::node_row(
-            &t,
-            owns_active_tab || show_bar,
-            show_bar,
-            tree::node_height(&t),
-        )
-        .id(SharedString::from(format!(
-            "session-node-header-{}",
-            group.node_id
-        )));
+        let show_bar = selected && self.session_list.selected.len() > 1;
+        let highlight_parent = (owns_active_tab && !expanded) || show_bar;
+        let row = tree::node_row(&t, highlight_parent, show_bar, tree::node_height(&t)).id(
+            SharedString::from(format!("session-node-header-{}", group.node_id)),
+        );
         tree::NodeHeader {
             id: &group.node_id,
             title: display_title,

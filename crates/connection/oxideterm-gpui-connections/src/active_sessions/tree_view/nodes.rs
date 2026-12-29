@@ -23,7 +23,6 @@ impl SessionTree<'_> {
             .selected
             .contains(&ActiveSessionSelectionTarget::Node(row.node_id.clone()));
         let show_bar = self.show_batch_selection_bar(in_selection);
-        let selected = owns_active_tab || show_bar;
         let status = self.session_node_status(row.node_view.status());
         let motion_key = format!("session:{}:children", row.node_id.0);
         let mut children = Vec::new();
@@ -74,6 +73,9 @@ impl SessionTree<'_> {
                 );
             }
         }
+        // Only fill the parent row when collapsed (or empty) or multi-selected;
+        // while expanded, the active child terminal row owns the highlight.
+        let selected = (owns_active_tab && (!expanded || children.is_empty())) || show_bar;
         let header = self.render_session_node_header(
             row.node_id.clone(),
             &row.node_view,
@@ -123,7 +125,6 @@ impl SessionTree<'_> {
             .selected
             .contains(&ActiveSessionSelectionTarget::Node(node_id.clone()));
         let show_bar = self.show_batch_selection_bar(in_selection);
-        let selected = focused || show_bar;
         let status = self.session_node_status(node_view.status());
         let mut children = Vec::new();
 
@@ -144,6 +145,7 @@ impl SessionTree<'_> {
                 cx,
             ));
         }
+        let selected = (focused && (!expanded || children.is_empty())) || show_bar;
 
         let open_pages_count = if self.tokens.is_modern_shell() {
             self.metadata.open_node_pages(&node_id, cx).len()

@@ -12,6 +12,7 @@ use oxideterm_workspace::TerminalSessionId;
 pub const SESSION_TREE_ICON_SIZE: f32 = 14.0;
 pub const SESSION_TREE_CHILD_ICON_SIZE: f32 = 12.0;
 pub const SESSION_ROW_SELECTED_BG_ALPHA: u32 = 0x1a;
+const SESSION_ROW_PARENT_ACTIVE_BG_ALPHA: u32 = 0x10;
 #[derive(Clone, Copy)]
 pub enum SessionActionVariant {
     Primary,
@@ -99,8 +100,16 @@ pub fn node_row(tokens: &ThemeTokens, selected: bool, accent_bar: bool, height: 
         } else {
             div().hover(move |style| style.bg(hover_bg))
         }
+    } else if accent_bar {
+        div().bg(rgba((theme.accent << 8) | SESSION_ROW_SELECTED_BG_ALPHA))
+    } else if selected {
+        div()
+            .bg(rgba(
+                (theme.accent << 8) | SESSION_ROW_PARENT_ACTIVE_BG_ALPHA,
+            ))
+            .hover(move |style| style.bg(rgb(theme.bg_hover)))
     } else {
-        session_item_surface(tokens, selected)
+        div().hover(move |style| style.bg(rgb(theme.bg_hover)))
     };
     surface
         .group("session-node-row")
@@ -408,9 +417,10 @@ pub fn node(
                     tokens,
                     div()
                         .w_full()
+                        .pt(px(2.0))
                         .flex()
                         .flex_col()
-                        .when(tokens.is_modern_shell(), |list| list.gap(px(2.0)))
+                        .gap(px(2.0))
                         .children(children),
                     None,
                 ),
@@ -465,6 +475,9 @@ pub fn terminal(
             tokens.radii.sm
         }))
         .cursor_pointer()
+        .when(!modern && active, |row| {
+            row.child(session_row_accent_bar(theme))
+        })
         .child(
             div()
                 .w(px(14.0))
@@ -589,6 +602,9 @@ pub fn open_page(
             tokens.radii.sm
         }))
         .cursor_pointer()
+        .when(!modern && active, |row| {
+            row.child(session_row_accent_bar(theme))
+        })
         .child(
             div()
                 .w(px(14.0))
@@ -767,6 +783,7 @@ pub fn action(
         })
         .when(active && !modern, |row| {
             row.bg(rgba((theme.accent << 8) | SESSION_ROW_SELECTED_BG_ALPHA))
+                .child(session_row_accent_bar(theme))
         })
         .when(!active || !modern, |row| {
             row.hover(move |row| row.bg(hover_bg).text_color(rgb(hover_fg)))

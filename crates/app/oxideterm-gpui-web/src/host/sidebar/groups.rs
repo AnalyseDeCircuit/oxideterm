@@ -203,9 +203,10 @@ impl Workspace {
                         connection_name: None,
                         expanded: *expanded,
                         focused,
-                        selected: members
-                            .iter()
-                            .all(|m| self.session_list.selected.contains(m)),
+                        selected: self.session_list.selected.len() > 1
+                            && members
+                                .iter()
+                                .all(|m| self.session_list.selected.contains(m)),
                         privacy_mode: self.privacy_mode,
                     },
                     members.clone(),
@@ -232,9 +233,10 @@ impl Workspace {
                         connection_name: name.as_deref(),
                         expanded,
                         focused: members.iter().any(&focused),
-                        selected: nodes
-                            .iter()
-                            .all(|id| self.session_list.selected.contains(id)),
+                        selected: self.session_list.selected.len() > 1
+                            && nodes
+                                .iter()
+                                .all(|id| self.session_list.selected.contains(id)),
                         privacy_mode: self.privacy_mode,
                     },
                     nodes,
@@ -271,7 +273,8 @@ impl Workspace {
                                 },
                                 route: None,
                                 mono_font_family: font,
-                                in_selection: self.session_list.selected.contains(&node.node_id),
+                                in_selection: self.session_list.selected.len() > 1
+                                    && self.session_list.selected.contains(&node.node_id),
                                 owns_active_tab: focused(node),
                                 dot_color: if node.connected {
                                     t.ui.success
