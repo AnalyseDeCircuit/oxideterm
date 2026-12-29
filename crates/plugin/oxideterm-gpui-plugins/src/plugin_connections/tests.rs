@@ -182,9 +182,24 @@ fn batch_edit_plugin_preserves_unknown_fields_and_rejects_provider_changes(
                 type_id: "shell".into(),
                 name: id.into(),
                 group: None,
-                config: ["root/unknown", "root/mode", "root/note", "root/untouched"]
-                    .map(|key| (key.into(), serde_json::json!(id)))
-                    .into(),
+                config: [
+                    "root/unknown",
+                    "root/mode",
+                    "root/note",
+                    "root/untouched",
+                    "root/radio",
+                    "root/segment",
+                ]
+                .map(|key| (key.into(), serde_json::json!(id)))
+                .into_iter()
+                .chain([
+                    ("root/enabled".into(), serde_json::json!(id == "a")),
+                    (
+                        "root/size".into(),
+                        serde_json::json!(if id == "a" { 1 } else { 2 }),
+                    ),
+                ])
+                .collect(),
                 credential_refs: if id == "b" {
                     [("root/token".into(), Some("saved-b".into()))].into()
                 } else {
@@ -240,21 +255,29 @@ fn batch_edit_plugin_preserves_unknown_fields_and_rejects_provider_changes(
         let context = |control| {
             native_plugin_ui_control_context("example", "connectionForm", "a", "root", control)
         };
-        let select = |id| {
+        let choice = |kind, id| {
             serde_json::from_value(serde_json::json!({
-                "kind":"select", "id":id, "options":[{"label":"Default","value":null}]
+                "kind":kind, "id":id, "options":[{"label":"Default","value":null}]
             }))
             .unwrap()
         };
-        let mode = select("mode");
-        let other = select("untouched");
+        let choices = [
+            choice("select", "mode"),
+            choice("radioGroup", "radio"),
+            choice("segmentedControl", "segment"),
+            choice("switch", "enabled"),
+            choice("slider", "size"),
+        ];
+        let other = choice("select", "untouched");
         let note =
             serde_json::from_value(serde_json::json!({"kind":"textarea","id":"note"})).unwrap();
-        let ui = plugins.ui_state_mut();
-        let key = ui.sync_select(context(&mode), &mode, 1, true);
-        ui.sync_select(context(&other), &other, 1, true);
-        ui.sync_control(context(&note), &note, 1);
-        assert_eq!(ui.value(key), None);
+        for control in choices.iter().chain([&other]) {
+            let (_, value) = plugins.sync_choice(context(control), control, 1);
+            assert_eq!(value, None);
+        }
+        plugins
+            .ui_state_mut()
+            .sync_control(context(&note), &note, 1);
         assert!(!plugins.batch_dirty());
         plugins
             .ui_state_mut()
@@ -272,10 +295,21 @@ fn batch_edit_plugin_preserves_unknown_fields_and_rejects_provider_changes(
             .ui_state_mut()
             .set_context_value(&context(&note), serde_json::json!(""));
         assert!(!plugins.batch_dirty());
-        let ui = plugins.ui_state_mut();
-        ui.commit_change(key, &serde_json::Value::Null).unwrap();
-        ui.sync_select(context(&mode), &mode, 2, true);
-        assert_eq!(ui.value(key), Some(serde_json::Value::Null));
+        for (control, selected) in choices.iter().zip([
+            serde_json::Value::Null,
+            serde_json::Value::Null,
+            serde_json::Value::Null,
+            serde_json::json!(false),
+            serde_json::json!(0),
+        ]) {
+            let (key, _) = plugins.sync_choice(context(control), control, 2);
+            plugins
+                .ui_state_mut()
+                .commit_change(key, &selected)
+                .unwrap();
+            let (_, value) = plugins.sync_choice(context(control), control, 3);
+            assert_eq!(value, Some(selected));
+        }
         assert!(plugins.batch_dirty());
         plugins
             .ui_state_mut()
@@ -299,7 +333,11 @@ fn batch_edit_plugin_preserves_unknown_fields_and_rejects_provider_changes(
                 assert_eq!(p.config["root/mode"], "c");
                 assert_eq!(p.config["root/note"], "c");
             } else {
-                assert_eq!(p.config["root/mode"], serde_json::Value::Null);
+                for key in ["root/mode", "root/radio", "root/segment"] {
+                    assert_eq!(p.config[key], serde_json::Value::Null);
+                }
+                assert_eq!(p.config["root/enabled"], false);
+                assert_eq!(p.config["root/size"], 0);
                 assert_eq!(p.config["root/note"], "a\nb");
             }
             assert_eq!(p.group.as_deref(), (p.id != "c").then_some("Lab"));

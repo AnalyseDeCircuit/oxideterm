@@ -144,8 +144,10 @@ fn password_event_is_redacted_without_sensitive_approval() {
 fn batch_edit_plugin_focus_tracks_visible_actions_and_undo_restores_mixed_fields(
     cx: &mut gpui::TestAppContext,
 ) {
+    use gpui::{AppContext, Focusable};
     let mut ui = NativePluginUiState::default();
     cx.add_empty_window().update(|window, cx| {
+        let root = cx.focus_handle();
         let [first, last] = ["host", "group"].map(|id| {
             let control =
                 serde_json::from_value(serde_json::json!({"kind":"text","id":id})).unwrap();
@@ -157,12 +159,46 @@ fn batch_edit_plugin_focus_tracks_visible_actions_and_undo_restores_mixed_fields
                 &control,
             );
             let key = ui.sync_control(context, &control, 1);
+            ui.batch_field_stop(key, 1, cx);
             ui.batch_action_handle(key, 1, cx);
             key
         });
-        window.focus(&ui.next_batch_action(false, window).unwrap(), cx);
+        let control =
+            serde_json::from_value(serde_json::json!({"kind":"textarea","id":"notes"})).unwrap();
+        let context =
+            native_plugin_ui_control_context("provider", "connectionForm", "a", "root", &control);
+        let key = ui.sync_control(context, &control, 1);
+        let area = cx.new(|cx| {
+            super::PluginTextArea::new(
+                &control,
+                oxideterm_theme::default_tokens(),
+                &oxideterm_i18n::I18n::default(),
+                cx,
+            )
+        });
+        let editor = area.read(cx).focus_handle(cx);
+        let sub = cx.subscribe(&area, |_, _: &super::TextAreaChanged, _| {});
+        ui.retain_text_area(key, area, sub);
+        ui.batch_field_stop(key, 1, cx);
+        ui.finish_surface_render("provider", "connectionForm", "a", 1);
+        let tab = |ui: &mut NativePluginUiState,
+                   reverse,
+                   window: &mut gpui::Window,
+                   cx: &mut gpui::App| {
+            let next = ui.advance_batch_focus(reverse, window, &root);
+            window.focus(&next, cx);
+        };
+        tab(&mut ui, false, window, cx);
+        assert_eq!(ui.focused_input, Some(first));
+        tab(&mut ui, false, window, cx);
         assert_eq!(ui.focused_batch_action(window), Some(first));
-        window.focus(&ui.next_batch_action(true, window).unwrap(), cx);
+        tab(&mut ui, false, window, cx);
+        assert_eq!(ui.focused_input, Some(last));
+        tab(&mut ui, false, window, cx);
+        assert_eq!(ui.focused_batch_action(window), Some(last));
+        tab(&mut ui, false, window, cx);
+        assert!(editor.is_focused(window));
+        tab(&mut ui, true, window, cx);
         let selected = ui.focused_batch_action(window).unwrap();
         assert_eq!(selected, last);
         ui.activate_batch_action(selected);
@@ -174,10 +210,13 @@ fn batch_edit_plugin_focus_tracks_visible_actions_and_undo_restores_mixed_fields
         ui.activate_batch_action(selected);
         assert!(ui.connection_changes("a").is_empty());
         assert!(ui.focused_batch_action(window).is_none());
-        window.focus(&ui.next_batch_action(false, window).unwrap(), cx);
-        assert_eq!(ui.focused_batch_action(window), Some(first));
+        tab(&mut ui, true, window, cx);
+        assert!(editor.is_focused(window));
+        tab(&mut ui, false, window, cx);
+        assert!(root.is_focused(window) && ui.focused_input.is_none());
         ui.finish_surface_render("provider", "connectionForm", "a", 2);
-        assert!(ui.next_batch_action(false, window).is_none());
+        tab(&mut ui, false, window, cx);
+        assert!(root.is_focused(window) && ui.focused_input.is_none());
     });
 }
 

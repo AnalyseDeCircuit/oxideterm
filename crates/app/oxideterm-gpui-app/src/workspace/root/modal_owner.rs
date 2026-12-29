@@ -1318,11 +1318,23 @@ impl WorkspaceApp {
                 && !modifiers.control
                 && !modifiers.alt
                 && !modifiers.platform
-                && (modifiers.shift || ui.focused_text_area_context(window, cx).is_none())
-                && let Some(handle) = ui.next_batch_action(modifiers.shift, window)
+                && (modifiers.shift
+                    || !ui
+                        .focused_text_area_context(window, cx)
+                        .is_some_and(|context| {
+                            matches!(context.control_kind.as_str(), "codeEditor" | "code-editor")
+                        }))
             {
-                self.blur_native_plugin_ui_input(cx);
+                self.clear_ime_selection();
+                let handle = self.update_plugin_ui_state(cx, |ui| {
+                    ui.advance_batch_focus(modifiers.shift, window, &self.focus_handle)
+                });
                 window.focus(&handle, cx);
+                if self.plugin_ui_state(cx).focused_input.is_some() {
+                    self.show_active_input_caret(cx);
+                }
+                self.connections.notify_form_input(cx);
+                cx.notify();
                 return true;
             }
             if matches!(event.keystroke.key.as_str(), "enter" | "space")

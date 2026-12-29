@@ -50,7 +50,7 @@ enum NativePluginUiControlDraft {
 struct NativePluginUiControlState {
     connection_source: Option<serde_json::Value>,
     explicit_assignment: bool,
-    mixed_select: bool,
+    mixed_choice: bool,
     context: NativePluginUiControlContext,
     draft: NativePluginUiControlDraft,
     source_signature: u64,
@@ -98,11 +98,17 @@ impl NativePluginDataState {
     }
 }
 
+enum BatchTabStop {
+    Input,
+    Editor(FocusHandle),
+    Action(FocusHandle),
+}
+
 #[derive(Default)]
 pub struct NativePluginUiState {
     controls: HashMap<u64, NativePluginUiControlState>,
-    // Only currently rendered batch actions participate in the modal's Tab order.
-    batch_actions: Vec<(u64, u64, FocusHandle)>,
+    // The modal owns Tab traversal; never advance into the workspace behind it.
+    batch_tab_order: Vec<(u64, u64, BatchTabStop)>,
     workbenches: HashMap<u64, Entity<PluginTextWorkbench>>,
     text_areas: HashMap<u64, (Entity<PluginTextArea>, Subscription)>,
     data_views: HashMap<u64, NativePluginDataState>,
@@ -116,44 +122,111 @@ pub struct NativePluginUiState {
     render_generation: u64,
 }
 
+impl crate::plugin_entity::PluginWorkspaceEntity {
+    pub(crate) fn sync_choice(
+        &mut self,
+        context: NativePluginUiControlContext,
+        control: &plugin_host::NativePluginDeclarativeUiControl,
+        generation: u64,
+    ) -> (u64, Option<serde_json::Value>) {
+        let mixed = context.surface_kind == "connectionForm"
+            && self
+                .connections
+                .form
+                .as_ref()
+                .filter(|form| {
+                    form.profile.id == context.surface_id
+                        && form.profile.plugin_id == context.plugin_id
+                })
+                .and_then(|form| form.batch.as_ref())
+                .is_some_and(|batch| {
+                    batch
+                        .mixed
+                        .contains(&format!("{}/{}", context.section_id, context.control_id))
+                });
+        let ui = self.ui_state_mut();
+        let key = ui.sync_control(context, control, generation);
+        ui.controls
+            .get_mut(&key)
+            .expect("synced choice")
+            .mixed_choice = mixed;
+        (key, ui.value(key))
+    }
+}
+
 impl NativePluginUiState {
+    fn batch_field_stop(&mut self, key: u64, generation: u64, cx: &App) {
+        let stop = if let Some(area) = self.text_area(key) {
+            BatchTabStop::Editor(area.read(cx).focus_handle(cx))
+        } else if self.text(key).is_some() {
+            BatchTabStop::Input
+        } else {
+            return;
+        };
+        self.batch_tab_order.push((key, generation, stop));
+    }
+
     fn batch_action_handle(&mut self, key: u64, generation: u64, cx: &App) -> FocusHandle {
         let handle = self
-            .batch_actions
+            .batch_tab_order
             .iter()
-            .position(|(id, _, _)| *id == key)
-            .map(|index| self.batch_actions.remove(index).2)
+            .find_map(|(id, _, stop)| match stop {
+                BatchTabStop::Action(handle) if *id == key => Some(handle.clone()),
+                _ => None,
+            })
             .unwrap_or_else(|| cx.focus_handle());
-        self.batch_actions.push((key, generation, handle.clone()));
+        self.batch_tab_order
+            .push((key, generation, BatchTabStop::Action(handle.clone())));
         handle
     }
 
-    pub fn next_batch_action(&self, reverse: bool, window: &Window) -> Option<FocusHandle> {
-        let count = self.batch_actions.len();
-        if count == 0 {
-            return None;
-        }
-        let current = self
-            .batch_actions
-            .iter()
-            .position(|(_, _, handle)| handle.is_focused(window));
-        let index = if reverse {
-            (current.unwrap_or(0) + count - 1) % count
+    pub fn advance_batch_focus(
+        &mut self,
+        reverse: bool,
+        window: &Window,
+        root: &FocusHandle,
+    ) -> FocusHandle {
+        let stops = &self.batch_tab_order;
+        let current = stops.iter().position(|(key, _, stop)| match stop {
+            BatchTabStop::Input => self.focused_input == Some(*key),
+            BatchTabStop::Editor(handle) | BatchTabStop::Action(handle) => {
+                handle.is_focused(window)
+            }
+        });
+        // Include the modal root as a boundary, even on an action-only form.
+        let next = if reverse {
+            current.unwrap_or(stops.len()).checked_sub(1)
         } else {
-            current.map_or(0, |index| (index + 1) % count)
+            Some(current.map_or(0, |index| index + 1))
         };
-        Some(self.batch_actions[index].2.clone())
+        self.focused_input = None;
+        match next.and_then(|index| stops.get(index)) {
+            Some((key, _, BatchTabStop::Input)) => {
+                self.focused_input = Some(*key);
+                root.clone()
+            }
+            Some((_, _, BatchTabStop::Editor(handle) | BatchTabStop::Action(handle))) => {
+                handle.clone()
+            }
+            None => root.clone(),
+        }
     }
 
     pub fn focused_batch_action(&self, window: &Window) -> Option<u64> {
-        self.batch_actions
+        self.batch_tab_order
             .iter()
-            .find(|(_, _, handle)| handle.is_focused(window))
-            .map(|entry| entry.0)
+            .find_map(|(key, _, stop)| match stop {
+                BatchTabStop::Action(handle) if handle.is_focused(window) => Some(*key),
+                _ => None,
+            })
     }
 
     pub fn activate_batch_action(&mut self, key: u64) {
-        if !self.batch_actions.iter().any(|entry| entry.0 == key) {
+        if !self
+            .batch_tab_order
+            .iter()
+            .any(|(id, _, stop)| *id == key && matches!(stop, BatchTabStop::Action(_)))
+        {
             return;
         }
         if self.connection_changed(key) {
@@ -182,7 +255,7 @@ impl NativePluginUiState {
     ) {
         let key = native_plugin_ui_control_key(context);
         if let Some(state) = self.controls.get_mut(&key) {
-            state.explicit_assignment |= state.mixed_select;
+            state.explicit_assignment |= state.mixed_choice;
             state.draft = if matches!(
                 context.control_kind.as_str(),
                 "text"
@@ -324,7 +397,7 @@ impl NativePluginUiState {
                 {
                     state.connection_source = connection_source;
                     state.explicit_assignment = false;
-                    state.mixed_select = false;
+                    state.mixed_choice = false;
                 }
                 if state.context.control_kind != context.control_kind {
                     // IDs can be reused after a schema refresh; never reinterpret a password as another control.
@@ -351,7 +424,7 @@ impl NativePluginUiState {
                     NativePluginUiControlState {
                         connection_source,
                         explicit_assignment: false,
-                        mixed_select: false,
+                        mixed_choice: false,
                         context,
                         draft: native_plugin_ui_control_source_draft(control),
                         source_signature,
@@ -364,21 +437,6 @@ impl NativePluginUiState {
         key
     }
 
-    pub(crate) fn sync_select(
-        &mut self,
-        context: NativePluginUiControlContext,
-        control: &plugin_host::NativePluginDeclarativeUiControl,
-        generation: u64,
-        mixed: bool,
-    ) -> u64 {
-        let key = self.sync_control(context, control, generation);
-        self.controls
-            .get_mut(&key)
-            .expect("synced select")
-            .mixed_select = mixed;
-        key
-    }
-
     pub fn finish_surface_render(
         &mut self,
         plugin_id: &str,
@@ -387,7 +445,7 @@ impl NativePluginUiState {
         render_generation: u64,
     ) {
         if surface_kind == "connectionForm" {
-            self.batch_actions
+            self.batch_tab_order
                 .retain(|(_, generation, _)| *generation == render_generation);
         }
         self.controls.retain(|_, state| {
@@ -418,7 +476,7 @@ impl NativePluginUiState {
     }
 
     fn clear_stale_focus(&mut self) {
-        self.batch_actions
+        self.batch_tab_order
             .retain(|(key, _, _)| self.controls.contains_key(key));
         self.text_areas.retain(|key, _| {
             self.controls.get(key).is_some_and(|state| {
@@ -479,8 +537,8 @@ impl NativePluginUiState {
 
     pub fn value(&self, key: u64) -> Option<serde_json::Value> {
         let state = self.controls.get(&key)?;
-        // JSON null is a selectable value. Only an untouched mixed select has no selection.
-        if state.mixed_select && !state.explicit_assignment {
+        // JSON null is a selectable value. Only an untouched mixed choice has no selection.
+        if state.mixed_choice && !state.explicit_assignment {
             return None;
         }
         match &state.draft {
@@ -510,7 +568,7 @@ impl NativePluginUiState {
             return None;
         };
         *current = value.clone();
-        state.explicit_assignment |= state.mixed_select;
+        state.explicit_assignment |= state.mixed_choice;
         Some(state.context.clone())
     }
 
