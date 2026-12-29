@@ -16,6 +16,9 @@ pub struct NativePluginConnectionDef {
     /// Optional short protocol badge rendered in Active Sessions (e.g. "PG", "MQTT").
     #[serde(default)]
     pub badge: Option<String>,
+    /// Optional placement category for the New Connection protocol rail (e.g. "database").
+    #[serde(default)]
+    pub category: Option<String>,
     /// Whether the Active Sessions sidebar exposes reconnect actions for this type.
     #[serde(default = "default_true")]
     pub supports_reconnect: bool,

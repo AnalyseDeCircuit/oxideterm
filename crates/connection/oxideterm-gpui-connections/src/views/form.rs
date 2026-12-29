@@ -177,6 +177,15 @@ pub struct FormPluginType {
     pub id: String,
     pub title: String,
     pub icon: String,
+    pub category: Option<String>,
+}
+
+impl FormPluginType {
+    pub fn is_database(&self) -> bool {
+        self.category
+            .as_deref()
+            .is_some_and(|c| c.eq_ignore_ascii_case("database"))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

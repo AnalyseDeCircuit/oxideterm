@@ -647,6 +647,7 @@ impl WorkspaceApp {
                             id: t.id,
                             title: t.title,
                             icon: t.icon,
+                            category: t.category,
                         },
                     )
                 })
