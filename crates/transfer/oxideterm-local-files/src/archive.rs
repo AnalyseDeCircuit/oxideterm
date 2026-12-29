@@ -28,9 +28,143 @@ pub fn can_extract_archive(file_name: &str) -> bool {
 }
 
 #[cfg(not(target_family = "wasm"))]
+/// A new ZIP may skip missing inputs. Replacing an existing ZIP requires every
+/// selected input to exist. A destination symlink (including a dangling one)
+/// is rejected rather than writing through it or replacing the link itself.
 pub fn compress_local_files(
     files: &[String],
     archive_path: &str,
+    progress: &mut impl FnMut(&Path, ArchiveEntryOutcome),
+) -> Result<(), String> {
+    let path = Path::new(archive_path);
+    let previous =
+        report_failure(archive_target(path), path, progress).map_err(|error| error.to_string())?;
+    compress_archive(files, path, previous.as_ref(), progress)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn archive_target(path: &Path) -> std::io::Result<Option<std::fs::Metadata>> {
+    use std::io::ErrorKind;
+
+    match path.symlink_metadata() {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+        Ok(meta) if meta.is_symlink() => return Err(ErrorKind::InvalidInput.into()),
+        Ok(meta) if !meta.is_file() => return Err(ErrorKind::AlreadyExists.into()),
+        Ok(_) => {}
+    }
+    // Directory write access alone can allow renaming over a protected file.
+    let file = std::fs::OpenOptions::new().write(true).open(path)?;
+    file.metadata().map(Some)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn same_archive(previous: &std::fs::Metadata, current: &std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (previous.dev(), previous.ino()) != (current.dev(), current.ino()) {
+            return false;
+        }
+    }
+    previous.len() == current.len()
+        && previous.permissions() == current.permissions()
+        && previous.created().ok() == current.created().ok()
+        && previous.modified().ok() == current.modified().ok()
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(super) fn compress_archive(
+    files: &[String],
+    archive_path: &Path,
+    previous: Option<&std::fs::Metadata>,
+    progress: &mut impl FnMut(&Path, ArchiveEntryOutcome),
+) -> Result<(), String> {
+    use std::io::ErrorKind;
+
+    // Check before creating the parent: a missing input could become the
+    // output directory, and a recursive walk must never include the staged ZIP.
+    let mut inputs = Vec::with_capacity(files.len());
+    for source in files.iter().map(Path::new) {
+        let exists = report_failure(source.try_exists(), source, progress)
+            .map_err(|error| error.to_string())?;
+        if exists
+            && let Err(error) = crate::paths::resolve_destination(Some(source), archive_path)
+            && !(previous.is_some() && error.kind() == ErrorKind::AlreadyExists)
+        {
+            progress(archive_path, ArchiveEntryOutcome::Failed);
+            return Err(error.to_string());
+        }
+        inputs.push((source, exists));
+    }
+    if !inputs.iter().any(|(_, exists)| *exists)
+        || (previous.is_some() && inputs.iter().any(|(_, exists)| !*exists))
+    {
+        for (path, exists) in inputs {
+            if !exists {
+                progress(path, ArchiveEntryOutcome::Skipped);
+            }
+        }
+        return Err(std::io::Error::from(ErrorKind::NotFound).to_string());
+    }
+
+    let parent = archive_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    report_failure(std::fs::create_dir_all(parent), archive_path, progress)
+        .map_err(|error| format!("Failed to create directory: {error}"))?;
+    #[cfg(unix)]
+    let staged = {
+        use std::os::unix::fs::PermissionsExt;
+        let mut builder = tempfile::Builder::new();
+        if previous.is_none() {
+            // Only a new archive should inherit the current umask.
+            builder.permissions(std::fs::Permissions::from_mode(0o666));
+        }
+        builder.tempfile_in(parent)
+    };
+    #[cfg(not(unix))]
+    let staged = tempfile::NamedTempFile::new_in(parent);
+    let mut temp = report_failure(staged, archive_path, progress)
+        .map_err(|error| format!("Failed to create archive: {error}"))?;
+    write_archive(&inputs, temp.as_file_mut(), archive_path, progress)?;
+    #[cfg(unix)]
+    if let Some(previous) = previous {
+        use std::os::unix::fs::PermissionsExt;
+        // Restore read/write bits on the open file after creation, not through
+        // the builder where umask could strip existing group access.
+        let mode = std::fs::Permissions::from_mode(previous.permissions().mode() & 0o666);
+        report_failure(temp.as_file().set_permissions(mode), archive_path, progress)
+            .map_err(|error| format!("Failed to preserve archive permissions: {error}"))?;
+    }
+    report_failure(temp.as_file().sync_all(), archive_path, progress)
+        .map_err(|error| format!("Failed to finalize archive: {error}"))?;
+    let published = if let Some(previous) = previous {
+        // Detect changes during compression. This check and rename are separate.
+        let current = report_failure(archive_target(archive_path), archive_path, progress)
+            .map_err(|error| error.to_string())?;
+        if !current
+            .as_ref()
+            .is_some_and(|meta| same_archive(previous, meta))
+        {
+            progress(archive_path, ArchiveEntryOutcome::Failed);
+            return Err(std::io::Error::from(ErrorKind::AlreadyExists).to_string());
+        }
+        temp.persist(archive_path)
+    } else {
+        temp.persist_noclobber(archive_path)
+    };
+    report_failure(published, archive_path, progress)
+        .map_err(|error| format!("Failed to finalize archive: {}", error.error))?;
+    Ok(())
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn write_archive(
+    inputs: &[(&Path, bool)],
+    output: &mut std::fs::File,
+    archive_path: &Path,
     progress: &mut impl FnMut(&Path, ArchiveEntryOutcome),
 ) -> Result<(), String> {
     use std::fs::File;
@@ -38,21 +172,13 @@ pub fn compress_local_files(
     use zip::ZipWriter;
     use zip::write::SimpleFileOptions;
 
-    let archive_path = Path::new(archive_path);
-    if let Some(parent) = archive_path.parent() {
-        report_failure(std::fs::create_dir_all(parent), archive_path, progress)
-            .map_err(|error| format!("Failed to create directory: {error}"))?;
-    }
-    let file = report_failure(File::create(archive_path), archive_path, progress)
-        .map_err(|error| format!("Failed to create archive: {error}"))?;
-    let mut zip = ZipWriter::new(file);
+    let mut zip = ZipWriter::new(output);
     let options = SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated)
         .unix_permissions(0o755);
 
-    for file_path in files {
-        let path = Path::new(file_path);
-        if !path.exists() {
+    for &(path, exists) in inputs {
+        if !exists {
             progress(path, ArchiveEntryOutcome::Skipped);
             continue;
         }
@@ -364,12 +490,195 @@ mod tests {
     }
 
     #[test]
+    fn compression_rejects_an_input_file_or_its_source_tree_as_output() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("notes.txt");
+        std::fs::write(&source, b"original").unwrap();
+        let nested = root.path().join("new/out.zip");
+        for (input, output) in [(source.as_path(), &source), (root.path(), &nested)] {
+            let mut events = Vec::new();
+            let result = compress_local_files(
+                &[input.to_string_lossy().into_owned()],
+                &output.to_string_lossy(),
+                &mut |path, outcome| events.push((path.to_owned(), outcome)),
+            );
+            assert!(result.is_err());
+            assert_eq!(events, [(output.to_owned(), ArchiveEntryOutcome::Failed)]);
+        }
+        assert_eq!(std::fs::read(&source).unwrap(), b"original");
+        assert!(!root.path().join("new").exists());
+        #[cfg(unix)]
+        {
+            let link = root.path().join("alias.zip");
+            let target = root.path().join("existing.zip");
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            for dangling in [true, false] {
+                if !dangling {
+                    std::fs::write(&target, b"previous").unwrap();
+                }
+                let mut events = Vec::new();
+                assert!(
+                    compress_local_files(
+                        &[source.to_string_lossy().into_owned()],
+                        &link.to_string_lossy(),
+                        &mut |path, outcome| events.push((path.to_owned(), outcome)),
+                    )
+                    .is_err()
+                );
+                assert_eq!(events, [(link.clone(), ArchiveEntryOutcome::Failed)]);
+                assert_eq!(std::fs::read_link(&link).unwrap(), target);
+                if dangling {
+                    assert!(!target.exists());
+                } else {
+                    assert_eq!(std::fs::read(&target).unwrap(), b"previous");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn compression_keeps_the_previous_archive_when_inputs_disappear() {
+        let root = tempfile::tempdir().unwrap();
+        let archive = root.path().join("out.zip");
+        let first = root.path().join("first.txt");
+        let second = root.path().join("second.txt");
+        std::fs::write(&archive, b"previous").unwrap();
+        std::fs::write(&first, b"first").unwrap();
+        std::fs::write(&second, b"second").unwrap();
+        let files = [
+            first.to_string_lossy().into_owned(),
+            second.to_string_lossy().into_owned(),
+        ];
+        let mut events = Vec::new();
+        let result =
+            compress_local_files(&files, &archive.to_string_lossy(), &mut |path, outcome| {
+                events.push((path.to_owned(), outcome));
+                if path == first {
+                    std::fs::remove_file(&second).unwrap();
+                }
+            });
+        assert!(result.is_err());
+        assert_eq!(
+            events,
+            [
+                (first, ArchiveEntryOutcome::Completed(5)),
+                (second.clone(), ArchiveEntryOutcome::Failed),
+            ]
+        );
+        assert_eq!(std::fs::read(&archive).unwrap(), b"previous");
+
+        events.clear();
+        for inputs in [&files[..], &files[1..], &[]] {
+            let result =
+                compress_local_files(inputs, &archive.to_string_lossy(), &mut |p, event| {
+                    events.push((p.to_owned(), event));
+                });
+            assert!(result.is_err());
+            assert_eq!(std::fs::read(&archive).unwrap(), b"previous");
+        }
+        assert_eq!(
+            events,
+            [
+                (second.clone(), ArchiveEntryOutcome::Skipped),
+                (second.clone(), ArchiveEntryOutcome::Skipped),
+            ]
+        );
+        let nested = second.join("out.zip");
+        assert!(
+            compress_local_files(&files[1..], &nested.to_string_lossy(), &mut |_, _| {}).is_err()
+        );
+        assert!(!second.exists());
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn compression_preserves_names_claimed_before_or_during_writing() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("notes.txt");
+        std::fs::write(&source, b"notes").unwrap();
+        let inputs = [source.to_string_lossy().into_owned()];
+        let archive = root.path().join("notes.zip");
+        let mut events = Vec::new();
+        let result =
+            compress_local_files(&inputs, &archive.to_string_lossy(), &mut |path, outcome| {
+                if path == source {
+                    std::fs::write(&archive, b"other writer").unwrap();
+                }
+                events.push((path.to_owned(), outcome));
+            });
+        assert!(result.is_err());
+        assert_eq!(
+            events,
+            [
+                (source, ArchiveEntryOutcome::Completed(5)),
+                (archive.clone(), ArchiveEntryOutcome::Failed),
+            ]
+        );
+        assert_eq!(std::fs::read(&archive).unwrap(), b"other writer");
+        assert!(crate::compress_local_files_audited(&inputs, &archive).is_err());
+        assert_eq!(std::fs::read(&archive).unwrap(), b"other writer");
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 2);
+
+        let next = crate::unique_copy_path(&archive);
+        crate::compress_local_files_audited(&inputs, &next).unwrap();
+        let info = list_local_archive_contents(next.to_str().unwrap()).unwrap();
+        assert_eq!(info.total_size, 5);
+        assert_eq!(std::fs::read(&archive).unwrap(), b"other writer");
+        #[cfg(unix)]
+        assert_eq!(
+            next.metadata().unwrap().permissions(),
+            archive.metadata().unwrap().permissions()
+        );
+
+        let moved = root.path().join("moved.zip");
+        let result =
+            compress_local_files(&inputs, &archive.to_string_lossy(), &mut |_, outcome| {
+                if matches!(outcome, ArchiveEntryOutcome::Completed(_)) {
+                    std::fs::rename(&archive, &moved).unwrap();
+                    std::fs::write(&archive, b"replacement").unwrap();
+                }
+            });
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&moved).unwrap(), b"other writer");
+        assert_eq!(std::fs::read(&archive).unwrap(), b"replacement");
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 4);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn compression_requires_write_access_to_an_explicit_destination() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        const FILE_SHARE_DELETE: u32 = 4;
+
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source.txt");
+        let archive = root.path().join("out.zip");
+        std::fs::write(&source, b"test").unwrap();
+        std::fs::write(&archive, b"previous").unwrap();
+        // Allow replacement by rename while denying a direct write.
+        let _reader = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+            .open(&archive)
+            .unwrap();
+        let mut events = Vec::new();
+        let result = compress_local_files(
+            &[source.to_string_lossy().into_owned()],
+            &archive.to_string_lossy(),
+            &mut |p, event| events.push((p.to_owned(), event)),
+        );
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&archive).unwrap(), b"previous");
+        assert_eq!(events, [(archive, ArchiveEntryOutcome::Failed)]);
+    }
+
+    #[test]
     fn compression_reports_written_bytes_and_skipped_source() {
-        let root = temp_root("archive");
-        std::fs::create_dir_all(&root).unwrap();
-        let source = root.join("source.txt");
-        let missing = root.join("missing.txt");
-        let archive = root.join("out.zip");
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source.txt");
+        let missing = root.path().join("missing.txt");
+        let archive = root.path().join("out.zip");
         std::fs::write(&source, b"test").unwrap();
         let mut events = Vec::new();
         compress_local_files(
@@ -378,28 +687,56 @@ mod tests {
                 missing.to_string_lossy().into_owned(),
             ],
             &archive.to_string_lossy(),
-            &mut |path, outcome| events.push((path.to_path_buf(), outcome)),
+            &mut |path, outcome| {
+                assert!(!archive.exists());
+                events.push((path.to_path_buf(), outcome));
+            },
         )
         .unwrap();
 
         assert_eq!(
             events,
             vec![
-                (source, ArchiveEntryOutcome::Completed(4)),
+                (source.clone(), ArchiveEntryOutcome::Completed(4)),
                 (missing, ArchiveEntryOutcome::Skipped)
             ]
         );
         let info = list_local_archive_contents(archive.to_str().unwrap()).unwrap();
         assert_eq!(info.entries[0].path, "source.txt");
         assert_eq!(info.total_size, 4);
-        let mut zip = zip::ZipArchive::new(std::fs::File::open(&archive).unwrap()).unwrap();
-        let mut content = String::new();
-        zip.by_name("source.txt")
-            .unwrap()
-            .read_to_string(&mut content)
+        let replace = || {
+            std::fs::write(&archive, b"previous").unwrap();
+            compress_local_files(
+                &[source.to_string_lossy().into_owned()],
+                &archive.to_string_lossy(),
+                &mut |path, outcome| {
+                    assert_eq!(path, source);
+                    assert_eq!(outcome, ArchiveEntryOutcome::Completed(4));
+                    assert_eq!(std::fs::read(&archive).unwrap(), b"previous");
+                },
+            )
             .unwrap();
-        assert_eq!(content, "test");
-        std::fs::remove_dir_all(root).unwrap();
+            let mut zip = zip::ZipArchive::new(std::fs::File::open(&archive).unwrap()).unwrap();
+            let mut content = String::new();
+            zip.by_name("source.txt")
+                .unwrap()
+                .read_to_string(&mut content)
+                .unwrap();
+            assert_eq!(content, "test");
+        };
+        #[cfg(unix)]
+        for mode in [0o600, 0o664] {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&archive, std::fs::Permissions::from_mode(mode)).unwrap();
+            replace();
+            assert_eq!(
+                archive.metadata().unwrap().permissions().mode() & 0o777,
+                mode
+            );
+        }
+        #[cfg(not(unix))]
+        replace();
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 2);
     }
 
     #[test]
