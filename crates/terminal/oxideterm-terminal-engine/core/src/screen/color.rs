@@ -42,7 +42,7 @@ impl Colors {
     }
 }
 
-pub(super) fn dynamic_bit(index: usize) -> u8 {
+fn dynamic_bit(index: usize) -> u8 {
     match index {
         258 => 1,
         SELECTION_BACKGROUND => 2,
@@ -78,6 +78,27 @@ impl ColorBatch {
 }
 
 impl<T: crate::event::EventListener> super::Term<T> {
+    pub(super) fn set_color_override(&mut self, index: usize, color: Option<Rgb>, dynamic: bool) {
+        if self.colors[index] == color && self.colors.dynamic(index) == dynamic {
+            return;
+        }
+        self.colors[index] = color;
+        let bit = dynamic_bit(index);
+        if dynamic {
+            self.colors.2 |= bit;
+        } else {
+            self.colors.2 &= !bit;
+        }
+
+        // Cursor paint changes need a frame even when the cursor stays still.
+        // prepare_damage already includes the cursor; no text cells changed.
+        if index == NamedColor::Cursor as usize || index == CURSOR_TEXT {
+            self.display_revision = self.display_revision.wrapping_add(1);
+        } else {
+            self.mark_fully_damaged();
+        }
+    }
+
     pub(super) fn apply_kitty_colors(&mut self, fields: &[&[u8]], bell: bool) {
         use crate::ansi::Handler;
         use base64::{Engine as _, engine::general_purpose::STANDARD_NO_PAD};
@@ -115,9 +136,7 @@ impl<T: crate::event::EventListener> super::Term<T> {
                 }
                 None => self.reset_color(index),
                 Some("") if dynamic_bit(index) != 0 => {
-                    self.reset_color(index);
-                    self.colors.2 |= dynamic_bit(index);
-                    self.mark_fully_damaged();
+                    self.set_color_override(index, None, true);
                 }
                 Some(spec) => {
                     if let Some(rgb) = crate::ansi::osc::xparse_color(spec.as_bytes()) {

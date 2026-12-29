@@ -1131,11 +1131,7 @@ impl<T: EventListener> Handler for Term<T> {
     fn set_color(&mut self, index: usize, color: Rgb) {
         trace!("Setting color[{index}] = {color:?}");
 
-        if self.colors[index] != Some(color) || self.colors.dynamic(index) {
-            self.mark_fully_damaged();
-        }
-        self.colors.2 &= !color::dynamic_bit(index);
-        self.colors[index] = Some(color);
+        self.set_color_override(index, Some(color), false);
     }
 
     /// Respond to a color query escape sequence.
@@ -1163,11 +1159,7 @@ impl<T: EventListener> Handler for Term<T> {
     fn reset_color(&mut self, index: usize) {
         trace!("Resetting color[{index}]");
 
-        if self.colors[index].is_some() || self.colors.dynamic(index) {
-            self.mark_fully_damaged();
-        }
-        self.colors.2 &= !color::dynamic_bit(index);
-        self.colors[index] = None;
+        self.set_color_override(index, None, false);
     }
 
     /// Store data into clipboard.

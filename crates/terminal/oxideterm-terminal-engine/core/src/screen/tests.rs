@@ -1948,9 +1948,23 @@ fn full_damage() {
     assert!(term.damage.full);
     term.reset_damage();
 
-    // We shouldn't trigger fully damage when cursor gets update.
+    // A stationary cursor still needs repainting, but not a full grid invalidation.
+    let before = term.display_stamp();
     term.set_color(NamedColor::Cursor as usize, Rgb::default());
     assert!(!term.damage.full);
+    assert!(before != term.display_stamp());
+
+    let before = term.display_stamp();
+    term.kitty_colors(&[b"cursor="], true);
+    assert!(term.colors.dynamic(NamedColor::Cursor as usize));
+    assert!(!term.damage.full);
+    assert!(before != term.display_stamp());
+
+    let before = term.display_stamp();
+    term.reset_color(NamedColor::Cursor as usize);
+    assert!(!term.colors.dynamic(NamedColor::Cursor as usize));
+    assert!(!term.damage.full);
+    assert!(before != term.display_stamp());
 
     // However requesting terminal damage should mark terminal as fully damaged in `Insert`
     // mode.

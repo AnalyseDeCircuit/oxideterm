@@ -982,7 +982,9 @@ fn line_paste_paces_submissions_preserves_final_text_and_stops(cx: &mut TestAppC
         }
         input
     };
-    for bracketed in [false, true] {
+    // The server's ready signal precedes client acknowledgement. Enable first
+    // so the default (disabled) mode cannot satisfy the first parser barrier.
+    for bracketed in [true, false] {
         let mode = if bracketed {
             b"\x1b[?2004h"
         } else {
@@ -992,14 +994,15 @@ fn line_paste_paces_submissions_preserves_final_text_and_stops(cx: &mut TestAppC
             .block_on(sender.data(channel, mode.to_vec()))
             .unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
-        while pane.read_with(cx, |pane, _| {
-            pane.terminal
-                .lock()
-                .mode()
-                .contains(TermMode::BRACKETED_PASTE)
-        }) != bracketed
-        {
-            assert!(Instant::now() < deadline, "paste mode was not parsed");
+        while !pane.read_with(cx, |pane, _| {
+            let terminal = pane.terminal.lock();
+            terminal.ssh_shell_started()
+                && terminal.mode().contains(TermMode::BRACKETED_PASTE) == bracketed
+        }) {
+            assert!(
+                Instant::now() < deadline,
+                "SSH shell or paste mode not ready"
+            );
             std::thread::sleep(Duration::from_millis(2));
         }
         pane.update(cx, |pane, cx| pane.tick(cx));
@@ -1061,7 +1064,10 @@ fn line_paste_paces_submissions_preserves_final_text_and_stops(cx: &mut TestAppC
                         .advance_clock(super::paste::LINE_PASTE_INTERVAL);
                 }
                 cx.run_until_parked();
-                pane.update(cx, |pane, cx| pane.send_protocol_bytes(b"@", cx));
+                assert!(
+                    pane.update(cx, |pane, cx| pane.send_protocol_bytes(b"@", cx)),
+                    "paste marker rejected: bracketed={bracketed}, tick={i}"
+                );
                 assert_eq!(
                     read_through_marker(),
                     wire.as_bytes(),
