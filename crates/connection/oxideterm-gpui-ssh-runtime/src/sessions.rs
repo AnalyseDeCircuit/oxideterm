@@ -98,6 +98,7 @@ pub fn session_rows(
                 terminal_group: None,
                 active_local_session_count: 0,
                 standalone_session: None,
+                plugin_session: None,
                 group: None,
             })
         })

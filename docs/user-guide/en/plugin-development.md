@@ -959,6 +959,9 @@ older hosts in `engines.oxideterm` and request `ui.write`.
     "id": "device",
     "title": "Device",
     "icon": "plug",
+    "badge": "DEV",
+    "supportsReconnect": true,
+    "keepAliveInSidebar": true,
     "terminalEntry": "bin/terminal",
     "form": {
       "controls": [
@@ -971,8 +974,14 @@ older hosts in `engines.oxideterm` and request `ui.write`.
 }
 ```
 
+Optional Active Session metadata fields:
+
+- `badge`: short protocol chip shown in the Active Sessions sidebar (1–16 printable characters, e.g. `"PG"`, `"MySQL"`, `"MQTT"`).
+- `supportsReconnect` (default `true`): exposes quick reconnect actions in the sidebar and workbench header when disconnected or failed.
+- `keepAliveInSidebar` (default `true`): closing a live workbench tab detaches the tab while keeping the session alive in Active Sessions (clicking reopens the tab; explicit Disconnect sends `connection.close`).
+
 Supply the usual eleven-locale dictionary in production. Forms reuse the native controls:
-all host declarative Native UI controls except `textWorkbench`—including `text`, `password`,
+all host declarative Native UI controls except `textWorkbench`, `dataGrid` and `data-grid`—including `text`, `password`,
 `number`, `searchBar`, `textarea`, `codeEditor`, `checkbox`, `switch`, `select`, `radioGroup`,
 `segmentedControl`, `slider`, `collapsible`, `card`, `tabs`, `split`, `stack`, `row`, `columns`,
 `divider`, `alert`, and `markdown`. The host adds name and group fields. Section and field IDs cannot contain
@@ -1011,10 +1020,28 @@ After activation the host dispatches `connection.open` with:
 
 Key all live resources by `instanceId`, not `profileId`. Reply with one of these values:
 
-- `{"kind":"workbench","schema":{...}}`: a validated declarative UI, displayed in a
-  normal plugin page that can share a split with terminals. Its `ui.event.surfaceId` is
+- `{"kind":"workbench","schema":{...},"status":"connected"}`: a validated declarative UI, displayed in a
+  normal plugin page that can share a split with terminals. Optional `status` accepts
+  `"connecting"`, `"authenticating"`, `"connected"` (default), or `"degraded"` so long handshakes can mount
+  the workbench first and push readiness asynchronously. Its `ui.event.surfaceId` is
   the instance ID. Update it with a `tab` registration whose metadata contains
   `connectionId: instanceId` and `schema`; use a distinct registration ID per instance.
+- Live sessions can push runtime updates via `pluginConnection.updateState` (requires `ui.write`, scoped strictly to instances owned by the calling plugin):
+  ```json
+  {
+    "instanceId": "host-generated-uuid",
+    "status": "connected",
+    "summary": "pg 16 · prod_db · 14ms",
+    "error": null,
+    "busy": false,
+    "hasUnsavedChanges": true,
+    "parentNodeId": "optional-ssh-node-id"
+  }
+  ```
+  Supported `status` values: `connecting`, `authenticating`, `connected`, `reconnecting`, `degraded`, `disconnected`, `failed`, `unavailable`.
+  When `busy` or `hasUnsavedChanges` is `true`, application quit prompts before closing to protect active queries or uncommitted transactions.
+  Setting `parentNodeId` acquires an independent SSH consumer lease on that node, nests the session under the parent SSH node in Active Sessions, and cascades disconnect if the parent SSH link drops.
+- Active plugin sessions appear as first-class entries in the Active Sessions sidebar (icon, badge, status dot, summary, busy indicator, reconnect/disconnect/remove actions), support in-place reconnect reusing the same `instanceId`, and are projected into `sessions.getTree` / `sessions.getActiveNodes` for OxideSens AI and other plugins.
 - `{"kind":"terminal","args":[...]}`: launch the declared `terminalEntry` directly in
   the host's native PTY. The executable must resolve inside the plugin package. Arguments
   retain their boundaries; the host does not fall back to a shell. Keep credentials out
@@ -1145,6 +1172,7 @@ Supported control kinds:
 | `statusBadge`, `status-badge`, `badge` | Shared status pill with semantic tone/strength |
 | `progress` | Shared progress display; values may be `0..1` or `0..100` |
 | `table`, `list`, `tree` | Virtualized tables/lists (`size`/`height`, `columnDefs` width & alignment, rich list rows, selection) and native guide-rail trees (`nodes`, `change` selection, `toggle` expand/collapse events) |
+| `dataGrid`, `data-grid` | Read-only result grid with typed cells, resizable columns, range copy and plugin-controlled sorting |
 | `emptyState`, `empty-state` | Shared empty state with optional icon/description |
 | `divider`, `spacer` | Shared separator and flexible layout spacer |
 | `readout` | Compact read-only metric with optional `icon` and `tooltip` |
@@ -1183,6 +1211,49 @@ root or section, and `root` is reserved as a section ID. Unknown versions,
 variants, tones, sizes, gaps, or child placements are rejected during
 registration. The complete encoded schema is limited to 16 MiB (matching the
 process plugin output frame cap).
+
+### Read-only result grids
+
+Use `dataGrid` (alias `data-grid`) for query results. Give it a stable `id` so column widths
+survive updates. These two rows demonstrate the object and array formats:
+
+```json
+{
+  "kind": "dataGrid", "id": "balances", "height": 320,
+  "placeholder": "No results", "showRowNumbers": true,
+  "selectable": true, "rowKey": "id",
+  "sortBy": "amount", "sortDir": "desc",
+  "columnDefs": [
+    {"key": "id", "label": "ID", "sortable": false},
+    {"key": "amount", "label": "Amount", "dataType": "DECIMAL", "width": 200, "align": "right", "sortable": true}
+  ],
+  "rows": [
+    {"id": 7, "amount": {"$type": "decimal", "value": "123456789012345.6700"}},
+    [8, null]
+  ]
+}
+```
+
+Use `columns: ["id", "amount"]` for plain headers, or `columnDefs` for separate keys and labels.
+Keys must be unique. Object rows use keys; arrays follow column order. Missing cells are null.
+`label`, `placeholder` and column labels accept translation tokens; row data such as `"@email"`
+stays literal. `dataType` labels the header without converting values. `align` accepts `left`,
+`center` or `right`. Columns are sortable and row numbers are visible by default.
+
+Plain JSON cells work directly. For exact digits, send strings inside typed cells such as
+`{"$type":"bigint","value":"9223372036854775807"}` or the decimal above. Other tags include
+`int`, `uint`, `float`, `bool`, `text`, `timestamp`, `date`, `time` and `json` (pass the JSON value itself).
+`{"$type":"null"}` and JSON `null` differ from both `""` and `"NULL"`. For `binary` or `blob`,
+the grid uses a nonempty `preview` first, then a size such as `{"$type":"blob","byteLength":1536}`
+→ `[BLOB 1.5 KiB]`, then `value` or `[BLOB]`.
+
+Handle these `ui.event` types in the owning plugin:
+
+| `type` | `value` and behavior |
+|---|---|
+| `sort` | Header clicks request `{"column":"amount","direction":"asc"}`, then `desc`, then `{"column":null,"direction":null}`. Sort in the plugin and send the updated rows with `sortBy` and `sortDir` (`asc` by default). Omit both to clear sorting. |
+| `activate` | Double-clicking a cell sends `{"row":0,"col":1,"column":"amount","kind":"decimal","value":"123456789012345.6700"}`. Indices start at zero. The inner `value` is the untruncated cell text or JSON `null`. |
+| `select` | With `selectable: true`, moving to another row sets the control value and sends the row key (e.g. `7`), or the zero-based row index without `rowKey`. Keys must be unique nonempty strings, numbers or booleans. For arrays, `rowKey` names the corresponding column. |
 
 ## Host API Calls
 
@@ -1771,6 +1842,8 @@ interface NativePluginDeclarativeUiControl {
     | 'badge'
     | 'progress'
     | 'table'
+    | 'dataGrid'
+    | 'data-grid'
     | 'list'
     | 'tree'
     | 'emptyState'
@@ -1816,7 +1889,12 @@ interface NativePluginDeclarativeUiControl {
     style?: 'primary' | 'meta' | 'mono' | 'narrow' | 'badge';
     width?: number;
     align?: 'left' | 'center' | 'right';
+    dataType?: string;
+    sortable?: boolean;
   }>;
+  sortBy?: string;
+  sortDir?: 'asc' | 'desc';
+  showRowNumbers?: boolean;
   children?: NativePluginDeclarativeUiControl[];
   direction?: 'horizontal' | 'vertical';
   ratio?: number;
@@ -1836,7 +1914,7 @@ interface NativePluginDeclarativeUiControl {
 
 Interactive controls require a stable `id`: `text`, `textarea`, `codeEditor`,
 `searchBar`, `password`, `number`, `checkbox`, `switch`, `select`, radio groups,
-segmented controls, `tabs`, `collapsible`, `tree`, sliders, buttons, and icon
+segmented controls, `tabs`, `collapsible`, `tree`, `dataGrid`/`data-grid`, sliders, buttons, and icon
 buttons. Buttons are actionable only while `disabled` and `loading` are
 both false. `componentVersion` defaults to `1` for compatibility, but plugins
 should declare it explicitly so future component changes can be negotiated.

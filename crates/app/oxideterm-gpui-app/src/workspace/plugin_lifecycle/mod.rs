@@ -613,22 +613,6 @@ impl WorkspaceApp {
         }
     }
 
-    fn refresh_native_plugin_terminal_input_interceptors(&mut self, cx: &mut Context<Self>) {
-        let interceptor = self.native_terminal_interceptor(cx);
-        let panes = self
-            .tab_host
-            .read(cx)
-            .panes()
-            .values()
-            .cloned()
-            .collect::<Vec<_>>();
-        for pane in panes {
-            pane.update(cx, |pane, _cx| {
-                pane.set_plugin_input_interceptor(interceptor.clone())
-            });
-        }
-    }
-
     fn native_terminal_interceptor(&self, cx: &gpui::App) -> Option<TerminalInputInterceptor> {
         let (hooks, runtime_host) = {
             let plugins = self.plugin_entity.read(cx);
@@ -759,12 +743,11 @@ impl WorkspaceApp {
         )
     }
 
-    pub(super) fn native_plugin_session_tree_snapshot(&self) -> Value {
-        Value::Array(
-            self.native_plugin_session_tree_snapshot_values(
-                self.node_router.node_metadata_snapshots(),
-            ),
-        )
+    pub(super) fn native_plugin_session_tree_snapshot(&self, cx: &App) -> Value {
+        Value::Array(self.native_plugin_session_tree_snapshot_values(
+            self.node_router.node_metadata_snapshots(),
+            cx,
+        ))
     }
 
     pub(super) fn native_plugin_saved_forwards_snapshot(&self) -> Value {
@@ -799,9 +782,16 @@ impl WorkspaceApp {
             })
     }
 
-    pub(super) fn native_plugin_ai_snapshot(&self, cx: &App) -> Value {
+    pub(super) fn native_plugin_ai_snapshot(
+        &self,
+        method: &str,
+        target: Option<&str>,
+        cx: &App,
+    ) -> Value {
         let settings = self.settings_store.settings();
         native_plugin_ai_snapshot_value(
+            method,
+            target,
             self.ai.state.read(cx).conversation_state(),
             &settings.ai.providers,
             settings.ai.active_provider_id.as_deref(),
@@ -821,7 +811,7 @@ impl WorkspaceApp {
     fn plugin_sample(&self, kind: PluginSubscriptionSample, cx: &mut Context<Self>) -> Value {
         match kind {
             PluginSubscriptionSample::Layout => self.native_plugin_layout_snapshot(cx),
-            PluginSubscriptionSample::Sessions => self.native_plugin_session_tree_snapshot(),
+            PluginSubscriptionSample::Sessions => self.native_plugin_session_tree_snapshot(cx),
             PluginSubscriptionSample::SavedForwards => self.native_plugin_saved_forwards_snapshot(),
             PluginSubscriptionSample::Transfers => self.native_plugin_transfer_snapshot(),
             PluginSubscriptionSample::Profiler => self.native_plugin_profiler_snapshot(cx),
@@ -835,12 +825,29 @@ impl WorkspaceApp {
 
     pub(super) fn refresh_native_plugin_event_polling(&mut self, cx: &mut Context<Self>) {
         let kinds = PluginSubscriptionSample::requested(self.plugin_entity.read(cx).registry());
+        let current = self.plugin_entity.read(cx).subscription_samples().to_vec();
+        if kinds == current {
+            // A progress subscriber can join an existing completion subscription.
+            self.plugin_entity
+                .read(cx)
+                .request_subscription_samples(&[PluginSubscriptionSample::Transfers]);
+            return;
+        }
         let event_log_last_id = kinds
             .contains(&PluginSubscriptionSample::EventLog)
             .then(|| self.native_plugin_last_event_log_id());
         let samples = kinds
             .into_iter()
-            .map(|kind| (kind, self.plugin_sample(kind, cx)))
+            .map(|kind| {
+                (
+                    kind,
+                    if current.contains(&kind) {
+                        Value::Null
+                    } else {
+                        self.plugin_sample(kind, cx)
+                    },
+                )
+            })
             .collect();
         self.plugin_entity.update(cx, move |plugins, cx| {
             plugins.configure_subscription_samples(samples, event_log_last_id, cx);
@@ -897,6 +904,7 @@ impl WorkspaceApp {
     fn native_plugin_session_tree_snapshot_values(
         &self,
         nodes: Vec<oxideterm_ssh::NodeMetadataSnapshot>,
+        cx: &App,
     ) -> Vec<Value> {
         let (titles, terminal_ids): (HashMap<_, _>, HashMap<_, _>) = self
             .ssh_nodes
@@ -910,7 +918,36 @@ impl WorkspaceApp {
                 ((id.0.clone(), node.title.clone()), (id.0.clone(), sessions))
             })
             .unzip();
-        native_plugin_session_tree_from_nodes(nodes, &titles, &terminal_ids)
+        let mut tree = native_plugin_session_tree_from_nodes(nodes, &titles, &terminal_ids);
+        let plugins = self.plugin_entity.read(cx);
+        let mut plugin_sessions: Vec<_> = plugins.connections.sessions.iter().collect();
+        plugin_sessions.sort_by(|(left, _), (right, _)| left.cmp(right));
+        for (instance_id, session) in plugin_sessions {
+            let readiness = match session.status {
+                "connected" | "degraded" => "ready",
+                "connecting" | "authenticating" | "reconnecting" => "connecting",
+                "failed" => "error",
+                _ => "disconnected",
+            };
+            tree.push(serde_json::json!({
+                "id": format!("plugin:{instance_id}"),
+                "kind": "plugin",
+                "pluginId": session.plugin_id,
+                "profileId": session.profile_id,
+                "instanceId": instance_id,
+                "title": session.title,
+                "badge": session.badge(),
+                "status": session.status,
+                "summary": session.summary,
+                "busy": session.busy,
+                "hasUnsavedChanges": session.has_unsaved_changes,
+                "parentId": session.parent_node_id.as_ref().map(|id| id.0.as_str()),
+                "state": readiness,
+                "readiness": readiness,
+                "terminalIds": [],
+            }));
+        }
+        tree
     }
 }
 

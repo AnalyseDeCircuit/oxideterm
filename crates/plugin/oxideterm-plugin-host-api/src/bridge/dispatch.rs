@@ -32,6 +32,7 @@ use std::{
 };
 
 struct LazySyncState {
+    store: oxideterm_connections::ConnectionStore,
     saved_connections: Value,
     saved_connections_snapshot:
         Result<oxideterm_connections::SavedConnectionsSyncSnapshot, anyhow::Error>,
@@ -41,18 +42,31 @@ struct LazySyncState {
     plugin_settings_revisions: serde_json::Map<String, Value>,
 }
 
-pub struct HostServices {
+/// Only routing metadata crosses the UI channel; arguments and credentials
+/// stay with the permission-checked host call.
+pub struct ViewRequest {
+    pub namespace: String,
+    pub method: String,
+    pub target: Option<String>,
+    pub reply: std::sync::mpsc::SyncSender<HostView>,
+}
+
+pub struct HostView {
     pub snapshot: NativePluginHostApiSnapshot,
+    pub profiler_node_connection_ids: HashMap<String, String>,
+    pub ide_snapshot: Value,
+    pub ai_snapshot: Arc<Value>,
+    pub sync_connection_store: Option<oxideterm_connections::ConnectionStore>,
+}
+
+pub struct HostServices {
+    pub request_view: Arc<dyn Fn(ViewRequest) -> bool + Send + Sync>,
     pub request_senders: PluginRuntimeRequestSenders,
     pub sftp_router: oxideterm_ssh::NodeRouter,
     pub runtime: Arc<tokio::runtime::Runtime>,
     pub forwarding_registry: oxideterm_forwarding::ForwardingRegistry,
     pub transfer_manager: Arc<oxideterm_sftp::SftpTransferManager>,
     pub profiler_registry: oxideterm_connection_monitor::ProfilerRegistry,
-    pub profiler_node_connection_ids: HashMap<String, String>,
-    pub ide_snapshot: Value,
-    pub ai_snapshot: Value,
-    pub sync_connection_store: oxideterm_connections::ConnectionStore,
     /// Deferred loader so non-sync UI/host calls never perform disk I/O to read
     /// persisted plugin sync settings.
     pub load_sync_plugin_settings: Arc<
@@ -68,17 +82,13 @@ pub struct HostServices {
 impl HostServices {
     pub fn into_resolver(self) -> plugin_runtime::NativeHostApiResolver {
         let Self {
-            snapshot,
+            request_view,
             request_senders,
             sftp_router,
             runtime,
             forwarding_registry,
             transfer_manager,
             profiler_registry,
-            profiler_node_connection_ids,
-            ide_snapshot,
-            ai_snapshot,
-            sync_connection_store,
             load_sync_plugin_settings,
             plugin_secret_store,
             ble_handles,
@@ -88,7 +98,39 @@ impl HostServices {
         // avoid repeated serialization and disk reads when those namespaces stay idle.
         let forward_valid_owner_connection_ids = OnceLock::<HashSet<String>>::new();
         let lazy_sync = OnceLock::<LazySyncState>::new();
-        Arc::new(move |plugin_id, permissions, call, on_waiting| {
+        Arc::new(move |plugin_id, permissions, mut call, on_waiting| {
+            macro_rules! view {
+                () => {{
+                    let (reply, receive) = std::sync::mpsc::sync_channel(1);
+                    let target = match call.namespace.as_str() {
+                        "ai" => call.args.get("conversationId"),
+                        "terminal" => call.args.get("nodeId"),
+                        _ => None,
+                    }
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                    let request = ViewRequest {
+                        namespace: call.namespace.clone(),
+                        method: call.method.clone(),
+                        target,
+                        reply,
+                    };
+                    let Some(view) = request_view(request)
+                        .then(|| receive.recv_timeout(std::time::Duration::from_secs(5)).ok())
+                        .flatten()
+                    else {
+                        call.zeroize_args();
+                        return Some(plugin_runtime::PluginResponse::error(
+                            call.request_id,
+                            plugin_runtime::PluginError::runtime(
+                                "workspace_unavailable",
+                                "Plugin workspace snapshot unavailable",
+                            ),
+                        ));
+                    };
+                    view
+                }};
+            }
             let audit_context = if matches!(
                 call.namespace.as_str(),
                 "api"
@@ -131,7 +173,7 @@ impl HostServices {
                     (|| {
                         if call.namespace == "api" && call.method == "invoke" {
                             return Some(native_plugin_api_invoke_response(
-                                &snapshot,
+                                &view!().snapshot,
                                 &plugin_id,
                                 call,
                                 NativePluginBackendAdapters {
@@ -222,9 +264,16 @@ impl HostServices {
                             ));
                         }
                         if call.namespace == "forward" {
+                            let store = if forward_valid_owner_connection_ids.get().is_none() {
+                                view!().sync_connection_store
+                            } else {
+                                None
+                            };
                             let valid_owner_ids =
                                 forward_valid_owner_connection_ids.get_or_init(|| {
-                                    sync_connection_store
+                                    store
+                                        .as_ref()
+                                        .expect("forwarding view")
                                         .connections()
                                         .iter()
                                         .map(|connection| connection.id.clone())
@@ -239,7 +288,13 @@ impl HostServices {
                             ));
                         }
                         if call.namespace == "sync" {
+                            let store = if lazy_sync.get().is_none() {
+                                view!().sync_connection_store
+                            } else {
+                                None
+                            };
                             let sync_state = lazy_sync.get_or_init(|| {
+                                let sync_connection_store = store.expect("sync view");
                                 let plugin_settings = (load_sync_plugin_settings)();
                                 let plugin_settings_revisions =
                                     native_plugin_settings_revision_map(&plugin_settings);
@@ -256,12 +311,13 @@ impl HostServices {
                                         .map(|snapshot| snapshot.revision),
                                     plugin_settings,
                                     plugin_settings_revisions,
+                                    store: sync_connection_store,
                                 }
                             });
                             return Some(native_plugin_sync_response(
                                 &plugin_id,
                                 call,
-                                &sync_connection_store,
+                                &sync_state.store,
                                 &sync_state.saved_connections,
                                 sync_state.saved_connections_snapshot.as_ref(),
                                 sync_state.local_metadata.as_ref(),
@@ -284,27 +340,31 @@ impl HostServices {
                                     | "runExtension"
                             )
                         {
+                            let view = view!();
                             return Some(native_plugin_host_tools_response(
                                 &plugin_id,
                                 call,
                                 &permissions,
-                                snapshot.registry.contributions(),
+                                view.snapshot.registry.contributions(),
                                 &sftp_router,
                                 &runtime,
                             ));
                         }
                         if call.namespace == "profiler" {
+                            let view = view!();
                             return Some(native_plugin_profiler_response(
                                 call,
                                 &profiler_registry,
-                                &profiler_node_connection_ids,
+                                &view.profiler_node_connection_ids,
                             ));
                         }
                         if call.namespace == "ide" {
-                            return Some(native_plugin_ide_response(call, &ide_snapshot));
+                            let view = view!();
+                            return Some(native_plugin_ide_response(call, &view.ide_snapshot));
                         }
                         if call.namespace == "ai" {
-                            return Some(native_plugin_ai_response(call, &ai_snapshot));
+                            let view = view!();
+                            return Some(native_plugin_ai_response(call, &view.ai_snapshot));
                         }
                         if call.namespace == "terminal"
                             && matches!(
@@ -319,7 +379,8 @@ impl HostServices {
                             ));
                         }
                         if call.namespace == "terminal" && call.method == "openTelnet" {
-                            let allows_telnet = snapshot
+                            let allows_telnet = view!()
+                                .snapshot
                                 .registry
                                 .contributions()
                                 .terminal_transports
@@ -343,7 +404,14 @@ impl HostServices {
                                 &request_senders.terminal,
                             ));
                         }
-                        native_plugin_returnable_host_api_response(&snapshot, &plugin_id, call)
+                        if call.namespace == "pluginConnection" && call.method == "updateState" {
+                            return Some(validate_plugin_connection_update_state_response(call));
+                        }
+                        native_plugin_returnable_host_api_response(
+                            &view!().snapshot,
+                            &plugin_id,
+                            call,
+                        )
                     })()
                 },
             );
@@ -389,4 +457,93 @@ impl HostServices {
             response
         })
     }
+}
+
+const PLUGIN_CONNECTION_ALLOWED_STATUSES: &[&str] = &[
+    "connecting",
+    "authenticating",
+    "connected",
+    "reconnecting",
+    "degraded",
+    "disconnected",
+    "failed",
+    "unavailable",
+];
+
+fn validate_plugin_connection_update_state_response(
+    call: plugin_runtime::PluginHostCall,
+) -> plugin_runtime::PluginResponse {
+    let Some(object) = call.args.as_object() else {
+        return plugin_runtime::PluginResponse::error(
+            call.request_id,
+            plugin_runtime::PluginError::protocol(
+                "invalid_plugin_connection_state",
+                "pluginConnection.updateState requires an object argument",
+            ),
+        );
+    };
+    let Some(instance_id) = object
+        .get("instanceId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+    else {
+        return plugin_runtime::PluginResponse::error(
+            call.request_id,
+            plugin_runtime::PluginError::protocol(
+                "invalid_plugin_connection_state",
+                "pluginConnection.updateState requires a non-empty args.instanceId",
+            ),
+        );
+    };
+    if let Some(status_value) = object.get("status") {
+        let Some(status) = status_value.as_str() else {
+            return plugin_runtime::PluginResponse::error(
+                call.request_id,
+                plugin_runtime::PluginError::protocol(
+                    "invalid_plugin_connection_state",
+                    "pluginConnection.updateState args.status must be a string",
+                ),
+            );
+        };
+        if !PLUGIN_CONNECTION_ALLOWED_STATUSES.contains(&status) {
+            return plugin_runtime::PluginResponse::error(
+                call.request_id,
+                plugin_runtime::PluginError::protocol(
+                    "invalid_plugin_connection_state",
+                    format!("Unsupported plugin connection status \"{status}\""),
+                ),
+            );
+        }
+    }
+    for field in ["summary", "error", "parentNodeId"] {
+        if let Some(value) = object.get(field)
+            && !(value.is_string() || value.is_null())
+        {
+            return plugin_runtime::PluginResponse::error(
+                call.request_id,
+                plugin_runtime::PluginError::protocol(
+                    "invalid_plugin_connection_state",
+                    format!("pluginConnection.updateState args.{field} must be a string or null"),
+                ),
+            );
+        }
+    }
+    for field in ["busy", "hasUnsavedChanges"] {
+        if let Some(value) = object.get(field)
+            && !value.is_boolean()
+        {
+            return plugin_runtime::PluginResponse::error(
+                call.request_id,
+                plugin_runtime::PluginError::protocol(
+                    "invalid_plugin_connection_state",
+                    format!("pluginConnection.updateState args.{field} must be a boolean"),
+                ),
+            );
+        }
+    }
+    plugin_runtime::PluginResponse::ok(
+        call.request_id,
+        json!({ "queued": true, "instanceId": instance_id }),
+    )
 }

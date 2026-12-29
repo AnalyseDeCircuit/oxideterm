@@ -735,7 +735,8 @@ printf '%s\n' '{"protocolVersion":1,"requestId":"command:example.provider:connec
 read request
 printf '%s' "$request" > closed.tmp
 mv closed.tmp closed.json
-printf '%s\n' '{"protocolVersion":1,"requestId":"command:example.provider:connection.close","payload":{"requestId":"command:example.provider:connection.close","result":{"status":"ok","value":null}}}'
+id=$(printf '%s' "$request" | sed -n 's/^.*"requestId":"\([^"]*\)".*$/\1/p')
+printf '{"protocolVersion":1,"requestId":"%s","payload":{"requestId":"%s","result":{"status":"ok","value":null}}}\n' "$id" "$id"
 read request
 "##).unwrap();
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -828,6 +829,25 @@ fn runtime_push_delivery_rejects_retired_instances(cx: &mut TestAppContext) {
         let id = "plugin.push".to_string();
         entity.active_runtime_plugin_ids.insert(id.clone());
         entity.runtime_generations.insert(id.clone(), 2);
+        let retired = tokio_util::sync::CancellationToken::new();
+        retired.cancel();
+        let late = entity.apply_runtime_delivery(NativePluginRuntimeDelivery::Scoped {
+            plugin_id: id.clone(),
+            lifetime: retired,
+            delivery: Box::new(NativePluginRuntimeDelivery::CommandDispatch {
+                plugin_id: id.clone(),
+                audit_context: None,
+                result: Ok(plugin_runtime::NativePluginRuntimeCommandDispatch {
+                    plugin_id: id.clone(),
+                    command: "old".into(),
+                    response: plugin_runtime::PluginResponse::ok("old", serde_json::Value::Null),
+                    messages: Vec::new(),
+                    effects: vec![plugin_runtime::PluginOutboundEffect::RegistrationChanged],
+                }),
+            }),
+        });
+        assert!(matches!(late, PluginRuntimeIntent::StateChanged));
+        assert_eq!(entity.runtime_generations.get(&id), Some(&2));
         for generation in [1, 2] {
             let (consumed, mut receipt) = tokio::sync::oneshot::channel();
             let event = plugin_runtime::PluginEvent {
@@ -1154,12 +1174,12 @@ fn hidden_plugin_manager_keeps_runtime_and_reliable_deliveries_alive(cx: &mut Te
             let mut runtime_intents = entity.take_runtime_intents();
             assert!(matches!(runtime_intents.pop_front(), Some(PluginRuntimeIntent::ApplyEffects {
                 audit_context: Some(context),
-                refresh: PluginRuntimeAdapterRefresh::TerminalHooks,
+                refresh: PluginRuntimeAdapterRefresh::None,
                 ..
             }) if context.parent_id.as_deref() == Some("command-parent") && context.agent_id.as_deref().map(String::as_str) == Some("plugin.test")));
             assert!(matches!(runtime_intents.pop_front(), Some(PluginRuntimeIntent::ApplyEffects {
                 audit_context: Some(context),
-                refresh: PluginRuntimeAdapterRefresh::TerminalInputInterceptors,
+                refresh: PluginRuntimeAdapterRefresh::None,
                 ..
             }) if context.parent_id.as_deref() == Some("event-parent") && context.agent_id.as_deref().map(String::as_str) == Some("plugin.test")));
             assert!(runtime_intents.is_empty());
@@ -1216,6 +1236,18 @@ fn release_shutdown_is_idempotent_and_aborts_runtime_producers(cx: &mut TestAppC
         entity
             .active_runtime_plugin_ids
             .insert("plugin.release".to_string());
+        // No workspace-wide pump runs while idle. Activate a real per-instance
+        // pump alongside the pending producer before testing shutdown.
+        assert!(entity.owned_tasks.lock().unwrap().is_empty());
+        let queue = activation::InvocationQueue::default();
+        let lifetime = queue.lifetime.clone();
+        entity
+            .invocation_queues
+            .insert("plugin.release".to_owned(), queue);
+        entity.schedule_runtime_pushes(
+            entity.runtime_hosts.for_plugin("plugin.release"),
+            lifetime.clone(),
+        );
         entity.manager_operation_in_flight = true;
         entity.configure_subscription_samples(
             vec![(
@@ -1237,6 +1269,7 @@ fn release_shutdown_is_idempotent_and_aborts_runtime_producers(cx: &mut TestAppC
             2
         );
         assert!(entity.begin_release_shutdown());
+        assert!(lifetime.is_cancelled());
         assert!(!entity.begin_release_shutdown());
         assert!(
             entity
@@ -1457,6 +1490,16 @@ fn subscription_sampling_state_and_lifecycle_are_entity_owned(cx: &mut TestAppCo
         let first = entity.record_sample(Profiler, metrics(1), cx).unwrap();
         assert_eq!(first.next, metrics(1));
         assert!(entity.record_sample(Profiler, metrics(2), cx).is_none());
+        // An unrelated registration must not consume a pending change or reset the deadline.
+        entity.configure_subscription_samples(
+            vec![
+                (Layout, serde_json::json!({"tabCount": 3})),
+                (Profiler, metrics(2)),
+                (Ai, serde_json::json!([])),
+            ],
+            None,
+            cx,
+        );
     });
     cx.run_until_parked();
     cx.executor().advance_clock(Duration::from_millis(900));

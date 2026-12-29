@@ -1049,10 +1049,23 @@ printf '%s\n' '{"protocolVersion":1,"requestId":"activate:com.example.runtime","
 read dispatch
 printf '%s\n' '{"protocolVersion":1,"payload":{"type":"callHostApi","requestId":"host-2","namespace":"ui","method":"showToast","args":{"title":"Command ran","variant":"success"}}}'
 printf '%s\n' '{"protocolVersion":1,"requestId":"command:com.example.runtime:demo.run","payload":{"requestId":"command:com.example.runtime:demo.run","result":{"status":"ok","value":{"handled":true}}}}'
+read dispatch
+id=$(printf '%s' "$dispatch" | sed -n 's/^.*"requestId":"\([^"]*\)".*$/\1/p')
+printf '{"protocolVersion":1,"requestId":"%s","payload":{"requestId":"%s","result":{"status":"ok","value":{"handled":"again"}}}}\n' "$id" "$id"
+read end
 "#,
     );
 
-    let mut host = NativePluginRuntimeHost::default();
+    let mut hosts = NativePluginRuntimeHosts::default();
+    let mut other = sample_manifest();
+    other.id = "com.example.other".into();
+    hosts.prepare_process(&other);
+    hosts.prepare_process(&sample_manifest());
+    let _busy = hosts.for_plugin(&other.id).lock_owned().await;
+    let target = hosts.for_plugin("com.example.runtime");
+    let mut host = target
+        .try_lock()
+        .expect("ordinary processes have independent locks");
     host.activate_process_plugin(
         sample_manifest(),
         plugin_dir,
@@ -1085,6 +1098,20 @@ printf '%s\n' '{"protocolVersion":1,"requestId":"command:com.example.runtime:dem
         effect,
         PluginOutboundEffect::HostCall { method, .. } if method == "showToast"
     )));
+    let again = host
+        .dispatch_command(
+            "com.example.runtime",
+            "demo.run".into(),
+            Value::Null,
+            process_runtime_test_timeout(),
+        )
+        .await
+        .unwrap();
+    assert_ne!(dispatch.response.request_id, again.response.request_id);
+    assert!(
+        matches!(again.response.result, PluginResponseResult::Ok { value } if value["handled"] == "again")
+    );
+    assert!(!host.has_pending_output());
     host.deactivate_plugin("com.example.runtime").await.unwrap();
 }
 

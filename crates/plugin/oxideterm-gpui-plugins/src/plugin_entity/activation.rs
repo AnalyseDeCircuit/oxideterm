@@ -16,10 +16,19 @@ use tokio_util::sync::CancellationToken;
 
 enum Invocation {
     Command(String, ConnectionArguments),
-    Event(plugin_runtime::PluginEvent),
+    Event(QueuedEvent),
+}
+
+struct QueuedEvent(plugin_runtime::PluginEvent);
+
+impl Drop for QueuedEvent {
+    fn drop(&mut self) {
+        oxideterm_plugin_protocol::zeroize_json_value(&mut self.0.payload);
+    }
 }
 
 struct Pending {
+    resolver: Option<plugin_runtime::NativeHostApiResolver>,
     invocation: Invocation,
     audit: Option<oxideterm_audit::AuditContext>,
 }
@@ -36,6 +45,7 @@ impl Pending {
         else {
             return false;
         };
+        let (new, old) = (&new.0, &old.0);
         if new.name != old.name {
             return false;
         }
@@ -45,26 +55,51 @@ impl Pending {
                 .and_then(|v| v.as_str())
                 .is_some_and(|id| old.payload.get(key).and_then(|v| v.as_str()) == Some(id))
         };
-        same("registrationId")
-            && match new.name.as_str() {
-                oxideterm_plugin_registry::NATIVE_PLUGIN_UI_LAYOUT_CHANGED_EVENT => true,
-                oxideterm_plugin_registry::NATIVE_PLUGIN_PROFILER_METRICS_EVENT => same("nodeId"),
-                oxideterm_plugin_registry::NATIVE_PLUGIN_TRANSFER_PROGRESS_EVENT => same("id"),
-                _ => false,
+        match new.name.as_str() {
+            oxideterm_plugin_registry::NATIVE_PLUGIN_UI_LAYOUT_CHANGED_EVENT => {
+                same("registrationId")
             }
+            oxideterm_plugin_registry::NATIVE_PLUGIN_PROFILER_METRICS_EVENT => {
+                same("registrationId") && same("nodeId")
+            }
+            oxideterm_plugin_registry::NATIVE_PLUGIN_TRANSFER_PROGRESS_EVENT => {
+                same("registrationId") && same("id")
+            }
+            // Coalesce consecutive continuous input drafts for the exact same control
+            // so rapid typing or slider drags cannot overflow the queue.
+            oxideterm_plugin_registry::NATIVE_PLUGIN_UI_EVENT => {
+                new.payload.get("type").and_then(|v| v.as_str()) == Some("input")
+                    && old.payload.get("type").and_then(|v| v.as_str()) == Some("input")
+                    && same("surfaceKind")
+                    && same("surfaceId")
+                    && same("sectionId")
+                    && same("controlId")
+            }
+            _ => false,
+        }
     }
 }
 
 #[derive(Default)]
-pub(super) struct WasmQueue {
-    lifetime: CancellationToken,
+pub(super) struct InvocationQueue {
+    pub(super) wasm: bool,
+    pub(super) lifetime: CancellationToken,
     pending: VecDeque<Pending>,
     busy: bool,
 }
 
-impl WasmQueue {
+impl InvocationQueue {
+    fn activating(wasm: bool) -> Self {
+        Self {
+            wasm,
+            busy: true,
+            pending: VecDeque::new(),
+            lifetime: CancellationToken::new(),
+        }
+    }
+
     fn push(&mut self, pending: Pending) -> bool {
-        const CAPACITY: usize = 64;
+        const CAPACITY: usize = 256;
         if let Some(last) = self.pending.back_mut()
             && pending.replaces(last)
         {
@@ -78,7 +113,7 @@ impl WasmQueue {
     }
 }
 
-impl Drop for WasmQueue {
+impl Drop for InvocationQueue {
     fn drop(&mut self) {
         self.lifetime.cancel();
     }
@@ -159,25 +194,22 @@ impl PluginWorkspaceEntity {
             return false;
         }
         self.start_runtime_services();
+        let mut process_lifetimes = Vec::with_capacity(process_plans.len());
         for plan in &process_plans {
-            self.runtime_hosts.prepare_process(&plan.manifest);
+            process_lifetimes.push(self.prepare_process_queue(&plan.manifest));
             let _ = self.registry_mut().mark_runtime_loading(&plan.plugin_id);
         }
         let mut wasm_lifetimes = Vec::with_capacity(wasm_plans.len());
         for plan in &wasm_plans {
-            if self.wasm_queues.contains_key(&plan.plugin_id) {
+            if self.invocation_queues.contains_key(&plan.plugin_id) {
                 self.start_runtime_deactivation(plan.plugin_id.clone(), RuntimeStop::Disabled);
                 self.registry_mut()
                     .cleanup_runtime_plugin_contributions(&plan.plugin_id);
             }
             self.runtime_hosts.prepare_wasm(&plan.plugin_id);
-            let queue = WasmQueue {
-                busy: true,
-                pending: VecDeque::new(),
-                lifetime: CancellationToken::new(),
-            };
+            let queue = InvocationQueue::activating(true);
             wasm_lifetimes.push(queue.lifetime.clone());
-            self.wasm_queues.insert(plan.plugin_id.clone(), queue);
+            self.invocation_queues.insert(plan.plugin_id.clone(), queue);
             let _ = self.registry_mut().mark_runtime_loading(&plan.plugin_id);
         }
 
@@ -185,29 +217,33 @@ impl PluginWorkspaceEntity {
         let delivery_tx = self.runtime_delivery_tx.clone();
         self.spawn_owned_task(async move {
             // Preserve deterministic activation order across process and WASM runtimes.
-            for plan in process_plans {
+            for (plan, lifetime) in process_plans.into_iter().zip(process_lifetimes) {
                 let plugin_id = plan.plugin_id.clone();
                 let host = hosts.for_plugin(&plugin_id);
                 let mut host = host.lock().await;
+                if lifetime.is_cancelled() { continue; }
                 host.set_host_api_resolver(host_api_resolver.clone());
                 let result = match oxideterm_plugin_host_api::bridge::native_plugin_permissions(
                     &plan.manifest,
                     true,
                 ) {
                     Ok(permissions) => {
-                        host.activate_process_plugin(
+                        tokio::select! {
+                            biased;
+                            _ = lifetime.cancelled() => continue,
+                            result = host.activate_process_plugin(
                             plan.manifest,
                             plan.install_dir,
                             plan.entry,
                             permissions,
                             NATIVE_PLUGIN_LIFECYCLE_TIMEOUT,
-                        )
-                        .await
+                        ) => result,
+                        }
                     }
                     Err(error) => Err(error),
                 };
                 if delivery_tx
-                    .send(NativePluginRuntimeDelivery::Activation { plugin_id, result })
+                    .send(NativePluginRuntimeDelivery::Scoped { plugin_id: plugin_id.clone(), lifetime, delivery: Box::new(NativePluginRuntimeDelivery::Activation { plugin_id, result }) })
                     .is_err()
                 {
                     return;
@@ -232,7 +268,7 @@ impl PluginWorkspaceEntity {
                     Err(error) => Err(error),
                 };
                 if delivery_tx
-                    .send(NativePluginRuntimeDelivery::Wasm { plugin_id: plugin_id.clone(), lifetime, delivery: Box::new(NativePluginRuntimeDelivery::Activation { plugin_id, result }) })
+                    .send(NativePluginRuntimeDelivery::Scoped { plugin_id: plugin_id.clone(), lifetime, delivery: Box::new(NativePluginRuntimeDelivery::Activation { plugin_id, result }) })
                     .is_err()
                 {
                     return;
@@ -319,7 +355,9 @@ impl PluginWorkspaceEntity {
     }
 
     pub fn is_wasm_runtime(&self, plugin_id: &str) -> bool {
-        self.wasm_queues.contains_key(plugin_id)
+        self.invocation_queues
+            .get(plugin_id)
+            .is_some_and(|queue| queue.wasm)
     }
 
     pub fn start_runtime_command_with_arguments(
@@ -342,7 +380,11 @@ impl PluginWorkspaceEntity {
         event: plugin_runtime::PluginEvent,
         host_api_resolver: Option<plugin_runtime::NativeHostApiResolver>,
     ) {
-        self.enqueue_invocation(plugin_id, Invocation::Event(event), host_api_resolver);
+        self.enqueue_invocation(
+            plugin_id,
+            Invocation::Event(QueuedEvent(event)),
+            host_api_resolver,
+        );
     }
 
     fn enqueue_invocation(
@@ -354,29 +396,25 @@ impl PluginWorkspaceEntity {
         if self.release_shutdown_started {
             return false;
         }
+        let Some(queue) = self.invocation_queues.get_mut(&plugin_id) else {
+            return false;
+        };
         let pending = Pending {
+            resolver: if queue.wasm { None } else { resolver },
             invocation,
             audit: plugin_request_audit_context(&plugin_id),
         };
-        if let Some(queue) = self.wasm_queues.get_mut(&plugin_id) {
-            // The Wasm bridge returns effects to the workspace; it never installs a
-            // process callback. Do not hold workspace snapshots in the pending queue.
-            if !queue.push(pending) {
-                self.registry_mut().record_manager_error(
-                    plugin_id,
-                    NATIVE_PLUGIN_RUNTIME_FAILURE_DIAGNOSTIC.into(),
-                );
-                return false;
-            }
-            self.start_next_wasm(&plugin_id);
-        } else {
-            self.dispatch_invocation(plugin_id, pending, resolver, None);
+        if !queue.push(pending) {
+            self.registry_mut()
+                .record_manager_error(plugin_id, NATIVE_PLUGIN_RUNTIME_FAILURE_DIAGNOSTIC.into());
+            return false;
         }
+        self.start_next_invocation(&plugin_id);
         true
     }
 
-    pub(super) fn start_next_wasm(&mut self, plugin_id: &str) {
-        let Some(queue) = self.wasm_queues.get_mut(plugin_id) else {
+    pub(super) fn start_next_invocation(&mut self, plugin_id: &str) {
+        let Some(queue) = self.invocation_queues.get_mut(plugin_id) else {
             return;
         };
         if queue.busy {
@@ -387,13 +425,13 @@ impl PluginWorkspaceEntity {
         };
         queue.busy = true;
         let lifetime = queue.lifetime.clone();
-        self.dispatch_invocation(plugin_id.to_string(), pending, None, Some(lifetime));
+        self.dispatch_invocation(plugin_id.to_string(), pending, lifetime);
     }
 
-    pub(super) fn finish_wasm(&mut self, plugin_id: &str) {
-        if let Some(queue) = self.wasm_queues.get_mut(plugin_id) {
+    pub(super) fn finish_invocation(&mut self, plugin_id: &str) {
+        if let Some(queue) = self.invocation_queues.get_mut(plugin_id) {
             queue.busy = false;
-            self.start_next_wasm(plugin_id);
+            self.start_next_invocation(plugin_id);
         }
     }
 
@@ -401,12 +439,12 @@ impl PluginWorkspaceEntity {
         &self,
         plugin_id: String,
         pending: Pending,
-        resolver: Option<plugin_runtime::NativeHostApiResolver>,
-        lifetime: Option<CancellationToken>,
+        lifetime: CancellationToken,
     ) {
         let host = self.runtime_hosts.for_plugin(&plugin_id);
         let delivery_tx = self.runtime_delivery_tx.clone();
         let Pending {
+            resolver,
             invocation,
             audit: audit_context,
         } = pending;
@@ -434,7 +472,11 @@ impl PluginWorkspaceEntity {
                                 result,
                             }
                         }
-                        Invocation::Event(event) => {
+                        Invocation::Event(mut queued) => {
+                            let event = plugin_runtime::PluginEvent {
+                                name: std::mem::take(&mut queued.0.name),
+                                payload: queued.0.payload.take(),
+                            };
                             let result = host
                                 .dispatch_event(&plugin_id, event, NATIVE_PLUGIN_LIFECYCLE_TIMEOUT)
                                 .await;
@@ -446,19 +488,17 @@ impl PluginWorkspaceEntity {
                         }
                     }
                 };
-                let delivery = if let Some(lifetime) = lifetime {
+                let delivery = {
                     let result = tokio::select! {
                         biased;
                         _ = lifetime.cancelled() => return,
                         result = dispatch => result,
                     };
-                    NativePluginRuntimeDelivery::Wasm {
+                    NativePluginRuntimeDelivery::Scoped {
                         plugin_id,
                         lifetime,
                         delivery: Box::new(result),
                     }
-                } else {
-                    dispatch.await
                 };
                 let _ = delivery_tx.send(delivery);
             },
@@ -481,6 +521,22 @@ impl PluginWorkspaceEntity {
             })
     }
 
+    fn prepare_process_queue(
+        &mut self,
+        manifest: &plugin_host::NativePluginManifest,
+    ) -> CancellationToken {
+        let id = &manifest.id;
+        if self.invocation_queues.contains_key(id) {
+            self.start_runtime_deactivation(id.clone(), RuntimeStop::Disabled);
+            self.registry_mut().cleanup_runtime_plugin_contributions(id);
+        }
+        self.runtime_hosts.prepare_process(manifest);
+        let queue = InvocationQueue::activating(false);
+        let lifetime = queue.lifetime.clone();
+        self.invocation_queues.insert(id.clone(), queue);
+        lifetime
+    }
+
     /// Activates one deferred process plugin on demand. Returns false when the
     /// plugin is not an activatable process runtime (missing, disabled, or
     /// pending permission review).
@@ -500,31 +556,41 @@ impl PluginWorkspaceEntity {
         };
         let _ = self.registry_mut().mark_runtime_loading(&plan.plugin_id);
         self.start_runtime_services();
-        self.runtime_hosts.prepare_process(&plan.manifest);
+        let lifetime = self.prepare_process_queue(&plan.manifest);
         let host = self.runtime_hosts.for_plugin(plugin_id);
         let delivery_tx = self.runtime_delivery_tx.clone();
         self.spawn_owned_task(async move {
             let mut host = host.lock().await;
+            if lifetime.is_cancelled() {
+                return;
+            }
             host.set_host_api_resolver(host_api_resolver);
             let result = match oxideterm_plugin_host_api::bridge::native_plugin_permissions(
                 &plan.manifest,
                 true,
             ) {
                 Ok(permissions) => {
-                    host.activate_process_plugin(
+                    tokio::select! {
+                        biased;
+                        _ = lifetime.cancelled() => return,
+                        result = host.activate_process_plugin(
                         plan.manifest,
                         plan.install_dir,
                         plan.entry,
                         permissions,
                         NATIVE_PLUGIN_LIFECYCLE_TIMEOUT,
-                    )
-                    .await
+                        ) => result,
+                    }
                 }
                 Err(error) => Err(error),
             };
-            let _ = delivery_tx.send(NativePluginRuntimeDelivery::Activation {
-                plugin_id: plan.plugin_id,
-                result,
+            let _ = delivery_tx.send(NativePluginRuntimeDelivery::Scoped {
+                plugin_id: plan.plugin_id.clone(),
+                lifetime,
+                delivery: Box::new(NativePluginRuntimeDelivery::Activation {
+                    plugin_id: plan.plugin_id,
+                    result,
+                }),
             });
         });
         true
@@ -538,7 +604,7 @@ impl PluginWorkspaceEntity {
     }
 
     pub(super) fn start_runtime_deactivation(&mut self, plugin_id: String, stop: RuntimeStop) {
-        self.wasm_queues.remove(&plugin_id);
+        self.invocation_queues.remove(&plugin_id);
         if let Some(live) = self.discovery_lifetimes.remove(&plugin_id) {
             live.cancel();
             self.discovery_catalog_changed = true;
@@ -595,13 +661,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wasm_queue_coalesces_only_adjacent_snapshots_and_rejects_overflow() {
-        let mut queue = WasmQueue::default();
+    fn invocation_queue_coalesces_only_adjacent_snapshots_and_rejects_overflow() {
+        let mut queue = InvocationQueue::default();
         let event = |subscription: &str, seq: usize| Pending {
-            invocation: Invocation::Event(plugin_runtime::PluginEvent {
+            invocation: Invocation::Event(QueuedEvent(plugin_runtime::PluginEvent {
                 name: "ui.layoutChanged".into(),
                 payload: serde_json::json!({"registrationId":subscription, "sequence":seq}),
-            }),
+            })),
+            resolver: None,
             audit: None,
         };
         assert!(queue.push(event("a", 1)));
@@ -612,6 +679,7 @@ mod tests {
                 "save".into(),
                 ConnectionArguments(serde_json::Value::Null)
             ),
+            resolver: None,
             audit: None,
         }));
         assert!(queue.push(event("b", 4)));
@@ -619,7 +687,7 @@ mod tests {
             .pending
             .iter()
             .map(|pending| match &pending.invocation {
-                Invocation::Event(event) => event.payload["sequence"].to_string(),
+                Invocation::Event(event) => event.0.payload["sequence"].to_string(),
                 Invocation::Command(name, _) => name.clone(),
             })
             .collect::<Vec<_>>();
@@ -632,7 +700,7 @@ mod tests {
         let Invocation::Event(event) = &queue.pending.back().unwrap().invocation else {
             panic!("missing snapshot")
         };
-        assert_eq!(event.payload["sequence"], 66);
+        assert_eq!(event.0.payload["sequence"], 66);
         let lifetime = queue.lifetime.clone();
         drop(queue);
         assert!(lifetime.is_cancelled());

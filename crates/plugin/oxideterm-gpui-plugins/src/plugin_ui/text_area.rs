@@ -2,7 +2,18 @@ use super::*;
 use oxideterm_editor_syntax::LanguageId;
 use oxideterm_gpui_editor::{EditorPresentation, TextEditorView};
 
-pub struct TextAreaChanged(pub Zeroizing<String>);
+// Reuse the editor's immutable version snapshot. No second plaintext draft.
+pub struct TextAreaChanged(pub std::sync::Arc<str>);
+
+impl Drop for TextAreaChanged {
+    fn drop(&mut self) {
+        // If editing advanced before dispatch, the event may be the final
+        // owner. Never overwrite the editor's still-live version.
+        if let Some(text) = std::sync::Arc::get_mut(&mut self.0) {
+            zeroize::Zeroize::zeroize(text);
+        }
+    }
+}
 
 fn resolve_editor_language(language: Option<&str>) -> Option<LanguageId> {
     let raw = language?.trim();
@@ -100,9 +111,7 @@ impl PluginTextArea {
             let version = editor.read(cx).buffer().version();
             if version != this.version {
                 this.version = version;
-                cx.emit(TextAreaChanged(Zeroizing::new(
-                    editor.read(cx).buffer().text(),
-                )));
+                cx.emit(TextAreaChanged(editor.read(cx).buffer().text_snapshot()));
             }
         });
         Self {
@@ -135,19 +144,26 @@ impl PluginTextArea {
         i18n: &I18n,
         cx: &mut Context<Self>,
     ) {
-        let source = Zeroizing::new(native_plugin_control_value_label(control));
+        let source = match control.value.as_ref() {
+            Some(serde_json::Value::String(value)) if value == self.source.as_str() => None,
+            None if self.source.is_empty() => None,
+            _ => Some(Zeroizing::new(native_plugin_control_value_label(control))),
+        };
         let language = resolve_editor_language(control.language.as_deref());
         let line_numbers = resolve_show_line_numbers(control);
         let height = resolve_editor_height(control);
         let read_only = control.disabled;
-        let source_changed = source != self.source;
+        let source_changed = source.as_ref().is_some_and(|value| value != &self.source);
+        if let Some(source) = source {
+            self.source = source;
+        }
         let theme_changed = tokens != self.tokens;
         let locale_changed = i18n.locale() != self.locale;
         let language_changed = language != self.language;
         let line_numbers_changed = line_numbers != self.line_numbers;
         self.editor.update(cx, |editor, cx| {
             if source_changed {
-                editor.replace_text_external(source.to_string(), cx);
+                editor.replace_text_external(self.source.to_string(), cx);
             }
             editor.set_read_only(read_only);
             editor.set_placeholder(control.placeholder.clone(), cx);
@@ -174,7 +190,6 @@ impl PluginTextArea {
         if source_changed {
             self.version = self.editor.read(cx).buffer().version();
         }
-        self.source = source;
         self.tokens = tokens;
         self.locale = i18n.locale();
         self.language = language;

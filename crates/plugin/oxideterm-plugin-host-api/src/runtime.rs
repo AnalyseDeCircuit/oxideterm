@@ -105,8 +105,7 @@ pub enum DiscoveryCommandError {
 
 pub type SharedRuntimeHost = Arc<tokio::sync::Mutex<NativePluginRuntimeHost>>;
 
-/// Discovery refreshes and interaction share a queue only with their own process.
-/// Existing plugins without discovery contributions retain their original host.
+/// A generation owns its own lock. A stalled RPC must not block another plugin.
 #[derive(Clone, Default)]
 pub struct NativePluginRuntimeHosts {
     shared: SharedRuntimeHost,
@@ -128,17 +127,7 @@ impl NativePluginRuntimeHosts {
     }
 
     pub fn prepare_process(&mut self, manifest: &NativePluginManifest) {
-        if manifest
-            .contributes
-            .as_ref()
-            .is_some_and(|c| !c.discovery_providers.is_empty())
-        {
-            Arc::make_mut(&mut self.isolated)
-                .entry(manifest.id.clone())
-                .or_default();
-        } else if self.isolated.contains_key(&manifest.id) {
-            Arc::make_mut(&mut self.isolated).remove(&manifest.id);
-        }
+        Arc::make_mut(&mut self.isolated).insert(manifest.id.clone(), SharedRuntimeHost::default());
     }
 
     pub fn retain_installed<'a>(&mut self, ids: impl Iterator<Item = &'a str>) {
@@ -316,6 +305,12 @@ impl NativePluginRuntimeHost {
     }
     pub fn output_wake(&self) -> Arc<tokio::sync::Notify> {
         self.output_wake.clone()
+    }
+
+    pub fn has_pending_output(&self) -> bool {
+        self.process_runtimes
+            .values()
+            .any(NativeProcessPluginRuntime::has_pending_output)
     }
 
     pub async fn receive_pending_output(
@@ -530,6 +525,26 @@ impl NativePluginRuntimeHost {
         }
     }
 
+    pub async fn dispatch_terminal_hook(
+        &mut self,
+        plugin_id: &str,
+        command: String,
+        args: Value,
+        resolver: NativeHostApiResolver,
+        timeout: Duration,
+    ) -> Result<NativePluginRuntimeCommandDispatch, PluginError> {
+        let previous = self.host_api_resolver.replace(resolver);
+        let response = self
+            .dispatch_command(plugin_id, command, args, timeout)
+            .await;
+        if let Some(previous) = previous {
+            self.set_host_api_resolver(previous);
+        } else {
+            self.host_api_resolver = None;
+        }
+        response
+    }
+
     pub async fn dispatch_command(
         &mut self,
         plugin_id: &str,
@@ -647,9 +662,12 @@ impl NativePluginRuntimeHost {
             );
         }
         let response = runtime
-            .send_event(PluginEvent {
-                name: event.name.clone(),
-                payload: event.payload.clone(),
+            .call(PluginRequest {
+                request_id: format!("event:{}", event.name),
+                kind: PluginRequestKind::SendEvent {
+                    event: event.clone(),
+                },
+                timeout_ms: Some(timeout.as_millis() as u64),
             })
             .await?;
         let messages = runtime.drain_outbound_messages();
@@ -660,10 +678,6 @@ impl NativePluginRuntimeHost {
             &runtime.discovery_providers,
         )?;
         validate_outbound_effect_permissions(&effects, &permissions)?;
-        // Keep the caller-supplied timeout in the API even though the current
-        // PluginRuntimeBridge::send_event path uses the lifecycle timeout; the
-        // explicit parameter documents the host boundary for future runtimes.
-        let _ = timeout;
         Ok(NativePluginRuntimeEventDispatch {
             plugin_id: plugin_id.to_string(),
             event,

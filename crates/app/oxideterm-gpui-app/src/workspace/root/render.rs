@@ -1602,10 +1602,6 @@ impl WorkspaceApp {
             }), |root, menu| root.child(menu))
             .at(DesktopPortal::ConnectionForm as u16)
             .child(self.connections.form_body())
-            .when_some(
-                self.render_plugin_connection_form(window, cx),
-                |root, form| root.child(form),
-            )
             .at(DesktopPortal::SftpPresentation as u16)
             .when_some(self.render_sftp_presentation_dialog(cx), |root, dialog| {
                 root.child(dialog)

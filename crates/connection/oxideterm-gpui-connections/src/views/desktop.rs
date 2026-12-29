@@ -121,6 +121,11 @@ pub enum ConnectionsWindowRequest {
         plugin: String,
         type_id: String,
     },
+    LeavePluginForm,
+    ClosePluginForm,
+    SavePluginForm {
+        connect: bool,
+    },
     OpenMoshPlugin,
     OpenEtPlugin,
     OpenX11Plugin,
@@ -182,6 +187,11 @@ pub(super) fn form_dispatch(dispatch: &ConnectionsDispatch) -> FormDispatch {
             FormAction::OpenPluginForm { plugin, type_id } => {
                 ConnectionsWindowRequest::OpenPluginForm { plugin, type_id }
             }
+            FormAction::LeavePluginForm => ConnectionsWindowRequest::LeavePluginForm,
+            FormAction::ClosePluginForm => ConnectionsWindowRequest::ClosePluginForm,
+            FormAction::SavePluginForm { connect } => {
+                ConnectionsWindowRequest::SavePluginForm { connect }
+            }
             FormAction::OpenMoshPlugin => ConnectionsWindowRequest::OpenMoshPlugin,
             FormAction::OpenEtPlugin => ConnectionsWindowRequest::OpenEtPlugin,
             FormAction::OpenX11Plugin => ConnectionsWindowRequest::OpenX11Plugin,
@@ -232,6 +242,7 @@ pub struct ConnectionsViewBindings {
     pub selectable_text: ConnectionsSelectableText,
     pub dispatch: ConnectionsDispatch,
     pub form_environment: Rc<dyn Fn(&App) -> Option<ConnectionFormEnvironment>>,
+    pub plugin_form_body: Rc<dyn Fn(&mut App) -> Option<AnyElement>>,
     pub form_selectable_text: Rc<dyn Fn(&str, (&str, &str), String, u32, &mut App) -> AnyElement>,
     pub manager: SessionManagerViewBindings,
 }

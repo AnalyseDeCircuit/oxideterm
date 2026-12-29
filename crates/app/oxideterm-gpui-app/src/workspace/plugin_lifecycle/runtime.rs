@@ -31,6 +31,12 @@ impl WorkspaceApp {
         let intents = self
             .plugin_entity
             .update(cx, |plugins, _cx| plugins.take_runtime_intents());
+        let mut hooks_changed = false;
+        let mut subscriptions_changed = false;
+        let mut workspace_changed = false;
+        // Share sanitized messages only between reads of the same synchronous
+        // workspace version. Never cache across a mutation or a later UI turn.
+        let mut ai_views = std::collections::HashMap::new();
         for intent in intents {
             match intent {
                 plugin_entity::PluginRuntimeIntent::DiscoveryInstanceInvalidated(instance_id) => {
@@ -38,8 +44,10 @@ impl WorkspaceApp {
                         runtime.cancel_discovery_reconnect(&instance_id, cx);
                     });
                 }
-                plugin_entity::PluginRuntimeIntent::PreparePush { resolver } => {
-                    let _ = resolver.send(self.native_plugin_host_api_resolver(cx));
+                plugin_entity::PluginRuntimeIntent::PrepareView(request) => {
+                    let view = self.native_plugin_host_view(&request, &mut ai_views, cx);
+                    let _ = request.reply.send(view);
+                    continue;
                 }
                 plugin_entity::PluginRuntimeIntent::ApplyEffects {
                     plugin_id,
@@ -48,6 +56,11 @@ impl WorkspaceApp {
                     refresh,
                     ..
                 } => {
+                    if refresh == plugin_entity::PluginRuntimeAdapterRefresh::None
+                        && effects.is_empty()
+                    {
+                        continue;
+                    }
                     let audit_context = audit_context.or_else(|| {
                         oxideterm_audit::AuditContext::current().map(|mut context| {
                             context.source = oxideterm_audit::AuditSource::Plugin;
@@ -63,21 +76,10 @@ impl WorkspaceApp {
                             },
                         );
                     }
-                    if refresh != plugin_entity::PluginRuntimeAdapterRefresh::None {
-                        self.refresh_native_plugin_event_polling(cx);
-                    }
-                    match refresh {
-                        plugin_entity::PluginRuntimeAdapterRefresh::None => {}
-                        plugin_entity::PluginRuntimeAdapterRefresh::TerminalHooks => {
-                            self.refresh_native_plugin_terminal_hooks(cx)
-                        }
-                        plugin_entity::PluginRuntimeAdapterRefresh::TerminalInputInterceptors => {
-                            self.refresh_native_plugin_terminal_input_interceptors(cx)
-                        }
-                        plugin_entity::PluginRuntimeAdapterRefresh::All => {
-                            self.refresh_native_plugin_terminal_hooks(cx);
-                        }
-                    }
+                    use plugin_entity::PluginRuntimeAdapterRefresh as Refresh;
+                    subscriptions_changed |=
+                        matches!(refresh, Refresh::Subscriptions | Refresh::All);
+                    hooks_changed |= matches!(refresh, Refresh::TerminalHooks | Refresh::All);
                 }
                 plugin_entity::PluginRuntimeIntent::StateChanged => {
                     // Activation/deactivation results land here; keep the
@@ -87,6 +89,17 @@ impl WorkspaceApp {
                     self.sync_et_plugin_availability(cx);
                 }
             }
+            ai_views.clear();
+            workspace_changed = true;
+        }
+        if !workspace_changed {
+            return;
+        }
+        if subscriptions_changed {
+            self.refresh_native_plugin_event_polling(cx);
+        }
+        if hooks_changed {
+            self.refresh_native_plugin_terminal_hooks(cx);
         }
         self.start_pending_plugin_connections(cx);
         if self
@@ -268,25 +281,14 @@ impl WorkspaceApp {
         &self,
         cx: &mut Context<Self>,
     ) -> plugin_runtime::NativeHostApiResolver {
-        let nodes = self.node_router.node_metadata_snapshots();
-        let profiler_node_connection_ids = native_plugin_profiler_node_connection_ids(self, &nodes);
         oxideterm_plugin_host_api::bridge::dispatch::HostServices {
-            snapshot: native_plugin_host_api_snapshot_from_workspace(
-                self,
-                nodes,
-                &profiler_node_connection_ids,
-                cx,
-            ),
+            request_view: self.plugin_entity.read(cx).view_requester(),
             request_senders: self.plugin_entity.read(cx).runtime_request_senders(),
             sftp_router: self.node_router.clone(),
             forwarding_registry: self.forwarding_service.registry().clone(),
             runtime: self.forwarding_runtime.clone(),
             transfer_manager: self.sftp_transfer_manager.clone(),
             profiler_registry: self.host_tools.read(cx).profiler_registry().clone(),
-            profiler_node_connection_ids,
-            ide_snapshot: self.native_plugin_ide_snapshot(cx),
-            ai_snapshot: self.native_plugin_ai_snapshot(cx),
-            sync_connection_store: self.connection_store.clone(),
             load_sync_plugin_settings: {
                 let settings_path = self.settings_store.path().to_path_buf();
                 Arc::new(move || {
@@ -301,6 +303,65 @@ impl WorkspaceApp {
             ble_bridge: self.ble_notification_router.bridge(),
         }
         .into_resolver()
+    }
+
+    fn native_plugin_host_view(
+        &self,
+        request: &oxideterm_plugin_host_api::bridge::dispatch::ViewRequest,
+        ai_views: &mut std::collections::HashMap<(String, Option<String>), Arc<Value>>,
+        cx: &mut Context<Self>,
+    ) -> oxideterm_plugin_host_api::bridge::dispatch::HostView {
+        let ns = request.namespace.as_str();
+        let method = request.method.as_str();
+        let workspace = matches!(
+            (ns, method),
+            ("app", "getWorkspaceSummary") | ("ui", "openWorkspace")
+        );
+        let nodes = if workspace
+            || matches!(
+                ns,
+                "sessions" | "connections" | "api" | "profiler" | "hostTools"
+            ) {
+            self.node_router.node_metadata_snapshots()
+        } else {
+            Vec::new()
+        };
+        let profiler_node_connection_ids = if matches!(ns, "profiler" | "hostTools") {
+            native_plugin_profiler_node_connection_ids(self, &nodes)
+        } else {
+            Default::default()
+        };
+        oxideterm_plugin_host_api::bridge::dispatch::HostView {
+            snapshot: native_plugin_host_api_snapshot_from_workspace(
+                self,
+                nodes,
+                &profiler_node_connection_ids,
+                request,
+                cx,
+            ),
+            profiler_node_connection_ids,
+            ide_snapshot: if ns == "ide" {
+                self.native_plugin_ide_snapshot(cx)
+            } else {
+                Value::Null
+            },
+            ai_snapshot: if ns == "ai" {
+                ai_views
+                    .entry((request.method.clone(), request.target.clone()))
+                    .or_insert_with(|| {
+                        Arc::new(self.native_plugin_ai_snapshot(
+                            method,
+                            request.target.as_deref(),
+                            cx,
+                        ))
+                    })
+                    .clone()
+            } else {
+                Arc::default()
+            },
+            sync_connection_store: matches!(ns, "forward" | "sync")
+                .then(|| self.connection_store.clone()),
+        }
     }
 
     fn handle_native_plugin_outbound_effect(
@@ -344,6 +405,7 @@ impl WorkspaceApp {
                 "connections",
                 "connect" | "reconnect" | "disconnect" | "openForm"
             ) | ("ui", "openWorkspace")
+                | ("pluginConnection", "updateState")
                 | (
                     "notifications",
                     "markRead" | "markAllRead" | "setDnd" | "remove" | "clear"
@@ -700,10 +762,14 @@ impl WorkspaceApp {
     fn set_native_plugin_storage(
         &mut self,
         plugin_id: &str,
-        args: serde_json::Value,
+        mut args: serde_json::Value,
         cx: &mut Context<Self>,
     ) {
-        let Some(key) = args.get("key").and_then(serde_json::Value::as_str) else {
+        let Some(key) = args
+            .get("key")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+        else {
             self.plugin_entity.update(cx, |plugins, _cx| {
                 plugins.registry_mut().record_manager_error(
                     plugin_id.to_string(),
@@ -713,13 +779,11 @@ impl WorkspaceApp {
             return;
         };
         let value = args
-            .get("value")
-            .cloned()
+            .get_mut("value")
+            .map(Value::take)
             .unwrap_or(serde_json::Value::Null);
         let result = self.plugin_entity.update(cx, |plugins, _cx| {
-            plugins
-                .registry_mut()
-                .set_plugin_storage_value(plugin_id, key, value)
+            plugins.update_storage(plugin_id, &key, Some(value))
         });
         if let Err(error) = result {
             self.plugin_entity.update(cx, |plugins, _cx| {
@@ -747,9 +811,7 @@ impl WorkspaceApp {
             return;
         };
         let result = self.plugin_entity.update(cx, |plugins, _cx| {
-            plugins
-                .registry_mut()
-                .remove_plugin_storage_value(plugin_id, key)
+            plugins.update_storage(plugin_id, key, None)
         });
         if let Err(error) = result {
             self.plugin_entity.update(cx, |plugins, _cx| {

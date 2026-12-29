@@ -379,6 +379,9 @@ impl PortableConnectionFormView {
                     | OpenTunnel
                     | SaveTunnel { .. }
                     | OpenPluginForm { .. }
+                    | LeavePluginForm
+                    | ClosePluginForm
+                    | SavePluginForm { .. }
                     | OpenMoshPlugin
                     | OpenEtPlugin
                     | OpenX11Plugin

@@ -821,13 +821,23 @@ fn ai_host_calls_return_sanitized_messages_and_provider_info() {
         "name": "OpenAI",
         "models": ["gpt-4o-mini"]
     })];
-    let snapshot = native_plugin_ai_snapshot_value(
-        &chat,
-        &providers,
-        Some("provider-1"),
-        &model_context_windows,
-    );
+    let snapshot = |method, target| {
+        native_plugin_ai_snapshot_value(
+            method,
+            target,
+            &chat,
+            &providers,
+            Some("provider-1"),
+            &model_context_windows,
+        )
+    };
 
+    let conversations = snapshot("getConversations", None);
+    assert_eq!(conversations.as_object().unwrap().len(), 1);
+    assert_eq!(
+        snapshot("getMessages", Some("unknown")),
+        json!({"messagesByConversation": {}})
+    );
     let conversations_response = native_plugin_ai_response(
         plugin_runtime::PluginHostCall {
             request_id: "ai-conversations-1".to_string(),
@@ -835,7 +845,7 @@ fn ai_host_calls_return_sanitized_messages_and_provider_info() {
             method: "getConversations".to_string(),
             args: serde_json::json!({}),
         },
-        &snapshot,
+        &conversations,
     );
     assert_eq!(
         conversations_response.result,
@@ -857,7 +867,7 @@ fn ai_host_calls_return_sanitized_messages_and_provider_info() {
             method: "getMessages".to_string(),
             args: serde_json::json!({ "conversationId": "conversation-1" }),
         },
-        &snapshot,
+        &snapshot("getMessages", Some("conversation-1")),
     );
     let plugin_runtime::PluginResponseResult::Ok { value: messages } = messages_response.result
     else {
@@ -891,7 +901,7 @@ fn ai_host_calls_return_sanitized_messages_and_provider_info() {
             method: "getActiveProvider".to_string(),
             args: serde_json::json!({}),
         },
-        &snapshot,
+        &snapshot("getActiveProvider", None),
     );
     assert_eq!(
         active_provider_response.result,
@@ -910,7 +920,7 @@ fn ai_host_calls_return_sanitized_messages_and_provider_info() {
             method: "getAvailableModels".to_string(),
             args: serde_json::json!({}),
         },
-        &snapshot,
+        &snapshot("getAvailableModels", None),
     );
     let plugin_runtime::PluginResponseResult::Ok { value: models } = models_response.result else {
         panic!("expected ai.getAvailableModels to return configured model keys");

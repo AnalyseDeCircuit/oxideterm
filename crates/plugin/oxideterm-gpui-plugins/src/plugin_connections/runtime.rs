@@ -71,7 +71,9 @@ pub(super) fn ssh_terminal_command(value: &serde_json::Value) -> Option<(NodeId,
 }
 
 pub enum ConnectionLaunch {
-    Workbench,
+    Workbench {
+        initial_status: Option<&'static str>,
+    },
     Local {
         path: PathBuf,
         arguments: Vec<String>,
@@ -104,6 +106,7 @@ impl PluginConnections {
             PluginConnectionSession {
                 plugin_id: profile.plugin_id,
                 profile_id: profile.id,
+                title: profile.name,
                 schema: None,
                 localized_schema: std::cell::RefCell::new(None),
                 started: false,
@@ -113,9 +116,15 @@ impl PluginConnections {
                 } else {
                     "unavailable"
                 },
+                summary: None,
+                error_message: None,
+                busy: false,
+                has_unsaved_changes: false,
+                parent_node_id: None,
+                ssh_lease: None,
                 definition,
                 terminal: None,
-                tab,
+                tab: Some(tab),
             },
         );
     }
@@ -123,7 +132,7 @@ impl PluginConnections {
     pub fn pending(&self) -> Vec<String> {
         self.sessions
             .iter()
-            .filter(|(_, s)| !s.started && s.status == "connecting" && !s.cancel.is_cancelled())
+            .filter(|(_, s)| !s.started && s.is_connecting_like() && !s.cancel.is_cancelled())
             .map(|(id, _)| id.clone())
             .collect()
     }
@@ -132,20 +141,34 @@ impl PluginConnections {
         &mut self,
         instance: &str,
         terminal: Option<(TabId, SharedTerminalSession)>,
-        workbench: bool,
+        workbench_status: Option<&'static str>,
+        error_message: Option<String>,
     ) -> bool {
         let Some(session) = self.sessions.get_mut(instance) else {
             return false;
         };
-        if session.status != "connecting" || session.cancel.is_cancelled() {
+        if !session.is_connecting_like() || session.cancel.is_cancelled() {
             return false;
         }
-        let connected = workbench || terminal.is_some();
+        let has_terminal = terminal.is_some();
+        let connected = workbench_status.is_some() || has_terminal;
         if let Some((tab, terminal)) = terminal {
-            session.tab = tab;
+            session.tab = Some(tab);
             session.terminal = Some(terminal);
         }
-        session.status = if connected { "connected" } else { "failed" };
+        if let Some(initial_status) = workbench_status {
+            session.status = initial_status;
+            session.error_message = None;
+        } else if has_terminal {
+            session.status = "connected";
+            session.error_message = None;
+        } else {
+            session.status = "failed";
+            session.error_message = error_message;
+            session.busy = false;
+            session.has_unsaved_changes = false;
+            session.ssh_lease = None;
+        }
         connected
     }
 }
@@ -158,7 +181,7 @@ impl PluginWorkspaceEntity {
     ) -> Option<PendingOpen> {
         let registry = self.registry_snapshot();
         let session = self.connections.sessions.get_mut(&instance)?;
-        if session.started || session.status != "connecting" || session.cancel.is_cancelled() {
+        if session.started || !session.is_connecting_like() || session.cancel.is_cancelled() {
             return None;
         }
         let Some(plugin) = registry
@@ -188,6 +211,9 @@ impl PluginWorkspaceEntity {
             session.status = "unavailable";
             return None;
         };
+        if !profile.name.is_empty() {
+            session.title = profile.name.clone();
+        }
         let Some(definition) = plugin
             .manifest
             .contributes
@@ -198,6 +224,7 @@ impl PluginWorkspaceEntity {
             session.status = "unavailable";
             return None;
         };
+        session.definition = Some(definition.clone());
         let fields = connection_fields(&definition.form);
         let Ok(credentials) = store
             .plugin_connection_credentials_for_fields(&profile.id, |field| {
@@ -228,6 +255,30 @@ impl PluginWorkspaceEntity {
         })
     }
 
+    pub fn prepare_connection_reconnect(
+        &mut self,
+        instance: &str,
+        store: &ConnectionStore,
+    ) -> Option<PendingOpen> {
+        let session = self.connections.sessions.get_mut(instance)?;
+        if !session.supports_reconnect() || session.is_connecting_like() {
+            return None;
+        }
+        session.cancel.cancel();
+        session.cancel = tokio_util::sync::CancellationToken::new();
+        session.started = false;
+        session.status = "reconnecting";
+        session.error_message = None;
+        session.busy = false;
+        session.has_unsaved_changes = false;
+        session.ssh_lease = None;
+        session.clear_schema();
+        if let Some(terminal) = session.terminal.take() {
+            terminal.lock().shutdown();
+        }
+        self.prepare_connection_open(instance.to_string(), store)
+    }
+
     pub fn open_prepared_connection(
         &mut self,
         open: PendingOpen,
@@ -243,7 +294,7 @@ impl PluginWorkspaceEntity {
         };
         if session.cancel.is_cancelled()
             || session.started
-            || session.status != "connecting"
+            || !session.is_connecting_like()
             || session.plugin_id != profile.plugin_id
             || session.profile_id != profile.id
         {
@@ -267,9 +318,13 @@ impl PluginWorkspaceEntity {
 
     pub fn disconnect_connection(&mut self, instance: &str) -> Option<String> {
         let session = self.connections.sessions.get_mut(instance)?;
-        let was_open = matches!(session.status, "connecting" | "connected");
+        let was_open = session.is_live();
         session.cancel.cancel();
         session.status = "disconnected";
+        session.error_message = None;
+        session.busy = false;
+        session.has_unsaved_changes = false;
+        session.ssh_lease = None;
         session.clear_schema();
         if let Some(terminal) = session.terminal.take() {
             terminal.lock().shutdown();
@@ -285,11 +340,11 @@ impl PluginWorkspaceEntity {
         plugin: &str,
         instance: &str,
         value: &serde_json::Value,
-    ) -> Option<(TabId, String, ConnectionLaunch)> {
+    ) -> Option<(Option<TabId>, String, ConnectionLaunch)> {
         let registry = self.registry_snapshot();
         let session = self.connections.sessions.get_mut(instance)?;
         if session.plugin_id != plugin
-            || session.status != "connecting"
+            || !session.is_connecting_like()
             || !session.started
             || session.cancel.is_cancelled()
         {
@@ -306,7 +361,17 @@ impl PluginWorkspaceEntity {
                     if session.schema.is_none() {
                         session.set_schema(schema);
                     }
-                    Some(ConnectionLaunch::Workbench)
+                    let initial_status = value
+                        .get("status")
+                        .and_then(serde_json::Value::as_str)
+                        .and_then(canonical_plugin_connection_status)
+                        .filter(|status| {
+                            matches!(
+                                *status,
+                                "connecting" | "authenticating" | "connected" | "degraded"
+                            )
+                        });
+                    Some(ConnectionLaunch::Workbench { initial_status })
                 }
                 "terminal" => {
                     let entry = session.definition.as_ref()?.terminal_entry.as_ref()?;

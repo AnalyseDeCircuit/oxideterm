@@ -690,6 +690,7 @@ impl WorkspaceApp {
             );
             self.close_embedded_sftp_for_node(affected_node_id, cx);
             self.notify_sftp_consoles_for_node(affected_node_id, false);
+            self.disconnect_plugin_sessions_for_ssh_node(affected_node_id, cx);
         }
         for affected_node_id in &nodes_to_disconnect {
             self.forwarding.update(cx, |forwarding, cx| {

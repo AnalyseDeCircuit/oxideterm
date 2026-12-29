@@ -2,8 +2,7 @@ use super::*;
 
 impl WorkspaceApp {
     pub(in crate::workspace) fn refresh_ai_skill_registry(&mut self, cx: &mut App) {
-        let plugin_registry =
-            plugin_host::NativePluginRegistry::discover(self.settings_store.path());
+        let plugin_registry = self.plugin_entity.read(cx).registry();
         let plugin_roots = plugin_registry
             .plugins()
             .iter()

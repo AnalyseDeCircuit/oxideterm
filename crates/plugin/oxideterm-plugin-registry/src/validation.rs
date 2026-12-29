@@ -15,6 +15,7 @@ const NATIVE_PLUGIN_MAX_HOST_MONITOR_ROWS: usize = 2_000;
 const NATIVE_PLUGIN_MAX_HOST_MONITOR_COLUMNS: usize = 64;
 const NATIVE_PLUGIN_MAX_ACTIVITY_BAR_ITEMS: usize = 16;
 const NATIVE_PLUGIN_DECLARATIVE_UI_COMPONENT_VERSION: u8 = 1;
+const DATA_GRID_KINDS: &[&str] = &["dataGrid", "data-grid"];
 // Guardrails prevent OOM and stack overflow without constraining realistic workbenches.
 const NATIVE_PLUGIN_MAX_DECLARATIVE_UI_DEPTH: usize = 32;
 const NATIVE_PLUGIN_MAX_DECLARATIVE_UI_CONTROLS: usize = 4_096;
@@ -498,6 +499,17 @@ pub(crate) fn validate_native_plugin_contributions(
             validate_manifest_text_field("connections.id", &connection.id)?;
             validate_manifest_text_field("connections.title", &connection.title)?;
             validate_manifest_text_field("connections.icon", &connection.icon)?;
+            if let Some(badge) = &connection.badge {
+                let trimmed = badge.trim();
+                if trimmed.is_empty()
+                    || trimmed.chars().count() > 16
+                    || trimmed.chars().any(char::is_control)
+                {
+                    return Err(
+                        "connections.badge must be 1 to 16 printable characters".to_string()
+                    );
+                }
+            }
             if !ids.insert(&connection.id) {
                 return Err("Duplicate plugin connection type".into());
             }
@@ -507,7 +519,9 @@ pub(crate) fn validate_native_plugin_contributions(
                     if control.id.as_ref().is_some_and(|id| id.contains('/')) {
                         return Err("Connection field IDs cannot contain slashes".into());
                     }
-                    if control.kind == "textWorkbench" {
+                    if control.kind == "textWorkbench"
+                        || DATA_GRID_KINDS.contains(&control.kind.as_str())
+                    {
                         return Err(
                             "Connection forms accept fields and layout controls only".into()
                         );
@@ -1174,11 +1188,13 @@ pub(crate) fn validate_native_plugin_declarative_controls(
                 "Runtime declarative UI supports at most {NATIVE_PLUGIN_MAX_DECLARATIVE_UI_CONTROLS} controls"
             ));
         }
-        validate_one_of(
-            "runtime.declarativeUi.controls.kind",
-            &control.kind,
-            NATIVE_PLUGIN_DECLARATIVE_UI_CONTROL_KINDS,
-        )?;
+        if !DATA_GRID_KINDS.contains(&control.kind.as_str()) {
+            validate_one_of(
+                "runtime.declarativeUi.controls.kind",
+                &control.kind,
+                NATIVE_PLUGIN_DECLARATIVE_UI_CONTROL_KINDS,
+            )?;
+        }
         if native_plugin_declarative_control_requires_id(&control.kind)
             && control.id.as_deref().is_none_or(str::is_empty)
         {
@@ -1284,9 +1300,62 @@ fn declarative_row_identity(value: &Value) -> Option<String> {
     }
 }
 
+fn validate_data_grid(control: &NativePluginDeclarativeUiControl) -> Result<(), String> {
+    let mut keys = HashSet::new();
+    if let Some(defs) = &control.column_defs {
+        for column in defs {
+            if let Some(data_type) = &column.data_type {
+                validate_manifest_text_field(
+                    "runtime.declarativeUi.controls.columnDefs.dataType",
+                    data_type,
+                )?;
+            }
+            if !keys.insert(&column.key) {
+                return Err("Duplicate data grid column key".into());
+            }
+        }
+    } else if let Some(columns) = &control.columns {
+        for key in columns {
+            validate_manifest_text_field("runtime.declarativeUi.controls.columns", key)?;
+            if !keys.insert(key) {
+                return Err("Duplicate data grid column key".into());
+            }
+        }
+    }
+    if let Some(direction) = &control.sort_dir {
+        validate_one_of(
+            "runtime.declarativeUi.controls.sortDir",
+            direction,
+            &["asc", "desc"],
+        )?;
+        if control.sort_by.is_none() {
+            return Err("Data grid sortDir requires sortBy".into());
+        }
+    }
+    if control
+        .sort_by
+        .as_ref()
+        .is_some_and(|key| !keys.contains(key))
+    {
+        return Err("Data grid sortBy must name a declared column".into());
+    }
+    let rows = control.rows.as_deref().unwrap_or_default();
+    if !rows.is_empty() && keys.is_empty() {
+        return Err("Data grid rows require columnDefs or columns".into());
+    }
+    if rows.iter().any(|row| !row.is_object() && !row.is_array()) {
+        return Err("Data grid rows must be objects or arrays".into());
+    }
+    Ok(())
+}
+
 fn validate_native_plugin_declarative_control_options(
     control: &NativePluginDeclarativeUiControl,
 ) -> Result<(), String> {
+    let grid = DATA_GRID_KINDS.contains(&control.kind.as_str());
+    if grid {
+        validate_data_grid(control)?;
+    }
     if matches!(
         control.kind.as_str(),
         "textarea" | "codeEditor" | "code-editor"
@@ -1307,6 +1376,7 @@ fn validate_native_plugin_declarative_control_options(
         );
     }
     if control.selectable
+        && !grid
         && (!matches!(control.kind.as_str(), "table" | "list" | "tree")
             || control.id.as_deref().is_none_or(str::is_empty)
             || (matches!(control.kind.as_str(), "table" | "list") && control.row_key.is_none()))
@@ -1314,16 +1384,20 @@ fn validate_native_plugin_declarative_control_options(
         return Err("Selectable tables and lists require id and rowKey".to_string());
     }
     if let Some(key) = &control.row_key {
-        if !matches!(control.kind.as_str(), "table" | "list") || key.is_empty() {
-            return Err("rowKey requires a table or list and a nonempty field name".to_string());
+        if (!grid && !matches!(control.kind.as_str(), "table" | "list")) || key.is_empty() {
+            return Err(
+                "rowKey requires a table, list or grid and a nonempty field name".to_string(),
+            );
         }
+        let index = grid.then(|| control.grid_row_key_index()).flatten();
         let mut keys = HashSet::new();
         for row in control.rows.iter().flatten() {
-            let Some(id) = row.get(key).and_then(declarative_row_identity) else {
+            let identity = row.get(key).or_else(|| index.and_then(|i| row.get(i)));
+            let Some(id) = identity.and_then(declarative_row_identity) else {
                 return Err("Every keyed row requires a nonempty scalar identity".to_string());
             };
             if !keys.insert(id) {
-                return Err("Duplicate table or list row identity".to_string());
+                return Err("Duplicate table, list or grid row identity".to_string());
             }
         }
     }
@@ -1475,6 +1549,9 @@ pub fn native_plugin_declarative_control_is_actionable(
 }
 
 pub(crate) fn native_plugin_declarative_control_requires_id(kind: &str) -> bool {
+    if DATA_GRID_KINDS.contains(&kind) {
+        return true;
+    }
     matches!(
         kind,
         "text"

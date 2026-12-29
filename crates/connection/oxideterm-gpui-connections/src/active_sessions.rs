@@ -68,6 +68,20 @@ pub fn standalone_session_actions(
     }
 }
 
+pub fn plugin_session_actions(
+    is_live: bool,
+    supports_reconnect: bool,
+) -> [Option<SessionNodeRowAction>; 2] {
+    use SessionNodeRowAction::*;
+    if is_live {
+        [Some(Disconnect), None]
+    } else if supports_reconnect {
+        [Some(Reconnect), Some(Remove)]
+    } else {
+        [Some(Remove), None]
+    }
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub enum SessionContextMenuTarget {
     #[default]
@@ -86,6 +100,11 @@ pub enum SessionContextMenuTarget {
     Standalone {
         connection_id: String,
         status: ActiveSessionStatus,
+    },
+    Plugin {
+        instance_id: String,
+        is_live: bool,
+        supports_reconnect: bool,
     },
 }
 

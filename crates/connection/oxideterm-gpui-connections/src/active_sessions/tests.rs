@@ -72,6 +72,7 @@ mod sorting_tests {
             terminal_group: None,
             active_local_session_count: 0,
             standalone_session: None,
+            plugin_session: None,
             group: None,
         }
     }
@@ -169,6 +170,52 @@ mod sorting_tests {
             active_session_row_removal_target(&standalone_connected),
             None
         );
+        let plugin_idle = ActiveSessionSidebarRow::plugin(
+            "Prod PG".into(),
+            None,
+            0,
+            PluginActiveSession {
+                instance_id: "pg-idle".into(),
+                plugin_id: "com.oxideterm.database".into(),
+                profile_id: "profile-1".into(),
+                icon: "database".into(),
+                badge: Some("PG".into()),
+                summary: None,
+                error_message: None,
+                status: "disconnected".into(),
+                busy: false,
+                has_unsaved_changes: false,
+                supports_reconnect: true,
+                tab: None,
+                terminal: None,
+            },
+        );
+        assert_eq!(
+            active_session_row_removal_target(&plugin_idle),
+            Some(ActiveSessionSelectionTarget::Plugin("pg-idle".into()))
+        );
+        let plugin_degraded = ActiveSessionSidebarRow::plugin(
+            "Staging PG".into(),
+            None,
+            0,
+            PluginActiveSession {
+                instance_id: "pg-degraded".into(),
+                plugin_id: "com.oxideterm.database".into(),
+                profile_id: "profile-2".into(),
+                icon: "database".into(),
+                badge: Some("PG".into()),
+                summary: Some("replica lag".into()),
+                error_message: None,
+                status: "degraded".into(),
+                busy: false,
+                has_unsaved_changes: false,
+                supports_reconnect: true,
+                tab: None,
+                terminal: None,
+            },
+        );
+        assert_eq!(active_session_row_removal_target(&plugin_degraded), None);
+        assert_eq!(active_connection_count(&[plugin_idle, plugin_degraded]), 1);
         let mut group = row("host-group", "Host", None, false);
         group.group = Some(SessionGroupRow {
             user_level: false,
@@ -396,6 +443,7 @@ mod host_view_tests {
             terminal_group: None,
             active_local_session_count: 0,
             standalone_session: None,
+            plugin_session: None,
             group: None,
         }
     }

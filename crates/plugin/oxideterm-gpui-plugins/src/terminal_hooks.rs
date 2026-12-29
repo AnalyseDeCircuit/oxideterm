@@ -1,7 +1,11 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use zeroize::Zeroizing;
 
 use serde_json::{Value, json};
 
@@ -26,8 +30,17 @@ pub fn native_plugin_apply_input_interceptors(
     runtime: Arc<tokio::runtime::Runtime>,
     host_api_resolver: plugin_runtime::NativeHostApiResolver,
 ) -> TerminalInputInterceptorResult {
-    native_plugin_reduce_input_interceptors(bytes, session_id, hooks, |hook, args| {
-        dispatch_hook(hook, args, runtime_hosts, &runtime, &host_api_resolver)
+    let deadline = Instant::now() + NATIVE_PLUGIN_TERMINAL_HOOK_TIMEOUT;
+    reduce_input(bytes, hooks, |hook, current| {
+        dispatch_hook(
+            hook,
+            current,
+            Some(session_id),
+            runtime_hosts,
+            &runtime,
+            &host_api_resolver,
+            deadline,
+        )
     })
 }
 
@@ -38,42 +51,94 @@ pub fn native_plugin_apply_output_processors(
     runtime: Arc<tokio::runtime::Runtime>,
     host_api_resolver: plugin_runtime::NativeHostApiResolver,
 ) -> Vec<u8> {
-    native_plugin_reduce_output_processors(bytes, hooks, |hook, args| {
-        dispatch_hook(hook, args, runtime_hosts, &runtime, &host_api_resolver)
+    let deadline = Instant::now() + NATIVE_PLUGIN_TERMINAL_HOOK_TIMEOUT;
+    reduce_output(bytes, hooks, |hook, current| {
+        dispatch_hook(
+            hook,
+            current,
+            None,
+            runtime_hosts,
+            &runtime,
+            &host_api_resolver,
+            deadline,
+        )
     })
 }
 
-// Both hooks fail open on contention, timeout or a plugin error. The timeout
-// must cover acquiring the host as well as dispatching the command.
+fn arguments(registration: &str, bytes: &[u8], input: Option<Option<&str>>) -> Value {
+    let text = String::from_utf8_lossy(bytes);
+    if let Some(session_id) = input {
+        json!({"registrationId":registration, "terminalId":session_id, "data":text, "text":text, "bytes":bytes})
+    } else {
+        json!({"registrationId":registration, "data":text, "bytes":bytes})
+    }
+}
+
+struct HookReply(Value);
+impl Drop for HookReply {
+    fn drop(&mut self) {
+        oxideterm_plugin_protocol::zeroize_json_value(&mut self.0);
+    }
+}
+
 fn dispatch_hook(
     hook: &NativePluginRuntimeTerminalHookContribution,
-    args: Value,
+    bytes: &[u8],
+    input: Option<Option<&str>>,
     runtime_hosts: &plugin_runtime::NativePluginRuntimeHosts,
     runtime: &tokio::runtime::Runtime,
     resolver: &plugin_runtime::NativeHostApiResolver,
+    deadline: Instant,
 ) -> Option<Value> {
-    let dispatch = runtime
-        .block_on(async {
-            tokio::time::timeout(NATIVE_PLUGIN_TERMINAL_HOOK_TIMEOUT, async {
-                let host = runtime_hosts.for_plugin(&hook.plugin_id);
-                let mut host = host.lock().await;
-                host.set_host_api_resolver(resolver.clone());
-                host.dispatch_command(
-                    &hook.plugin_id,
-                    hook.command.clone(),
-                    args,
-                    NATIVE_PLUGIN_TERMINAL_HOOK_TIMEOUT,
-                )
-                .await
-            })
-            .await
-        })
-        .ok()?
-        .ok()?;
-    match dispatch.response.result {
-        PluginResponseResult::Ok { value } => Some(value),
-        PluginResponseResult::Error { .. } => None,
+    if Instant::now() >= deadline {
+        return None;
     }
+    // Never queue keystrokes behind a busy plugin. The owned lock bounds the
+    // outstanding work to one exchange even after the foreground stops waiting.
+    let mut host = runtime_hosts
+        .for_plugin(&hook.plugin_id)
+        .try_lock_owned()
+        .ok()?;
+    let bytes = Zeroizing::new(bytes.to_vec());
+    let hook = hook.clone();
+    let input = input.map(|id| id.map(str::to_owned));
+    let resolver = resolver.clone();
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    runtime.spawn(async move {
+        if Instant::now() >= deadline {
+            return;
+        }
+        let mut args = arguments(
+            &hook.registration_id,
+            &bytes,
+            input.as_ref().map(|id| id.as_deref()),
+        );
+        if Instant::now() >= deadline {
+            oxideterm_plugin_protocol::zeroize_json_value(&mut args);
+            return;
+        }
+        // Finish reading an already submitted frame under the transport's
+        // deadline; a late reply cannot be mistaken for the next keystroke.
+        let result = host
+            .dispatch_terminal_hook(
+                &hook.plugin_id,
+                hook.command,
+                args,
+                resolver,
+                crate::plugin_entity::NATIVE_PLUGIN_LIFECYCLE_TIMEOUT,
+            )
+            .await;
+        drop(host);
+        if let Ok(dispatch) = result
+            && let PluginResponseResult::Ok { value } = dispatch.response.result
+        {
+            let _ = tx.send(HookReply(value));
+        }
+    });
+    let mut reply = rx
+        .recv_timeout(deadline.checked_duration_since(Instant::now())?)
+        .ok()?;
+    Some(reply.0.take())
 }
 
 pub fn native_plugin_reduce_input_interceptors<F>(
@@ -85,22 +150,27 @@ pub fn native_plugin_reduce_input_interceptors<F>(
 where
     F: FnMut(&NativePluginRuntimeTerminalHookContribution, Value) -> Option<Value>,
 {
-    let mut current = String::from_utf8_lossy(bytes).into_owned();
+    reduce_input(bytes, hooks, |hook, current| {
+        dispatch(
+            hook,
+            arguments(&hook.registration_id, current, Some(session_id)),
+        )
+    })
+}
+
+fn reduce_input(
+    bytes: &[u8],
+    hooks: &[NativePluginRuntimeTerminalHookContribution],
+    mut dispatch: impl FnMut(&NativePluginRuntimeTerminalHookContribution, &[u8]) -> Option<Value>,
+) -> TerminalInputInterceptorResult {
+    let mut current = Zeroizing::new(bytes.to_vec());
     let mut echo: Vec<u8> = Vec::new();
     for hook in hooks {
-        // terminalId carries the owning session so plugins can attribute the
-        // keystrokes to a concrete terminal (it matches the sessionId exposed
-        // by ble.sessions and other session projections).
-        let args = json!({
-            "registrationId": &hook.registration_id,
-            "terminalId": session_id,
-            "data": &current,
-            "text": &current,
-            "bytes": current.as_bytes(),
-        });
-        let Some(value) = dispatch(hook, args) else {
+        let Some(value) = dispatch(hook, &current) else {
             continue;
         };
+        let reply = HookReply(value);
+        let value = &reply.0;
         if value.is_null() {
             return TerminalInputInterceptorResult::Suppress;
         }
@@ -117,17 +187,17 @@ where
                 TerminalInputInterceptorResult::LocalEcho { echo, send: None }
             };
         }
-        if let Some(next) = native_plugin_terminal_hook_text_value(&value) {
-            current = next;
+        if let Some(next) = native_plugin_terminal_hook_text_value(value) {
+            current = Zeroizing::new(next.into_bytes());
         }
     }
 
     if echo.is_empty() {
-        TerminalInputInterceptorResult::Continue(current.into_bytes())
+        TerminalInputInterceptorResult::Continue(std::mem::take(&mut *current))
     } else {
         TerminalInputInterceptorResult::LocalEcho {
             echo,
-            send: Some(current.into_bytes()),
+            send: Some(std::mem::take(&mut *current)),
         }
     }
 }
@@ -140,17 +210,23 @@ pub fn native_plugin_reduce_output_processors<F>(
 where
     F: FnMut(&NativePluginRuntimeTerminalHookContribution, Value) -> Option<Value>,
 {
+    reduce_output(bytes, hooks, |hook, current| {
+        dispatch(hook, arguments(&hook.registration_id, current, None))
+    })
+}
+
+fn reduce_output(
+    bytes: &[u8],
+    hooks: &[NativePluginRuntimeTerminalHookContribution],
+    mut dispatch: impl FnMut(&NativePluginRuntimeTerminalHookContribution, &[u8]) -> Option<Value>,
+) -> Vec<u8> {
     let mut current = bytes.to_vec();
     for hook in hooks {
-        let args = json!({
-            "registrationId": &hook.registration_id,
-            "bytes": &current,
-            "data": String::from_utf8_lossy(&current),
-        });
-        let Some(value) = dispatch(hook, args) else {
+        let Some(value) = dispatch(hook, &current) else {
             continue;
         };
-        if let Some(next) = native_plugin_terminal_hook_bytes_value(&value) {
+        let reply = HookReply(value);
+        if let Some(next) = native_plugin_terminal_hook_bytes_value(&reply.0) {
             current = next;
         }
     }
@@ -158,7 +234,8 @@ where
 }
 
 pub fn native_plugin_terminal_hook_host_api_resolver() -> plugin_runtime::NativeHostApiResolver {
-    Arc::new(|_plugin_id, _permissions, call, _on_waiting| {
+    Arc::new(|_plugin_id, _permissions, mut call, _on_waiting| {
+        call.zeroize_args();
         // Terminal hooks run on the input budget; host APIs that bounce through
         // Workspace UI queues would make the timeout unenforceable.
         Some(plugin_runtime::PluginResponse::error(

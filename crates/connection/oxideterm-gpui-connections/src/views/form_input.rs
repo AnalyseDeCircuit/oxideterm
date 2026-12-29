@@ -43,6 +43,11 @@ pub(super) enum FormAction {
         plugin: String,
         type_id: String,
     },
+    LeavePluginForm,
+    ClosePluginForm,
+    SavePluginForm {
+        connect: bool,
+    },
     OpenMoshPlugin,
     OpenEtPlugin,
     OpenX11Plugin,

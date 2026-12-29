@@ -14,7 +14,11 @@ use zeroize::Zeroizing;
 use crate::runtime as plugin_runtime;
 
 pub enum NativePluginRuntimeDelivery {
-    Wasm {
+    StorageFailed {
+        owners: Vec<String>,
+        error: String,
+    },
+    Scoped {
         plugin_id: String,
         lifetime: tokio_util::sync::CancellationToken,
         delivery: Box<NativePluginRuntimeDelivery>,
@@ -32,9 +36,7 @@ pub enum NativePluginRuntimeDelivery {
         result:
             Result<plugin_runtime::NativePluginRuntimeCommandDispatch, plugin_runtime::PluginError>,
     },
-    PreparePush {
-        resolver: tokio::sync::oneshot::Sender<plugin_runtime::NativeHostApiResolver>,
-    },
+    PrepareView(super::dispatch::ViewRequest),
     Push {
         plugin_id: String,
         generation: u64,

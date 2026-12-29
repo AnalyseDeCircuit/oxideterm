@@ -36,9 +36,12 @@ impl ControlHost for WorkspaceControlHost {
         });
     }
     fn refresh(&self, cx: &mut App) {
-        if let Some(app) = self.0.upgrade() {
-            cx.notify(app.entity_id());
-        }
+        let _ = self.0.update(cx, |this, cx| {
+            if this.plugin_entity.read(cx).connections.form.is_some() {
+                this.connections.notify_form_input(cx);
+            }
+            cx.notify();
+        });
     }
     fn focus_editor(&self, cx: &mut App) {
         let _ = self.0.update(cx, |this, cx| {

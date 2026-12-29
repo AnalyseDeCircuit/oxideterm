@@ -943,6 +943,9 @@ WebAssembly 解析器、高亮查询、各自的 SHA-256 校验值、宿主版�
     "id": "device",
     "title": "设备",
     "icon": "plug",
+    "badge": "DEV",
+    "supportsReconnect": true,
+    "keepAliveInSidebar": true,
     "terminalEntry": "bin/terminal",
     "form": {
       "controls": [
@@ -955,7 +958,13 @@ WebAssembly 解析器、高亮查询、各自的 SHA-256 校验值、宿主版�
 }
 ```
 
-正式插件应提供完整的语言词典。表单复用宿主全部声明式 Native 控件（仅排除 `textWorkbench`），
+可选的连接元数据字段：
+
+- `badge`：活动会话侧边栏中展示的协议徽章文本（1–16 个可见字符，如 `"PG"`、`"MySQL"`、`"MQTT"`）。
+- `supportsReconnect`（默认 `true`）：断开或失败后是否在活动会话侧边栏和工作台页头显示一键重连操作。
+- `keepAliveInSidebar`（默认 `true`）：关闭工作台标签页时是否保留活动会话在侧边栏中运行（再次点击可重新打开工作台，显式点击“断开连接”才触发 `connection.close`）。
+
+正式插件应提供完整的语言词典。表单复用宿主声明式 Native 控件（不支持 `textWorkbench`、`dataGrid` 和 `data-grid`），
 可直接组合 `text`、`password`、`number`、`searchBar`、`textarea`、`codeEditor`、`checkbox`、
 `switch`、`select`、`radioGroup`、`segmentedControl`、`slider`、`collapsible`、`card`、
 `tabs`、`split`、`stack`、`row`、`columns`、`divider`、`alert`、`markdown` 等控件。
@@ -988,9 +997,27 @@ WebAssembly 解析器、高亮查询、各自的 SHA-256 校验值、宿主版�
 
 运行中的资源应按 `instanceId` 管理，不能按 `profileId` 共用。命令返回以下结果之一：
 
-- `{"kind":"workbench","schema":{...}}`：显示声明式工作台，可与终端分屏。
+- `{"kind":"workbench","schema":{...},"status":"connected"}`：显示声明式工作台，可与终端分屏。
+  `status` 可选，支持 `"connecting"`、`"authenticating"`、`"connected"`（默认）或 `"degraded"`，便于耗时握手先返回工作台界面再异步上报就绪状态。
   交互事件 `ui.event.surfaceId` 就是实例标识。持续刷新时发送 `tab` 注册，在元数据中提供
   `connectionId: instanceId` 和 `schema`；每个实例使用独立的注册标识。
+- 运行中可通过宿主 API `pluginConnection.updateState`（需要 `ui.write` 权限，仅可更新本插件拥有的 `instanceId`）实时推送会话状态：
+  ```json
+  {
+    "instanceId": "host-generated-uuid",
+    "status": "connected",
+    "summary": "pg 16 · prod_db · 14ms",
+    "error": null,
+    "busy": false,
+    "hasUnsavedChanges": true,
+    "parentNodeId": "optional-ssh-node-id"
+  }
+  ```
+  其中 `status` 支持 `connecting` / `authenticating` / `connected` / `reconnecting` / `degraded` / `disconnected` / `failed` / `unavailable`；
+  当 `busy` 或 `hasUnsavedChanges` 为 `true` 时，关闭应用前宿主会弹出确认提示防止中断查询或丢失未提交事务；
+  提供 `parentNodeId` 后，宿主为该实例持有独立的 SSH 消费者租约并在活动会话树中挂到该 SSH 节点下，父 SSH 节点断开时级联断开并通知插件清理。
+- 活动会话侧边栏会为每个插件连接展示图标、协议徽章、状态灯、动态摘要、忙状态及重连/断开/移除菜单；
+  已断开或失败的实例支持原地重连（复用同一 `instanceId` 重新下发 `connection.open`），且活动会话会投影到 `sessions.getTree` / `sessions.getActiveNodes` 供 OxideSens AI 与其他插件查询。
 - `{"kind":"terminal","args":[...]}`：用宿主原生终端直接启动声明的 `terminalEntry`。
   可执行文件必须位于插件目录内，参数保持独立，不会在失败后改用命令解释器。
   凭据应由插件进程持有并提供给其辅助进程，不得放入启动参数或环境变量。
@@ -1109,6 +1136,7 @@ Native 插件通过带版本的结构选择 OxideTerm 组件。插件提供数�
 | `statusBadge`, `status-badge`, `badge` | 带语义色调和强度的共享状态徽章 |
 | `progress` | 共享进度组件，数值可使用 `0..1` 或 `0..100` |
 | `table`, `list`, `tree` | 虚拟化表格/列表（支持 `size`/`height`、`columnDefs` 列宽与对齐、富列表行及选中）与带导轨的原生树控件（`nodes`、`change` 选中与 `toggle` 展开事件） |
+| `dataGrid`, `data-grid` | 只读结果表格，支持带类型的单元格、调整列宽、复制选区和由插件处理的排序 |
 | `emptyState`, `empty-state` | 带可选图标和说明的共享空状态 |
 | `divider`, `spacer` | 共享分隔线与弹性占位符 |
 | `readout` | 带可选图标和 `tooltip` 的只读状态读数 |
@@ -1143,6 +1171,49 @@ Native 插件通过带版本的结构选择 OxideTerm 组件。插件提供数�
 50,000 行，以及 256 个表格列。控件 ID 在其根区域或区段内必须唯一，`root` 不能用作区段 ID。
 注册时会拒绝未知版本、变体、色调、尺寸、间距或非法子组件位置。完整编码结构
 的上限是 16 MiB（与进程插件单帧输出上限一致）。
+
+### 只读查询结果表格
+
+用 `dataGrid`（别名 `data-grid`）展示查询结果。控件必须有稳定的 `id`，刷新时才能保留用户调整的列宽。
+下面两行分别使用对象和数组：
+
+```json
+{
+  "kind": "dataGrid", "id": "balances", "height": 320,
+  "placeholder": "暂无结果", "showRowNumbers": true,
+  "selectable": true, "rowKey": "id",
+  "sortBy": "amount", "sortDir": "desc",
+  "columnDefs": [
+    {"key": "id", "label": "编号", "sortable": false},
+    {"key": "amount", "label": "金额", "dataType": "DECIMAL", "width": 200, "align": "right", "sortable": true}
+  ],
+  "rows": [
+    {"id": 7, "amount": {"$type": "decimal", "value": "123456789012345.6700"}},
+    [8, null]
+  ]
+}
+```
+
+列名直接用作表头时，写 `columns: ["id", "amount"]` 即可；需要单独指定列键和表头时用 `columnDefs`。
+列键必须唯一。对象按列键取值，数组按列顺序取值，缺少的单元格按空值处理。
+控件的 `label`、`placeholder` 和列的 `label` 支持翻译标记；行数据中的 `"@email"` 等字符串保持原样。
+`dataType` 仅在表头显示类型，不转换数据。`align` 可选 `left`、`center`、`right`。
+默认允许点击列头请求排序，并显示行号。
+
+单元格可直接使用 JSON 值。为避免精度损失，大整数和高精度小数用字符串传递，例如
+`{"$type":"bigint","value":"9223372036854775807"}` 和上例的 `decimal`。其他类型包括
+`int`、`uint`、`float`、`bool`、`text`、`timestamp`、`date`、`time` 和 `json`（直接传入 JSON 值）。
+`{"$type":"null"}` 和 JSON `null` 都表示空值，区别于 `""` 和 `"NULL"`。
+`binary` 和 `blob` 优先显示非空的 `preview`，其次按 `byteLength` 显示大小，例如
+`{"$type":"blob","byteLength":1536}` 显示为 `[BLOB 1.5 KiB]`。两者都没有时显示 `value` 或 `[BLOB]`。
+
+插件通过 `ui.event` 接收以下事件：
+
+| `type` | `value` 与处理方式 |
+|---|---|
+| `sort` | 点击列头依次请求升序 `{"column":"amount","direction":"asc"}`、降序 `desc`、取消排序 `{"column":null,"direction":null}`。插件负责排序并重新提交行数据、`sortBy` 和 `sortDir`（默认 `asc`）；取消排序时省略这两个字段。 |
+| `activate` | 双击单元格返回 `{"row":0,"col":1,"column":"amount","kind":"decimal","value":"123456789012345.6700"}`。行列下标从 0 开始，内层 `value` 为未截断的单元格文本或 JSON `null`。 |
+| `select` | 设置 `selectable: true` 后，选中另一行会更新控件值并发送行标识（如 `7`）。未指定 `rowKey` 时发送从 0 开始的行下标。行标识必须唯一，类型为非空字符串、数字或布尔值。数组行的 `rowKey` 填对应列的键名。 |
 
 ## 宿主 API 调用
 
@@ -1710,6 +1781,8 @@ interface NativePluginDeclarativeUiControl {
     | 'badge'
     | 'progress'
     | 'table'
+    | 'dataGrid'
+    | 'data-grid'
     | 'list'
     | 'tree'
     | 'emptyState'
@@ -1755,7 +1828,12 @@ interface NativePluginDeclarativeUiControl {
     style?: 'primary' | 'meta' | 'mono' | 'narrow' | 'badge';
     width?: number;
     align?: 'left' | 'center' | 'right';
+    dataType?: string;
+    sortable?: boolean;
   }>;
+  sortBy?: string;
+  sortDir?: 'asc' | 'desc';
+  showRowNumbers?: boolean;
   children?: NativePluginDeclarativeUiControl[];
   direction?: 'horizontal' | 'vertical';
   ratio?: number;
@@ -1775,7 +1853,7 @@ interface NativePluginDeclarativeUiControl {
 
 所有交互组件都需要稳定的 `id`：`text`、`textarea`、`codeEditor`、`searchBar`、`password`、
 `number`、`checkbox`、`switch`、`select`、单选组、分段选择、`tabs`、`collapsible`、`tree`、
-滑块、按钮和图标按钮。按钮只有在
+`dataGrid` / `data-grid`、滑块、按钮和图标按钮。按钮只有在
 `disabled` 和 `loading` 均为 `false` 时可操作。为兼容旧结构，
 `componentVersion` 省略时默认为 `1`，但插件应明确声明它，以便将来协商组件变化。
 

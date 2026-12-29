@@ -1432,24 +1432,10 @@ impl NativePluginRegistry {
         key: &str,
         value: Value,
     ) -> Result<(), String> {
-        validate_native_plugin_id(plugin_id)?;
-        validate_plugin_storage_key(key)?;
-        // Tauri scoped localStorage serializes JSON by plugin id. Native stores
-        // the same JSON values under a plugin-owned map and validates the whole
-        // plugin bucket before writing so one plugin cannot bloat the shared
-        // config file.
-        let mut plugin_values = self
-            .config
-            .storage
-            .get(plugin_id)
-            .cloned()
-            .unwrap_or_default();
-        plugin_values.insert(key.to_string(), value);
-        validate_plugin_storage_size(&plugin_values)?;
-        self.config
-            .storage
-            .insert(plugin_id.to_string(), plugin_values);
-        save_native_plugin_config(&self.config_path, &self.config)
+        if self.edit_storage(plugin_id, key, Some(value))? {
+            save_native_plugin_config(&self.config_path, &self.config)?;
+        }
+        Ok(())
     }
 
     pub fn remove_plugin_storage_value(
@@ -1457,15 +1443,69 @@ impl NativePluginRegistry {
         plugin_id: &str,
         key: &str,
     ) -> Result<(), String> {
+        if self.edit_storage(plugin_id, key, None)? {
+            save_native_plugin_config(&self.config_path, &self.config)?;
+        }
+        Ok(())
+    }
+
+    fn edit_storage(
+        &mut self,
+        plugin_id: &str,
+        key: &str,
+        value: Option<Value>,
+    ) -> Result<bool, String> {
         validate_native_plugin_id(plugin_id)?;
         validate_plugin_storage_key(key)?;
-        if let Some(values) = self.config.storage.get_mut(plugin_id) {
-            values.remove(key);
-            if values.is_empty() {
+        if self
+            .config
+            .storage
+            .get(plugin_id)
+            .and_then(|bucket| bucket.get(key))
+            == value.as_ref()
+        {
+            return Ok(false);
+        }
+        let bucket = self.config.storage.entry(plugin_id.to_owned()).or_default();
+        if let Some(value) = value {
+            let old = bucket.insert(key.to_owned(), value);
+            if let Err(error) = validate_plugin_storage_size(bucket) {
+                if let Some(old) = old {
+                    bucket.insert(key.to_owned(), old);
+                } else {
+                    bucket.remove(key);
+                }
+                if bucket.is_empty() {
+                    self.config.storage.remove(plugin_id);
+                }
+                return Err(error);
+            }
+        } else {
+            bucket.remove(key);
+            if bucket.is_empty() {
                 self.config.storage.remove(plugin_id);
             }
         }
-        save_native_plugin_config(&self.config_path, &self.config)
+        Ok(true)
+    }
+
+    /// The workspace submits the returned job to its blocking pool with an exit ticket.
+    pub fn stage_storage_change(
+        &mut self,
+        plugin_id: &str,
+        key: &str,
+        value: Option<Value>,
+    ) -> Result<
+        Option<impl FnOnce() -> Result<(), (Vec<String>, String)> + Send + 'static + use<>>,
+        String,
+    > {
+        if !self.edit_storage(plugin_id, key, value)?
+            || !queue_storage_save(&self.config_path, &self.config, plugin_id)
+        {
+            return Ok(None);
+        }
+        let path = self.config_path.clone();
+        Ok(Some(move || flush_storage(&path)))
     }
 
     #[allow(dead_code)]
