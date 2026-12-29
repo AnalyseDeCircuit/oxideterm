@@ -451,12 +451,18 @@ impl SshParser {
                 .is_some_and(oxideterm_audit::RecordingSink::is_enabled);
         let recording_pending = self.recording_pending.clone();
         controller.set_recording(record_output);
-        let mut tmux_events = Vec::new();
         let capture = self.output_capture;
         let epoch = controller.epoch();
+        // The callbacks run serially. A focus change must precede any outer
+        // shell reports following the tmux terminator in the same SSH read.
+        let parser = std::cell::RefCell::new(&mut *self);
         let result = controller.advance(
             bytes,
-            |terminal_bytes| self.feed_normal_transport_output_to_terminal(terminal_bytes, None),
+            |terminal_bytes| {
+                parser
+                    .borrow_mut()
+                    .feed_normal_transport_output_to_terminal(terminal_bytes, None);
+            },
             capture,
             |event| {
                 if let TerminalEvent::TmuxFrame(bytes) = &event {
@@ -466,7 +472,7 @@ impl SshParser {
                     manual.output(bytes);
                     return;
                 }
-                tmux_events.push(event)
+                parser.borrow_mut().pending_events.push(event);
             },
         );
         if epoch != controller.epoch() {
@@ -476,7 +482,6 @@ impl SshParser {
             }
         }
         self.tmux_controller = Some(controller);
-        self.pending_events.extend(tmux_events);
         match result {
             Ok(outcome) => {
                 if outcome.entered {

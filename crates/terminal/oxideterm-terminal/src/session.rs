@@ -618,6 +618,43 @@ mod tests {
     }
 
     #[test]
+    fn ssh_tmux_exit_restores_outer_focus_before_the_next_directory_report() {
+        let exit = b"%exit\n\x1b\\\x1b]7;file://outer/new\x07";
+        for chunk_size in [exit.len(), 1] {
+            let (mut parser, _) = SshParser::new(
+                &SshSessionConfig::new("localhost", 22, "fixture"),
+                TerminalResize::new(80, 24, 8, 16),
+                GraphicsOptions::default(),
+                TerminalEncoding::Utf8,
+                100,
+            );
+            parser.feed_transport_output(
+                b"\x1bP1000p%begin 0 0 0\n%end 0 0 0\n%layout-change @1 80x24,0,0,1 80x24,0,0,1 *\n",
+            );
+            for chunk in exit.chunks(chunk_size) {
+                parser.feed_transport_output(chunk);
+            }
+            parser.pending_events.retain(|event| {
+                matches!(
+                    event,
+                    TerminalEvent::TmuxFocus(_) | TerminalEvent::CwdChanged { .. }
+                )
+            });
+            assert!(
+                matches!(
+                    parser.pending_events.as_slice(),
+                    [
+                        TerminalEvent::TmuxFocus(pane),
+                        TerminalEvent::TmuxFocus(0),
+                        TerminalEvent::CwdChanged { cwd, host },
+                    ] if *pane != 0 && cwd == "/new" && host.as_deref() == Some("outer")
+                ),
+                "chunk size {chunk_size}"
+            );
+        }
+    }
+
+    #[test]
     fn ssh_trigger_matches_do_not_enable_full_output_events() {
         let mut session = ssh_with_ready_trigger();
 
