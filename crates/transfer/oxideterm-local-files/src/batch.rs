@@ -1,7 +1,7 @@
 use super::{
-    ArchiveEntryOutcome, CopyNames, LocalBatchProgress, LocalClipboardMode, compress_local_files,
-    extract_local_archive, local_file_audit_context, operations::copy_batch_tree,
-    paths::check_move_destination,
+    ArchiveEntryOutcome, CopyNames, LocalBatchProgress, LocalClipboardMode,
+    archive::compress_archive, extract_local_archive, local_file_audit_context,
+    operations::copy_batch_tree, paths::check_move_destination,
 };
 use oxideterm_audit::{AuditContext, AuditSource};
 use std::path::Path;
@@ -418,9 +418,11 @@ pub fn compress_local_files_audited(paths: &[String], archive_path: &Path) -> Re
     let mut skipped = 0usize;
     let mut input_bytes = 0u64;
     let mut failed_object = None;
-    let result = compress_local_files(
+    let result = compress_archive(
         paths,
-        &archive_path.to_string_lossy(),
+        archive_path,
+        // Another writer can claim the automatically selected name before publication.
+        None,
         &mut |path, outcome| {
             let (audit_outcome, bytes) = match outcome {
                 ArchiveEntryOutcome::Completed(bytes) => {
@@ -456,13 +458,13 @@ pub fn compress_local_files_audited(paths: &[String], archive_path: &Path) -> Re
     let archive_bytes = result
         .as_ref()
         .ok()
-        .and_then(|_| std::fs::metadata(&archive_path).ok())
+        .and_then(|_| std::fs::metadata(archive_path).ok())
         .map(|metadata| metadata.len());
     audit.summary(&format!("archive={}; requested_sources={}; completed_entries={completed}; skipped_entries={skipped}; failed_object={}; input_bytes={input_bytes}", archive_path.display(), paths.len(), failed_object.as_deref().unwrap_or("none")));
     audit.finish(
         if result.is_ok() && skipped == 0 {
             oxideterm_audit::AuditOutcome::Succeeded
-        } else if completed > 0 || result.is_ok() {
+        } else if result.is_ok() {
             oxideterm_audit::AuditOutcome::Partial
         } else {
             oxideterm_audit::AuditOutcome::Failed

@@ -20,6 +20,7 @@ dirs.workspace = true
 oxideterm-atomic-file.workspace = true
 oxideterm-audit.workspace = true
 sysinfo.workspace = true
+tempfile = "3.23"
 walkdir = "2"
 zip.workspace = true
 
@@ -29,6 +30,3 @@ rustix = { version = "1", features = ["fs"] }
 [target.'cfg(target_family = "wasm")'.dependencies]
 # FileOptions with zip's native time feature calls SystemTime::now on wasm.
 zip = { version = "2.0", default-features = false, features = ["deflate"] }
-
-[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
-tempfile = "3.23"
