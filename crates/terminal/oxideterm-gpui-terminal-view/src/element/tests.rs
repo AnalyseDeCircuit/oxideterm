@@ -1207,7 +1207,7 @@ fn frame_layout_cache_reuses_unchanged_frames_and_invalidates_on_layout_changes(
             .iter()
             .map(|run| run.text.as_ref())
             .collect::<Vec<_>>(),
-        vec!["[12:00:00.000]", "[12:00:01.250]"]
+        vec!["12:00:00", ".000", "12:00:01", ".250"]
     );
 
     // Visible row content change must invalidate even when snapshot generation is unchanged.
@@ -1255,8 +1255,10 @@ fn frame_layout_cache_reuses_unchanged_frames_and_invalidates_on_layout_changes(
     pane.row_timestamps = Some(Arc::new(labels));
     let current = pane.cached_layout_for_bounds(bounds);
     assert_eq!(current.patch.as_ref().unwrap().1.as_ref(), &[1..2]);
-    assert_eq!(current.timestamp_runs[0].text.as_ref(), "[00:00:02.500]");
-    assert_eq!(original.timestamp_runs[0].text.as_ref(), "[00:00:01.000]");
+    assert_eq!(current.timestamp_runs[0].text.as_ref(), "00:00:02");
+    assert_eq!(current.timestamp_runs[1].text.as_ref(), ".500");
+    assert_eq!(original.timestamp_runs[0].text.as_ref(), "00:00:01");
+    assert_eq!(original.timestamp_runs[1].text.as_ref(), ".000");
     assert_eq!(
         original.cached_rows[1].layout.text_runs[0].text.as_ref(),
         "old"
@@ -1324,16 +1326,16 @@ fn timestamp_runs_share_text_run_cache_across_matching_labels_and_frames() {
         element(snapshot(0, vec![row0, row1, row2])).row_timestamps(Some(Arc::new(timestamps)));
 
     let first = view.layout_for_rows(0..3, Some(&mut cache));
-    assert_eq!(first.timestamp_runs.len(), 3);
+    assert_eq!(first.timestamp_runs.len(), 6);
     let cache0 = first.timestamp_runs[0]
         .cache
         .as_ref()
         .expect("cached timestamp layout");
-    let cache1 = first.timestamp_runs[1]
+    let cache1 = first.timestamp_runs[2]
         .cache
         .as_ref()
         .expect("cached timestamp layout");
-    let cache2 = first.timestamp_runs[2]
+    let cache2 = first.timestamp_runs[4]
         .cache
         .as_ref()
         .expect("cached timestamp layout");
@@ -1350,12 +1352,71 @@ fn timestamp_runs_share_text_run_cache_across_matching_labels_and_frames() {
     ));
 
     // Changing timestamp color must produce a distinct cache entry rather than reusing stale style.
-    view.theme.header_foreground ^= 0x0010_1010;
+    view.theme.foreground ^= 0x0010_1010;
     let restyled = view.layout_for_rows(0..3, Some(&mut cache));
     assert!(!Arc::ptr_eq(
         cache0,
         restyled.timestamp_runs[0].cache.as_ref().unwrap()
     ));
+
+    // Precision changes must reshape the timestamp runs without trailing milliseconds.
+    view.timestamp_precision = oxideterm_settings::TerminalTimestampPrecision::Seconds;
+    let seconds_only = view.layout_for_rows(0..3, Some(&mut cache));
+    assert_eq!(
+        seconds_only
+            .timestamp_runs
+            .iter()
+            .map(|run| (run.row, run.col, run.text.as_ref()))
+            .collect::<Vec<_>>(),
+        vec![(0, 0, "12:34:56"), (1, 0, "12:34:56"), (2, 0, "12:34:57")]
+    );
+
+    view.timestamp_precision = oxideterm_settings::TerminalTimestampPrecision::Minutes;
+    let minutes_only = view.layout_for_rows(0..3, Some(&mut cache));
+    assert_eq!(
+        minutes_only
+            .timestamp_runs
+            .iter()
+            .map(|run| (run.row, run.col, run.text.as_ref()))
+            .collect::<Vec<_>>(),
+        vec![(0, 0, "12:34"), (1, 0, "12:34"), (2, 0, "12:34")]
+    );
+
+    // Line numbers right-align using buffer-wide numbering, suppress blank trailing canvas,
+    // and shift timestamps right by the inter-column gap when both are active.
+    let mut rows = view.snapshot.lines.iter().cloned().collect::<Vec<_>>();
+    for (idx, row) in rows.iter_mut().enumerate() {
+        row.absolute_line = idx as i64;
+    }
+    let mut blank_tail = row_with_text_and_cursor(24, "", 0);
+    blank_tail.absolute_line = 3;
+    blank_tail.source_id = 204;
+    blank_tail.timestamp_signature = None;
+    rows.push(blank_tail);
+    let mut snap = snapshot(1, rows);
+    snap.scrollback_lines = 99;
+    snap.rows = 4;
+    snap.cursor_row = 2;
+    let combined = element(snap)
+        .row_timestamps(view.row_timestamps.clone())
+        .timestamp_precision(oxideterm_settings::TerminalTimestampPrecision::Seconds)
+        .line_numbers_enabled(true);
+    let combined_layout = combined.layout_for_rows(0..4, Some(&mut cache));
+    assert_eq!(
+        combined_layout
+            .timestamp_runs
+            .iter()
+            .map(|run| (run.row, run.col, run.text.as_ref()))
+            .collect::<Vec<_>>(),
+        vec![
+            (0, 0, "100"),
+            (0, 5, "12:34:56"),
+            (1, 0, "101"),
+            (1, 5, "12:34:56"),
+            (2, 0, "102"),
+            (2, 5, "12:34:57"),
+        ]
+    );
 }
 
 #[test]

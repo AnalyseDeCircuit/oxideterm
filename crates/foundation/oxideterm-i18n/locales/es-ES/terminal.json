@@ -800,6 +800,7 @@
       "section_view": "Vista",
       "section_rules": "Reglas",
       "timestamps": "Marcas de tiempo",
+      "line_numbers": "Números de línea",
       "long_line": "Vista de líneas largas",
       "back": "Volver",
       "emulation_submenu": "Modo de terminal",

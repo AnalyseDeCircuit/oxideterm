@@ -796,6 +796,7 @@
       "section_view": "视图",
       "section_rules": "规则",
       "timestamps": "行级时间戳",
+      "line_numbers": "行号",
       "long_line": "长行查看",
       "back": "返回",
       "emulation_submenu": "终端模式",

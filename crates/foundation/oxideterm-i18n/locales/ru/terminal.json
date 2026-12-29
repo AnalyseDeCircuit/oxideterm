@@ -804,6 +804,7 @@
       "section_view": "Вид",
       "section_rules": "Правила",
       "timestamps": "Метки времени строк",
+      "line_numbers": "Номера строк",
       "long_line": "Длинные строки",
       "back": "Назад",
       "emulation_submenu": "Режим терминала",

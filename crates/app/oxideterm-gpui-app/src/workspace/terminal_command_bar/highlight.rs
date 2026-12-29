@@ -366,6 +366,8 @@ impl WorkspaceApp {
                 .get(&SelectAnchorId::TerminalHighlightRuleSet)
                 .map(|a| a.bounds.right().into()),
             timestamps: !highlight && self.active_terminal_timestamps_enabled(cx),
+            timestamp_precision: self.settings_store.settings().terminal.timestamp_precision,
+            line_numbers: !highlight && self.active_terminal_line_numbers_enabled(cx),
             long_line: !highlight && self.active_terminal_long_line_view_enabled(cx),
             encoding: (!highlight).then_some(encoding).flatten(),
             emulation: (!highlight).then_some(emulation).flatten(),
@@ -398,6 +400,13 @@ impl WorkspaceApp {
     ) {
         match action {
             OptionsAction::Timestamps => self.toggle_active_terminal_timestamps(cx),
+            OptionsAction::TimestampPrecision(precision) => self.edit_settings(
+                |settings| {
+                    settings.terminal.timestamp_precision = precision;
+                },
+                cx,
+            ),
+            OptionsAction::LineNumbers => self.toggle_active_terminal_line_numbers(cx),
             OptionsAction::LongLine => self.toggle_active_terminal_long_line_view(cx),
             OptionsAction::Encoding(encoding) => {
                 if let Some(pane) = self.active_pane(cx) {

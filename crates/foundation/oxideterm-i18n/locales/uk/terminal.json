@@ -804,6 +804,7 @@
       "section_view": "Вигляд",
       "section_rules": "Правила",
       "timestamps": "Мітки часу рядків",
+      "line_numbers": "Номери рядків",
       "long_line": "Перегляд довгих рядків",
       "back": "Назад",
       "emulation_submenu": "Режим термінала",

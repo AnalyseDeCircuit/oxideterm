@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, btree_map::Entry};
 
 use crate::metrics::terminal_row_timestamp_identity;
+pub use oxideterm_settings::TerminalTimestampPrecision;
 use oxideterm_terminal_emulator::{TerminalRow, TerminalSnapshot};
 
 #[derive(Clone, Copy, Debug)]
@@ -13,14 +14,43 @@ pub struct TerminalRowTimestamp {
 
 impl TerminalRowTimestamp {
     pub fn label(&self) -> String {
+        self.label_with_precision(TerminalTimestampPrecision::Milliseconds)
+    }
+
+    pub fn label_with_precision(&self, precision: TerminalTimestampPrecision) -> String {
+        match precision {
+            TerminalTimestampPrecision::Minutes => self.minutes_label(),
+            TerminalTimestampPrecision::Seconds => self.main_label(),
+            TerminalTimestampPrecision::Milliseconds => {
+                let seconds = self.millis / 1_000;
+                format!(
+                    "{:02}:{:02}:{:02}.{:03}",
+                    seconds / 3_600,
+                    seconds / 60 % 60,
+                    seconds % 60,
+                    self.millis % 1_000
+                )
+            }
+        }
+    }
+
+    pub fn minutes_label(&self) -> String {
+        let seconds = self.millis / 1_000;
+        format!("{:02}:{:02}", seconds / 3_600, seconds / 60 % 60)
+    }
+
+    pub fn main_label(&self) -> String {
         let seconds = self.millis / 1_000;
         format!(
-            "[{:02}:{:02}:{:02}.{:03}]",
+            "{:02}:{:02}:{:02}",
             seconds / 3_600,
             seconds / 60 % 60,
             seconds % 60,
-            self.millis % 1_000
         )
+    }
+
+    pub fn millis_label(&self) -> String {
+        format!(".{:03}", self.millis % 1_000)
     }
 }
 

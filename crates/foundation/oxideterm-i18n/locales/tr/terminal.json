@@ -796,6 +796,7 @@
       "section_view": "Görünüm",
       "section_rules": "Kurallar",
       "timestamps": "Satır zaman damgaları",
+      "line_numbers": "Satır numaraları",
       "long_line": "Uzun satır görünümü",
       "back": "Geri",
       "emulation_submenu": "Terminal modu",

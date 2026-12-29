@@ -431,6 +431,15 @@ fn default_detect_file_paths_as_links() -> bool {
     true
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TerminalTimestampPrecision {
+    Minutes,
+    Seconds,
+    #[default]
+    Milliseconds,
+}
+
 fn default_timestamp_hover() -> bool {
     true
 }
@@ -720,6 +729,8 @@ pub struct TerminalSettings {
     pub detect_file_paths_as_links: bool,
     #[serde(default = "default_timestamp_hover")]
     pub timestamp_hover: bool,
+    #[serde(default)]
+    pub timestamp_precision: TerminalTimestampPrecision,
     // Existing installations keep the protective prompt until the user opts out.
     #[serde(default = "default_confirm_before_closing_ssh")]
     pub confirm_before_closing_ssh: bool,
@@ -949,6 +960,7 @@ impl Default for TerminalSettings {
             open_links_with_modifier: true,
             detect_file_paths_as_links: true,
             timestamp_hover: true,
+            timestamp_precision: TerminalTimestampPrecision::Milliseconds,
             confirm_before_closing_ssh: true,
             application_mouse_first: default_application_mouse_first(),
             selection_requires_shift: false,
@@ -1035,7 +1047,9 @@ mod tests {
             ("osc52ClipboardRead", false, |settings| {
                 settings.osc52_clipboard_read
             }),
-            ("oscNotifications", false, |settings| settings.osc_notifications),
+            ("oscNotifications", false, |settings| {
+                settings.osc_notifications
+            }),
             ("oscPngRead", false, |settings| settings.osc_png_read),
             ("oscPngWrite", false, |settings| settings.osc_png_write),
             ("localResume", false, |settings| settings.local_resume),

@@ -796,6 +796,7 @@
       "section_view": "보기",
       "section_rules": "규칙",
       "timestamps": "줄 타임스탬프",
+      "line_numbers": "줄 번호",
       "long_line": "긴 줄 보기",
       "back": "뒤로",
       "emulation_submenu": "터미널 모드",

@@ -170,6 +170,8 @@ pub struct TerminalElement<H> {
     input: Option<TerminalElementInput<H>>,
     transparent_background: bool,
     row_timestamps: Option<Arc<TerminalRowTimestampStore>>,
+    timestamp_precision: oxideterm_settings::TerminalTimestampPrecision,
+    line_numbers_enabled: bool,
     layout_cache: Option<Rc<RefCell<TerminalLayoutCache>>>,
     performance_metrics_enabled: bool,
     viewport_rows: usize,
@@ -1033,6 +1035,8 @@ impl<H: 'static> TerminalElement<H> {
             input,
             transparent_background: false,
             row_timestamps: None,
+            timestamp_precision: oxideterm_settings::TerminalTimestampPrecision::Milliseconds,
+            line_numbers_enabled: false,
             ghost_text: None,
             layout_cache: None,
             performance_metrics_enabled: false,
@@ -1328,6 +1332,19 @@ impl<H: 'static> TerminalElement<H> {
         self
     }
 
+    pub fn timestamp_precision(
+        mut self,
+        precision: oxideterm_settings::TerminalTimestampPrecision,
+    ) -> Self {
+        self.timestamp_precision = precision;
+        self
+    }
+
+    pub fn line_numbers_enabled(mut self, enabled: bool) -> Self {
+        self.line_numbers_enabled = enabled;
+        self
+    }
+
     pub fn selection_highlight_query(mut self, query: Option<Arc<Zeroizing<String>>>) -> Self {
         self.selection_highlight_query = query;
         self
@@ -1502,8 +1519,15 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
         if !self.transparent_background {
             window.paint_quad(fill(bounds, rgb(self.theme.background)));
         }
-        let timestamp_gutter_width =
-            terminal_timestamp_gutter_width(&self.metrics, self.row_timestamps.is_some());
+        let timestamp_gutter_width = terminal_gutter_width(
+            &self.metrics,
+            self.row_timestamps.is_some(),
+            self.timestamp_precision,
+            self.line_numbers_enabled,
+            self.snapshot
+                .scrollback_lines
+                .saturating_add(self.snapshot.rows),
+        );
         let viewport_timestamp_origin =
             bounds.origin + point(px(TERMINAL_CONTENT_PADDING), px(TERMINAL_CONTENT_PADDING));
         // Snap sub-pixel animation offsets to integer device pixels so text
@@ -1680,45 +1704,31 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                 bounds: viewport_mask_bounds,
             }),
             |window| {
-                if self.row_timestamps.is_some() {
-                    if !layout.timestamp_runs.is_empty() {
-                        window.paint_layer(|window| {
-                            let at = timestamp_origin - point(gutter_shift, px(0.0));
-                            let reuse_timestamp = stable && layers.timestamp_origin == Some(at);
-                            layers.timestamp_origin = Some(at);
-                            layers.timestamps.paint(
-                                window,
-                                1,
-                                |_| reuse_timestamp,
-                                |_, window| {
-                                    paint_text_runs_in_layer(
-                                        &layout.timestamp_runs,
-                                        at,
-                                        &self.metrics,
-                                        gpui::GlyphEdgeEnhancement::None,
-                                        None,
-                                        window,
-                                        cx,
-                                    )
-                                },
-                            );
-                        });
-                    }
-                    let divider_x = viewport_timestamp_origin.x - gutter_shift
-                        + px((TERMINAL_TIMESTAMP_LABEL_CELLS as f32
-                            + TERMINAL_TIMESTAMP_GUTTER_GAP_CELLS / 2.0)
-                            * self.metrics.cell_width_f32());
-                    let divider_bounds = Bounds::new(
-                        point(divider_x, viewport_timestamp_origin.y),
-                        size(
-                            px(1.0),
-                            px(self.viewport_rows as f32 * self.metrics.line_height_f32()),
-                        ),
-                    );
-                    window.paint_quad(fill(
-                        divider_bounds,
-                        rgba((self.theme.foreground << 8) | 0x2e),
-                    ));
+                if (self.row_timestamps.is_some() || self.line_numbers_enabled)
+                    && !layout.timestamp_runs.is_empty()
+                {
+                    let ts_metrics = terminal_timestamp_metrics(&self.metrics);
+                    window.paint_layer(|window| {
+                        let at = timestamp_origin - point(gutter_shift, px(0.0));
+                        let reuse_timestamp = stable && layers.timestamp_origin == Some(at);
+                        layers.timestamp_origin = Some(at);
+                        layers.timestamps.paint(
+                            window,
+                            1,
+                            |_| reuse_timestamp,
+                            |_, window| {
+                                paint_text_runs_in_layer(
+                                    &layout.timestamp_runs,
+                                    at,
+                                    &ts_metrics,
+                                    gpui::GlyphEdgeEnhancement::None,
+                                    None,
+                                    window,
+                                    cx,
+                                )
+                            },
+                        );
+                    });
                 }
             },
         );

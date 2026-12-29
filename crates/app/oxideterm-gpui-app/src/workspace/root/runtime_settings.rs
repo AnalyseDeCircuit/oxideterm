@@ -103,6 +103,7 @@ impl WorkspaceApp {
                 open_links_with_modifier,
                 detect_file_paths_as_links,
                 timestamp_hover,
+                timestamp_precision,
                 application_mouse_first,
                 selection_requires_shift,
                 free_type_mode,

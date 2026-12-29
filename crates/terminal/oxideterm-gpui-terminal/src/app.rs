@@ -642,6 +642,7 @@ pub struct TerminalPane {
     context_tail: std::cell::RefCell<(u64, zeroize::Zeroizing<String>)>,
     next_snapshot_line_id: u64,
     terminal_timestamps_enabled: bool,
+    terminal_line_numbers_enabled: bool,
     // Visual-only metadata keyed by stable snapshot line identity; never write this
     // into the PTY buffer, copied text, or search/indexed terminal content.
     row_timestamps: TerminalRowTimestampStore,
@@ -1788,6 +1789,7 @@ impl TerminalPane {
             context_tail: Default::default(),
             next_snapshot_line_id,
             terminal_timestamps_enabled: false,
+            terminal_line_numbers_enabled: false,
             row_timestamps: TerminalRowTimestampStore::default(),
             awaiting_transport: matches!(
                 session_kind,
@@ -2308,6 +2310,17 @@ impl TerminalPane {
         self.horizontal_scrollbar_drag = None;
         // Timestamp visibility is paint-only. Do not restamp or resize here:
         // both would make old scrollback look like it was modified at toggle time.
+        cx.notify();
+    }
+
+    pub fn terminal_line_numbers_enabled(&self) -> bool {
+        self.terminal_line_numbers_enabled
+    }
+
+    pub fn toggle_terminal_line_numbers(&mut self, cx: &mut Context<Self>) {
+        self.terminal_line_numbers_enabled = !self.terminal_line_numbers_enabled;
+        self.set_horizontal_offset(px(0.0));
+        self.horizontal_scrollbar_drag = None;
         cx.notify();
     }
 
@@ -3153,6 +3166,10 @@ impl TerminalPane {
             .set_byte_limit(preferences.render_policy.image_cache_bytes);
         if image_budget_changed || overlay_enabled_now {
             self.memory_stats_dirty = true;
+        }
+        if self.preferences.timestamp_precision != preferences.timestamp_precision {
+            self.set_horizontal_offset(px(0.0));
+            self.horizontal_scrollbar_drag = None;
         }
         self.preferences = preferences;
         self.refresh_paste_editor(cx);
@@ -7112,7 +7129,15 @@ impl TerminalPane {
     }
 
     fn timestamp_gutter_width(&self) -> f32 {
-        terminal_timestamp_gutter_width(&self.metrics, self.terminal_timestamps_enabled)
+        oxideterm_gpui_terminal_view::metrics::terminal_gutter_width(
+            &self.metrics,
+            self.terminal_timestamps_enabled,
+            self.preferences.timestamp_precision,
+            self.terminal_line_numbers_enabled,
+            self.snapshot
+                .scrollback_lines
+                .saturating_add(self.snapshot.rows),
+        )
     }
 
     fn terminal_content_padding_x(&self) -> f32 {
@@ -9426,7 +9451,7 @@ mod tests {
         let changed_snapshot = timestamp_test_snapshot(timestamp_test_row(42, "pwd"));
         let previous_frame = store.for_rows(&content_snapshot.lines);
         record_timestampable_snapshot_rows(&mut store, &changed_snapshot, 36_003_000);
-        assert_eq!(previous_frame.get(42).unwrap().label(), "[10:00:01.000]");
+        assert_eq!(previous_frame.get(42).unwrap().label(), "10:00:01.000");
         assert_eq!(
             store.get(42).map(|timestamp| timestamp.millis),
             Some(36_003_000)
@@ -9448,7 +9473,7 @@ mod tests {
 
         record_timestampable_snapshot_rows(&mut store, &content_snapshot, 3_723_004);
         let label = store.get(42).unwrap().label();
-        assert_eq!(label, "[01:02:03.004]");
+        assert_eq!(label, "01:02:03.004");
         assert_eq!(label.chars().count(), TERMINAL_TIMESTAMP_LABEL_CELLS);
 
         let cleared_snapshot = timestamp_test_snapshot(timestamp_test_row(42, ""));

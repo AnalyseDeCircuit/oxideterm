@@ -17,8 +17,15 @@ pub const SCROLLBAR_WIDTH: f32 = 8.0;
 pub const SCROLLBAR_ACTIVE_WIDTH: f32 = 12.0;
 pub const SCROLLBAR_MIN_THUMB: f32 = 24.0;
 pub const SEARCH_SCROLLBAR_MARKER_HEIGHT: f32 = 2.0;
-pub const TERMINAL_TIMESTAMP_LABEL_CELLS: usize = 14;
-pub const TERMINAL_TIMESTAMP_GUTTER_GAP_CELLS: f32 = 1.0;
+pub const TERMINAL_TIMESTAMP_MINUTES_CELLS: usize = 5;
+pub const TERMINAL_TIMESTAMP_MAIN_CELLS: usize = 8;
+pub const TERMINAL_TIMESTAMP_MILLIS_CELLS: usize = 4;
+pub const TERMINAL_TIMESTAMP_LABEL_CELLS: usize =
+    TERMINAL_TIMESTAMP_MAIN_CELLS + TERMINAL_TIMESTAMP_MILLIS_CELLS;
+pub const TERMINAL_TIMESTAMP_FONT_SCALE: f32 = 0.85;
+pub const TERMINAL_TIMESTAMP_GUTTER_GAP_CELLS: f32 = 1.4;
+pub const TERMINAL_GUTTER_INTER_GAP_CELLS: usize = 2;
+pub const TERMINAL_LINE_NUMBER_MIN_DIGITS: usize = 3;
 pub const TERMINAL_FONT_LIGATURES: bool = false;
 
 /// Optional desktop hook. Standalone and web views keep their own font sources.
@@ -239,13 +246,92 @@ impl TerminalMetrics {
     }
 }
 
-pub fn terminal_timestamp_gutter_width(metrics: &TerminalMetrics, enabled: bool) -> f32 {
-    if enabled {
-        (TERMINAL_TIMESTAMP_LABEL_CELLS as f32 + TERMINAL_TIMESTAMP_GUTTER_GAP_CELLS)
-            * metrics.cell_width_f32()
+pub fn terminal_timestamp_metrics(metrics: &TerminalMetrics) -> TerminalMetrics {
+    let font_size = (f32::from(metrics.font_size) * TERMINAL_TIMESTAMP_FONT_SCALE).max(9.0);
+    let scale = font_size / f32::from(metrics.font_size).max(1.0);
+    TerminalMetrics {
+        font_size: px(font_size),
+        cell_width: px(metrics.cell_width_f32() * scale),
+        letter_spacing: None,
+        ..metrics.clone()
+    }
+}
+
+pub fn terminal_timestamp_cells(
+    precision: oxideterm_settings::TerminalTimestampPrecision,
+) -> usize {
+    match precision {
+        oxideterm_settings::TerminalTimestampPrecision::Minutes => TERMINAL_TIMESTAMP_MINUTES_CELLS,
+        oxideterm_settings::TerminalTimestampPrecision::Seconds => TERMINAL_TIMESTAMP_MAIN_CELLS,
+        oxideterm_settings::TerminalTimestampPrecision::Milliseconds => {
+            TERMINAL_TIMESTAMP_LABEL_CELLS
+        }
+    }
+}
+
+pub fn terminal_line_number_digits(total_buffer_lines: usize) -> usize {
+    let mut digits = 1usize;
+    let mut n = total_buffer_lines.max(1);
+    while n >= 10 {
+        n /= 10;
+        digits += 1;
+    }
+    digits.max(TERMINAL_LINE_NUMBER_MIN_DIGITS)
+}
+
+pub fn terminal_gutter_cells(
+    timestamps_enabled: bool,
+    timestamp_precision: oxideterm_settings::TerminalTimestampPrecision,
+    line_numbers_enabled: bool,
+    total_buffer_lines: usize,
+) -> usize {
+    let line_cells = if line_numbers_enabled {
+        terminal_line_number_digits(total_buffer_lines)
+    } else {
+        0
+    };
+    let ts_cells = if timestamps_enabled {
+        terminal_timestamp_cells(timestamp_precision)
+    } else {
+        0
+    };
+    match (line_cells, ts_cells) {
+        (0, 0) => 0,
+        (l, 0) => l,
+        (0, t) => t,
+        (l, t) => l + TERMINAL_GUTTER_INTER_GAP_CELLS + t,
+    }
+}
+
+pub fn terminal_gutter_width(
+    metrics: &TerminalMetrics,
+    timestamps_enabled: bool,
+    timestamp_precision: oxideterm_settings::TerminalTimestampPrecision,
+    line_numbers_enabled: bool,
+    total_buffer_lines: usize,
+) -> f32 {
+    let cells = terminal_gutter_cells(
+        timestamps_enabled,
+        timestamp_precision,
+        line_numbers_enabled,
+        total_buffer_lines,
+    );
+    if cells > 0 {
+        let ts = terminal_timestamp_metrics(metrics);
+        (cells as f32 + TERMINAL_TIMESTAMP_GUTTER_GAP_CELLS) * ts.cell_width_f32()
     } else {
         0.0
     }
+}
+
+pub fn terminal_timestamp_gutter_width(metrics: &TerminalMetrics, enabled: bool) -> f32 {
+    terminal_gutter_width(
+        metrics,
+        enabled,
+        oxideterm_settings::TerminalTimestampPrecision::Milliseconds,
+        false,
+        0,
+    )
 }
 
 /// Emulator-owned identity is stable across scrolling, eviction and local row movement.

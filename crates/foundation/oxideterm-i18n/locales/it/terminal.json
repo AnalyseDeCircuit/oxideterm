@@ -800,6 +800,7 @@
       "section_view": "Vista",
       "section_rules": "Regole",
       "timestamps": "Timestamp per riga",
+      "line_numbers": "Numeri di riga",
       "long_line": "Vista righe lunghe",
       "back": "Indietro",
       "emulation_submenu": "Modalità terminale",

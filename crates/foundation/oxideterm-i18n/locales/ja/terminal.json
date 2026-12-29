@@ -796,6 +796,7 @@
       "section_view": "表示",
       "section_rules": "ルール",
       "timestamps": "行タイムスタンプ",
+      "line_numbers": "行番号",
       "long_line": "長行表示",
       "back": "戻る",
       "emulation_submenu": "端末モード",

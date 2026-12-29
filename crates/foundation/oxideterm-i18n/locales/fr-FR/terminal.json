@@ -800,6 +800,7 @@
       "section_view": "Affichage",
       "section_rules": "Règles",
       "timestamps": "Horodatage par ligne",
+      "line_numbers": "Numéros de ligne",
       "long_line": "Vue lignes longues",
       "back": "Retour",
       "emulation_submenu": "Mode du terminal",

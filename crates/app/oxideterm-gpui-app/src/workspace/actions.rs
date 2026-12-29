@@ -3438,6 +3438,18 @@ impl WorkspaceApp {
         cx.notify();
     }
 
+    pub(super) fn active_terminal_line_numbers_enabled(&self, cx: &mut Context<Self>) -> bool {
+        self.active_pane(cx)
+            .is_some_and(|pane| pane.read(cx).terminal_line_numbers_enabled())
+    }
+
+    pub(super) fn toggle_active_terminal_line_numbers(&mut self, cx: &mut Context<Self>) {
+        if let Some(pane) = self.active_pane(cx) {
+            let _ = pane.update(cx, |pane, cx| pane.toggle_terminal_line_numbers(cx));
+        }
+        cx.notify();
+    }
+
     pub(super) fn active_terminal_long_line_view_enabled(&self, cx: &mut Context<Self>) -> bool {
         self.active_pane(cx)
             .is_some_and(|pane| pane.read(cx).long_line_view_enabled())

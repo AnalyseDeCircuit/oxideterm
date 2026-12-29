@@ -804,6 +804,7 @@
       "section_view": "Widok",
       "section_rules": "Reguły",
       "timestamps": "Znaczniki czasu wierszy",
+      "line_numbers": "Numery wierszy",
       "long_line": "Widok długich wierszy",
       "back": "Wstecz",
       "emulation_submenu": "Tryb terminala",

@@ -364,6 +364,7 @@ impl TerminalUiPreferences {
             open_links_with_modifier: terminal.open_links_with_modifier,
             detect_file_paths_as_links: terminal.detect_file_paths_as_links,
             timestamp_hover: terminal.timestamp_hover,
+            timestamp_precision: terminal.timestamp_precision,
             semantic_coloring: terminal.semantic_coloring,
             selection_highlighting: terminal.selection_highlighting,
             semantic_scheme: TerminalSemanticSchemeSource::new(

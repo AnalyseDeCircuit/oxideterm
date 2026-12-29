@@ -189,13 +189,40 @@ pub fn ghost_text_run(
     }
 }
 
-pub fn timestamp_text_run(text: &str, header_foreground: u32, font: &Font) -> TextRun {
+const TIMESTAMP_MAIN_ALPHA: u32 = 0x78;
+const TIMESTAMP_MILLIS_ALPHA: u32 = 0x42;
+const LINE_NUMBER_ALONE_ALPHA: u32 = 0x6e;
+const LINE_NUMBER_WITH_TIMESTAMPS_ALPHA: u32 = 0x58;
+
+pub fn timestamp_text_run(text: &str, foreground: u32, font: &Font) -> TextRun {
+    timestamp_text_run_with_alpha(text, foreground, TIMESTAMP_MAIN_ALPHA, font)
+}
+
+pub fn timestamp_millis_text_run(text: &str, foreground: u32, font: &Font) -> TextRun {
+    timestamp_text_run_with_alpha(text, foreground, TIMESTAMP_MILLIS_ALPHA, font)
+}
+
+pub fn line_number_text_run(
+    text: &str,
+    foreground: u32,
+    with_timestamps: bool,
+    font: &Font,
+) -> TextRun {
+    let alpha = if with_timestamps {
+        LINE_NUMBER_WITH_TIMESTAMPS_ALPHA
+    } else {
+        LINE_NUMBER_ALONE_ALPHA
+    };
+    timestamp_text_run_with_alpha(text, foreground, alpha, font)
+}
+
+fn timestamp_text_run_with_alpha(text: &str, foreground: u32, alpha: u32, font: &Font) -> TextRun {
     let mut font = font.clone();
     font.features = oxideterm_gpui_ui::tabular_nums_features();
     TextRun {
         len: text.len(),
         font,
-        color: rgba((header_foreground << 8) | 0xcc).into(),
+        color: rgba((foreground << 8) | alpha).into(),
         background_color: None,
         underline: None,
         strikethrough: None,
@@ -473,7 +500,24 @@ pub fn canvas_timestamp_text_run(
     theme: &TerminalUiTheme,
     metrics: &TerminalMetrics,
 ) -> TextRun {
-    timestamp_text_run(text, theme.header_foreground, &metrics.font)
+    timestamp_text_run(text, theme.foreground, &metrics.font)
+}
+
+pub fn canvas_timestamp_millis_text_run(
+    text: &str,
+    theme: &TerminalUiTheme,
+    metrics: &TerminalMetrics,
+) -> TextRun {
+    timestamp_millis_text_run(text, theme.foreground, &metrics.font)
+}
+
+pub fn canvas_line_number_text_run(
+    text: &str,
+    with_timestamps: bool,
+    theme: &TerminalUiTheme,
+    metrics: &TerminalMetrics,
+) -> TextRun {
+    line_number_text_run(text, theme.foreground, with_timestamps, &metrics.font)
 }
 
 pub fn terminal_background(theme: &TerminalUiTheme) -> Hsla {

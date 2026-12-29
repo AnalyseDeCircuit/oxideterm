@@ -796,6 +796,7 @@
       "section_view": "Tampilan",
       "section_rules": "Aturan",
       "timestamps": "Stempel waktu baris",
+      "line_numbers": "Nomor baris",
       "long_line": "Tampilan baris panjang",
       "back": "Kembali",
       "emulation_submenu": "Mode terminal",

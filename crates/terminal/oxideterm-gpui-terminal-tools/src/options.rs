@@ -9,7 +9,9 @@ use oxideterm_gpui_ui::{
     icons::LucideIcon, scroll::ScrollableElement, semantic_surface,
 };
 use oxideterm_i18n::I18n;
-use oxideterm_settings::{GLOBAL_HIGHLIGHT_RULE_SET_ID, TerminalSettings};
+use oxideterm_settings::{
+    GLOBAL_HIGHLIGHT_RULE_SET_ID, TerminalSettings, TerminalTimestampPrecision,
+};
 use oxideterm_terminal::{
     TERMINAL_EMULATION_MODES, TERMINAL_ENCODINGS, TerminalEmulationMode, TerminalEncoding,
 };
@@ -38,6 +40,8 @@ pub struct OptionsState {
 #[derive(Clone)]
 pub enum OptionsAction {
     Timestamps,
+    TimestampPrecision(TerminalTimestampPrecision),
+    LineNumbers,
     LongLine,
     Encoding(TerminalEncoding),
     Emulation(TerminalEmulationMode),
@@ -65,6 +69,8 @@ pub struct OptionsMenu<'a> {
     pub pane_id: Option<PaneId>,
     pub anchor_right: Option<f32>,
     pub timestamps: bool,
+    pub timestamp_precision: TerminalTimestampPrecision,
+    pub line_numbers: bool,
     pub long_line: bool,
     pub encoding: Option<TerminalEncoding>,
     pub emulation: Option<TerminalEmulationMode>,
@@ -108,6 +114,8 @@ impl OptionsMenu<'_> {
     fn render_terminal_view_menu_popover(&self) -> AnyElement {
         let theme = self.tokens.ui;
         let timestamps_active = self.timestamps;
+        let timestamp_precision = self.timestamp_precision;
+        let line_numbers_active = self.line_numbers;
         let long_line_view_active = self.long_line;
         let highlight_summary = self.summary.clone();
         let active_pane_id = self.pane_id;
@@ -190,6 +198,118 @@ impl OptionsMenu<'_> {
                     timestamps_active,
                 ))
                 .on_mouse_down(MouseButton::Left, self.listener(OptionsAction::Timestamps)),
+        )
+        .when(timestamps_active, |popover| {
+            let modern = self.tokens.is_modern_shell();
+            let track_radius = if modern {
+                self.tokens.radii.modern_scaled(8.0, 9.0)
+            } else {
+                self.tokens.radii.sm
+            };
+            let pill_radius = if modern {
+                self.tokens.radii.modern_scaled(6.0, 7.0)
+            } else {
+                self.tokens.radii.xs
+            };
+            let options = [
+                (TerminalTimestampPrecision::Minutes, "HH:MM"),
+                (TerminalTimestampPrecision::Seconds, "HH:MM:SS"),
+                (TerminalTimestampPrecision::Milliseconds, "HH:MM:SS.mmm"),
+            ];
+            popover.child(
+                div().px(px(8.0)).pb(px(4.0)).child(
+                    div()
+                        .w_full()
+                        .p(px(2.0))
+                        .rounded(px(track_radius))
+                        .bg(if modern {
+                            oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
+                        } else {
+                            rgb(theme.bg_sunken)
+                        })
+                        .flex()
+                        .items_center()
+                        .gap(px(2.0))
+                        .children(options.into_iter().map(|(precision, label)| {
+                            let selected = timestamp_precision == precision;
+                            div()
+                                .flex_1()
+                                .h(px(22.0))
+                                .px(px(4.0))
+                                .rounded(px(pill_radius))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .font_features(oxideterm_gpui_ui::tabular_nums_features())
+                                .text_size(px(10.5))
+                                .font_weight(if selected {
+                                    gpui::FontWeight::SEMIBOLD
+                                } else {
+                                    gpui::FontWeight::NORMAL
+                                })
+                                .text_color(if selected {
+                                    rgb(theme.accent)
+                                } else {
+                                    rgb(theme.text_muted)
+                                })
+                                .when(selected, |pill| pill.bg(rgba((theme.accent << 8) | 0x1f)))
+                                .when(!selected, |pill| {
+                                    pill.hover(|pill| {
+                                        pill.bg(rgba((theme.bg_hover << 8) | 0x99))
+                                            .text_color(rgb(theme.text))
+                                    })
+                                })
+                                .child(label)
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    self.listener(OptionsAction::TimestampPrecision(precision)),
+                                )
+                        })),
+                ),
+            )
+        })
+        .child(
+            div()
+                .h(px(32.0))
+                .w_full()
+                .px(px(8.0))
+                .rounded(px(self.tokens.radii.md))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .cursor_pointer()
+                .hover(|row| row.bg(rgba((theme.bg_hover << 8) | 0xb3)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .min_w(px(0.0))
+                        .text_color(rgb(theme.text))
+                        .child(Self::render_lucide_icon(
+                            LucideIcon::Hash,
+                            13.0,
+                            rgb(if line_numbers_active {
+                                theme.accent
+                            } else {
+                                theme.text_muted
+                            }),
+                        ))
+                        .child(
+                            div()
+                                .truncate()
+                                .child(self.i18n.t("terminal.view_menu.line_numbers")),
+                        ),
+                )
+                .child(oxideterm_gpui_ui::switch::switch(
+                    &self.tokens,
+                    "terminal-view-menu-line-numbers-switch",
+                    "",
+                    line_numbers_active,
+                ))
+                .on_mouse_down(MouseButton::Left, self.listener(OptionsAction::LineNumbers)),
         )
         .child(
             div()

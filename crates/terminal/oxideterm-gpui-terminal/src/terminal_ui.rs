@@ -189,6 +189,7 @@ pub struct TerminalUiPreferences {
     pub open_links_with_modifier: bool,
     pub detect_file_paths_as_links: bool,
     pub timestamp_hover: bool,
+    pub timestamp_precision: oxideterm_settings::TerminalTimestampPrecision,
     pub semantic_coloring: bool,
     pub selection_highlighting: bool,
     pub semantic_scheme: TerminalSemanticSchemeSource,
@@ -357,6 +358,7 @@ impl Default for TerminalUiPreferences {
             open_links_with_modifier: TERMINAL_OPEN_LINKS_WITH_MODIFIER,
             detect_file_paths_as_links: TERMINAL_DETECT_FILE_PATHS_AS_LINKS,
             timestamp_hover: true,
+            timestamp_precision: oxideterm_settings::TerminalTimestampPrecision::Milliseconds,
             // Match persisted settings so standalone terminal views remain opt-in as well.
             semantic_coloring: false,
             selection_highlighting: false,

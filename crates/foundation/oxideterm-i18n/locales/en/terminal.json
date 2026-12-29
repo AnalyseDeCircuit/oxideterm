@@ -800,6 +800,7 @@
       "section_view": "View",
       "section_rules": "Rules",
       "timestamps": "Line timestamps",
+      "line_numbers": "Line numbers",
       "long_line": "Long-line view",
       "back": "Back",
       "emulation_submenu": "Terminal mode",

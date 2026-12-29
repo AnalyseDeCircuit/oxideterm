@@ -1130,6 +1130,8 @@ impl Render for TerminalPane {
             },
         )
         .row_timestamps(row_timestamps)
+        .timestamp_precision(self.preferences.timestamp_precision)
+        .line_numbers_enabled(self.terminal_line_numbers_enabled)
         .transparent_background(background.is_some() || self.preferences.transparent_background)
         .ghost_text(self.terminal_ghost_text())
         .viewport_rows(viewport_rows)
