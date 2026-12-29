@@ -11,7 +11,7 @@ use oxideterm_gpui_ui::{
 use oxideterm_i18n::I18n;
 use oxideterm_theme::ThemeTokens;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
     sync::Arc,
 };
@@ -20,16 +20,16 @@ mod controls;
 mod text_area;
 mod text_workbench;
 pub mod view;
-pub use controls::{ControlStyle, SchemaLayout};
+pub use controls::{ControlStyle, LeafLayout, SchemaLayout};
 pub use text_area::{PluginTextArea, TextAreaChanged};
 pub use text_workbench::PluginTextWorkbench;
 #[cfg(test)]
 mod tests;
 
 const NATIVE_PLUGIN_UI_LIST_OVERSCAN: usize = 8;
-const NATIVE_PLUGIN_UI_MAX_VISIBLE_ROWS: usize = 8;
+const NATIVE_PLUGIN_UI_MAX_VISIBLE_ROWS: usize = 14;
 const NATIVE_PLUGIN_UI_TABLE_COLUMN_WIDTH: f32 = 120.0;
-const NATIVE_PLUGIN_UI_TABLE_COLUMN_MIN_WIDTH: f32 = 64.0;
+const NATIVE_PLUGIN_UI_TABLE_COLUMN_MIN_WIDTH: f32 = 56.0;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NativePluginUiControlContext {
@@ -100,6 +100,8 @@ pub struct NativePluginUiState {
     workbenches: HashMap<u64, Entity<PluginTextWorkbench>>,
     text_areas: HashMap<u64, (Entity<PluginTextArea>, Subscription)>,
     data_views: HashMap<u64, NativePluginDataState>,
+    collapsed_sections: HashMap<u64, bool>,
+    tree_expanded: HashMap<u64, HashSet<String>>,
     pub focused_input: Option<u64>,
     pub open_select: Option<u64>,
     select_window: Option<gpui::WindowId>,
@@ -127,7 +129,13 @@ impl NativePluginUiState {
         if let Some(state) = self.controls.get_mut(&key) {
             state.draft = if matches!(
                 context.control_kind.as_str(),
-                "text" | "password" | "textarea"
+                "text"
+                    | "password"
+                    | "textarea"
+                    | "codeEditor"
+                    | "code-editor"
+                    | "searchBar"
+                    | "search-bar"
             ) {
                 NativePluginUiControlDraft::Text(Zeroizing::new(
                     value.as_str().unwrap_or_default().to_string(),
@@ -163,13 +171,28 @@ impl NativePluginUiState {
                 }
             } else if matches!(
                 context.control_kind.as_str(),
-                "text" | "textarea" | "number" | "checkbox" | "select"
+                "text"
+                    | "textarea"
+                    | "codeEditor"
+                    | "code-editor"
+                    | "searchBar"
+                    | "search-bar"
+                    | "number"
+                    | "checkbox"
+                    | "switch"
+                    | "select"
+                    | "radioGroup"
+                    | "radio-group"
+                    | "segmentedControl"
+                    | "segmented-control"
+                    | "slider"
             ) {
                 if let Some(mut value) = self.value(*key) {
                     if value.is_null() {
                         match context.control_kind.as_str() {
-                            "checkbox" => value = serde_json::Value::Bool(false),
-                            "textarea" => value = serde_json::Value::String(String::new()),
+                            "checkbox" | "switch" => value = serde_json::Value::Bool(false),
+                            "textarea" | "codeEditor" | "code-editor" | "searchBar"
+                            | "search-bar" => value = serde_json::Value::String(String::new()),
                             _ => {}
                         }
                     }
@@ -266,15 +289,25 @@ impl NativePluginUiState {
 
     fn clear_stale_focus(&mut self) {
         self.text_areas.retain(|key, _| {
-            self.controls
-                .get(key)
-                .is_some_and(|state| state.context.control_kind == "textarea")
+            self.controls.get(key).is_some_and(|state| {
+                matches!(
+                    state.context.control_kind.as_str(),
+                    "textarea" | "codeEditor" | "code-editor"
+                )
+            })
         });
         self.data_views.retain(|key, _| {
             self.controls.get(key).is_some_and(|state| {
-                matches!(state.context.control_kind.as_str(), "table" | "list")
+                matches!(
+                    state.context.control_kind.as_str(),
+                    "table" | "list" | "tree"
+                )
             })
         });
+        self.collapsed_sections
+            .retain(|key, _| self.controls.contains_key(key));
+        self.tree_expanded
+            .retain(|key, _| self.controls.contains_key(key));
         self.workbenches
             .retain(|key, _| self.controls.contains_key(key));
         self.select_anchors
@@ -365,7 +398,10 @@ fn native_plugin_ui_source_signature(value: Option<&serde_json::Value>) -> u64 {
 fn native_plugin_ui_control_source_draft(
     control: &plugin_host::NativePluginDeclarativeUiControl,
 ) -> NativePluginUiControlDraft {
-    if matches!(control.kind.as_str(), "text" | "password" | "number") {
+    if matches!(
+        control.kind.as_str(),
+        "text" | "password" | "number" | "searchBar" | "search-bar"
+    ) {
         NativePluginUiControlDraft::Text(Zeroizing::new(native_plugin_control_value_label(control)))
     } else {
         NativePluginUiControlDraft::Value(control.value.clone().unwrap_or(serde_json::Value::Null))
@@ -473,7 +509,12 @@ pub fn localize_native_plugin_schema(
             for s in c.columns.iter_mut().chain(&mut c.secret_scope).flatten() {
                 text(s, messages);
             }
-            for value in c.value.iter_mut().chain(c.rows.iter_mut().flatten()) {
+            for value in c
+                .value
+                .iter_mut()
+                .chain(c.rows.iter_mut().flatten())
+                .chain(c.nodes.iter_mut().flatten())
+            {
                 dynamic(value, messages);
             }
             for option in c.options.iter_mut().flatten() {
@@ -657,6 +698,65 @@ impl NativePluginUiState {
     ) -> Option<&[plugin_host::NativePluginDeclarativeUiOption]> {
         Some(&self.controls.get(&key)?.select_options)
     }
+    pub fn is_collapsed(&mut self, key: u64, default_collapsed: bool) -> bool {
+        *self
+            .collapsed_sections
+            .entry(key)
+            .or_insert(default_collapsed)
+    }
+
+    pub fn toggle_collapsed(&mut self, key: u64, default_collapsed: bool) -> bool {
+        let entry = self
+            .collapsed_sections
+            .entry(key)
+            .or_insert(default_collapsed);
+        *entry = !*entry;
+        *entry
+    }
+
+    pub fn tree_expanded_nodes(
+        &mut self,
+        key: u64,
+        nodes: Option<&[serde_json::Value]>,
+    ) -> HashSet<String> {
+        let entry = self.tree_expanded.entry(key).or_insert_with(|| {
+            let mut initial = HashSet::new();
+            fn collect(items: &[serde_json::Value], out: &mut HashSet<String>) {
+                for item in items {
+                    if item
+                        .get("expanded")
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(false)
+                        && let Some(id) = item.get("id").and_then(serde_json::Value::as_str)
+                    {
+                        out.insert(id.to_string());
+                    }
+                    if let Some(children) =
+                        item.get("children").and_then(serde_json::Value::as_array)
+                    {
+                        collect(children, out);
+                    }
+                }
+            }
+            if let Some(nodes) = nodes {
+                collect(nodes, &mut initial);
+            }
+            initial
+        });
+        entry.clone()
+    }
+
+    pub fn toggle_tree_node(&mut self, key: u64, node_id: &str) -> bool {
+        let expanded = self.tree_expanded.entry(key).or_default();
+        if expanded.contains(node_id) {
+            expanded.remove(node_id);
+            false
+        } else {
+            expanded.insert(node_id.to_string());
+            true
+        }
+    }
+
     pub fn data_focus(&self, key: u64) -> Option<FocusHandle> {
         self.data_views.get(&key).map(|data| data.focus.clone())
     }

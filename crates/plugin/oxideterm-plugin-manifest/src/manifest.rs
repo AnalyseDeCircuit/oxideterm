@@ -443,6 +443,8 @@ pub struct NativePluginDeclarativeUiControl {
     pub options: Option<Vec<NativePluginDeclarativeUiOption>>,
     #[serde(default)]
     pub rows: Option<Vec<Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nodes: Option<Vec<Value>>,
     #[serde(default)]
     pub row_key: Option<String>,
     #[serde(default)]
@@ -453,6 +455,18 @@ pub struct NativePluginDeclarativeUiControl {
     pub column_defs: Option<Vec<NativePluginDeclarativeUiColumn>>,
     #[serde(default)]
     pub children: Vec<NativePluginDeclarativeUiControl>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ratio: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar_width: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<f64>,
+    #[serde(default)]
+    pub line_numbers: bool,
+    #[serde(default)]
+    pub collapsed: bool,
     #[serde(default)]
     pub min: Option<f64>,
     #[serde(default)]
@@ -484,6 +498,10 @@ pub struct NativePluginDeclarativeUiColumn {
     pub label: String,
     #[serde(default)]
     pub style: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub align: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]

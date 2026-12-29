@@ -17,7 +17,22 @@ pub(super) fn connection_fields(
         for control in controls {
             if matches!(
                 control.kind.as_str(),
-                "text" | "password" | "number" | "checkbox" | "select" | "textarea"
+                "text"
+                    | "password"
+                    | "number"
+                    | "checkbox"
+                    | "switch"
+                    | "select"
+                    | "radioGroup"
+                    | "radio-group"
+                    | "segmentedControl"
+                    | "segmented-control"
+                    | "slider"
+                    | "textarea"
+                    | "codeEditor"
+                    | "code-editor"
+                    | "searchBar"
+                    | "search-bar"
             ) && let Some(id) = &control.id
             {
                 fields.insert(format!("{section}/{id}"), control.kind == "password");

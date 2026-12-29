@@ -972,8 +972,10 @@ older hosts in `engines.oxideterm` and request `ui.write`.
 ```
 
 Supply the usual eleven-locale dictionary in production. Forms reuse the native controls:
-`text`, `password`, `number`, `checkbox`, `select`, `textarea`, `stack`, `row`, `columns`
-and `markdown`. The host adds name and group fields. Section and field IDs cannot contain
+all host declarative Native UI controls except `textWorkbench`—including `text`, `password`,
+`number`, `searchBar`, `textarea`, `codeEditor`, `checkbox`, `switch`, `select`, `radioGroup`,
+`segmentedControl`, `slider`, `collapsible`, `card`, `tabs`, `split`, `stack`, `row`, `columns`,
+`divider`, `alert`, and `markdown`. The host adds name and group fields. Section and field IDs cannot contain
 `/`; `__profile` is a reserved host section. Values use `sectionId/controlId` keys,
 with `root` for top-level controls. Numeric text fields submit their text representation.
 
@@ -1048,10 +1050,12 @@ closing the workspace stops its runtime and output readers; updates from a retir
 are discarded. These capabilities require OxideTerm 2.2.5 or later. Exclude older hosts in
 `engines.oxideterm` when using them.
 
-A table with `id`, `selectable: true` and `rowKey` supports mouse selection and, when focused,
-arrow keys, Home and End. `rowKey` names a field containing a unique, nonempty string in
-every row. `value` can set the selected row identity. Selection emits `ui.event` with
-`type: "change"` and the row identity as `value`. Existing tables remain read-only by default.
+Tables and lists with `id`, `selectable: true` and `rowKey` support mouse selection and, when focused,
+arrow keys, Home and End. `rowKey` names a field containing a unique, nonempty scalar identity
+(string, number, or boolean) in every row. `value` can set the selected row identity. Selection
+emits `ui.event` with `type: "change"` and the row identity as `value`. Existing tables and lists
+remain read-only by default. Object list rows may supply `label`/`title`, `subtitle`/`description`,
+`icon`, `badge`, and `tone` for rich native rows.
 
 ```json
 {
@@ -1069,10 +1073,10 @@ Tables and lists with stable IDs preserve their scroll position across updates. 
 if that row disappears, the host uses a nearby valid position. Removing the selected row
 clears selection. Keep the plugin, surface, section and control IDs stable to retain state.
 
-Use `textarea` for multiline message bodies:
+Use `textarea` or `codeEditor` for multiline text and code (with `language` syntax highlighting, `lineNumbers`, and `size` / `height` sizing):
 
 ```json
-{"kind": "textarea", "id": "body", "label": "@payload", "value": "first line\nsecond line"}
+{"kind": "codeEditor", "id": "body", "label": "@payload", "language": "json", "lineNumbers": true, "value": "{\n  \"ok\": true\n}"}
 ```
 
 This uses the native editor's IME, selection, undo, clipboard and scrolling behavior.
@@ -1126,10 +1130,13 @@ Supported control kinds:
 
 | Kind | Notes |
 |---|---|
-| `stack`, `row`, `card`, `toolbar` | Layout components; render nested `children` using bounded host layouts |
-| `columns` | Equal-width columns that wrap in narrow containers |
+| `stack`, `row`, `card`, `toolbar` | Layout components; render nested `children` using host layouts; `card` renders built-in titles/descriptions inside its surface, and `row` / `toolbar` flex-size and bottom-align horizontal form fields |
+| `columns`, `split` | `columns` renders equal-width wrapping columns; `split` renders horizontal or vertical asymmetric panes (`direction`, `sidebarWidth`, or `ratio`) |
+| `collapsible`, `disclosure` | Collapsible group (`collapsed` initial state); emits `toggle` events and requires a stable `id` |
+| `tabs` | Shared in-workbench tab bar; requires a stable `id`, emits `change`, and optionally switches matching `children` client-side |
 | `actionRow` | Flexible first child with trailing actions aligned to the right; a leading button fills its slot |
-| `text`, `password`, `number`, `checkbox`, `select` | Shared field controls; require stable `id` values |
+| `text`, `password`, `number`, `searchBar`, `search-bar`, `textarea`, `codeEditor`, `code-editor` | Shared text, search, and code editor controls; require stable `id` values; `codeEditor`/`textarea` support `language`, `lineNumbers`, and `size`/`height` |
+| `checkbox`, `switch`, `select` | Shared boolean and dropdown controls; require stable `id` values; `select` allows empty `options` (rendering disabled with a placeholder) |
 | `radioGroup`, `radio-group`, `segmentedControl`, `segmented-control`, `slider` | Shared choice/range controls; require stable `id` values |
 | `button`, `iconButton`, `icon-button` | Shared actions; actionable only with `id` and while enabled/not loading; icon buttons also require `icon` and `label` |
 | `alert` | Semantic host notice with `tone`, optional icon, title, and description |
@@ -1137,10 +1144,11 @@ Supported control kinds:
 | `code`, `codeBlock`, `code-block` | Code block |
 | `statusBadge`, `status-badge`, `badge` | Shared status pill with semantic tone/strength |
 | `progress` | Shared progress display; values may be `0..1` or `0..100` |
-| `table`, `list` | Bounded, virtualized shared data components |
+| `table`, `list`, `tree` | Virtualized tables/lists (`size`/`height`, `columnDefs` width & alignment, rich list rows, selection) and native guide-rail trees (`nodes`, `change` selection, `toggle` expand/collapse events) |
 | `emptyState`, `empty-state` | Shared empty state with optional icon/description |
-| `divider` | Shared separator |
-| `keyValue`, `key-value`, `keyValueRow`, `key-value-row` | Key/value row |
+| `divider`, `spacer` | Shared separator and flexible layout spacer |
+| `readout` | Compact read-only metric with optional `icon` and `tooltip` |
+| `keyValue`, `key-value`, `keyValueRow`, `key-value-row` | Key/value row; renders as a compact inline metric inside `row` / `toolbar` |
 
 Component events are delivered only to the plugin that owns the surface:
 
@@ -1159,20 +1167,22 @@ Component events are delivered only to the plugin that owns the surface:
 }
 ```
 
-Buttons emit `click`, text fields emit `input`, and choice/range controls emit
-`change`. Password drafts are zeroized by the host. Without an explicitly
+Buttons emit `click`, text fields emit `input`, choice/switch/tab/range controls emit
+`change`, and `collapsible`/`tree` nodes emit `toggle`. Password drafts are zeroized by the host. Without an explicitly
 approved `credentials.raw.read` capability, password events contain only
 `{ "present": boolean, "redacted": true }`; raw text is sent only to the
 owning plugin after that sensitive-content approval. Password controls cannot
 declare an initial `value`, so a credential is never retained in a registered
 schema.
 
-For safety and predictable performance, component version 1 accepts at most 8
-nested levels, 256 controls, 64 children per container, 128 options per choice,
-2,000 rows per data control, and 64 table columns. Control IDs must be unique
-within their root or section, and `root` is reserved as a section ID. Unknown
-versions, variants, tones, sizes, gaps, or child placements are rejected during
-registration. The complete encoded schema is limited to 2 MiB.
+To guard against runaway allocation or stack overflow without restricting
+real workbenches, component version 1 accepts up to 32 nested levels, 4,096
+controls, 512 children per container, 4,096 options per choice, 50,000 rows per
+data control, and 256 table columns. Control IDs must be unique within their
+root or section, and `root` is reserved as a section ID. Unknown versions,
+variants, tones, sizes, gaps, or child placements are rejected during
+registration. The complete encoded schema is limited to 16 MiB (matching the
+process plugin output frame cap).
 
 ## Host API Calls
 
@@ -1722,24 +1732,34 @@ interface NativePluginDeclarativeUiSection {
 interface NativePluginDeclarativeUiControl {
   kind:
     | 'text'
+    | 'textarea'
+    | 'codeEditor'
+    | 'code-editor'
+    | 'searchBar'
+    | 'search-bar'
     | 'textWorkbench'
     | 'password'
     | 'number'
     | 'checkbox'
+    | 'switch'
     | 'select'
     | 'radioGroup'
     | 'radio-group'
     | 'slider'
     | 'segmentedControl'
     | 'segmented-control'
+    | 'tabs'
     | 'button'
     | 'iconButton'
     | 'icon-button'
     | 'stack'
     | 'row'
     | 'columns'
+    | 'split'
     | 'actionRow'
     | 'card'
+    | 'collapsible'
+    | 'disclosure'
     | 'toolbar'
     | 'alert'
     | 'markdown'
@@ -1752,9 +1772,12 @@ interface NativePluginDeclarativeUiControl {
     | 'progress'
     | 'table'
     | 'list'
+    | 'tree'
     | 'emptyState'
     | 'empty-state'
     | 'divider'
+    | 'spacer'
+    | 'readout'
     | 'keyValue'
     | 'key-value'
     | 'keyValueRow'
@@ -1764,18 +1787,43 @@ interface NativePluginDeclarativeUiControl {
   description?: string;
   placeholder?: string;
   icon?: string;
+  tooltip?: string;
   variant?: 'default' | 'secondary' | 'outline' | 'ghost' | 'destructive' | 'link' | 'panel' | 'inset' | 'inspector';
   tone?: 'neutral' | 'accent' | 'success' | 'warning' | 'error' | 'info';
-  size?: 'small' | 'default' | 'large' | 'icon';
+  size?: 'small' | 'compact' | 'default' | 'large' | 'fill' | 'icon';
   gap?: 'none' | 'compact' | 'normal' | 'spacious';
   value?: unknown;
   text?: string;
   language?: string;
   options?: Array<{ label: string; value: unknown }>;
   rows?: unknown[];
+  nodes?: Array<{
+    id: string;
+    label?: string;
+    title?: string;
+    icon?: string;
+    badge?: string | number;
+    expandable?: boolean;
+    expanded?: boolean;
+    children?: unknown[];
+  }>;
+  rowKey?: string;
+  selectable?: boolean;
   columns?: string[];
-  columnDefs?: Array<{ key: string; label: string; style?: 'primary' | 'meta' | 'mono' }>;
+  columnDefs?: Array<{
+    key: string;
+    label: string;
+    style?: 'primary' | 'meta' | 'mono' | 'narrow' | 'badge';
+    width?: number;
+    align?: 'left' | 'center' | 'right';
+  }>;
   children?: NativePluginDeclarativeUiControl[];
+  direction?: 'horizontal' | 'vertical';
+  ratio?: number;
+  sidebarWidth?: number;
+  height?: number;
+  lineNumbers?: boolean;
+  collapsed?: boolean;
   min?: number;
   max?: number;
   step?: number;
@@ -1786,9 +1834,10 @@ interface NativePluginDeclarativeUiControl {
 }
 ```
 
-Interactive controls require a stable `id`: `text`, `password`, `number`,
-`checkbox`, `select`, radio groups, segmented controls, sliders, buttons, and
-icon buttons. Buttons are actionable only while `disabled` and `loading` are
+Interactive controls require a stable `id`: `text`, `textarea`, `codeEditor`,
+`searchBar`, `password`, `number`, `checkbox`, `switch`, `select`, radio groups,
+segmented controls, `tabs`, `collapsible`, `tree`, sliders, buttons, and icon
+buttons. Buttons are actionable only while `disabled` and `loading` are
 both false. `componentVersion` defaults to `1` for compatibility, but plugins
 should declare it explicitly so future component changes can be negotiated.
 

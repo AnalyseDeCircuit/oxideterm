@@ -209,7 +209,7 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let locale = self.i18n.locale();
-        let Some((plugin, schema, status)) = self
+        let Some((plugin, profile_id, definition, schema, status)) = self
             .plugin_entity
             .read(cx)
             .connections
@@ -219,36 +219,160 @@ impl WorkspaceApp {
                 let schema = (session.status == "connected")
                     .then(|| session.localized_schema(locale))
                     .flatten();
-                (session.plugin_id.clone(), schema, session.status)
+                (
+                    session.plugin_id.clone(),
+                    session.profile_id.clone(),
+                    session.definition.clone(),
+                    schema,
+                    session.status,
+                )
             })
         else {
             return div().into_any_element();
         };
+        let theme = self.tokens.ui;
+        let profile_name = self
+            .connection_store
+            .plugin_profiles()
+            .iter()
+            .find(|profile| profile.id == profile_id)
+            .map(|profile| profile.name.clone())
+            .filter(|name| !name.is_empty())
+            .or_else(|| definition.as_ref().map(|def| def.title.clone()))
+            .or_else(|| schema.as_ref().and_then(|s| s.title.clone()))
+            .unwrap_or_else(|| plugin.clone());
+        let icon = definition
+            .as_ref()
+            .map(|def| LucideIcon::from_plugin_name(&def.icon))
+            .unwrap_or(LucideIcon::Puzzle);
+        let status_tone = match status {
+            "connected" => oxideterm_gpui_ui::StatusTone::Success,
+            "connecting" => oxideterm_gpui_ui::StatusTone::Warning,
+            "failed" => oxideterm_gpui_ui::StatusTone::Error,
+            _ => oxideterm_gpui_ui::StatusTone::Neutral,
+        };
+        let status_label = self.i18n.t(&format!("plugin.connections.{status}"));
         let instance_id = instance.to_string();
-        let mut surface = div().size_full().flex().flex_col().p_3().gap_2();
-        if matches!(status, "connecting" | "connected") {
-            surface = surface.child(
-                oxideterm_gpui_ui::button::button(
-                    &self.tokens,
-                    self.i18n.t("plugin.connections.disconnect"),
-                    oxideterm_gpui_ui::button::ButtonTone::Secondary,
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| {
-                        this.disconnect_plugin_connection(&instance_id, cx);
-                        cx.stop_propagation();
+        let header = div()
+            .w_full()
+            .flex_none()
+            .px_4()
+            .py(px(10.0))
+            .border_b_1()
+            .border_color(oxideterm_gpui_ui::surface::control_border_color(
+                &self.tokens,
+            ))
+            .bg(if self.background_surface_active("plugin") {
+                rgba(0x00000000)
+            } else {
+                rgb(theme.bg_panel)
+            })
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        svg()
+                            .path(icon.path())
+                            .size(px(15.0))
+                            .flex_none()
+                            .text_color(rgb(theme.accent)),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(self.tokens.metrics.ui_text_sm))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(theme.text_heading))
+                            .child(profile_name),
+                    )
+                    .when(status != "connected", |row| {
+                        row.child(oxideterm_gpui_ui::status_pill(
+                            &self.tokens,
+                            status_label.clone(),
+                            oxideterm_gpui_ui::StatusPillOptions::new(status_tone).compact(),
+                        ))
                     }),
-                ),
-            );
-        }
-        if let Some(schema) = schema {
-            surface = surface.child(div().flex_1().min_h_0().overflow_y_scrollbar().child(
-                self.render_native_plugin_declarative_schema(&plugin, "tab", instance, schema, cx),
-            ));
+            )
+            .when(matches!(status, "connecting" | "connected"), |row| {
+                row.child(
+                    oxideterm_gpui_ui::button::button(
+                        &self.tokens,
+                        self.i18n.t("plugin.connections.disconnect"),
+                        oxideterm_gpui_ui::button::ButtonTone::Secondary,
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.disconnect_plugin_connection(&instance_id, cx);
+                            cx.stop_propagation();
+                        }),
+                    ),
+                )
+            });
+
+        let body: AnyElement = if let Some(schema) = schema {
+            div()
+                .id(gpui::ElementId::Name(
+                    format!("plugin-connection-scroll-{instance}").into(),
+                ))
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .overflow_y_scrollbar()
+                .on_scroll(cx.listener(|this, _event, _window, cx| {
+                    this.close_native_plugin_select(cx);
+                }))
+                .child(div().w_full().min_w_0().p_4().child(
+                    self.render_native_plugin_declarative_schema(
+                        &plugin, "tab", instance, schema, cx,
+                    ),
+                ))
+                .into_any_element()
         } else {
-            surface = surface.child(self.i18n.t(&format!("plugin.connections.{status}")));
-        }
-        surface.into_any_element()
+            div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p_6()
+                .child(oxideterm_gpui_ui::empty_state(
+                    &self.tokens,
+                    svg()
+                        .path(icon.path())
+                        .size(px(self.tokens.metrics.activity_icon_glyph_size))
+                        .text_color(rgb(theme.accent))
+                        .into_any_element(),
+                    status_label,
+                    None,
+                    None,
+                ))
+                .into_any_element()
+        };
+
+        div()
+            .size_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .bg(if self.background_surface_active("plugin") {
+                rgba(0x00000000)
+            } else {
+                rgb(theme.bg)
+            })
+            .text_color(rgb(theme.text))
+            .child(header)
+            .child(body)
+            .into_any_element()
     }
 }

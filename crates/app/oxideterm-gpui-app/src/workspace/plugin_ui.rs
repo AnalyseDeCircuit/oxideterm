@@ -51,11 +51,12 @@ impl ControlHost for WorkspaceControlHost {
         &self,
         key: u64,
         control: &plugin_host::NativePluginDeclarativeUiControl,
+        in_horizontal: bool,
         cx: &mut App,
     ) -> AnyElement {
         self.0
             .update(cx, |this, cx| {
-                this.render_native_plugin_input_control(key, control, cx)
+                this.render_native_plugin_input_control(key, control, in_horizontal, cx)
             })
             .unwrap_or_else(|_| div().into_any_element())
     }
@@ -424,12 +425,14 @@ impl WorkspaceApp {
         &mut self,
         key: u64,
         control: &plugin_host::NativePluginDeclarativeUiControl,
-
+        in_horizontal: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ui = self.plugin_ui_state(cx);
         let value = ui.text(key).unwrap_or_default();
+        let has_value = !value.is_empty();
         let focused = ui.focused_input == Some(key);
+        let is_search = matches!(control.kind.as_str(), "searchBar" | "search-bar");
         let target = WorkspaceImeTarget::PluginControl {
             key,
             secret: control.kind == "password",
@@ -489,10 +492,70 @@ impl WorkspaceApp {
                 let _ = view.update(cx, |this, cx| this.update_text_input_anchor(anchor, cx));
             },
         );
+        let field_body: AnyElement = if is_search {
+            let theme = self.tokens.ui;
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(
+                    svg()
+                        .path(LucideIcon::Search.path())
+                        .size(px(13.0))
+                        .flex_none()
+                        .text_color(rgb(theme.text_muted)),
+                )
+                .child(div().flex_1().min_w_0().child(anchored))
+                .when(has_value && !control.disabled, |row| {
+                    row.child(
+                        div()
+                            .id(("native-plugin-search-clear", key))
+                            .w(px(20.0))
+                            .h(px(20.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(self.tokens.radii.sm))
+                            .cursor_pointer()
+                            .hover(|style| style.bg(rgb(theme.bg_hover)))
+                            .child(
+                                svg()
+                                    .path(LucideIcon::X.path())
+                                    .size(px(12.0))
+                                    .text_color(rgb(theme.text_muted)),
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    let context = this.update_plugin_ui_state(cx, |ui| {
+                                        if let Some(text) = ui.text_mut(key) {
+                                            text.clear();
+                                        }
+                                        ui.context(key).cloned()
+                                    });
+                                    if let Some(context) = context {
+                                        this.dispatch_native_plugin_ui_control_event(
+                                            context,
+                                            "input",
+                                            serde_json::Value::String(String::new()),
+                                            cx,
+                                        );
+                                    }
+                                    cx.stop_propagation();
+                                    cx.notify();
+                                }),
+                            ),
+                    )
+                })
+                .into_any_element()
+        } else {
+            anchored.into_any_element()
+        };
         ControlStyle {
             tokens: self.tokens,
         }
-        .render_native_plugin_form_field(control, anchored)
+        .render_native_plugin_form_field_in(control, field_body, in_horizontal)
     }
 
     pub(in crate::workspace) fn close_native_plugin_select(

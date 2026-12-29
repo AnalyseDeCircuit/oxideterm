@@ -955,8 +955,10 @@ WebAssembly 解析器、高亮查询、各自的 SHA-256 校验值、宿主版�
 }
 ```
 
-正式插件应提供完整的 11 语言词典。表单复用原生控件，支持 `text`、`password`、`number`、
-`checkbox`、`select`、`textarea`、`stack`、`row`、`columns` 和 `markdown`。
+正式插件应提供完整的语言词典。表单复用宿主全部声明式 Native 控件（仅排除 `textWorkbench`），
+可直接组合 `text`、`password`、`number`、`searchBar`、`textarea`、`codeEditor`、`checkbox`、
+`switch`、`select`、`radioGroup`、`segmentedControl`、`slider`、`collapsible`、`card`、
+`tabs`、`split`、`stack`、`row`、`columns`、`divider`、`alert`、`markdown` 等控件。
 名称和分组由宿主提供。区段、字段标识不得包含 `/`，`__profile` 为宿主保留区段。
 配置键采用 `sectionId/controlId`，顶层控件的区段为 `root`。数值输入框提交其文本表示。
 
@@ -1016,10 +1018,11 @@ stdout 仍只用于 JSON Lines 协议，后台任务不得混入诊断文本。
 停用插件、卸载或退出工作区时，宿主终止运行时及其输出读取任务，并丢弃旧运行实例的更新。
 这些能力需要 OxideTerm 2.2.5 或更高版本；依赖它们的插件应在 `engines.oxideterm` 中排除旧版本。
 
-表格声明 `id`、`selectable: true` 和 `rowKey` 后支持鼠标选择，以及获得焦点后的方向键、
-Home、End 选择。`rowKey` 指定行对象中的字段名，每行必须提供非空、唯一的字符串标识。
+表格和列表声明 `id`、`selectable: true` 和 `rowKey` 后支持鼠标选择，以及获得焦点后的方向键、
+Home、End 选择。`rowKey` 指定行对象中的字段名，每行必须提供唯一的非空标量标识（字符串、数字或布尔值）。
 `value` 可设置选中行的标识；用户选择通过 `ui.event` 返回，`type` 为 `change`，
-`value` 为该行标识。未声明选择能力的旧表格保持只读。
+`value` 为该行标识。未声明选择能力的旧表格和列表保持只读。列表行对象支持可选的 `label` / `title`、
+`subtitle` / `description`、`icon`、`badge` 和 `tone` 字段渲染富列表项。
 
 ```json
 {
@@ -1036,10 +1039,10 @@ Home、End 选择。`rowKey` 指定行对象中的字段名，每行必须提供
 继续显示原来的首个可见行；该行已删除时使用仍有效的邻近位置。选中行被删除时清除选择。
 保持插件、页面、区段和控件标识不变，才能沿用这些状态。
 
-使用 `textarea` 编辑多行消息正文：
+使用 `textarea` 或 `codeEditor` 编辑多行文本与代码（支持 `language` 语法高亮、`lineNumbers` 行号以及 `size` / `height` 高度控制）：
 
 ```json
-{"kind": "textarea", "id": "body", "label": "@payload", "value": "first line\nsecond line"}
+{"kind": "codeEditor", "id": "body", "label": "@payload", "language": "json", "lineNumbers": true, "value": "{\n  \"ok\": true\n}"}
 ```
 
 它复用原生文本编辑器的输入法、选择、撤销、复制粘贴和滚动行为，编辑后发送
@@ -1091,10 +1094,13 @@ Native 插件通过带版本的结构选择 OxideTerm 组件。插件提供数�
 
 | 类型 | 说明 |
 |---|---|
-| `stack`, `row`, `card`, `toolbar` | 布局组件，以有界的宿主布局渲染嵌套 `children` |
-| `columns` | 等宽分栏，容器变窄时自动换行 |
+| `stack`, `row`, `card`, `toolbar` | 布局组件，以宿主布局渲染嵌套 `children`；`card` 支持内建标题和说明，`row` / `toolbar` 自动自适应并底边对齐同行表单项 |
+| `columns`, `split` | `columns` 为等宽自动换行分栏；`split` 支持横向/纵向非均分分栏（`direction`、`sidebarWidth` 或 `ratio`） |
+| `collapsible`, `disclosure` | 可折叠分组容器（`collapsed` 控制初始状态），展开/收起发出 `toggle` 事件，需要稳定的 `id` |
+| `tabs` | 共享工作台内部标签栏，需要稳定的 `id`；支持 `change` 事件，提供 `children` 时可按当前标签值在客户端切换内容 |
 | `actionRow` | 首个子项占用剩余宽度，其余操作靠右对齐；首项为按钮时填满该区域 |
-| `text`, `password`, `number`, `checkbox`, `select` | 共享字段组件，需要稳定的 `id` |
+| `text`, `password`, `number`, `searchBar`, `search-bar`, `textarea`, `codeEditor`, `code-editor` | 共享文本/搜索/代码编辑组件，需要稳定的 `id`；`codeEditor` 与 `textarea` 支持 `language` 语法高亮、`lineNumbers` 与 `size`/`height` |
+| `checkbox`, `switch`, `select` | 共享布尔与下拉选择组件，需要稳定的 `id`；`select` 允许空 `options`（空时自动呈现占位与禁用态） |
 | `radioGroup`, `radio-group`, `segmentedControl`, `segmented-control`, `slider` | 共享选择/范围组件，需要稳定的 `id` |
 | `button`, `iconButton`, `icon-button` | 共享动作组件；有 `id`、未禁用且未加载时可操作；图标按钮还需要 `icon` 和 `label` |
 | `alert` | 带语义色调、可选图标、标题和说明的宿主提示 |
@@ -1102,10 +1108,11 @@ Native 插件通过带版本的结构选择 OxideTerm 组件。插件提供数�
 | `code`, `codeBlock`, `code-block` | 代码块 |
 | `statusBadge`, `status-badge`, `badge` | 带语义色调和强度的共享状态徽章 |
 | `progress` | 共享进度组件，数值可使用 `0..1` 或 `0..100` |
-| `table`, `list` | 有界、虚拟化的共享数据组件 |
+| `table`, `list`, `tree` | 虚拟化表格/列表（支持 `size`/`height`、`columnDefs` 列宽与对齐、富列表行及选中）与带导轨的原生树控件（`nodes`、`change` 选中与 `toggle` 展开事件） |
 | `emptyState`, `empty-state` | 带可选图标和说明的共享空状态 |
-| `divider` | 共享分隔线 |
-| `keyValue`, `key-value`, `keyValueRow`, `key-value-row` | 键值行 |
+| `divider`, `spacer` | 共享分隔线与弹性占位符 |
+| `readout` | 带可选图标和 `tooltip` 的只读状态读数 |
+| `keyValue`, `key-value`, `keyValueRow`, `key-value-row` | 键值行；在 `row` / `toolbar` 内自动以紧凑行内指标显示 |
 
 组件事件只会发给拥有该界面的插件：
 
@@ -1124,17 +1131,18 @@ Native 插件通过带版本的结构选择 OxideTerm 组件。插件提供数�
 }
 ```
 
-按钮发出 `click`，文本字段发出 `input`，选择和范围组件发出 `change`。
+按钮发出 `click`，文本字段发出 `input`，选择、开关、标签页和范围组件发出 `change`，
+`collapsible` 与 `tree` 节点展开/收起发出 `toggle`。
 密码草稿由宿主清零。没有明确获批的 `credentials.raw.read` 能力时，密码事件
 只包含 `{ "present": boolean, "redacted": true }`；只有敏感内容权限获批后，
 原文才会发给拥有该界面的插件。密码组件不能声明初始 `value`，因此凭据不会
 被保留在已注册的界面结构中。
 
-为保证安全和可预测性能，组件版本 1 最多接受 8 层嵌套、256 个组件、每个容器
-64 个直接子项、每个选择组件 128 个选项、每个数据组件 2,000 行，以及 64 个
-表格列。控件 ID 在其根区域或区段内必须唯一，`root` 不能用作区段 ID。
+为防止异常插件造成内存耗尽或栈溢出，组件版本 1 设有安全上限：最多 32 层嵌套、
+4,096 个组件、每个容器 512 个直接子项、每个选择组件 4,096 个选项、每个数据组件
+50,000 行，以及 256 个表格列。控件 ID 在其根区域或区段内必须唯一，`root` 不能用作区段 ID。
 注册时会拒绝未知版本、变体、色调、尺寸、间距或非法子组件位置。完整编码结构
-的上限是 2 MiB。
+的上限是 16 MiB（与进程插件单帧输出上限一致）。
 
 ## 宿主 API 调用
 
@@ -1663,24 +1671,34 @@ interface NativePluginDeclarativeUiSection {
 interface NativePluginDeclarativeUiControl {
   kind:
     | 'text'
+    | 'textarea'
+    | 'codeEditor'
+    | 'code-editor'
+    | 'searchBar'
+    | 'search-bar'
     | 'textWorkbench'
     | 'password'
     | 'number'
     | 'checkbox'
+    | 'switch'
     | 'select'
     | 'radioGroup'
     | 'radio-group'
     | 'slider'
     | 'segmentedControl'
     | 'segmented-control'
+    | 'tabs'
     | 'button'
     | 'iconButton'
     | 'icon-button'
     | 'stack'
     | 'row'
     | 'columns'
+    | 'split'
     | 'actionRow'
     | 'card'
+    | 'collapsible'
+    | 'disclosure'
     | 'toolbar'
     | 'alert'
     | 'markdown'
@@ -1693,9 +1711,12 @@ interface NativePluginDeclarativeUiControl {
     | 'progress'
     | 'table'
     | 'list'
+    | 'tree'
     | 'emptyState'
     | 'empty-state'
     | 'divider'
+    | 'spacer'
+    | 'readout'
     | 'keyValue'
     | 'key-value'
     | 'keyValueRow'
@@ -1705,18 +1726,43 @@ interface NativePluginDeclarativeUiControl {
   description?: string;
   placeholder?: string;
   icon?: string;
+  tooltip?: string;
   variant?: 'default' | 'secondary' | 'outline' | 'ghost' | 'destructive' | 'link' | 'panel' | 'inset' | 'inspector';
   tone?: 'neutral' | 'accent' | 'success' | 'warning' | 'error' | 'info';
-  size?: 'small' | 'default' | 'large' | 'icon';
+  size?: 'small' | 'compact' | 'default' | 'large' | 'fill' | 'icon';
   gap?: 'none' | 'compact' | 'normal' | 'spacious';
   value?: unknown;
   text?: string;
   language?: string;
   options?: Array<{ label: string; value: unknown }>;
   rows?: unknown[];
+  nodes?: Array<{
+    id: string;
+    label?: string;
+    title?: string;
+    icon?: string;
+    badge?: string | number;
+    expandable?: boolean;
+    expanded?: boolean;
+    children?: unknown[];
+  }>;
+  rowKey?: string;
+  selectable?: boolean;
   columns?: string[];
-  columnDefs?: Array<{ key: string; label: string; style?: 'primary' | 'meta' | 'mono' }>;
+  columnDefs?: Array<{
+    key: string;
+    label: string;
+    style?: 'primary' | 'meta' | 'mono' | 'narrow' | 'badge';
+    width?: number;
+    align?: 'left' | 'center' | 'right';
+  }>;
   children?: NativePluginDeclarativeUiControl[];
+  direction?: 'horizontal' | 'vertical';
+  ratio?: number;
+  sidebarWidth?: number;
+  height?: number;
+  lineNumbers?: boolean;
+  collapsed?: boolean;
   min?: number;
   max?: number;
   step?: number;
@@ -1727,8 +1773,9 @@ interface NativePluginDeclarativeUiControl {
 }
 ```
 
-所有交互组件都需要稳定的 `id`：`text`、`password`、`number`、
-`checkbox`、`select`、单选组、分段选择、滑块、按钮和图标按钮。按钮只有在
+所有交互组件都需要稳定的 `id`：`text`、`textarea`、`codeEditor`、`searchBar`、`password`、
+`number`、`checkbox`、`switch`、`select`、单选组、分段选择、`tabs`、`collapsible`、`tree`、
+滑块、按钮和图标按钮。按钮只有在
 `disabled` 和 `loading` 均为 `false` 时可操作。为兼容旧结构，
 `componentVersion` 省略时默认为 `1`，但插件应明确声明它，以便将来协商组件变化。
 

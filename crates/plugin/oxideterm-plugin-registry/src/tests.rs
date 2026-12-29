@@ -3525,7 +3525,7 @@ fn declarative_component_schema_accepts_shared_components_and_rejects_unsafe_sha
         ),
         (
             serde_json::json!({"kind":"table", "id":"messages", "rowKey":"id", "rows":[{"id":"a"},{}]}),
-            "string identity",
+            "scalar identity",
         ),
     ] {
         let invalid =
@@ -3536,6 +3536,44 @@ fn declarative_component_schema_accepts_shared_components_and_rejects_unsafe_sha
                 .contains(expected)
         );
     }
+
+    let expanded_workbench = runtime_declarative_ui_schema(&serde_json::json!({
+        "componentVersion": 1,
+        "kind": "form",
+        "controls": [
+            { "kind": "tabs", "id": "mode", "value": "query", "options": [
+                { "label": "Query", "value": "query" },
+                { "label": "Structure", "value": "structure" }
+            ] },
+            { "kind": "split", "direction": "horizontal", "sidebarWidth": 260, "children": [
+                { "kind": "stack", "children": [
+                    { "kind": "searchBar", "id": "filter", "placeholder": "Filter..." },
+                    { "kind": "select", "id": "db", "options": [] },
+                    { "kind": "tree", "id": "objects", "selectable": true, "nodes": [
+                        { "id": "public", "label": "public", "expanded": true, "children": [
+                            { "id": "public.users", "label": "users", "icon": "table" }
+                        ] }
+                    ] }
+                ] },
+                { "kind": "stack", "children": [
+                    { "kind": "codeEditor", "id": "sql", "language": "sql", "lineNumbers": true, "size": "large" },
+                    { "kind": "collapsible", "id": "advanced", "label": "Advanced", "collapsed": true, "children": [
+                        { "kind": "switch", "id": "readonly", "label": "Read-only", "value": true }
+                    ] },
+                    { "kind": "table", "id": "results", "selectable": true, "rowKey": "id",
+                      "columnDefs": [
+                          { "key": "id", "label": "ID", "style": "narrow", "width": 64, "align": "right" },
+                          { "key": "name", "label": "Name", "style": "primary" }
+                      ],
+                      "rows": [{"id": 1, "name": "alice"}, {"id": 2, "name": "bob"}] },
+                    { "kind": "list", "id": "recent", "selectable": true, "rowKey": "id",
+                      "rows": [{"id": 10, "label": "SELECT 1"}] }
+                ] }
+            ] }
+        ]
+    }))
+    .unwrap();
+    assert!(validate_native_plugin_declarative_ui_schema(&expanded_workbench).is_ok());
 
     let unsupported_version = runtime_declarative_ui_schema(&serde_json::json!({
         "componentVersion": 2,
