@@ -179,8 +179,6 @@ impl WorkspaceApp {
         let recording_active = recording_status.state != TerminalRecordingState::Idle;
         let session_log_active =
             self.active_terminal_session_log_status(cx).state != TerminalSessionLogState::Idle;
-        let timestamps_active = self.active_terminal_timestamps_enabled(cx);
-        let line_numbers_active = self.active_terminal_line_numbers_enabled(cx);
         let long_line_view_active = self.active_terminal_long_line_view_enabled(cx);
         let highlight_override_active = self.active_terminal_highlight_override(cx);
         let (encoding_override_active, emulation_override_active, term_type_pending_reconnect) =
@@ -200,9 +198,7 @@ impl WorkspaceApp {
                 .unwrap_or((false, false, false));
         let options_popover_open = self.is_terminal_options_popover_open();
         let options_has_active_indicator = !options_popover_open
-            && (timestamps_active
-                || line_numbers_active
-                || highlight_override_active
+            && (highlight_override_active
                 || remote_integration_pending
                 || encoding_override_active
                 || emulation_override_active
