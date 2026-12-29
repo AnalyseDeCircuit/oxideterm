@@ -46,6 +46,9 @@ pub struct UnblockedReader<R> {
     /// Is this the first time registering?
     first_register: bool,
 
+    /// A consumed readiness packet or successful read may leave piper without a waker.
+    read_rearm_needed: bool,
+
     /// We logically own the reader, but we don't actually use it.
     _reader: PhantomData<R>,
 }
@@ -98,13 +101,28 @@ impl<R: Read + Send + 'static> UnblockedReader<R> {
             }
         });
 
-        Self { interest, pipe: reader, first_register: true, _reader: PhantomData }
+        Self {
+            interest,
+            pipe: reader,
+            first_register: true,
+            read_rearm_needed: false,
+            _reader: PhantomData,
+        }
     }
 
     /// Register interest in the reader.
     pub fn register(&mut self, poller: &Arc<Poller>, event: Event, mode: PollMode) {
         let mut interest = self.interest.interest.lock().unwrap();
         *interest = Some(Interest { event, poller: poller.clone(), mode });
+
+        if matches!(mode, PollMode::Level) {
+            self.first_register = false;
+            // Poll even on read-interest restoration: an empty pipe may need its waker
+            // armed again, or may already be closed. A wake must not hold this mutex.
+            drop(interest);
+            self.rearm_level_readiness();
+            return;
+        }
 
         // Send the event to start off with if we have any data.
         if (!self.pipe.is_empty() && event.readable) || self.first_register {
@@ -126,11 +144,49 @@ impl<R: Read + Send + 'static> UnblockedReader<R> {
         }
         let waker = Waker::from(self.interest.clone());
 
-        match self.pipe.poll_drain_bytes(&mut Context::from_waker(&waker), buf) {
+        let result = self.pipe.poll_drain_bytes(&mut Context::from_waker(&waker), buf);
+        // A later actual read returning WouldBlock or EOF supersedes an earlier success.
+        self.read_rearm_needed = matches!(result, Poll::Ready(n) if n > 0);
+        match result {
             // A live, empty pipe must not make the PTY event loop stop listening for output.
             Poll::Pending => Err(io::ErrorKind::WouldBlock.into()),
             Poll::Ready(n) => Ok(n),
         }
+    }
+
+    /// Record a consumed readable packet even if backpressure prevents a read turn.
+    pub fn note_readable_event(&mut self) {
+        self.read_rearm_needed = true;
+    }
+
+    /// Rearm after a bounded read batch that may have stopped before WouldBlock.
+    pub fn finish_read_batch(&mut self) {
+        if self.read_rearm_needed {
+            self.rearm_level_readiness();
+        }
+    }
+
+    fn rearm_level_readiness(&mut self) {
+        let readable = self
+            .interest
+            .interest
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|interest| {
+                interest.event.readable && matches!(interest.mode, PollMode::Level)
+            });
+        if !readable {
+            return;
+        }
+
+        // A successful piper read takes its registered waker. Poll again to arm it when
+        // empty, or publish one completion for remaining data/EOF after the whole batch.
+        let waker = Waker::from(self.interest.clone());
+        if self.pipe.poll(&mut Context::from_waker(&waker)).is_ready() {
+            self.interest.wake_by_ref();
+        }
+        self.read_rearm_needed = false;
     }
 }
 
@@ -340,6 +396,110 @@ mod tests {
                 Err(error) => panic!("pipe read failed: {error}"),
             }
         }
+    }
+
+    fn assert_no_readable_event(poller: &Poller) {
+        let mut events = Events::with_capacity(NonZeroUsize::new(8).unwrap());
+        poller.wait(&mut events, Some(Duration::ZERO)).unwrap();
+        assert!(!events.iter().any(|event| event.readable));
+    }
+
+    fn wait_until(mut ready: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !ready() {
+            assert!(Instant::now() < deadline, "pipe fixture did not become ready");
+            thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn reader_level_readiness_survives_bounded_batches_and_eof() {
+        let (source, mut output) = miow::pipe::anonymous(0).unwrap();
+        let mut reader = UnblockedReader::new(source, 4096);
+        let poller = Arc::new(Poller::new().unwrap());
+        let mut buffer = [0u8; 1];
+
+        // Establish already-buffered output before registering, so the partial read cannot
+        // rely on a second write or another producer wake.
+        output.write_all(b"ab").unwrap();
+        wait_until(|| reader.pipe.len() >= 2);
+        reader.register(&poller, Event::readable(2), PollMode::Level);
+
+        assert_eq!(read_when_ready(&mut reader, &poller, &mut buffer), 1);
+        assert_eq!(buffer, [b'a']);
+        // Do not post once per chunk; the bounded batch owner provides the boundary.
+        assert_no_readable_event(&poller);
+        // An empty destination is not a real EOF and must not clear the rearm.
+        assert_eq!(reader.read(&mut []).unwrap(), 0);
+        reader.finish_read_batch();
+        reader.finish_read_batch();
+        assert_eq!(read_when_ready(&mut reader, &poller, &mut buffer), 1);
+        assert_eq!(buffer, [b'b']);
+        assert_no_readable_event(&poller);
+
+        // The last successful read drained the pipe. Future data must wake the reader
+        // without an intervening read returning WouldBlock.
+        reader.finish_read_batch();
+        output.write_all(b"c").unwrap();
+        assert_eq!(read_when_ready(&mut reader, &poller, &mut buffer), 1);
+        assert_eq!(buffer, [b'c']);
+        reader.finish_read_batch();
+
+        // A readable packet skipped during backpressure also consumes the wake. If
+        // backpressure recovers in the same batch, no interest change will repost it.
+        output.write_all(b"d").unwrap();
+        let mut skipped = Events::with_capacity(NonZeroUsize::new(8).unwrap());
+        poller.wait(&mut skipped, Some(Duration::from_secs(5))).unwrap();
+        assert!(skipped.iter().any(|event| event.readable));
+        reader.note_readable_event();
+        reader.finish_read_batch();
+        assert_eq!(read_when_ready(&mut reader, &poller, &mut buffer), 1);
+        assert_eq!(buffer, [b'd']);
+
+        reader.finish_read_batch();
+        drop(output);
+        assert_eq!(read_when_ready(&mut reader, &poller, &mut buffer), 0);
+        reader.finish_read_batch();
+        reader.deregister();
+    }
+
+    #[test]
+    fn reader_level_readiness_survives_pause_and_close() {
+        let (source, output) = miow::pipe::anonymous(0).unwrap();
+        let mut reader = UnblockedReader::new(source, 4096);
+        let poller = Arc::new(Poller::new().unwrap());
+        reader.register(&poller, Event::writable(2), PollMode::Level);
+        assert_no_readable_event(&poller);
+
+        // EOF can arrive while read interest is paused. Restoring it must observe EOF
+        // even if the producer's wake ran while the reader was disabled.
+        drop(output);
+        wait_until(|| reader.pipe.is_closed());
+        reader.register(&poller, Event::readable(2), PollMode::Level);
+        let mut buffer = [0u8; 1];
+        assert_eq!(read_when_ready(&mut reader, &poller, &mut buffer), 0);
+        reader.deregister();
+
+        let (source, mut output) = miow::pipe::anonymous(0).unwrap();
+        let mut reader = UnblockedReader::new(source, 4096);
+        let poller = Arc::new(Poller::new().unwrap());
+        output.write_all(b"xy").unwrap();
+        wait_until(|| reader.pipe.len() >= 2);
+        reader.register(&poller, Event::readable(2), PollMode::Level);
+        assert_eq!(read_when_ready(&mut reader, &poller, &mut buffer), 1);
+        assert_eq!(buffer, [b'x']);
+        reader.register(&poller, Event::writable(2), PollMode::Level);
+        reader.finish_read_batch();
+        assert_no_readable_event(&poller);
+
+        drop(output);
+        wait_until(|| reader.pipe.is_closed());
+        reader.register(&poller, Event::readable(2), PollMode::Level);
+        assert_eq!(read_when_ready(&mut reader, &poller, &mut buffer), 1);
+        assert_eq!(buffer, [b'y']);
+        reader.finish_read_batch();
+        assert_eq!(read_when_ready(&mut reader, &poller, &mut buffer), 0);
+        reader.deregister();
     }
 
     #[test]
