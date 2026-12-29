@@ -946,6 +946,7 @@ impl RemoteDesktopViewState {
             | RemoteDesktopHelperEvent::ServerCertificate { .. }
             | RemoteDesktopHelperEvent::CredentialsRequired { .. }
             | RemoteDesktopHelperEvent::AudioPlaybackState { .. }
+            | RemoteDesktopHelperEvent::VncPerformance { .. }
             | RemoteDesktopHelperEvent::VideoDecodeStatus { .. } => {
                 // Clipboard changes are handled by the app surface that owns
                 // focus, clipboard, certificate prompts, and pointer capture.

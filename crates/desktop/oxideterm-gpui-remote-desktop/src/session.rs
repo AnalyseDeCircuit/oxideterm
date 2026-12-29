@@ -430,6 +430,7 @@ pub struct RemoteDesktopSessionEntity {
     vnc_files: RemoteDesktopVncFileBrowserState,
     spice: RemoteDesktopSpiceRuntimeState,
     decode: decode::DecodeSession,
+    vnc_performance: Option<oxideterm_remote_desktop::VncPerformance>,
 }
 
 impl RemoteDesktopSessionEntity {
@@ -545,6 +546,7 @@ impl RemoteDesktopSessionEntity {
                 ..RemoteDesktopSpiceRuntimeState::default()
             },
             decode: Default::default(),
+            vnc_performance: None,
         }
     }
 

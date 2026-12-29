@@ -47,7 +47,7 @@ pub use helper_protocol::{
     RemoteDesktopHelperEvent, RemoteDesktopHelperRequest, RemoteDesktopKey, RemoteDesktopKeyState,
     RemoteDesktopLockKeys, RemoteDesktopMouseButton, RemoteDesktopMouseButtonState,
     RemoteDesktopPointerMode, RemoteDesktopServerCertificate, RemoteDesktopServerIdentityKind,
-    RemoteDesktopSpiceUsbDevice, RemoteDesktopWheelDelta,
+    RemoteDesktopSpiceUsbDevice, RemoteDesktopWheelDelta, VncPerformance,
 };
 pub use keyboard::{
     RemoteDesktopKeyMappingRule, RemoteDesktopKeyboardSettings, RemoteDesktopLocalShortcut,

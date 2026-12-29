@@ -196,6 +196,7 @@ where
     SW: AsyncWrite + Send + Unpin,
 {
     let (activity_tx, activity_rx) = watch::channel(0_u64);
+    let activity_tx = idle_timeout.map(|_| activity_tx);
 
     // Keep both pumps as child futures so ending the bridge cancels every pending read.
     let local_to_ssh = pipe_direction(
@@ -271,35 +272,43 @@ async fn pipe_direction<R, W>(
     mut writer: W,
     stats: BridgeStatsRecorder,
     direction: Direction,
-    activity_tx: watch::Sender<u64>,
+    activity_tx: Option<watch::Sender<u64>>,
 ) -> io::Result<()>
 where
     R: AsyncRead + Send + Unpin,
     W: AsyncWrite + Send + Unpin,
 {
-    let (chunk_tx, mut chunk_rx) = mpsc::channel::<Vec<u8>>(FORWARD_BRIDGE_CHANNEL_CAPACITY);
+    let (chunk_tx, mut chunk_rx) =
+        mpsc::channel::<(Vec<u8>, usize)>(FORWARD_BRIDGE_CHANNEL_CAPACITY);
+    // Keep a small working set per direction, not a full queue of idle buffers.
+    let (recycle, mut spare) = mpsc::channel::<Vec<u8>>(2);
     let read_activity_tx = activity_tx.clone();
     let reader_pump = async move {
-        let mut buffer = vec![0_u8; FORWARD_BRIDGE_READ_BUFFER_SIZE];
-        loop {
+        while let Ok(slot) = chunk_tx.reserve().await {
+            let mut buffer = spare
+                .try_recv()
+                .unwrap_or_else(|_| vec![0; FORWARD_BRIDGE_READ_BUFFER_SIZE]);
             let count = reader.read(&mut buffer).await?;
             if count == 0 {
                 break;
             }
-            record_activity(&read_activity_tx);
-            if chunk_tx.send(buffer[..count].to_vec()).await.is_err() {
-                break;
+            if let Some(activity) = &read_activity_tx {
+                record_activity(activity);
             }
+            slot.send((buffer, count));
         }
         Ok::<_, io::Error>(())
     };
     let writer_pump = async move {
-        while let Some(chunk) = chunk_rx.recv().await {
-            writer.write_all(&chunk).await?;
-            record_activity(&activity_tx);
+        while let Some((chunk, count)) = chunk_rx.recv().await {
+            writer.write_all(&chunk[..count]).await?;
+            let _ = recycle.try_send(chunk);
+            if let Some(activity) = &activity_tx {
+                record_activity(activity);
+            }
             match direction {
-                Direction::LocalToSsh => stats.record_sent(chunk.len()),
-                Direction::SshToLocal => stats.record_received(chunk.len()),
+                Direction::LocalToSsh => stats.record_sent(count),
+                Direction::SshToLocal => stats.record_received(count),
             }
         }
         writer.shutdown().await

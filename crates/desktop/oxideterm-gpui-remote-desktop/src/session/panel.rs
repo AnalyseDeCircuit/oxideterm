@@ -64,6 +64,7 @@ struct CapabilitySummary {
     locale: oxideterm_i18n::Locale,
     protocol: RemoteDesktopProtocol,
     capabilities: Option<NegotiatedCapabilities>,
+    live: Option<(oxideterm_remote_desktop::VncPerformance, String, Rc<str>)>,
     label: String,
     tooltip: Rc<str>,
 }
@@ -767,6 +768,9 @@ impl DesktopChrome<'_> {
                 snapshot.protocol,
                 RemoteDesktopProtocol::Vnc | RemoteDesktopProtocol::Spice
             ) {
+            let performance = session
+                .vnc_performance
+                .filter(|_| status == RemoteDesktopSessionStatus::Connected);
             let mut cache = self.capability_summary.borrow_mut();
             let locale = self.i18n.locale();
             if cache.as_ref().is_none_or(|old| {
@@ -787,13 +791,24 @@ impl DesktopChrome<'_> {
                     locale,
                     protocol: snapshot.protocol,
                     capabilities: snapshot.negotiated_capabilities.cloned(),
+                    live: None,
                     label,
                     tooltip: tooltip.into(),
                 });
             }
-            cache
-                .as_ref()
-                .map(|item| (item.label.clone(), item.tooltip.clone()))
+            cache.as_mut().map(|item| {
+                if let Some(stats) = performance {
+                    if item.live.as_ref().is_none_or(|(old, _, _)| *old != stats) {
+                        let (metrics, tooltip) =
+                            self.vnc_metrics(stats, &item.label, &item.tooltip);
+                        item.live = Some((stats, metrics, tooltip.into()));
+                    }
+                    if let Some((_, metrics, tooltip)) = &item.live {
+                        return (metrics.clone(), tooltip.clone());
+                    }
+                }
+                (item.label.clone(), item.tooltip.clone())
+            })
         } else {
             None
         };
@@ -1275,6 +1290,56 @@ impl DesktopChrome<'_> {
         ];
 
         (label, lines.join("\n"))
+    }
+
+    fn vnc_metrics(
+        &self,
+        stats: oxideterm_remote_desktop::VncPerformance,
+        label: &str,
+        capabilities: &str,
+    ) -> (String, String) {
+        let encoding = match stats.encoding {
+            0 => "Raw",
+            1 => "CopyRect",
+            2 => "RRE",
+            4 => "CoRRE",
+            5 => "Hextile",
+            6 => "Zlib",
+            7 if stats.jpeg => "Tight JPEG",
+            7 => "Tight",
+            9 => "Ultra",
+            16 => "ZRLE",
+            17 => "ZYWRLE",
+            50 => "H.264",
+            _ => "RFB",
+        };
+        let latency = match stats.rtt_ms {
+            None => "—".to_string(),
+            Some(ms) if stats.estimated => format!("≈{ms} ms"),
+            Some(ms) => format!("{ms} ms"),
+        };
+        let rate = stats.bytes_per_second as f64 * 8.0 / 1_000_000.0;
+        let metrics = self
+            .i18n
+            .t("remote_desktop.vnc_metrics")
+            .replace("{{encoding}}", encoding)
+            .replace("{{fps}}", &stats.fps.to_string())
+            .replace("{{rate}}", &format!("{rate:.2}"))
+            .replace("{{latency}}", &latency);
+        let mode = if stats.continuous {
+            self.i18n.t("remote_desktop.capability_continuous_updates")
+        } else {
+            self.i18n.t("remote_desktop.vnc_polling")
+        };
+        let banner = if stats.apple { " · RFB 3.889" } else { "" };
+        let delay = if stats.estimated {
+            self.i18n.t("remote_desktop.vnc_response_estimate")
+        } else {
+            "Fence RTT".to_string()
+        };
+        let tooltip =
+            format!("{metrics}\n{mode}{banner} · {delay}: {latency}\n{label}\n{capabilities}");
+        (metrics, tooltip)
     }
 
     fn render_spice_usb_menu(

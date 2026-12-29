@@ -328,6 +328,7 @@ impl RemoteDesktopSessionEntity {
         // Invalidate queued deliveries and outstanding layout probes even
         // when shutdown interrupts the delay between two worker generations.
         self.worker_generation = next_remote_desktop_worker_generation(self.worker_generation);
+        self.vnc_performance = None;
         self.state.apply_event(RemoteDesktopHelperEvent::Status {
             status: RemoteDesktopSessionStatus::Disconnected,
             message: None,
@@ -438,6 +439,15 @@ impl RemoteDesktopSessionEntity {
                         continue;
                     }
                     match event {
+                        RemoteDesktopHelperEvent::VncPerformance { stats } => {
+                            if self.profile.protocol == RemoteDesktopProtocol::Vnc
+                                && self.state.status() == RemoteDesktopSessionStatus::Connected
+                            {
+                                let updated = self.vnc_performance.replace(stats) != Some(stats);
+                                changed |= updated && self.ui_frame_visible;
+                            }
+                            continue;
+                        }
                         RemoteDesktopHelperEvent::VideoDecodeStatus { status } => {
                             changed |= self.decode.accept(status);
                             continue;
@@ -845,6 +855,7 @@ impl RemoteDesktopSessionEntity {
         }
 
         if changed && self.state.status() != RemoteDesktopSessionStatus::Connected {
+            self.vnc_performance = None;
             self.decode.menu_open = false;
             self.reset_keys_menu();
             self.suppressed_mapped_keys.clear();
@@ -1036,6 +1047,7 @@ impl RemoteDesktopSessionEntity {
         self.worker = Some(worker);
         let previous_worker_wake = self.worker_wake.replace(worker_wake.clone());
         self.worker_generation = generation;
+        self.vnc_performance = None;
         self.certificate_challenge = None;
         self.last_viewport_size = initial_viewport_size;
         self.last_sent_resize = None;
@@ -1109,6 +1121,7 @@ impl RemoteDesktopSessionEntity {
         self.frame_slot = frame_slot;
         self.worker = Some(worker);
         self.worker_generation = generation;
+        self.vnc_performance = None;
         self.certificate_challenge = None;
         self.last_viewport_size = initial_viewport_size;
         self.last_sent_resize = None;

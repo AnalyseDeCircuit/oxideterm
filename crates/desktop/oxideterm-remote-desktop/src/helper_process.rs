@@ -41,6 +41,10 @@ pub(crate) fn spawn_remote_desktop_helper(
     let resolved = resolve_remote_desktop_helper_command(&provider.entry.command);
     let mut command = Command::new(&resolved.command);
     configure_remote_desktop_helper_command(&mut command);
+    // Opt in per child. Earlier hosts reject unknown event variants.
+    if provider.protocol == crate::RemoteDesktopProtocol::Vnc {
+        command.env("OXIDETERM_VNC_PERFORMANCE_V1", "1");
+    }
     command
         .args(&resolved.prefix_args)
         .args(&provider.entry.args)

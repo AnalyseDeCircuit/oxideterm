@@ -566,6 +566,20 @@ impl fmt::Debug for RemoteDesktopHelperRequest {
     }
 }
 
+/// Receive-side RFB metrics, independent of graphics delivery and presentation.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VncPerformance {
+    pub encoding: i32,
+    pub jpeg: bool,
+    pub bytes_per_second: u64,
+    pub fps: u32,
+    pub rtt_ms: Option<u32>,
+    pub estimated: bool,
+    pub continuous: bool,
+    pub apple: bool,
+}
+
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(
     tag = "type",
@@ -573,6 +587,9 @@ impl fmt::Debug for RemoteDesktopHelperRequest {
     rename_all_fields = "camelCase"
 )]
 pub enum RemoteDesktopHelperEvent {
+    VncPerformance {
+        stats: VncPerformance,
+    },
     VideoDecodeStatus {
         status: crate::VideoDecodeStatus,
     },
@@ -721,6 +738,10 @@ impl fmt::Debug for RemoteDesktopHelperEvent {
             Self::Connected { size } => formatter
                 .debug_struct("Connected")
                 .field("size", size)
+                .finish(),
+            Self::VncPerformance { stats } => formatter
+                .debug_tuple("VncPerformance")
+                .field(stats)
                 .finish(),
             Self::VideoDecodeStatus { status } => formatter
                 .debug_tuple("VideoDecodeStatus")
