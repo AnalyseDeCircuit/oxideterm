@@ -123,7 +123,9 @@ pub fn extract_local_archive(
     dest_path: &str,
     progress: &mut impl FnMut(&Path, ArchiveEntryOutcome),
 ) -> Result<(), String> {
-    use std::fs::{File, OpenOptions};
+    use std::fs::File;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
     use zip::ZipArchive;
 
     let archive_path = Path::new(archive_path);
@@ -151,34 +153,42 @@ pub fn extract_local_archive(
                 .map_err(|error| format!("Failed to create directory: {error}"))?;
             progress(&outpath, ArchiveEntryOutcome::Completed(0));
         } else {
-            if let Some(parent) = outpath.parent()
-                && !parent.exists()
-            {
+            let parent = outpath.parent().unwrap_or(dest_path);
+            if !parent.exists() {
                 report_failure(std::fs::create_dir_all(parent), &outpath, progress)
                     .map_err(|error| format!("Failed to create directory: {error}"))?;
             }
-            let mut output = report_failure(
-                OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&outpath),
-                &outpath,
-                progress,
-            )
-            .map_err(|error| {
+            let create_error = |error: std::io::Error| {
                 if error.kind() == std::io::ErrorKind::AlreadyExists {
                     format!("Refusing to overwrite existing file: {}", outpath.display())
                 } else {
                     format!("Failed to create file: {error}")
                 }
-            })?;
-            let bytes = report_failure(std::io::copy(&mut file, &mut output), &outpath, progress)
-                .map_err(|error| format!("Failed to write file: {error}"))?;
+            };
+            // A CRC error can arrive after the last payload byte. Only publish
+            // complete entries, without replacing a file created during the copy.
+            let extract = (|| {
+                if outpath.try_exists().map_err(create_error)? {
+                    return Err(create_error(std::io::ErrorKind::AlreadyExists.into()));
+                }
+                let builder = &mut tempfile::Builder::new();
+                #[cfg(unix)]
+                if file.unix_mode().is_none() {
+                    // Honor the default ACL or process umask as for a new file.
+                    builder.permissions(std::fs::Permissions::from_mode(0o666));
+                }
+                let mut temp = builder.tempfile_in(parent).map_err(create_error)?;
+                let bytes = std::io::copy(&mut file, temp.as_file_mut())
+                    .map_err(|error| format!("Failed to write file: {error}"))?;
+                temp.persist_noclobber(&outpath)
+                    .map_err(|error| create_error(error.error))?;
+                Ok(bytes)
+            })();
+            let bytes = report_failure(extract, &outpath, progress)?;
             progress(&outpath, ArchiveEntryOutcome::Completed(bytes));
         }
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
             if let Some(mode) = file.unix_mode() {
                 std::fs::set_permissions(&outpath, std::fs::Permissions::from_mode(mode)).ok();
             }
@@ -390,6 +400,86 @@ mod tests {
             .unwrap();
         assert_eq!(content, "test");
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn damaged_archive_entry_does_not_block_retry() {
+        let root = tempfile::tempdir().unwrap();
+        let archive = root.path().join("input.zip");
+        let destination = root.path().join("destination");
+        let output = destination.join("item.txt");
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        zip.start_file("item.txt", options).unwrap();
+        let payload = b"intact";
+        zip.write_all(payload).unwrap();
+        let bytes = zip.finish().unwrap().into_inner();
+        // Corrupt the stored payload, leaving the expected CRC unchanged.
+        let mut broken = bytes.clone();
+        let pos = broken
+            .windows(payload.len())
+            .position(|w| w == payload)
+            .unwrap();
+        broken[pos] ^= 1;
+        std::fs::write(&archive, broken).unwrap();
+        let mut events = Vec::new();
+        let mut extract = || {
+            extract_local_archive(
+                &archive.to_string_lossy(),
+                &destination.to_string_lossy(),
+                &mut |path, outcome| events.push((path.to_path_buf(), outcome)),
+            )
+        };
+        assert!(extract().is_err());
+        assert!(std::fs::read_dir(&destination).unwrap().next().is_none());
+        std::fs::write(&archive, bytes).unwrap();
+        extract().unwrap();
+        assert_eq!(std::fs::read(&output).unwrap(), payload);
+        assert_eq!(
+            events,
+            [
+                (output.clone(), ArchiveEntryOutcome::Failed),
+                (output, ArchiveEntryOutcome::Completed(payload.len() as u64)),
+            ]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn extraction_preserves_default_and_explicit_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let archive = root.path().join("input.zip");
+        let dest = root.path().join("destination");
+        std::fs::create_dir(&dest).unwrap();
+        std::fs::File::create(dest.join("reference")).unwrap();
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("plain", options).unwrap();
+        zip.start_file("script", options.unix_permissions(0o700))
+            .unwrap();
+        let mut bytes = zip.finish().unwrap().into_inner();
+        // ZipWriter supplies a default mode. Clear the four external attribute
+        // bytes at offset 38 in the first central directory header to omit it.
+        let mut reader = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+        let header = reader.by_name("plain").unwrap().central_header_start() as usize;
+        bytes[header + 38..header + 42].fill(0);
+        std::fs::write(&archive, bytes).unwrap();
+
+        extract_local_archive(
+            &archive.to_string_lossy(),
+            &dest.to_string_lossy(),
+            &mut |_, _| {},
+        )
+        .unwrap();
+        let mode = |name: &str| {
+            let metadata = std::fs::metadata(dest.join(name)).unwrap();
+            metadata.permissions().mode() & 0o777
+        };
+        assert_eq!(mode("plain"), mode("reference"));
+        assert_eq!(mode("script"), 0o700);
     }
 
     #[test]
