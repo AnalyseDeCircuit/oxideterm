@@ -6007,4 +6007,75 @@ mod tests {
         );
         Ok(())
     }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn inset_shadows_stay_visible_over_their_opaque_background() -> anyhow::Result<()> {
+        use gpui::{
+            BorderStyle, Bounds, ContentMask, Corners, DevicePixels, Edges, Hsla,
+            PlatformHeadlessRenderer, Quad, ScaledPixels, Scene, Shadow, Size, hsla, point, rgb,
+            size,
+        };
+
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let mut scene = Scene::default();
+        let sp = |value: f32| ScaledPixels(value);
+        let window = Bounds {
+            origin: point(sp(0.), sp(0.)),
+            size: size(sp(240.), sp(160.)),
+        };
+        let mask = ContentMask { bounds: window };
+        let solid_rect = |order: u32, bounds, color: u32| Quad {
+            order,
+            border_style: BorderStyle::Solid,
+            bounds,
+            content_mask: mask,
+            background: Hsla::from(rgb(color)).into(),
+            border_color: hsla(0., 0., 0., 0.).into(),
+            corner_radii: Corners::default(),
+            border_widths: Edges::default(),
+            corner_shape: 0,
+            pad: [0; 3],
+        };
+        scene.insert_primitive(solid_rect(0, window, 0x15161a));
+
+        let card = Bounds {
+            origin: point(sp(40.), sp(40.)),
+            size: size(sp(160.), sp(80.)),
+        };
+        // Style::paint inserts the background before inset shadows.
+        scene.insert_primitive(solid_rect(1, card, 0x243030));
+        scene.insert_primitive(Shadow {
+            order: 2,
+            blur_radius: sp(0.),
+            bounds: card,
+            corner_radii: Corners::default(),
+            content_mask: mask,
+            color: hsla(0., 0., 1., 1.).into(),
+            element_bounds: card.dilate(sp(-4.)),
+            element_corner_radii: Corners::default(),
+            inset: 1,
+            corner_shape: 0,
+        });
+        scene.finish();
+
+        let image = renderer.render_scene_to_image(
+            &scene,
+            Size {
+                width: DevicePixels(240),
+                height: DevicePixels(160),
+            },
+        )?;
+        let ring = image.get_pixel(42, 80).0;
+        assert!(
+            (0..3).all(|channel| ring[channel] >= 250),
+            "inset shadow was hidden by its background: {ring:?}"
+        );
+        let center = image.get_pixel(120, 80).0;
+        assert!(
+            (0..3).all(|channel| center[channel].abs_diff([36, 48, 48][channel]) <= 1),
+            "inset shadow covered the card center: {center:?}"
+        );
+        Ok(())
+    }
 }

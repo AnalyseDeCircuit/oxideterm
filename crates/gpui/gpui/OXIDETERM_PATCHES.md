@@ -509,10 +509,13 @@ composite over them, and also makes a shadow equal in depth to the first quad at
 its own order and composite over its own opaque background. The previous quad's
 equal depth still passes over same-order quads under `GreaterEqual`. Keep this
 depth rule paired with `GreaterEqual`; restoring strict `Greater` requires restoring
-the original non-quad depth. The headless WGPU tests
-`shadows_stay_behind_opaque_quads_at_the_same_draw_order` and
-`non_quad_batches_respect_later_and_same_order_opaque_quads` cover shadow occlusion
-and non-quad bleed-through respectively.
+the original non-quad depth. Inset shadows are inserted after their element's background
+(`Style::paint`), so they receive a later draw order than that background and
+still pass over it with the previous-quad depth. The headless WGPU tests
+`shadows_stay_behind_opaque_quads_at_the_same_draw_order`,
+`non_quad_batches_respect_later_and_same_order_opaque_quads`, and
+`inset_shadows_stay_visible_over_their_opaque_background` cover shadow
+occlusion, non-quad bleed-through, and inset shadow visibility respectively.
 
 ### Transparent border-only quad overdraw
 
