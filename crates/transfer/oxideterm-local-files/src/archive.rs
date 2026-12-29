@@ -29,6 +29,9 @@ pub fn can_extract_archive(file_name: &str) -> bool {
 }
 
 #[cfg(not(target_family = "wasm"))]
+/// A new ZIP may skip missing inputs. Replacing an existing ZIP requires every
+/// selected input to exist. A destination symlink (including a dangling one)
+/// is rejected rather than writing through it or replacing the link itself.
 pub fn compress_local_files(
     files: &[String],
     archive_path: &str,
@@ -47,6 +50,7 @@ fn archive_target(path: &Path) -> std::io::Result<Option<std::fs::Metadata>> {
     match path.symlink_metadata() {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
+        Ok(meta) if meta.is_symlink() => return Err(ErrorKind::InvalidInput.into()),
         Ok(meta) if !meta.is_file() => return Err(ErrorKind::AlreadyExists.into()),
         Ok(_) => {}
     }
@@ -94,9 +98,13 @@ pub(super) fn compress_archive(
         }
         inputs.push((source, exists));
     }
-    if !inputs.iter().any(|(_, exists)| *exists) {
-        for (path, _) in inputs {
-            progress(path, ArchiveEntryOutcome::Skipped);
+    if !inputs.iter().any(|(_, exists)| *exists)
+        || (previous.is_some() && inputs.iter().any(|(_, exists)| !*exists))
+    {
+        for (path, exists) in inputs {
+            if !exists {
+                progress(path, ArchiveEntryOutcome::Skipped);
+            }
         }
         return Err(std::io::Error::from(ErrorKind::NotFound).to_string());
     }
@@ -110,17 +118,27 @@ pub(super) fn compress_archive(
     #[cfg(unix)]
     let staged = {
         use std::os::unix::fs::PermissionsExt;
-        // Apply umask and directory defaults without widening an existing file's mode.
-        let mode = previous.map_or(0o666, |meta| meta.permissions().mode() & 0o666);
-        tempfile::Builder::new()
-            .permissions(std::fs::Permissions::from_mode(mode))
-            .tempfile_in(parent)
+        let mut builder = tempfile::Builder::new();
+        if previous.is_none() {
+            // Only a new archive should inherit the current umask.
+            builder.permissions(std::fs::Permissions::from_mode(0o666));
+        }
+        builder.tempfile_in(parent)
     };
     #[cfg(not(unix))]
     let staged = tempfile::NamedTempFile::new_in(parent);
     let mut temp = report_failure(staged, archive_path, progress)
         .map_err(|error| format!("Failed to create archive: {error}"))?;
     write_archive(&inputs, temp.as_file_mut(), archive_path, progress)?;
+    #[cfg(unix)]
+    if let Some(previous) = previous {
+        use std::os::unix::fs::PermissionsExt;
+        // Restore read/write bits on the open file after creation, not through
+        // the builder where umask could strip existing group access.
+        let mode = std::fs::Permissions::from_mode(previous.permissions().mode() & 0o666);
+        report_failure(temp.as_file().set_permissions(mode), archive_path, progress)
+            .map_err(|error| format!("Failed to preserve archive permissions: {error}"))?;
+    }
     report_failure(temp.as_file().sync_all(), archive_path, progress)
         .map_err(|error| format!("Failed to finalize archive: {error}"))?;
     let published = if let Some(previous) = previous {
@@ -460,6 +478,33 @@ mod tests {
         }
         assert_eq!(std::fs::read(&source).unwrap(), b"original");
         assert!(!root.path().join("new").exists());
+        #[cfg(unix)]
+        {
+            let link = root.path().join("alias.zip");
+            let target = root.path().join("existing.zip");
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            for dangling in [true, false] {
+                if !dangling {
+                    std::fs::write(&target, b"previous").unwrap();
+                }
+                let mut events = Vec::new();
+                assert!(
+                    compress_local_files(
+                        &[source.to_string_lossy().into_owned()],
+                        &link.to_string_lossy(),
+                        &mut |path, outcome| events.push((path.to_owned(), outcome)),
+                    )
+                    .is_err()
+                );
+                assert_eq!(events, [(link.clone(), ArchiveEntryOutcome::Failed)]);
+                assert_eq!(std::fs::read_link(&link).unwrap(), target);
+                if dangling {
+                    assert!(!target.exists());
+                } else {
+                    assert_eq!(std::fs::read(&target).unwrap(), b"previous");
+                }
+            }
+        }
     }
 
     #[test]
@@ -494,7 +539,7 @@ mod tests {
         assert_eq!(std::fs::read(&archive).unwrap(), b"previous");
 
         events.clear();
-        for inputs in [&files[1..], &[]] {
+        for inputs in [&files[..], &files[1..], &[]] {
             let result =
                 compress_local_files(inputs, &archive.to_string_lossy(), &mut |p, event| {
                     events.push((p.to_owned(), event));
@@ -502,7 +547,13 @@ mod tests {
             assert!(result.is_err());
             assert_eq!(std::fs::read(&archive).unwrap(), b"previous");
         }
-        assert_eq!(events, [(second.clone(), ArchiveEntryOutcome::Skipped)]);
+        assert_eq!(
+            events,
+            [
+                (second.clone(), ArchiveEntryOutcome::Skipped),
+                (second.clone(), ArchiveEntryOutcome::Skipped),
+            ]
+        );
         let nested = second.join("out.zip");
         assert!(
             compress_local_files(&files[1..], &nested.to_string_lossy(), &mut |_, _| {}).is_err()
@@ -600,14 +651,6 @@ mod tests {
         let missing = root.path().join("missing.txt");
         let archive = root.path().join("out.zip");
         std::fs::write(&source, b"test").unwrap();
-        std::fs::write(&archive, b"previous").unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&archive, std::fs::Permissions::from_mode(0o600)).unwrap();
-        }
-        #[cfg(unix)]
-        let permissions = archive.metadata().unwrap().permissions();
         let mut events = Vec::new();
         compress_local_files(
             &[
@@ -616,7 +659,7 @@ mod tests {
             ],
             &archive.to_string_lossy(),
             &mut |path, outcome| {
-                assert_eq!(std::fs::read(&archive).unwrap(), b"previous");
+                assert!(!archive.exists());
                 events.push((path.to_path_buf(), outcome));
             },
         )
@@ -625,22 +668,45 @@ mod tests {
         assert_eq!(
             events,
             vec![
-                (source, ArchiveEntryOutcome::Completed(4)),
+                (source.clone(), ArchiveEntryOutcome::Completed(4)),
                 (missing, ArchiveEntryOutcome::Skipped)
             ]
         );
         let info = list_local_archive_contents(archive.to_str().unwrap()).unwrap();
         assert_eq!(info.entries[0].path, "source.txt");
         assert_eq!(info.total_size, 4);
-        let mut zip = zip::ZipArchive::new(std::fs::File::open(&archive).unwrap()).unwrap();
-        let mut content = String::new();
-        zip.by_name("source.txt")
-            .unwrap()
-            .read_to_string(&mut content)
+        let replace = || {
+            std::fs::write(&archive, b"previous").unwrap();
+            compress_local_files(
+                &[source.to_string_lossy().into_owned()],
+                &archive.to_string_lossy(),
+                &mut |path, outcome| {
+                    assert_eq!(path, source);
+                    assert_eq!(outcome, ArchiveEntryOutcome::Completed(4));
+                    assert_eq!(std::fs::read(&archive).unwrap(), b"previous");
+                },
+            )
             .unwrap();
-        assert_eq!(content, "test");
+            let mut zip = zip::ZipArchive::new(std::fs::File::open(&archive).unwrap()).unwrap();
+            let mut content = String::new();
+            zip.by_name("source.txt")
+                .unwrap()
+                .read_to_string(&mut content)
+                .unwrap();
+            assert_eq!(content, "test");
+        };
         #[cfg(unix)]
-        assert_eq!(archive.metadata().unwrap().permissions(), permissions);
+        for mode in [0o600, 0o664] {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&archive, std::fs::Permissions::from_mode(mode)).unwrap();
+            replace();
+            assert_eq!(
+                archive.metadata().unwrap().permissions().mode() & 0o777,
+                mode
+            );
+        }
+        #[cfg(not(unix))]
+        replace();
         assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 2);
     }
 
