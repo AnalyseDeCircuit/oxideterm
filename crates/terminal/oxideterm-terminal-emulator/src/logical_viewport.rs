@@ -55,6 +55,7 @@ pub struct LogicalPhysicalSegment {
 
 #[derive(Clone, Debug)]
 pub struct LogicalDisplayRow {
+    pub output_millis: Option<u32>,
     pub segments: Range<usize>,
     pub total_width: usize,
     pub kind: LogicalRowKind,
@@ -430,6 +431,7 @@ pub fn capture_logical_viewport_from_term<T: EventListener>(
         }
         view.max_logical_cols = view.max_logical_cols.max(width);
         view.rows.push(LogicalDisplayRow {
+            output_millis: planner.seen[&first].output_millis(),
             segments: segment_start..view.segments.len(),
             total_width: width,
             kind: span.kind,
@@ -594,6 +596,7 @@ impl LogicalViewport {
                 cells: row.cells.clone(),
             };
             line.refresh_signature();
+            line.set_output_millis(row.output_millis);
             lines.push(line);
         }
         TerminalSnapshot {
@@ -780,6 +783,13 @@ mod tests {
         assert_eq!(view.rows[0].kind, LogicalRowKind::Unwrapped);
         assert_eq!(view.max_logical_cols, 240);
         assert_eq!(text(&view.rows[0]), "234567890");
+        let stamp = term.grid()[Line(0)]
+            .output_millis()
+            .expect("first segment time");
+        assert_eq!(
+            view.to_terminal_snapshot(1).lines[0].output_millis(),
+            Some(stamp)
+        );
         assert_eq!(view.rows[0].segments, 0..4);
     }
 

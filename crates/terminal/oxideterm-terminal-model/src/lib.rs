@@ -400,9 +400,10 @@ impl TerminalAttrs {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RowContentSignature {
     pub digest: u64,
-    // The niche keeps the optional digest at two words; partial edits can
-    // reuse the known right edge without scanning the whole padding suffix.
-    end: std::num::NonZeroUsize,
+    // Match the grid's u32 column bounds. The niche keeps the optional
+    // digest, right edge and output time together in sixteen bytes.
+    end: std::num::NonZeroU32,
+    output_millis_plus_one: Option<std::num::NonZeroU32>,
 }
 
 /// Negative results are authoritative only for the current cell buffer.
@@ -523,6 +524,17 @@ pub struct TerminalRow {
 }
 
 impl TerminalRow {
+    pub fn output_millis(&self) -> Option<u32> {
+        Some(self.timestamp_signature?.output_millis_plus_one?.get() - 1)
+    }
+
+    pub fn set_output_millis(&mut self, millis: Option<u32>) {
+        if let Some(stamp) = &mut self.timestamp_signature {
+            stamp.output_millis_plus_one =
+                millis.and_then(|ms| std::num::NonZeroU32::new(ms.saturating_add(1)));
+        }
+    }
+
     /// Count the owned paint storage once per shared row. Hyperlink and combining
     /// metadata can be shared across rows and are not exclusive to this buffer.
     pub fn cell_storage_bytes(&self) -> usize {
@@ -583,9 +595,12 @@ impl TerminalRow {
         if self.hints.rendition() != 0 {
             self.hints.rendition().hash(&mut header);
         }
-        let timestamp = std::num::NonZeroUsize::new(end).map(|end| RowContentSignature {
+        let timestamp = std::num::NonZeroU32::new(end as u32).map(|end| RowContentSignature {
             digest: content ^ header.finish(),
             end,
+            output_millis_plus_one: self
+                .timestamp_signature
+                .and_then(|s| s.output_millis_plus_one),
         });
         self.cells.len().hash(&mut header);
         if uniform && end < self.cells.len() {
@@ -667,7 +682,7 @@ impl TerminalRow {
     ) {
         // Cursor travel can span a full row even for a short edit. When
         // touching most blocks, one complete hash costs less than two deltas.
-        let old_end = self.timestamp_signature.map_or(0, |s| s.end.get());
+        let old_end = self.timestamp_signature.map_or(0, |s| s.end.get() as usize);
         let uniform = self.hints.0 & RowHints::MIXED_TAIL == 0;
         if self.hints.0 & RowHints::KNOWN == 0
             || (columns.end >= old_end && (!uniform || columns.end == self.cells.len()))
@@ -716,7 +731,7 @@ impl TerminalRow {
             self.signature ^= paint ^ new_paint;
             if let (Some(timestamp), Some(end)) = (
                 &mut self.timestamp_signature,
-                std::num::NonZeroUsize::new(end),
+                std::num::NonZeroU32::new(end as u32),
             ) {
                 timestamp.digest ^= content ^ new_content;
                 timestamp.end = end;

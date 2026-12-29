@@ -166,6 +166,7 @@ impl TerminalParser {
         observer: &mut dyn TextObserver,
         emit: &mut impl FnMut(&Term<T>, ShellEvent<'_>),
     ) -> bool {
+        let _batch = crate::grid::OutputBatch::begin();
         // Normalize bare OSC/ST before shell routing, not after recording.
         // A validated UTF-8 chunk cannot contain an unpaired continuation.
         let bytes = input.bytes;

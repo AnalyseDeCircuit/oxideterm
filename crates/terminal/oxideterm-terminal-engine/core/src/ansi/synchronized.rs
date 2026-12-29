@@ -77,6 +77,7 @@ impl<T: Timeout> Processor<T> {
     where
         H: Handler,
     {
+        let _batch = crate::grid::OutputBatch::begin();
         // Process all synchronized bytes.
         //
         // NOTE: We do not use `advance_until_terminated` here since BSU sequences are

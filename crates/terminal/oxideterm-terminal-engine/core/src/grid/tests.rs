@@ -248,6 +248,7 @@ fn paged_reflow_keeps_pinned_heads_wide_pairs_and_partial_evictions() {
     let mut grid = Grid::<Cell>::new(2, 8, 1024);
     let region = Line(0)..Line(2);
     for i in 0..1024 {
+        let _batch = OutputBatch::begin();
         for (col, c) in format!("{i:04}界 xy").chars().enumerate() {
             *grid[Line(0)].cell_mut(Column(col)) = cell(c);
         }
@@ -275,11 +276,14 @@ fn paged_reflow_keeps_pinned_heads_wide_pairs_and_partial_evictions() {
     assert!(!candidates.contains(&-767));
     grid.scroll_display(Scroll::Top);
     let oldest = grid[Line(-1024)].identity();
+    let stamp = grid[Line(-1024)].output_millis().expect("archived output time");
     let text = |grid: &Grid<Cell>, i| grid[Line(i)].iter().map(|c| c.c).collect::<String>();
     grid.resize(true, 2, 5);
     assert_eq!(grid.history_size(), 2048);
     assert_eq!(grid.display_offset(), 2048);
     assert_eq!(grid[Line(-2048)].identity(), oldest);
+    assert_eq!(grid[Line(-2048)].output_millis(), Some(stamp));
+    assert_eq!(grid[Line(-2047)].output_millis(), Some(stamp));
     assert!(grid[Line(-2048)].cell(Column(4)).flags.contains(Flags::LEADING_WIDE_CHAR_SPACER));
     assert_eq!(text(&grid, -2047), "界 xy ");
     assert_eq!(text(&grid, -2043), "界 好  ");

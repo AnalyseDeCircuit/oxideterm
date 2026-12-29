@@ -66,6 +66,7 @@ impl<T: Timeout> Processor<T> {
     /// A frame captured by shell integration can bypass byte assembly only
     /// between controls. Never apply it ahead of a pending synchronized update.
     pub(crate) fn advance_osc<H: Handler>(&mut self, handler: &mut H, raw: &[u8], payload: &[u8], observer: &mut impl TextObserver) {
+        let _batch = crate::grid::OutputBatch::begin();
         if !handler.vt52() && !self.state.sync_state.timeout.pending_timeout() {
             let mut performer = Performer::new(&mut self.state, handler, observer);
             if self.parser.try_dispatch_osc(&mut performer, payload, raw.ends_with(b"\x07")) {
@@ -85,6 +86,7 @@ impl<T: Timeout> Processor<T> {
     pub(crate) fn advance_inner<H: Handler>(
         &mut self, handler: &mut H, bytes: &[u8], valid: Option<&str>, observer: &mut impl TextObserver,
     ) {
+        let _batch = crate::grid::OutputBatch::begin();
         let mut processed = 0;
         while processed != bytes.len() {
             if self.state.sync_state.timeout.pending_timeout() {

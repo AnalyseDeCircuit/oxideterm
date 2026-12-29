@@ -368,6 +368,7 @@ fn update_snapshot<T: EventListener>(
                     |cell| *destinations.next().unwrap() = cell,
                 );
             });
+            target.set_output_millis(source.output_millis());
         } else {
             let mut next =
                 snapshot_row_from_term(term, size, palette, display_offset, row, &mut blank_cells);
@@ -830,6 +831,7 @@ fn snapshot_row_from_term<T: EventListener>(
     } else {
         row.finish_scan(scan);
     }
+    row.set_output_millis(source.and_then(|line| line.output_millis()));
     row
 }
 

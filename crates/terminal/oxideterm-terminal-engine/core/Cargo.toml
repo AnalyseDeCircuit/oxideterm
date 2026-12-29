@@ -28,6 +28,7 @@ required-features = ["bench"]
 
 [dependencies]
 arrayvec = "0.7"
+chrono.workspace = true
 cursor-icon = { version = "1.0.0", default-features = false }
 simdutf8 = "0.1.5"
 oxideterm-terminal-attributes = { workspace = true, features = ["std"] }

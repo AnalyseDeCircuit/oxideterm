@@ -13,7 +13,6 @@ use std::{
 
 use anyhow::Result;
 use async_channel::Sender;
-use chrono::Timelike;
 use futures::future::{Either, pending, select};
 use gpui::{
     App, Bounds, ClipboardItem, Context, EventEmitter, FocusHandle, PathPromptOptions, Pixels,
@@ -952,7 +951,7 @@ pub use oxideterm_gpui_terminal_view::timestamps::{
     TerminalRowTimestamp, TerminalRowTimestampStore,
 };
 use oxideterm_gpui_terminal_view::timestamps::{
-    record_timestampable_snapshot_rows, trim_row_timestamp_history,
+    record_timestampable_rows, trim_row_timestamp_history,
 };
 
 #[derive(Clone)]
@@ -2258,7 +2257,9 @@ impl TerminalPane {
             snapshot.reuse_unchanged_rows_from(&self.snapshot);
         }
         self.visible_timestamps = None;
-        self.record_snapshot_row_timestamps(&snapshot, retired);
+        if self.terminal_timestamps_enabled {
+            self.record_snapshot_row_timestamps(&snapshot, retired);
+        }
         self.snapshot_generation = self.snapshot_generation.wrapping_add(1);
         if self.snapshot_generation == 0 {
             self.snapshot_generation = 1;
@@ -2267,20 +2268,12 @@ impl TerminalPane {
     }
 
     fn record_snapshot_row_timestamps(&mut self, snapshot: &TerminalSnapshot, retired: bool) {
-        // Match iTerm-style semantics: a row label is the time that row was
-        // last modified, not the time it first became visible in the viewport.
-        let now = chrono::Local::now();
-        let millis = now.num_seconds_from_midnight() * 1_000 + now.timestamp_subsec_millis();
         if retired && let Some(edit) = snapshot.lines.layout_edit(&(0..snapshot.lines.len())) {
             for range in edit.ranges.iter() {
-                oxideterm_gpui_terminal_view::timestamps::record_timestampable_rows(
-                    &mut self.row_timestamps,
-                    &snapshot.lines[range.clone()],
-                    millis,
-                );
+                record_timestampable_rows(&mut self.row_timestamps, &snapshot.lines[range.clone()]);
             }
         } else {
-            record_timestampable_snapshot_rows(&mut self.row_timestamps, snapshot, millis);
+            record_timestampable_rows(&mut self.row_timestamps, &snapshot.lines);
         }
         self.trim_row_timestamps(snapshot);
     }
@@ -2306,6 +2299,12 @@ impl TerminalPane {
 
     pub fn toggle_terminal_timestamps(&mut self, cx: &mut Context<Self>) {
         self.terminal_timestamps_enabled = !self.terminal_timestamps_enabled;
+        self.visible_timestamps = None;
+        if self.terminal_timestamps_enabled {
+            record_timestampable_rows(&mut self.row_timestamps, &self.snapshot.lines);
+        } else {
+            self.row_timestamps.entries.clear();
+        }
         self.set_horizontal_offset(px(0.0));
         self.horizontal_scrollbar_drag = None;
         // Timestamp visibility is paint-only. Do not restamp or resize here:
@@ -9354,6 +9353,18 @@ mod tests {
         row
     }
 
+    fn record_timestampable_snapshot_rows(
+        store: &mut TerminalRowTimestampStore,
+        snapshot: &TerminalSnapshot,
+        millis: u32,
+    ) {
+        for row in snapshot.lines.iter() {
+            let mut row = row.clone();
+            row.set_output_millis(Some(millis));
+            record_timestampable_rows(store, std::slice::from_ref(&row));
+        }
+    }
+
     fn timestamp_test_snapshot(row: TerminalRow) -> TerminalSnapshot {
         TerminalSnapshot {
             row_reuse: None,
@@ -9517,6 +9528,9 @@ mod tests {
             .find(|row| row.text().trim() == "kept")
             .unwrap();
         let original_key = terminal_row_timestamp_identity(kept);
+        let burst_time = kept
+            .output_millis()
+            .expect("first burst carries its own time");
         let mut store = TerminalRowTimestampStore::default();
         record_timestampable_snapshot_rows(&mut store, &before, 1_000);
         terminal.feed_recording_output(b"\r\nsame\r\nsame\r\nsame\r\nsame");
@@ -9533,6 +9547,20 @@ mod tests {
         }
         terminal.scroll_to_top();
         let top = terminal.snapshot();
+        // The history above the first viewport was never rendered. Visit it
+        // after the newer output, without supplying a presentation clock.
+        let mut delayed = TerminalRowTimestampStore::default();
+        record_timestampable_rows(&mut delayed, &after.lines);
+        record_timestampable_rows(&mut delayed, &top.lines);
+        for row in &top.lines {
+            assert_eq!(
+                delayed
+                    .get(terminal_row_timestamp_identity(row))
+                    .unwrap()
+                    .millis,
+                burst_time
+            );
+        }
         record_timestampable_snapshot_rows(&mut store, &top, 5_000);
         terminal.scroll_to_display_offset(4);
         let historical = terminal.snapshot();

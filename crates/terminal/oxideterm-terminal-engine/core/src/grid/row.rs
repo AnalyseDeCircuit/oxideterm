@@ -4,6 +4,7 @@
 
 use std::cmp::{max, min};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use chrono::Timelike;
 
 use crate::history::{PageWriter, storage::CellIter};
 use crate::grid::{CellView, GridCell, HistoryCursor, HistoryStorage};
@@ -33,6 +34,57 @@ pub(super) enum RowData<T: GridCell> {
 
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<Row<Cell>>() == 56);
+
+// The high two bits hold DEC line attributes. Local milliseconds plus one fit
+// in 27 bits; the low 35 bits remain a generation with identity renewal on wrap.
+const CLOCK_SHIFT: u32 = 35;
+const GENERATION: u64 = (1 << CLOCK_SHIFT) - 1;
+const CLOCK: u64 = ((1 << 27) - 1) << CLOCK_SHIFT;
+
+// Parser calls are synchronous. Scope the clock to this call stack, not a
+// worker or pane: an idle or control-only batch never needs a clock read.
+thread_local! {
+    static BATCH_CLOCK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+pub(crate) struct OutputBatch(u64);
+
+impl OutputBatch {
+    const PENDING: u64 = 1;
+
+    #[inline]
+    pub(crate) fn begin() -> Option<Self> {
+        if BATCH_CLOCK.get() != 0 {
+            return None;
+        }
+        BATCH_CLOCK.set(Self::PENDING);
+        Some(Self(0))
+    }
+
+    // Lazy archive reflow can run inside an output batch.
+    pub(super) fn pause() -> Self {
+        Self(BATCH_CLOCK.replace(0))
+    }
+
+    #[inline]
+    fn stamp() -> u64 {
+        let stamp = BATCH_CLOCK.get();
+        if stamp != Self::PENDING {
+            return stamp;
+        }
+        let now = chrono::Local::now();
+        let millis = now.num_seconds_from_midnight() * 1000 + now.timestamp_subsec_millis();
+        let stamp = u64::from(millis + 1) << CLOCK_SHIFT;
+        BATCH_CLOCK.set(stamp);
+        stamp
+    }
+}
+
+impl Drop for OutputBatch {
+    fn drop(&mut self) {
+        BATCH_CLOCK.set(self.0);
+    }
+}
 
 #[inline]
 fn columns32(columns: usize) -> u32 {
@@ -399,7 +451,7 @@ impl<T: GridCell> Clone for Row<T> {
     fn clone(&self) -> Self {
         Self {
             identity: next_row_identity(),
-            revision: self.revision & Self::RENDITION,
+            revision: self.revision & !GENERATION,
             data: self.data.clone(),
             len: self.len,
             occ: self.occ,
@@ -449,7 +501,21 @@ impl<T: GridCell> Row<T> {
     /// Writable access conservatively invalidates text snapshots without changing row identity.
     #[inline]
     pub fn revision(&self) -> u64 {
-        self.revision
+        self.revision & !CLOCK
+    }
+
+    #[inline]
+    pub fn output_millis(&self) -> Option<u32> {
+        (((self.revision & CLOCK) >> CLOCK_SHIFT) as u32).checked_sub(1)
+    }
+
+    pub(super) fn clock_bits(&self) -> u64 {
+        self.revision & CLOCK
+    }
+
+    #[inline]
+    pub(super) fn inherit_clock(&mut self, clock: u64) {
+        self.revision = (self.revision & !CLOCK) | (clock & CLOCK);
     }
 
     // Keep the two line attributes in the revision so packed history and
@@ -465,12 +531,16 @@ impl<T: GridCell> Row<T> {
 
     #[inline]
     fn invalidate_content(&mut self) {
-        if self.revision & !Self::RENDITION != !Self::RENDITION {
+        if self.revision & GENERATION != GENERATION {
             self.revision += 1;
         } else {
             // Reusing a version after wraparound must not alias an old snapshot.
             self.identity = next_row_identity();
-            self.revision &= Self::RENDITION;
+            self.revision &= !GENERATION;
+        }
+        let stamp = OutputBatch::stamp();
+        if stamp != 0 {
+            self.inherit_clock(stamp);
         }
     }
 
@@ -838,7 +908,7 @@ impl<T: GridCell> Row<T> {
         D: PartialEq,
     {
         self.identity = next_row_identity();
-        self.revision = 0;
+        self.revision = OutputBatch::stamp();
         let len = self.len();
         let occ = self.occupied_len();
         if len == 0 {
@@ -1208,6 +1278,9 @@ mod tests {
             assert_eq!(grid[line].heap_bytes(), 400 * 16);
         }
         for line in 0..80 {
+            // Distinct batch times without sleeping or requiring a visible viewport.
+            let _batch = OutputBatch::begin();
+            BATCH_CLOCK.set((line as u64 + 1) << CLOCK_SHIFT);
             grid[Line(2)].cell_mut(Column(0)).c = char::from(b'A' + (line % 26) as u8);
             let leaving_identity = grid[Line(0)].identity();
             let buffer = buffer_ptr(&grid[Line(0)]);
@@ -1218,6 +1291,9 @@ mod tests {
         }
         assert_eq!(grid.history_size(), 20);
         assert_eq!(grid[Line(-1)].cell(Column(0)).c, 'Z');
+        assert_eq!(grid[Line(-1)].output_millis(), Some(77));
+        assert_eq!(grid[Line(0)].output_millis(), Some(78));
+        assert_eq!(grid[Line(1)].output_millis(), Some(79));
         let stored: usize = (-20..0).map(|line| grid[Line(line)].heap_bytes()).sum();
         assert!(
             stored <= 40 * std::mem::size_of::<Cell>(),
@@ -1226,6 +1302,8 @@ mod tests {
         grid.resize(true, 5, 400);
         assert_eq!(grid[Line(0)].cell(Column(0)).c, 'Y');
         assert_eq!(grid[Line(1)].cell(Column(0)).c, 'Z');
+        assert_eq!(grid[Line(0)].output_millis(), Some(76));
+        assert_eq!(grid[Line(1)].output_millis(), Some(77));
         assert_eq!(grid[Line(0)].stored_columns(), 400);
         grid[Line(0)].cell_mut(Column(399)).c = '!';
         assert_eq!(grid[Line(0)].cell(Column(399)).c, '!');

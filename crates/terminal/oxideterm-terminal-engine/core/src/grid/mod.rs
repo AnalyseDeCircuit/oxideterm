@@ -19,6 +19,7 @@ mod storage;
 mod tests;
 
 pub use self::row::Row;
+pub(crate) use self::row::OutputBatch;
 pub(crate) use self::row::StyledLine;
 pub use crate::history::{CellView, HistoryCursor, HistoryStorage};
 use self::storage::Storage;
