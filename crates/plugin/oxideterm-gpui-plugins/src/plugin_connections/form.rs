@@ -140,6 +140,13 @@ impl PluginWorkspaceEntity {
 }
 
 impl PluginConnectionForm {
+    fn selected_profiles(&self) -> &[PluginConnectionProfile] {
+        self.batch.as_ref().map_or_else(
+            || std::slice::from_ref(&self.profile),
+            |batch| batch.originals.as_slice(),
+        )
+    }
+
     pub fn schema(&self, i18n: &I18n) -> Option<plugin_host::NativePluginDeclarativeUiSchema> {
         let mut schema = self
             .definition
@@ -149,38 +156,76 @@ impl PluginConnectionForm {
         fn fill(
             controls: &mut [plugin_host::NativePluginDeclarativeUiControl],
             section: &str,
-            profile: &PluginConnectionProfile,
+            form: &PluginConnectionForm,
             password_hint: &str,
         ) {
             for control in controls {
+                let field_key = control.id.as_ref().map(|id| format!("{section}/{id}"));
                 if control.kind != "password"
-                    && let Some(value) = control
-                        .id
-                        .as_ref()
-                        .and_then(|id| profile.config.get(&format!("{section}/{id}")))
+                    && let Some(value) = field_key
+                        .as_deref()
+                        .and_then(|key| form.profile.config.get(key))
                 {
                     control.value = Some(value.clone());
                 }
                 if control.kind == "password" {
                     control.value = None;
-                    control.placeholder = Some(password_hint.to_string());
+                    let has_saved_secret = field_key.as_deref().is_some_and(|key| {
+                        form.selected_profiles().iter().any(|profile| {
+                            profile
+                                .credential_refs
+                                .get(key)
+                                .is_some_and(Option::is_some)
+                        })
+                    });
+                    if has_saved_secret {
+                        control.placeholder = Some(password_hint.to_string());
+                    }
                 }
-                fill(&mut control.children, section, profile, password_hint);
+                fill(&mut control.children, section, form, password_hint);
             }
         }
         plugin_ui::localize_native_plugin_schema(&mut schema, i18n.locale());
         let hint = i18n.t("plugin.connections.password_unchanged");
-        fill(&mut schema.controls, "root", &self.profile, &hint);
+        fill(&mut schema.controls, "root", self, &hint);
         for section in &mut schema.sections {
-            fill(&mut section.controls, &section.id, &self.profile, &hint);
+            fill(&mut section.controls, &section.id, self, &hint);
         }
-        let metadata: plugin_host::NativePluginDeclarativeUiSection = serde_json::from_value(serde_json::json!({
-            "id":"__profile", "controls":[
-                {"kind":"text","id":"name","label":i18n.t("plugin.connections.name"),"value":self.profile.name},
-                {"kind":"text","id":"group","label":i18n.t("plugin.connections.group"),"value":self.profile.group.clone().unwrap_or_default()},
-                {"kind":"checkbox","id":"clearCredentials","label":i18n.t("plugin.connections.clear_credentials"),"value":false}
+        let has_saved_credentials = self
+            .selected_profiles()
+            .iter()
+            .any(|profile| profile.credential_refs.values().any(Option::is_some));
+        let mut profile_controls = vec![serde_json::json!({
+            "kind": "columns",
+            "children": [
+                {
+                    "kind": "text",
+                    "id": "name",
+                    "label": i18n.t("plugin.connections.name"),
+                    "value": self.profile.name
+                },
+                {
+                    "kind": "text",
+                    "id": "group",
+                    "label": i18n.t("plugin.connections.group"),
+                    "value": self.profile.group.clone().unwrap_or_default()
+                }
             ]
-        })).ok()?;
+        })];
+        if has_saved_credentials {
+            profile_controls.push(serde_json::json!({
+                "kind": "switch",
+                "id": "clearCredentials",
+                "label": i18n.t("plugin.connections.clear_credentials"),
+                "value": false
+            }));
+        }
+        let metadata: plugin_host::NativePluginDeclarativeUiSection =
+            serde_json::from_value(serde_json::json!({
+                "id": "__profile",
+                "controls": profile_controls
+            }))
+            .ok()?;
         schema.sections.insert(0, metadata);
         if !schema.controls.is_empty() {
             // Keep the host identity fields first without changing plugin field keys.

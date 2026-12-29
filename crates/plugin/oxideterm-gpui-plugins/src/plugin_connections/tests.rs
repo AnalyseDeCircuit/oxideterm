@@ -185,7 +185,11 @@ fn batch_edit_plugin_preserves_unknown_fields_and_rejects_provider_changes(
                 config: ["root/unknown", "root/mode", "root/note", "root/untouched"]
                     .map(|key| (key.into(), serde_json::json!(id)))
                     .into(),
-                credential_refs: Default::default(),
+                credential_refs: if id == "b" {
+                    [("root/token".into(), Some("saved-b".into()))].into()
+                } else {
+                    Default::default()
+                },
                 created_at: now,
                 updated_at: now,
                 last_used_at: None,
@@ -196,12 +200,31 @@ fn batch_edit_plugin_preserves_unknown_fields_and_rejects_provider_changes(
         let mut f = plugins
             .connection_form(&store, "example", "shell", Some("a".into()))
             .unwrap();
+        let i18n = oxideterm_i18n::I18n::default();
+        let single = f.schema(&i18n).unwrap();
+        assert!(
+            !single.sections[0]
+                .controls
+                .iter()
+                .any(|control| control.id.as_deref() == Some("clearCredentials"))
+        );
         assert!(!f.begin_batch(&store, &["a".into(), "c".into()]));
         assert!(f.begin_batch(&store, &["a".into(), "b".into()]));
-        let schema = f.schema(&oxideterm_i18n::I18n::default()).unwrap();
+        let schema = f.schema(&i18n).unwrap();
+        let controls = &schema.sections[0].controls;
+        let clear = controls
+            .iter()
+            .find(|control| control.id.as_deref() == Some("clearCredentials"))
+            .unwrap();
+        assert_eq!(clear.kind, "switch");
+        let clear_context =
+            native_plugin_ui_control_context("example", "connectionForm", "a", "__profile", clear);
+        plugins
+            .ui_state_mut()
+            .sync_control(clear_context.clone(), clear, 1);
         plugins.connections.form = Some(f);
         let mut group: Option<NativePluginUiControlContext> = None;
-        for control in &schema.sections[0].controls {
+        for control in &controls[0].children {
             let context = native_plugin_ui_control_context(
                 "example",
                 "connectionForm",
@@ -235,6 +258,14 @@ fn batch_edit_plugin_preserves_unknown_fields_and_rejects_provider_changes(
         assert!(!plugins.batch_dirty());
         plugins
             .ui_state_mut()
+            .set_context_value(&clear_context, serde_json::json!(true));
+        assert_eq!(plugins.save_plugin_batch(&mut store, false).unwrap(), None);
+        plugins
+            .ui_state_mut()
+            .set_context_value(&clear_context, serde_json::json!(false));
+        assert!(!plugins.batch_dirty());
+        plugins
+            .ui_state_mut()
             .set_context_value(&context(&note), serde_json::json!("a\nb"));
         assert!(plugins.batch_dirty());
         plugins
@@ -259,6 +290,9 @@ fn batch_edit_plugin_preserves_unknown_fields_and_rejects_provider_changes(
         let saved = ConnectionStore::load_read_only(&path).unwrap();
         for p in saved.plugin_profiles() {
             assert_eq!(p.name, p.id);
+            if p.id == "b" {
+                assert_eq!(p.credential_refs["root/token"].as_deref(), Some("saved-b"));
+            }
             assert_eq!(p.config["root/unknown"], p.id);
             assert_eq!(p.config["root/untouched"], p.id);
             if p.id == "c" {
