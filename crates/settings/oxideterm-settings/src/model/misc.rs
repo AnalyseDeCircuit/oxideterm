@@ -140,6 +140,12 @@ pub struct SftpSettings {
     // The sidebar keeps flat/tree as a user preference; tabs always stay flat.
     #[serde(default)]
     pub sidebar_view_mode: SftpSidebarViewMode,
+    #[serde(default)]
+    pub sort_field: SftpSortFieldPreference,
+    #[serde(default)]
+    pub sort_direction: SftpSortDirectionPreference,
+    #[serde(default)]
+    pub sort_case_sensitive: bool,
     // Preserve the user's embedded sidebar split without exposing transient
     // drag state in settings.
     #[serde(default = "default_sftp_sidebar_session_fraction")]
@@ -168,6 +174,9 @@ impl Default for SftpSettings {
             console_enabled: false,
             presentation: SftpPresentationPreference::Ask,
             sidebar_view_mode: SftpSidebarViewMode::Flat,
+            sort_field: SftpSortFieldPreference::Name,
+            sort_direction: SftpSortDirectionPreference::Asc,
+            sort_case_sensitive: false,
             sidebar_session_fraction: default_sftp_sidebar_session_fraction(),
             transfer_protocol: FileTransferProtocolPreference::Auto,
             max_concurrent_transfers: 3,
@@ -224,6 +233,25 @@ pub enum SftpSidebarViewMode {
     #[default]
     Flat,
     Tree,
+}
+
+/// Preferred sort column for SFTP file lists.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SftpSortFieldPreference {
+    #[default]
+    Name,
+    Size,
+    Modified,
+}
+
+/// Preferred sort direction for SFTP file lists.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SftpSortDirectionPreference {
+    #[default]
+    Asc,
+    Desc,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]

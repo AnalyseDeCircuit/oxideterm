@@ -167,6 +167,13 @@ impl WorkspaceApp {
             has_background,
             tree_enabled: self.settings_store.settings().sftp.sidebar_view_mode
                 == oxideterm_settings::SftpSidebarViewMode::Tree,
+            sidebar_sort_field: oxideterm_gpui_sftp::sftp_sort_field_from_pref(
+                self.settings_store.settings().sftp.sort_field,
+            ),
+            sidebar_sort_direction: oxideterm_gpui_sftp::sftp_sort_direction_from_pref(
+                self.settings_store.settings().sftp.sort_direction,
+            ),
+            sort_case_sensitive: self.settings_store.settings().sftp.sort_case_sensitive,
             bookmarks: self.sftp_bookmarks.clone(),
             bookmark_remote_key,
             tokens: self.tokens,
@@ -269,6 +276,20 @@ impl WorkspaceApp {
                         Flat => Tree,
                         Tree => Flat,
                     };
+                },
+                cx,
+            ),
+            SftpBrowserRequest::SetSortPreferences { field, direction } => self.edit_settings(
+                |settings| {
+                    settings.sftp.sort_field = oxideterm_gpui_sftp::sftp_sort_field_to_pref(field);
+                    settings.sftp.sort_direction =
+                        oxideterm_gpui_sftp::sftp_sort_direction_to_pref(direction);
+                },
+                cx,
+            ),
+            SftpBrowserRequest::ToggleSortCaseSensitive => self.edit_settings(
+                |settings| {
+                    settings.sftp.sort_case_sensitive = !settings.sftp.sort_case_sensitive;
                 },
                 cx,
             ),

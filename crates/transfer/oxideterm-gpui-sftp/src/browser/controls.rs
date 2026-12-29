@@ -633,11 +633,9 @@ impl SftpBrowserView {
     ) -> AnyElement {
         let ui = self.sftp_ui_metrics();
         let theme = self.tokens.ui;
-        let open = self
-            .sftp_view()
-            .read(cx)
-            .action_menu
-            .is_some_and(|menu| menu.kind == kind);
+        let open = self.sftp_view().read(cx).action_menu.is_some_and(|menu| {
+            menu.kind == kind && !matches!(menu.page, SftpActionMenuPage::Sort { from_main: false })
+        });
         let prefix = match kind {
             SftpActionMenuKind::Sidebar => "sftp-sidebar-more-actions",
             SftpActionMenuKind::Local => "sftp-local-more-actions",
@@ -655,11 +653,10 @@ impl SftpBrowserView {
             prefix,
             true,
             cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
-                let already_open = this
-                    .sftp_view()
-                    .read(cx)
-                    .action_menu
-                    .is_some_and(|menu| menu.kind == kind);
+                let already_open = this.sftp_view().read(cx).action_menu.is_some_and(|menu| {
+                    menu.kind == kind
+                        && !matches!(menu.page, SftpActionMenuPage::Sort { from_main: false })
+                });
                 let next = (!already_open).then(|| SftpActionMenu {
                     kind,
                     page: SftpActionMenuPage::Main,
@@ -692,6 +689,88 @@ impl SftpBrowserView {
                     .bg(rgb(theme.accent)),
             )
             .into_any_element()
+    }
+
+    pub(super) fn render_sftp_sidebar_sort_button(
+        &self,
+        field: SftpSortField,
+        direction: SftpSortDirection,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ui = self.sftp_ui_metrics();
+        let theme = self.tokens.ui;
+        let open = self.sftp_view().read(cx).action_menu.is_some_and(|menu| {
+            menu.kind == SftpActionMenuKind::Sidebar
+                && matches!(menu.page, SftpActionMenuPage::Sort { from_main: false })
+        });
+        let custom_sort = field != SftpSortField::Name
+            || direction != SftpSortDirection::Asc
+            || self.sort_case_sensitive;
+        let icon = match (field, direction) {
+            (SftpSortField::Name, SftpSortDirection::Asc) => LucideIcon::ArrowUpAZ,
+            (SftpSortField::Name, SftpSortDirection::Desc) => LucideIcon::ArrowDownAZ,
+            _ => LucideIcon::ArrowUpDown,
+        };
+        let field_label = match field {
+            SftpSortField::Name => self.i18n.t("sftp.sort.by_name"),
+            SftpSortField::Size => self.i18n.t("sftp.sort.by_size"),
+            SftpSortField::Modified => self.i18n.t("sftp.sort.by_modified"),
+        };
+        let direction_label = match direction {
+            SftpSortDirection::Asc => self.i18n.t("sftp.sort.ascending"),
+            SftpSortDirection::Desc => self.i18n.t("sftp.sort.descending"),
+        };
+        let tooltip = if self.sort_case_sensitive {
+            format!(
+                "{} · {} ({}, {})",
+                self.i18n.t("sftp.sort.title"),
+                field_label,
+                direction_label,
+                self.i18n.t("sftp.sort.case_sensitive"),
+            )
+        } else {
+            format!(
+                "{} · {} ({})",
+                self.i18n.t("sftp.sort.title"),
+                field_label,
+                direction_label,
+            )
+        };
+        self.workspace_tooltip_icon_button(
+            icon,
+            ui.size(SFTP_ICON_SM),
+            rgb(if open || custom_sort {
+                theme.accent
+            } else {
+                theme.text_muted
+            }),
+            IconButtonOptions {
+                background: open.then(|| rgb(theme.shell_active_bg())),
+                ..IconButtonOptions::opaque_toolbar(ui.size(20.0), ButtonRadius::Sm)
+            },
+            tooltip,
+            "sftp-sidebar-sort",
+            true,
+            cx.listener(|this, event: &MouseDownEvent, _window, cx| {
+                let already_open = this.sftp_view().read(cx).action_menu.is_some_and(|menu| {
+                    menu.kind == SftpActionMenuKind::Sidebar
+                        && matches!(menu.page, SftpActionMenuPage::Sort { from_main: false })
+                });
+                let next = (!already_open).then(|| SftpActionMenu {
+                    kind: SftpActionMenuKind::Sidebar,
+                    page: SftpActionMenuPage::Sort { from_main: false },
+                    x: f32::from(event.position.x),
+                    y: f32::from(event.position.y),
+                });
+                this.sftp_view().update(cx, |sftp, cx| {
+                    sftp.dismiss_context_menu(cx);
+                    sftp.action_menu = next;
+                    cx.notify();
+                });
+                cx.stop_propagation();
+            }),
+            cx.entity(),
+        )
     }
 
     pub(super) fn render_sftp_sync_browsing_button(&self, cx: &mut Context<Self>) -> AnyElement {

@@ -247,6 +247,12 @@ struct FileBrowser {
     conflict_action: ConflictAction,
     presentation: SftpPresentationPreference,
     view_mode: SftpSidebarViewMode,
+    #[serde(default)]
+    sort_field: SftpSortFieldPreference,
+    #[serde(default)]
+    sort_direction: SftpSortDirectionPreference,
+    #[serde(default)]
+    sort_case_sensitive: bool,
     session_fraction: f32,
 }
 
@@ -261,6 +267,9 @@ impl From<&SftpSettings> for FileBrowser {
             presentation: s.presentation,
             conflict_action: s.conflict_action,
             view_mode: s.sidebar_view_mode,
+            sort_field: s.sort_field,
+            sort_direction: s.sort_direction,
+            sort_case_sensitive: s.sort_case_sensitive,
             session_fraction: s.sidebar_session_fraction,
         }
     }
@@ -459,6 +468,9 @@ impl BrowserPreferences {
         settings.sftp.presentation = self.sftp.presentation;
         settings.sftp.conflict_action = self.sftp.conflict_action;
         settings.sftp.sidebar_view_mode = self.sftp.view_mode;
+        settings.sftp.sort_field = self.sftp.sort_field;
+        settings.sftp.sort_direction = self.sftp.sort_direction;
+        settings.sftp.sort_case_sensitive = self.sftp.sort_case_sensitive;
         settings.sftp.sidebar_session_fraction = self.sftp.session_fraction.clamp(0.2, 0.75);
     }
 
@@ -514,6 +526,9 @@ mod tests {
         settings.sidebar_ui.active_section = "session_manager".into();
         settings.sftp.presentation = SftpPresentationPreference::Sidebar;
         settings.sftp.sidebar_view_mode = SftpSidebarViewMode::Tree;
+        settings.sftp.sort_field = SftpSortFieldPreference::Modified;
+        settings.sftp.sort_direction = SftpSortDirectionPreference::Desc;
+        settings.sftp.sort_case_sensitive = true;
         settings.sftp.sidebar_session_fraction = 0.6;
         settings.sftp.conflict_action = ConflictAction::Rename;
         let secret = "synthetic-private-marker";
@@ -596,6 +611,12 @@ mod tests {
             SftpPresentationPreference::Sidebar
         );
         assert_eq!(restored.sftp.sidebar_view_mode, SftpSidebarViewMode::Tree);
+        assert_eq!(restored.sftp.sort_field, SftpSortFieldPreference::Modified);
+        assert_eq!(
+            restored.sftp.sort_direction,
+            SftpSortDirectionPreference::Desc
+        );
+        assert!(restored.sftp.sort_case_sensitive);
         assert_eq!(restored.sftp.sidebar_session_fraction, 0.6);
         assert_eq!(restored.sftp.conflict_action, ConflictAction::Rename);
         assert_eq!(restored.custom_themes["custom:night"]["name"], "Night");

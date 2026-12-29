@@ -132,6 +132,47 @@ impl SftpWorkspaceEntity {
         }
     }
 
+    pub fn set_sort(
+        &mut self,
+        pane: SftpPane,
+        field: SftpSortField,
+        direction: SftpSortDirection,
+    ) -> bool {
+        let (sort_field, sort_direction) = match pane {
+            SftpPane::Local => (&mut self.local_sort_field, &mut self.local_sort_direction),
+            SftpPane::Remote => (&mut self.remote_sort_field, &mut self.remote_sort_direction),
+        };
+        if *sort_field == field && *sort_direction == direction {
+            return false;
+        }
+        *sort_field = field;
+        *sort_direction = direction;
+        if pane == SftpPane::Remote {
+            self.invalidate_tree_rows(None);
+        }
+        true
+    }
+
+    pub fn set_sort_case_sensitive(&mut self, case_sensitive: bool) -> bool {
+        if self.sort_case_sensitive == case_sensitive {
+            return false;
+        }
+        self.sort_case_sensitive = case_sensitive;
+        self.invalidate_tree_rows(None);
+        true
+    }
+
+    pub fn apply_sort_preferences(
+        &mut self,
+        field: SftpSortField,
+        direction: SftpSortDirection,
+        case_sensitive: bool,
+    ) {
+        self.set_sort(SftpPane::Local, field, direction);
+        self.set_sort(SftpPane::Remote, field, direction);
+        self.set_sort_case_sensitive(case_sensitive);
+    }
+
     // A replacement can have the same path and length but different names or metadata.
     pub fn replace_pane_files(&mut self, pane: SftpPane, files: Vec<SftpFileEntry>) {
         self.replace_shared_files(pane, Arc::new(files));
@@ -168,7 +209,13 @@ impl SftpWorkspaceEntity {
         };
         (
             files,
-            self.file_order[pane as usize].indices(files, filter, field, direction),
+            self.file_order[pane as usize].indices(
+                files,
+                filter,
+                field,
+                direction,
+                self.sort_case_sensitive,
+            ),
         )
     }
 
@@ -469,6 +516,7 @@ impl SftpWorkspaceEntity {
             tree_children: &self.tree_children,
             remote_sort_field: self.remote_sort_field,
             remote_sort_direction: self.remote_sort_direction,
+            remote_sort_case_sensitive: self.sort_case_sensitive,
         }
     }
 
@@ -591,6 +639,7 @@ impl SftpWorkspaceEntity {
             filter,
             sort_field,
             sort_direction,
+            sort_case_sensitive: self.sort_case_sensitive,
             selected,
             scroll,
             loading,
@@ -792,6 +841,56 @@ mod tests {
         assert_eq!(
             state.selected_names(SftpPane::Remote),
             ["\0ff.log", "\0fe.log"]
+        );
+
+        // Toggling case sensitivity must invalidate both flat order and flattened tree caches.
+        state.remote_filter.clear();
+        state.replace_pane_files(
+            SftpPane::Remote,
+            vec![
+                entry("beta", SftpFileType::Directory, 0, true),
+                entry("Alpha", SftpFileType::Directory, 0, true),
+                entry("Zeta", SftpFileType::Directory, 0, true),
+            ],
+        );
+        state.tree_expanded.insert("/Alpha".into());
+        state.tree_children.insert(
+            "/Alpha".into(),
+            vec![
+                entry("b.txt", SftpFileType::File, 1, true),
+                entry("A.txt", SftpFileType::File, 1, true),
+                entry("Z.txt", SftpFileType::File, 1, true),
+            ],
+        );
+        state.set_sort(
+            SftpPane::Remote,
+            SftpSortField::Name,
+            SftpSortDirection::Asc,
+        );
+        let row_names = |entity: &SftpWorkspaceEntity| {
+            entity
+                .flatten_sftp_tree_rows()
+                .into_iter()
+                .map(|row| row.entry.name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            row_names(&state),
+            ["Alpha", "A.txt", "b.txt", "Z.txt", "beta", "Zeta"]
+        );
+        assert!(state.set_sort_case_sensitive(true));
+        assert_eq!(
+            row_names(&state),
+            ["Alpha", "A.txt", "Z.txt", "b.txt", "Zeta", "beta"]
+        );
+        assert!(state.set_sort(
+            SftpPane::Remote,
+            SftpSortField::Name,
+            SftpSortDirection::Desc
+        ));
+        assert_eq!(
+            row_names(&state),
+            ["beta", "Zeta", "Alpha", "b.txt", "Z.txt", "A.txt"]
         );
     }
 }

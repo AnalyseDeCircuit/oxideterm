@@ -470,6 +470,7 @@ pub enum SftpActionMenuKind {
 pub enum SftpActionMenuPage {
     Main,
     Bookmarks,
+    Sort { from_main: bool },
 }
 
 /// Window-anchored pane action popover opened from the `···` button.
@@ -649,6 +650,7 @@ pub struct SftpWorkspaceEntity {
     pub(crate) remote_sort_field: SftpSortField,
     pub(crate) local_sort_direction: SftpSortDirection,
     pub(crate) remote_sort_direction: SftpSortDirection,
+    pub(crate) sort_case_sensitive: bool,
     pub local_selected: oxideterm_gpui_file_manager::FileSelection,
     pub remote_selected: oxideterm_gpui_file_manager::FileSelection,
     pub local_file_scroll: UniformListScrollHandle,
@@ -836,6 +838,7 @@ impl SftpWorkspaceEntity {
             remote_sort_field: SftpSortField::Name,
             local_sort_direction: SftpSortDirection::Asc,
             remote_sort_direction: SftpSortDirection::Asc,
+            sort_case_sensitive: false,
             local_selected: Default::default(),
             remote_selected: Default::default(),
             local_file_scroll: UniformListScrollHandle::new(),

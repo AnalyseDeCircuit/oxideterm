@@ -91,8 +91,9 @@ pub fn sorted_sftp_files(
     filter: &str,
     sort_field: SftpSortField,
     sort_direction: SftpSortDirection,
+    case_sensitive: bool,
 ) -> Vec<SftpFileEntry> {
-    sftp_sorted_filtered_indices(files, filter, sort_field, sort_direction)
+    sftp_sorted_filtered_indices(files, filter, sort_field, sort_direction, case_sensitive)
         .into_iter()
         .map(|index| files[index].clone())
         .collect()
@@ -163,11 +164,30 @@ pub fn unique_sftp_conflict_name(name: &str, existing_files: &[SftpFileEntry]) -
     crate::unique_conflict_name(name, existing_files.iter().map(|file| file.name.as_str()))
 }
 
+fn compare_sftp_names(left: &str, right: &str, case_sensitive: bool) -> std::cmp::Ordering {
+    if case_sensitive {
+        return left.cmp(right);
+    }
+    let primary = if left.is_ascii() && right.is_ascii() {
+        left.bytes()
+            .map(|byte| byte.to_ascii_lowercase())
+            .cmp(right.bytes().map(|byte| byte.to_ascii_lowercase()))
+    } else {
+        left.chars()
+            .flat_map(char::to_lowercase)
+            .cmp(right.chars().flat_map(char::to_lowercase))
+    };
+    // Break case-only ties deterministically so Linux directories with entries
+    // like `Readme` and `readme` keep a stable order.
+    primary.then_with(|| left.cmp(right))
+}
+
 pub fn sftp_sorted_filtered_indices(
     files: &[SftpFileEntry],
     filter: &str,
     sort_field: SftpSortField,
     sort_direction: SftpSortDirection,
+    case_sensitive: bool,
 ) -> Vec<usize> {
     let filter = filter.trim().to_lowercase();
     let mut indices = files
@@ -192,15 +212,16 @@ pub fn sftp_sorted_filtered_indices(
         if left.file_type != SftpFileType::Directory && right.file_type == SftpFileType::Directory {
             return std::cmp::Ordering::Greater;
         }
-        let ordering = match sort_field {
-            SftpSortField::Name => left.name.cmp(&right.name),
+        let primary = match sort_field {
+            SftpSortField::Name => compare_sftp_names(&left.name, &right.name, case_sensitive),
             SftpSortField::Size => left.size.cmp(&right.size),
             SftpSortField::Modified => left.modified.cmp(&right.modified),
         };
-        match sort_direction {
-            SftpSortDirection::Asc => ordering,
-            SftpSortDirection::Desc => ordering.reverse(),
-        }
+        let directed = match sort_direction {
+            SftpSortDirection::Asc => primary,
+            SftpSortDirection::Desc => primary.reverse(),
+        };
+        directed.then_with(|| compare_sftp_names(&left.name, &right.name, case_sensitive))
     });
     indices
 }
@@ -246,5 +267,100 @@ mod sftp_helper_tests {
         );
         assert_eq!(parent_path(r"D:\Projects\OxideTerm", false), r"D:\Projects");
         assert_eq!(parent_path(r"D:\", false), r"D:\");
+    }
+
+    #[test]
+    fn sorting_honors_direction_fields_and_case_sensitivity_with_directories_first() {
+        let entry =
+            |name: &str, file_type: SftpFileType, size: u64, modified: Option<i64>| SftpFileEntry {
+                name: name.to_string(),
+                path: format!("/{name}"),
+                file_type,
+                size_known: true,
+                size,
+                modified,
+                permissions: None,
+                owner: None,
+                group: None,
+                is_symlink: false,
+                symlink_target: None,
+            };
+        let files = vec![
+            entry("beta", SftpFileType::Directory, 0, Some(200)),
+            entry("Alpha", SftpFileType::Directory, 0, Some(100)),
+            entry("Zeta", SftpFileType::Directory, 0, Some(300)),
+            entry("readme.md", SftpFileType::File, 200, Some(20)),
+            entry("Readme.md", SftpFileType::File, 200, Some(20)),
+            entry("notes.txt", SftpFileType::File, 50, Some(40)),
+            entry("Archive.zip", SftpFileType::File, 500, Some(10)),
+        ];
+
+        let names = |field, direction, case_sensitive| {
+            sorted_sftp_files(&files, "", field, direction, case_sensitive)
+                .into_iter()
+                .map(|file| file.name)
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            names(SftpSortField::Name, SftpSortDirection::Asc, false),
+            [
+                "Alpha",
+                "beta",
+                "Zeta",
+                "Archive.zip",
+                "notes.txt",
+                "Readme.md",
+                "readme.md",
+            ]
+        );
+        assert_eq!(
+            names(SftpSortField::Name, SftpSortDirection::Desc, false),
+            [
+                "Zeta",
+                "beta",
+                "Alpha",
+                "readme.md",
+                "Readme.md",
+                "notes.txt",
+                "Archive.zip",
+            ]
+        );
+        assert_eq!(
+            names(SftpSortField::Name, SftpSortDirection::Asc, true),
+            [
+                "Alpha",
+                "Zeta",
+                "beta",
+                "Archive.zip",
+                "Readme.md",
+                "notes.txt",
+                "readme.md",
+            ]
+        );
+        assert_eq!(
+            names(SftpSortField::Size, SftpSortDirection::Desc, false),
+            [
+                "Alpha",
+                "beta",
+                "Zeta",
+                "Archive.zip",
+                "Readme.md",
+                "readme.md",
+                "notes.txt",
+            ]
+        );
+        assert_eq!(
+            names(SftpSortField::Modified, SftpSortDirection::Desc, false),
+            [
+                "Zeta",
+                "beta",
+                "Alpha",
+                "notes.txt",
+                "Readme.md",
+                "readme.md",
+                "Archive.zip",
+            ]
+        );
     }
 }

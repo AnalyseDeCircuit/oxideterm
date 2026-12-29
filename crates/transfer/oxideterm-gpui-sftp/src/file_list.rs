@@ -125,6 +125,7 @@ struct OrderedRows {
     filter: String,
     field: SftpSortField,
     direction: SftpSortDirection,
+    case_sensitive: bool,
     indices: Rc<Vec<usize>>,
 }
 
@@ -135,12 +136,22 @@ impl FileOrder {
         filter: &str,
         field: SftpSortField,
         direction: SftpSortDirection,
+        case_sensitive: bool,
     ) -> Rc<Vec<usize>> {
         let mut cache = self.order.borrow_mut();
         if cache.as_ref().is_none_or(|rows| {
-            rows.sorted.len() != files.len() || rows.field != field || rows.direction != direction
+            rows.sorted.len() != files.len()
+                || rows.field != field
+                || rows.direction != direction
+                || rows.case_sensitive != case_sensitive
         }) {
-            let sorted = Rc::new(sftp_sorted_filtered_indices(files, "", field, direction));
+            let sorted = Rc::new(sftp_sorted_filtered_indices(
+                files,
+                "",
+                field,
+                direction,
+                case_sensitive,
+            ));
             *cache = Some(OrderedRows {
                 indices: sorted.clone(),
                 sorted,
@@ -148,6 +159,7 @@ impl FileOrder {
                 filter: String::new(),
                 field,
                 direction,
+                case_sensitive,
             });
         }
         let rows = cache.as_mut().unwrap();
@@ -183,6 +195,7 @@ pub struct SftpFileListData<'a> {
     pub filter: &'a str,
     pub sort_field: SftpSortField,
     pub sort_direction: SftpSortDirection,
+    pub sort_case_sensitive: bool,
     pub selected: &'a oxideterm_gpui_file_manager::FileSelection,
     pub scroll: &'a UniformListScrollHandle,
     pub compact: bool,
@@ -199,6 +212,7 @@ impl SftpFileListData<'_> {
             self.filter,
             self.sort_field,
             self.sort_direction,
+            self.sort_case_sensitive,
         )
     }
 }

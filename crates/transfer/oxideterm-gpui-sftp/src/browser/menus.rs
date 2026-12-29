@@ -773,6 +773,15 @@ impl SftpBrowserView {
                 self.i18n.t("sftp.bookmarks.save_current"),
                 self.i18n.t("sftp.bookmarks.empty"),
             ],
+            (_, SftpActionMenuPage::Sort { .. }) => vec![
+                self.i18n.t("sftp.sort.title"),
+                self.i18n.t("sftp.sort.by_name"),
+                self.i18n.t("sftp.sort.by_size"),
+                self.i18n.t("sftp.sort.by_modified"),
+                self.i18n.t("sftp.sort.ascending"),
+                self.i18n.t("sftp.sort.descending"),
+                self.i18n.t("sftp.sort.case_sensitive"),
+            ],
             (SftpActionMenuKind::Sidebar, SftpActionMenuPage::Main) => vec![
                 self.i18n.t("sftp.toolbar.upload_files"),
                 self.i18n.t("sftp.context.new_folder"),
@@ -791,6 +800,7 @@ impl SftpBrowserView {
                 self.i18n.t("sftp.toolbar.show_drives"),
                 self.i18n.t("sftp.toolbar.browse_folder"),
                 self.i18n.t("sftp.context.new_folder"),
+                self.i18n.t("sftp.sort.title"),
                 self.i18n.t("sftp.elevation.menu_enable"),
                 self.i18n.t("sftp.elevation.menu_exit"),
             ],
@@ -798,6 +808,7 @@ impl SftpBrowserView {
                 self.i18n.t("sftp.toolbar.home"),
                 self.i18n.t("sftp.context.new_folder"),
                 self.i18n.t("sftp.bookmarks.sync_browsing_toggle"),
+                self.i18n.t("sftp.sort.title"),
                 self.i18n.t("sftp.elevation.menu_enable"),
                 self.i18n.t("sftp.elevation.menu_exit"),
                 self.i18n.t("sftp.toolbar.reveal_terminal_directory"),
@@ -865,6 +876,165 @@ impl SftpBrowserView {
                 ) {
                     content = content.child(save_item).child(list);
                 }
+            }
+            (_, SftpActionMenuPage::Sort { from_main }) => {
+                let pane = if menu.kind == SftpActionMenuKind::Local {
+                    SftpPane::Local
+                } else {
+                    SftpPane::Remote
+                };
+                let persist_sort = menu.kind == SftpActionMenuKind::Sidebar;
+                let (active_field, active_direction, case_sensitive) = {
+                    let sftp = self.sftp_view().read(cx);
+                    match pane {
+                        SftpPane::Local => (
+                            sftp.local_sort_field,
+                            sftp.local_sort_direction,
+                            sftp.sort_case_sensitive,
+                        ),
+                        SftpPane::Remote => (
+                            sftp.remote_sort_field,
+                            sftp.remote_sort_direction,
+                            sftp.sort_case_sensitive,
+                        ),
+                    }
+                };
+                if from_main {
+                    content = content
+                        .child(self.render_sftp_action_menu_row(
+                            LucideIcon::ChevronLeft,
+                            self.i18n.t("sftp.sort.title"),
+                            None,
+                            false,
+                            false,
+                            false,
+                            has_background,
+                            move |this, _event, _window, cx| {
+                                this.sftp_view().update(cx, |sftp, cx| {
+                                    sftp.action_menu = Some(SftpActionMenu {
+                                        page: SftpActionMenuPage::Main,
+                                        ..menu
+                                    });
+                                    cx.notify();
+                                });
+                            },
+                            cx,
+                        ))
+                        .child(context_menu_separator(&self.tokens));
+                }
+                for (field, icon, label_key) in [
+                    (
+                        SftpSortField::Name,
+                        LucideIcon::FileText,
+                        "sftp.sort.by_name",
+                    ),
+                    (
+                        SftpSortField::Size,
+                        LucideIcon::HardDrive,
+                        "sftp.sort.by_size",
+                    ),
+                    (
+                        SftpSortField::Modified,
+                        LucideIcon::Clock,
+                        "sftp.sort.by_modified",
+                    ),
+                ] {
+                    let selected = active_field == field;
+                    content = content.child(self.render_sftp_action_menu_row(
+                        icon,
+                        self.i18n.t(label_key),
+                        selected.then_some(SftpActionMenuTrailing::Check),
+                        false,
+                        selected,
+                        false,
+                        has_background,
+                        move |this, _event, _window, cx| {
+                            let direction = this.sftp_view().update(cx, |sftp, cx| {
+                                let direction = match pane {
+                                    SftpPane::Local => sftp.local_sort_direction,
+                                    SftpPane::Remote => sftp.remote_sort_direction,
+                                };
+                                if sftp.set_sort(pane, field, direction) {
+                                    cx.notify();
+                                }
+                                direction
+                            });
+                            if persist_sort {
+                                this.send(
+                                    SftpBrowserRequest::SetSortPreferences { field, direction },
+                                    None,
+                                    cx,
+                                );
+                            }
+                        },
+                        cx,
+                    ));
+                }
+                content = content.child(context_menu_separator(&self.tokens));
+                for (direction, icon, label_key) in [
+                    (
+                        SftpSortDirection::Asc,
+                        LucideIcon::ArrowUp,
+                        "sftp.sort.ascending",
+                    ),
+                    (
+                        SftpSortDirection::Desc,
+                        LucideIcon::ArrowDown,
+                        "sftp.sort.descending",
+                    ),
+                ] {
+                    let selected = active_direction == direction;
+                    content = content.child(self.render_sftp_action_menu_row(
+                        icon,
+                        self.i18n.t(label_key),
+                        selected.then_some(SftpActionMenuTrailing::Check),
+                        false,
+                        selected,
+                        false,
+                        has_background,
+                        move |this, _event, _window, cx| {
+                            let field = this.sftp_view().update(cx, |sftp, cx| {
+                                let field = match pane {
+                                    SftpPane::Local => sftp.local_sort_field,
+                                    SftpPane::Remote => sftp.remote_sort_field,
+                                };
+                                if sftp.set_sort(pane, field, direction) {
+                                    cx.notify();
+                                }
+                                field
+                            });
+                            if persist_sort {
+                                this.send(
+                                    SftpBrowserRequest::SetSortPreferences { field, direction },
+                                    None,
+                                    cx,
+                                );
+                            }
+                        },
+                        cx,
+                    ));
+                }
+                content = content.child(context_menu_separator(&self.tokens)).child(
+                    self.render_sftp_action_menu_row(
+                        LucideIcon::ArrowUpAZ,
+                        self.i18n.t("sftp.sort.case_sensitive"),
+                        case_sensitive.then_some(SftpActionMenuTrailing::Check),
+                        false,
+                        case_sensitive,
+                        false,
+                        has_background,
+                        |this, _event, _window, cx| {
+                            this.sftp_view().update(cx, |sftp, cx| {
+                                let next = !sftp.sort_case_sensitive;
+                                if sftp.set_sort_case_sensitive(next) {
+                                    cx.notify();
+                                }
+                            });
+                            this.send(SftpBrowserRequest::ToggleSortCaseSensitive, None, cx);
+                        },
+                        cx,
+                    ),
+                );
             }
             (SftpActionMenuKind::Sidebar, SftpActionMenuPage::Main) => {
                 let pair_mode = self.sftp_pair_primary_remote_id(cx).is_some();
@@ -1154,6 +1324,26 @@ impl SftpBrowserView {
                         },
                         cx,
                     ))
+                    .child(context_menu_separator(&self.tokens))
+                    .child(self.render_sftp_action_menu_row(
+                        LucideIcon::ArrowUpDown,
+                        self.i18n.t("sftp.sort.title"),
+                        Some(SftpActionMenuTrailing::Chevron),
+                        false,
+                        false,
+                        false,
+                        has_background,
+                        move |this, _event, _window, cx| {
+                            this.sftp_view().update(cx, |sftp, cx| {
+                                sftp.action_menu = Some(SftpActionMenu {
+                                    page: SftpActionMenuPage::Sort { from_main: true },
+                                    ..menu
+                                });
+                                cx.notify();
+                            });
+                        },
+                        cx,
+                    ))
                     .when(can_elevate_local, |menu_el| {
                         menu_el.child(context_menu_separator(&self.tokens)).child(
                             self.render_sftp_action_menu_row(
@@ -1265,6 +1455,28 @@ impl SftpBrowserView {
                             ),
                         )
                     })
+                    .when(pair_mode, |menu_el| {
+                        menu_el.child(context_menu_separator(&self.tokens))
+                    })
+                    .child(self.render_sftp_action_menu_row(
+                        LucideIcon::ArrowUpDown,
+                        self.i18n.t("sftp.sort.title"),
+                        Some(SftpActionMenuTrailing::Chevron),
+                        false,
+                        false,
+                        false,
+                        has_background,
+                        move |this, _event, _window, cx| {
+                            this.sftp_view().update(cx, |sftp, cx| {
+                                sftp.action_menu = Some(SftpActionMenu {
+                                    page: SftpActionMenuPage::Sort { from_main: true },
+                                    ..menu
+                                });
+                                cx.notify();
+                            });
+                        },
+                        cx,
+                    ))
                     .when(is_ssh_node || can_open_console || can_elevate, |menu_el| {
                         menu_el
                             .child(context_menu_separator(&self.tokens))

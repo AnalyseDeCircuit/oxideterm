@@ -105,8 +105,19 @@ impl Browser {
             ),
             None => (SftpRemoteId::Node(NodeId::new(&target.id)), title, None),
         };
+        let (sort_field, sort_direction, sort_case_sensitive) = host
+            .read_with(cx, |h, cx| {
+                let sftp = &h.settings.read(cx).settings(cx).sftp;
+                (
+                    sftp_sort_field_from_pref(sftp.sort_field),
+                    sftp_sort_direction_from_pref(sftp.sort_direction),
+                    sftp.sort_case_sensitive,
+                )
+            })
+            .unwrap_or((SftpSortField::Name, SftpSortDirection::Asc, false));
         let state = cx.new(|cx| {
             let mut s = SftpWorkspaceEntity::with_local_host(left.clone(), cx);
+            s.apply_sort_preferences(sort_field, sort_direction, sort_case_sensitive);
             if primary_title.is_some() {
                 s.activate_pair_view(
                     surface,
@@ -588,6 +599,25 @@ impl Browser {
                             } else {
                                 Tree
                             };
+                        })
+                    })
+                });
+            }
+            SetSortPreferences { field, direction } => {
+                let _ = self.host.update(cx, |h, cx| {
+                    h.settings.update(cx, |s, cx| {
+                        s.edit_preferences(cx, |p| {
+                            p.sftp.sort_field = sftp_sort_field_to_pref(field);
+                            p.sftp.sort_direction = sftp_sort_direction_to_pref(direction);
+                        })
+                    })
+                });
+            }
+            ToggleSortCaseSensitive => {
+                let _ = self.host.update(cx, |h, cx| {
+                    h.settings.update(cx, |s, cx| {
+                        s.edit_preferences(cx, |p| {
+                            p.sftp.sort_case_sensitive = !p.sftp.sort_case_sensitive;
                         })
                     })
                 });
@@ -1097,6 +1127,17 @@ impl Render for Browser {
             })
             .flatten();
         self.directory_session = terminal.as_ref().map(|t| t.0);
+        let (sidebar_sort_field, sidebar_sort_direction, sort_case_sensitive) = self
+            .host
+            .read_with(cx, |h, cx| {
+                let sftp = &h.settings.read(cx).settings(cx).sftp;
+                (
+                    sftp_sort_field_from_pref(sftp.sort_field),
+                    sftp_sort_direction_from_pref(sftp.sort_direction),
+                    sftp.sort_case_sensitive,
+                )
+            })
+            .unwrap_or((SftpSortField::Name, SftpSortDirection::Asc, false));
         let frame = SftpBrowserFrame {
             device_folder_picker: self.primary_title.is_none() && super::can_pick_directory(),
             sidebar: self.sidebar.is_some(),
@@ -1123,6 +1164,9 @@ impl Render for Browser {
             sftp_console_enabled: false,
             external_editors: Vec::new(),
             tree_enabled: self.sidebar.is_some_and(|s| s.tree),
+            sidebar_sort_field,
+            sidebar_sort_direction,
+            sort_case_sensitive,
             bookmarks: self.bookmarks.clone(),
             bookmark_remote_key: Some(self.bookmark_key()),
             tokens: self.tokens,

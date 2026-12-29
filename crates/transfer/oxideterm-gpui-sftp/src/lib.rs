@@ -34,7 +34,46 @@ pub use file_list::{
     SftpFileListData, SftpFileListFrame, SftpFileListRequest, SftpFileListView, SftpPane,
     sftp_file_list_virtual_spec,
 };
+pub use oxideterm_sftp::browser_files::{SftpSortDirection, SftpSortField};
 pub use tree::{SftpTreeData, SftpTreeRow};
+
+pub fn sftp_sort_field_from_pref(
+    pref: oxideterm_settings::SftpSortFieldPreference,
+) -> SftpSortField {
+    match pref {
+        oxideterm_settings::SftpSortFieldPreference::Name => SftpSortField::Name,
+        oxideterm_settings::SftpSortFieldPreference::Size => SftpSortField::Size,
+        oxideterm_settings::SftpSortFieldPreference::Modified => SftpSortField::Modified,
+    }
+}
+
+pub fn sftp_sort_field_to_pref(
+    field: SftpSortField,
+) -> oxideterm_settings::SftpSortFieldPreference {
+    match field {
+        SftpSortField::Name => oxideterm_settings::SftpSortFieldPreference::Name,
+        SftpSortField::Size => oxideterm_settings::SftpSortFieldPreference::Size,
+        SftpSortField::Modified => oxideterm_settings::SftpSortFieldPreference::Modified,
+    }
+}
+
+pub fn sftp_sort_direction_from_pref(
+    pref: oxideterm_settings::SftpSortDirectionPreference,
+) -> SftpSortDirection {
+    match pref {
+        oxideterm_settings::SftpSortDirectionPreference::Asc => SftpSortDirection::Asc,
+        oxideterm_settings::SftpSortDirectionPreference::Desc => SftpSortDirection::Desc,
+    }
+}
+
+pub fn sftp_sort_direction_to_pref(
+    direction: SftpSortDirection,
+) -> oxideterm_settings::SftpSortDirectionPreference {
+    match direction {
+        SftpSortDirection::Asc => oxideterm_settings::SftpSortDirectionPreference::Asc,
+        SftpSortDirection::Desc => oxideterm_settings::SftpSortDirectionPreference::Desc,
+    }
+}
 
 use gpui::{
     App, Context, Entity, EventEmitter, Pixels, Point, ScrollHandle, Subscription, Task,
@@ -63,9 +102,8 @@ use oxideterm_sftp::{
     BackgroundTransferState, LocalDownloadDisposition, NodeId, PreviewContent, RemoteSftpListing,
     SftpFileEntry, SftpFileType, SftpPreviewSaveResult, StoredTransferProgress,
     TransferConflict as SftpConflictInfo, TransferDirection as SftpTransferDirection,
-    TransferProtocol as RemoteTransferProtocol,
-    browser_files::{SftpSortDirection, SftpSortField},
-    join_remote_path as join_sftp_path, normalize_remote_path,
+    TransferProtocol as RemoteTransferProtocol, join_remote_path as join_sftp_path,
+    normalize_remote_path,
 };
 use oxideterm_workspace::{TabId, delivery};
 use std::{

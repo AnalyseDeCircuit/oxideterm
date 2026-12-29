@@ -56,6 +56,7 @@ pub struct SftpTreeData<'a> {
     pub tree_children: &'a HashMap<String, Vec<SftpFileEntry>>,
     pub remote_sort_field: SftpSortField,
     pub remote_sort_direction: SftpSortDirection,
+    pub remote_sort_case_sensitive: bool,
 }
 
 impl SftpTreeData<'_> {
@@ -86,6 +87,7 @@ impl SftpTreeData<'_> {
             "",
             self.remote_sort_field,
             self.remote_sort_direction,
+            self.remote_sort_case_sensitive,
         );
         let mut cached = self.order.tree.rows.borrow_mut();
         if let Some(tree) = cached.as_ref()
@@ -151,6 +153,7 @@ impl SftpTreeData<'_> {
                         "",
                         self.remote_sort_field,
                         self.remote_sort_direction,
+                        self.remote_sort_case_sensitive,
                     );
                 self.append(
                     Some(path.clone()),
