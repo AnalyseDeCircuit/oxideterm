@@ -1415,17 +1415,27 @@ impl TextEditorView {
         let canvas = gpui::canvas(
             |_, _, _| (),
             move |bounds, _, window, cx| {
-                layout
-                    .paint(
-                        bounds.origin,
-                        height,
-                        gpui::TextAlign::Left,
-                        None,
-                        &colors,
-                        window,
-                        cx,
-                    )
-                    .expect("editor text painting failed");
+                if let Err(error) = layout.paint(
+                    bounds.origin,
+                    height,
+                    gpui::TextAlign::Left,
+                    None,
+                    &colors,
+                    window,
+                    cx,
+                ) {
+                    use std::sync::atomic::{AtomicUsize, Ordering};
+
+                    // A failed glyph can recur on every row and frame. Let the next
+                    // normal repaint retry without flooding the log or forcing a redraw.
+                    static PAINT_FAILURES: AtomicUsize = AtomicUsize::new(0);
+                    let failures = PAINT_FAILURES
+                        .fetch_add(1, Ordering::Relaxed)
+                        .wrapping_add(1);
+                    if failures.is_power_of_two() {
+                        tracing::warn!(%error, failures, "Editor text painting failed");
+                    }
+                }
             },
         )
         .w(width)
