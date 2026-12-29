@@ -26,6 +26,8 @@ pub struct LoginEditor {
 
 #[derive(Clone, PartialEq)]
 pub struct LoginDraft {
+    // An edit or reorder keeps the original step; adding a replacement does not.
+    pub(crate) batch_original: bool,
     // The mapping travels with the step on reordering, never with its list index.
     pub(crate) batch_credentials: std::collections::BTreeMap<String, String>,
     step: LoginStep,
@@ -43,6 +45,7 @@ impl From<LoginStep> for LoginDraft {
             // Editing the host or reordering steps must not reinterpret a saved literal reply.
             original_literal: (!step.template && LoginPattern::has_variables(&step.text))
                 .then(|| std::sync::Arc::new(Zeroizing::new(step.text.clone()))),
+            batch_original: false,
             batch_credentials: Default::default(),
             lookback: history.lines.to_string(),
             history,

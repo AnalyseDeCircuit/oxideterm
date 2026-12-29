@@ -1027,6 +1027,85 @@ mod batch_edit_tests {
     }
 
     #[gpui::test]
+    fn batch_edit_login_requires_confirmation_for_partial_deletion_but_not_reordering(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("connections.json");
+        let connections = ["a", "b"].map(|id| {
+            json!({
+                "id":id, "name":id, "host":"host.test", "username":"ops", "port":22,
+                "auth":{"type":"agent"}, "created_at":"2026-01-01T00:00:00Z",
+                "options":{"login_actions":{"enabled":false,"timeout_secs":30,"steps":[
+                    {"expect":"Menu>", "regex":false, "text":"first", "enter":true},
+                    {"expect":"Next>", "regex":false, "text":"second", "enter":true}
+                ]}}
+            })
+        });
+        std::fs::write(&path, json!({"connections":connections}).to_string()).unwrap();
+        let mut store = ConnectionStore::load(&path).unwrap();
+        let targets = vec![Connection("a".into()), Connection("b".into())];
+        let i18n = I18n::default();
+        let settings = PersistedSettings::default();
+        let flow = cx.new(ConnectionFlowEntity::new);
+        flow.update(cx, |flow, cx| {
+            let mut draft = open(&store, targets.clone(), &i18n).unwrap();
+            draft.login_editor.steps.swap(0, 1);
+            draft.login_editor.steps[0].text = "edited".into();
+            flow.replace_form(draft, cx);
+            let result = flow.submit_batch(&mut store, &settings, &i18n, cx).unwrap();
+            assert!(matches!(
+                result.effect,
+                Some(ConnectionSubmissionEffect::CloseForm)
+            ));
+            let before = std::fs::read(&path).unwrap();
+            for replace in [false, true] {
+                let mut draft = open(&store, targets.clone(), &i18n).unwrap();
+                let steps = &mut draft.login_editor.steps;
+                assert_eq!(steps[0].expect, "Next>");
+                assert_eq!(steps[0].text, "edited");
+                steps.remove(1);
+                if replace {
+                    let mut new_step = crate::login_actions::empty_step();
+                    new_step.expect = "New>".into();
+                    new_step.text = "new".into();
+                    steps.push(new_step);
+                }
+                flow.replace_form(draft, cx);
+                let result = flow.submit_batch(&mut store, &settings, &i18n, cx).unwrap();
+                let Some(ConnectionSubmissionEffect::ConfirmBatch {
+                    generation,
+                    details,
+                }) = result.effect
+                else {
+                    panic!("a removed literal step needs confirmation");
+                };
+                assert_eq!(details, i18n.t("sessionManager.batch.remove_login"));
+                assert_eq!(flow.confirm_batch(generation, replace), replace);
+                assert_eq!(std::fs::read(&path).unwrap(), before);
+            }
+            flow.submit_batch(&mut store, &settings, &i18n, cx).unwrap();
+            let saved = ConnectionStore::load_read_only(&path).unwrap();
+            for id in ["a", "b"] {
+                let plan = saved
+                    .get(id)
+                    .unwrap()
+                    .options
+                    .login_actions
+                    .as_ref()
+                    .unwrap();
+                assert_eq!(
+                    plan.steps
+                        .iter()
+                        .map(|s| s.text.as_str())
+                        .collect::<Vec<_>>(),
+                    ["edited", "new"]
+                );
+            }
+        });
+    }
+
+    #[gpui::test]
     fn batch_edit_login_step_checks_credential_ownership_and_other_window_writes(
         cx: &mut gpui::TestAppContext,
     ) {

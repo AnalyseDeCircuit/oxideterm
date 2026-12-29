@@ -315,6 +315,9 @@ pub fn open(store: &ConnectionStore, targets: Vec<Target>, i18n: &I18n) -> Optio
     if secondary_keys_only && mixed.contains("standalone_sftp_secondary.auth_tab") {
         mixed.insert("secondary_key_sources");
     }
+    for step in &mut draft.login_editor.steps {
+        step.batch_original = true;
+    }
     initial.login_editor = draft.login_editor.clone();
     placeholders(&mut draft, &mixed);
     placeholders(&mut initial, &mixed);
@@ -689,6 +692,29 @@ impl BatchEdit {
             .iter()
             .any(|key| AUTH.contains(key) || ENDPOINT.contains(key));
         match target {
+            Target::Ble(id) if keys.contains("ble.selection") => {
+                // The form only carries live scan results, not the full saved identity.
+                let a = self
+                    .snapshot
+                    .ble_profiles()
+                    .iter()
+                    .find(|p| p.id == *id)
+                    .with_context(conflict)?;
+                let b = store
+                    .ble_profiles()
+                    .iter()
+                    .find(|p| p.id == *id)
+                    .with_context(conflict)?;
+                ensure!(
+                    a.adapter_mac == b.adapter_mac
+                        && a.device_mac == b.device_mac
+                        && a.device_name == b.device_name
+                        && a.platform_identifier == b.platform_identifier
+                        && a.service_uuid == b.service_uuid,
+                    "{}",
+                    conflict()
+                );
+            }
             Target::Container(id)
                 if keys.contains("container.selection")
                     || keys.contains("container.pod_container") =>
@@ -800,7 +826,10 @@ impl BatchEdit {
         }
         if keys.contains("ble.selection") {
             ensure!(
-                draft.ble.selected_device_id.is_some() && draft.ble.selected_service_uuid.is_some(),
+                draft.ble.selected_service_uuid.is_some()
+                    && draft.ble.selected_device_id.as_ref().is_some_and(|id| {
+                        draft.ble.devices.iter().any(|device| &device.id == id)
+                    }),
                 "{}",
                 i18n.t("modals.new_connection.ble_open_failed")
             );
@@ -881,11 +910,18 @@ impl BatchEdit {
         {
             losses.insert("sessionManager.batch.remove_hops");
         }
-        if keys.contains("login_editor")
-            && !old.login_editor.is_empty_draft()
-            && merged.login_editor.is_empty_draft()
-        {
-            losses.insert("sessionManager.batch.remove_login");
+        if keys.contains("login_editor") && !old.login_editor.is_empty_draft() {
+            // Mixed plans start from a blank editor, so only compare their lengths.
+            // For shared plans count surviving originals, including duplicate steps.
+            let steps = &merged.login_editor.steps;
+            let retained = if self.mixed.contains("login_editor") {
+                steps.len()
+            } else {
+                steps.iter().filter(|step| step.batch_original).count()
+            };
+            if merged.login_editor.is_empty_draft() || retained < old.login_editor.steps.len() {
+                losses.insert("sessionManager.batch.remove_login");
+            }
         }
         if removed_hop(&old.proxy_hops, &merged.proxy_hops)
             || removed_hop(
@@ -1413,6 +1449,89 @@ mod tests {
     }
 
     #[test]
+    fn batch_edit_ble_detects_retargeting_but_rebases_metadata_on_the_latest_device() {
+        use crate::form_state::NewConnectionSubmitAction;
+        use oxideterm_connections::BleProfile;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("catalog.json");
+        let profiles = ["a", "b"].map(|id| {
+            let mut row = BleProfile::new(id, "0000180d-0000-1000-8000-00805f9b34fb");
+            row.id = id.into();
+            row.device_name = Some(id.into());
+            row
+        });
+        let load = |profiles: &[BleProfile]| {
+            std::fs::write(
+                &path,
+                serde_json::json!({"connections":[], "ble_profiles":profiles}).to_string(),
+            )
+            .unwrap();
+            ConnectionStore::load_read_only(&path).unwrap()
+        };
+        let original = load(&profiles);
+        let targets = vec![Target::Ble("a".into()), Target::Ble("b".into())];
+        let i18n = I18n::default();
+        let mut draft = open(&original, targets.clone(), &i18n).unwrap();
+        draft.group = "Lab".into();
+        let merge = |draft: &Form, live: &ConnectionStore| {
+            draft.batch_edit.as_ref().unwrap().merge(
+                live,
+                &targets[1],
+                draft,
+                &draft.batch_changes(),
+                &mut Fields::new(),
+                &i18n,
+            )
+        };
+        for field in ["adapter", "address", "name", "platform", "service"] {
+            let mut changed = profiles.clone();
+            let row = &mut changed[1];
+            match field {
+                "adapter" => row.adapter_mac = Some("02:00:00:00:00:01".into()),
+                "address" => row.device_mac = Some("02:00:00:00:00:02".into()),
+                "name" => row.device_name = Some("new-device".into()),
+                "platform" => {
+                    row.platform_identifier = Some("978dc58e-42cf-4ed0-bc5a-da3aa608f40d".into())
+                }
+                _ => row.service_uuid = "0000180f-0000-1000-8000-00805f9b34fb".into(),
+            }
+            row.pre_connect_command = Some("echo ready".into());
+            let live = load(&changed);
+            let mut merged = merge(&draft, &live).unwrap().unwrap();
+            let (_, request) = crate::submission::prepare_ble_form(
+                &mut merged,
+                &live,
+                &i18n,
+                NewConnectionSubmitAction::Save,
+            )
+            .unwrap();
+            let request = request.unwrap();
+            let latest = &changed[1];
+            assert_eq!(request.group.as_deref(), Some("Lab"));
+            assert_eq!(request.pre_connect_command.as_deref(), Some("echo ready"));
+            assert_eq!(request.adapter_mac, latest.adapter_mac);
+            assert_eq!(request.device_mac, latest.device_mac);
+            assert_eq!(request.device_name, latest.device_name);
+            assert_eq!(request.platform_identifier, latest.platform_identifier);
+            assert_eq!(request.service_uuid, latest.service_uuid);
+
+            draft.assign("ble.selection");
+            assert_eq!(
+                merge(&draft, &live).unwrap_err().to_string(),
+                i18n.t("sessionManager.batch.conflict"),
+                "{field}"
+            );
+            draft.undo_batch("ble.selection");
+        }
+        // A missing live selection is a validation error, not a concurrent edit.
+        draft.assign("ble.selection");
+        assert_eq!(
+            merge(&draft, &original).unwrap_err().to_string(),
+            i18n.t("modals.new_connection.ble_open_failed")
+        );
+    }
+
+    #[test]
     fn batch_edit_selection_and_offline_ports_respect_target_identity() {
         let dir = tempfile::tempdir().unwrap();
         let mut store = ConnectionStore::load(dir.path().join("catalog.json")).unwrap();
@@ -1513,5 +1632,31 @@ mod tests {
             assert_eq!(row.serial_port_path, path);
             assert_eq!(row.serial_baud_rate, "57600");
         }
+        store
+            .upsert_serial_profile(SaveSerialProfileRequest {
+                id: Some("b".into()),
+                name: "backup".into(),
+                port_path: "/dev/tty-other-window".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        draft.serial_port_path = "/dev/tty-new".into();
+        let conflict = draft
+            .batch_edit
+            .as_ref()
+            .unwrap()
+            .merge(
+                &store,
+                &serial[1],
+                &draft,
+                &draft.batch_changes(),
+                &mut Fields::new(),
+                &i18n,
+            )
+            .unwrap_err();
+        assert_eq!(
+            conflict.to_string(),
+            i18n.t("sessionManager.batch.conflict")
+        );
     }
 }
