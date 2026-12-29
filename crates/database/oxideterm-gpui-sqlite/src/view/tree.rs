@@ -4,7 +4,12 @@
 use super::SqliteWorkbenchView;
 use crate::session::{InnerTabKind, SqliteTabSession};
 use gpui::{prelude::*, *};
-use oxideterm_gpui_ui::{ScrollableElement, icons::LucideIcon, surface};
+use oxideterm_gpui_ui::{
+    ScrollableElement,
+    icons::LucideIcon,
+    motion::{self, MotionDuration},
+    surface,
+};
 use oxideterm_i18n::I18n;
 use oxideterm_sqlite::SqliteObjectEntry;
 use oxideterm_theme::ThemeTokens;
@@ -455,7 +460,7 @@ impl SqliteWorkbenchView {
             }
         }
 
-        div()
+        let pane = div()
             .w(px(232.0))
             .flex_none()
             .min_h_0()
@@ -471,8 +476,15 @@ impl SqliteWorkbenchView {
                     .border_color(border)
                     .child(session.tree_filter_field.clone()),
             )
-            .child(list)
-            .into_any_element()
+            .child(list);
+
+        motion::slide_fade_in_x(
+            tokens,
+            ("sqlite-object-tree-pane", tab_id.0),
+            pane,
+            -14.0,
+            MotionDuration::Control,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]

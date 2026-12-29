@@ -7,7 +7,7 @@ use gpui::{prelude::*, *};
 use oxideterm_gpui_ui::{
     ScrollableElement,
     button::{ButtonTone, button},
-    surface,
+    motion, surface,
 };
 use oxideterm_i18n::I18n;
 use oxideterm_theme::ThemeTokens;
@@ -23,6 +23,7 @@ impl SqliteWorkbenchView {
         i18n: &I18n,
         mono_font: &SharedString,
         has_background: bool,
+        window: &mut Window,
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = tokens.ui;
@@ -254,7 +255,8 @@ impl SqliteWorkbenchView {
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .p(px(6.0))
+                .flex()
+                .flex_col()
                 .child(query.result_grid.clone())
                 .into_any_element(),
             QueryResultViewMode::Messages => {
@@ -331,19 +333,27 @@ impl SqliteWorkbenchView {
         if let Some(completion) = &query.completion
             && !completion.items.is_empty()
         {
-            let mut popup = div()
+            const EDITOR_TOP_PX: f32 = 36.0;
+            const EDITOR_HEIGHT_PX: f32 = 200.0;
+            const POPUP_WIDTH_PX: f32 = 300.0;
+            let (caret, viewport_size) = query.editor.read(cx).cursor_viewport_bounds(window);
+            let caret_x = f32::from(caret.origin.x).max(8.0);
+            let popup_left = match viewport_size {
+                Some(size) => {
+                    let max_left = (f32::from(size.width) - POPUP_WIDTH_PX - 8.0).max(8.0);
+                    caret_x.clamp(8.0, max_left)
+                }
+                None => caret_x,
+            };
+            let caret_bottom =
+                f32::from(caret.origin.y + caret.size.height).clamp(0.0, EDITOR_HEIGHT_PX);
+            let popup_top = EDITOR_TOP_PX + caret_bottom + 4.0;
+
+            let mut popup_list = div()
                 .id(("sqlite-comp-pop", inner_id))
-                .absolute()
-                .top(px(44.0))
-                .right(px(14.0))
-                .w(px(300.0))
+                .w_full()
                 .max_h(px(210.0))
                 .overflow_y_scrollbar()
-                .rounded(px(tokens.radii.md))
-                .border_1()
-                .border_color(border)
-                .bg(rgb(theme.bg_panel))
-                .shadow_lg()
                 .p(px(4.0))
                 .flex()
                 .flex_col()
@@ -358,7 +368,7 @@ impl SqliteWorkbenchView {
                     oxideterm_sqlite::SqlCompletionKind::Keyword => rgb(theme.text_muted),
                     oxideterm_sqlite::SqlCompletionKind::Function => rgb(theme.accent),
                 };
-                popup = popup.child(
+                popup_list = popup_list.child(
                     div()
                         .id(("sqlite-comp-item", (inner_id << 8) | idx as u64))
                         .px(px(6.0))
@@ -415,23 +425,33 @@ impl SqliteWorkbenchView {
                         }),
                 );
             }
-            root = root.child(popup);
-        }
-
-        if query.show_history && !session.query_history.is_empty() {
-            let mut list = div()
-                .id(("sqlite-history-pop", inner_id))
+            let popup = div()
                 .absolute()
-                .top(px(38.0))
-                .left(px(12.0))
-                .w(px(420.0))
-                .max_h(px(240.0))
-                .overflow_y_scrollbar()
+                .top(px(popup_top))
+                .left(px(popup_left))
+                .w(px(POPUP_WIDTH_PX))
                 .rounded(px(tokens.radii.md))
                 .border_1()
                 .border_color(border)
                 .bg(rgb(theme.bg_panel))
                 .shadow_lg()
+                .overflow_hidden()
+                .child(popup_list);
+            root = root.child(motion::popover_zoom_enter(
+                tokens,
+                ("sqlite-comp-pop-anim", inner_id),
+                popup,
+                -4.0,
+                point(0.0, 0.0),
+            ));
+        }
+
+        if query.show_history && !session.query_history.is_empty() {
+            let mut history_list = div()
+                .id(("sqlite-history-pop", inner_id))
+                .w_full()
+                .max_h(px(240.0))
+                .overflow_y_scrollbar()
                 .p(px(4.0))
                 .flex()
                 .flex_col()
@@ -440,7 +460,7 @@ impl SqliteWorkbenchView {
                 let load_entity = entity.clone();
                 let sql_clone = sql.clone();
                 let preview = sql.replace('\n', " ");
-                list = list.child(
+                history_list = history_list.child(
                     div()
                         .id(("sqlite-history-item", (inner_id << 8) | idx as u64))
                         .px(px(8.0))
@@ -464,7 +484,25 @@ impl SqliteWorkbenchView {
                         .child(preview),
                 );
             }
-            root = root.child(list);
+            let list = div()
+                .absolute()
+                .top(px(38.0))
+                .left(px(12.0))
+                .w(px(420.0))
+                .rounded(px(tokens.radii.md))
+                .border_1()
+                .border_color(border)
+                .bg(rgb(theme.bg_panel))
+                .shadow_lg()
+                .overflow_hidden()
+                .child(history_list);
+            root = root.child(motion::popover_zoom_enter(
+                tokens,
+                ("sqlite-history-pop-anim", inner_id),
+                list,
+                -4.0,
+                point(0.0, 0.0),
+            ));
         }
 
         root.into_any_element()

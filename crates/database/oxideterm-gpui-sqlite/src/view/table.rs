@@ -8,8 +8,10 @@ use oxideterm_gpui_ui::{
     ScrollableElement,
     button::{ButtonTone, button},
     icons::LucideIcon,
-    surface,
+    segmented_control, surface,
 };
+
+const SQLITE_TABLE_MODE_SELECTOR_ID: &str = "sqlite-table-mode-selector";
 use oxideterm_i18n::I18n;
 use oxideterm_sqlite::SqliteOpenMode;
 use oxideterm_theme::ThemeTokens;
@@ -58,6 +60,31 @@ impl SqliteWorkbenchView {
             && !table.is_view
             && table.structure.as_ref().is_some_and(|s| s.has_rowid);
 
+        let active_mode_index = usize::from(table.mode == TableViewMode::Structure);
+        let previous_mode_index = self
+            .user_motion
+            .previous_index_for(SQLITE_TABLE_MODE_SELECTOR_ID, active_mode_index)
+            .unwrap_or(active_mode_index)
+            .min(1);
+        let mode_transitioning = self
+            .user_motion
+            .is_active_for(SQLITE_TABLE_MODE_SELECTOR_ID, active_mode_index);
+        let mode_indicator = segmented_control::selection_indicator(
+            tokens,
+            SQLITE_TABLE_MODE_SELECTOR_ID,
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .w(relative(0.5))
+                .rounded(px(tokens.radii.xs))
+                .bg(rgb(theme.bg_card)),
+            previous_mode_index as f32 * 0.5,
+            active_mode_index as f32 * 0.5,
+            mode_transitioning,
+        );
+        let tokens_copy = *tokens;
+
         let mut toolbar = div()
             .h(px(38.0))
             .w_full()
@@ -76,81 +103,103 @@ impl SqliteWorkbenchView {
                     .border_1()
                     .border_color(border)
                     .bg(self.chrome_bg(tokens, has_background))
-                    .flex()
-                    .items_center()
-                    .gap(px(2.0))
+                    .overflow_hidden()
                     .child(
                         div()
-                            .id(("sqlite-mode-data", inner_id))
-                            .px(px(8.0))
-                            .py(px(2.0))
-                            .rounded(px(tokens.radii.xs))
-                            .cursor_pointer()
-                            .bg(if table.mode == TableViewMode::Data {
-                                rgb(theme.bg_card)
-                            } else {
-                                rgba(0x00000000).into()
-                            })
-                            .text_size(px(tokens.metrics.ui_text_xs))
-                            .font_weight(if table.mode == TableViewMode::Data {
-                                FontWeight::MEDIUM
-                            } else {
-                                FontWeight::NORMAL
-                            })
-                            .text_color(if table.mode == TableViewMode::Data {
-                                rgb(theme.text_heading)
-                            } else {
-                                rgb(theme.text_muted)
-                            })
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |_, _, _, cx| {
-                                    data_entity.update(cx, |s, cx| {
-                                        s.set_table_mode(tab_id, inner_id, TableViewMode::Data, cx);
-                                    });
-                                    cx.stop_propagation();
-                                }),
+                            .relative()
+                            .grid()
+                            .grid_cols(2)
+                            .child(mode_indicator)
+                            .child(
+                                div()
+                                    .id(("sqlite-mode-data", inner_id))
+                                    .relative()
+                                    .px(px(10.0))
+                                    .py(px(2.0))
+                                    .rounded(px(tokens.radii.xs))
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(tokens.metrics.ui_text_xs))
+                                    .font_weight(if table.mode == TableViewMode::Data {
+                                        FontWeight::MEDIUM
+                                    } else {
+                                        FontWeight::NORMAL
+                                    })
+                                    .text_color(if table.mode == TableViewMode::Data {
+                                        rgb(theme.text_heading)
+                                    } else {
+                                        rgb(theme.text_muted)
+                                    })
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.begin_segmented_transition(
+                                                SQLITE_TABLE_MODE_SELECTOR_ID,
+                                                active_mode_index,
+                                                0,
+                                                &tokens_copy,
+                                                cx,
+                                            );
+                                            data_entity.update(cx, |s, cx| {
+                                                s.set_table_mode(
+                                                    tab_id,
+                                                    inner_id,
+                                                    TableViewMode::Data,
+                                                    cx,
+                                                );
+                                            });
+                                            cx.stop_propagation();
+                                        }),
+                                    )
+                                    .child(i18n.t("sqlite.table.data")),
                             )
-                            .child(i18n.t("sqlite.table.data")),
-                    )
-                    .child(
-                        div()
-                            .id(("sqlite-mode-struct", inner_id))
-                            .px(px(8.0))
-                            .py(px(2.0))
-                            .rounded(px(tokens.radii.xs))
-                            .cursor_pointer()
-                            .bg(if table.mode == TableViewMode::Structure {
-                                rgb(theme.bg_card)
-                            } else {
-                                rgba(0x00000000).into()
-                            })
-                            .text_size(px(tokens.metrics.ui_text_xs))
-                            .font_weight(if table.mode == TableViewMode::Structure {
-                                FontWeight::MEDIUM
-                            } else {
-                                FontWeight::NORMAL
-                            })
-                            .text_color(if table.mode == TableViewMode::Structure {
-                                rgb(theme.text_heading)
-                            } else {
-                                rgb(theme.text_muted)
-                            })
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |_, _, _, cx| {
-                                    struct_entity.update(cx, |s, cx| {
-                                        s.set_table_mode(
-                                            tab_id,
-                                            inner_id,
-                                            TableViewMode::Structure,
-                                            cx,
-                                        );
-                                    });
-                                    cx.stop_propagation();
-                                }),
-                            )
-                            .child(i18n.t("sqlite.table.structure")),
+                            .child(
+                                div()
+                                    .id(("sqlite-mode-struct", inner_id))
+                                    .relative()
+                                    .px(px(10.0))
+                                    .py(px(2.0))
+                                    .rounded(px(tokens.radii.xs))
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(tokens.metrics.ui_text_xs))
+                                    .font_weight(if table.mode == TableViewMode::Structure {
+                                        FontWeight::MEDIUM
+                                    } else {
+                                        FontWeight::NORMAL
+                                    })
+                                    .text_color(if table.mode == TableViewMode::Structure {
+                                        rgb(theme.text_heading)
+                                    } else {
+                                        rgb(theme.text_muted)
+                                    })
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.begin_segmented_transition(
+                                                SQLITE_TABLE_MODE_SELECTOR_ID,
+                                                active_mode_index,
+                                                1,
+                                                &tokens_copy,
+                                                cx,
+                                            );
+                                            struct_entity.update(cx, |s, cx| {
+                                                s.set_table_mode(
+                                                    tab_id,
+                                                    inner_id,
+                                                    TableViewMode::Structure,
+                                                    cx,
+                                                );
+                                            });
+                                            cx.stop_propagation();
+                                        }),
+                                    )
+                                    .child(i18n.t("sqlite.table.structure")),
+                            ),
                     ),
             );
 
@@ -610,7 +659,8 @@ impl SqliteWorkbenchView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .p(px(6.0))
+                    .flex()
+                    .flex_col()
                     .child(table.data_grid.clone()),
             );
         } else {

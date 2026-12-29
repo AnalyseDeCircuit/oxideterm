@@ -1813,23 +1813,23 @@ impl SqliteWorkbenchEntity {
         cx: &mut Context<Self>,
     ) -> Entity<TextEditorView> {
         let tokens = self.env.tokens;
+        let has_background = self.env.has_background;
         let mono_font = self.env.mono_font.to_string();
         let labels = Self::editor_labels(&self.env.i18n);
         cx.new(|cx| {
             let mut editor = TextEditorView::new_verbatim(initial, &tokens, cx);
-            editor.set_presentation(EditorPresentation::Inline, cx);
+            editor.set_presentation(EditorPresentation::Document, cx);
+            editor.set_border_visible(false);
             editor.set_context_menu_labels(labels);
             editor.set_read_only(read_only);
-            if let Some(lang) = LanguageId::from_plugin_key("sql") {
-                editor.set_language(Some(lang), cx);
-            }
+            editor.set_language(Some(LanguageId::Sql), cx);
             editor.apply_runtime_settings(
                 &tokens,
                 mono_font,
                 tokens.metrics.markdown_body_font_size * tokens.metrics.markdown_code_font_scale,
                 1.5,
                 true,
-                false,
+                has_background,
                 cx,
             );
             editor

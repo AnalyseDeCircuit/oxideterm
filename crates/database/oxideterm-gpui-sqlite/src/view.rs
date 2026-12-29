@@ -10,7 +10,11 @@ mod tree;
 use crate::session::{InnerTabKind, SqliteTabSession};
 use crate::state::SqliteWorkbenchEntity;
 use gpui::{prelude::*, *};
-use oxideterm_gpui_ui::{icons::LucideIcon, surface};
+use oxideterm_gpui_ui::{
+    icons::LucideIcon,
+    motion::{self, MotionDuration, UserSegmentedControlMotionState},
+    surface,
+};
 use oxideterm_sqlite::{ExportFormat, SqliteOpenMode};
 use oxideterm_theme::ThemeTokens;
 use oxideterm_workspace::TabId;
@@ -18,6 +22,7 @@ use oxideterm_workspace::TabId;
 pub struct SqliteWorkbenchView {
     pub(crate) tab_id: TabId,
     pub(crate) entity: Entity<SqliteWorkbenchEntity>,
+    pub(crate) user_motion: UserSegmentedControlMotionState,
     _observer: Subscription,
 }
 
@@ -31,8 +36,41 @@ impl SqliteWorkbenchView {
         Self {
             tab_id,
             entity,
+            user_motion: UserSegmentedControlMotionState::default(),
             _observer: observer,
         }
+    }
+
+    pub(crate) fn begin_segmented_transition(
+        &mut self,
+        control_id: &'static str,
+        previous_index: usize,
+        target_index: usize,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) {
+        if previous_index == target_index {
+            return;
+        }
+        let Some(motion) = oxideterm_gpui_ui::segmented_control_motion(tokens) else {
+            self.user_motion.clear(control_id);
+            return;
+        };
+        let generation = self.user_motion.begin_with_previous_index(
+            control_id,
+            Some(previous_index),
+            target_index,
+            None,
+        );
+        cx.spawn(async move |weak, cx| {
+            cx.background_executor().timer(motion.duration).await;
+            let _ = weak.update(cx, |this, cx| {
+                if this.user_motion.finish(control_id, generation) {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn chrome_bg(&self, tokens: &ThemeTokens, has_background: bool) -> Hsla {
@@ -369,7 +407,7 @@ impl SqliteWorkbenchView {
 }
 
 impl Render for SqliteWorkbenchView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.entity.read(cx);
         let tokens = state.env.tokens;
         let i18n = state.env.i18n.clone();
@@ -400,8 +438,9 @@ impl Render for SqliteWorkbenchView {
             self.render_object_tree(session, &tokens, &i18n, &mono_font, has_background, cx)
         });
         let tab_strip = self.render_inner_tab_strip(session, &tokens, has_background, cx);
+        let active_inner_id = session.active_inner_tab.unwrap_or(0);
         let active_body = if let Some(inner) = session.active_tab() {
-            match &inner.kind {
+            let content = match &inner.kind {
                 InnerTabKind::Table(table) => self.render_table_tab(
                     inner.id,
                     table,
@@ -420,9 +459,22 @@ impl Render for SqliteWorkbenchView {
                     &i18n,
                     &mono_font,
                     has_background,
+                    window,
                     cx,
                 ),
-            }
+            };
+            motion::fade_in(
+                &tokens,
+                ("sqlite-inner-tab-body", active_inner_id),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(content),
+                MotionDuration::Micro,
+            )
         } else {
             div().flex_1().into_any_element()
         };

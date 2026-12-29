@@ -8,7 +8,7 @@ use oxideterm_gpui_ui::{
     StatusPillOptions, StatusTone,
     button::{ButtonTone, button},
     icons::LucideIcon,
-    status_pill, surface,
+    motion, status_pill, surface,
 };
 use oxideterm_i18n::I18n;
 use oxideterm_sqlite::SqliteOpenMode;
@@ -38,6 +38,9 @@ impl SqliteWorkbenchView {
     ) -> AnyElement {
         let theme = tokens.ui;
         let border = surface::control_border_color(tokens);
+        let seam = oxideterm_gpui_ui::chrome_seam_color(tokens, false);
+        let hover_bg = surface::control_soft_hover_color(tokens);
+        let tokens_copy = *tokens;
         let tab_id = self.tab_id;
         let entity = self.entity.clone();
 
@@ -57,11 +60,14 @@ impl SqliteWorkbenchView {
             .pragma
             .as_ref()
             .map(|p| format_file_size(p.file_size_bytes));
-        let journal = session
-            .pragma
-            .as_ref()
-            .map(|p| p.journal_mode.to_ascii_uppercase());
         let is_ro = session.mode() == SqliteOpenMode::ReadOnly;
+
+        let divider = || div().w(px(1.0)).h(px(14.0)).flex_none().bg(seam);
+
+        let library_tip = i18n.t("sqlite.library.button");
+        let refresh_tip = i18n.t("fileManager.refresh");
+        let pragma_tip = i18n.t("sqlite.pragma.title");
+        let inspector_tip = i18n.t("sqlite.inspector.title");
 
         div()
             .h(px(40.0))
@@ -81,22 +87,23 @@ impl SqliteWorkbenchView {
                     .flex_1()
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap(px(6.0))
                     .child(
                         div()
                             .id(("sqlite-toggle-tree", tab_id.0))
                             .size(px(26.0))
+                            .flex_none()
                             .rounded(px(tokens.radii.sm))
                             .flex()
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
                             .bg(if session.tree_visible {
-                                rgb(theme.bg_hover)
+                                hover_bg
                             } else {
                                 rgba(0x00000000).into()
                             })
-                            .hover(|s| s.bg(rgb(theme.bg_hover)))
+                            .hover(move |s| s.bg(hover_bg))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |_, _, _, cx| {
@@ -107,75 +114,83 @@ impl SqliteWorkbenchView {
                             )
                             .child(
                                 svg()
-                                    .path(LucideIcon::PanelLeft.path())
+                                    .path(if session.tree_visible {
+                                        LucideIcon::PanelLeftClose.path()
+                                    } else {
+                                        LucideIcon::PanelLeft.path()
+                                    })
                                     .size(px(14.0))
-                                    .text_color(rgb(theme.text_muted)),
+                                    .text_color(if session.tree_visible {
+                                        rgb(theme.accent)
+                                    } else {
+                                        rgb(theme.text_muted)
+                                    }),
                             ),
                     )
                     .child(
-                        svg()
-                            .path(LucideIcon::Database.path())
-                            .size(px(15.0))
-                            .flex_none()
-                            .text_color(rgb(theme.accent)),
-                    )
-                    .child(
                         div()
+                            .id(("sqlite-library-btn", tab_id.0))
+                            .h(px(26.0))
+                            .px(px(7.0))
                             .flex_none()
-                            .text_size(px(tokens.metrics.ui_text_sm))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(theme.text_heading))
-                            .child(session.display_name.clone()),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .truncate()
-                            .font_family(mono_font.clone())
-                            .text_size(px(tokens.metrics.ui_text_2xs))
-                            .text_color(rgb(theme.text_muted))
-                            .child(if let Some(size) = size_display {
-                                format!("{path_display} · {size}")
+                            .rounded(px(tokens.radii.sm))
+                            .bg(if session.library_popover_open {
+                                hover_bg
                             } else {
-                                path_display
-                            }),
+                                rgba(0x00000000).into()
+                            })
+                            .hover(move |s| s.bg(hover_bg))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .tooltip(move |_window, cx| {
+                                oxideterm_gpui_ui::tooltip::tooltip_view(
+                                    tokens_copy,
+                                    library_tip.clone(),
+                                    None,
+                                    cx,
+                                )
+                            })
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |_, _, _, cx| {
+                                    library_entity
+                                        .update(cx, |s, cx| s.toggle_library_popover(tab_id, cx));
+                                    cx.stop_propagation();
+                                }),
+                            )
+                            .child(
+                                svg()
+                                    .path(LucideIcon::Database.path())
+                                    .size(px(14.0))
+                                    .flex_none()
+                                    .text_color(rgb(theme.accent)),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(tokens.metrics.ui_text_sm))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(theme.text_heading))
+                                    .child(session.display_name.clone()),
+                            )
+                            .child(
+                                svg()
+                                    .path(LucideIcon::ChevronDown.path())
+                                    .size(px(11.0))
+                                    .flex_none()
+                                    .text_color(rgb(theme.text_muted)),
+                            ),
                     )
-                    .when_some(session.remote_source_label.clone(), |row, remote_label| {
-                        row.child(status_pill(
-                            tokens,
-                            remote_label,
-                            StatusPillOptions::new(StatusTone::Info).compact(),
-                        ))
-                    })
-                    .when_some(journal, |row, mode| {
-                        row.child(status_pill(
-                            tokens,
-                            mode,
-                            StatusPillOptions::new(StatusTone::Neutral).compact(),
-                        ))
-                    }),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
                     .when(!is_remote, |row| {
                         row.child(
                             div()
                                 .id(("sqlite-pin-btn", tab_id.0))
-                                .size(px(26.0))
+                                .size(px(24.0))
+                                .flex_none()
                                 .rounded(px(tokens.radii.sm))
-                                .border_1()
-                                .border_color(if is_pinned {
-                                    rgb(theme.warning)
-                                } else {
-                                    border.into()
-                                })
-                                .bg(rgb(theme.bg_card))
-                                .hover(|s| s.bg(rgb(theme.bg_hover)))
+                                .hover(move |s| s.bg(hover_bg))
                                 .cursor_pointer()
                                 .flex()
                                 .items_center()
@@ -203,43 +218,33 @@ impl SqliteWorkbenchView {
                     })
                     .child(
                         div()
-                            .id(("sqlite-library-btn", tab_id.0))
-                            .h(px(26.0))
-                            .px(px(8.0))
-                            .rounded(px(tokens.radii.sm))
-                            .border_1()
-                            .border_color(if session.library_popover_open {
-                                rgb(theme.accent)
+                            .min_w_0()
+                            .flex_1()
+                            .pl(px(2.0))
+                            .truncate()
+                            .font_family(mono_font.clone())
+                            .text_size(px(tokens.metrics.ui_text_2xs))
+                            .text_color(rgb(theme.text_muted))
+                            .child(if let Some(size) = size_display {
+                                format!("{path_display} · {size}")
                             } else {
-                                border.into()
-                            })
-                            .bg(rgb(theme.bg_card))
-                            .hover(|s| s.bg(rgb(theme.bg_hover)))
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.0))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |_, _, _, cx| {
-                                    library_entity
-                                        .update(cx, |s, cx| s.toggle_library_popover(tab_id, cx));
-                                    cx.stop_propagation();
-                                }),
-                            )
-                            .child(
-                                svg()
-                                    .path(LucideIcon::FolderOpen.path())
-                                    .size(px(12.0))
-                                    .text_color(rgb(theme.text_muted)),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(tokens.metrics.ui_text_xs))
-                                    .text_color(rgb(theme.text))
-                                    .child(i18n.t("sqlite.library.button")),
-                            ),
+                                path_display
+                            }),
                     )
+                    .when_some(session.remote_source_label.clone(), |row, remote_label| {
+                        row.child(status_pill(
+                            tokens,
+                            remote_label,
+                            StatusPillOptions::new(StatusTone::Info).compact(),
+                        ))
+                    }),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
                     .child(
                         div()
                             .id(("sqlite-ro-toggle", tab_id.0))
@@ -247,9 +252,23 @@ impl SqliteWorkbenchView {
                             .px(px(8.0))
                             .rounded(px(tokens.radii.sm))
                             .border_1()
-                            .border_color(border)
-                            .bg(rgb(theme.bg_card))
-                            .hover(|s| s.bg(rgb(theme.bg_hover)))
+                            .border_color(if is_ro {
+                                rgba((theme.warning << 8) | 0x38)
+                            } else {
+                                rgba((theme.success << 8) | 0x38)
+                            })
+                            .bg(if is_ro {
+                                rgba((theme.warning << 8) | 0x16)
+                            } else {
+                                rgba((theme.success << 8) | 0x16)
+                            })
+                            .hover(move |s| {
+                                s.bg(if is_ro {
+                                    rgba((theme.warning << 8) | 0x26)
+                                } else {
+                                    rgba((theme.success << 8) | 0x26)
+                                })
+                            })
                             .cursor_pointer()
                             .flex()
                             .items_center()
@@ -268,7 +287,7 @@ impl SqliteWorkbenchView {
                                     } else {
                                         LucideIcon::Pencil.path()
                                     })
-                                    .size(px(12.0))
+                                    .size(px(11.5))
                                     .text_color(if is_ro {
                                         rgb(theme.warning)
                                     } else {
@@ -308,19 +327,25 @@ impl SqliteWorkbenchView {
                             }),
                         ),
                     )
+                    .child(divider())
                     .child(
                         div()
                             .id(("sqlite-refresh", tab_id.0))
                             .size(px(26.0))
                             .rounded(px(tokens.radii.sm))
-                            .border_1()
-                            .border_color(border)
-                            .bg(rgb(theme.bg_card))
-                            .hover(|s| s.bg(rgb(theme.bg_hover)))
+                            .hover(move |s| s.bg(hover_bg))
                             .cursor_pointer()
                             .flex()
                             .items_center()
                             .justify_center()
+                            .tooltip(move |_window, cx| {
+                                oxideterm_gpui_ui::tooltip::tooltip_view(
+                                    tokens_copy,
+                                    refresh_tip.clone(),
+                                    None,
+                                    cx,
+                                )
+                            })
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |_, _, _, cx| {
@@ -331,28 +356,33 @@ impl SqliteWorkbenchView {
                             .child(
                                 svg()
                                     .path(LucideIcon::RefreshCw.path())
-                                    .size(px(13.0))
+                                    .size(px(13.5))
                                     .text_color(rgb(theme.text_muted)),
                             ),
                     )
                     .child(
                         div()
                             .id(("sqlite-pragma", tab_id.0))
-                            .h(px(26.0))
-                            .px(px(8.0))
+                            .size(px(26.0))
                             .rounded(px(tokens.radii.sm))
-                            .border_1()
-                            .border_color(if session.pragma_popover_open {
-                                rgb(theme.accent)
+                            .bg(if session.pragma_popover_open {
+                                hover_bg
                             } else {
-                                border.into()
+                                rgba(0x00000000).into()
                             })
-                            .bg(rgb(theme.bg_card))
-                            .hover(|s| s.bg(rgb(theme.bg_hover)))
+                            .hover(move |s| s.bg(hover_bg))
                             .cursor_pointer()
                             .flex()
                             .items_center()
-                            .gap(px(4.0))
+                            .justify_center()
+                            .tooltip(move |_window, cx| {
+                                oxideterm_gpui_ui::tooltip::tooltip_view(
+                                    tokens_copy,
+                                    pragma_tip.clone(),
+                                    None,
+                                    cx,
+                                )
+                            })
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |_, _, _, cx| {
@@ -364,37 +394,38 @@ impl SqliteWorkbenchView {
                             .child(
                                 svg()
                                     .path(LucideIcon::Info.path())
-                                    .size(px(12.0))
-                                    .text_color(rgb(theme.text_muted)),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(tokens.metrics.ui_text_xs))
-                                    .text_color(rgb(theme.text))
-                                    .child("PRAGMA"),
+                                    .size(px(13.5))
+                                    .text_color(if session.pragma_popover_open {
+                                        rgb(theme.accent)
+                                    } else {
+                                        rgb(theme.text_muted)
+                                    }),
                             ),
                     )
+                    .child(divider())
                     .child(
                         div()
                             .id(("sqlite-inspector-btn", tab_id.0))
                             .size(px(26.0))
                             .rounded(px(tokens.radii.sm))
-                            .border_1()
-                            .border_color(if session.inspector_open {
-                                rgb(theme.accent)
-                            } else {
-                                border.into()
-                            })
                             .bg(if session.inspector_open {
-                                rgb(theme.bg_hover)
+                                hover_bg
                             } else {
-                                rgb(theme.bg_card)
+                                rgba(0x00000000).into()
                             })
-                            .hover(|s| s.bg(rgb(theme.bg_hover)))
+                            .hover(move |s| s.bg(hover_bg))
                             .cursor_pointer()
                             .flex()
                             .items_center()
                             .justify_center()
+                            .tooltip(move |_window, cx| {
+                                oxideterm_gpui_ui::tooltip::tooltip_view(
+                                    tokens_copy,
+                                    inspector_tip.clone(),
+                                    None,
+                                    cx,
+                                )
+                            })
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |_, _, _, cx| {
@@ -405,7 +436,11 @@ impl SqliteWorkbenchView {
                             )
                             .child(
                                 svg()
-                                    .path(LucideIcon::PanelRight.path())
+                                    .path(if session.inspector_open {
+                                        LucideIcon::PanelRightClose.path()
+                                    } else {
+                                        LucideIcon::PanelRight.path()
+                                    })
                                     .size(px(14.0))
                                     .text_color(if session.inspector_open {
                                         rgb(theme.accent)
@@ -456,7 +491,7 @@ impl SqliteWorkbenchView {
         let mut card = div()
             .absolute()
             .top(px(44.0))
-            .right(px(12.0))
+            .right(px(42.0))
             .w(px(300.0))
             .p(px(12.0))
             .rounded(px(tokens.radii.md))
@@ -594,7 +629,13 @@ impl SqliteWorkbenchView {
             );
         }
 
-        card.into_any_element()
+        motion::popover_zoom_enter(
+            tokens,
+            ("sqlite-pragma-popover", tab_id.0),
+            card,
+            -6.0,
+            point(0.92, 0.0),
+        )
     }
 
     pub(super) fn render_library_popover(
@@ -616,7 +657,7 @@ impl SqliteWorkbenchView {
         let mut card = div()
             .absolute()
             .top(px(44.0))
-            .right(px(12.0))
+            .left(px(42.0))
             .w(px(340.0))
             .max_h(px(380.0))
             .p(px(12.0))
@@ -859,6 +900,12 @@ impl SqliteWorkbenchView {
             card = card.child(list);
         }
 
-        card.into_any_element()
+        motion::popover_zoom_enter(
+            tokens,
+            ("sqlite-library-popover", tab_id.0),
+            card,
+            -6.0,
+            point(0.12, 0.0),
+        )
     }
 }

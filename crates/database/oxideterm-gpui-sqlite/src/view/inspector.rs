@@ -8,8 +8,11 @@ use oxideterm_gpui_ui::{
     ScrollableElement, StatusPillOptions, StatusTone,
     button::{ButtonTone, button},
     icons::LucideIcon,
-    status_pill, surface,
+    motion::{self, MotionDuration},
+    segmented_control, status_pill, surface,
 };
+
+const SQLITE_INSPECTOR_FMT_SELECTOR_ID: &str = "sqlite-inspector-format-selector";
 use oxideterm_i18n::I18n;
 use oxideterm_sqlite::{format_value_hex, format_value_pretty_json};
 use oxideterm_theme::ThemeTokens;
@@ -44,7 +47,7 @@ impl SqliteWorkbenchView {
             .flex_col();
 
         let Some(sel) = &session.selected_cell else {
-            return pane
+            let empty = pane
                 .child(
                     div()
                         .h(px(34.0))
@@ -97,8 +100,14 @@ impl SqliteWorkbenchView {
                         .text_size(px(tokens.metrics.ui_text_xs))
                         .text_color(rgb(theme.text_muted))
                         .child(i18n.t("sqlite.inspector.empty")),
-                )
-                .into_any_element();
+                );
+            return motion::slide_fade_in_x(
+                tokens,
+                ("sqlite-inspector-pane", tab_id.0),
+                empty,
+                14.0,
+                MotionDuration::Control,
+            );
         };
 
         let formatted = match session.inspector_format {
@@ -166,34 +175,57 @@ impl SqliteWorkbenchView {
                 ),
         );
 
-        let mut format_group = div()
-            .p(px(2.0))
-            .rounded(px(tokens.radii.sm))
-            .border_1()
-            .border_color(border)
-            .bg(self.canvas_bg(tokens, has_background))
-            .flex()
-            .items_center()
-            .gap(px(2.0));
-        for (label, fmt) in [
+        let active_fmt_index = match session.inspector_format {
+            InspectorFormat::Pretty => 0usize,
+            InspectorFormat::Raw => 1,
+            InspectorFormat::Hex => 2,
+        };
+        let previous_fmt_index = self
+            .user_motion
+            .previous_index_for(SQLITE_INSPECTOR_FMT_SELECTOR_ID, active_fmt_index)
+            .unwrap_or(active_fmt_index)
+            .min(2);
+        let fmt_transitioning = self
+            .user_motion
+            .is_active_for(SQLITE_INSPECTOR_FMT_SELECTOR_ID, active_fmt_index);
+        let fmt_item_width = 1.0_f32 / 3.0_f32;
+        let fmt_indicator = segmented_control::selection_indicator(
+            tokens,
+            SQLITE_INSPECTOR_FMT_SELECTOR_ID,
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .w(relative(fmt_item_width))
+                .rounded(px(tokens.radii.xs))
+                .bg(rgb(theme.bg_card)),
+            previous_fmt_index as f32 * fmt_item_width,
+            active_fmt_index as f32 * fmt_item_width,
+            fmt_transitioning,
+        );
+        let mut fmt_track = div().relative().grid().grid_cols(3).child(fmt_indicator);
+        for (idx, (label, fmt)) in [
             ("Pretty", InspectorFormat::Pretty),
             ("Raw", InspectorFormat::Raw),
             ("Hex", InspectorFormat::Hex),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let active = session.inspector_format == fmt;
             let fmt_entity = entity.clone();
-            format_group = format_group.child(
+            let tokens_copy = *tokens;
+            fmt_track = fmt_track.child(
                 div()
                     .id(("sqlite-insp-fmt", (tab_id.0 << 3) | fmt as u64))
-                    .px(px(7.0))
+                    .relative()
+                    .px(px(8.0))
                     .py(px(2.0))
                     .rounded(px(tokens.radii.xs))
                     .cursor_pointer()
-                    .bg(if active {
-                        rgb(theme.bg_card)
-                    } else {
-                        rgba(0x00000000).into()
-                    })
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .text_size(px(tokens.metrics.ui_text_2xs))
                     .font_weight(if active {
                         FontWeight::MEDIUM
@@ -207,7 +239,14 @@ impl SqliteWorkbenchView {
                     })
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |_, _, _, cx| {
+                        cx.listener(move |this, _, _, cx| {
+                            this.begin_segmented_transition(
+                                SQLITE_INSPECTOR_FMT_SELECTOR_ID,
+                                active_fmt_index,
+                                idx,
+                                &tokens_copy,
+                                cx,
+                            );
                             fmt_entity.update(cx, |s, cx| s.set_inspector_format(tab_id, fmt, cx));
                             cx.stop_propagation();
                         }),
@@ -215,6 +254,14 @@ impl SqliteWorkbenchView {
                     .child(label),
             );
         }
+        let format_group = div()
+            .p(px(2.0))
+            .rounded(px(tokens.radii.sm))
+            .border_1()
+            .border_color(border)
+            .bg(self.canvas_bg(tokens, has_background))
+            .overflow_hidden()
+            .child(fmt_track);
 
         pane = pane.child(
             div()
@@ -314,7 +361,7 @@ impl SqliteWorkbenchView {
             );
         }
 
-        pane.child(
+        let pane = pane.child(
             div()
                 .h(px(24.0))
                 .px(px(10.0))
@@ -328,7 +375,13 @@ impl SqliteWorkbenchView {
                 .text_color(rgb(theme.text_muted))
                 .child(format!("Row {}", sel.row_index + 1))
                 .child(format!("{} B", sel.value.byte_len())),
+        );
+        motion::slide_fade_in_x(
+            tokens,
+            ("sqlite-inspector-pane", tab_id.0),
+            pane,
+            14.0,
+            MotionDuration::Control,
         )
-        .into_any_element()
     }
 }

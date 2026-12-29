@@ -863,6 +863,29 @@ impl TextEditorView {
         self.metrics.line_height
     }
 
+    /// Returns the primary caret rectangle relative to the editor viewport's
+    /// top-left corner along with the measured viewport size, for anchoring
+    /// popovers such as SQL completion directly under the typing caret.
+    pub fn cursor_viewport_bounds(
+        &self,
+        window: &mut Window,
+    ) -> (Bounds<Pixels>, Option<gpui::Size<Pixels>>) {
+        let origin = self
+            .content_bounds
+            .map(|bounds| bounds.origin)
+            .unwrap_or_default();
+        let size = self.content_bounds.map(|bounds| bounds.size);
+        let abs =
+            self.bounds_for_byte_offset(self.cursor.selection().head, Bounds::default(), window);
+        (
+            Bounds {
+                origin: abs.origin - origin,
+                size: abs.size,
+            },
+            size,
+        )
+    }
+
     pub fn set_placeholder(&mut self, placeholder: Option<String>, cx: &mut Context<Self>) {
         if self.settings.placeholder == placeholder {
             return;

@@ -16,7 +16,6 @@ const RESIZE_HANDLE_WIDTH: f32 = 8.0;
 const HORIZONTAL_SCROLLBAR_HEIGHT: f32 = 10.0;
 const HORIZONTAL_SCROLLBAR_THUMB_MIN_WIDTH: f32 = 36.0;
 const FOOTER_HEIGHT: f32 = 28.0;
-const DEFAULT_GRID_HEIGHT: f32 = 340.0;
 
 /// Host-supplied localized readouts; `selected` accepts a `{{count}}` placeholder.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1022,12 +1021,13 @@ impl Render for DataGridView {
                 .child(Scrollbar::for_list(&state.list_state))
         };
 
-        let radius = if modern {
-            tokens.radii.lg
+        let embedded = self.height.is_some();
+        let radius = if embedded { tokens.radii.sm } else { 0.0 };
+        let surface_bg = if embedded {
+            if modern { ui.bg_card } else { ui.bg_panel }
         } else {
-            tokens.radii.md
+            ui.bg
         };
-        let surface_bg = if modern { ui.bg_card } else { ui.bg_panel };
 
         div()
             .id("data-grid")
@@ -1038,14 +1038,19 @@ impl Render for DataGridView {
             .w_full()
             .min_w_0()
             .overflow_hidden()
-            .h(px(self
-                .height
-                .unwrap_or(DEFAULT_GRID_HEIGHT)
-                .clamp(96.0, 1600.0)))
-            .rounded(px(radius))
-            .when(radius > 0.0, |el| el.clip_rounded())
-            .border_1()
-            .border_color(surface::control_border_color(&tokens))
+            .map(|el| {
+                if let Some(height) = self.height {
+                    el.h(px(height.clamp(96.0, 1600.0)))
+                } else {
+                    el.flex_1().h_full().min_h_0()
+                }
+            })
+            .when(embedded, |el| {
+                el.rounded(px(radius))
+                    .when(radius > 0.0, |el| el.clip_rounded())
+                    .border_1()
+                    .border_color(surface::control_border_color(&tokens))
+            })
             .bg(rgb(surface_bg))
             .text_size(px(tokens.metrics.ui_text_xs))
             .text_color(rgb(ui.text))

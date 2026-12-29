@@ -21,6 +21,22 @@ fn resolve_editor_language(language: Option<&str>) -> Option<LanguageId> {
         return None;
     }
     let normalized = raw.to_ascii_lowercase();
+    let ext = match normalized.as_str() {
+        "javascript" => "js",
+        "typescript" => "ts",
+        "python" => "py",
+        "shell" => "sh",
+        "rust" => "rs",
+        "ruby" => "rb",
+        "csharp" | "c-sharp" => "cs",
+        "postgresql" | "postgres" | "mysql" | "sqlite" => "sql",
+        other => other,
+    };
+    // Resolve built-in tree-sitter languages (e.g. SQL, JSON, Python, Bash)
+    // before falling back to external plugin grammar keys.
+    if let Some(builtin) = LanguageId::from_path(format!("file.{ext}")) {
+        return Some(builtin);
+    }
     let key = match normalized.as_str() {
         "js" => "javascript",
         "ts" => "typescript",
