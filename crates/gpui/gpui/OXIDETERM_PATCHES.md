@@ -497,6 +497,23 @@ actual pixels for fills, rounded clips, images, sharp and blurred shadows, and
 equal- and unequal-width borders. Settings persistence, the selector, and its
 11 localized labels remain product-owned rather than framework APIs.
 
+### Non-quad batch depth with equal-depth comparison
+
+`crates/gpui/gpui_wgpu/src/wgpu_renderer.rs` uses `CompareFunction::GreaterEqual`
+so isolated filter groups rendered with `depth_scale == 0` still draw at the cleared
+depth. Under that comparison, non-`Quads` batches must use
+`quad_depth(quad_cursor - 1, depth_scale)` (or `0.0` when no earlier quad exists)
+instead of `quad_depth(quad_cursor, depth_scale)`: using the next quad's depth makes
+earlier shadows, paths, and text sprites equal in depth to later opaque quads and
+composite over them, and also makes a shadow equal in depth to the first quad at
+its own order and composite over its own opaque background. The previous quad's
+equal depth still passes over same-order quads under `GreaterEqual`. Keep this
+depth rule paired with `GreaterEqual`; restoring strict `Greater` requires restoring
+the original non-quad depth. The headless WGPU tests
+`shadows_stay_behind_opaque_quads_at_the_same_draw_order` and
+`non_quad_batches_respect_later_and_same_order_opaque_quads` cover shadow occlusion
+and non-quad bleed-through respectively.
+
 ### Transparent border-only quad overdraw
 
 `crates/gpui/gpui/src/window.rs` limits transparent, border-only quads to four clipped
