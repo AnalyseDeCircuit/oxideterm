@@ -231,7 +231,7 @@ impl SqliteWorkbenchView {
             .child(div().h(px(1.0)).my(px(3.0)).bg(hairline))
             .child(item(
                 "sqlite-tool-schema-diff",
-                LucideIcon::FileCode,
+                LucideIcon::GitCompareArrows,
                 i18n.t("sqlite.tools.schema_diff"),
                 Box::new(move |s, cx| {
                     s.open_compare_modal(tab_id, CompareModalMode::SchemaDiff, cx)
@@ -239,7 +239,7 @@ impl SqliteWorkbenchView {
             ))
             .child(item(
                 "sqlite-tool-data-cmp",
-                LucideIcon::Table,
+                LucideIcon::TableProperties,
                 i18n.t("sqlite.tools.data_compare"),
                 Box::new(move |s, cx| {
                     s.open_compare_modal(tab_id, CompareModalMode::DataCompare, cx)
@@ -247,7 +247,7 @@ impl SqliteWorkbenchView {
             ))
             .child(item(
                 "sqlite-tool-transfer",
-                LucideIcon::Download,
+                LucideIcon::ArrowLeftRight,
                 i18n.t("sqlite.tools.transfer"),
                 Box::new(move |s, cx| s.open_compare_modal(tab_id, CompareModalMode::Transfer, cx)),
             ))

@@ -386,7 +386,7 @@ impl SqliteWorkbenchView {
                                                         .path(if is_ro {
                                                             LucideIcon::Lock.path()
                                                         } else {
-                                                            LucideIcon::Pencil.path()
+                                                            LucideIcon::LockOpen.path()
                                                         })
                                                         .size(px(11.5))
                                                         .text_color(if is_ro {
@@ -530,7 +530,7 @@ impl SqliteWorkbenchView {
                                                 )
                                                 .child(
                                                     svg()
-                                                        .path(LucideIcon::Upload.path())
+                                                        .path(LucideIcon::FileUp.path())
                                                         .size(px(13.5))
                                                         .text_color(rgb(theme.text_muted)),
                                                 ),
@@ -710,7 +710,10 @@ impl SqliteWorkbenchView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = tokens.ui;
-        let border = surface::control_border_color(tokens);
+        let seam = surface::hairline_divider_color(tokens, false);
+        let control_border = surface::control_border_color(tokens);
+        let hover_bg = surface::control_soft_hover_color(tokens);
+        let is_light = theme.is_light();
         let tab_id = self.tab_id;
         let entity = self.entity.clone();
         let integrity_entity = entity.clone();
@@ -718,48 +721,49 @@ impl SqliteWorkbenchView {
         let analyze_entity = entity.clone();
         let close_entity = entity.clone();
 
-        let rows: Vec<(&str, String)> = if let Some(p) = &session.pragma {
-            vec![
-                ("SQLite", p.sqlite_version.clone()),
-                ("journal_mode", p.journal_mode.clone()),
-                (
-                    "foreign_keys",
-                    if p.foreign_keys { "ON" } else { "OFF" }.to_string(),
-                ),
-                ("page_size", format!("{} B", p.page_size)),
-                ("page_count", p.page_count.to_string()),
-                ("encoding", p.encoding.clone()),
-                ("busy_timeout", format!("{} ms", p.busy_timeout_ms)),
-                ("schema_version", p.schema_version.to_string()),
-            ]
-        } else {
-            Vec::new()
-        };
+        let busy = session.busy.is_some();
+        let can_write = !busy
+            && session.mode() == SqliteOpenMode::ReadWrite
+            && session.remote_source_label.is_none()
+            && !session.transaction
+            && !session.pending();
 
         let mut card = popover_surface(tokens)
             .absolute()
             .top(px(44.0))
             .right(px(42.0))
-            .w(px(300.0))
+            .w(px(320.0))
             .p(px(12.0))
             .flex()
             .flex_col()
-            .gap(px(8.0));
+            .gap(px(10.0));
 
         card = card.child(
             div()
-                .pb(px(6.0))
+                .pb(px(8.0))
                 .border_b_1()
-                .border_color(border)
+                .border_color(seam)
                 .flex()
                 .items_center()
                 .justify_between()
                 .child(
                     div()
-                        .text_size(px(tokens.metrics.ui_text_xs))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(theme.text_heading))
-                        .child(i18n.t("sqlite.pragma.title")),
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(
+                            svg()
+                                .path(LucideIcon::Info.path())
+                                .size(px(13.0))
+                                .text_color(rgb(theme.text_muted)),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(tokens.metrics.ui_text_xs))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(theme.text_heading))
+                                .child(i18n.t("sqlite.pragma.title")),
+                        ),
                 )
                 .child(
                     div()
@@ -770,7 +774,7 @@ impl SqliteWorkbenchView {
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .hover(|s| s.bg(rgb(theme.bg_hover)))
+                        .hover(move |s| s.bg(hover_bg))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |_, _, _, cx| {
@@ -788,85 +792,218 @@ impl SqliteWorkbenchView {
                 ),
         );
 
-        let mut grid = div().flex().flex_col().gap(px(4.0));
-        for (key, value) in rows {
-            grid = grid.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .text_size(px(tokens.metrics.ui_text_xs))
-                    .child(div().text_color(rgb(theme.text_muted)).child(key))
-                    .child(
-                        div()
-                            .font_family(mono_font.clone())
-                            .text_color(rgb(theme.text))
-                            .child(value),
-                    ),
-            );
+        let mut grid = div().flex().flex_col().gap(px(6.0));
+        if let Some(p) = &session.pragma {
+            let rows: Vec<(String, AnyElement)> = vec![
+                (
+                    "SQLite".to_string(),
+                    div()
+                        .font_family(mono_font.clone())
+                        .text_color(rgb(theme.text))
+                        .child(p.sqlite_version.clone())
+                        .into_any_element(),
+                ),
+                (
+                    i18n.t("sqlite.overview.journal_mode"),
+                    div()
+                        .px(px(6.0))
+                        .py(px(1.0))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(control_border)
+                        .font_family(mono_font.clone())
+                        .text_size(px(tokens.metrics.ui_text_2xs))
+                        .text_color(rgb(theme.text))
+                        .child(p.journal_mode.to_ascii_uppercase())
+                        .into_any_element(),
+                ),
+                (
+                    i18n.t("sqlite.overview.foreign_keys"),
+                    div()
+                        .px(px(6.0))
+                        .py(px(1.0))
+                        .rounded_full()
+                        .bg(surface::color_with_alpha(
+                            if p.foreign_keys {
+                                theme.success
+                            } else {
+                                theme.text_muted
+                            },
+                            if is_light { 0x16 } else { 0x22 },
+                        ))
+                        .font_family(mono_font.clone())
+                        .text_size(px(tokens.metrics.ui_text_2xs))
+                        .text_color(rgb(if p.foreign_keys {
+                            theme.success
+                        } else {
+                            theme.text_muted
+                        }))
+                        .child(if p.foreign_keys { "ON" } else { "OFF" })
+                        .into_any_element(),
+                ),
+                (
+                    i18n.t("sqlite.overview.page_size"),
+                    div()
+                        .font_family(mono_font.clone())
+                        .text_color(rgb(theme.text))
+                        .child(format!("{} B", p.page_size))
+                        .into_any_element(),
+                ),
+                (
+                    i18n.t("sqlite.overview.page_count"),
+                    div()
+                        .font_family(mono_font.clone())
+                        .text_color(rgb(theme.text))
+                        .child(p.page_count.to_string())
+                        .into_any_element(),
+                ),
+                (
+                    i18n.t("sqlite.overview.encoding"),
+                    div()
+                        .font_family(mono_font.clone())
+                        .text_color(rgb(theme.text))
+                        .child(p.encoding.clone())
+                        .into_any_element(),
+                ),
+                (
+                    i18n.t("sqlite.overview.busy_timeout"),
+                    div()
+                        .font_family(mono_font.clone())
+                        .text_color(rgb(theme.text))
+                        .child(format!("{} ms", p.busy_timeout_ms))
+                        .into_any_element(),
+                ),
+                (
+                    i18n.t("sqlite.overview.schema_version"),
+                    div()
+                        .font_family(mono_font.clone())
+                        .text_color(rgb(theme.text))
+                        .child(p.schema_version.to_string())
+                        .into_any_element(),
+                ),
+            ];
+            for (key, value) in rows {
+                grid = grid.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .text_size(px(tokens.metrics.ui_text_xs))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(rgb(theme.text_muted))
+                                .child(key),
+                        )
+                        .child(value),
+                );
+            }
         }
         card = card.child(grid);
 
+        let action_btn = |id: (&'static str, u64),
+                          icon: LucideIcon,
+                          label: String,
+                          enabled: bool,
+                          on_click: Box<dyn Fn(&mut Window, &mut App)>| {
+            div()
+                .id(id)
+                .flex_1()
+                .min_w_0()
+                .h(px(28.0))
+                .px(px(8.0))
+                .rounded(px(tokens.radii.sm))
+                .border_1()
+                .border_color(control_border)
+                .bg(surface::control_soft_fill_color(tokens))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(5.0))
+                .text_size(px(tokens.metrics.ui_text_2xs))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(theme.text))
+                .when(enabled, move |el| {
+                    el.cursor_pointer()
+                        .hover(move |s| s.bg(hover_bg))
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            on_click(window, cx);
+                            cx.stop_propagation();
+                        })
+                })
+                .when(!enabled, |el| el.opacity(0.4))
+                .child(
+                    svg()
+                        .path(icon.path())
+                        .size(px(12.0))
+                        .flex_none()
+                        .text_color(rgb(theme.text_muted)),
+                )
+                .child(div().min_w_0().truncate().child(label))
+        };
+
         card = card.child(
             div()
-                .pt(px(8.0))
+                .pt(px(10.0))
                 .border_t_1()
-                .border_color(border)
+                .border_color(seam)
                 .flex()
                 .items_center()
                 .gap(px(6.0))
-                .child(
-                    button(tokens, "Integrity".to_string(), ButtonTone::Secondary)
-                        .h(px(24.0))
-                        .px(px(8.0))
-                        .flex_1()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |_, _, _, cx| {
-                                integrity_entity
-                                    .update(cx, |s, cx| s.run_integrity_check(tab_id, cx));
-                                cx.stop_propagation();
-                            }),
-                        ),
-                )
-                .child(
-                    button(tokens, "VACUUM".to_string(), ButtonTone::Secondary)
-                        .h(px(24.0))
-                        .px(px(8.0))
-                        .flex_1()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |_, _, _, cx| {
-                                vacuum_entity.update(cx, |s, cx| s.run_vacuum(tab_id, cx));
-                                cx.stop_propagation();
-                            }),
-                        ),
-                )
-                .child(
-                    button(tokens, "ANALYZE".to_string(), ButtonTone::Secondary)
-                        .h(px(24.0))
-                        .px(px(8.0))
-                        .flex_1()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |_, _, _, cx| {
-                                analyze_entity.update(cx, |s, cx| s.run_analyze(tab_id, cx));
-                                cx.stop_propagation();
-                            }),
-                        ),
-                ),
+                .child(action_btn(
+                    ("sqlite-pragma-integrity", tab_id.0),
+                    LucideIcon::ShieldCheck,
+                    i18n.t("sqlite.overview.integrity_check"),
+                    !busy,
+                    Box::new(move |_, cx| {
+                        integrity_entity.update(cx, |s, cx| s.run_integrity_check(tab_id, cx));
+                    }),
+                ))
+                .child(action_btn(
+                    ("sqlite-pragma-vacuum", tab_id.0),
+                    LucideIcon::Sparkles,
+                    "VACUUM".to_string(),
+                    can_write,
+                    Box::new(move |_, cx| {
+                        vacuum_entity.update(cx, |s, cx| s.run_vacuum(tab_id, cx));
+                    }),
+                ))
+                .child(action_btn(
+                    ("sqlite-pragma-analyze", tab_id.0),
+                    LucideIcon::Gauge,
+                    "ANALYZE".to_string(),
+                    can_write,
+                    Box::new(move |_, cx| {
+                        analyze_entity.update(cx, |s, cx| s.run_analyze(tab_id, cx));
+                    }),
+                )),
         );
 
         if let Some((msg, is_error)) = &session.pragma_feedback {
+            let tone_color = if *is_error {
+                theme.error
+            } else {
+                theme.success
+            };
             card = card.child(
                 div()
+                    .px(px(8.0))
+                    .py(px(6.0))
+                    .rounded(px(tokens.radii.sm))
+                    .border_1()
+                    .border_color(surface::color_with_alpha(
+                        tone_color,
+                        if is_light { 0x33 } else { 0x44 },
+                    ))
+                    .bg(surface::color_with_alpha(
+                        tone_color,
+                        if is_light { 0x12 } else { 0x1C },
+                    ))
                     .font_family(mono_font.clone())
                     .text_size(px(tokens.metrics.ui_text_2xs))
-                    .text_color(if *is_error {
-                        rgb(theme.error)
-                    } else {
-                        rgb(theme.success)
-                    })
+                    .text_color(rgb(tone_color))
                     .child(msg.clone()),
             );
         }

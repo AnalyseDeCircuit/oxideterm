@@ -3612,6 +3612,7 @@ impl ConnectionFormView {
 
         let choices = DISTRO_ICONS
             .iter()
+            .chain(SERVICE_ICONS.iter())
             .map(|icon| (icon.id, icon.name, SessionIcon::Distro(icon)))
             .chain(
                 SESSION_ICON_CHOICES

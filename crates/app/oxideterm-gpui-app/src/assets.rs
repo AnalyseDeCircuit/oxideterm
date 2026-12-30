@@ -126,6 +126,57 @@ impl AssetSource for NativeAssets {
             "distro-icons/android.svg" => {
                 Some(include_bytes!("../resources/distro-icons/android.svg"))
             }
+            "service-icons/postgresql.svg" => {
+                Some(include_bytes!("../resources/service-icons/postgresql.svg"))
+            }
+            "service-icons/mysql.svg" => {
+                Some(include_bytes!("../resources/service-icons/mysql.svg"))
+            }
+            "service-icons/mariadb.svg" => {
+                Some(include_bytes!("../resources/service-icons/mariadb.svg"))
+            }
+            "service-icons/sqlite.svg" => {
+                Some(include_bytes!("../resources/service-icons/sqlite.svg"))
+            }
+            "service-icons/redis.svg" => {
+                Some(include_bytes!("../resources/service-icons/redis.svg"))
+            }
+            "service-icons/mongodb.svg" => {
+                Some(include_bytes!("../resources/service-icons/mongodb.svg"))
+            }
+            "service-icons/clickhouse.svg" => {
+                Some(include_bytes!("../resources/service-icons/clickhouse.svg"))
+            }
+            "service-icons/duckdb.svg" => {
+                Some(include_bytes!("../resources/service-icons/duckdb.svg"))
+            }
+            "service-icons/elasticsearch.svg" => Some(include_bytes!(
+                "../resources/service-icons/elasticsearch.svg"
+            )),
+            "service-icons/influxdb.svg" => {
+                Some(include_bytes!("../resources/service-icons/influxdb.svg"))
+            }
+            "service-icons/cassandra.svg" => {
+                Some(include_bytes!("../resources/service-icons/cassandra.svg"))
+            }
+            "service-icons/neo4j.svg" => {
+                Some(include_bytes!("../resources/service-icons/neo4j.svg"))
+            }
+            "service-icons/cockroachdb.svg" => {
+                Some(include_bytes!("../resources/service-icons/cockroachdb.svg"))
+            }
+            "service-icons/supabase.svg" => {
+                Some(include_bytes!("../resources/service-icons/supabase.svg"))
+            }
+            "service-icons/docker.svg" => {
+                Some(include_bytes!("../resources/service-icons/docker.svg"))
+            }
+            "service-icons/kubernetes.svg" => {
+                Some(include_bytes!("../resources/service-icons/kubernetes.svg"))
+            }
+            "service-icons/nginx.svg" => {
+                Some(include_bytes!("../resources/service-icons/nginx.svg"))
+            }
             _ => None,
         };
         if let Some(bytes) = distro {

@@ -167,7 +167,9 @@ impl SqliteWorkbenchEntity {
         }
         let s = self.sessions.get_mut(&id).unwrap();
         if s.mode != SqliteOpenMode::ReadWrite || s.remote_source_label.is_some() {
-            s.status_notice = Some((self.env.i18n.t("sqlite.work.readonly"), true));
+            let msg = self.env.i18n.t("sqlite.work.readonly");
+            s.status_notice = Some((msg.clone(), true));
+            s.pragma_feedback = Some((msg, true));
             cx.notify();
             return false;
         }
@@ -799,7 +801,7 @@ impl SqliteWorkbenchEntity {
         );
     }
     pub fn run_vacuum(&mut self, id: TabId, cx: &mut Context<Self>) {
-        if !self.maintenance_allowed(id, cx) {
+        if !self.write_allowed(id, cx) {
             return;
         }
         self.submit(
@@ -815,7 +817,7 @@ impl SqliteWorkbenchEntity {
         );
     }
     pub fn run_analyze(&mut self, id: TabId, cx: &mut Context<Self>) {
-        if !self.maintenance_allowed(id, cx) {
+        if !self.write_allowed(id, cx) {
             return;
         }
         self.submit(

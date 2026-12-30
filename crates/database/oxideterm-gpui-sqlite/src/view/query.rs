@@ -138,7 +138,7 @@ impl SqliteWorkbenchView {
                             toolbar_action(
                                 tokens,
                                 i18n.t("sqlite.query.format"),
-                                None,
+                                Some(LucideIcon::WandSparkles),
                                 true,
                                 false,
                             )
@@ -217,7 +217,7 @@ impl SqliteWorkbenchView {
                                 } else {
                                     i18n.t("sqlite.snippets.title")
                                 },
-                                None,
+                                Some(LucideIcon::Bookmark),
                                 true,
                                 session.snippets_open,
                             )
@@ -239,7 +239,7 @@ impl SqliteWorkbenchView {
                                         i18n.t("sqlite.query.history"),
                                         session.query_history.len()
                                     ),
-                                    None,
+                                    Some(LucideIcon::History),
                                     true,
                                     query.show_history,
                                 )

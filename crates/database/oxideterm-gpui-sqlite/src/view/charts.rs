@@ -972,6 +972,14 @@ impl SqliteWorkbenchView {
             let active = config.chart_type == *ct;
             let type_entity = entity.clone();
             let chart_type = *ct;
+            let type_icon = match chart_type {
+                ChartType::Bar | ChartType::HorizontalBar => LucideIcon::ChartColumn,
+                ChartType::Line => LucideIcon::ChartLine,
+                ChartType::Area => LucideIcon::ChartArea,
+                ChartType::Pie | ChartType::Donut => LucideIcon::ChartPie,
+                ChartType::Scatter => LucideIcon::ChartScatter,
+                ChartType::Funnel => LucideIcon::Funnel,
+            };
             type_grid = type_grid.child(
                 div()
                     .id(("sqlite-chart-type", (inner_id << 4) | (chart_type as u64)))
@@ -983,6 +991,7 @@ impl SqliteWorkbenchView {
                     .flex()
                     .items_center()
                     .justify_center()
+                    .gap(px(4.0))
                     .whitespace_nowrap()
                     .text_size(px(tokens.metrics.ui_text_2xs))
                     .font_weight(if active {
@@ -1009,6 +1018,17 @@ impl SqliteWorkbenchView {
                             });
                             cx.stop_propagation();
                         }),
+                    )
+                    .child(
+                        svg()
+                            .path(type_icon.path())
+                            .size(px(11.0))
+                            .flex_none()
+                            .text_color(if active {
+                                rgb(theme.text_heading)
+                            } else {
+                                rgb(theme.text_muted)
+                            }),
                     )
                     .child(chart_type_short_label(chart_type)),
             );

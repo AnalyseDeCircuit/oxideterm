@@ -198,6 +198,10 @@ pub const SESSION_ICON_CHOICES: &[SessionIconChoice] = &[
         icon: LucideIcon::ArrowUpDown,
     },
     SessionIconChoice {
+        id: "binary",
+        icon: LucideIcon::Binary,
+    },
+    SessionIconChoice {
         id: "bluetooth",
         icon: LucideIcon::Bluetooth,
     },
@@ -206,8 +210,16 @@ pub const SESSION_ICON_CHOICES: &[SessionIconChoice] = &[
         icon: LucideIcon::BookOpen,
     },
     SessionIconChoice {
+        id: "bookmark",
+        icon: LucideIcon::Bookmark,
+    },
+    SessionIconChoice {
         id: "bot",
         icon: LucideIcon::Bot,
+    },
+    SessionIconChoice {
+        id: "braces",
+        icon: LucideIcon::Braces,
     },
     SessionIconChoice {
         id: "brain",
@@ -216,6 +228,14 @@ pub const SESSION_ICON_CHOICES: &[SessionIconChoice] = &[
     SessionIconChoice {
         id: "cable",
         icon: LucideIcon::Cable,
+    },
+    SessionIconChoice {
+        id: "calendar-clock",
+        icon: LucideIcon::CalendarClock,
+    },
+    SessionIconChoice {
+        id: "chart-column",
+        icon: LucideIcon::ChartColumn,
     },
     SessionIconChoice {
         id: "check-circle",
@@ -238,8 +258,16 @@ pub const SESSION_ICON_CHOICES: &[SessionIconChoice] = &[
         icon: LucideIcon::Code2,
     },
     SessionIconChoice {
+        id: "container",
+        icon: LucideIcon::Container,
+    },
+    SessionIconChoice {
         id: "cpu",
         icon: LucideIcon::Cpu,
+    },
+    SessionIconChoice {
+        id: "database",
+        icon: LucideIcon::Database,
     },
     SessionIconChoice {
         id: "download",
@@ -326,8 +354,16 @@ pub const SESSION_ICON_CHOICES: &[SessionIconChoice] = &[
         icon: LucideIcon::Gauge,
     },
     SessionIconChoice {
+        id: "git-compare-arrows",
+        icon: LucideIcon::GitCompareArrows,
+    },
+    SessionIconChoice {
         id: "git-fork",
         icon: LucideIcon::GitFork,
+    },
+    SessionIconChoice {
+        id: "gpu",
+        icon: LucideIcon::Gpu,
     },
     SessionIconChoice {
         id: "hard-drive",
@@ -406,6 +442,10 @@ pub const SESSION_ICON_CHOICES: &[SessionIconChoice] = &[
         icon: LucideIcon::Network,
     },
     SessionIconChoice {
+        id: "package",
+        icon: LucideIcon::Package,
+    },
+    SessionIconChoice {
         id: "pin",
         icon: LucideIcon::Pin,
     },
@@ -440,6 +480,10 @@ pub const SESSION_ICON_CHOICES: &[SessionIconChoice] = &[
     SessionIconChoice {
         id: "server",
         icon: LucideIcon::Server,
+    },
+    SessionIconChoice {
+        id: "server-cog",
+        icon: LucideIcon::ServerCog,
     },
     SessionIconChoice {
         id: "shield",
@@ -478,6 +522,10 @@ pub const SESSION_ICON_CHOICES: &[SessionIconChoice] = &[
         icon: LucideIcon::StopCircle,
     },
     SessionIconChoice {
+        id: "table",
+        icon: LucideIcon::Table,
+    },
+    SessionIconChoice {
         id: "terminal",
         icon: LucideIcon::Terminal,
     },
@@ -505,17 +553,12 @@ pub const SESSION_ICON_CHOICES: &[SessionIconChoice] = &[
 
 pub fn session_icon_from_id(icon_id: Option<&str>) -> Option<SessionIcon> {
     let icon_id = icon_id?.trim();
-    if let Some(icon) = DISTRO_ICONS.iter().find(|icon| icon.id == icon_id) {
+    if let Some(icon) = DISTRO_ICONS
+        .iter()
+        .chain(SERVICE_ICONS.iter())
+        .find(|icon| icon.id == icon_id)
+    {
         return Some(SessionIcon::Distro(icon));
-    }
-    let legacy_icon = match icon_id {
-        "database" => Some(LucideIcon::Archive),
-        "docker" => Some(LucideIcon::Layers),
-        "kubernetes" => Some(LucideIcon::Puzzle),
-        _ => None,
-    };
-    if legacy_icon.is_some() {
-        return legacy_icon.map(SessionIcon::Lucide);
     }
     SESSION_ICON_CHOICES
         .iter()
@@ -759,4 +802,51 @@ pub const DISTRO_ICONS: &[DistroIcon] = &[
     dark_tinted_distro_icon("xubuntu", "Xubuntu", "distro-icons/xubuntu.svg", 0x5EA1FF),
     dark_tinted_distro_icon("lubuntu", "Lubuntu", "distro-icons/lubuntu.svg", 0x58A6FF),
     distro_icon("android", "Android", "distro-icons/android.svg"),
+];
+
+// Database and infrastructure brand icons (Simple Icons, CC0-1.0), available
+// for manual selection in the connection form without affecting OS detection.
+pub const SERVICE_ICONS: &[DistroIcon] = &[
+    dark_tinted_distro_icon(
+        "postgresql",
+        "PostgreSQL",
+        "service-icons/postgresql.svg",
+        0x6E9BFF,
+    ),
+    dark_tinted_distro_icon("mysql", "MySQL", "service-icons/mysql.svg", 0x6FA8D6),
+    dark_tinted_distro_icon("mariadb", "MariaDB", "service-icons/mariadb.svg", 0x4EAAC8),
+    dark_tinted_distro_icon("sqlite", "SQLite", "service-icons/sqlite.svg", 0x58B4E3),
+    distro_icon("redis", "Redis", "service-icons/redis.svg"),
+    distro_icon("mongodb", "MongoDB", "service-icons/mongodb.svg"),
+    distro_icon("clickhouse", "ClickHouse", "service-icons/clickhouse.svg"),
+    distro_icon("duckdb", "DuckDB", "service-icons/duckdb.svg"),
+    dark_tinted_distro_icon(
+        "elasticsearch",
+        "Elasticsearch",
+        "service-icons/elasticsearch.svg",
+        0x4DB8D8,
+    ),
+    distro_icon("influxdb", "InfluxDB", "service-icons/influxdb.svg"),
+    dark_tinted_distro_icon(
+        "cassandra",
+        "Cassandra",
+        "service-icons/cassandra.svg",
+        0x49B6DE,
+    ),
+    dark_tinted_distro_icon("neo4j", "Neo4j", "service-icons/neo4j.svg", 0x6BA6E8),
+    dark_tinted_distro_icon(
+        "cockroachdb",
+        "CockroachDB",
+        "service-icons/cockroachdb.svg",
+        0x9B7AFF,
+    ),
+    distro_icon("supabase", "Supabase", "service-icons/supabase.svg"),
+    distro_icon("docker", "Docker", "service-icons/docker.svg"),
+    dark_tinted_distro_icon(
+        "kubernetes",
+        "Kubernetes",
+        "service-icons/kubernetes.svg",
+        0x6495FF,
+    ),
+    distro_icon("nginx", "Nginx", "service-icons/nginx.svg"),
 ];

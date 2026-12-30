@@ -279,7 +279,7 @@ impl SqliteWorkbenchView {
                                 )
                                 .child(
                                     svg()
-                                        .path(LucideIcon::ListFilter.path())
+                                        .path(LucideIcon::Funnel.path())
                                         .size(px(12.5))
                                         .text_color(if filter_active {
                                             rgb(theme.accent)
@@ -386,11 +386,7 @@ impl SqliteWorkbenchView {
                         )
                         .child(
                             svg()
-                                .path(if hidden_count > 0 {
-                                    LucideIcon::EyeOff.path()
-                                } else {
-                                    LucideIcon::Eye.path()
-                                })
+                                .path(LucideIcon::Columns3.path())
                                 .size(px(12.0))
                                 .text_color(if hidden_count > 0 || table.column_picker_open {
                                     rgb(theme.accent)
@@ -445,7 +441,7 @@ impl SqliteWorkbenchView {
                             )
                             .child(
                                 svg()
-                                    .path(LucideIcon::Upload.path())
+                                    .path(LucideIcon::FileUp.path())
                                     .size(px(12.0))
                                     .text_color(rgb(theme.text_muted)),
                             ),

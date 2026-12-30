@@ -288,8 +288,8 @@ impl SqliteWorkbenchView {
                                         )
                                         .child(
                                             svg()
-                                                .path(LucideIcon::Minus.path())
-                                                .size(px(11.0))
+                                                .path(LucideIcon::ZoomOut.path())
+                                                .size(px(12.0))
                                                 .text_color(rgb(theme.text_muted)),
                                         ),
                                 )
@@ -341,8 +341,8 @@ impl SqliteWorkbenchView {
                                         )
                                         .child(
                                             svg()
-                                                .path(LucideIcon::Plus.path())
-                                                .size(px(11.0))
+                                                .path(LucideIcon::ZoomIn.path())
+                                                .size(px(12.0))
                                                 .text_color(rgb(theme.text_muted)),
                                         ),
                                 ),
