@@ -48,8 +48,14 @@ fn render_er_canvas_backdrop_and_edges(
         move |bounds, _, window, _| {
             let width = f32::from(bounds.size.width);
             let height = f32::from(bounds.size.height);
-            if viewport.replace((width, height)) != (width, height) {
+            let previous = viewport.replace((width, height));
+            if previous != (width, height) {
                 window.on_next_frame(move |_, cx| cx.notify(view));
+                // Cards are culled until the first measurement. Don't flash
+                // their edges at the unmeasured origin for one frame.
+                if previous.0 <= 0. || previous.1 <= 0. {
+                    return;
+                }
             }
             if width <= 1.0 || height <= 1.0 {
                 return;
@@ -207,23 +213,28 @@ impl SqliteWorkbenchView {
 
         let table_count = er.graph.as_ref().map_or(0, |g| g.graph.nodes.len());
         let edge_count = er.graph.as_ref().map_or(0, |g| g.graph.edges.len());
-        let zoom_pct = (er.zoom * 100.0).round() as i32;
+        let camera = er.camera();
+        let zoom = camera.zoom;
+        let zoom_pct = (zoom * 100.0).round() as i32;
 
         let toolbar = div()
-            .h(px(36.0))
+            .min_h(px(36.0))
             .w_full()
             .flex_none()
             .px(px(10.0))
+            .py(px(5.0))
             .border_b_1()
             .border_color(seam)
             .bg(self.canvas_bg(tokens, has_background))
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
             .gap(px(8.0))
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(6.0))
                     .child(status_pill(
@@ -396,8 +407,8 @@ impl SqliteWorkbenchView {
         } else if let Some(graph) = &er.graph
             && !graph.graph.nodes.is_empty()
         {
-            let pan = er.pan;
-            let zoom = er.zoom;
+            let (width, height) = er.viewport.get();
+            let pan = camera.pan;
             let wheel_entity = entity.clone();
             let clear_select_entity = entity.clone();
             let canvas_ctx_entity = entity.clone();
@@ -466,13 +477,12 @@ impl SqliteWorkbenchView {
                     *tokens,
                 ));
 
-            let (width, height) = er.viewport.get();
+            let scaled_header = ER_CARD_HEADER_H * zoom.max(ErTabState::MIN_FIT_ZOOM);
+            let scaled_row = ER_CARD_ROW_H * zoom.max(ErTabState::MIN_FIT_ZOOM);
             for (index, node) in graph.graph.nodes.iter().enumerate() {
                 let start_pos = graph.positions[index];
                 let x = start_pos.0 * zoom + pan.0;
                 let y = start_pos.1 * zoom + pan.1;
-                let scaled_header = (ER_CARD_HEADER_H * zoom).max(20.0);
-                let scaled_row = (ER_CARD_ROW_H * zoom).max(14.0);
                 if width <= 0.
                     || height <= 0.
                     || x > width + 32.
@@ -608,6 +618,7 @@ impl SqliteWorkbenchView {
                     card = card.child(
                         div()
                             .h(px(scaled_row))
+                            .when(scaled_row < 14., |row| row.line_height(px(scaled_row - 1.)))
                             .w_full()
                             .px(px((8.0 * zoom).max(4.0)))
                             .border_b_1()

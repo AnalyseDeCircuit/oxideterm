@@ -34,6 +34,56 @@ struct PendingRow {
     delete: bool,
 }
 
+/// Immutable index over just the staged rows, shared with virtual cells.
+#[derive(Default)]
+pub struct GridEdits {
+    rows: std::collections::HashMap<u64, Vec<Arc<PendingRow>>>,
+}
+
+impl GridEdits {
+    fn fingerprint(key: &RowIdentity) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for (name, value) in &key.keys {
+            name.hash(&mut h);
+            match value {
+                SqliteValue::Integer(n) => n.hash(&mut h),
+                SqliteValue::Real(n) => {
+                    if *n != 0.0 {
+                        n.to_bits().hash(&mut h)
+                    }
+                }
+                SqliteValue::Text(s) => s.hash(&mut h),
+                SqliteValue::Blob(b) => b.hash(&mut h),
+                _ => {}
+            }
+        }
+        h.finish()
+    }
+
+    fn row(&self, key: &RowIdentity) -> Option<&Arc<PendingRow>> {
+        if self.rows.is_empty() {
+            return None;
+        }
+        self.rows
+            .get(&Self::fingerprint(key))?
+            .iter()
+            .find(|r| r.identity.same_key(key))
+    }
+
+    pub fn get(&self, key: &RowIdentity) -> Option<(bool, &BTreeMap<String, SqliteValue>)> {
+        self.row(key).map(|r| (r.delete, &r.changes))
+    }
+
+    pub fn changed(&self, previous: &Self, key: &RowIdentity) -> bool {
+        match (self.row(key), previous.row(key)) {
+            (Some(a), Some(b)) => !Arc::ptr_eq(a, b),
+            (None, None) => false,
+            _ => true,
+        }
+    }
+}
+
 impl PendingEditBatch {
     fn checkpoint(&mut self) {
         self.preview.take();
@@ -82,61 +132,16 @@ impl PendingEditBatch {
     pub fn clear(&mut self) {
         *self = Self::default();
     }
-    /// Share the pending rows without retaining insert payloads or undo history.
-    pub fn grid_changes(&self) -> Self {
-        let mut snapshot = Self::default();
-        snapshot.current.rows.clone_from(&self.current.rows);
-        snapshot
-    }
-
-    pub fn grid_edit(&self, key: &RowIdentity) -> Option<(bool, &BTreeMap<String, SqliteValue>)> {
-        let row = self
-            .current
-            .rows
-            .iter()
-            .find(|r| r.identity.same_key(key))?;
-        Some((row.delete, &row.changes))
-    }
-
-    /// Borrow the changes once per grid row, without copying keys or BLOB payloads.
-    pub fn grid_lookup<'a>(
-        &'a self,
-    ) -> impl Fn(&RowIdentity) -> Option<(bool, &'a BTreeMap<String, SqliteValue>)> + 'a {
-        use std::hash::{Hash, Hasher};
-        fn fingerprint(key: &RowIdentity) -> u64 {
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            for (name, value) in &key.keys {
-                name.hash(&mut h);
-                match value {
-                    SqliteValue::Integer(n) => n.hash(&mut h),
-                    SqliteValue::Real(n) => {
-                        if *n != 0.0 {
-                            n.to_bits().hash(&mut h)
-                        }
-                    }
-                    SqliteValue::Text(s) => s.hash(&mut h),
-                    SqliteValue::Blob(b) => b.hash(&mut h),
-                    _ => {}
-                }
-            }
-            h.finish()
-        }
-        let mut rows = std::collections::HashMap::<u64, Vec<&PendingRow>>::new();
+    pub fn grid_lookup(&self) -> GridEdits {
+        let mut index = GridEdits::default();
         for row in &self.current.rows {
-            rows.entry(fingerprint(&row.identity))
+            index
+                .rows
+                .entry(GridEdits::fingerprint(&row.identity))
                 .or_default()
-                .push(row);
+                .push(row.clone());
         }
-        move |key| {
-            if rows.is_empty() {
-                return None;
-            }
-            let row = *rows
-                .get(&fingerprint(key))?
-                .iter()
-                .find(|r| r.identity.same_key(key))?;
-            Some((row.delete, &row.changes))
-        }
+        index
     }
 
     pub fn shared_preview(&self, table: &str) -> Arc<str> {
@@ -180,6 +185,9 @@ impl PendingEditBatch {
         Arc::make_mut(self.current.rows.last_mut().unwrap())
     }
     pub fn stage_cell_update(&mut self, key: Arc<RowIdentity>, column: String, value: SqliteValue) {
+        if self.deleted(&key) {
+            return;
+        }
         self.checkpoint();
         self.row(key).changes.insert(column, value);
     }
@@ -290,10 +298,10 @@ impl RowIdentity {
             .collect::<Vec<_>>()
             .join(" AND ")
     }
-    fn fetch(&self, conn: &Connection) -> Result<Vec<SqliteValue>> {
+    fn fetch(&self, conn: &Connection, projection: &str) -> Result<Vec<SqliteValue>> {
         let mut args = Vec::new();
         let sql = format!(
-            "SELECT * FROM {} WHERE {}",
+            "SELECT {projection} FROM {} WHERE {}",
             qualified(&self.table.name),
             self.condition(false, &mut args)
         );
@@ -319,12 +327,25 @@ impl RowIdentity {
 
 impl SqliteDatabase {
     pub fn read_cell(&self, key: &RowIdentity, index: usize) -> Result<SqliteValue> {
-        let mut row = self.read_row(key)?;
-        ensure!(index < row.len(), "sqlite.work.conflict");
-        Ok(row.swap_remove(index))
+        self.read_columns(key, &[index])?
+            .pop()
+            .ok_or_else(|| anyhow::anyhow!("sqlite.work.conflict"))
     }
 
     pub fn read_row(&self, key: &RowIdentity) -> Result<Vec<SqliteValue>> {
+        self.read_projected(key, None)
+    }
+
+    pub fn read_columns(&self, key: &RowIdentity, indices: &[usize]) -> Result<Vec<SqliteValue>> {
+        ensure!(!indices.is_empty(), "sqlite.work.conflict");
+        self.read_projected(key, Some(indices))
+    }
+
+    fn read_projected(
+        &self,
+        key: &RowIdentity,
+        indices: Option<&[usize]>,
+    ) -> Result<Vec<SqliteValue>> {
         let read = if self.in_transaction() {
             None
         } else {
@@ -335,7 +356,26 @@ impl SqliteDatabase {
                 && self.data_version()? == key.version,
             "sqlite.work.conflict"
         );
-        let row = key.fetch(self.conn())?;
+        let projection = if let Some(indices) = indices {
+            // Resolve SELECT * metadata without stepping: virtual tables can have
+            // hidden xinfo columns that are not part of the displayed result.
+            let stmt = self.conn().prepare_cached(&format!(
+                "SELECT * FROM {} LIMIT 0",
+                qualified(&key.table.name)
+            ))?;
+            ensure!(
+                stmt.column_count() == key.original.len(),
+                "sqlite.work.conflict"
+            );
+            indices
+                .iter()
+                .map(|&i| stmt.column_name(i).map(ident))
+                .collect::<rusqlite::Result<Vec<_>>>()?
+                .join(", ")
+        } else {
+            "*".to_owned()
+        };
+        let row = key.fetch(self.conn(), &projection)?;
         if let Some(tx) = read {
             tx.commit()?;
         }
@@ -369,7 +409,7 @@ impl SqliteDatabase {
                     key.table.name == table && key.table.schema_version == schema,
                     "sqlite.work.conflict"
                 );
-                let live = key.fetch(&tx)?;
+                let live = key.fetch(&tx, "*")?;
                 ensure!(
                     live.len() == key.original.len() && live.len() == structure.columns.len(),
                     "sqlite.work.conflict"

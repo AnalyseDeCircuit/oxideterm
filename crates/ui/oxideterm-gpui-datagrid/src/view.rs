@@ -110,13 +110,19 @@ pub struct DataGridView {
     height: Option<f32>,
     labels: DataGridLabels,
     focus_handle: FocusHandle,
-    resizing_col: Option<usize>,
+    hovered_divider: Option<usize>,
     thumb_drag: Option<(f32, f32)>,
     editing: Option<InlineCellEdit>,
     show_footer: bool,
     headers: Vec<OnceCell<HeaderMeta>>,
     drag_origin: Option<CellCoord>,
+    drag_point: Option<Point<Pixels>>,
+    drag_frame: bool,
+    sorting: bool,
     host_copy: bool,
+    context_menu: bool,
+    history: bool,
+    cells: std::cell::RefCell<std::collections::HashMap<(usize, usize), crate::DataGridCell>>,
     copying: Option<Task<()>>,
 }
 
@@ -143,7 +149,13 @@ impl DataGridView {
                 .map(|_| OnceCell::new())
                 .collect(),
             drag_origin: None,
+            drag_point: None,
+            drag_frame: false,
+            sorting: false,
             host_copy: false,
+            context_menu: false,
+            history: false,
+            cells: Default::default(),
             copying: None,
             state: DataGridState::new(snapshot, row_height),
             tokens,
@@ -151,7 +163,7 @@ impl DataGridView {
             height,
             labels,
             focus_handle: cx.focus_handle(),
-            resizing_col: None,
+            hovered_divider: None,
             thumb_drag: None,
             editing: None,
             show_footer: true,
@@ -167,6 +179,30 @@ impl DataGridView {
     pub fn with_host_copy(mut self) -> Self {
         self.host_copy = true;
         self
+    }
+
+    pub fn with_context_menu(mut self) -> Self {
+        self.context_menu = true;
+        self
+    }
+
+    pub fn with_history(mut self) -> Self {
+        self.history = true;
+        self
+    }
+
+    /// Leave the committed page visible, but don't start an edit against rows
+    /// that the host is about to reorder.
+    pub fn begin_sort(&mut self) {
+        self.sorting = true;
+    }
+
+    pub fn finish_sort(&mut self, applied: bool, cx: &mut Context<Self>) {
+        self.sorting = false;
+        if applied {
+            self.clear_selection(cx);
+            self.state.list_state.scroll_to(ListOffset::default());
+        }
     }
 
     pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
@@ -193,7 +229,7 @@ impl DataGridView {
             self.editing = None;
         }
         self.copying = None;
-        self.resizing_col = None;
+        self.hovered_divider = None;
         self.thumb_drag = None;
         self.drag_origin = None;
         self.state.set_hidden_columns(hidden);
@@ -208,33 +244,42 @@ impl DataGridView {
         cx.notify();
     }
 
-    /// Patch content only. Shared snapshots and schema changes must be
-    /// published as a new definition so other consumers keep their snapshot.
-    pub fn replace_row(
+    /// Only the pending values changed; retain measurements and unaffected cells.
+    pub fn refresh_source(
         &mut self,
-        index: usize,
-        cells: Vec<crate::DataGridCell>,
+        source: Arc<dyn crate::DataGridSource>,
+        changed: impl Fn(usize) -> bool,
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(snapshot) = Arc::get_mut(&mut self.state.snapshot) else {
             return false;
         };
-        let Some(row) = snapshot.rows.get_mut(index) else {
-            return false;
-        };
-        if cells.len() != row.len() {
+        if snapshot.source.is_none() || source.row_count() != snapshot.row_count() {
             return false;
         }
-        if self
-            .editing
-            .as_ref()
-            .is_some_and(|e| e.coord.row == index && row.get(e.coord.col) != cells.get(e.coord.col))
+        if let Some(edit) = &self.editing
+            && changed(edit.coord.row)
         {
             self.editing = None;
         }
-        *row = cells;
+        self.cells.get_mut().retain(|&(row, _), _| !changed(row));
+        snapshot.source = Some(source);
         cx.notify();
         true
+    }
+
+    fn cached_cell(&self, row: usize, col: usize) -> Option<crate::DataGridCell> {
+        let snapshot = &self.state.snapshot;
+        if snapshot.source.is_none() {
+            return snapshot.cell(row, col);
+        }
+        let mut cells = self.cells.borrow_mut();
+        if let Some(cell) = cells.get(&(row, col)) {
+            return Some(cell.clone());
+        }
+        let cell = snapshot.cell(row, col)?;
+        cells.insert((row, col), cell.clone());
+        Some(cell)
     }
 
     pub fn update_definition(
@@ -283,6 +328,7 @@ impl DataGridView {
             self.editing = None;
             self.copying = None;
             self.drag_origin = None;
+            self.cells.get_mut().clear();
             self.headers = (0..snapshot.columns.len())
                 .map(|_| OnceCell::new())
                 .collect();
@@ -299,7 +345,7 @@ impl DataGridView {
         self.mono_font = mono_font;
         self.height = height;
         self.labels = labels;
-        self.resizing_col = None;
+        self.hovered_divider = None;
         self.thumb_drag = None;
         cx.notify();
     }
@@ -315,25 +361,26 @@ impl DataGridView {
         self.begin_inline_edit(coord, window, cx);
     }
 
+    pub fn is_editing(&self) -> bool {
+        self.editing.is_some()
+    }
+
+    pub fn can_edit_cell(&self, row: usize, col: usize) -> bool {
+        !self.sorting
+            && !self.state.is_column_hidden(col)
+            && self.state.snapshot.editable(row, col)
+            && self
+                .cached_cell(row, col)
+                .is_some_and(|c| c.kind != DataGridCellKind::Binary)
+    }
+
     fn begin_inline_edit(&mut self, coord: CellCoord, window: &mut Window, cx: &mut Context<Self>) {
-        if self.state.is_column_hidden(coord.col) {
+        if !self.can_edit_cell(coord.row, coord.col) {
             return;
         }
-        let Some(column) = self.state.snapshot.columns.get(coord.col) else {
+        let Some(cell) = self.cached_cell(coord.row, coord.col) else {
             return;
         };
-        let Some(cell) = self
-            .state
-            .snapshot
-            .rows
-            .get(coord.row)
-            .and_then(|row| row.get(coord.col))
-        else {
-            return;
-        };
-        if !column.editable || cell.kind == DataGridCellKind::Binary {
-            return;
-        }
         let initial = cell.raw.clone().unwrap_or_default();
         if self.state.selection.is_none_or(|s| s.focus != coord) {
             self.select(coord, false, cx);
@@ -342,7 +389,7 @@ impl DataGridView {
         self.state.ensure_cell_visible_x(coord.col);
         let tokens = self.tokens;
         let field = cx.new(|cx| {
-            let mut f = LineField::new(tokens, String::new(), true, cx);
+            let mut f = LineField::new(tokens, String::new(), true, cx).preserve_line_breaks();
             if !initial.is_empty() {
                 f.reset(initial.as_ref(), true, cx);
             }
@@ -391,16 +438,13 @@ impl DataGridView {
         };
         window.focus(&self.focus_handle, cx);
         cx.notify();
-        let Some(cell) = self
-            .state
-            .snapshot
-            .rows
-            .get(edit.coord.row)
-            .and_then(|r| r.get(edit.coord.col))
-        else {
+        if !self.state.snapshot.editable(edit.coord.row, edit.coord.col) {
+            return;
+        }
+        let Some(cell) = self.cached_cell(edit.coord.row, edit.coord.col) else {
             return;
         };
-        let Some(value) = edited_value(cell, edit.field.read(cx).text(), as_null, edit.changed)
+        let Some(value) = edited_value(&cell, edit.field.read(cx).text(), as_null, edit.changed)
         else {
             return;
         };
@@ -437,7 +481,7 @@ impl DataGridView {
             extend_selection(
                 previous.unwrap_or(single),
                 focus,
-                state.snapshot.rows.len(),
+                state.snapshot.row_count(),
                 state.snapshot.columns.len(),
             )
         } else {
@@ -480,10 +524,11 @@ impl DataGridView {
         let snapshot = &self.state.snapshot;
         if start.row == end.row
             && columns.len() == 1
-            && let Some(cell) = snapshot.rows.get(start.row).and_then(|r| r.get(columns[0]))
+            && let Some(cell) = self.cached_cell(start.row, columns[0])
             && (cell.kind != DataGridCellKind::Binary || !self.host_copy)
             && cell.copy_text().len() <= 64 * 1024
         {
+            crate::GridCopyTicket::begin(cx);
             cx.write_to_clipboard(ClipboardItem::new_string(cell.copy_text().to_owned()));
             return;
         }
@@ -493,14 +538,14 @@ impl DataGridView {
             return;
         }
         let snapshot = snapshot.clone();
-        let sequence = cx.clipboard_sequence_number();
+        let ticket = crate::GridCopyTicket::begin(cx);
         self.copying = Some(cx.spawn(async move |weak, cx| {
             let text = cx
                 .background_executor()
                 .spawn(async move { format_columns(&snapshot, rows, &columns) })
                 .await;
             let _ = weak.update(cx, |_, cx| {
-                if sequence == cx.clipboard_sequence_number() {
+                if ticket.current(cx) {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                 }
             });
@@ -508,17 +553,28 @@ impl DataGridView {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.editing.is_some() {
+        if self.sorting || self.editing.is_some() {
             return;
         }
         let key = event.keystroke.key.as_str();
+        if key == "escape" && self.state.drag_selecting {
+            if let (Some(origin), Some(range)) = (self.drag_origin, &mut self.state.selection) {
+                range.focus = origin;
+            }
+            self.end_drag(cx);
+            cx.stop_propagation();
+            return;
+        }
         let mods = event.keystroke.modifiers;
-        let rows = self.state.snapshot.rows.len();
+        let rows = self.state.snapshot.row_count();
         let cols = self.state.snapshot.columns.len();
         if mods.alt || rows == 0 || cols == 0 {
             return;
         }
         if mods.control || mods.platform {
+            if matches!(key, "z" | "y") && !self.state.snapshot.columns.iter().any(|c| c.editable) {
+                return;
+            }
             match key {
                 "a" => {
                     let previous = self.state.selection.map(|s| s.focus);
@@ -529,9 +585,9 @@ impl DataGridView {
                     cx.notify();
                 }
                 "c" => self.copy_selection(cx),
-                "z" if mods.shift => cx.emit(DataGridEvent::RedoRequested),
-                "z" => cx.emit(DataGridEvent::UndoRequested),
-                "y" if mods.control => cx.emit(DataGridEvent::RedoRequested),
+                "z" if self.history && mods.shift => cx.emit(DataGridEvent::RedoRequested),
+                "z" if self.history => cx.emit(DataGridEvent::UndoRequested),
+                "y" if self.history && mods.control => cx.emit(DataGridEvent::RedoRequested),
                 _ => return,
             }
         } else {
@@ -543,21 +599,7 @@ impl DataGridView {
                 row: 0,
                 col: visible[0],
             });
-            if matches!(key, "enter" | "f2")
-                && self
-                    .state
-                    .snapshot
-                    .columns
-                    .get(from.col)
-                    .is_some_and(|c| c.editable)
-                && self
-                    .state
-                    .snapshot
-                    .rows
-                    .get(from.row)
-                    .and_then(|r| r.get(from.col))
-                    .is_some_and(|c| c.kind != DataGridCellKind::Binary)
-            {
+            if matches!(key, "enter" | "f2") && self.can_edit_cell(from.row, from.col) {
                 self.begin_inline_edit(from, window, cx);
                 cx.stop_propagation();
                 return;
@@ -590,6 +632,17 @@ impl DataGridView {
             let Some(focus) = self.state.move_focus(from, dy, dx) else {
                 return;
             };
+            if key == "tab" && focus == from && self.state.selection.is_some() {
+                if mods.shift {
+                    window.focus_prev(cx);
+                } else {
+                    window.focus_next(cx);
+                }
+                if !self.focus_handle.is_focused(window) {
+                    cx.stop_propagation();
+                }
+                return;
+            }
             self.select(focus, mods.shift && key != "tab", cx);
             self.state.list_state.scroll_to_reveal_item(focus.row);
             self.state.ensure_cell_visible_x(focus.col);
@@ -612,10 +665,13 @@ impl DataGridView {
             return None;
         }
         let row = top.item_ix + delta_rows as usize;
-        (row < self.state.snapshot.rows.len()).then_some(CellCoord { row, col })
+        (row < self.state.snapshot.row_count()).then_some(CellCoord { row, col })
     }
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sorting {
+            return;
+        }
         if self.editing.is_some() {
             self.cancel_inline_edit(window, cx);
         }
@@ -623,13 +679,14 @@ impl DataGridView {
         if let Some(focus) = self.cell_at(event.position) {
             self.state.drag_selecting = true;
             self.drag_origin = Some(focus);
+            self.drag_point = None;
             self.select(focus, event.modifiers.shift, cx);
             let CellCoord { row, col } = focus;
             if event.click_count == 2
-                && let Some(cell) = self.state.snapshot.rows[row].get(col)
+                && let Some(cell) = self.cached_cell(row, col)
             {
                 let column = &self.state.snapshot.columns[col];
-                if column.editable && cell.kind != DataGridCellKind::Binary {
+                if self.can_edit_cell(row, col) {
                     self.state.drag_selecting = false;
                     self.drag_origin = None;
                     self.begin_inline_edit(focus, window, cx);
@@ -647,8 +704,10 @@ impl DataGridView {
     }
 
     fn end_drag(&mut self, cx: &mut Context<Self>) {
-        let had_active_drag =
-            self.resizing_col.is_some() || self.thumb_drag.is_some() || self.state.drag_selecting;
+        self.drag_point = None;
+        let had_active_drag = self.state.active_resize.is_some()
+            || self.thumb_drag.is_some()
+            || self.state.drag_selecting;
         if let Some(origin) = self.drag_origin.take()
             && let Some(range) = self.state.selection
             && range.focus != origin
@@ -657,14 +716,14 @@ impl DataGridView {
         }
         self.state.finish_resize();
         self.state.drag_selecting = false;
-        self.resizing_col = None;
+        self.hovered_divider = None;
         self.thumb_drag = None;
         if had_active_drag {
             cx.notify();
         }
     }
 
-    fn drag(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn drag(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.pressed_button != Some(MouseButton::Left) {
             self.end_drag(cx);
             return;
@@ -680,14 +739,92 @@ impl DataGridView {
                     .set_scroll_x(scroll + (x - origin) * self.state.max_scroll_x() / travel);
                 cx.notify();
             }
-        } else if self.state.drag_selecting
-            && let Some(focus) = self.cell_at(event.position)
-            && self.state.selection.is_none_or(|s| s.focus != focus)
-        {
-            // Tracking is local. Publish only the final drag target to the host.
-            if let Some(range) = &mut self.state.selection {
-                range.focus = focus;
+        } else if self.state.drag_selecting {
+            self.drag_point = Some(event.position);
+            self.track_drag(false, window, cx);
+        }
+    }
+
+    fn schedule_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.drag_frame || !self.state.drag_selecting {
+            return;
+        }
+        self.drag_frame = true;
+        let owner = cx.weak_entity();
+        window.on_next_frame(move |window, cx| {
+            let _ = owner.update(cx, |grid, cx| {
+                grid.drag_frame = false;
+                if !grid.state.drag_selecting {
+                    return;
+                }
+                if !window.is_window_active() || !grid.focus_handle.is_focused(window) {
+                    grid.end_drag(cx);
+                    return;
+                }
+                grid.track_drag(true, window, cx);
+            });
+        });
+    }
+
+    fn track_drag(&mut self, advance: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(pointer), Some(origin)) = (self.drag_point, self.drag_origin) else {
+            return;
+        };
+        let list = &self.state.list_state;
+        let bounds = list.viewport_bounds();
+        let left = f32::from(bounds.left()) + self.gutter_width();
+        let top = f32::from(bounds.top());
+        let width = f32::from(bounds.right()) - left;
+        let height = f32::from(bounds.size.height);
+        if width < 1. || height < 1. {
+            return;
+        }
+        let x = f32::from(pointer.x) - left;
+        let y = f32::from(pointer.y) - top;
+        let focus = self.state.selection.map_or(origin, |s| s.focus);
+        // Entering a narrow edge band accelerates only along axes the user
+        // actually extended. A stationary click in the last row never scrolls.
+        let speed = |pos: f32, extent: f32, extended: bool| {
+            let edge = if extended {
+                12_f32.min(extent / 4.)
+            } else {
+                0.
+            };
+            ((pos - edge).min(0.) + (pos - extent + edge).max(0.)).clamp(-60., 60.) * 0.5
+        };
+        let sx = self.state.scroll_x;
+        let sy = -f32::from(list.scroll_px_offset_for_scrollbar().y);
+        let dx = (sx + speed(x, width, focus.col != origin.col))
+            .clamp(0., self.state.max_scroll_x())
+            - sx;
+        let dy = (sy + speed(y, height, focus.row != origin.row))
+            .clamp(0., f32::from(list.max_offset_for_scrollbar().y).max(0.))
+            - sy;
+        if dx.abs() > 0.01 || dy.abs() > 0.01 {
+            if advance {
+                list.scroll_by(px(dy));
+                self.state.scroll_x_by(dx);
+                cx.notify();
             }
+            self.schedule_drag(window, cx);
+        }
+        let end_x = width.min(self.state.total_content_width() - self.state.scroll_x);
+        let end_y = height.min(
+            self.state.snapshot.row_count() as f32 * f32::from(self.state.spec.row_height)
+                + f32::from(self.state.list_state.scroll_px_offset_for_scrollbar().y),
+        );
+        if end_x < 1. || end_y < 1. {
+            return;
+        }
+        let target = point(
+            px(left + x.clamp(0., end_x - 0.5)),
+            px(top + y.clamp(0., end_y - 0.5)),
+        );
+        if let Some(coord) = self.cell_at(target)
+            && let Some(range) = &mut self.state.selection
+            && range.focus != coord
+        {
+            range.focus = coord;
             cx.notify();
         }
     }
@@ -805,7 +942,7 @@ impl DataGridView {
         let Some(column) = self.state.snapshot.columns.get(col) else {
             return;
         };
-        if self.state.active_resize.is_some() || !column.sortable {
+        if self.sorting || self.state.active_resize.is_some() || !column.sortable {
             return;
         }
         let next = self.state.sort_request(&column.key);
@@ -829,11 +966,8 @@ impl DataGridView {
             let (start, end) = range.normalized();
             (start.col..=end.col).contains(&col)
         });
-        let is_resizing_this = self.resizing_col == Some(col);
         let hover_bg = surface::control_soft_hover_color(&self.tokens);
         let divider = surface::hairline_divider_color(&self.tokens, false);
-        let handle_hover_bar = surface::color_with_alpha(ui.accent, 0xcc);
-        let handle_group: SharedString = format!("datagrid-resize-{col}").into();
 
         let header_bg = if sort_dir.is_some() {
             Some(surface::color_with_alpha(
@@ -1000,20 +1134,22 @@ impl DataGridView {
                     tooltip::tooltip_view(tooltip_tokens, tip.to_string(), None, cx)
                 })
             })
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    window.focus(&this.focus_handle, cx);
-                    cx.emit(DataGridEvent::HeaderContextMenu {
-                        col,
-                        position: event.position,
-                    });
-                    cx.stop_propagation();
-                }),
-            )
+            .when(self.context_menu, |el| {
+                el.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        window.focus(&this.focus_handle, cx);
+                        cx.emit(DataGridEvent::HeaderContextMenu {
+                            col,
+                            position: event.position,
+                        });
+                        cx.stop_propagation();
+                    }),
+                )
+            })
             .when(column.sortable, |el| {
                 el.cursor_pointer()
-                    .hover(move |style| style.bg(hover_bg).text_color(rgb(ui.text_heading)))
+                    .hover(move |style| style.text_color(rgb(ui.text_heading)))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, window, cx| {
@@ -1034,11 +1170,22 @@ impl DataGridView {
                 )
             });
 
-        // 8px resize hotzone keeps dragging effortless while painting a crisp 1px seam
-        // at rest and a 2px accent guide on hover or active drag.
+        // The hit area stays wide; the viewport paints the actual guide.
         let resize_handle = div()
             .id(("datagrid-resize-handle", col))
-            .group(handle_group.clone())
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                if this.state.active_resize.is_some() {
+                    return;
+                }
+                if *hovered {
+                    this.hovered_divider = Some(col);
+                } else if this.hovered_divider == Some(col) {
+                    this.hovered_divider = None;
+                } else {
+                    return;
+                }
+                cx.notify();
+            }))
             .w(px(RESIZE_HANDLE_WIDTH))
             .flex_none()
             .h_full()
@@ -1048,29 +1195,22 @@ impl DataGridView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    window.focus(&this.focus_handle, cx);
+                    if this.editing.is_none() {
+                        window.focus(&this.focus_handle, cx);
+                    }
+                    this.hovered_divider = None;
                     if event.click_count == 2 {
+                        this.state.finish_resize();
                         this.state.reset_column_width(col);
-                        this.resizing_col = None;
                     } else {
                         this.state.begin_resize(col, f32::from(event.position.x));
-                        this.resizing_col = Some(col);
                     }
+                    window.prevent_default();
                     cx.notify();
                     cx.stop_propagation();
                 }),
             )
-            .child(
-                div()
-                    .h_full()
-                    .w(px(if is_resizing_this { 2.0 } else { 1.0 }))
-                    .bg(if is_resizing_this {
-                        rgb(ui.accent).into()
-                    } else {
-                        divider
-                    })
-                    .group_hover(handle_group, move |bar| bar.w(px(2.0)).bg(handle_hover_bar)),
-            );
+            .child(div().h_full().w(px(1.)).bg(divider));
 
         div()
             .flex()
@@ -1078,6 +1218,10 @@ impl DataGridView {
             .h_full()
             .w(px(self.state.column_widths[col]))
             .when_some(header_bg, |cell, bg| cell.bg(bg))
+            // Hover covers the resize hit zone too; sorting still belongs only to the label.
+            .when(column.sortable, |cell| {
+                cell.hover(move |style| style.bg(hover_bg))
+            })
             .child(label_area)
             .child(resize_handle)
     }
@@ -1087,7 +1231,8 @@ impl DataGridView {
         let ui = self.tokens.ui;
         let state = &self.state;
         let column = &state.snapshot.columns[col];
-        let cell = state.snapshot.rows[row].get(col);
+        let cell = self.cached_cell(row, col);
+        let cell = cell.as_ref();
         let kind = cell.map_or(Null, |c| c.kind);
         let text = cell.map_or_else(|| SharedString::from("NULL"), |c| c.display.clone());
         let col_align = column.align;
@@ -1330,21 +1475,23 @@ impl DataGridView {
             .border_b_1()
             .border_color(divider)
             .when(selected, |el| el.bg(selected_bg))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    window.focus(&this.focus_handle, cx);
-                    if !selected {
-                        this.select(CellCoord { row, col }, false, cx);
-                    }
-                    cx.emit(DataGridEvent::CellContextMenu {
-                        row,
-                        col,
-                        position: event.position,
-                    });
-                    cx.stop_propagation();
-                }),
-            )
+            .when(self.context_menu, |el| {
+                el.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        window.focus(&this.focus_handle, cx);
+                        if !selected {
+                            this.select(CellCoord { row, col }, false, cx);
+                        }
+                        cx.emit(DataGridEvent::CellContextMenu {
+                            row,
+                            col,
+                            position: event.position,
+                        });
+                        cx.stop_propagation();
+                    }),
+                )
+            })
             .child(
                 div()
                     .flex_1()
@@ -1518,7 +1665,8 @@ impl DataGridView {
                         .selected
                         .replace("{{count}}", &format!("{rows}×{cols}"))
                 };
-                let cell = self.state.snapshot.rows.get(row).and_then(|r| r.get(col));
+                let cell = self.cached_cell(row, col);
+                let cell = cell.as_ref();
                 let kind_label = cell.map(|c| match c.kind {
                     DataGridCellKind::Null => "null",
                     DataGridCellKind::Bool => "bool",
@@ -1602,18 +1750,109 @@ impl DataGridView {
             })
     }
 
-    fn viewport_probe(&self, cx: &Context<Self>) -> impl IntoElement {
+    fn paint_resize_guide(&self, col: usize, bounds: Bounds<Pixels>, window: &mut Window) {
+        let state = &self.state;
+        let Some(offset) = state.column_x_offset(col) else {
+            return;
+        };
+        let dragging = state.active_resize.is_some();
+        let viewport_left = bounds.left() + px(self.gutter_width());
+        let left = viewport_left + px(offset - state.scroll_x);
+        let right = left + px(state.column_widths[col]);
+        let start = left.max(viewport_left);
+        let end = right.min(bounds.right());
+        if end <= start {
+            return;
+        }
+
+        let ui = self.tokens.ui;
+        if dragging {
+            let tint =
+                surface::color_with_alpha(ui.accent, if ui.is_light() { 0x09 } else { 0x0c });
+            let list = &state.list_state;
+            let top = list.logical_scroll_top();
+            let row_y = |row: usize| {
+                list.viewport_bounds().top() - top.offset_in_item
+                    + state.spec.row_height * (row as f32 - top.item_ix as f32)
+            };
+
+            // At most two holes, regardless of how many virtual rows are selected.
+            let selection = state.selection.and_then(|range| {
+                let (a, b) = range.normalized();
+                (a.col..=b.col).contains(&col).then_some((a.row, b.row))
+            });
+            let editor = self
+                .editing
+                .as_ref()
+                .filter(|edit| edit.coord.col == col)
+                .map(|edit| (edit.coord.row, edit.coord.row));
+            let mut holes = [selection, editor];
+            holes.sort_unstable();
+            let mut y = bounds.top();
+            for (first, last) in holes.into_iter().flatten() {
+                let until = row_y(first).min(bounds.bottom());
+                if until > y {
+                    window.paint_quad(fill(
+                        Bounds::from_corners(point(start, y), point(end, until)),
+                        tint,
+                    ));
+                }
+                y = y.max(row_y(last + 1));
+            }
+            if y < bounds.bottom() {
+                window.paint_quad(fill(
+                    Bounds::from_corners(point(start, y), point(end, bounds.bottom())),
+                    tint,
+                ));
+            }
+        }
+
+        let thickness = px(if dragging { 2. } else { 1. });
+        let line_left = (right - thickness).max(start);
+        if end > line_left {
+            let color = surface::color_with_alpha(ui.accent, if dragging { 0xff } else { 0x99 });
+            window.paint_quad(fill(
+                Bounds::from_corners(point(line_left, bounds.top()), point(end, bounds.bottom())),
+                color,
+            ));
+        }
+    }
+
+    fn viewport_probe(&self, scrollbar: bool, cx: &Context<Self>) -> impl IntoElement {
+        let bottom = if scrollbar {
+            HORIZONTAL_SCROLLBAR_HEIGHT
+        } else {
+            0.
+        } + if self.show_footer { FOOTER_HEIGHT } else { 0. };
+        let guide = self
+            .state
+            .active_resize
+            .as_ref()
+            .map(|drag| drag.col)
+            .or(self.hovered_divider);
         let owner = cx.weak_entity();
         let gutter = self.gutter_width();
         let width = self.state.viewport_width;
-        let dragging =
-            self.resizing_col.is_some() || self.thumb_drag.is_some() || self.state.drag_selecting;
+        let dragging = self.state.active_resize.is_some()
+            || self.thumb_drag.is_some()
+            || self.state.drag_selecting;
         let on_move = cx.listener(Self::drag);
+        let on_wheel = cx.listener(|this, event: &ScrollEvent, window, cx| {
+            if this.state.drag_selecting {
+                this.drag_point = Some(event.position);
+                this.schedule_drag(window, cx);
+            }
+        });
         let on_up = cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx));
 
         canvas(
             |_, _, _| (),
-            move |bounds, _, window, _| {
+            move |bounds, _, window, cx| {
+                if let Some(col) = guide
+                    && let Some(grid) = owner.upgrade()
+                {
+                    grid.read(cx).paint_resize_guide(col, bounds, window);
+                }
                 let measured = (f32::from(bounds.size.width) - gutter).max(0.0);
                 if (measured - width).abs() > 0.5 {
                     window.on_next_frame(move |_, cx| {
@@ -1630,6 +1869,11 @@ impl DataGridView {
                             on_move(event, window, cx);
                         }
                     });
+                    window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                        if phase == DispatchPhase::Capture {
+                            on_wheel(event, window, cx);
+                        }
+                    });
                     window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
                         if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
                             on_up(event, window, cx);
@@ -1639,7 +1883,10 @@ impl DataGridView {
             },
         )
         .absolute()
-        .inset_0()
+        .top_0()
+        .left_0()
+        .right_0()
+        .bottom(px(bottom))
     }
 }
 
@@ -1655,9 +1902,20 @@ impl Render for DataGridView {
             f32::from(window.viewport_size().width)
         };
         let (visible, x) = state.viewport_columns(width);
+        // Bound formatted data to the viewport and a small vertical overscan.
+        if !self.cells.get_mut().is_empty() {
+            let top = state.list_state.logical_scroll_top().item_ix;
+            let count = (state.list_state.viewport_bounds().size.height / state.spec.row_height)
+                .ceil() as usize;
+            let rows = top.saturating_sub(4)..top + count + 5;
+            let cols = &state.visible_columns()[visible.clone()];
+            self.cells
+                .get_mut()
+                .retain(|&(r, c), _| rows.contains(&r) && cols.binary_search(&c).is_ok());
+        }
         let header = self.strip(None, visible.clone(), x, cx);
 
-        let body = if state.snapshot.rows.is_empty() {
+        let body = if state.snapshot.row_count() == 0 {
             div()
                 .flex()
                 .flex_col()
@@ -1692,6 +1950,7 @@ impl Render for DataGridView {
                 .child(Scrollbar::for_list(&state.list_state))
         };
 
+        let scrollbar = state.viewport_width > 0.0 && state.max_scroll_x() > 0.0;
         let embedded = self.height.is_some();
         let radius = if embedded { tokens.radii.sm } else { 0.0 };
         let surface_bg = if embedded {
@@ -1738,11 +1997,8 @@ impl Render for DataGridView {
                     .overflow_hidden()
                     .child(body),
             )
-            .when(
-                state.viewport_width > 0.0 && state.max_scroll_x() > 0.0,
-                |el| el.child(self.horizontal_scrollbar(cx)),
-            )
+            .when(scrollbar, |el| el.child(self.horizontal_scrollbar(cx)))
             .when(self.show_footer, |el| el.child(self.footer(cx)))
-            .child(self.viewport_probe(cx))
+            .child(self.viewport_probe(scrollbar, cx))
     }
 }

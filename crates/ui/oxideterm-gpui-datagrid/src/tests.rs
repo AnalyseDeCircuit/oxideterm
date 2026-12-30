@@ -305,15 +305,29 @@ fn third_sort_request_clears_the_column_sort() {
     assert_eq!(next(None), Some(Asc));
     assert_eq!(next(Some(Asc)), Some(Desc));
     assert_eq!(next(Some(Desc)), None);
-    let mut state = DataGridState::new(Arc::default(), 20.);
+    let mut state = DataGridState::new(
+        Arc::new(DataGridSnapshot {
+            columns: vec![column("id", 100.), column("label", 160.)],
+            ..Default::default()
+        }),
+        20.,
+    );
+    state.viewport_width = 120.;
+    state.set_scroll_x(85.);
     let key = gpui::SharedString::from("id");
     let request = state.sort_request(&key);
     assert_eq!(state.sort_request(&key), request);
     assert_eq!(state.sort, None);
-    state.set_snapshot(Arc::new(DataGridSnapshot {
-        sort: request,
-        ..Default::default()
-    }));
+    state.replace_snapshot(
+        Arc::new(DataGridSnapshot {
+            columns: vec![column("id", 75.), column("label", 90.)],
+            sort: request,
+            ..Default::default()
+        }),
+        true,
+    );
+    assert_eq!(state.column_widths, [100., 160.]);
+    assert_eq!(state.scroll_x, 85.);
     assert_eq!(state.sort_request(&key).unwrap().direction, Desc);
 }
 
@@ -361,20 +375,226 @@ fn editing_and_copy_respect_nulls_hidden_columns_and_focus(cx: &mut gpui::TestAp
     cx.simulate_keystrokes("enter");
     cx.update(|w, app| grid.update(app, |g, cx| g.start_editing_cell(0, 0, w, cx)));
     cx.run_until_parked();
-    cx.simulate_input("new");
+    cx.update(|w, app| {
+        w.draw(app).clear(app);
+        app.write_to_clipboard(gpui::ClipboardItem::new_string("first\r\nsecond".into()));
+    });
+    cx.simulate_keystrokes("secondary-v");
     cx.simulate_keystrokes("enter");
     assert_eq!(
         &*edits.borrow(),
-        &[(0, 0, Some(gpui::SharedString::from("new")))]
+        &[(0, 0, Some(gpui::SharedString::from("first\r\nsecond")))]
     );
     cx.update(|w, app| grid.update(app, |g, cx| g.start_editing_cell(99, 0, w, cx)));
     cx.run_until_parked();
+    let prior = cx.update(|_, app| GridCopyTicket::begin(app));
     cx.simulate_keystrokes("ctrl-a ctrl-c");
     cx.run_until_parked();
     cx.update(|_, app| {
+        assert!(!prior.current(app));
         assert_eq!(
             app.read_from_clipboard().unwrap().text().as_deref(),
             Some("NULL\t7")
         )
     });
+}
+
+#[gpui::test]
+fn resize_guide_spans_the_grid_and_keeps_the_editor_active(cx: &mut gpui::TestAppContext) {
+    use gpui::{MouseButton, point};
+    use oxideterm_gpui_ui::{TauriTableMetrics, surface::color_with_alpha};
+
+    let tokens = oxideterm_theme::default_tokens();
+    let metrics = TauriTableMetrics::from_tokens(&tokens);
+    let ui = tokens.ui;
+    let hover = gpui::Background::from(color_with_alpha(ui.accent, 0x99));
+    let active = gpui::Background::from(gpui::rgb(ui.accent));
+    let tint = gpui::Background::from(color_with_alpha(
+        ui.accent,
+        if ui.is_light() { 0x09 } else { 0x0c },
+    ));
+    let snapshot = Arc::new(DataGridSnapshot {
+        columns: vec![
+            DataGridColumn {
+                editable: true,
+                ..column("name", 100.)
+            },
+            column("id", 90.),
+        ],
+        rows: (0..12)
+            .map(|i| {
+                vec![
+                    DataGridCell::from_json(&json!("abc")),
+                    DataGridCell::from_json(&json!(i)),
+                ]
+            })
+            .collect(),
+        show_row_numbers: true,
+        ..Default::default()
+    });
+    let (grid, cx) = cx.add_window_view(|_, cx| {
+        DataGridView::new(
+            snapshot,
+            tokens,
+            "monospace".into(),
+            Some(240.),
+            DataGridLabels {
+                counts: "12 × 2".into(),
+                selected: "{{count}}".into(),
+            },
+            cx,
+        )
+    });
+    cx.update(|w, app| grid.update(app, |g, cx| g.start_editing_cell(0, 0, w, cx)));
+    cx.update(|w, app| w.draw(app).clear(app));
+    let handle = point(px(145.), px(12.));
+    let target = point(px(185.), px(124.));
+    cx.simulate_mouse_move(handle, None, Default::default());
+    let edge = cx.update(|w, app| {
+        w.draw(app).clear(app);
+        let scale = w.scale_factor();
+        let guide = w
+            .painted_quads()
+            .into_iter()
+            .find(|q| q.background == hover && q.bounds.size.height.0 > 160. * scale)
+            .expect("hover guide")
+            .bounds;
+        assert_eq!(guide.size.width.0, scale);
+        assert!(guide.top().0 < 3. * scale && guide.bottom().0 < 216. * scale);
+        guide.right().0
+    });
+    cx.simulate_mouse_down(handle, MouseButton::Left, Default::default());
+    cx.update(|w, app| w.draw(app).clear(app));
+    cx.simulate_mouse_move(target, MouseButton::Left, Default::default());
+    cx.update(|w, app| {
+        w.draw(app).clear(app);
+        let scale = w.scale_factor();
+        let quads = w.painted_quads();
+        let guide = quads
+            .iter()
+            .find(|q| q.background == active && q.bounds.size.height.0 > 160. * scale)
+            .expect("drag guide")
+            .bounds;
+        assert_eq!(guide.size.width.0, 2. * scale);
+        assert_eq!(guide.right().0, edge + 40. * scale);
+        let tinted = |x, y| {
+            quads.iter().any(|q| {
+                q.background == tint && q.bounds.contains(&point(px(x), px(y)).scale(scale))
+            })
+        };
+        assert!(tinted(95., 124.));
+        assert!(!tinted(
+            95.,
+            metrics.header_min_height + metrics.row_min_height * 0.5
+        ));
+        assert!(!tinted(22., 124.) && !tinted(200., 124.));
+    });
+    cx.simulate_mouse_up(target, MouseButton::Left, Default::default());
+    cx.update(|w,app| {
+        w.draw(app).clear(app);
+        assert!(grid.read(app).is_editing());
+        assert!(!w.painted_quads().iter().any(|q| q.bounds.contains(&target.scale(w.scale_factor())) && q.background == tint));
+    });
+    cx.simulate_mouse_move(point(target.x, handle.y), None, Default::default());
+    cx.update(|w, app| {
+        w.draw(app).clear(app);
+        assert!(
+            w.painted_quads()
+                .iter()
+                .any(|q| q.background == hover
+                    && q.bounds.right().0 == edge + 40. * w.scale_factor())
+        );
+    });
+}
+
+#[gpui::test]
+fn wide_grid_formats_the_viewport_and_cancels_a_drag_at_its_anchor(cx: &mut gpui::TestAppContext) {
+    use gpui::{MouseButton, point};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Numbers(AtomicUsize);
+    impl DataGridSource for Numbers {
+        fn row_count(&self) -> usize {
+            5000
+        }
+        fn cell(&self, row: usize, col: usize, _: &DataGridColumn) -> Option<DataGridCell> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Some(DataGridCell::from_json(&json!(row * 100 + col)))
+        }
+    }
+
+    let source = Arc::new(Numbers(AtomicUsize::new(0)));
+    let snapshot = Arc::new(DataGridSnapshot {
+        columns: (0..100)
+            .map(|i| DataGridColumn {
+                key: format!("c{i}").into(),
+                ..column("n", 100.)
+            })
+            .collect(),
+        source: Some(source.clone()),
+        ..Default::default()
+    });
+    let (_grid, cx) = cx.add_window_view(|_, cx| {
+        DataGridView::new(
+            snapshot,
+            oxideterm_theme::default_tokens(),
+            "monospace".into(),
+            Some(240.),
+            DataGridLabels {
+                counts: "".into(),
+                selected: "".into(),
+            },
+            cx,
+        )
+    });
+    cx.update(|window, app| window.draw(app).clear(app));
+    let calls = source.0.load(Ordering::Relaxed);
+    eprintln!("5000 × 100: {calls} cell conversions on initial draw");
+    assert!(
+        (1..500).contains(&calls),
+        "unexpected cell conversions: {calls}"
+    );
+
+    let start = point(px(30.), px(76.));
+    let end = point(px(230.), px(2000.));
+    let pointer = point(px(30.), px(12.));
+    cx.simulate_mouse_move(pointer, None, Default::default());
+    cx.update(|window, app| {
+        window.draw(app).clear(app);
+        let hover = oxideterm_gpui_ui::surface::control_soft_hover_color(
+            &oxideterm_theme::default_tokens(),
+        );
+        let point = pointer.scale(window.scale_factor());
+        let quads = window.painted_quads();
+        let painted = quads
+            .iter()
+            .find(|q| q.background == gpui::Background::from(hover) && q.bounds.contains(&point))
+            .unwrap_or_else(|| {
+                panic!(
+                    "missing header hover at {point:?}: {:?}",
+                    quads
+                        .iter()
+                        .filter(|q| q.bounds.contains(&point))
+                        .map(|q| (q.bounds, q.background.as_solid()))
+                        .collect::<Vec<_>>()
+                )
+            });
+        assert_eq!(painted.bounds.size.width.0, 100. * window.scale_factor());
+    });
+    cx.simulate_mouse_down(start, MouseButton::Left, Default::default());
+    cx.simulate_keystrokes("ctrl-c");
+    let anchor = cx.update(|_, app| app.read_from_clipboard().unwrap().text().unwrap());
+    assert_eq!(anchor.parse::<usize>().unwrap() % 100, 0);
+    cx.update(|window, app| window.draw(app).clear(app));
+    cx.simulate_mouse_move(end, MouseButton::Left, Default::default());
+    cx.simulate_keystrokes("ctrl-c");
+    cx.update(|_, app| {
+        let text = app.read_from_clipboard().unwrap().text().unwrap();
+        assert!(text.lines().count() > 2, "drag must reach the lower edge");
+        assert_eq!(text.lines().next().unwrap().split('\t').count(), 3);
+    });
+    cx.simulate_keystrokes("escape");
+    cx.simulate_mouse_up(end, MouseButton::Left, Default::default());
+    cx.simulate_keystrokes("ctrl-c");
+    cx.update(|_, app| assert_eq!(app.read_from_clipboard().unwrap().text().unwrap(), anchor));
 }

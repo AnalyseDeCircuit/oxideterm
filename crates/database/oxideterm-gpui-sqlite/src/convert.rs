@@ -4,7 +4,7 @@
 use gpui::SharedString;
 use oxideterm_gpui_datagrid::{
     DataGridAlign, DataGridCell, DataGridCellKind, DataGridColumn, DataGridSnapshot, DataGridSort,
-    DataGridSortDirection,
+    DataGridSortDirection, DataGridSource,
 };
 use oxideterm_sqlite::{
     PendingEditBatch, SqliteResultSet, SqliteSortDirection, SqliteTableStructure, SqliteValue,
@@ -37,8 +37,9 @@ pub fn sqlite_value_to_grid_cell(value: &SqliteValue, col_decl_type: Option<&str
             } else {
                 DataGridCellKind::Text
             };
-            let display = single_line_preview(text, 220);
-            DataGridCell::new_typed(kind, display.into(), Some(text.clone().into()))
+            let raw: SharedString = text.clone().into();
+            let display = single_line_preview(&raw, 220);
+            DataGridCell::new_typed(kind, display, Some(raw))
         }
         SqliteValue::Blob(bytes) => {
             let label = format_blob_chip(bytes.len());
@@ -47,14 +48,17 @@ pub fn sqlite_value_to_grid_cell(value: &SqliteValue, col_decl_type: Option<&str
     }
 }
 
-fn single_line_preview(raw: &str, limit: usize) -> String {
+fn single_line_preview(raw: &SharedString, limit: usize) -> SharedString {
     let end = raw.char_indices().nth(limit).map(|(i, _)| i);
     let prefix = &raw[..end.unwrap_or(raw.len())];
+    if end.is_none() && !prefix.contains(['\n', '\r', '\t']) {
+        return raw.clone();
+    }
     let mut line = prefix.replace("\r\n", " ").replace(['\n', '\r', '\t'], " ");
     if end.is_some() {
         line.push('…');
     }
-    line
+    line.into()
 }
 
 fn format_blob_chip(bytes: usize) -> String {
@@ -94,34 +98,52 @@ pub(super) fn foreign_key_target<'a>(
         .then_some(fk)
 }
 
-pub(super) fn grid_row(
-    result: &SqliteResultSet,
-    raw_row: &[SqliteValue],
-    edit: Option<(bool, &std::collections::BTreeMap<String, SqliteValue>)>,
-) -> Vec<DataGridCell> {
-    let is_deleted = edit.is_some_and(|(deleted, _)| deleted);
-    let mut cells = Vec::with_capacity(raw_row.len());
-    for (col_idx, raw_val) in raw_row.iter().enumerate() {
-        let col_name = result
-            .columns
-            .get(col_idx)
-            .map(String::as_str)
-            .unwrap_or("");
-        let decl_type = result.column_types.get(col_idx).and_then(|t| t.as_deref());
-        let changed = edit.and_then(|(_, changes)| changes.get(col_name));
-        let mut cell = sqlite_value_to_grid_cell(changed.unwrap_or(raw_val), decl_type);
-        if is_deleted {
+pub(super) struct SqliteCells {
+    pub page: Arc<SqliteResultSet>,
+    pub edits: oxideterm_sqlite::GridEdits,
+}
+
+impl DataGridSource for SqliteCells {
+    fn row_count(&self) -> usize {
+        self.page.rows.len()
+    }
+
+    fn editable(&self, row: usize, col: usize) -> bool {
+        self.page
+            .identities
+            .get(row)
+            .and_then(Option::as_deref)
+            .is_some_and(|key| {
+                self.page
+                    .columns
+                    .get(col)
+                    .is_some_and(|name| key.editable(name))
+                    && !self.edits.get(key).is_some_and(|(deleted, _)| deleted)
+            })
+    }
+
+    fn cell(&self, row: usize, col: usize, column: &DataGridColumn) -> Option<DataGridCell> {
+        let value = self.page.rows.get(row)?.get(col)?;
+        let edit = self
+            .page
+            .identities
+            .get(row)
+            .and_then(Option::as_deref)
+            .and_then(|key| self.edits.get(key));
+        let changed = edit.and_then(|(_, changes)| changes.get(column.key.as_ref()));
+        let decl = self.page.column_types.get(col).and_then(Option::as_deref);
+        let mut cell = sqlite_value_to_grid_cell(changed.unwrap_or(value), decl);
+        if edit.is_some_and(|(deleted, _)| deleted) {
             cell.display = format!("[DEL] {}", cell.display).into();
         } else if changed.is_some() {
             cell.display = format!("● {}", cell.display).into();
         }
-        cells.push(cell);
+        Some(cell)
     }
-    cells
 }
 
 pub fn result_set_to_snapshot(
-    result: &SqliteResultSet,
+    result: &Arc<SqliteResultSet>,
     sort: Option<(&str, SqliteSortDirection)>,
     pending: Option<&PendingEditBatch>,
     sortable: bool,
@@ -193,17 +215,12 @@ pub fn result_set_to_snapshot(
         })
         .collect();
 
-    let lookup = pending.map(PendingEditBatch::grid_lookup);
-    let mut rows = Vec::with_capacity(result.rows.len());
-    let mut row_keys = Vec::with_capacity(result.rows.len());
-    for (row_idx, raw_row) in result.rows.iter().enumerate() {
-        let identity = result.identities.get(row_idx).and_then(|k| k.as_deref());
-        let edit = identity.and_then(|key| lookup.as_ref().and_then(|find| find(key)));
-        let cells = grid_row(result, raw_row, edit);
-        row_keys.push(None);
-        rows.push(cells);
-    }
-
+    let source = Arc::new(SqliteCells {
+        page: result.clone(),
+        edits: pending
+            .map(PendingEditBatch::grid_lookup)
+            .unwrap_or_default(),
+    });
     let sort = sort.map(|(col, dir)| DataGridSort {
         column: col.to_string().into(),
         direction: match dir {
@@ -214,8 +231,9 @@ pub fn result_set_to_snapshot(
 
     Arc::new(DataGridSnapshot {
         columns,
-        rows,
-        row_keys,
+        source: Some(source),
+        rows: Vec::new(),
+        row_keys: Vec::new(),
         sort,
         empty_label,
         show_row_numbers: true,
@@ -350,6 +368,7 @@ pub fn structure_columns_snapshot(
     Arc::new(DataGridSnapshot {
         columns,
         rows,
+        source: None,
         row_keys: Vec::new(),
         sort: None,
         empty_label,

@@ -50,7 +50,7 @@ pub use ddl::{
     build_drop_table_sql, build_drop_trigger_sql, build_drop_view_sql, build_rename_column_sql,
     build_rename_table_sql,
 };
-pub use edits::PendingEditBatch;
+pub use edits::{GridEdits, PendingEditBatch};
 pub use engine::{
     SQLITE_HEADER_MAGIC, SqliteDatabase, SqliteOpenMode, SqlitePathValidationError,
     validate_sqlite_file_path,
@@ -78,7 +78,7 @@ pub use sql_tools::{
     WhereFilterRule, build_where_clause, classify_sql_risk, extract_sql_params, format_sql,
     split_sql_statements, substitute_sql_params,
 };
-pub use worker::{DatabaseWorker, OpenedDatabase, SnapshotDir};
+pub use worker::{DatabaseWorker, GridRead, OpenedDatabase, SnapshotDir};
 
 fn xml(text: &str) -> String {
     let clean = text.replace(

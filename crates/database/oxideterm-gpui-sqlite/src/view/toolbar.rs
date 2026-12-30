@@ -1,7 +1,7 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::SqliteWorkbenchView;
+use super::{SqliteWorkbenchView, popover_surface};
 use crate::session::SqliteTabSession;
 use gpui::{prelude::*, *};
 use oxideterm_gpui_ui::{
@@ -75,17 +75,19 @@ impl SqliteWorkbenchView {
         let restore_entity = entity.clone();
 
         div()
-            .h(px(38.0))
+            .min_h(px(38.0))
             .w_full()
             .flex_none()
             .px(px(10.0))
+            .py(px(5.0))
             .border_b_1()
             .border_color(seam)
             .bg(self.chrome_bg(tokens, has_background))
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
-            .gap(px(10.0))
+            .gap(px(8.0))
             .child(
                 div()
                     .min_w_0()
@@ -178,8 +180,8 @@ impl SqliteWorkbenchView {
             )
             .child(
                 div()
-                    .flex_none()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(6.0))
                     .when(session.busy.is_some(), |row| {
@@ -676,21 +678,15 @@ impl SqliteWorkbenchView {
             Vec::new()
         };
 
-        let mut card = div()
+        let mut card = popover_surface(tokens)
             .absolute()
             .top(px(44.0))
             .right(px(42.0))
             .w(px(300.0))
             .p(px(12.0))
-            .rounded(px(tokens.radii.md))
-            .border_1()
-            .border_color(border)
-            .bg(rgb(theme.bg_panel))
-            .shadow_lg()
             .flex()
             .flex_col()
-            .gap(px(8.0))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+            .gap(px(8.0));
 
         card = card.child(
             div()
@@ -820,7 +816,7 @@ impl SqliteWorkbenchView {
         motion::popover_zoom_enter(
             tokens,
             ("sqlite-pragma-popover", tab_id.0),
-            card,
+            self.popover(card, crate::state::Popover::Pragma),
             -6.0,
             point(0.92, 0.0),
         )

@@ -96,7 +96,7 @@ pub fn format_selection_for_clipboard(
     snapshot: &DataGridSnapshot,
     range: SelectionRange,
 ) -> String {
-    let Some(range) = range.clamped(snapshot.rows.len(), snapshot.columns.len()) else {
+    let Some(range) = range.clamped(snapshot.row_count(), snapshot.columns.len()) else {
         return String::new();
     };
     let (start, end) = range.normalized();
@@ -122,9 +122,8 @@ pub(crate) fn format_columns(
             if i != 0 {
                 output.push('\t');
             }
-            let value = snapshot.rows[row]
-                .get(col)
-                .map_or("NULL", |cell| cell.copy_text());
+            let cell = snapshot.cell(row, col);
+            let value = cell.as_ref().map_or("NULL", |cell| cell.copy_text());
             append_tsv_field(&mut output, value, multiple);
         }
     }

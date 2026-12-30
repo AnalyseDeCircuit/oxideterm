@@ -44,7 +44,16 @@ impl Cancellation {
             .progress_handler(2000, Some(move || stop.load(Ordering::Acquire)));
     }
 }
+pub enum GridRead {
+    Inspector,
+    Clipboard,
+}
+
+type ReadSlot = Arc<Mutex<Option<Job>>>;
+
 pub struct DatabaseWorker {
+    inspector: ReadSlot,
+    clipboard: ReadSlot,
     sender: SyncSender<Job>,
     cancel: Arc<Cancellation>,
 }
@@ -65,10 +74,13 @@ impl DatabaseWorker {
             snapshot.is_none() || mode == SqliteOpenMode::ReadOnly,
             "sqlite.work.readonly"
         );
-        let (sender, jobs) = mpsc::sync_channel::<Job>(1);
+        // One foreground job plus at most one queued marker for each grid reader.
+        let (sender, jobs) = mpsc::sync_channel::<Job>(3);
         let (ready, opening) = oneshot::channel();
         let cancel = Arc::new(Cancellation::default());
         let worker = Self {
+            inspector: Default::default(),
+            clipboard: Default::default(),
             sender,
             cancel: cancel.clone(),
         };
@@ -125,6 +137,9 @@ impl DatabaseWorker {
                 if mode != db.mode() {
                     cancel.install(db);
                 }
+                // An interrupt belongs to this foreground operation. Future
+                // inspector reads must not inherit it after the job completes.
+                cancel.cancelled.store(false, Ordering::Release);
                 let _ = tx.send((outcome, db.in_transaction(), db.mode()));
             }))
             .is_ok();
@@ -132,6 +147,50 @@ impl DatabaseWorker {
             ensure!(accepted, "sqlite.work.busy");
             Ok(rx.await?)
         }
+    }
+
+    /// Replace unstarted reads in place. A newer selection must not fill the
+    /// foreground queue, reset a pending interrupt, or acquire a second connection.
+    pub fn grid_read<
+        T: Send + 'static,
+        F: FnOnce(&SqliteDatabase) -> Result<T> + Send + 'static,
+    >(
+        &self,
+        kind: GridRead,
+        read: F,
+    ) -> impl Future<Output = Result<T>> + Send + use<T, F> {
+        let slot = match kind {
+            GridRead::Inspector => &self.inspector,
+            GridRead::Clipboard => &self.clipboard,
+        };
+        let (tx, rx) = oneshot::channel();
+        let mut pending = slot.lock().unwrap();
+        if pending.is_none() {
+            let slot = slot.clone();
+            let marker: Job = Box::new(move |db, cancel| {
+                let job = slot.lock().unwrap().take();
+                if let Some(job) = job {
+                    job(db, cancel);
+                }
+            });
+            if self.sender.try_send(marker).is_err() {
+                drop(tx);
+                return Self::read_reply(rx);
+            }
+        }
+        *pending = Some(Box::new(move |db, cancel| {
+            let result = if cancel.cancelled.load(Ordering::Acquire) {
+                Err(anyhow::anyhow!("sqlite.work.stopped"))
+            } else {
+                read(db)
+            };
+            let _ = tx.send(result);
+        }));
+        Self::read_reply(rx)
+    }
+
+    async fn read_reply<T>(rx: oneshot::Receiver<Result<T>>) -> Result<T> {
+        rx.await.map_err(|_| anyhow::anyhow!("sqlite.work.busy"))?
     }
 
     pub fn interrupt(&self) {

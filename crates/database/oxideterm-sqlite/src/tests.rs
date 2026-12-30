@@ -406,6 +406,17 @@ fn deferred_values_and_streaming_exports_preserve_full_rows_and_duplicate_column
             .unwrap(),
         SqliteValue::Blob(vec![0; 300000])
     );
+    assert_eq!(
+        db.read_columns(rows.identities[0].as_ref().unwrap(), &[1, 0])
+            .unwrap(),
+        [SqliteValue::Text("x".into()), SqliteValue::Integer(42)]
+    );
+    // An unselected invalid TEXT value must not be materialized by a cell read.
+    db.execute_sql("CREATE TABLE projected(ok, bad); INSERT INTO projected VALUES(7,CAST(zeroblob(300000)||x'FF' AS TEXT))").unwrap();
+    let projected = page(&db, "projected");
+    let id = projected.identities[0].as_ref().unwrap();
+    assert_eq!(db.read_cell(id, 0).unwrap(), SqliteValue::Integer(7));
+    assert!(db.read_cell(id, 1).is_err());
     let sql = "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<5001) SELECT i AS a,i+1 AS a,i+2 AS a_2 FROM n";
     let result = db.execute_sql(sql).unwrap().results.pop().unwrap();
     assert!(result.truncated);
@@ -456,6 +467,28 @@ fn worker_interrupt_preserves_connection_and_snapshot_read_only_mode() {
     ))
     .unwrap();
     let worker = opened.worker;
+    // Queue contention is deterministic while the first inspector read runs.
+    let (entered, started) = std::sync::mpsc::channel();
+    let (resume, paused) = std::sync::mpsc::channel();
+    let first = worker.grid_read(GridRead::Inspector, move |_| {
+        entered.send(()).unwrap();
+        paused.recv().unwrap();
+        Ok(1)
+    });
+    started.recv().unwrap();
+    let stale = worker.grid_read(GridRead::Inspector, |_| Ok(2));
+    let latest = worker.grid_read(GridRead::Inspector, |_| Ok(3));
+    let copy = worker.grid_read(GridRead::Clipboard, |_| Ok(4));
+    let foreground = worker.submit(|db| db.execute_sql("SELECT 5"));
+    resume.send(()).unwrap();
+    assert_eq!(block_on(first).unwrap(), 1);
+    assert!(block_on(stale).is_err());
+    assert_eq!(block_on(latest).unwrap(), 3);
+    assert_eq!(block_on(copy).unwrap(), 4);
+    assert_eq!(
+        block_on(foreground).unwrap().0.unwrap().results[0].rows[0][0],
+        SqliteValue::Integer(5)
+    );
     let (ready, wait) = std::sync::mpsc::channel();
     let task=worker.submit(move|db|{
         ready.send(()).unwrap();
@@ -662,7 +695,15 @@ fn undo_restores_inserts_and_updates_and_discards_abandoned_redo() {
         batch.update_for(&key, "status"),
         Some(&SqliteValue::Integer(1))
     );
+    let before_delete = batch.grid_lookup();
     batch.toggle_delete_row(key.clone());
+    batch.stage_cell_update(key.clone(), "status".into(), SqliteValue::Integer(99));
+    let deleted = batch.grid_lookup();
+    assert!(deleted.changed(&before_delete, &key));
+    assert_eq!(
+        batch.update_for(&key, "status"),
+        Some(&SqliteValue::Integer(1))
+    );
     assert!(!batch.can_redo());
     batch.stage_insert(
         vec!["email".into()],

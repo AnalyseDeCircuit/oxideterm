@@ -55,7 +55,8 @@ impl SqliteWorkbenchView {
         let is_rw = session.mode() == SqliteOpenMode::ReadWrite;
         let is_busy = session.busy.is_some();
 
-        let entries = self.build_context_menu_entries(&menu.target, session, is_rw, is_busy, i18n);
+        let entries =
+            self.build_context_menu_entries(&menu.target, session, is_rw, is_busy, i18n, cx);
         if entries.is_empty() {
             return div().into_any_element();
         }
@@ -220,6 +221,7 @@ impl SqliteWorkbenchView {
         is_rw: bool,
         is_busy: bool,
         i18n: &I18n,
+        cx: &Context<Self>,
     ) -> Vec<MenuEntry> {
         let tab_id = self.tab_id;
         let mut entries: Vec<MenuEntry> = Vec::new();
@@ -738,7 +740,9 @@ impl SqliteWorkbenchView {
                                 let col_name = res.columns.get(col).map(String::as_str);
                                 let identity = res.identities.get(row).and_then(|id| id.as_ref());
                                 match (col_name, identity) {
-                                    (Some(name), Some(id)) => id.editable(name),
+                                    (Some(name), Some(id)) => {
+                                        id.editable(name) && !tbl.pending_edits.deleted(id)
+                                    }
                                     _ => false,
                                 }
                             });
@@ -751,19 +755,21 @@ impl SqliteWorkbenchView {
                                 entries.push(MenuEntry::Separator);
                             }
                             if can_edit_cell {
-                                push_item(
-                                    &mut entries,
-                                    LucideIcon::Pencil,
-                                    i18n.t("sqlite.ctx.edit_cell"),
-                                    Some("F2"),
-                                    false,
-                                    is_busy,
-                                    Box::new(move |s, window, cx| {
-                                        s.start_grid_cell_edit(
-                                            tab_id, inner_id, row, col, window, cx,
-                                        )
-                                    }),
-                                );
+                                if tbl.data_grid.read(cx).can_edit_cell(row, col) {
+                                    push_item(
+                                        &mut entries,
+                                        LucideIcon::Pencil,
+                                        i18n.t("sqlite.ctx.edit_cell"),
+                                        Some("F2"),
+                                        false,
+                                        is_busy,
+                                        Box::new(move |s, window, cx| {
+                                            s.start_grid_cell_edit(
+                                                tab_id, inner_id, row, col, window, cx,
+                                            )
+                                        }),
+                                    );
+                                }
                                 push_item(
                                     &mut entries,
                                     LucideIcon::Minus,

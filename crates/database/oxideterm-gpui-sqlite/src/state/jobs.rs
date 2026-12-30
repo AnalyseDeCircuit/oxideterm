@@ -290,7 +290,15 @@ impl SqliteWorkbenchEntity {
                 s.schema = schema;
                 s.schema_epoch += 1;
                 s.columns_loaded = true;
-                if let Some((inner, explicit)) = completion {
+                if let Some((inner, explicit)) = completion
+                    && let Some(InnerTab {
+                        id: active,
+                        kind: InnerTabKind::Query(query),
+                        ..
+                    }) = s.active_tab()
+                    && *active == inner
+                    && query.dismissed_completion_version.is_none()
+                {
                     this.refresh_query_completion(id, inner, explicit, cx);
                 }
             },
@@ -805,6 +813,62 @@ impl SqliteWorkbenchEntity {
                 let feedback = ("ANALYZE ✓".into(), false);
                 this.sessions.get_mut(&id).unwrap().pragma_feedback = Some(feedback.clone());
                 this.set_overview_feedback(id, feedback, cx);
+            },
+            cx,
+        );
+    }
+
+    pub fn set_table_sort_explicit(
+        &mut self,
+        id: TabId,
+        inner: u64,
+        sort: Option<(String, SqliteSortDirection)>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self
+            .sessions
+            .get(&id)
+            .filter(|s| s.busy.is_none() && s.active_inner_tab == Some(inner))
+        else {
+            return;
+        };
+        let Some(InnerTab {
+            kind: InnerTabKind::Table(table),
+            ..
+        }) = session.active_tab()
+        else {
+            return;
+        };
+        let mut req = table.request();
+        let (column, direction) = sort.map_or((None, SqliteSortDirection::Asc), |(key, dir)| {
+            (Some(key), dir)
+        });
+        req.sort_column = column.clone();
+        req.sort_direction = direction;
+        req.offset = 0;
+        let grid = table.data_grid.clone();
+        grid.update(cx, |grid, _| grid.begin_sort());
+        // Keep the old page, sort arrow and pagination together until SQLite
+        // accepts the new order. A failed or cancelled sort leaves them intact.
+        self.submit_result(
+            id,
+            move |db| {
+                let page = db.browse_table(&req)?;
+                Ok((page, db.table_structure(&req.table)?))
+            },
+            move |this, id, result, cx| {
+                grid.update(cx, |grid, cx| grid.finish_sort(result.is_ok(), cx));
+                let Ok((page, info)) = result else {
+                    return;
+                };
+                let Some(table) = this.table_mut(id, inner) else {
+                    return;
+                };
+                table.sort_column = column;
+                table.sort_direction = direction;
+                table.page_index = 0;
+                this.clear_grid_selection(id, inner, cx);
+                this.publish_table_page(id, inner, page, info, cx);
             },
             cx,
         );
@@ -1547,7 +1611,7 @@ impl SqliteWorkbenchEntity {
                     && (sel.inner_tab_id, sel.row_index, sel.col_index) == (inner, row, col)
                 {
                     sel.formatted.get_mut().take();
-                    sel.value = value;
+                    sel.value = Arc::new(value);
                 }
             },
             cx,
@@ -1563,7 +1627,7 @@ impl SqliteWorkbenchEntity {
         }
         let Some(cell) = &s.selected_cell else { return };
         if !import {
-            if let SqliteValue::Blob(bytes) = &cell.value {
+            if let SqliteValue::Blob(bytes) = cell.value.as_ref() {
                 cx.emit(SqliteHostRequest::ExportFile {
                     tab_id: id,
                     source: ExportSource::Binary(bytes.clone()),

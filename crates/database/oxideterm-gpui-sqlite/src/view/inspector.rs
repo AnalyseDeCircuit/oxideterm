@@ -112,7 +112,7 @@ impl SqliteWorkbenchView {
                 .as_ref()
                 .is_none_or(|(mode, _)| *mode != session.inspector_format)
             {
-                let text = match (&sel.value, session.inspector_format) {
+                let text = match (sel.value.as_ref(), session.inspector_format) {
                     (
                         oxideterm_sqlite::SqliteValue::Text(s),
                         InspectorFormat::Raw | InspectorFormat::Pretty,
@@ -389,8 +389,10 @@ impl SqliteWorkbenchView {
                 .child(formatted),
         );
 
-        if matches!(sel.value, oxideterm_sqlite::SqliteValue::Deferred { .. })
-            && let Some(active) = session.active_tab()
+        if matches!(
+            sel.value.as_ref(),
+            oxideterm_sqlite::SqliteValue::Deferred { .. }
+        ) && let Some(active) = session.active_tab()
             && let crate::session::InnerTabKind::Query(query) = &active.kind
             && query.result.as_ref().is_some_and(|r| r.rerun_sql.is_some())
         {
@@ -421,7 +423,7 @@ impl SqliteWorkbenchView {
             );
         }
 
-        let binary = matches!(sel.value, oxideterm_sqlite::SqliteValue::Blob(_));
+        let binary = matches!(sel.value.as_ref(), oxideterm_sqlite::SqliteValue::Blob(_));
         let large_blob = binary && sel.value.byte_len() > MAX_INLINE_HEX_EDIT_BYTES;
         if binary
             || (sel.editable
@@ -479,7 +481,13 @@ impl SqliteWorkbenchView {
             }
             pane = pane.child(actions);
         }
-        if sel.editable && !large_blob {
+        if sel.editable
+            && !large_blob
+            && !matches!(
+                sel.value.as_ref(),
+                oxideterm_sqlite::SqliteValue::Deferred { .. }
+            )
+        {
             pane = pane.child(
                 div()
                     .p(px(10.0))

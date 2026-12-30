@@ -13,7 +13,7 @@ use crate::plugin_host::{
 use gpui::{App, AppContext, Entity, SharedString, Subscription};
 use oxideterm_gpui_datagrid::{
     DataGridAlign, DataGridCell, DataGridColumn, DataGridEvent, DataGridLabels, DataGridSnapshot,
-    DataGridSort, DataGridSortDirection, DataGridView,
+    DataGridSort, DataGridSortDirection, DataGridSource, DataGridView,
 };
 use serde_json::{Value, json};
 use std::{
@@ -68,6 +68,79 @@ fn grid_column(
     }
 }
 
+// Keep a path into the immutable schema, not a second JSON tree or a dense
+// matrix of formatted cells. Controls can be nested in tabs and groups.
+struct PluginCells {
+    schema: Arc<NativePluginDeclarativeUiSchema>,
+    section: Option<usize>,
+    path: Vec<usize>,
+    count: usize,
+}
+
+impl PluginCells {
+    fn locate(
+        controls: &[NativePluginDeclarativeUiControl],
+        target: &NativePluginDeclarativeUiControl,
+        path: &mut Vec<usize>,
+    ) -> bool {
+        for (i, control) in controls.iter().enumerate() {
+            path.push(i);
+            if std::ptr::eq(control, target) || Self::locate(&control.children, target, path) {
+                return true;
+            }
+            path.pop();
+        }
+        false
+    }
+
+    fn new(
+        schema: &Arc<NativePluginDeclarativeUiSchema>,
+        target: &NativePluginDeclarativeUiControl,
+        count: usize,
+    ) -> Self {
+        let mut path = Vec::new();
+        let section = if Self::locate(&schema.controls, target, &mut path) {
+            None
+        } else {
+            Some(
+                schema
+                    .sections
+                    .iter()
+                    .position(|s| Self::locate(&s.controls, target, &mut path))
+                    .expect("the rendered control belongs to this schema"),
+            )
+        };
+        Self {
+            schema: schema.clone(),
+            section,
+            path,
+            count,
+        }
+    }
+}
+
+impl DataGridSource for PluginCells {
+    fn row_count(&self) -> usize {
+        self.count
+    }
+    fn cell(&self, row: usize, col: usize, column: &DataGridColumn) -> Option<DataGridCell> {
+        let roots = self
+            .section
+            .map_or(&self.schema.controls, |i| &self.schema.sections[i].controls);
+        let mut control = &roots[self.path[0]];
+        for &index in &self.path[1..] {
+            control = &control.children[index];
+        }
+        let data = control.rows.as_ref()?.get(row)?;
+        let value = if data.is_array() {
+            data.get(col)
+        } else {
+            data.get(column.key.as_ref())
+        };
+        Some(DataGridCell::from_json(value.unwrap_or(&Value::Null)))
+    }
+}
+
 impl GridSource {
     fn rows_slice(control: &NativePluginDeclarativeUiControl) -> Option<(usize, usize)> {
         control
@@ -109,7 +182,7 @@ impl GridSource {
         };
         let source = control.rows.as_deref().unwrap_or_default();
         let key_index = control.grid_row_key_index();
-        let mut rows = Vec::with_capacity(source.len());
+        let cells = PluginCells::new(schema, control, source.len());
         let mut row_keys = Vec::with_capacity(source.len());
         for row in source {
             let key = control
@@ -118,20 +191,6 @@ impl GridSource {
                 .and_then(|field| row.get(field))
                 .or_else(|| key_index.and_then(|i| row.get(i)));
             row_keys.push(key.cloned());
-            rows.push(
-                columns
-                    .iter()
-                    .enumerate()
-                    .map(|(index, column)| {
-                        let value = if row.is_array() {
-                            row.get(index)
-                        } else {
-                            row.get(column.key.as_ref())
-                        };
-                        DataGridCell::from_json(value.unwrap_or(&Value::Null))
-                    })
-                    .collect(),
-            );
         }
         let sort = control.sort_by.as_ref().map(|key| DataGridSort {
             column: key.clone().into(),
@@ -143,10 +202,11 @@ impl GridSource {
         Self {
             schema: Arc::downgrade(schema),
             rows_slice: Self::rows_slice(control),
-            counts: format!("{} × {}", rows.len(), columns.len()).into(),
+            counts: format!("{} × {}", source.len(), columns.len()).into(),
             snapshot: Arc::new(DataGridSnapshot {
                 columns,
-                rows,
+                rows: Vec::new(),
+                source: Some(Arc::new(cells)),
                 row_keys,
                 sort,
                 empty_label: control
@@ -335,14 +395,14 @@ fn grid_events_keep_literal_row_values_and_keys_after_localization() {
     let data = &grid.snapshot;
     assert_eq!(data.columns[0].label.as_ref(), "Email");
     assert_eq!(data.empty_label.as_ref(), "No results");
-    assert_eq!(data.rows[0][0].raw.as_deref(), Some("@email"));
+    assert_eq!(data.cell(0, 0).unwrap().raw.as_deref(), Some("@email"));
     assert_eq!(data.row_keys, [Some(json!(42)), Some(json!(73))]);
     assert_eq!(
         grid.event(&DataGridEvent::CellActivated {
             row: 1,
             col: 0,
             column_key: data.columns[0].key.clone(),
-            cell: data.rows[1][0].clone(),
+            cell: data.cell(1, 0).unwrap(),
         }),
         Some((
             "activate",

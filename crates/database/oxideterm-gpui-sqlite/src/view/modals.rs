@@ -1,7 +1,7 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::SqliteWorkbenchView;
+use super::{SqliteWorkbenchView, dialog_card, dialog_overlay, popover_surface};
 use crate::session::{
     DdlDialogKind, DdlDialogState, ImportModalState, PendingParamPrompt, PendingRiskConfirm,
     RestoreProgressState, SqliteTabSession,
@@ -20,42 +20,12 @@ use oxideterm_i18n::I18n;
 use oxideterm_sqlite::{ImportFormat, SqlRiskLevel};
 use oxideterm_theme::ThemeTokens;
 
-fn modal_radius(tokens: &ThemeTokens) -> f32 {
-    if tokens.is_modern_shell() {
-        tokens.radii.modern_modal()
-    } else {
-        tokens.radii.lg
-    }
-}
-
-fn control_radius(tokens: &ThemeTokens) -> f32 {
+pub(super) fn control_radius(tokens: &ThemeTokens) -> f32 {
     if tokens.is_modern_shell() {
         tokens.radii.modern_scaled(8.0, 12.0)
     } else {
         tokens.radii.sm
     }
-}
-
-fn modal_backdrop(
-    id: (&'static str, u64),
-    card: Div,
-    on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
-) -> AnyElement {
-    div()
-        .id(id)
-        .absolute()
-        .inset_0()
-        .bg(rgba(0x00000066))
-        .flex()
-        .items_center()
-        .justify_center()
-        .p_6()
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            on_dismiss(window, cx);
-            cx.stop_propagation();
-        })
-        .child(card.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
-        .into_any_element()
 }
 
 fn flag_chip(
@@ -122,7 +92,6 @@ impl SqliteWorkbenchView {
         let border = surface::control_border_color(tokens);
         let hairline = surface::hairline_divider_color(tokens, false);
         let hover_bg = surface::control_soft_hover_color(tokens);
-        let radius = modal_radius(tokens);
         let ctrl_radius = control_radius(tokens);
 
         let is_destructive = matches!(
@@ -972,17 +941,7 @@ impl SqliteWorkbenchView {
                     .child(preview_text),
             );
 
-        let card = div()
-            .w(px(if is_wide { 680.0 } else { 460.0 }))
-            .max_w(px(760.0))
-            .rounded(px(radius))
-            .border_1()
-            .border_color(border)
-            .bg(rgb(theme.bg_panel))
-            .shadow_lg()
-            .overflow_hidden()
-            .flex()
-            .flex_col()
+        let card = dialog_card(tokens, if is_wide { 680.0 } else { 460.0 })
             .child(
                 div()
                     .px_4()
@@ -1116,9 +1075,14 @@ impl SqliteWorkbenchView {
                     ),
             );
 
-        modal_backdrop(("sqlite-ddl-backdrop", tab_id.0), card, move |_, cx| {
-            close_backdrop_entity.update(cx, |s, cx| s.close_ddl_dialog(tab_id, cx));
-        })
+        dialog_overlay(
+            tokens,
+            ("sqlite-ddl-backdrop", tab_id.0),
+            card,
+            move |_, cx| {
+                close_backdrop_entity.update(cx, |s, cx| s.close_ddl_dialog(tab_id, cx));
+            },
+        )
     }
 
     pub(super) fn render_import_modal(
@@ -1132,10 +1096,8 @@ impl SqliteWorkbenchView {
         let theme = tokens.ui;
         let tab_id = self.tab_id;
         let entity = self.entity.clone();
-        let border = surface::control_border_color(tokens);
         let hairline = surface::hairline_divider_color(tokens, false);
         let hover_bg = surface::control_soft_hover_color(tokens);
-        let radius = modal_radius(tokens);
         let ctrl_radius = control_radius(tokens);
 
         let file_name = modal
@@ -1214,16 +1176,7 @@ impl SqliteWorkbenchView {
             preview_table = preview_table.child(line);
         }
 
-        let card = div()
-            .w(px(620.0))
-            .rounded(px(radius))
-            .border_1()
-            .border_color(border)
-            .bg(rgb(theme.bg_panel))
-            .shadow_lg()
-            .overflow_hidden()
-            .flex()
-            .flex_col()
+        let card = dialog_card(tokens, 620.0)
             .child(
                 div()
                     .px_4()
@@ -1330,21 +1283,31 @@ impl SqliteWorkbenchView {
                                     )
                                     .child(modal.table_field.clone()),
                             )
-                            .child(div().pt(px(18.0)).child(flag_chip(
-                                ("sqlite-import-create", tab_id.0),
-                                &i18n.t("sqlite.import.create_table"),
-                                modal.create_table,
-                                tokens,
-                                mono_font,
-                                cx.listener(move |_, _, _, cx| {
-                                    if !running {
-                                        create_entity.update(cx, |s, cx| {
-                                            s.toggle_import_create_table(tab_id, cx);
-                                        });
-                                    }
-                                    cx.stop_propagation();
-                                }),
-                            ))),
+                            .child(
+                                div().pt(px(18.0)).child(
+                                    oxideterm_gpui_ui::checkbox::checkbox_with(
+                                        tokens,
+                                        ("sqlite-import-create", tab_id.0),
+                                        i18n.t("sqlite.import.create_table"),
+                                        modal.create_table,
+                                        oxideterm_gpui_ui::checkbox::CheckboxOptions {
+                                            focused: false,
+                                            disabled: running,
+                                        },
+                                    )
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |_, _, _, cx| {
+                                            if !running {
+                                                create_entity.update(cx, |s, cx| {
+                                                    s.toggle_import_create_table(tab_id, cx);
+                                                });
+                                            }
+                                            cx.stop_propagation();
+                                        }),
+                                    ),
+                                ),
+                            ),
                     )
                     .child(
                         div()
@@ -1468,11 +1431,16 @@ impl SqliteWorkbenchView {
                     ),
             );
 
-        modal_backdrop(("sqlite-import-backdrop", tab_id.0), card, move |_, cx| {
-            if !running {
-                close_backdrop_entity.update(cx, |s, cx| s.close_import_modal(tab_id, cx));
-            }
-        })
+        dialog_overlay(
+            tokens,
+            ("sqlite-import-backdrop", tab_id.0),
+            card,
+            move |_, cx| {
+                if !running {
+                    close_backdrop_entity.update(cx, |s, cx| s.close_import_modal(tab_id, cx));
+                }
+            },
+        )
     }
 
     pub(super) fn render_restore_progress(
@@ -1485,9 +1453,7 @@ impl SqliteWorkbenchView {
     ) -> AnyElement {
         let theme = tokens.ui;
         let tab_id = self.tab_id;
-        let border = surface::control_border_color(tokens);
         let hairline = surface::hairline_divider_color(tokens, false);
-        let radius = modal_radius(tokens);
         let close_e = self.entity.clone();
         let backdrop_e = self.entity.clone();
         let running = restore.running;
@@ -1502,16 +1468,7 @@ impl SqliteWorkbenchView {
             .and_then(|n| n.to_str())
             .unwrap_or("restore.sql");
 
-        let card = div()
-            .w(px(420.0))
-            .rounded(px(radius))
-            .border_1()
-            .border_color(border)
-            .bg(rgb(theme.bg_panel))
-            .shadow_lg()
-            .overflow_hidden()
-            .flex()
-            .flex_col()
+        let card = dialog_card(tokens, 420.0)
             .child(
                 div()
                     .px_4()
@@ -1618,11 +1575,16 @@ impl SqliteWorkbenchView {
                 )
             });
 
-        modal_backdrop(("sqlite-restore-backdrop", tab_id.0), card, move |_, cx| {
-            if !running {
-                backdrop_e.update(cx, |s, cx| s.dismiss_restore_progress(tab_id, cx));
-            }
-        })
+        dialog_overlay(
+            tokens,
+            ("sqlite-restore-backdrop", tab_id.0),
+            card,
+            move |_, cx| {
+                if !running {
+                    backdrop_e.update(cx, |s, cx| s.dismiss_restore_progress(tab_id, cx));
+                }
+            },
+        )
     }
 
     pub(super) fn render_param_prompt(
@@ -1635,9 +1597,7 @@ impl SqliteWorkbenchView {
     ) -> AnyElement {
         let theme = tokens.ui;
         let tab_id = self.tab_id;
-        let border = surface::control_border_color(tokens);
         let hairline = surface::hairline_divider_color(tokens, false);
-        let radius = modal_radius(tokens);
         let ctrl_radius = control_radius(tokens);
         let cancel_e = self.entity.clone();
         let backdrop_e = self.entity.clone();
@@ -1673,16 +1633,7 @@ impl SqliteWorkbenchView {
             );
         }
 
-        let card = div()
-            .w(px(440.0))
-            .rounded(px(radius))
-            .border_1()
-            .border_color(border)
-            .bg(rgb(theme.bg_panel))
-            .shadow_lg()
-            .overflow_hidden()
-            .flex()
-            .flex_col()
+        let card = dialog_card(tokens, 440.0)
             .child(
                 div()
                     .px_4()
@@ -1761,9 +1712,14 @@ impl SqliteWorkbenchView {
                     ),
             );
 
-        modal_backdrop(("sqlite-param-backdrop", tab_id.0), card, move |_, cx| {
-            backdrop_e.update(cx, |s, cx| s.cancel_param_prompt(tab_id, cx));
-        })
+        dialog_overlay(
+            tokens,
+            ("sqlite-param-backdrop", tab_id.0),
+            card,
+            move |_, cx| {
+                backdrop_e.update(cx, |s, cx| s.cancel_param_prompt(tab_id, cx));
+            },
+        )
     }
 
     pub(super) fn render_risk_confirm(
@@ -1776,9 +1732,7 @@ impl SqliteWorkbenchView {
     ) -> AnyElement {
         let theme = tokens.ui;
         let tab_id = self.tab_id;
-        let border = surface::control_border_color(tokens);
         let hairline = surface::hairline_divider_color(tokens, false);
-        let radius = modal_radius(tokens);
         let ctrl_radius = control_radius(tokens);
         let cancel_e = self.entity.clone();
         let backdrop_e = self.entity.clone();
@@ -1829,16 +1783,7 @@ impl SqliteWorkbenchView {
             );
         }
 
-        let card = div()
-            .w(px(480.0))
-            .rounded(px(radius))
-            .border_1()
-            .border_color(border)
-            .bg(rgb(theme.bg_panel))
-            .shadow_lg()
-            .overflow_hidden()
-            .flex()
-            .flex_col()
+        let card = dialog_card(tokens, 480.0)
             .child(
                 div()
                     .px_4()
@@ -1916,9 +1861,14 @@ impl SqliteWorkbenchView {
                     ),
             );
 
-        modal_backdrop(("sqlite-risk-backdrop", tab_id.0), card, move |_, cx| {
-            backdrop_e.update(cx, |s, cx| s.cancel_risk_execution(tab_id, cx));
-        })
+        dialog_overlay(
+            tokens,
+            ("sqlite-risk-backdrop", tab_id.0),
+            card,
+            move |_, cx| {
+                backdrop_e.update(cx, |s, cx| s.cancel_risk_execution(tab_id, cx));
+            },
+        )
     }
 
     pub(super) fn render_snippets_popover(
@@ -1932,7 +1882,6 @@ impl SqliteWorkbenchView {
     ) -> AnyElement {
         let theme = tokens.ui;
         let tab_id = self.tab_id;
-        let border = surface::control_border_color(tokens);
         let hairline = surface::hairline_divider_color(tokens, false);
         let hover_bg = surface::control_soft_hover_color(tokens);
         let close_e = self.entity.clone();
@@ -2041,21 +1990,16 @@ impl SqliteWorkbenchView {
             }
         }
 
-        let card = div()
+        let card = popover_surface(tokens)
             .absolute()
             .top(px(78.0))
             .right(px(16.0))
             .w(px(420.0))
+            .max_w(px(420.0))
             .p(px(12.0))
-            .rounded(px(tokens.radii.md))
-            .border_1()
-            .border_color(border)
-            .bg(rgb(theme.bg_panel))
-            .shadow_lg()
             .flex()
             .flex_col()
             .gap(px(8.0))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()
                     .pb(px(6.0))
@@ -2142,7 +2086,7 @@ impl SqliteWorkbenchView {
         motion::popover_zoom_enter(
             tokens,
             ("sqlite-snippets-popover", tab_id.0),
-            card,
+            self.popover(card, crate::state::Popover::Snippets),
             -6.0,
             point(0.9, 0.0),
         )

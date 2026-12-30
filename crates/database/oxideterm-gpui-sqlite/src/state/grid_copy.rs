@@ -3,10 +3,11 @@
 
 use super::*;
 use anyhow::{Context as _, ensure};
-use oxideterm_gpui_datagrid::append_tsv_field;
-use oxideterm_sqlite::{SqliteResultSet, quote_sqlite_ident};
-use std::{borrow::Cow, ops::RangeInclusive};
+use oxideterm_gpui_datagrid::GridCopyTicket;
+use oxideterm_sqlite::{GridEdits, GridRead, SqliteResultSet};
+use std::{io::Write, ops::RangeInclusive};
 
+#[derive(Clone, Copy)]
 enum Format {
     Tsv,
     Json,
@@ -18,129 +19,216 @@ enum Format {
 struct GridCopy {
     table: String,
     page: Arc<SqliteResultSet>,
-    edits: PendingEditBatch,
+    edits: GridEdits,
     rows: RangeInclusive<usize>,
     columns: Vec<usize>,
-    loaded: Option<(usize, usize, SqliteValue)>,
+    loaded: Option<(usize, usize, Arc<SqliteValue>)>,
     format: Format,
 }
 
-fn clipboard_text(value: &SqliteValue) -> Cow<'_, str> {
-    match value {
-        SqliteValue::Text(text) => Cow::Borrowed(text),
-        SqliteValue::Blob(bytes) => {
-            const HEX: &[u8; 16] = b"0123456789ABCDEF";
-            let mut hex = String::with_capacity(2 + bytes.len() * 2);
-            hex.push_str("0x");
-            for &b in bytes {
-                hex.push(HEX[(b >> 4) as usize] as char);
-                hex.push(HEX[(b & 15) as usize] as char);
-            }
-            Cow::Owned(hex)
+const COPY_LIMIT: usize = 64 * 1024 * 1024;
+
+#[derive(Default)]
+struct Output(Vec<u8>);
+
+impl Write for Output {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if buf.len() > COPY_LIMIT - self.0.len() {
+            return Err(std::io::Error::other("sqlite.work.limit"));
         }
-        _ => Cow::Owned(value.display_raw()),
+        self.0.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Output {
+    fn quoted(&mut self, text: &str, quote: u8) -> Result<()> {
+        self.write_all(&[quote])?;
+        for part in text.as_bytes().split_inclusive(|&b| b == quote) {
+            self.write_all(part)?;
+            if part.last() == Some(&quote) {
+                self.write_all(&[quote])?;
+            }
+        }
+        self.write_all(&[quote])?;
+        Ok(())
+    }
+
+    fn hex(&mut self, bytes: &[u8]) -> Result<()> {
+        const HEX: &[u8; 16] = b"0123456789ABCDEF";
+        ensure!(
+            bytes.len() <= (COPY_LIMIT - self.0.len()) / 2,
+            "sqlite.work.limit"
+        );
+        self.0.reserve(bytes.len() * 2);
+        for &b in bytes {
+            self.0.push(HEX[(b >> 4) as usize]);
+            self.0.push(HEX[(b & 15) as usize]);
+        }
+        Ok(())
+    }
+
+    fn field(&mut self, value: &SqliteValue, format: Format, multiple: bool) -> Result<()> {
+        match (format, value) {
+            (_, SqliteValue::Deferred { .. }) => anyhow::bail!("sqlite.work.limit"),
+            (fmt, SqliteValue::Blob(bytes)) => {
+                let (start, end) = match fmt {
+                    Format::Insert => ("X'", "'"),
+                    Format::Tsv => ("0x", ""),
+                    Format::Json => ("\"0x", "\""),
+                };
+                self.write_all(start.as_bytes())?;
+                self.hex(bytes)?;
+                self.write_all(end.as_bytes())?;
+            }
+            (Format::Json, SqliteValue::Text(text)) => serde_json::to_writer(self, text)?,
+            (Format::Json, SqliteValue::Null) => self.write_all(b"null")?,
+            (Format::Json, SqliteValue::Integer(n)) => serde_json::to_writer(self, n)?,
+            (Format::Json, SqliteValue::Real(n)) => serde_json::to_writer(self, n)?,
+            (Format::Insert, SqliteValue::Text(text)) if text.contains('\0') => {
+                self.write_all(b"CAST(X'")?;
+                self.hex(text.as_bytes())?;
+                self.write_all(b"' AS TEXT)")?;
+            }
+            (Format::Insert, SqliteValue::Text(text)) => self.quoted(text, b'\'')?,
+            (Format::Insert, _) => self.write_all(value.sql_literal().as_bytes())?,
+            (Format::Tsv, SqliteValue::Text(text))
+                if multiple && text.contains(['\t', '\r', '\n', '"']) =>
+            {
+                self.quoted(text, b'"')?
+            }
+            (Format::Tsv, SqliteValue::Text(text)) => self.write_all(text.as_bytes())?,
+            (Format::Tsv, _) => self.write_all(value.display_raw().as_bytes())?,
+        }
+        Ok(())
     }
 }
 
 impl GridCopy {
-    fn render(self, db: &SqliteDatabase) -> Result<String> {
-        const LIMIT: usize = 64 * 1024 * 1024;
-        let mut output = String::new();
+    fn needs_read(&self) -> bool {
+        self.rows.clone().any(|r| {
+            let Some(key) = self.page.identities.get(r).and_then(Option::as_deref) else {
+                return false;
+            };
+            let edits = self.edits.get(key);
+            self.columns.iter().any(|&c| {
+                matches!(self.page.rows[r].get(c), Some(SqliteValue::Deferred { .. }))
+                    && !edits.is_some_and(|(_, m)| m.contains_key(&self.page.columns[c]))
+            })
+        })
+    }
+
+    fn render(self, db: Option<&SqliteDatabase>) -> Result<String> {
+        let mut out = Output::default();
         let multiple = self.rows.start() != self.rows.end() || self.columns.len() > 1;
-        let lookup = self.edits.grid_lookup();
-        let mut object = serde_json::Map::new();
         if matches!(self.format, Format::Insert) {
-            let names = self
-                .columns
-                .iter()
-                .map(|&c| quote_sqlite_ident(&self.page.columns[c]))
-                .collect::<Vec<_>>()
-                .join(", ");
-            output = format!(
-                "INSERT INTO {} ({names}) VALUES (",
-                quote_sqlite_ident(&self.table)
-            );
+            out.write_all(b"INSERT INTO ")?;
+            out.quoted(&self.table, b'"')?;
+            out.write_all(b" (")?;
+            for (i, &col) in self.columns.iter().enumerate() {
+                if i != 0 {
+                    out.write_all(b", ")?;
+                }
+                out.quoted(&self.page.columns[col], b'"')?;
+            }
+            out.write_all(b") VALUES (")?;
         }
-        let mut budget = LIMIT;
+        if matches!(self.format, Format::Json) {
+            out.write_all(b"{\n")?;
+        }
+        let mut keys = std::collections::HashSet::new();
+        let mut deferred = Vec::new();
         for (index, row) in self.rows.enumerate() {
             let values = self.page.rows.get(row).context("sqlite.work.conflict")?;
             let identity = self.page.identities.get(row).and_then(Option::as_deref);
-            let changes = identity.and_then(&lookup).map(|(_, values)| values);
-            let mut fetched = None;
-            if index > 0 {
-                output.push('\n');
-            }
-            for (i, &col) in self.columns.iter().enumerate() {
-                let name = &self.page.columns[col];
-                let mut value = changes
-                    .and_then(|m| m.get(name))
+            let changes = identity
+                .and_then(|key| self.edits.get(key))
+                .map(|(_, values)| values);
+            let value_at = |col: usize| {
+                changes
+                    .and_then(|m| m.get(&self.page.columns[col]))
                     .or_else(|| values.get(col))
-                    .context("sqlite.work.conflict")?;
-                if matches!(value, SqliteValue::Deferred { .. }) {
-                    if let Some(key) = identity {
-                        if fetched.is_none() {
-                            fetched = Some(db.read_row(key)?);
-                        }
-                        value = fetched
-                            .as_ref()
-                            .and_then(|r| r.get(col))
-                            .context("sqlite.work.conflict")?;
-                    } else {
-                        value = self
-                            .loaded
-                            .as_ref()
-                            .filter(|(r, c, _)| (*r, *c) == (row, col))
-                            .map(|(_, _, v)| v)
-                            .context("sqlite.work.limit")?;
+                    .context("sqlite.work.conflict")
+            };
+            if index > 0 {
+                out.write_all(b"\n")?;
+            }
+            deferred.clear();
+            // Reject an oversized row before fetching any full deferred payloads.
+            let mut remaining = COPY_LIMIT - out.0.len();
+            for &col in &self.columns {
+                let value = value_at(col)?;
+                let min = match value {
+                    SqliteValue::Blob(_) | SqliteValue::Deferred { blob: true, .. } => {
+                        value.byte_len().saturating_mul(2).saturating_add(2)
                     }
-                }
-                ensure!(
-                    !matches!(value, SqliteValue::Deferred { .. }),
-                    "sqlite.work.limit"
-                );
-                let size = if matches!(value, SqliteValue::Blob(_)) {
-                    value.byte_len() * 2 + 2
-                } else {
-                    value.byte_len()
+                    SqliteValue::Text(_) | SqliteValue::Deferred { .. } => value.byte_len(),
+                    _ => 1,
                 };
-                budget = budget.checked_sub(size).context("sqlite.work.limit")?;
-                match self.format {
-                    Format::Tsv => {
-                        if i > 0 {
-                            output.push('\t');
-                        }
-                        append_tsv_field(&mut output, &clipboard_text(value), multiple);
-                    }
-                    Format::Json => {
-                        let field = match value {
-                            SqliteValue::Null => serde_json::Value::Null,
-                            SqliteValue::Integer(n) => (*n).into(),
-                            SqliteValue::Real(n) => (*n).into(),
-                            _ => serde_json::Value::String(clipboard_text(value).into_owned()),
-                        };
-                        ensure!(
-                            object.insert(name.clone(), field).is_none(),
-                            "sqlite.work.conflict"
-                        );
-                    }
-                    Format::Insert => {
-                        if i > 0 {
-                            output.push_str(", ");
-                        }
-                        output.push_str(&value.sql_literal());
-                    }
+                remaining = remaining.checked_sub(min).context("sqlite.work.limit")?;
+                if matches!(value, SqliteValue::Deferred { .. }) {
+                    deferred.push(col);
                 }
-                ensure!(output.len() <= LIMIT, "sqlite.work.limit");
+            }
+            let fetched = match identity {
+                Some(key) if !deferred.is_empty() => db
+                    .context("sqlite.work.conflict")?
+                    .read_columns(key, &deferred)?,
+                _ => Vec::new(),
+            };
+            let mut fetched = fetched.iter();
+            for (i, &col) in self.columns.iter().enumerate() {
+                let mut value = value_at(col)?;
+                if matches!(value, SqliteValue::Deferred { .. }) {
+                    value = fetched
+                        .next()
+                        .or_else(|| {
+                            self.loaded
+                                .as_ref()
+                                .filter(|(r, c, _)| (*r, *c) == (row, col))
+                                .map(|(_, _, v)| v.as_ref())
+                        })
+                        .context("sqlite.work.limit")?;
+                }
+                if i != 0 {
+                    out.write_all(match self.format {
+                        Format::Json => b",\n",
+                        Format::Insert => b", ",
+                        Format::Tsv => b"\t",
+                    })?;
+                }
+                if matches!(self.format, Format::Json) {
+                    let name = &self.page.columns[col];
+                    ensure!(keys.insert(name), "sqlite.work.conflict");
+                    out.write_all(b"  ")?;
+                    serde_json::to_writer(&mut out, name)?;
+                    out.write_all(b": ")?;
+                }
+                out.field(value, self.format, multiple)?;
             }
         }
         match self.format {
-            Format::Json => output = serde_json::to_string_pretty(&object)?,
-            Format::Insert => output.push_str(");"),
+            Format::Json => out.write_all(b"\n}")?,
+            Format::Insert => out.write_all(b");")?,
             Format::Tsv => {}
         }
-        ensure!(output.len() <= LIMIT, "sqlite.work.limit");
-        Ok(output)
+        Ok(String::from_utf8(out.0)?)
     }
+}
+
+fn retain_insert_columns(
+    columns: &mut Vec<usize>,
+    page: &SqliteResultSet,
+    info: &SqliteTableStructure,
+) {
+    columns.retain(|&col| {
+        info.columns
+            .iter()
+            .any(|field| field.name == page.columns[col] && !field.generated)
+    });
 }
 
 impl SqliteWorkbenchEntity {
@@ -242,13 +330,13 @@ impl SqliteWorkbenchEntity {
             (InnerTabKind::Table(t), true) => (
                 t.table_name.clone(),
                 t.result.clone(),
-                t.pending_edits.grid_changes(),
+                t.pending_edits.grid_lookup(),
                 Some(&t.hidden_columns),
             ),
             (InnerTabKind::Query(q), false) => (
                 "query_result".into(),
                 q.result.clone(),
-                PendingEditBatch::default(),
+                GridEdits::default(),
                 None,
             ),
             _ => return,
@@ -262,6 +350,18 @@ impl SqliteWorkbenchEntity {
                 .get(col)
                 .is_some_and(|name| hidden.is_none_or(|h| !h.contains(name.as_str())))
         });
+        if matches!(format, Format::Insert)
+            && let InnerTabKind::Table(t) = &tab.kind
+            && let Some(info) = t.structure.as_deref()
+        {
+            retain_insert_columns(&mut columns, &page, info);
+        }
+        if columns.is_empty() && matches!(format, Format::Insert) {
+            self.sessions.get_mut(&id).unwrap().status_notice =
+                Some((self.env.i18n.t("sqlite.work.conflict"), true));
+            cx.notify();
+            return;
+        }
         if columns.is_empty() || rows.is_empty() || *rows.end() >= page.rows.len() {
             return;
         }
@@ -288,34 +388,63 @@ impl SqliteWorkbenchEntity {
             loaded,
             format,
         };
-        let sequence = cx.clipboard_sequence_number();
-        self.submit(
-            id,
-            move |db| copy.render(db),
-            move |this, id, text, cx| {
-                let current = this
-                    .sessions
-                    .get(&id)
-                    .and_then(|s| s.active_tab())
+        let ticket = GridCopyTicket::begin(cx);
+        let hidden = hidden.cloned();
+        let task = cx.background_executor().spawn(async move {
+            if copy.needs_read() {
+                Err(copy)
+            } else {
+                Ok(copy.render(None))
+            }
+        });
+        cx.spawn(async move |owner, cx| {
+            let result = match task.await {
+                Ok(result) => result,
+                Err(copy) => {
+                    let Ok(Some(read)) = owner.update(cx, |this, cx| {
+                        let session = this.sessions.get(&id)?;
+                        if !ticket.current(cx) || session.active_inner_tab != Some(inner) {
+                            return None;
+                        }
+                        Some(
+                            session
+                                .worker
+                                .grid_read(GridRead::Clipboard, move |db| copy.render(Some(db))),
+                        )
+                    }) else {
+                        return;
+                    };
+                    read.await
+                }
+            };
+            let _ = owner.update(cx, |this, cx| {
+                let Some(session) = this.sessions.get_mut(&id) else {
+                    return;
+                };
+                let current = session
+                    .active_tab()
                     .filter(|t| t.id == inner)
                     .and_then(|t| match &t.kind {
-                        InnerTabKind::Table(t) => t.result.as_ref(),
+                        InnerTabKind::Table(t) if Some(&t.hidden_columns) == hidden.as_ref() => {
+                            t.result.as_ref()
+                        }
                         InnerTabKind::Query(q) => q.result.as_ref(),
                         _ => None,
                     });
-                if sequence != cx.clipboard_sequence_number()
-                    || !current.is_some_and(|r| Arc::ptr_eq(r, &page))
-                {
+                if !ticket.current(cx) || !current.is_some_and(|r| Arc::ptr_eq(r, &page)) {
                     return;
                 }
-                if notice {
-                    this.copy_plain_text(text, "sqlite.notify.copied", cx);
-                } else {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                match result {
+                    Ok(text) if notice => this.copy_plain_text(text, "sqlite.notify.copied", cx),
+                    Ok(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                    Err(error) => {
+                        session.status_notice = Some((jobs::failure(error, &this.env.i18n), true));
+                        cx.notify();
+                    }
                 }
-            },
-            cx,
-        );
+            });
+        })
+        .detach();
     }
 }
 
@@ -326,7 +455,7 @@ mod tests {
     #[test]
     fn grid_copy_resolves_staged_cells_and_complete_blobs_without_writing() {
         let db = SqliteDatabase::open_in_memory().unwrap();
-        db.execute_sql("CREATE TABLE t(id INTEGER PRIMARY KEY, label TEXT, data BLOB); INSERT INTO t VALUES(1,'original',zeroblob(300000));").unwrap();
+        db.execute_sql("CREATE TABLE t(id INTEGER PRIMARY KEY, label TEXT, data BLOB, derived AS (id * 2)); INSERT INTO t(id,label,data) VALUES(1,'original',zeroblob(300000));").unwrap();
         let page = Arc::new(
             db.browse_table(&SqliteTableBrowseRequest {
                 table: "t".into(),
@@ -345,22 +474,27 @@ mod tests {
             "label".into(),
             SqliteValue::Text("new\tvalue".into()),
         );
-        let copy = |format, columns| {
-            GridCopy {
+        let structure = db.table_structure("t").unwrap();
+        let copy = |format, mut columns: Vec<usize>| {
+            if matches!(format, Format::Insert) {
+                retain_insert_columns(&mut columns, &page, &structure);
+            }
+            let copy = GridCopy {
                 table: "t".into(),
                 page: page.clone(),
-                edits: changes.grid_changes(),
+                edits: changes.grid_lookup(),
                 rows: 0..=0,
                 columns,
                 loaded: None,
                 format,
-            }
-            .render(&db)
+            };
+            let read = copy.needs_read();
+            copy.render(read.then_some(&db))
         };
         assert_eq!(copy(Format::Tsv, vec![1]).unwrap(), "new\tvalue");
         assert_eq!(copy(Format::Tsv, vec![0, 1]).unwrap(), "1\t\"new\tvalue\"");
         assert_eq!(
-            copy(Format::Insert, vec![0, 1]).unwrap(),
+            copy(Format::Insert, vec![0, 1, 3]).unwrap(),
             "INSERT INTO \"t\" (\"id\", \"label\") VALUES (1, 'new\tvalue');"
         );
         let json: serde_json::Value =
@@ -374,6 +508,19 @@ mod tests {
             db.read_cell(&key, 1).unwrap(),
             SqliteValue::Text("original".into())
         );
+        let view = crate::convert::result_set_to_snapshot(
+            &page,
+            None,
+            Some(&changes),
+            true,
+            Some(&structure),
+            true,
+            Default::default(),
+        );
+        assert_eq!(view.cell(0, 1).unwrap().raw.as_deref(), Some("new\tvalue"));
+        let source = view.source.as_ref().unwrap();
+        assert!(source.editable(0, 1));
+        assert!(!source.editable(0, 3));
         db.execute_sql("UPDATE t SET data=x'12'").unwrap();
         assert!(copy(Format::Tsv, vec![2]).is_err());
     }

@@ -197,14 +197,45 @@ pub struct DataGridSort {
     pub direction: DataGridSortDirection,
 }
 
+/// Formatting is independent of GPUI so copying can run on the same immutable
+/// source without filling the viewport cache or calling back into the host.
+pub trait DataGridSource: Send + Sync {
+    fn row_count(&self) -> usize;
+    fn cell(&self, row: usize, col: usize, column: &DataGridColumn) -> Option<DataGridCell>;
+    fn editable(&self, _row: usize, _col: usize) -> bool {
+        true
+    }
+}
+
 #[derive(Default)]
 pub struct DataGridSnapshot {
     pub columns: Vec<DataGridColumn>,
     pub rows: Vec<Vec<DataGridCell>>,
+    pub source: Option<std::sync::Arc<dyn DataGridSource>>,
     pub row_keys: Vec<Option<Value>>,
     pub sort: Option<DataGridSort>,
     pub empty_label: SharedString,
     pub show_row_numbers: bool,
+}
+
+impl DataGridSnapshot {
+    pub fn row_count(&self) -> usize {
+        self.source
+            .as_ref()
+            .map_or_else(|| self.rows.len(), |s| s.row_count())
+    }
+
+    pub fn cell(&self, row: usize, col: usize) -> Option<DataGridCell> {
+        match &self.source {
+            Some(source) => source.cell(row, col, self.columns.get(col)?),
+            None => self.rows.get(row)?.get(col).cloned(),
+        }
+    }
+
+    pub(crate) fn editable(&self, row: usize, col: usize) -> bool {
+        self.columns.get(col).is_some_and(|c| c.editable)
+            && self.source.as_ref().is_none_or(|s| s.editable(row, col))
+    }
 }
 
 pub enum DataGridEvent {

@@ -7,7 +7,7 @@ use std::{
 };
 
 pub struct ColumnResizeDrag {
-    col: usize,
+    pub(crate) col: usize,
     origin_x: f32,
     origin_width: f32,
 }
@@ -51,7 +51,7 @@ pub struct DataGridState {
 impl DataGridState {
     pub fn new(snapshot: Arc<DataGridSnapshot>, row_height: f32) -> Self {
         let spec = TauriVirtualListSpec::new(px(row_height), 4);
-        let list_state = tauri_virtual_list_state(snapshot.rows.len(), ListAlignment::Top, spec)
+        let list_state = tauri_virtual_list_state(snapshot.row_count(), ListAlignment::Top, spec)
             .with_uniform_item_height(spec.row_height);
         let mut state = Self {
             hidden_columns: BTreeSet::new(),
@@ -82,13 +82,27 @@ impl DataGridState {
         self.replace_snapshot(snapshot, false);
     }
 
-    pub(crate) fn replace_snapshot(&mut self, snapshot: Arc<DataGridSnapshot>, same_rows: bool) {
+    pub(crate) fn replace_snapshot(
+        &mut self,
+        mut snapshot: Arc<DataGridSnapshot>,
+        same_rows: bool,
+    ) {
         self.finish_resize();
         self.drag_selecting = false;
         let ids = column_ids(&snapshot);
+        // SQL estimates widths from the first few records. A new order changes
+        // that sample, not the column layout. Never modify a shared plugin snapshot.
+        if same_rows
+            && self.ids == ids
+            && let Some(next) = Arc::get_mut(&mut snapshot)
+        {
+            for (col, previous) in next.columns.iter_mut().zip(&self.snapshot.columns) {
+                col.width = previous.width;
+            }
+        }
         // A positional selection has no identity across unrelated snapshots.
         self.selection = self.selection.and_then(|range| {
-            if same_rows && ids == self.ids && self.snapshot.rows.len() == snapshot.rows.len() {
+            if same_rows && ids == self.ids && self.snapshot.row_count() == snapshot.row_count() {
                 return Some(range);
             }
             let remap = |coord: CellCoord| {
@@ -101,7 +115,7 @@ impl DataGridState {
                 let mut matches = snapshot
                     .row_keys
                     .iter()
-                    .take(snapshot.rows.len())
+                    .take(snapshot.row_count())
                     .enumerate()
                     .filter(|(_, v)| v.as_ref() == Some(key));
                 let row = matches.next()?.0;
@@ -140,8 +154,8 @@ impl DataGridState {
             self.resized.retain(|id, _| live.contains(id));
         }
         self.ids = ids;
-        let old = self.snapshot.rows.len();
-        let rows = snapshot.rows.len();
+        let old = self.snapshot.row_count();
+        let rows = snapshot.row_count();
         let mut anchor = self.list_state.logical_scroll_top();
         if let Some(Some(key)) = self.snapshot.row_keys.get(anchor.item_ix)
             && let Some(index) = snapshot
@@ -250,7 +264,7 @@ impl DataGridState {
                 col: *self.visible.first()?,
             },
             focus: CellCoord {
-                row: self.snapshot.rows.len().checked_sub(1)?,
+                row: self.snapshot.row_count().checked_sub(1)?,
                 col: *self.visible.last()?,
             },
         })
@@ -288,7 +302,7 @@ impl DataGridState {
             CellCoord { col: pos, ..from },
             dy,
             dx,
-            self.snapshot.rows.len(),
+            self.snapshot.row_count(),
             self.visible.len(),
         )?;
         next.col = self.visible[next.col];
@@ -300,7 +314,7 @@ impl DataGridState {
             let anchor = self.list_state.logical_scroll_top();
             self.spec.row_height = px(height);
             self.list_state
-                .reset_with_uniform_height(self.snapshot.rows.len(), px(height));
+                .reset_with_uniform_height(self.snapshot.row_count(), px(height));
             self.list_state.scroll_to(anchor);
         }
     }

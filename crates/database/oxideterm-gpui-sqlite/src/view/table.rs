@@ -1,7 +1,7 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::{SqliteWorkbenchView, WorkbenchDrag};
+use super::{SqliteWorkbenchView, WorkbenchDrag, popover_surface};
 use crate::session::{InsertMode, StructureDetailTab, TableTabState, TableViewMode};
 use gpui::{prelude::*, *};
 use oxideterm_gpui_ui::{
@@ -96,14 +96,16 @@ impl SqliteWorkbenchView {
         let tokens_copy = *tokens;
 
         let mut toolbar = div()
-            .h(px(36.0))
+            .min_h(px(36.0))
             .w_full()
             .flex_none()
             .px(px(10.0))
+            .py(px(5.0))
             .border_b_1()
             .border_color(seam)
             .bg(self.canvas_bg(tokens, has_background))
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(px(8.0))
             .child(
@@ -702,7 +704,11 @@ impl SqliteWorkbenchView {
                             )
                             .when(needs_value, |row| {
                                 row.child(
-                                    div().w(px(200.0)).min_w_0().child(rule.value_field.clone()),
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(120.0))
+                                        .max_w(px(220.0))
+                                        .child(rule.value_field.clone()),
                                 )
                             })
                             .child(
@@ -1191,6 +1197,8 @@ impl SqliteWorkbenchView {
                     .id(("sqlite-col-picker-scroll", inner_id))
                     .max_h(px(260.0))
                     .overflow_y_scrollbar()
+                    .stop_scroll_propagation()
+                    .occlude()
                     .p(px(4.0))
                     .flex()
                     .flex_col()
@@ -1224,20 +1232,12 @@ impl SqliteWorkbenchView {
                                     cx.stop_propagation();
                                 }),
                             )
-                            .child(
-                                svg()
-                                    .path(if visible {
-                                        LucideIcon::CheckSquare.path()
-                                    } else {
-                                        LucideIcon::Square.path()
-                                    })
-                                    .size(px(13.0))
-                                    .text_color(if visible {
-                                        rgb(theme.accent)
-                                    } else {
-                                        rgb(theme.text_muted)
-                                    }),
-                            )
+                            .child(oxideterm_gpui_ui::checkbox::checkbox(
+                                tokens,
+                                ("sqlite-col-chk", (inner_id << 8) | c_idx as u64),
+                                String::new(),
+                                visible,
+                            ))
                             .child(
                                 div()
                                     .flex_1()
@@ -1254,20 +1254,13 @@ impl SqliteWorkbenchView {
                             ),
                     );
                 }
-                let picker = div()
+                let picker = popover_surface(tokens)
                     .absolute()
                     .top(px(40.0))
                     .right(px(12.0))
                     .w(px(230.0))
-                    .rounded(px(tokens.radii.md))
-                    .border_1()
-                    .border_color(border)
-                    .bg(rgb(theme.bg_panel))
-                    .shadow_lg()
-                    .overflow_hidden()
                     .flex()
                     .flex_col()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
                         div()
                             .px(px(10.0))
@@ -1341,7 +1334,13 @@ impl SqliteWorkbenchView {
                             ),
                     )
                     .child(col_list);
-                body = body.child(picker);
+                body = body.child(oxideterm_gpui_ui::motion::popover_zoom_enter(
+                    tokens,
+                    ("sqlite-col-picker-anim", inner_id),
+                    self.popover(picker, crate::state::Popover::Columns(inner_id)),
+                    -6.0,
+                    point(0.92, 0.0),
+                ));
             }
         } else {
             let copy_ddl_entity = entity.clone();

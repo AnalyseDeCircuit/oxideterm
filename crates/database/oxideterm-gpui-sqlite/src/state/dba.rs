@@ -52,8 +52,7 @@ impl SqliteWorkbenchEntity {
         let er = ErTabState {
             graph: None,
             viewport: Default::default(),
-            pan: (0., 0.),
-            zoom: 1.,
+            manual_camera: None,
             selected_table: None,
             loading: false,
             error: None,
@@ -116,9 +115,12 @@ impl SqliteWorkbenchEntity {
     }
 
     pub fn move_er_node(&mut self, id: TabId, table: &str, x: f32, y: f32, cx: &mut Context<Self>) {
-        if let Some(graph) = self.er_mut(id).and_then(|er| er.graph.as_mut())
+        let Some(er) = self.er_mut(id) else { return };
+        let camera = er.camera();
+        if let Some(graph) = er.graph.as_mut()
             && let Some(&i) = graph.by_name.get(table)
         {
+            er.manual_camera = Some(camera);
             Arc::make_mut(&mut graph.positions)[i] = (x, y);
             cx.notify();
         }
@@ -133,23 +135,34 @@ impl SqliteWorkbenchEntity {
 
     pub fn pan_er_canvas(&mut self, id: TabId, dx: f32, dy: f32, cx: &mut Context<Self>) {
         if let Some(er) = self.er_mut(id) {
-            er.pan.0 += dx;
-            er.pan.1 += dy;
+            let mut camera = er.camera();
+            camera.pan.0 += dx;
+            camera.pan.1 += dy;
+            er.manual_camera = Some(camera);
             cx.notify();
         }
     }
 
     pub fn zoom_er_canvas(&mut self, id: TabId, factor: f32, cx: &mut Context<Self>) {
         if let Some(er) = self.er_mut(id) {
-            er.zoom = (er.zoom * factor).clamp(0.2, 4.);
+            let mut camera = er.camera();
+            let zoom = (camera.zoom * factor).clamp(0.2, 4.);
+            let ratio = zoom / camera.zoom;
+            let (w, h) = er.viewport.get();
+            camera.pan.0 = w * 0.5 - (w * 0.5 - camera.pan.0) * ratio;
+            camera.pan.1 = h * 0.5 - (h * 0.5 - camera.pan.1) * ratio;
+            camera.zoom = zoom;
+            er.manual_camera = Some(camera);
             cx.notify();
         }
     }
 
     pub fn reset_er_view(&mut self, id: TabId, cx: &mut Context<Self>) {
         if let Some(er) = self.er_mut(id) {
-            er.pan = (0., 0.);
-            er.zoom = 1.;
+            if let Some(scene) = &mut er.graph {
+                scene.measure_bounds();
+            }
+            er.manual_camera = None;
             cx.notify();
         }
     }
@@ -840,6 +853,7 @@ impl SqliteWorkbenchEntity {
             .and_then(|s| s.compare_modal.as_ref())
             .and_then(CompareModalState::sql)
         {
+            oxideterm_gpui_datagrid::GridCopyTicket::begin(cx);
             cx.write_to_clipboard(ClipboardItem::new_string(sql));
             cx.emit(SqliteHostRequest::Notify {
                 message: self.env.i18n.t("sqlite.notify.copied"),
@@ -1246,6 +1260,7 @@ impl SqliteWorkbenchEntity {
             .and_then(|s| s.codegen_modal.as_ref())
             .filter(|m| !m.output.is_empty())
         {
+            oxideterm_gpui_datagrid::GridCopyTicket::begin(cx);
             cx.write_to_clipboard(ClipboardItem::new_string(m.output.clone()));
             cx.emit(SqliteHostRequest::Notify {
                 message: self.env.i18n.t("sqlite.codegen.copied"),
@@ -1473,12 +1488,14 @@ impl SqliteWorkbenchEntity {
             return false;
         };
         if let Some(InnerTab {
+            id: inner,
             kind: InnerTabKind::Query(q),
             ..
-        }) = s.active_tab_mut()
-            && q.completion.take().is_some()
+        }) = s.active_tab()
+            && q.completion.is_some()
         {
-            cx.notify();
+            let inner = *inner;
+            self.dismiss_query_completion(id, inner, cx);
             return true;
         }
         if s.context_menu.take().is_some() {
@@ -1590,6 +1607,7 @@ impl SqliteWorkbenchEntity {
     }
 
     pub fn copy_plain_text(&mut self, text: String, notice_key: &str, cx: &mut Context<Self>) {
+        oxideterm_gpui_datagrid::GridCopyTicket::begin(cx);
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         cx.emit(SqliteHostRequest::Notify {
             message: self.env.i18n.t(notice_key),
@@ -1702,37 +1720,6 @@ impl SqliteWorkbenchEntity {
         if let Some(grid) = grid {
             grid.update(cx, |g, cx| g.start_editing_cell(row, col, window, cx));
         }
-    }
-
-    pub fn set_table_sort_explicit(
-        &mut self,
-        id: TabId,
-        inner_id: u64,
-        sort: Option<(String, SqliteSortDirection)>,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(InnerTab {
-            kind: InnerTabKind::Table(table),
-            ..
-        }) = self
-            .sessions
-            .get_mut(&id)
-            .and_then(|s| s.tabs.iter_mut().find(|t| t.id == inner_id))
-        else {
-            return;
-        };
-        match sort {
-            Some((col, dir)) => {
-                table.sort_column = Some(col);
-                table.sort_direction = dir;
-            }
-            None => {
-                table.sort_column = None;
-                table.sort_direction = SqliteSortDirection::Asc;
-            }
-        }
-        table.page_index = 0;
-        self.reload_table_tab(id, inner_id, cx);
     }
 
     pub fn close_other_inner_tabs(&mut self, id: TabId, keep_id: u64, cx: &mut Context<Self>) {

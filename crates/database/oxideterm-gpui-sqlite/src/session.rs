@@ -91,6 +91,7 @@ pub enum InspectorFormat {
 
 #[derive(Clone, Debug)]
 pub struct SelectedCellInfo {
+    pub(crate) read_request: Option<Arc<()>>,
     pub(crate) formatted: std::cell::RefCell<Option<(InspectorFormat, gpui::SharedString)>>,
     pub inner_tab_id: u64,
     pub row_index: usize,
@@ -98,7 +99,7 @@ pub struct SelectedCellInfo {
     pub identity: Option<Arc<RowIdentity>>,
     pub column_name: String,
     pub column_type: Option<String>,
-    pub value: SqliteValue,
+    pub value: Arc<SqliteValue>,
     pub editable: bool,
 }
 
@@ -439,6 +440,7 @@ pub struct QueryTabState {
     pub completion: Option<SqlCompletionResult>,
     pub completion_index: usize,
     pub(crate) completion_location: Option<(u64, usize, u64)>,
+    pub(crate) dismissed_completion_version: Option<u64>,
     pub result_mode: QueryResultViewMode,
     pub chart_config: Option<sql::ChartConfig>,
     pub chart_data: Option<sql::ChartSeriesData>,
@@ -456,6 +458,7 @@ pub struct QueryTabState {
 
 pub(crate) struct ErScene {
     pub graph: Arc<sql::ErGraph>,
+    bounds: Option<(f32, f32, f32, f32)>,
     pub by_name: std::collections::HashMap<String, usize>,
     pub positions: Arc<Vec<(f32, f32)>>,
     pub endpoints: Arc<Vec<(usize, Option<usize>, usize, Option<usize>)>>,
@@ -487,23 +490,79 @@ impl ErScene {
                 })
                 .collect(),
         );
-        Self {
+        let mut scene = Self {
             graph: Arc::new(graph),
+            bounds: None,
             by_name,
             positions,
             endpoints,
-        }
+        };
+        scene.measure_bounds();
+        scene
     }
+
+    // Freeze the anchor between layout and reset so dragging an outer card
+    // doesn't move every other table under the pointer.
+    pub fn measure_bounds(&mut self) {
+        self.bounds = self
+            .graph
+            .nodes
+            .iter()
+            .zip(self.positions.iter())
+            .map(|(node, &(x, y))| (x, y, x + node.width, y + node.height))
+            .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)));
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ErCamera {
+    pub pan: (f32, f32),
+    pub zoom: f32,
 }
 
 pub struct ErTabState {
     pub(crate) graph: Option<ErScene>,
     pub(crate) viewport: std::rc::Rc<std::cell::Cell<(f32, f32)>>,
-    pub pan: (f32, f32),
-    pub zoom: f32,
+    pub(crate) manual_camera: Option<ErCamera>,
     pub selected_table: Option<String>,
     pub loading: bool,
     pub error: Option<String>,
+}
+
+impl ErTabState {
+    pub(crate) const MIN_FIT_ZOOM: f32 = 0.45;
+
+    pub(crate) fn camera(&self) -> ErCamera {
+        if let Some(camera) = self.manual_camera {
+            return camera;
+        }
+        let (width, height) = self.viewport.get();
+        let Some((left, top, right, bottom)) = self
+            .graph
+            .as_ref()
+            .and_then(|g| g.bounds)
+            .filter(|_| width > 1. && height > 1.)
+        else {
+            return ErCamera {
+                pan: (0., 0.),
+                zoom: 1.,
+            };
+        };
+        // Like the dashboard, fit the graph in the measured canvas. The ER
+        // toolbar is outside it, so the only inset is an even card margin.
+        let margin = 40_f32.min(width.min(height) * 0.1);
+        let zoom = ((width - margin * 2.) / (right - left))
+            .min((height - margin * 2. - 2.) / (bottom - top))
+            .clamp(Self::MIN_FIT_ZOOM, 1.);
+        ErCamera {
+            pan: (
+                (width - (left + right) * zoom) * 0.5,
+                // The card's auto height includes its two 1px borders.
+                (height - (top + bottom) * zoom) * 0.5 - 1.,
+            ),
+            zoom,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -512,6 +571,7 @@ pub struct OverviewTabState {
     pub loading: bool,
     pub error: Option<String>,
     pub feedback: Option<(String, bool)>,
+    pub viewport_width: std::rc::Rc<std::cell::Cell<f32>>,
 }
 
 pub enum InnerTabKind {

@@ -19,3 +19,6 @@ oxideterm-sqlite.workspace = true
 oxideterm-theme.workspace = true
 oxideterm-workspace.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

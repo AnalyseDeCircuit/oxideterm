@@ -1,7 +1,7 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::{SqliteWorkbenchView, WorkbenchDrag};
+use super::{SqliteWorkbenchView, WorkbenchDrag, popover_surface};
 use crate::session::{QueryResultViewMode, QueryTabState, SqliteTabSession};
 use gpui::{prelude::*, *};
 use oxideterm_gpui_ui::{
@@ -51,20 +51,23 @@ impl SqliteWorkbenchView {
         let snippet_count = self.entity.read(cx).snippets().len();
 
         let toolbar = div()
-            .h(px(36.0))
+            .min_h(px(36.0))
             .w_full()
             .flex_none()
             .px(px(10.0))
+            .py(px(5.0))
             .border_b_1()
             .border_color(seam)
             .bg(self.canvas_bg(tokens, has_background))
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
             .gap(px(8.0))
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(6.0))
                     .child(
@@ -727,22 +730,16 @@ impl SqliteWorkbenchView {
                         }),
                 );
             }
-            let popup = div()
+            let popup = popover_surface(tokens)
                 .absolute()
                 .top(px(popup_top))
                 .left(px(popup_left))
                 .w(px(POPUP_WIDTH_PX))
-                .rounded(px(tokens.radii.md))
-                .border_1()
-                .border_color(border)
-                .bg(rgb(theme.bg_panel))
-                .shadow_lg()
-                .overflow_hidden()
                 .child(popup_list);
             root = root.child(motion::popover_zoom_enter(
                 tokens,
                 ("sqlite-comp-pop-anim", inner_id),
-                popup,
+                self.popover(popup, crate::state::Popover::Completion(inner_id)),
                 -4.0,
                 point(0.0, 0.0),
             ));
@@ -786,22 +783,17 @@ impl SqliteWorkbenchView {
                         .child(preview),
                 );
             }
-            let list = div()
+            let list = popover_surface(tokens)
                 .absolute()
                 .top(px(38.0))
                 .left(px(12.0))
                 .w(px(420.0))
-                .rounded(px(tokens.radii.md))
-                .border_1()
-                .border_color(border)
-                .bg(rgb(theme.bg_panel))
-                .shadow_lg()
-                .overflow_hidden()
+                .max_w_full()
                 .child(history_list);
             root = root.child(motion::popover_zoom_enter(
                 tokens,
                 ("sqlite-history-pop-anim", inner_id),
-                list,
+                self.popover(list, crate::state::Popover::History(inner_id)),
                 -4.0,
                 point(0.0, 0.0),
             ));
