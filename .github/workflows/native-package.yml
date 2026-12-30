@@ -743,10 +743,10 @@ jobs:
         env:
           OXIDETERM_VERSION: ${{ needs.validate-release-request.outputs.raw_version }}
           CARGO_TARGET_LOONGARCH64_UNKNOWN_LINUX_GNU_LINKER: ${{ steps.loong64_linker.outputs.linker }}
-          # Fold identical monomorphized Rust/GPUI code in rust-lld so `.text`
-          # stays comfortably below LoongArch64's 128 MiB R_LARCH_B26 reach
-          # between crtbeginS.o and .plt.
-          CARGO_TARGET_LOONGARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-Wl,--icf=safe
+          # rust-lld places .plt after .text on LoongArch64, causing crtbeginS.o's
+          # R_LARCH_B26 jump to __cxa_finalize@PLT to overflow ±128 MiB on large
+          # binaries. GNU ld.bfd places .plt before .text right beside crtbeginS.o.
+          CARGO_TARGET_LOONGARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=bfd
           CC_loongarch64_unknown_linux_gnu: loongarch64-linux-gnu-gcc
           CXX_loongarch64_unknown_linux_gnu: loongarch64-linux-gnu-g++
           AR_loongarch64_unknown_linux_gnu: loongarch64-linux-gnu-ar
