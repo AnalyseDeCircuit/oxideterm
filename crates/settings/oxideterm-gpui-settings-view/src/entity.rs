@@ -2073,7 +2073,6 @@ impl SettingsWorkspaceEntity {
             }
             _ => return,
         }
-        editor.error = None;
         cx.notify();
     }
 

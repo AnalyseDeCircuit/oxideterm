@@ -548,7 +548,6 @@ impl PageState {
                         }
                         _ => {}
                     }
-                    editor.error = None;
                 }
             }
             ThemeEditorRequest::ChangeSection => self.fields.blur(),

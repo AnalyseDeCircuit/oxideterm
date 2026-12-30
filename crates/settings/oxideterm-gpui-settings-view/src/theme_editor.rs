@@ -83,7 +83,7 @@ pub(crate) fn prepare_theme_editor_with_base(
     editor
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum ThemeEditorRequest {
     Close,
     Save,
@@ -243,7 +243,7 @@ impl<S: ThemeEditorOwner> ThemeEditorBody<'_, S> {
     ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + use<S> {
         let dispatch = self.dispatch.clone();
         move |_, window, cx| {
-            dispatch(request, window, cx);
+            dispatch(request.clone(), window, cx);
             cx.stop_propagation();
         }
     }
@@ -789,7 +789,7 @@ impl<S: ThemeEditorOwner> ThemeEditorBody<'_, S> {
             "settings_view.custom_theme.colors.{}",
             field.label_key
         ));
-        let dispatch = self.bindings.dispatch.clone();
+        let dispatch = self.dispatch.clone();
         let swatch = oxideterm_gpui_ui::color_picker_swatch(
             SharedString::from(format!("theme-editor-color-{}", field.label_key)),
             &self.tokens,
