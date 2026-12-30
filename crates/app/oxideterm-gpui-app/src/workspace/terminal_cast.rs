@@ -11,6 +11,8 @@ use std::sync::{
 
 mod render;
 
+const CAST_SEARCH_DEBOUNCE: Duration = Duration::from_millis(120);
+
 pub(in crate::workspace) struct TerminalCastPlayerState {
     playback: TerminalRecordingPlayback,
     pane: Option<gpui::Entity<TerminalPane>>,
@@ -368,9 +370,7 @@ impl WorkspaceTerminalEntity {
         }
         let source = player.stream.source.clone();
         player.search_task = Some(cx.spawn(async move |terminal, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(120))
-                .await;
+            cx.background_executor().timer(CAST_SEARCH_DEBOUNCE).await;
             if token.load(Ordering::Acquire) != generation {
                 return;
             }
@@ -568,6 +568,9 @@ mod tests {
             terminal.toggle_cast_search(cx);
             assert!(terminal.replace_cast_search(None, "world", cx));
         });
+        // Arm the search timer, then finish the query before starting the playback clock.
+        cx.run_until_parked();
+        cx.executor().advance_clock(CAST_SEARCH_DEBOUNCE);
         cx.run_until_parked();
         terminal.update(cx, |terminal, cx| {
             terminal.begin_cast_seek_drag();

@@ -886,6 +886,8 @@ mod tests {
                 ws.toggle_zen_mode(cx);
             })
         });
+        // Unlike a simulated click, a direct update leaves the layout write queued.
+        cx.run_until_parked();
         let persisted = SettingsStore::load_from_path(default_settings_path()).unwrap();
         assert!(persisted.settings().sidebar_ui.zen_mode);
         assert!(persisted.settings().sidebar_ui.navigation_floating);
