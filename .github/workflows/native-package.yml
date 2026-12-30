@@ -743,6 +743,10 @@ jobs:
         env:
           OXIDETERM_VERSION: ${{ needs.validate-release-request.outputs.raw_version }}
           CARGO_TARGET_LOONGARCH64_UNKNOWN_LINUX_GNU_LINKER: ${{ steps.loong64_linker.outputs.linker }}
+          # Fold identical monomorphized Rust/GPUI code in rust-lld so `.text`
+          # stays comfortably below LoongArch64's 128 MiB R_LARCH_B26 reach
+          # between crtbeginS.o and .plt.
+          CARGO_TARGET_LOONGARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-Wl,--icf=safe
           CC_loongarch64_unknown_linux_gnu: loongarch64-linux-gnu-gcc
           CXX_loongarch64_unknown_linux_gnu: loongarch64-linux-gnu-g++
           AR_loongarch64_unknown_linux_gnu: loongarch64-linux-gnu-ar
