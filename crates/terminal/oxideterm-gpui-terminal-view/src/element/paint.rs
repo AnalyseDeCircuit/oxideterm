@@ -194,17 +194,15 @@ pub(crate) fn paint_command_mark_overlay(
     let Some(fill_color) = command_mark_fill(overlay, theme) else {
         return;
     };
-    let inset_x = 2.0_f32;
-    let width_f = (f32::from(viewport_width) - inset_x * 2.0).max(0.0);
-    if width_f <= 1.0 {
+    if viewport_width <= px(1.0) {
         return;
     }
     let y = overlay.start_row as f32 * metrics.line_height_f32();
     let height =
         (overlay.end_row.saturating_sub(overlay.start_row) + 1) as f32 * metrics.line_height_f32();
     let bounds = Bounds::new(
-        origin + point(px(inset_x), px(y)),
-        size(px(width_f), px(height)),
+        origin + point(px(0.0), px(y)),
+        size(viewport_width, px(height)),
     );
     let radius = if theme.tokens.is_modern_shell() {
         7.0
@@ -500,7 +498,7 @@ fn command_mark_base_color(overlay: &TerminalCommandMarkOverlay, theme: &Termina
     match overlay.exit_code {
         Some(0) => theme.tokens.ui.success,
         Some(_) => theme.tokens.ui.error,
-        None => theme.tokens.ui.warning,
+        None => theme.tokens.ui.text_muted,
     }
 }
 

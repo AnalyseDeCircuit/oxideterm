@@ -155,6 +155,8 @@
       "find": "Suchen...",
       "manage_triggers": "Auslöser für diese Sitzung verwalten...",
       "select_command": "Befehl auswählen",
+      "collapse": "Einklappen",
+      "expand": "Ausklappen",
       "collapse_output": "Ausgabe einklappen",
       "expand_output": "Ausgabe ausklappen",
       "folded_output_one": "{{count}} Ausgabezeile eingeklappt",

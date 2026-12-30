@@ -247,6 +247,8 @@
       "find": "Найти...",
       "manage_triggers": "Настроить триггеры для этой сессии...",
       "select_command": "Выделить команду",
+      "collapse": "Свернуть",
+      "expand": "Развернуть",
       "collapse_output": "Свернуть вывод",
       "expand_output": "Развернуть вывод",
       "folded_output_one": "Свёрнута {{count}} строка вывода",

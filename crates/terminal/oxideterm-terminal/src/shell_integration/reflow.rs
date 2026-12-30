@@ -3,18 +3,40 @@ use std::collections::{HashMap, HashSet};
 
 use oxideterm_terminal_engine::{grid::Grid, index::Column, screen::cell::Cell};
 
-#[derive(Clone, Copy)]
-struct TextAnchor {
+#[derive(Clone, Copy, Debug)]
+pub(super) struct TextAnchor {
     head: usize,
     offset: usize,
     after_line: bool,
 }
 
-struct CommandAnchors {
+#[derive(Clone, Copy, Debug)]
+pub(super) struct CommandAnchors {
     start: Option<TextAnchor>,
     command: Option<TextAnchor>,
     output_start: Option<TextAnchor>,
-    output_end: Option<TextAnchor>,
+    pub(super) output_end: Option<TextAnchor>,
+}
+
+impl CommandAnchors {
+    pub(super) fn capture(grid: &Grid<Cell>, mark: &TerminalCommandMark) -> Self {
+        let at = |line| anchor(grid, TerminalCommandPosition { line, column: 0 }, false);
+        Self {
+            start: at(mark.start_line),
+            command: at(mark.command_line),
+            output_start: mark
+                .output_start
+                .and_then(|point| anchor(grid, point, true)),
+            output_end: None,
+        }
+    }
+
+    fn heads(&self) -> impl Iterator<Item = usize> {
+        [self.start, self.command, self.output_start, self.output_end]
+            .into_iter()
+            .flatten()
+            .map(|point| point.head)
+    }
 }
 
 #[derive(Default)]
@@ -52,14 +74,14 @@ fn row_width(grid: &Grid<Cell>, row: Line) -> usize {
         )
 }
 
-fn wraps(grid: &Grid<Cell>, row: Line) -> bool {
+pub(super) fn wraps(grid: &Grid<Cell>, row: Line) -> bool {
     grid[row]
         .cell(Column(grid.columns() - 1))
         .flags
         .contains(Flags::WRAPLINE)
 }
 
-fn anchor(
+pub(super) fn anchor(
     grid: &Grid<Cell>,
     position: TerminalCommandPosition,
     boundary: bool,
@@ -141,6 +163,59 @@ fn resolve(lines: &LogicalLines, anchor: Option<TextAnchor>) -> Option<TerminalC
     None
 }
 
+// These anchors belong to pane-local marks. The parser must never publish
+// a shell event or a command fact for an inferred submission.
+pub(crate) fn reflow_inferred<T: EventListener>(
+    term: &Term<T>,
+    marks: &mut Vec<TerminalCommandMark>,
+) {
+    let wanted = marks
+        .iter()
+        .filter_map(|m| m.grid.as_ref()?.inferred.as_ref())
+        .flat_map(|r| r.anchors.heads())
+        .collect();
+    let lines = index_lines(term.primary_grid(), &wanted);
+    let stamp = CommandGrid::capture(term);
+    marks.retain_mut(|mark| {
+        let Some(grid) = &mut mark.grid else {
+            return true;
+        };
+        let Some(range) = &grid.inferred else {
+            return true;
+        };
+        let anchors = range.anchors;
+        let Some(command) = resolve(&lines, anchors.command) else {
+            return false;
+        };
+        // Logical heads survive a partial erase. Resize discards the old
+        // prefix coordinates, so a newer clear stamp cannot certify them.
+        if grid.identity != stamp.identity
+            || grid.cleared != stamp.cleared
+            || mark.command_line_clipped
+        {
+            return false;
+        }
+        *grid = CommandGrid {
+            inferred: grid.inferred.take(),
+            ..stamp.clone()
+        };
+        mark.start_line = resolve(&lines, anchors.start).unwrap_or(command).line;
+        mark.command_line = command.line;
+        mark.output_start = resolve(&lines, anchors.output_start);
+        mark.output_end = resolve(&lines, anchors.output_end);
+        if mark.output_start.is_none() || (mark.is_closed && mark.output_end < mark.output_start) {
+            mark.output_confidence = TerminalCommandMarkConfidence::Unknown;
+            mark.output_end = None;
+            mark.end_line = Some(command.line);
+        } else {
+            mark.end_line = mark
+                .output_end
+                .map(|p| p.line.saturating_sub(1).max(command.line));
+        }
+        true
+    });
+}
+
 impl TerminalShellIntegration {
     pub(super) fn capture_prompt_anchors<T: EventListener>(&mut self, term: &Term<T>) {
         let grid = term.primary_grid();
@@ -181,28 +256,7 @@ impl TerminalShellIntegration {
                 .reflow
                 .commands
                 .entry(mark.command_id.clone())
-                .or_insert_with(|| CommandAnchors {
-                    start: anchor(
-                        grid,
-                        TerminalCommandPosition {
-                            line: mark.start_line,
-                            column: 0,
-                        },
-                        false,
-                    ),
-                    command: anchor(
-                        grid,
-                        TerminalCommandPosition {
-                            line: mark.command_line,
-                            column: 0,
-                        },
-                        false,
-                    ),
-                    output_start: mark
-                        .output_start
-                        .and_then(|point| anchor(grid, point, true)),
-                    output_end: None,
-                });
+                .or_insert_with(|| CommandAnchors::capture(grid, mark));
             anchors.output_end = mark.output_end.and_then(|point| anchor(grid, point, true));
         }
     }
@@ -222,17 +276,7 @@ impl TerminalShellIntegration {
         }
         let mut wanted = HashSet::new();
         for anchors in self.reflow.commands.values() {
-            wanted.extend(
-                [
-                    anchors.start,
-                    anchors.command,
-                    anchors.output_start,
-                    anchors.output_end,
-                ]
-                .into_iter()
-                .flatten()
-                .map(|anchor| anchor.head),
-            );
+            wanted.extend(anchors.heads());
         }
         wanted.extend(
             [self.reflow.prompt, self.reflow.input, self.reflow.fragment]

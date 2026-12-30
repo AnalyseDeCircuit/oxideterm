@@ -87,6 +87,7 @@ fn command_output_from_grid<T: EventListener>(
 ) -> Option<String> {
     use crate::TerminalCommandPosition as Position;
     if mark.stale
+        || !mark.can_copy_output()
         || mark.is_bookmark()
         || term
             .mode()

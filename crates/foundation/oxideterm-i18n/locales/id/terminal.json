@@ -245,6 +245,8 @@
       "find": "Cari...",
       "manage_triggers": "Kelola pemicu untuk sesi ini...",
       "select_command": "Pilih perintah",
+      "collapse": "Ciutkan",
+      "expand": "Perluas",
       "collapse_output": "Ciutkan keluaran",
       "expand_output": "Perluas keluaran",
       "folded_output": "{{count}} baris keluaran diciutkan",

@@ -56,6 +56,7 @@ use oxideterm_terminal_recording::{
 };
 
 mod command_folding;
+mod command_inference;
 mod image_animation;
 mod image_cache;
 mod ime;
@@ -700,7 +701,7 @@ pub struct TerminalPane {
     search_task: Option<gpui::Task<()>>,
     selected_search_match: Option<usize>,
     search_navigation_needs_viewport_anchor: bool,
-    pending_search_reveal: bool,
+    pending_search_reveal: Option<SearchReveal>,
     hovered_link: Option<TerminalLinkRange>,
     hovered_privacy_cell: Option<(usize, usize)>,
     timestamp_hover: Option<TerminalTextHover>,
@@ -955,6 +956,12 @@ pub use oxideterm_gpui_terminal_view::timestamps::{
 use oxideterm_gpui_terminal_view::timestamps::{
     record_timestampable_rows, trim_row_timestamp_history,
 };
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SearchReveal {
+    Nearest,
+    Selected,
+}
 
 #[derive(Clone)]
 struct TerminalSearchCache {
@@ -1239,7 +1246,6 @@ impl TerminalPane {
         grid: Option<(usize, usize)>,
     ) -> impl FnOnce(LocalPtyConfig) -> Result<SharedTerminalSession> + Send + 'static {
         let awareness = preferences.current_directory_awareness_enabled;
-        let command_integration = preferences.command_integration_enabled();
         let width = preferences.unicode_width_policy;
         let graphics = graphics_options_from_preferences(preferences);
         let encoding = preferences.terminal_encoding;
@@ -1247,7 +1253,7 @@ impl TerminalPane {
         let (cols, rows) = grid.unwrap_or((DEFAULT_COLS, DEFAULT_ROWS));
         move |mut config| {
             config.current_directory_shell_integration = awareness;
-            config.command_integration_enabled = command_integration;
+            config.command_integration_enabled = true;
             config.unicode_width_policy = width;
             Ok(Arc::new(Mutex::new(
                 TerminalSession::local_with_previous_pty(
@@ -1271,7 +1277,7 @@ impl TerminalPane {
     ) -> Result<SharedTerminalSession> {
         config.current_directory_shell_integration =
             preferences.current_directory_awareness_enabled;
-        config.command_integration_enabled = preferences.command_integration_enabled();
+        config.command_integration_enabled = true;
         config.unicode_width_policy = preferences.unicode_width_policy;
         Ok(Arc::new(Mutex::new(
             TerminalSession::local_with_previous_pty(
@@ -1837,7 +1843,7 @@ impl TerminalPane {
             search_task: None,
             selected_search_match: None,
             search_navigation_needs_viewport_anchor: false,
-            pending_search_reveal: false,
+            pending_search_reveal: None,
             hovered_link: None,
             hovered_privacy_cell: None,
             timestamp_hover: None,
@@ -3006,6 +3012,9 @@ impl TerminalPane {
         self.clear_terminal_hover(cx);
         let mut preferences = preferences;
         self.preference_overrides.apply_to(&mut preferences);
+        if !preferences.auto_detect_command_boundaries {
+            self.retire_inference();
+        }
         let fallback_changed = self.session_kind == TerminalSessionKind::SshPty
             && !self.shell_integration_status.detected
             && self.preferences.ssh_client_side_history_fallback
@@ -3111,18 +3120,13 @@ impl TerminalPane {
             self.command_folding.invalidate_labels();
         }
         if command_folding_changed {
-            // Remove the visual mapping before resizing the grid for the gutter.
-            // The underlying output remains available when folding is disabled.
-            self.command_folding = command_folding::CommandFolding::default();
+            // A gutter width change reflows the grid without changing fold ownership.
+            self.command_folding.release_snapshot();
             self.command_marks_render_cache_dirty = true;
             self.clear_smooth_scroll_remainder();
             self.clear_terminal_interactions(cx);
             self.set_selection(None);
             self.snapshot_dirty = true;
-        }
-        if !next_settings.command_marks_enabled {
-            // This preference controls decoration, not command actions or folding.
-            self.command_marks_render_cache_dirty = true;
         }
         if !next_settings.current_directory_awareness_enabled {
             self.pending_cwd = None;
@@ -3435,6 +3439,7 @@ impl TerminalPane {
 
     pub fn set_ssh_reconnect_pending(&mut self, pending: bool, cx: &mut Context<Self>) {
         if pending {
+            self.retire_inference();
             self.invalidate_drop_fallback_state();
         }
         self.ssh_reconnect_state = if pending {
@@ -3516,6 +3521,7 @@ impl TerminalPane {
         cx: &mut Context<Self>,
     ) -> Result<()> {
         self.stop_line_paste();
+        self.retire_inference();
         self.invalidate_drop_fallback_state();
         if let Err(error) = self.terminal.lock().reconnect_ssh(config) {
             tracing::warn!(
@@ -4080,6 +4086,7 @@ impl TerminalPane {
         cx: &mut Context<Self>,
     ) -> TerminalSearchStatus {
         self.cancel_search_refresh();
+        self.cancel_search_reveal();
         self.search_options = options;
         let compiled = query
             .as_deref()
@@ -4089,7 +4096,7 @@ impl TerminalPane {
         self.search_pattern = compiled.and_then(Result::ok).map(Arc::new);
         self.search_query = query;
         self.selected_search_match = selected_match.or(Some(0));
-        self.pending_search_reveal = true;
+        self.pending_search_reveal = Some(SearchReveal::Nearest);
         self.search_navigation_needs_viewport_anchor = false;
         self.schedule_search_refresh(cx);
         cx.notify();
@@ -4155,7 +4162,7 @@ impl TerminalPane {
         let Some(query) = self.search_query.as_ref().filter(|query| !query.is_empty()) else {
             self.search_cache = None;
             self.selected_search_match = None;
-            self.pending_search_reveal = false;
+            self.pending_search_reveal = None;
             return;
         };
         if !self.is_presented() {
@@ -4218,7 +4225,7 @@ impl TerminalPane {
                     elapsed.as_micros().min(u128::from(u64::MAX)) as u64;
                 this.selected_search_match = if matches.is_empty() {
                     None
-                } else if this.pending_search_reveal {
+                } else if this.pending_search_reveal == Some(SearchReveal::Nearest) {
                     let snapshot = this.terminal.lock().snapshot_consuming_damage();
                     this.snapshot = this.stamp_snapshot(snapshot);
                     this.nearest_search_match(&matches)
@@ -4229,7 +4236,7 @@ impl TerminalPane {
                 };
                 // Refreshing highlights must not override a user's viewport. Only a new
                 // query requests a reveal, and manual scrolling cancels that request.
-                if std::mem::take(&mut this.pending_search_reveal) {
+                if this.pending_search_reveal.take().is_some() {
                     this.scroll_to_selected_search_match(cx);
                 }
                 cx.emit(TerminalPaneEvent::SearchStatusChanged);
@@ -4295,8 +4302,21 @@ impl TerminalPane {
         let privilege_observation = self.observe_privilege_input("paste", &bytes, now, cx);
         let text = std::str::from_utf8(&bytes);
         let trackable_single_line_paste = text.ok().filter(|text| !text.contains(['\r', '\n']));
-        // Preserve bracketed paste encoding when hook output is still text;
-        // binary hook output falls back to raw protocol bytes.
+        // Line paste sends a real terminator outside the bracketed body.
+        // A final fragment without one stays in the editor until the user submits it.
+        let paste_submits = (submit_line_ending || !mode.contains(TermMode::BRACKETED_PASTE))
+            && text.is_ok_and(|text| {
+                text.strip_suffix("\r\n")
+                    .or_else(|| text.strip_suffix(['\r', '\n']))
+                    .is_some_and(|line| !line.contains(['\r', '\n']))
+            });
+        if privilege_observation != PrivilegeInputObservation::SecretEntry
+            && (trackable_single_line_paste.is_some() || paste_submits)
+        {
+            self.arm_command_inference(&bytes);
+        } else {
+            self.clear_inference_input();
+        }
         let result = match text {
             Ok(text) if submit_line_ending => self.terminal.lock().paste_line(text),
             Ok(text) => self.terminal.lock().paste_text(text),
@@ -4309,11 +4329,13 @@ impl TerminalPane {
             cx.emit(TerminalPaneEvent::InputActivity);
             if privilege_observation == PrivilegeInputObservation::SecretEntry {
                 self.reset_history_input();
-            } else if let Some(text) = trackable_single_line_paste {
-                self.observe_autosuggest_input_bytes(text.as_bytes(), cx);
             } else {
-                // Multi-line and binary pastes do not have one reliable shell submission boundary.
-                self.reset_history_input();
+                self.observe_inference_input(&bytes, mode);
+                if let Some(text) = trackable_single_line_paste {
+                    self.observe_autosuggest_input_bytes(text.as_bytes(), cx);
+                } else {
+                    self.reset_history_input();
+                }
             }
             self.last_terminal_input = Instant::now();
             self.reset_cursor_blink(cx);
@@ -5114,6 +5136,9 @@ impl TerminalPane {
             false
         };
         let mut needs_notify = event_effect.needs_notify || (report.changed && self.is_presented());
+        if !more && (self.refresh_inference(mode) || self.mark_window.inference.retry) {
+            needs_notify = true;
+        }
         // The parser can publish a new request before this pane sees the restart.
         // Leave it pending in the session until its own prompt is resolved.
         if !self.terminal_exited
@@ -5724,6 +5749,12 @@ impl TerminalPane {
                 TerminalEventEffect::notify()
             }
             TerminalEvent::PrivilegePrompt(event) => {
+                if matches!(
+                    &event,
+                    oxideterm_terminal::TerminalPrivilegePromptEvent::Visible { .. }
+                ) {
+                    self.clear_inference_input();
+                }
                 let previous_state_generation = self.privilege_prompt_tracker.state_generation();
                 self.privilege_prompt_tracker
                     .observe_terminal_prompt_event(event, Instant::now());
@@ -6038,6 +6069,14 @@ impl TerminalPane {
                 TerminalEventEffect::default()
             }
             TerminalEvent::ShellIntegration(event) => {
+                if event.kind == oxideterm_terminal::ShellIntegrationEventKind::CommandEnd {
+                    // A shell can return in the same read as the last nested echo.
+                    if self.mark_window.inference.input.is_some() {
+                        let mode = self.terminal.lock().maintenance_mode();
+                        self.refresh_inference(mode);
+                    }
+                    self.retire_inference();
+                }
                 self.autosuggest_input_start = match event.kind {
                     oxideterm_terminal::ShellIntegrationEventKind::CommandStart => {
                         Some(oxideterm_terminal::TerminalCommandPosition {
@@ -6117,8 +6156,9 @@ impl TerminalPane {
                         self.trim_command_marks();
                     }
                     TerminalCommandMarkEvent::Created(mut mark) => {
-                        if mark.detection_source
-                            == TerminalCommandMarkDetectionSource::ShellIntegration
+                        if !self.adopt_inferred_submission(&mut mark)
+                            && mark.detection_source
+                                == TerminalCommandMarkDetectionSource::ShellIntegration
                             && let Some((index, submitted_by)) =
                                 self.shell_integration_dedup_candidate(&mark)
                         {
@@ -6216,6 +6256,7 @@ impl TerminalPane {
                         input_start,
                         marks,
                     } => {
+                        self.clear_inference_input();
                         self.autosuggest_input_start = input_start;
                         self.last_shell_prompt_start_line = prompt_start.map(|point| point.line);
                         if let Some(prompt) = &mut self.ai_command_prompt {
@@ -6234,22 +6275,7 @@ impl TerminalPane {
                         self.apply_reflowed_command_marks(cols, rows, marks);
                     }
                 }
-                if let Some(selected_id) = &self.selected_command_mark_id
-                    && !self
-                        .command_marks
-                        .iter()
-                        .any(|mark| mark.command_id == *selected_id)
-                {
-                    self.set_selected_command_mark(None);
-                }
-                if let Some(hovered_id) = &self.hovered_command_mark_id
-                    && !self
-                        .command_marks
-                        .iter()
-                        .any(|mark| mark.command_id == *hovered_id)
-                {
-                    self.hovered_command_mark_id = None;
-                }
+                self.reconcile_command_selection();
                 self.command_marks_changed();
                 TerminalEventEffect::notify()
             }
@@ -6520,6 +6546,7 @@ impl TerminalPane {
         } else {
             &bytes
         };
+        self.arm_command_inference(&bytes);
         if let Some(mode) = self.send_terminal_bytes(wire_bytes, unchanged, None, cx) {
             self.observe_user_input("protocol", &bytes, mode, cx);
             self.restore_live_output_after_user_input();
@@ -6646,17 +6673,20 @@ impl TerminalPane {
         {
             return;
         }
+        self.observe_inference_input(bytes, mode);
         let Some(command) = self.observe_autosuggest_in_mode(bytes, mode) else {
             return;
         };
         self.observe_current_directory_submitted_command(&command, cx);
+        let broadcast = self.broadcast_parent_id.is_some();
         if self.shell_integration_status.detected
-            || (!self.settings.command_marks_user_input_observed
-                && !self.command_fact_ledger.audit_enabled())
+            || (!broadcast
+                && !self.command_fact_ledger.audit_enabled()
+                && (self.supports_command_inference()
+                    || !self.settings.command_marks_user_input_observed))
         {
             return;
         }
-        let broadcast = self.broadcast_parent_id.is_some();
         let parent_id = self
             .broadcast_parent_id
             .as_deref()
@@ -6708,6 +6738,7 @@ impl TerminalPane {
             privilege_input_observation_name(observation)
         ));
         if observation == PrivilegeInputObservation::SecretEntry {
+            self.clear_inference_input();
             self.reset_history_input();
             self.autosuggest_prompt_active = false;
             if self.clear_privilege_prompt_inline_hint() {
@@ -6843,6 +6874,7 @@ impl TerminalPane {
             .and_then(|text| encoded_commit(mode, text))
             .map(Zeroizing::new);
         let wire = encoded.as_ref().map_or(&*bytes, |s| s.as_bytes());
+        self.arm_command_inference(&bytes);
         if let Some(mode) = self.send_terminal_bytes(
             wire,
             original.is_some(),
@@ -7187,6 +7219,7 @@ impl TerminalPane {
                 }
                 // Keep collapse identities while the parser publishes rebased boundaries.
                 self.command_reflow_pending = true;
+                self.cancel_deferred_selection();
             }
         }
         let Some((snapshot, selection, mode)) = next else {

@@ -603,6 +603,13 @@ pub fn set_command_folding_enabled(settings: &mut PersistedSettings, value: bool
     settings.terminal.command_marks.folding_enabled = value;
 }
 
+pub fn set_auto_detect_command_boundaries(settings: &mut PersistedSettings, value: bool) {
+    settings
+        .terminal
+        .command_marks
+        .auto_detect_command_boundaries = value;
+}
+
 pub fn set_command_marks_hover_actions(settings: &mut PersistedSettings, value: bool) {
     settings.terminal.command_marks.show_hover_actions = value;
 }

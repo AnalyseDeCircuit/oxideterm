@@ -245,6 +245,8 @@
       "find": "Bul...",
       "manage_triggers": "Bu oturumun tetikleyicilerini yönet...",
       "select_command": "Komutu seç",
+      "collapse": "Daralt",
+      "expand": "Genişlet",
       "collapse_output": "Çıktıyı daralt",
       "expand_output": "Çıktıyı genişlet",
       "folded_output": "{{count}} çıktı satırı daraltıldı",

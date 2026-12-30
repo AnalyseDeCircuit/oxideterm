@@ -245,6 +245,8 @@
       "find": "查找...",
       "manage_triggers": "管理此会话的触发器...",
       "select_command": "选择命令",
+      "collapse": "收起",
+      "expand": "展开",
       "collapse_output": "收起输出",
       "expand_output": "展开输出",
       "folded_output": "已收起 {{count}} 行输出",

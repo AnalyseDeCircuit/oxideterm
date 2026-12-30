@@ -396,7 +396,7 @@ impl TerminalUiPreferences {
             command_marks_enabled: terminal.command_marks.enabled,
             command_folding_enabled: terminal.command_marks.folding_enabled,
             command_marks_user_input_observed: terminal.command_marks.user_input_observed,
-            command_marks_heuristic_detection: terminal.command_marks.heuristic_detection,
+            auto_detect_command_boundaries: terminal.command_marks.auto_detect_command_boundaries,
             command_marks_show_hover_actions: terminal.command_marks.show_hover_actions,
             command_history: SharedTerminalCommandHistory::default(),
             terminal_encoding,

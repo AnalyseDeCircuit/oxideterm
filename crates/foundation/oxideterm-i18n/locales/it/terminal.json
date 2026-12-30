@@ -155,6 +155,8 @@
       "find": "Trova...",
       "manage_triggers": "Gestisci i trigger per questa sessione...",
       "select_command": "Seleziona comando",
+      "collapse": "Comprimi",
+      "expand": "Espandi",
       "collapse_output": "Comprimi output",
       "expand_output": "Espandi output",
       "folded_output_one": "{{count}} riga di output compressa",

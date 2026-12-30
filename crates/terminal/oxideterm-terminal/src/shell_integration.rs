@@ -11,7 +11,9 @@ use oxideterm_terminal_engine::{
 };
 use zeroize::Zeroizing;
 
-mod reflow;
+mod inference;
+pub(crate) mod reflow;
+pub use inference::CommandSubmission;
 
 const MAX_COMMAND_TEXT_LENGTH: usize = 4096;
 const MAX_MARKS: usize = 2000;
@@ -89,6 +91,8 @@ pub struct CommandGrid {
     resize: u64,
     cleared: u64,
     evicted: usize,
+    // Visual-only evidence never enters the protocol parser or the execution ledger.
+    inferred: Option<std::sync::Arc<inference::InferredRange>>,
     // Only the parser owns a running ID. Once it closes, a queued UI
     // "running" copy must not read through to the next prompt.
     running: Option<std::sync::Weak<str>>,
@@ -174,9 +178,18 @@ impl CommandGrid {
         term: &Term<T>,
         end: TerminalCommandPosition,
     ) -> bool {
+        self.covers_after_trim(term, end, 0)
+    }
+
+    fn covers_after_trim<T: EventListener>(
+        &self,
+        term: &Term<T>,
+        end: TerminalCommandPosition,
+        origin: usize,
+    ) -> bool {
         self.identity == term.history_identity()
             && self.resize == term.resize_generation()
-            && self.evicted == term.primary_scrolled_out_lines()
+            && self.evicted.wrapping_add(origin) == term.primary_scrolled_out_lines()
             && term
                 .primary_grid()
                 .history_prefix_preserved(self.cleared, end.line, end.column)
@@ -188,6 +201,7 @@ impl CommandGrid {
             resize: term.resize_generation(),
             cleared: term.primary_grid().history_cleared(),
             evicted: term.primary_scrolled_out_lines(),
+            inferred: None,
             running: None,
             prefix_since: term.primary_grid().history_cleared(),
             echo: None,
@@ -252,12 +266,38 @@ impl TerminalCommandMark {
         self.closed_by == Some(TerminalCommandMarkClosedBy::Manual) && self.command.is_none()
     }
 
+    pub fn inferred(&self) -> bool {
+        self.grid
+            .as_ref()
+            .is_some_and(|grid| grid.inferred.is_some())
+    }
+
+    pub fn can_copy_output(&self) -> bool {
+        if self.inferred()
+            || (self.is_closed
+                && self.detection_source == TerminalCommandMarkDetectionSource::ShellIntegration)
+        {
+            return self.output_confidence == TerminalCommandMarkConfidence::High
+                && self.output_end.is_some();
+        }
+        true
+    }
+
     pub fn copyable_command(&self) -> Option<&str> {
         if self.stale || self.confidence != TerminalCommandMarkConfidence::High {
             return None;
         }
         self.command
             .as_deref()
+            .or_else(|| {
+                self.grid
+                    .as_ref()?
+                    .inferred
+                    .as_ref()?
+                    .command
+                    .as_deref()
+                    .map(String::as_str)
+            })
             .filter(|text| !text.trim().is_empty())
     }
 
@@ -284,7 +324,9 @@ impl TerminalCommandMark {
 
     /// Rebase retained visual ranges without discarding the running command's identity.
     pub fn trim_history(&mut self, lines: usize) -> bool {
-        if self.end_line.is_some_and(|end| end < lines) {
+        if self.end_line.is_some_and(|end| end < lines)
+            || (self.command_line < lines && self.inferred())
+        {
             return false;
         }
         if let Some(grid) = &mut self.grid {

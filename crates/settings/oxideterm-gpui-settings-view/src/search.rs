@@ -259,7 +259,10 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
             SettingsSectionId::TerminalDisplayCommandMarks,
             "settings_view.terminal.command_marks",
             &[
+                "settings_view.terminal.command_marks_highlight",
                 "settings_view.terminal.command_marks_hint",
+                "settings_view.terminal.command_marks_detect",
+                "settings_view.terminal.command_marks_detect_hint",
                 "settings_view.terminal.command_folding",
                 "settings_view.terminal.command_folding_hint",
                 "settings_view.terminal.command_marks_hover_actions",
@@ -1454,6 +1457,14 @@ mod settings_search_tests {
                 None,
                 None,
                 SettingsSectionId::SshLoginCredentials,
+            ),
+            (
+                "Infer command boundaries",
+                SettingsTab::Terminal,
+                None,
+                Some(TerminalSettingsPage::Display),
+                None,
+                SettingsSectionId::TerminalDisplayCommandMarks,
             ),
             (
                 "Free Type Mode",

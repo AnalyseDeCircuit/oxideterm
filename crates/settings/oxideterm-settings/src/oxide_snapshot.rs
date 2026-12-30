@@ -674,6 +674,10 @@ mod tests {
                 "terminal": {
                     "fontSize": 18,
                     "highlightTabOnNewOutput": false,
+                    "commandMarks": {
+                        "enabled": false, "foldingEnabled": true, "showHoverActions": false,
+                        "userInputObserved": true, "heuristicDetection": true
+                    },
                     "applicationMouseFirst": false,
                     "terminalDropFallback": "zmodem",
                     "xmodemBlockSize": "1024"
@@ -686,10 +690,15 @@ mod tests {
             .map(str::to_string)
             .collect::<HashSet<_>>();
 
-        let merged =
+        let mut merged =
             merge_oxide_settings_snapshot(&current, &snapshot.to_string(), Some(&selected))
                 .expect("merge");
 
+        let marks = &mut merged.terminal.command_marks;
+        assert!(!marks.enabled && marks.folding_enabled && !marks.show_hover_actions);
+        assert!(marks.user_input_observed && marks.heuristic_detection);
+        assert!(!marks.auto_detect_command_boundaries);
+        marks.auto_detect_command_boundaries = true;
         assert_eq!(merged.general.language, Language::En);
         assert_eq!(merged.terminal.font_size, current.terminal.font_size);
         assert!(!merged.terminal.highlight_tab_on_new_output);
@@ -704,6 +713,11 @@ mod tests {
         );
         let exported =
             export_oxide_settings_snapshot_json(&merged, Some(&selected), false).unwrap();
+        let imported = merge_oxide_settings_snapshot(&current, &exported, Some(&selected)).unwrap();
+        assert_eq!(
+            imported.terminal.command_marks,
+            merged.terminal.command_marks
+        );
         let exported: Value = serde_json::from_str(&exported).unwrap();
         assert_eq!(
             exported["settings"]["terminal"]["terminalDropFallback"],

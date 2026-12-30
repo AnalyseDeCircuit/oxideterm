@@ -16,6 +16,7 @@ pub(crate) fn command_mark_annotation(mark: &TerminalCommandMark) -> CommandMark
         output_role: mark
             .command
             .as_deref()
+            .or_else(|| mark.copyable_command())
             .map(semantic_output_role_for_command)
             .unwrap_or(SemanticLineRole::Output),
         foldable_output: foldable_output(mark),
@@ -39,7 +40,8 @@ fn foldable_output(mark: &TerminalCommandMark) -> Option<Range<usize>> {
         || mark.command_line_clipped
         || !mark.is_closed
         || mark.output_confidence != TerminalCommandMarkConfidence::High
-        || mark.closed_by != Some(TerminalCommandMarkClosedBy::ShellIntegration)
+        || (!mark.inferred()
+            && mark.closed_by != Some(TerminalCommandMarkClosedBy::ShellIntegration))
     {
         return None;
     }

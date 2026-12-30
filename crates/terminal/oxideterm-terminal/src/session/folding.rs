@@ -52,6 +52,32 @@ impl TerminalSession {
         usize,
         Option<zeroize::Zeroizing<String>>,
     )> {
+        self.command_boundary(capture_prompt, |grid, start, line, prompt, _| {
+            Some((grid, start, line, prompt))
+        })
+    }
+
+    pub fn try_command_submission(
+        &self,
+        is_prompt: fn(&str) -> bool,
+    ) -> Option<crate::CommandSubmission> {
+        self.command_boundary(true, |grid, start, line, prompt, term| {
+            let prompt = prompt.filter(|text| is_prompt(text))?;
+            crate::CommandSubmission::new(grid, start, line, prompt).with_editor(term)
+        })
+    }
+
+    fn command_boundary<R>(
+        &self,
+        capture_prompt: bool,
+        read: impl Fn(
+            crate::CommandGrid,
+            usize,
+            usize,
+            Option<zeroize::Zeroizing<String>>,
+            &Term<LocalEventListener>,
+        ) -> Option<R>,
+    ) -> Option<R> {
         let mut result = None;
         self.backend
             .try_fold_access(FoldAccess(&mut |term, _, _, _| {
@@ -89,12 +115,13 @@ impl TerminalSession {
                     }
                     text
                 });
-                result = Some((
+                result = read(
                     crate::CommandGrid::capture(term),
                     start,
                     cursor.line,
                     prompt,
-                ));
+                    term,
+                );
             }))?;
         result
     }
@@ -135,6 +162,65 @@ impl TerminalSession {
                 }
             }))?;
         result
+    }
+
+    /// Read a submission and its following prompt under the same grid lock.
+    /// Only user-originated input supplies a candidate.
+    pub fn try_observe_command(
+        &self,
+        pending: &mut Option<crate::CommandSubmission>,
+        open: Option<&mut TerminalCommandMark>,
+        origin: usize,
+        id: fn() -> String,
+        matches: fn(&str, &str, Option<&str>) -> bool,
+    ) -> Option<(bool, Option<TerminalCommandMark>)> {
+        let mut update = (false, None);
+        let mut open = open;
+        self.backend
+            .try_fold_access(FoldAccess(&mut |term, _, _, _| {
+                if term.mode().intersects(
+                    TermMode::ALT_SCREEN | TermMode::MOUSE_MODE | TermMode::FOCUS_IN_OUT,
+                ) {
+                    *pending = None;
+                    return;
+                }
+                // Empty submissions close the preceding range but have no mark.
+                // Drain them here: there may be no further PTY event to wake us.
+                while pending.is_some() {
+                    let Some((boundary, created)) =
+                        crate::CommandSubmission::resolve(pending, term, id)
+                    else {
+                        if pending.is_none()
+                            && let Some(mark) = open.take()
+                        {
+                            mark.retire_inferred();
+                            update.0 = true;
+                        }
+                        return;
+                    };
+                    if let Some(mark) = open.take() {
+                        update.0 = mark.finish_inferred(term, origin, Some(boundary), matches);
+                    }
+                    if let Some(mut mark) = created {
+                        if pending.is_none() {
+                            mark.finish_inferred(term, 0, None, matches);
+                        }
+                        update.1 = Some(mark);
+                        return;
+                    }
+                }
+                if let Some(mark) = open.take() {
+                    update.0 = mark.finish_inferred(term, origin, None, matches);
+                }
+            }))?;
+        Some(update)
+    }
+
+    pub fn try_reflow_inferred_commands(&self, marks: &mut Vec<TerminalCommandMark>) -> Option<()> {
+        self.backend
+            .try_fold_access(FoldAccess(&mut |term, _, _, _| {
+                crate::shell_integration::reflow::reflow_inferred(term, marks);
+            }))
     }
 
     pub fn try_command_output(

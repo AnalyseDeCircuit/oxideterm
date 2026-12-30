@@ -155,6 +155,8 @@
       "find": "Buscar...",
       "manage_triggers": "Gerenciar gatilhos desta sessão...",
       "select_command": "Selecionar comando",
+      "collapse": "Recolher",
+      "expand": "Expandir",
       "collapse_output": "Recolher saída",
       "expand_output": "Expandir saída",
       "folded_output_one": "{{count}} linha de saída recolhida",
