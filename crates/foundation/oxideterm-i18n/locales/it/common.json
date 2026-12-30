@@ -2090,6 +2090,15 @@
     },
     "grid": {
       "counts": "Grid",
+      "discard_confirm": "Scartare le modifiche in sospeso ({{count}})?",
+      "mark_delete": "Segna per eliminazione",
+      "unmark_delete": "Annulla eliminazione",
+      "copy_selection": "Copia selezione",
+      "select_column": "Seleziona colonna",
+      "reset_width": "Ripristina larghezza",
+      "search_columns": "Cerca colonne",
+      "reset_columns": "Ripristina",
+      "filter_pending": "{{action}} (cerca nel database con il valore in sospeso)",
       "selected": "{{count}} selected"
     },
     "library": {

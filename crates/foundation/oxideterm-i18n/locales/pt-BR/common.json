@@ -2090,6 +2090,15 @@
     },
     "grid": {
       "counts": "Grid",
+      "discard_confirm": "Descartar alterações pendentes ({{count}})?",
+      "mark_delete": "Marcar para excluir",
+      "unmark_delete": "Desmarcar exclusão",
+      "copy_selection": "Copiar seleção",
+      "select_column": "Selecionar coluna",
+      "reset_width": "Redefinir largura",
+      "search_columns": "Pesquisar colunas",
+      "reset_columns": "Redefinir",
+      "filter_pending": "{{action}} (consultar o banco com o valor pendente)",
       "selected": "{{count}} selected"
     },
     "library": {

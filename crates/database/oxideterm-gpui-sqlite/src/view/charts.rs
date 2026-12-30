@@ -1,7 +1,7 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::SqliteWorkbenchView;
+use super::{SqliteWorkbenchView, toolbar_action, toolbar_sep, toolbar_strip};
 use crate::session::QueryTabState;
 use gpui::{prelude::*, *};
 use oxideterm_gpui_ui::{
@@ -918,12 +918,13 @@ impl SqliteWorkbenchView {
                 .p_6()
                 .text_size(px(tokens.metrics.ui_text_xs))
                 .text_color(rgb(theme.text_muted))
-                .child(
-                    query
-                        .chart_error
-                        .clone()
-                        .unwrap_or_else(|| i18n.t("sqlite.chart.empty")),
-                )
+                .child(query.chart_error.clone().unwrap_or_else(|| {
+                    if query.chart_task.is_some() {
+                        i18n.t("plugin.status.loading")
+                    } else {
+                        i18n.t("sqlite.chart.empty")
+                    }
+                }))
                 .into_any_element();
         };
 
@@ -1024,139 +1025,130 @@ impl SqliteWorkbenchView {
                     )
             };
 
-        let controls = div()
-            .min_h(px(36.0))
-            .w_full()
-            .flex_none()
-            .px(px(10.0))
-            .py(px(5.0))
-            .border_b_1()
-            .border_color(seam)
-            .bg(self.canvas_bg(tokens, has_background))
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(type_strip)
-                    .child(chip(
-                        ("sqlite-chart-dim", inner_id),
-                        i18n.t("sqlite.chart.dimension"),
-                        config.dimension_col.clone(),
-                        Box::new(cx.listener(move |_, _, _, cx| {
-                            dim_entity.update(cx, |s, cx| {
-                                s.cycle_query_chart_dimension(tab_id, inner_id, cx);
-                            });
-                            cx.stop_propagation();
-                        })),
-                    ))
-                    .child(chip(
-                        ("sqlite-chart-measure", inner_id),
-                        i18n.t("sqlite.chart.measure"),
-                        if config.measure_col.is_empty() {
-                            "*".to_owned()
-                        } else {
-                            config.measure_col.clone()
-                        },
-                        Box::new(cx.listener(move |_, _, _, cx| {
-                            measure_entity.update(cx, |s, cx| {
-                                s.cycle_query_chart_measure(tab_id, inner_id, cx);
-                            });
-                            cx.stop_propagation();
-                        })),
-                    ))
-                    .child(chip(
-                        ("sqlite-chart-agg", inner_id),
-                        i18n.t("sqlite.chart.aggregation"),
-                        config.aggregation.label().to_owned(),
-                        Box::new(cx.listener(move |_, _, _, cx| {
-                            agg_entity.update(cx, |s, cx| {
-                                s.cycle_query_chart_aggregation(tab_id, inner_id, cx);
-                            });
-                            cx.stop_propagation();
-                        })),
-                    )),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .when_some(query.chart_filter.clone(), |row, (col, val)| {
-                        row.child(
-                            div()
-                                .id(("sqlite-chart-clear-filter", inner_id))
-                                .h(px(24.0))
-                                .px(px(8.0))
-                                .rounded(px(tokens.radii.sm))
-                                .border_1()
-                                .border_color(surface::color_with_alpha(theme.accent, 0x66))
-                                .bg(surface::color_with_alpha(theme.accent, 0x1a))
-                                .cursor_pointer()
-                                .flex()
-                                .items_center()
-                                .gap(px(5.0))
-                                .text_size(px(tokens.metrics.ui_text_2xs))
-                                .text_color(rgb(theme.accent))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |_, _, _, cx| {
-                                        clear_filter_entity.update(cx, |s, cx| {
-                                            s.clear_query_chart_filter(tab_id, inner_id, cx);
-                                        });
-                                        cx.stop_propagation();
-                                    }),
-                                )
-                                .child(
-                                    i18n.t("sqlite.chart.filtered_by")
-                                        .replace("{{column}}", &col)
-                                        .replace("{{value}}", &short_label(&val, 16)),
-                                )
-                                .child(
-                                    svg()
-                                        .path(LucideIcon::X.path())
-                                        .size(px(11.0))
-                                        .text_color(rgb(theme.accent)),
-                                ),
-                        )
-                    })
-                    .when(query.chart_data.is_some(), |row| {
-                        row.child(
-                            button(tokens, "SVG".to_owned(), ButtonTone::Secondary)
-                                .h(px(24.0))
-                                .px(px(7.0))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |_, _, _, cx| {
-                                        svg_entity.update(cx, |s, cx| {
-                                            s.export_query_chart_svg(tab_id, inner_id, cx);
-                                        });
-                                        cx.stop_propagation();
-                                    }),
-                                ),
-                        )
-                        .child(
-                            button(tokens, "PNG".to_owned(), ButtonTone::Secondary)
-                                .h(px(24.0))
-                                .px(px(7.0))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |_, _, _, cx| {
-                                        png_entity.update(cx, |s, cx| {
-                                            s.export_query_chart_png(tab_id, inner_id, cx);
-                                        });
-                                        cx.stop_propagation();
-                                    }),
-                                ),
-                        )
-                    }),
-            );
+        let controls = toolbar_strip(
+            ("sqlite-chart-toolbar", inner_id),
+            tokens,
+            self.canvas_bg(tokens, has_background),
+            div()
+                .justify_between()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(type_strip)
+                        .child(chip(
+                            ("sqlite-chart-dim", inner_id),
+                            i18n.t("sqlite.chart.dimension"),
+                            config.dimension_col.clone(),
+                            Box::new(cx.listener(move |_, _, _, cx| {
+                                dim_entity.update(cx, |s, cx| {
+                                    s.cycle_query_chart_dimension(tab_id, inner_id, cx);
+                                });
+                                cx.stop_propagation();
+                            })),
+                        ))
+                        .child(chip(
+                            ("sqlite-chart-measure", inner_id),
+                            i18n.t("sqlite.chart.measure"),
+                            if config.measure_col.is_empty() {
+                                "*".to_owned()
+                            } else {
+                                config.measure_col.clone()
+                            },
+                            Box::new(cx.listener(move |_, _, _, cx| {
+                                measure_entity.update(cx, |s, cx| {
+                                    s.cycle_query_chart_measure(tab_id, inner_id, cx);
+                                });
+                                cx.stop_propagation();
+                            })),
+                        ))
+                        .child(chip(
+                            ("sqlite-chart-agg", inner_id),
+                            i18n.t("sqlite.chart.aggregation"),
+                            config.aggregation.label().to_owned(),
+                            Box::new(cx.listener(move |_, _, _, cx| {
+                                agg_entity.update(cx, |s, cx| {
+                                    s.cycle_query_chart_aggregation(tab_id, inner_id, cx);
+                                });
+                                cx.stop_propagation();
+                            })),
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .when_some(query.chart_filter.clone(), |row, (col, val)| {
+                            row.child(
+                                div()
+                                    .id(("sqlite-chart-clear-filter", inner_id))
+                                    .h(px(24.0))
+                                    .px(px(8.0))
+                                    .rounded(px(tokens.radii.sm))
+                                    .border_1()
+                                    .border_color(surface::color_with_alpha(theme.accent, 0x66))
+                                    .bg(surface::color_with_alpha(theme.accent, 0x1a))
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(5.0))
+                                    .text_size(px(tokens.metrics.ui_text_2xs))
+                                    .text_color(rgb(theme.accent))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |_, _, _, cx| {
+                                            clear_filter_entity.update(cx, |s, cx| {
+                                                s.clear_query_chart_filter(tab_id, inner_id, cx);
+                                            });
+                                            cx.stop_propagation();
+                                        }),
+                                    )
+                                    .child(
+                                        i18n.t("sqlite.chart.filtered_by")
+                                            .replace("{{column}}", &col)
+                                            .replace("{{value}}", &short_label(&val, 16)),
+                                    )
+                                    .child(
+                                        svg()
+                                            .path(LucideIcon::X.path())
+                                            .size(px(11.0))
+                                            .text_color(rgb(theme.accent)),
+                                    ),
+                            )
+                        })
+                        .when(query.chart_data.is_some(), |row| {
+                            row.child(
+                                toolbar_action(tokens, "SVG".to_owned(), None, true, false)
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |_, _, _, cx| {
+                                            svg_entity.update(cx, |s, cx| {
+                                                s.export_query_chart_svg(tab_id, inner_id, cx);
+                                            });
+                                            cx.stop_propagation();
+                                        }),
+                                    ),
+                            )
+                            .child(toolbar_sep(tokens))
+                            .child(
+                                toolbar_action(tokens, "PNG".to_owned(), None, true, false)
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |_, _, _, cx| {
+                                            png_entity.update(cx, |s, cx| {
+                                                s.export_query_chart_png(tab_id, inner_id, cx);
+                                            });
+                                            cx.stop_propagation();
+                                        }),
+                                    ),
+                            )
+                        }),
+                ),
+        );
 
         let plot_area: AnyElement = if let Some(data) = &query.chart_data {
             let filter_entity = entity.clone();
@@ -1211,12 +1203,13 @@ impl SqliteWorkbenchView {
                 .p_6()
                 .text_size(px(tokens.metrics.ui_text_xs))
                 .text_color(rgb(theme.text_muted))
-                .child(
-                    query
-                        .chart_error
-                        .clone()
-                        .unwrap_or_else(|| i18n.t("sqlite.chart.empty")),
-                )
+                .child(query.chart_error.clone().unwrap_or_else(|| {
+                    if query.chart_task.is_some() {
+                        i18n.t("plugin.status.loading")
+                    } else {
+                        i18n.t("sqlite.chart.empty")
+                    }
+                }))
                 .into_any_element()
         };
 

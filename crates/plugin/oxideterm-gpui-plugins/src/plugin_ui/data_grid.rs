@@ -68,70 +68,49 @@ fn grid_column(
     }
 }
 
-// Keep a path into the immutable schema, not a second JSON tree or a dense
-// matrix of formatted cells. Controls can be nested in tabs and groups.
-struct PluginCells {
-    schema: Arc<NativePluginDeclarativeUiSchema>,
-    section: Option<usize>,
-    path: Vec<usize>,
-    count: usize,
+// Resolve a nested control once. The owner keeps the borrowed row slice valid
+// through background copy/measurement without changing the manifest API.
+struct GridRows<'a> {
+    rows: &'a [Value],
+    field: Option<&'a str>,
+    key_index: Option<usize>,
 }
 
-impl PluginCells {
-    fn locate(
-        controls: &[NativePluginDeclarativeUiControl],
-        target: &NativePluginDeclarativeUiControl,
-        path: &mut Vec<usize>,
-    ) -> bool {
-        for (i, control) in controls.iter().enumerate() {
-            path.push(i);
-            if std::ptr::eq(control, target) || Self::locate(&control.children, target, path) {
-                return true;
-            }
-            path.pop();
-        }
-        false
+self_cell::self_cell!(
+    struct PluginCells {
+        owner: Arc<NativePluginDeclarativeUiSchema>,
+        #[covariant]
+        dependent: GridRows,
     }
+);
 
-    fn new(
-        schema: &Arc<NativePluginDeclarativeUiSchema>,
-        target: &NativePluginDeclarativeUiControl,
-        count: usize,
-    ) -> Self {
-        let mut path = Vec::new();
-        let section = if Self::locate(&schema.controls, target, &mut path) {
-            None
-        } else {
-            Some(
-                schema
-                    .sections
-                    .iter()
-                    .position(|s| Self::locate(&s.controls, target, &mut path))
-                    .expect("the rendered control belongs to this schema"),
-            )
-        };
-        Self {
-            schema: schema.clone(),
-            section,
-            path,
-            count,
+fn find_control<'a>(
+    controls: &'a [NativePluginDeclarativeUiControl],
+    target: &NativePluginDeclarativeUiControl,
+) -> Option<&'a NativePluginDeclarativeUiControl> {
+    for control in controls {
+        if std::ptr::eq(control, target) {
+            return Some(control);
+        }
+        if let Some(found) = find_control(&control.children, target) {
+            return Some(found);
         }
     }
+    None
 }
 
 impl DataGridSource for PluginCells {
     fn row_count(&self) -> usize {
-        self.count
+        self.borrow_dependent().rows.len()
+    }
+    fn row_key(&self, row: usize) -> Option<&Value> {
+        let source = self.borrow_dependent();
+        let data = source.rows.get(row)?;
+        data.get(source.field?)
+            .or_else(|| source.key_index.and_then(|i| data.get(i)))
     }
     fn cell(&self, row: usize, col: usize, column: &DataGridColumn) -> Option<DataGridCell> {
-        let roots = self
-            .section
-            .map_or(&self.schema.controls, |i| &self.schema.sections[i].controls);
-        let mut control = &roots[self.path[0]];
-        for &index in &self.path[1..] {
-            control = &control.children[index];
-        }
-        let data = control.rows.as_ref()?.get(row)?;
+        let data = self.borrow_dependent().rows.get(row)?;
         let value = if data.is_array() {
             data.get(col)
         } else {
@@ -180,18 +159,22 @@ impl GridSource {
                 .map(|key| grid_column(key, None, enabled))
                 .collect()
         };
-        let source = control.rows.as_deref().unwrap_or_default();
-        let key_index = control.grid_row_key_index();
-        let cells = PluginCells::new(schema, control, source.len());
-        let mut row_keys = Vec::with_capacity(source.len());
-        for row in source {
-            let key = control
-                .row_key
-                .as_ref()
-                .and_then(|field| row.get(field))
-                .or_else(|| key_index.and_then(|i| row.get(i)));
-            row_keys.push(key.cloned());
-        }
+        let cells = PluginCells::new(schema.clone(), |owner| {
+            let grid = find_control(&owner.controls, control)
+                .or_else(|| {
+                    owner
+                        .sections
+                        .iter()
+                        .find_map(|section| find_control(&section.controls, control))
+                })
+                .expect("the rendered control belongs to this schema");
+            GridRows {
+                rows: grid.rows.as_deref().unwrap_or_default(),
+                field: grid.row_key.as_deref(),
+                key_index: grid.grid_row_key_index(),
+            }
+        });
+        let count = cells.row_count();
         let sort = control.sort_by.as_ref().map(|key| DataGridSort {
             column: key.clone().into(),
             direction: match control.sort_dir.as_deref() {
@@ -202,12 +185,12 @@ impl GridSource {
         Self {
             schema: Arc::downgrade(schema),
             rows_slice: Self::rows_slice(control),
-            counts: format!("{} × {}", source.len(), columns.len()).into(),
+            counts: format!("{} × {}", count, columns.len()).into(),
             snapshot: Arc::new(DataGridSnapshot {
                 columns,
                 rows: Vec::new(),
                 source: Some(Arc::new(cells)),
-                row_keys,
+                row_keys: Vec::new(),
                 sort,
                 empty_label: control
                     .placeholder
@@ -256,6 +239,7 @@ impl GridSource {
                 .selectable
                 .then(|| ("select", key.clone().unwrap_or_else(|| json!(row)))),
             DataGridEvent::CopyRequested { .. }
+            | DataGridEvent::EditValidityChanged
             | DataGridEvent::SelectionCleared
             | DataGridEvent::CellSelected { .. }
             | DataGridEvent::CellEdited { .. }
@@ -396,7 +380,10 @@ fn grid_events_keep_literal_row_values_and_keys_after_localization() {
     assert_eq!(data.columns[0].label.as_ref(), "Email");
     assert_eq!(data.empty_label.as_ref(), "No results");
     assert_eq!(data.cell(0, 0).unwrap().raw.as_deref(), Some("@email"));
-    assert_eq!(data.row_keys, [Some(json!(42)), Some(json!(73))]);
+    assert_eq!(
+        [data.row_key(0).cloned(), data.row_key(1).cloned()],
+        [Some(json!(42)), Some(json!(73))]
+    );
     assert_eq!(
         grid.event(&DataGridEvent::CellActivated {
             row: 1,
@@ -427,7 +414,7 @@ fn grid_events_keep_literal_row_values_and_keys_after_localization() {
     assert_eq!(
         grid.event(&DataGridEvent::RowSelected {
             row: 0,
-            key: grid.snapshot.row_keys[0].clone()
+            key: grid.snapshot.row_key(0).cloned()
         }),
         Some(("select", json!(0)))
     );

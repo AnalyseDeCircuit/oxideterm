@@ -14,7 +14,6 @@ use oxideterm_gpui_ui::{
 
 const SQLITE_INSPECTOR_FMT_SELECTOR_ID: &str = "sqlite-inspector-format-selector";
 use oxideterm_i18n::I18n;
-use oxideterm_sqlite::{format_value_hex, format_value_pretty_json};
 use oxideterm_theme::ThemeTokens;
 
 impl SqliteWorkbenchView {
@@ -106,30 +105,7 @@ impl SqliteWorkbenchView {
             return empty.into_any_element();
         };
 
-        let formatted = {
-            let mut cached = sel.formatted.borrow_mut();
-            if cached
-                .as_ref()
-                .is_none_or(|(mode, _)| *mode != session.inspector_format)
-            {
-                let text = match (sel.value.as_ref(), session.inspector_format) {
-                    (
-                        oxideterm_sqlite::SqliteValue::Text(s),
-                        InspectorFormat::Raw | InspectorFormat::Pretty,
-                    ) if s.len() > 256 * 1024 => {
-                        let end = s.floor_char_boundary(256 * 1024);
-                        format!("{}…", &s[..end])
-                    }
-                    _ => match session.inspector_format {
-                        InspectorFormat::Pretty => format_value_pretty_json(&sel.value),
-                        InspectorFormat::Raw => sel.value.display_raw(),
-                        InspectorFormat::Hex => format_value_hex(&sel.value),
-                    },
-                };
-                *cached = Some((session.inspector_format, text.into()));
-            }
-            cached.as_ref().unwrap().1.clone()
-        };
+        let formatted = sel.preview(session.inspector_format);
 
         let col_constraints = session
             .tabs
@@ -157,10 +133,11 @@ impl SqliteWorkbenchView {
                     col.primary_key > 0,
                     fk,
                     is_unique && col.primary_key == 0,
-                    col.not_null,
+                    crate::convert::column_requires_value(structure, &sel.column_name),
                 ))
             });
 
+        let nullable = !col_constraints.as_ref().is_some_and(|c| c.3);
         pane = pane.child(
             div()
                 .h(px(34.0))
@@ -462,7 +439,7 @@ impl SqliteWorkbenchView {
                         ),
                 );
             }
-            if large_blob && sel.editable {
+            if nullable && large_blob && sel.editable {
                 let large_null_entity = null_entity.clone();
                 actions = actions.child(
                     button(tokens, "NULL".to_string(), ButtonTone::Secondary)
@@ -532,20 +509,22 @@ impl SqliteWorkbenchView {
                                     }),
                                 ),
                             )
-                            .child(
-                                button(tokens, "NULL".to_string(), ButtonTone::Secondary)
-                                    .h(px(24.0))
-                                    .px(px(8.0))
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |_, _, _, cx| {
-                                            null_entity.update(cx, |s, cx| {
-                                                s.stage_inspector_cell_edit(tab_id, true, cx);
-                                            });
-                                            cx.stop_propagation();
-                                        }),
-                                    ),
-                            ),
+                            .when(nullable, |row| {
+                                row.child(
+                                    button(tokens, "NULL".to_string(), ButtonTone::Secondary)
+                                        .h(px(24.0))
+                                        .px(px(8.0))
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |_, _, _, cx| {
+                                                null_entity.update(cx, |s, cx| {
+                                                    s.stage_inspector_cell_edit(tab_id, true, cx);
+                                                });
+                                                cx.stop_propagation();
+                                            }),
+                                        ),
+                                )
+                            }),
                     ),
             );
         }

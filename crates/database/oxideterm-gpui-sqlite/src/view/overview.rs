@@ -1,7 +1,7 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::SqliteWorkbenchView;
+use super::{SqliteWorkbenchView, toolbar_action, toolbar_sep, toolbar_strip};
 use crate::session::{OverviewTabState, SqliteContextMenuTarget, SqliteTabSession};
 use gpui::{prelude::*, *};
 use oxideterm_gpui_ui::{
@@ -14,6 +14,51 @@ use oxideterm_gpui_ui::{
 use oxideterm_i18n::I18n;
 use oxideterm_sqlite::SqliteOpenMode;
 use oxideterm_theme::ThemeTokens;
+
+// Keep both cards in the existing outer scroll area. Fixed-height rows can
+// reserve their full extent while only the part inside the clip is laid out.
+fn overview_rows(
+    count: usize,
+    height: f32,
+    row: impl Fn(usize, &App) -> AnyElement + 'static,
+) -> impl IntoElement {
+    canvas(
+        move |bounds, window, cx| {
+            let clip = window.content_mask().bounds;
+            let start = (f32::from(clip.top() - bounds.top()) / height)
+                .floor()
+                .max(0.) as usize;
+            let end = ((f32::from(clip.bottom() - bounds.top()) / height)
+                .ceil()
+                .max(0.) as usize)
+                .min(count);
+            let space = size(
+                AvailableSpace::Definite(bounds.size.width),
+                AvailableSpace::Definite(px(height)),
+            );
+            let mut items = Vec::with_capacity(end.saturating_sub(start));
+            for i in start..end {
+                let mut item = row(i, cx);
+                item.layout_as_root(space, window, cx);
+                item.prepaint_at(
+                    bounds.origin + point(px(0.), px(i as f32 * height)),
+                    window,
+                    cx,
+                );
+                items.push(item);
+            }
+            items
+        },
+        |_, mut items, window, cx| {
+            for item in &mut items {
+                item.paint(window, cx);
+            }
+        },
+    )
+    .w_full()
+    .h(px(count as f32 * height))
+    .flex_none()
+}
 
 fn format_bytes(bytes: u64) -> String {
     const KB: f64 = 1024.0;
@@ -141,169 +186,162 @@ impl SqliteWorkbenchView {
         let er_e = entity.clone();
         let refresh_e = entity.clone();
 
-        let header = div()
-            .min_h(px(38.0))
-            .w_full()
-            .flex_none()
-            .px(px(12.0))
-            .py(px(6.0))
-            .border_b_1()
-            .border_color(seam)
-            .bg(self.canvas_bg(tokens, has_background))
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        svg()
-                            .path(LucideIcon::Database.path())
-                            .size(px(14.0))
-                            .flex_none()
-                            .text_color(rgb(theme.accent)),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(tokens.metrics.ui_text_xs))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(theme.text_heading))
-                            .child(session.display_name.clone()),
-                    )
-                    .child(status_pill(
-                        tokens,
-                        i18n.t(if is_rw {
-                            "sqlite.mode.readwrite"
-                        } else {
-                            "sqlite.mode.readonly"
-                        }),
-                        StatusPillOptions::new(if is_rw {
-                            StatusTone::Success
-                        } else {
-                            StatusTone::Neutral
-                        })
-                        .compact(),
-                    ))
-                    .when(show_version_pill, |row| {
-                        row.when_some(pragma_opt, |row, p| {
-                            row.child(status_pill(
-                                tokens,
-                                format!("SQLite {}", p.sqlite_version),
-                                StatusPillOptions::new(StatusTone::Neutral).compact(),
-                            ))
-                        })
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(
-                        button(
-                            tokens,
-                            i18n.t("sqlite.overview.integrity_check"),
-                            ButtonTone::Secondary,
+        let header = toolbar_strip(
+            ("sqlite-overview-toolbar", inner_id),
+            tokens,
+            self.canvas_bg(tokens, has_background),
+            div()
+                .justify_between()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            svg()
+                                .path(LucideIcon::Database.path())
+                                .size(px(14.0))
+                                .flex_none()
+                                .text_color(rgb(theme.accent)),
                         )
-                        .h(px(24.0))
-                        .px(px(8.0))
-                        .when(!is_busy, |b| {
-                            b.on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |_, _, _, cx| {
-                                    integrity_e.update(cx, |s, cx| {
-                                        s.run_integrity_check(tab_id, cx);
-                                    });
-                                    cx.stop_propagation();
-                                }),
-                            )
+                        .child(
+                            div()
+                                .whitespace_nowrap()
+                                .text_size(px(tokens.metrics.ui_text_xs))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(theme.text_heading))
+                                .child(session.display_name.clone()),
+                        )
+                        .child(status_pill(
+                            tokens,
+                            i18n.t(if is_rw {
+                                "sqlite.mode.readwrite"
+                            } else {
+                                "sqlite.mode.readonly"
+                            }),
+                            StatusPillOptions::new(if is_rw {
+                                StatusTone::Success
+                            } else {
+                                StatusTone::Neutral
+                            })
+                            .compact(),
+                        ))
+                        .when(show_version_pill, |row| {
+                            row.when_some(pragma_opt, |row, p| {
+                                row.child(status_pill(
+                                    tokens,
+                                    format!("SQLite {}", p.sqlite_version),
+                                    StatusPillOptions::new(StatusTone::Neutral).compact(),
+                                ))
+                            })
                         }),
-                    )
-                    .when(is_rw && is_wal, |row| {
-                        row.child(
-                            button(
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(
+                            toolbar_action(
                                 tokens,
-                                i18n.t("sqlite.diagnostics.checkpoint"),
-                                ButtonTone::Secondary,
+                                i18n.t("sqlite.overview.integrity_check"),
+                                None,
+                                !is_busy,
+                                false,
                             )
-                            .h(px(24.0))
-                            .px(px(8.0))
                             .when(!is_busy, |b| {
                                 b.on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(move |_, _, _, cx| {
-                                        checkpoint_e.update(cx, |s, cx| {
-                                            s.run_overview_checkpoint(tab_id, cx);
+                                        integrity_e.update(cx, |s, cx| {
+                                            s.run_integrity_check(tab_id, cx);
                                         });
                                         cx.stop_propagation();
                                     }),
                                 )
                             }),
                         )
-                    })
-                    .when(is_rw, |row| {
-                        row.child(
-                            button(tokens, "VACUUM".to_owned(), ButtonTone::Secondary)
-                                .h(px(24.0))
-                                .px(px(8.0))
+                        .when(is_rw && is_wal, |row| {
+                            row.child(toolbar_sep(tokens)).child(
+                                toolbar_action(
+                                    tokens,
+                                    i18n.t("sqlite.diagnostics.checkpoint"),
+                                    None,
+                                    !is_busy,
+                                    false,
+                                )
                                 .when(!is_busy, |b| {
                                     b.on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(move |_, _, _, cx| {
-                                            vacuum_e.update(cx, |s, cx| {
-                                                s.run_vacuum(tab_id, cx);
+                                            checkpoint_e.update(cx, |s, cx| {
+                                                s.run_overview_checkpoint(tab_id, cx);
                                             });
                                             cx.stop_propagation();
                                         }),
                                     )
                                 }),
-                        )
-                    })
-                    .child(
-                        button(
-                            tokens,
-                            i18n.t("sqlite.tools.er_diagram"),
-                            ButtonTone::Secondary,
-                        )
-                        .h(px(24.0))
-                        .px(px(8.0))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |_, _, _, cx| {
-                                er_e.update(cx, |s, cx| s.open_er_tab(tab_id, cx));
-                                cx.stop_propagation();
-                            }),
-                        ),
-                    )
-                    .child(
-                        button(
-                            tokens,
-                            i18n.t("sqlite.diagnostics.refresh"),
-                            ButtonTone::Secondary,
-                        )
-                        .h(px(24.0))
-                        .px(px(8.0))
-                        .when(!is_busy, |b| {
-                            b.on_mouse_down(
+                            )
+                        })
+                        .when(is_rw, |row| {
+                            row.child(toolbar_sep(tokens)).child(
+                                toolbar_action(tokens, "VACUUM".to_owned(), None, !is_busy, false)
+                                    .when(!is_busy, |b| {
+                                        b.on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |_, _, _, cx| {
+                                                vacuum_e.update(cx, |s, cx| {
+                                                    s.run_vacuum(tab_id, cx);
+                                                });
+                                                cx.stop_propagation();
+                                            }),
+                                        )
+                                    }),
+                            )
+                        })
+                        .child(toolbar_sep(tokens))
+                        .child(
+                            toolbar_action(
+                                tokens,
+                                i18n.t("sqlite.tools.er_diagram"),
+                                None,
+                                true,
+                                false,
+                            )
+                            .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |_, _, _, cx| {
-                                    refresh_e.update(cx, |s, cx| {
-                                        s.refresh_overview_tab(tab_id, cx);
-                                    });
+                                    er_e.update(cx, |s, cx| s.open_er_tab(tab_id, cx));
                                     cx.stop_propagation();
                                 }),
+                            ),
+                        )
+                        .child(toolbar_sep(tokens))
+                        .child(
+                            toolbar_action(
+                                tokens,
+                                i18n.t("sqlite.diagnostics.refresh"),
+                                None,
+                                !is_busy,
+                                false,
                             )
-                        }),
-                    ),
-            );
+                            .when(!is_busy, |b| {
+                                b.on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |_, _, _, cx| {
+                                        refresh_e.update(cx, |s, cx| {
+                                            s.refresh_overview_tab(tab_id, cx);
+                                        });
+                                        cx.stop_propagation();
+                                    }),
+                                )
+                            }),
+                        ),
+                ),
+        );
 
         let body: AnyElement = if overview.loading && overview.info.is_none() {
             div()
@@ -343,7 +381,7 @@ impl SqliteWorkbenchView {
             } else {
                 0.0
             };
-            let total_rows: u64 = info.table_stats.iter().map(|t| t.row_count).sum();
+            let total_rows: u64 = overview.total_rows;
             let total_objects =
                 info.total_tables + info.total_views + info.total_indexes + info.total_triggers;
 
@@ -545,13 +583,7 @@ impl SqliteWorkbenchView {
                     .into_any_element()
             };
 
-            // Sort tables descending by row count (tie-break alphabetically).
-            let mut sorted_tables = info.table_stats.clone();
-            sorted_tables.sort_by(|a, b| {
-                b.row_count
-                    .cmp(&a.row_count)
-                    .then_with(|| a.name.cmp(&b.name))
-            });
+            let sorted_tables = &info.table_stats;
             let max_rows = sorted_tables
                 .first()
                 .map(|t| t.row_count)
@@ -721,25 +753,31 @@ impl SqliteWorkbenchView {
                 let struct_tip = i18n.t("sqlite.ctx.open_structure");
                 let select_tip = i18n.t("sqlite.ctx.select_rows");
 
-                for (idx, t) in sorted_tables.iter().enumerate() {
-                    let frac = if t.row_count == 0 {
-                        0.0
-                    } else {
-                        ((t.row_count as f32) / (max_rows as f32)).clamp(0.03, 1.0)
-                    };
-                    let open_name = t.name.clone();
-                    let ctx_name = t.name.clone();
-                    let struct_name = t.name.clone();
-                    let query_name = t.name.clone();
-                    let open_e = entity.clone();
-                    let ctx_e = entity.clone();
-                    let struct_e = entity.clone();
-                    let query_e = entity.clone();
-                    let struct_tip_row = struct_tip.clone();
-                    let select_tip_row = select_tip.clone();
+                let entity = entity.clone();
+                let stats = info.clone();
+                let tokens = *tokens;
+                let mono_font = mono_font.clone();
+                tables_card =
+                    tables_card.child(overview_rows(sorted_tables.len(), 34., move |idx, _| {
+                        let t = &stats.table_stats[idx];
+                        let frac = if t.row_count == 0 {
+                            0.0
+                        } else {
+                            ((t.row_count as f32) / (max_rows as f32)).clamp(0.03, 1.0)
+                        };
+                        let open_name = t.name.clone();
+                        let ctx_name = t.name.clone();
+                        let struct_name = t.name.clone();
+                        let query_name = t.name.clone();
+                        let open_e = entity.clone();
+                        let ctx_e = entity.clone();
+                        let struct_e = entity.clone();
+                        let query_e = entity.clone();
+                        let struct_tip_row = struct_tip.clone();
+                        let select_tip_row = select_tip.clone();
 
-                    tables_card = tables_card.child(
                         div()
+                            .w_full()
                             .id(SharedString::from(format!(
                                 "sqlite-ov-tbl-{inner_id}-{idx}"
                             )))
@@ -752,18 +790,15 @@ impl SqliteWorkbenchView {
                             .flex()
                             .items_center()
                             .gap(px(10.0))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |_, _, _, cx| {
-                                    open_e.update(cx, |s, cx| {
-                                        s.open_table_tab(tab_id, open_name.clone(), false, cx);
-                                    });
-                                    cx.stop_propagation();
-                                }),
-                            )
+                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                open_e.update(cx, |s, cx| {
+                                    s.open_table_tab(tab_id, open_name.clone(), false, cx);
+                                });
+                                cx.stop_propagation();
+                            })
                             .on_mouse_down(
                                 MouseButton::Right,
-                                cx.listener(move |_, event: &MouseDownEvent, _, cx| {
+                                move |event: &MouseDownEvent, _, cx| {
                                     ctx_e.update(cx, |s, cx| {
                                         s.open_context_menu(
                                             tab_id,
@@ -775,7 +810,7 @@ impl SqliteWorkbenchView {
                                         );
                                     });
                                     cx.stop_propagation();
-                                }),
+                                },
                             )
                             .child(
                                 div()
@@ -898,7 +933,7 @@ impl SqliteWorkbenchView {
                                                 })
                                                 .on_mouse_down(
                                                     MouseButton::Left,
-                                                    cx.listener(move |_, _, _, cx| {
+                                                    move |_, _, cx| {
                                                         struct_e.update(cx, |s, cx| {
                                                             s.open_table_structure(
                                                                 tab_id,
@@ -908,7 +943,7 @@ impl SqliteWorkbenchView {
                                                             );
                                                         });
                                                         cx.stop_propagation();
-                                                    }),
+                                                    },
                                                 )
                                                 .child(
                                                     svg()
@@ -939,7 +974,7 @@ impl SqliteWorkbenchView {
                                                 })
                                                 .on_mouse_down(
                                                     MouseButton::Left,
-                                                    cx.listener(move |_, _, _, cx| {
+                                                    move |_, _, cx| {
                                                         query_e.update(cx, |s, cx| {
                                                             s.open_select_query_for_table(
                                                                 tab_id,
@@ -948,7 +983,7 @@ impl SqliteWorkbenchView {
                                                             );
                                                         });
                                                         cx.stop_propagation();
-                                                    }),
+                                                    },
                                                 )
                                                 .child(
                                                     svg()
@@ -958,9 +993,9 @@ impl SqliteWorkbenchView {
                                                 ),
                                         ),
                                 )
-                            }),
-                    );
-                }
+                            })
+                            .into_any_element()
+                    }));
             }
 
             // Engine & PRAGMA configuration + optional Views card
@@ -1137,13 +1172,25 @@ impl SqliteWorkbenchView {
                             )),
                     );
 
-                for (idx, view) in session.schema.views.iter().enumerate() {
-                    let open_name = view.name.clone();
-                    let ctx_name = view.name.clone();
-                    let open_e = entity.clone();
-                    let ctx_e = entity.clone();
-                    card = card.child(
+                let entity = entity.clone();
+                let tokens = *tokens;
+                card = card.child(overview_rows(
+                    session.schema.views.len(),
+                    30.,
+                    move |idx, cx| {
+                        let Some(view) = entity
+                            .read(cx)
+                            .session(tab_id)
+                            .and_then(|s| s.schema.views.get(idx))
+                        else {
+                            return div().into_any_element();
+                        };
+                        let open_name = view.name.clone();
+                        let ctx_name = view.name.clone();
+                        let open_e = entity.clone();
+                        let ctx_e = entity.clone();
                         div()
+                            .w_full()
                             .id(SharedString::from(format!(
                                 "sqlite-ov-view-{inner_id}-{idx}"
                             )))
@@ -1156,18 +1203,15 @@ impl SqliteWorkbenchView {
                             .flex()
                             .items_center()
                             .gap(px(7.0))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |_, _, _, cx| {
-                                    open_e.update(cx, |s, cx| {
-                                        s.open_table_tab(tab_id, open_name.clone(), true, cx);
-                                    });
-                                    cx.stop_propagation();
-                                }),
-                            )
+                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                open_e.update(cx, |s, cx| {
+                                    s.open_table_tab(tab_id, open_name.clone(), true, cx);
+                                });
+                                cx.stop_propagation();
+                            })
                             .on_mouse_down(
                                 MouseButton::Right,
-                                cx.listener(move |_, event: &MouseDownEvent, _, cx| {
+                                move |event: &MouseDownEvent, _, cx| {
                                     ctx_e.update(cx, |s, cx| {
                                         s.open_context_menu(
                                             tab_id,
@@ -1179,7 +1223,7 @@ impl SqliteWorkbenchView {
                                         );
                                     });
                                     cx.stop_propagation();
-                                }),
+                                },
                             )
                             .child(
                                 svg()
@@ -1196,9 +1240,10 @@ impl SqliteWorkbenchView {
                                     .text_size(px(tokens.metrics.ui_text_xs))
                                     .text_color(rgb(theme.text))
                                     .child(view.name.clone()),
-                            ),
-                    );
-                }
+                            )
+                            .into_any_element()
+                    },
+                ));
                 card
             });
 

@@ -100,71 +100,75 @@ impl DataGridState {
                 col.width = previous.width;
             }
         }
-        // A positional selection has no identity across unrelated snapshots.
-        self.selection = self.selection.and_then(|range| {
-            if same_rows && ids == self.ids && self.snapshot.row_count() == snapshot.row_count() {
-                return Some(range);
-            }
-            let remap = |coord: CellCoord| {
-                let key = self
-                    .snapshot
-                    .row_keys
-                    .get(coord.row)?
-                    .as_ref()
-                    .filter(|v| !v.is_null())?;
-                let mut matches = snapshot
-                    .row_keys
-                    .iter()
-                    .take(snapshot.row_count())
-                    .enumerate()
-                    .filter(|(_, v)| v.as_ref() == Some(key));
-                let row = matches.next()?.0;
-                if matches.next().is_some()
-                    || self
-                        .snapshot
-                        .row_keys
-                        .iter()
-                        .filter(|v| v.as_ref() == Some(key))
-                        .count()
-                        != 1
-                {
-                    return None;
+        let old = self.snapshot.row_count();
+        let rows = snapshot.row_count();
+        let mut anchor = self.list_state.logical_scroll_top();
+        let scroll_key = self.snapshot.row_key(anchor.item_ix);
+        let preserve = same_rows && ids == self.ids && old == rows;
+        let range = self.selection.filter(|_| !preserve);
+        let keys = [
+            range.and_then(|s| self.snapshot.row_key(s.focus.row)),
+            range.and_then(|s| self.snapshot.row_key(s.anchor.row)),
+        ];
+        let mut positions = [None; 2];
+        let mut old_hits = [0usize; 2];
+        let mut new_hits = [0usize; 2];
+        let mut same_order = old == rows && ids == self.ids;
+        let mut scroll = None;
+        // One pass resolves both selection endpoints, duplicate keys and the scroll anchor.
+        if keys[0].is_some() || scroll_key.is_some() {
+            for i in 0..old.max(rows) {
+                let before = self.snapshot.row_key(i);
+                let after = snapshot.row_key(i);
+                if scroll.is_none() && scroll_key.is_some() && scroll_key == after {
+                    scroll = Some(i);
                 }
-                let id = self.ids.get(coord.col)?;
-                let col = ids.iter().position(|item| item == id)?;
-                Some(CellCoord { row, col })
-            };
-            let focus = remap(range.focus)?;
-            let anchor = if range.anchor == range.focus {
-                focus
-            } else {
-                remap(range.anchor)?
-            };
-            // Never expand a rectangle to include unrelated rows after sorting.
-            if anchor != focus && (self.snapshot.row_keys != snapshot.row_keys || self.ids != ids) {
-                return Some(SelectionRange {
-                    anchor: focus,
-                    focus,
-                });
+                if range.is_none() && scroll.is_some() {
+                    break;
+                }
+                same_order &= before == after;
+                for (j, key) in keys.iter().enumerate() {
+                    if key.is_none() {
+                        continue;
+                    }
+                    old_hits[j] += usize::from(*key == before);
+                    if *key == after {
+                        positions[j] = Some(i);
+                        new_hits[j] += 1;
+                    }
+                }
             }
-            Some(SelectionRange { anchor, focus })
-        });
+        }
+        if let Some(index) = scroll {
+            anchor.item_ix = index;
+        }
+        if !preserve {
+            self.selection = range.and_then(|range| {
+                let remap = |coord: CellCoord, j: usize| {
+                    if keys[j]?.is_null() || old_hits[j] != 1 || new_hits[j] != 1 {
+                        return None;
+                    }
+                    let id = self.ids.get(coord.col)?;
+                    let col = ids.iter().position(|item| item == id)?;
+                    Some(CellCoord {
+                        row: positions[j]?,
+                        col,
+                    })
+                };
+                let focus = remap(range.focus, 0)?;
+                let start = remap(range.anchor, 1)?;
+                // Never expand a rectangle to unrelated rows after sorting.
+                Some(SelectionRange {
+                    anchor: if same_order { start } else { focus },
+                    focus,
+                })
+            });
+        }
         if !ids.is_empty() && !self.resized.is_empty() {
             let live = ids.iter().collect::<std::collections::HashSet<_>>();
             self.resized.retain(|id, _| live.contains(id));
         }
         self.ids = ids;
-        let old = self.snapshot.row_count();
-        let rows = snapshot.row_count();
-        let mut anchor = self.list_state.logical_scroll_top();
-        if let Some(Some(key)) = self.snapshot.row_keys.get(anchor.item_ix)
-            && let Some(index) = snapshot
-                .row_keys
-                .iter()
-                .position(|k| k.as_ref() == Some(key))
-        {
-            anchor.item_ix = index;
-        }
         // Splice inserts rows without height hints. Seed the whole list once on
         // growth; removing a suffix can keep the remaining measurements.
         if rows > old {
@@ -188,6 +192,11 @@ impl DataGridState {
         self.finish_resize();
         self.drag_selecting = false;
         self.hidden_columns = hidden;
+        self.apply_visibility();
+    }
+
+    pub(crate) fn reset_widths(&mut self) {
+        self.resized.clear();
         self.apply_visibility();
     }
 
@@ -216,11 +225,17 @@ impl DataGridState {
             x += w;
             self.offsets.push(x);
         }
-        self.selection = self.selection.and_then(|range| {
-            Some(SelectionRange {
-                anchor: self.move_focus(range.anchor, 0, 0)?,
-                focus: self.move_focus(range.focus, 0, 0)?,
-            })
+        self.selection = self.selection.and_then(|mut range| {
+            let remaining = self.selected_columns(range);
+            let (first, last) = (*remaining.first()?, *remaining.last()?);
+            if range.anchor.col <= range.focus.col {
+                range.anchor.col = first;
+                range.focus.col = last;
+            } else {
+                range.anchor.col = last;
+                range.focus.col = first;
+            }
+            Some(range)
         });
         self.set_scroll_x(self.scroll_x);
     }
@@ -357,6 +372,13 @@ impl DataGridState {
 
     pub fn finish_resize(&mut self) {
         self.active_resize = None;
+    }
+
+    pub(crate) fn fit_width(&mut self, col: usize, width: f32) {
+        let column = &self.snapshot.columns[col];
+        let width = width.clamp(column.min_width, column.max_width);
+        self.resized.insert(self.ids[col].clone(), width);
+        self.update_width(col, width);
     }
 
     pub fn reset_column_width(&mut self, col: usize) {

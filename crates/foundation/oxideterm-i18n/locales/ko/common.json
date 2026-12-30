@@ -2071,6 +2071,15 @@
     },
     "grid": {
       "counts": "Grid",
+      "discard_confirm": "대기 중인 변경 사항 {{count}}개를 버릴까요?",
+      "mark_delete": "삭제 표시",
+      "unmark_delete": "삭제 표시 해제",
+      "copy_selection": "선택 영역 복사",
+      "select_column": "열 전체 선택",
+      "reset_width": "열 너비 초기화",
+      "search_columns": "열 검색",
+      "reset_columns": "초기화",
+      "filter_pending": "{{action}} (보류 중인 값으로 DB 검색)",
       "selected": "{{count}} selected"
     },
     "library": {

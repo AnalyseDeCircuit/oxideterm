@@ -2109,6 +2109,15 @@
     },
     "grid": {
       "counts": "Grid",
+      "discard_confirm": "Отменить отложенные изменения ({{count}})?",
+      "mark_delete": "Пометить на удаление",
+      "unmark_delete": "Снять отметку удаления",
+      "copy_selection": "Копировать выделение",
+      "select_column": "Выделить столбец",
+      "reset_width": "Сбросить ширину столбца",
+      "search_columns": "Найти столбец",
+      "reset_columns": "Сбросить",
+      "filter_pending": "{{action}} (поиск в БД по несохранённому значению)",
       "selected": "{{count}} selected"
     },
     "library": {

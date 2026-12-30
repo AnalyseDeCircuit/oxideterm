@@ -8229,6 +8229,7 @@ dependencies = [
  "oxideterm-ssh",
  "oxideterm-theme",
  "oxideterm-workspace",
+ "self_cell",
  "serde",
  "serde_json",
  "sha2 0.10.9",

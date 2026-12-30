@@ -2071,6 +2071,15 @@
     },
     "grid": {
       "counts": "Grid",
+      "discard_confirm": "Bỏ các thay đổi đang chờ ({{count}})?",
+      "mark_delete": "Đánh dấu xóa",
+      "unmark_delete": "Bỏ đánh dấu xóa",
+      "copy_selection": "Sao chép vùng chọn",
+      "select_column": "Chọn cột",
+      "reset_width": "Đặt lại độ rộng cột",
+      "search_columns": "Tìm cột",
+      "reset_columns": "Đặt lại",
+      "filter_pending": "{{action}} (tìm trong cơ sở dữ liệu bằng giá trị đang chờ)",
       "selected": "{{count}} selected"
     },
     "library": {

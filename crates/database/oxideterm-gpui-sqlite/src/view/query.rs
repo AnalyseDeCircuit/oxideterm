@@ -1,7 +1,9 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::{SqliteWorkbenchView, WorkbenchDrag, popover_surface};
+use super::{
+    SqliteWorkbenchView, WorkbenchDrag, popover_surface, toolbar_action, toolbar_sep, toolbar_strip,
+};
 use crate::session::{QueryResultViewMode, QueryTabState, SqliteTabSession};
 use gpui::{prelude::*, *};
 use oxideterm_gpui_ui::{
@@ -50,43 +52,61 @@ impl SqliteWorkbenchView {
         let completion_open = query.completion.is_some();
         let snippet_count = self.entity.read(cx).snippets().len();
 
-        let toolbar = div()
-            .min_h(px(36.0))
-            .w_full()
-            .flex_none()
-            .px(px(10.0))
-            .py(px(5.0))
-            .border_b_1()
-            .border_color(seam)
-            .bg(self.canvas_bg(tokens, has_background))
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(
-                        button(tokens, i18n.t("sqlite.query.run"), ButtonTone::Primary)
-                            .h(px(24.0))
-                            .px(px(10.0))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |_, _, _, cx| {
-                                    run_entity
-                                        .update(cx, |s, cx| s.run_query(tab_id, inner_id, cx));
-                                    cx.stop_propagation();
-                                }),
-                            ),
-                    )
-                    .child(
-                        button(tokens, i18n.t("sqlite.work.current"), ButtonTone::Secondary)
-                            .h(px(24.))
-                            .px(px(8.))
+        let tokens_copy = *tokens;
+        let save_tip = format!(
+            "{} ({})",
+            i18n.t("sqlite.query.save"),
+            if cfg!(target_os = "macos") {
+                "⌘S"
+            } else {
+                "Ctrl+S"
+            }
+        );
+        let open_tip = format!(
+            "{} ({})",
+            i18n.t("sqlite.query.open_sql"),
+            if cfg!(target_os = "macos") {
+                "⌘O"
+            } else {
+                "Ctrl+O"
+            }
+        );
+        let toolbar = toolbar_strip(
+            ("sqlite-query-toolbar", inner_id),
+            tokens,
+            self.canvas_bg(tokens, has_background),
+            div()
+                .justify_between()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(
+                            button(tokens, i18n.t("sqlite.query.run"), ButtonTone::Primary)
+                                .h(px(24.0))
+                                .px(px(10.0))
+                                .flex_none()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |_, _, _, cx| {
+                                        run_entity
+                                            .update(cx, |s, cx| s.run_query(tab_id, inner_id, cx));
+                                        cx.stop_propagation();
+                                    }),
+                                ),
+                        )
+                        .child(toolbar_sep(tokens))
+                        .child(
+                            toolbar_action(
+                                tokens,
+                                i18n.t("sqlite.work.current"),
+                                None,
+                                true,
+                                false,
+                            )
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |_, _, _, cx| {
@@ -95,28 +115,34 @@ impl SqliteWorkbenchView {
                                     cx.stop_propagation();
                                 }),
                             ),
-                    )
-                    .child(
-                        button(
-                            tokens,
-                            i18n.t("sqlite.query.explain"),
-                            ButtonTone::Secondary,
                         )
-                        .h(px(24.0))
-                        .px(px(8.0))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |_, _, _, cx| {
-                                explain_entity
-                                    .update(cx, |s, cx| s.explain_query(tab_id, inner_id, cx));
-                                cx.stop_propagation();
-                            }),
-                        ),
-                    )
-                    .child(
-                        button(tokens, i18n.t("sqlite.query.format"), ButtonTone::Secondary)
-                            .h(px(24.0))
-                            .px(px(8.0))
+                        .child(toolbar_sep(tokens))
+                        .child(
+                            toolbar_action(
+                                tokens,
+                                i18n.t("sqlite.query.explain"),
+                                None,
+                                true,
+                                false,
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |_, _, _, cx| {
+                                    explain_entity
+                                        .update(cx, |s, cx| s.explain_query(tab_id, inner_id, cx));
+                                    cx.stop_propagation();
+                                }),
+                            ),
+                        )
+                        .child(toolbar_sep(tokens))
+                        .child(
+                            toolbar_action(
+                                tokens,
+                                i18n.t("sqlite.query.format"),
+                                None,
+                                true,
+                                false,
+                            )
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |_, _, _, cx| {
@@ -126,50 +152,17 @@ impl SqliteWorkbenchView {
                                     cx.stop_propagation();
                                 }),
                             ),
-                    )
-                    .child({
-                        let tokens_copy = *tokens;
-                        let save_tip = format!(
-                            "{} ({})",
-                            i18n.t("sqlite.query.save"),
-                            if cfg!(target_os = "macos") {
-                                "⌘S"
-                            } else {
-                                "Ctrl+S"
-                            }
-                        );
-                        div()
+                        )
+                        .child(toolbar_sep(tokens))
+                        .child(
+                            toolbar_action(
+                                tokens,
+                                i18n.t("sqlite.query.save"),
+                                Some(LucideIcon::Save),
+                                true,
+                                query.dirty,
+                            )
                             .id(("sqlite-query-save-btn", inner_id))
-                            .h(px(24.0))
-                            .px(px(8.0))
-                            .rounded(px(tokens.radii.sm))
-                            .border_1()
-                            .border_color(if query.dirty {
-                                surface::color_with_alpha(theme.accent, 0x66)
-                            } else {
-                                border
-                            })
-                            .bg(if query.dirty {
-                                surface::color_with_alpha(theme.accent, 0x16)
-                            } else {
-                                surface::control_soft_fill_color(tokens)
-                            })
-                            .hover(move |s| s.bg(hover_bg))
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .gap(px(5.0))
-                            .text_size(px(tokens.metrics.ui_text_xs))
-                            .font_weight(if query.dirty {
-                                FontWeight::MEDIUM
-                            } else {
-                                FontWeight::NORMAL
-                            })
-                            .text_color(if query.dirty {
-                                rgb(theme.accent)
-                            } else {
-                                rgb(theme.text)
-                            })
                             .tooltip(move |_, cx| {
                                 oxideterm_gpui_ui::tooltip::tooltip_view(
                                     tokens_copy,
@@ -187,42 +180,18 @@ impl SqliteWorkbenchView {
                                     });
                                     cx.stop_propagation();
                                 }),
+                            ),
+                        )
+                        .child(toolbar_sep(tokens))
+                        .child(
+                            toolbar_action(
+                                tokens,
+                                i18n.t("sqlite.query.open_sql"),
+                                Some(LucideIcon::FolderOpen),
+                                true,
+                                false,
                             )
-                            .child(
-                                svg()
-                                    .path(LucideIcon::Save.path())
-                                    .size(px(12.0))
-                                    .text_color(if query.dirty {
-                                        rgb(theme.accent)
-                                    } else {
-                                        rgb(theme.text_muted)
-                                    }),
-                            )
-                            .child(i18n.t("sqlite.query.save"))
-                    })
-                    .child({
-                        let tokens_copy = *tokens;
-                        let open_tip = format!(
-                            "{} ({})",
-                            i18n.t("sqlite.query.open_sql"),
-                            if cfg!(target_os = "macos") {
-                                "⌘O"
-                            } else {
-                                "Ctrl+O"
-                            }
-                        );
-                        div()
                             .id(("sqlite-query-open-btn", inner_id))
-                            .size(px(24.0))
-                            .rounded(px(tokens.radii.sm))
-                            .border_1()
-                            .border_color(border)
-                            .bg(surface::control_soft_fill_color(tokens))
-                            .hover(move |s| s.bg(hover_bg))
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .justify_center()
                             .tooltip(move |_, cx| {
                                 oxideterm_gpui_ui::tooltip::tooltip_view(
                                     tokens_copy,
@@ -238,75 +207,69 @@ impl SqliteWorkbenchView {
                                         .update(cx, |s, cx| s.request_open_query_file(tab_id, cx));
                                     cx.stop_propagation();
                                 }),
-                            )
-                            .child(
-                                svg()
-                                    .path(LucideIcon::FolderOpen.path())
-                                    .size(px(12.0))
-                                    .text_color(rgb(theme.text_muted)),
-                            )
-                    })
-                    .child(
-                        button(
-                            tokens,
-                            if snippet_count > 0 {
-                                format!("{} ({snippet_count})", i18n.t("sqlite.snippets.title"))
-                            } else {
-                                i18n.t("sqlite.snippets.title")
-                            },
-                            if session.snippets_open {
-                                ButtonTone::Primary
-                            } else {
-                                ButtonTone::Secondary
-                            },
+                            ),
                         )
-                        .h(px(24.0))
-                        .px(px(8.0))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |_, _, _, cx| {
-                                snippets_entity
-                                    .update(cx, |s, cx| s.toggle_snippets_drawer(tab_id, cx));
-                                cx.stop_propagation();
-                            }),
-                        ),
-                    )
-                    .when(!session.query_history.is_empty(), |row| {
-                        row.child(
-                            button(
+                        .child(toolbar_sep(tokens))
+                        .child(
+                            toolbar_action(
                                 tokens,
-                                format!(
-                                    "{} ({})",
-                                    i18n.t("sqlite.query.history"),
-                                    session.query_history.len()
-                                ),
-                                ButtonTone::Secondary,
+                                if snippet_count > 0 {
+                                    format!("{} ({snippet_count})", i18n.t("sqlite.snippets.title"))
+                                } else {
+                                    i18n.t("sqlite.snippets.title")
+                                },
+                                None,
+                                true,
+                                session.snippets_open,
                             )
-                            .h(px(24.0))
-                            .px(px(8.0))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |_, _, _, cx| {
-                                    history_entity.update(cx, |s, cx| {
-                                        s.toggle_query_history(tab_id, inner_id, cx);
-                                    });
+                                    snippets_entity
+                                        .update(cx, |s, cx| s.toggle_snippets_drawer(tab_id, cx));
                                     cx.stop_propagation();
                                 }),
                             ),
                         )
-                    }),
-            )
-            .child(
-                div()
-                    .font_family(mono_font.clone())
-                    .text_size(px(tokens.metrics.ui_text_2xs))
-                    .text_color(rgb(theme.text_muted))
-                    .child(if cfg!(target_os = "macos") {
-                        "⌘↵ · ⌘S"
-                    } else {
-                        "Ctrl+↵ · Ctrl+S"
-                    }),
-            );
+                        .when(!session.query_history.is_empty(), |row| {
+                            row.child(toolbar_sep(tokens)).child(
+                                toolbar_action(
+                                    tokens,
+                                    format!(
+                                        "{} ({})",
+                                        i18n.t("sqlite.query.history"),
+                                        session.query_history.len()
+                                    ),
+                                    None,
+                                    true,
+                                    query.show_history,
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |_, _, _, cx| {
+                                        history_entity.update(cx, |s, cx| {
+                                            s.toggle_query_history(tab_id, inner_id, cx);
+                                        });
+                                        cx.stop_propagation();
+                                    }),
+                                ),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .font_family(mono_font.clone())
+                        .text_size(px(tokens.metrics.ui_text_2xs))
+                        .text_color(rgb(theme.text_muted))
+                        .child(if cfg!(target_os = "macos") {
+                            "⌘↵ · ⌘S"
+                        } else {
+                            "Ctrl+↵ · Ctrl+S"
+                        }),
+                ),
+        );
 
         let editor_height = self.clamp_query_editor_height(window);
         let resizing_split = matches!(self.active_drag, Some(WorkbenchDrag::QuerySplit { .. }));

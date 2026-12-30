@@ -1,10 +1,10 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::{SqliteWorkbenchView, dialog_card, dialog_overlay, popover_surface};
+use super::{SqliteWorkbenchView, dialog_card, dialog_overlay, popover_surface, select_trigger};
 use crate::session::{
-    DdlDialogKind, DdlDialogState, ImportModalState, PendingParamPrompt, PendingRiskConfirm,
-    RestoreProgressState, SqliteTabSession,
+    DdlDialogKind, DdlDialogState, DropdownTarget, ImportModalState, PendingParamPrompt,
+    PendingRiskConfirm, RestoreProgressState, SqliteTabSession,
 };
 use gpui::{prelude::*, *};
 use oxideterm_gpui_ui::{
@@ -12,6 +12,8 @@ use oxideterm_gpui_ui::{
     button::{
         ButtonOptions, ButtonRadius, ButtonSize, ButtonTone, ButtonVariant, button, button_with,
     },
+    checkbox,
+    form_field::form_field,
     icons::LucideIcon,
     motion, status_pill, surface,
     typography::tabular_nums_features,
@@ -141,78 +143,118 @@ impl SqliteWorkbenchView {
                 form = form.child(
                     div()
                         .flex()
-                        .items_center()
-                        .gap(px(10.0))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .gap(px(4.0))
-                                .child(
-                                    div()
-                                        .text_size(px(tokens.metrics.ui_text_xs))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(rgb(theme.text_muted))
-                                        .child(i18n.t("sqlite.ddl.table_name")),
-                                )
-                                .child(ddl.primary_name_field.clone()),
-                        )
-                        .child(div().pt(px(18.0)).child(flag_chip(
-                            ("sqlite-ddl-rowid", tab_id.0),
-                            &i18n.t("sqlite.ddl.without_rowid"),
-                            ddl.without_rowid,
+                        .flex_wrap()
+                        .items_end()
+                        .gap(px(12.0))
+                        .child(div().flex_1().min_w(px(200.0)).child(form_field(
                             tokens,
-                            mono_font,
-                            cx.listener(move |_, _, _, cx| {
-                                rowid_entity
-                                    .update(cx, |s, cx| s.ddl_toggle_without_rowid(tab_id, cx));
-                                cx.stop_propagation();
-                            }),
-                        ))),
-                );
-
-                let mut cols_section = div().flex().flex_col().gap(px(6.0)).child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
+                            i18n.t("sqlite.ddl.table_name"),
+                            ddl.primary_name_field.clone(),
+                        )))
                         .child(
-                            div()
-                                .text_size(px(tokens.metrics.ui_text_xs))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(theme.text_heading))
-                                .child(i18n.t("sqlite.structure.columns")),
-                        )
-                        .child(
-                            button(
-                                tokens,
-                                format!("+ {}", i18n.t("sqlite.ddl.add_column")),
-                                ButtonTone::Secondary,
-                            )
-                            .h(px(22.0))
-                            .px(px(8.0))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |_, _, _, cx| {
-                                    add_col_entity.update(cx, |s, cx| s.ddl_add_column(tab_id, cx));
-                                    cx.stop_propagation();
-                                }),
+                            div().pb(px(5.0)).child(
+                                checkbox::checkbox(
+                                    tokens,
+                                    ("sqlite-ddl-rowid", tab_id.0),
+                                    i18n.t("sqlite.ddl.without_rowid"),
+                                    ddl.without_rowid,
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |_, _, _, cx| {
+                                        rowid_entity.update(cx, |s, cx| {
+                                            s.ddl_toggle_without_rowid(tab_id, cx);
+                                        });
+                                        cx.stop_propagation();
+                                    }),
+                                ),
                             ),
                         ),
                 );
+
+                let mut cols_section = div()
+                    .pt(px(10.0))
+                    .border_t_1()
+                    .border_color(hairline)
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(tokens.metrics.ui_text_xs))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(rgb(theme.text_heading))
+                                            .child(i18n.t("sqlite.structure.columns")),
+                                    )
+                                    .child(status_pill(
+                                        tokens,
+                                        ddl.columns.len().to_string(),
+                                        StatusPillOptions::new(StatusTone::Neutral).compact(),
+                                    )),
+                            )
+                            .child(
+                                button(
+                                    tokens,
+                                    format!("+ {}", i18n.t("sqlite.ddl.add_column")),
+                                    ButtonTone::Secondary,
+                                )
+                                .h(px(22.0))
+                                .px(px(8.0))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |_, _, _, cx| {
+                                        add_col_entity
+                                            .update(cx, |s, cx| s.ddl_add_column(tab_id, cx));
+                                        cx.stop_propagation();
+                                    }),
+                                ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .px(px(8.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .text_size(px(tokens.metrics.ui_text_2xs))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(theme.text_muted))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(140.0))
+                                    .child(i18n.t("sqlite.ddl.column_name")),
+                            )
+                            .child(
+                                div()
+                                    .w(px(126.0))
+                                    .flex_none()
+                                    .child(i18n.t("sqlite.ddl.type")),
+                            )
+                            .child(div().w(px(146.0)).flex_none().child("PK · NN · UQ · AI")),
+                    );
 
                 for (idx, col) in ddl.columns.iter().enumerate() {
                     let pk_e = entity.clone();
                     let nn_e = entity.clone();
                     let uq_e = entity.clone();
                     let ai_e = entity.clone();
+                    let type_dd_e = entity.clone();
                     let rm_e = entity.clone();
                     let can_remove = ddl.columns.len() > 1;
                     cols_section = cols_section.child(
                         div()
-                            .p(px(6.0))
+                            .p(px(8.0))
                             .rounded(px(ctrl_radius))
                             .border_1()
                             .border_color(hairline)
@@ -223,14 +265,55 @@ impl SqliteWorkbenchView {
                             .child(
                                 div()
                                     .flex()
+                                    .flex_wrap()
                                     .items_center()
                                     .gap(px(6.0))
-                                    .child(div().flex_1().min_w_0().child(col.name_field.clone()))
+                                    .child(div().flex_1().min_w(px(140.0)).child(col.name_field.clone()))
                                     .child(
                                         div()
-                                            .w(px(110.0))
+                                            .w(px(126.0))
                                             .flex_none()
-                                            .child(col.type_field.clone()),
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(3.0))
+                                            .child(div().flex_1().min_w_0().child(col.type_field.clone()))
+                                            .child(
+                                                div()
+                                                    .id(("sqlite-ddl-type-dd", (tab_id.0 << 8) | idx as u64))
+                                                    .size(px(22.0))
+                                                    .flex_none()
+                                                    .rounded(px(tokens.radii.xs))
+                                                    .border_1()
+                                                    .border_color(border)
+                                                    .hover(move |s| s.bg(hover_bg))
+                                                    .cursor_pointer()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .on_mouse_down(
+                                                        MouseButton::Left,
+                                                        cx.listener(move |_, event: &MouseDownEvent, _, cx| {
+                                                            type_dd_e.update(cx, |s, cx| {
+                                                                s.open_dropdown(
+                                                                    tab_id,
+                                                                    event.position,
+                                                                    128.0,
+                                                                    DropdownTarget::DdlColumnType {
+                                                                        col_index: idx,
+                                                                    },
+                                                                    cx,
+                                                                );
+                                                            });
+                                                            cx.stop_propagation();
+                                                        }),
+                                                    )
+                                                    .child(
+                                                        svg()
+                                                            .path(LucideIcon::ChevronDown.path())
+                                                            .size(px(11.0))
+                                                            .text_color(rgb(theme.text_muted)),
+                                                    ),
+                                            ),
                                     )
                                     .child(flag_chip(
                                         ("sqlite-ddl-pk", (tab_id.0 << 8) | idx as u64),
@@ -327,47 +410,98 @@ impl SqliteWorkbenchView {
                             .child(
                                 div()
                                     .flex()
+                                    .flex_wrap()
                                     .items_center()
-                                    .gap(px(6.0))
+                                    .gap(px(8.0))
                                     .child(
-                                        div().flex_1().min_w_0().child(col.default_field.clone()),
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(150.0))
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.0))
+                                            .child(
+                                                div()
+                                                    .flex_none()
+                                                    .font_family(mono_font.clone())
+                                                    .text_size(px(9.5))
+                                                    .text_color(rgb(theme.text_muted))
+                                                    .child("DEFAULT"),
+                                            )
+                                            .child(div().flex_1().min_w_0().child(col.default_field.clone())),
                                     )
-                                    .child(div().flex_1().min_w_0().child(col.check_field.clone())),
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(150.0))
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.0))
+                                            .child(
+                                                div()
+                                                    .flex_none()
+                                                    .font_family(mono_font.clone())
+                                                    .text_size(px(9.5))
+                                                    .text_color(rgb(theme.text_muted))
+                                                    .child("CHECK"),
+                                            )
+                                            .child(div().flex_1().min_w_0().child(col.check_field.clone())),
+                                    ),
                             ),
                     );
                 }
                 form = form.child(cols_section);
 
                 // Foreign keys section
-                let mut fk_section = div().flex().flex_col().gap(px(6.0)).child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .text_size(px(tokens.metrics.ui_text_xs))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(theme.text_heading))
-                                .child(i18n.t("sqlite.structure.foreign_keys")),
-                        )
-                        .child(
-                            button(
-                                tokens,
-                                format!("+ {}", i18n.t("sqlite.ddl.add_fk")),
-                                ButtonTone::Secondary,
+                let mut fk_section = div()
+                    .pt(px(10.0))
+                    .border_t_1()
+                    .border_color(hairline)
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(tokens.metrics.ui_text_xs))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(rgb(theme.text_heading))
+                                            .child(i18n.t("sqlite.structure.foreign_keys")),
+                                    )
+                                    .when(!ddl.foreign_keys.is_empty(), |row| {
+                                        row.child(status_pill(
+                                            tokens,
+                                            ddl.foreign_keys.len().to_string(),
+                                            StatusPillOptions::new(StatusTone::Neutral).compact(),
+                                        ))
+                                    }),
                             )
-                            .h(px(22.0))
-                            .px(px(8.0))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |_, _, _, cx| {
-                                    add_fk_entity.update(cx, |s, cx| s.ddl_add_fk(tab_id, cx));
-                                    cx.stop_propagation();
-                                }),
+                            .child(
+                                button(
+                                    tokens,
+                                    format!("+ {}", i18n.t("sqlite.ddl.add_fk")),
+                                    ButtonTone::Secondary,
+                                )
+                                .h(px(22.0))
+                                .px(px(8.0))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |_, _, _, cx| {
+                                        add_fk_entity.update(cx, |s, cx| s.ddl_add_fk(tab_id, cx));
+                                        cx.stop_propagation();
+                                    }),
+                                ),
                             ),
-                        ),
-                );
+                    );
                 for (idx, fk) in ddl.foreign_keys.iter().enumerate() {
                     let col_e = entity.clone();
                     let tbl_e = entity.clone();
@@ -377,123 +511,213 @@ impl SqliteWorkbenchView {
                     let rm_e = entity.clone();
                     fk_section = fk_section.child(
                         div()
-                            .p(px(6.0))
+                            .p(px(8.0))
                             .rounded(px(ctrl_radius))
                             .border_1()
                             .border_color(hairline)
                             .bg(surface::control_soft_fill_color(tokens))
                             .flex()
-                            .flex_wrap()
-                            .items_center()
+                            .flex_col()
                             .gap(px(6.0))
-                            .child(flag_chip(
-                                ("sqlite-ddl-fk-col", (tab_id.0 << 8) | idx as u64),
-                                if fk.column.is_empty() {
-                                    "col"
-                                } else {
-                                    &fk.column
-                                },
-                                !fk.column.is_empty(),
-                                tokens,
-                                mono_font,
-                                cx.listener(move |_, _, _, cx| {
-                                    col_e.update(cx, |s, cx| {
-                                        s.ddl_cycle_fk_field(tab_id, idx, "column", cx);
-                                    });
-                                    cx.stop_propagation();
-                                }),
-                            ))
                             .child(
                                 div()
-                                    .text_size(px(11.0))
-                                    .text_color(rgb(theme.text_muted))
-                                    .child("→"),
-                            )
-                            .child(flag_chip(
-                                ("sqlite-ddl-fk-tbl", (tab_id.0 << 8) | idx as u64),
-                                if fk.ref_table.is_empty() {
-                                    "ref_table"
-                                } else {
-                                    &fk.ref_table
-                                },
-                                !fk.ref_table.is_empty(),
-                                tokens,
-                                mono_font,
-                                cx.listener(move |_, _, _, cx| {
-                                    tbl_e.update(cx, |s, cx| {
-                                        s.ddl_cycle_fk_field(tab_id, idx, "ref_table", cx);
-                                    });
-                                    cx.stop_propagation();
-                                }),
-                            ))
-                            .child(flag_chip(
-                                ("sqlite-ddl-fk-rcol", (tab_id.0 << 8) | idx as u64),
-                                if fk.ref_column.is_empty() {
-                                    "(PK)"
-                                } else {
-                                    &fk.ref_column
-                                },
-                                !fk.ref_column.is_empty(),
-                                tokens,
-                                mono_font,
-                                cx.listener(move |_, _, _, cx| {
-                                    rcol_e.update(cx, |s, cx| {
-                                        s.ddl_cycle_fk_field(tab_id, idx, "ref_column", cx);
-                                    });
-                                    cx.stop_propagation();
-                                }),
-                            ))
-                            .child(flag_chip(
-                                ("sqlite-ddl-fk-del", (tab_id.0 << 8) | idx as u64),
-                                &format!("DEL: {}", fk.on_delete.as_deref().unwrap_or("—")),
-                                fk.on_delete.is_some(),
-                                tokens,
-                                mono_font,
-                                cx.listener(move |_, _, _, cx| {
-                                    del_e.update(cx, |s, cx| {
-                                        s.ddl_cycle_fk_field(tab_id, idx, "on_delete", cx);
-                                    });
-                                    cx.stop_propagation();
-                                }),
-                            ))
-                            .child(flag_chip(
-                                ("sqlite-ddl-fk-upd", (tab_id.0 << 8) | idx as u64),
-                                &format!("UPD: {}", fk.on_update.as_deref().unwrap_or("—")),
-                                fk.on_update.is_some(),
-                                tokens,
-                                mono_font,
-                                cx.listener(move |_, _, _, cx| {
-                                    upd_e.update(cx, |s, cx| {
-                                        s.ddl_cycle_fk_field(tab_id, idx, "on_update", cx);
-                                    });
-                                    cx.stop_propagation();
-                                }),
-                            ))
-                            .child(
-                                div()
-                                    .id(("sqlite-ddl-rm-fk", (tab_id.0 << 8) | idx as u64))
-                                    .ml_auto()
-                                    .size(px(22.0))
-                                    .rounded(px(tokens.radii.xs))
-                                    .cursor_pointer()
-                                    .hover(move |s| s.bg(hover_bg))
                                     .flex()
+                                    .flex_wrap()
                                     .items_center()
-                                    .justify_center()
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |_, _, _, cx| {
-                                            rm_e.update(cx, |s, cx| {
-                                                s.ddl_remove_fk(tab_id, idx, cx);
+                                    .gap(px(6.0))
+                                    .child(select_trigger(
+                                        tokens,
+                                        ("sqlite-ddl-fk-col", (tab_id.0 << 8) | idx as u64),
+                                        if fk.column.is_empty() {
+                                            "col".to_owned()
+                                        } else {
+                                            fk.column.clone()
+                                        },
+                                        fk.column.is_empty(),
+                                        true,
+                                        Some(mono_font),
+                                        cx.listener(move |_, event: &MouseDownEvent, _, cx| {
+                                            col_e.update(cx, |s, cx| {
+                                                s.open_dropdown(
+                                                    tab_id,
+                                                    event.position,
+                                                    140.0,
+                                                    DropdownTarget::DdlFkColumn { fk_index: idx },
+                                                    cx,
+                                                );
                                             });
                                             cx.stop_propagation();
                                         }),
+                                    ))
+                                    .child(
+                                        div()
+                                            .text_size(px(11.0))
+                                            .text_color(rgb(theme.text_muted))
+                                            .child("→"),
+                                    )
+                                    .child(select_trigger(
+                                        tokens,
+                                        ("sqlite-ddl-fk-tbl", (tab_id.0 << 8) | idx as u64),
+                                        if fk.ref_table.is_empty() {
+                                            "ref_table".to_owned()
+                                        } else {
+                                            fk.ref_table.clone()
+                                        },
+                                        fk.ref_table.is_empty(),
+                                        true,
+                                        Some(mono_font),
+                                        cx.listener(move |_, event: &MouseDownEvent, _, cx| {
+                                            tbl_e.update(cx, |s, cx| {
+                                                s.open_dropdown(
+                                                    tab_id,
+                                                    event.position,
+                                                    160.0,
+                                                    DropdownTarget::DdlFkRefTable { fk_index: idx },
+                                                    cx,
+                                                );
+                                            });
+                                            cx.stop_propagation();
+                                        }),
+                                    ))
+                                    .child(
+                                        div()
+                                            .text_size(px(11.0))
+                                            .text_color(rgb(theme.text_muted))
+                                            .child("."),
+                                    )
+                                    .child(select_trigger(
+                                        tokens,
+                                        ("sqlite-ddl-fk-rcol", (tab_id.0 << 8) | idx as u64),
+                                        if fk.ref_column.is_empty() {
+                                            "(PK)".to_owned()
+                                        } else {
+                                            fk.ref_column.clone()
+                                        },
+                                        fk.ref_column.is_empty(),
+                                        true,
+                                        Some(mono_font),
+                                        cx.listener(move |_, event: &MouseDownEvent, _, cx| {
+                                            rcol_e.update(cx, |s, cx| {
+                                                s.open_dropdown(
+                                                    tab_id,
+                                                    event.position,
+                                                    140.0,
+                                                    DropdownTarget::DdlFkRefColumn {
+                                                        fk_index: idx,
+                                                    },
+                                                    cx,
+                                                );
+                                            });
+                                            cx.stop_propagation();
+                                        }),
+                                    ))
+                                    .child(
+                                        div()
+                                            .id(("sqlite-ddl-rm-fk", (tab_id.0 << 8) | idx as u64))
+                                            .ml_auto()
+                                            .size(px(22.0))
+                                            .rounded(px(tokens.radii.xs))
+                                            .cursor_pointer()
+                                            .hover(move |s| s.bg(hover_bg))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(move |_, _, _, cx| {
+                                                    rm_e.update(cx, |s, cx| {
+                                                        s.ddl_remove_fk(tab_id, idx, cx);
+                                                    });
+                                                    cx.stop_propagation();
+                                                }),
+                                            )
+                                            .child(
+                                                svg()
+                                                    .path(LucideIcon::X.path())
+                                                    .size(px(12.0))
+                                                    .text_color(rgb(theme.text_muted)),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(px(10.0))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(5.0))
+                                            .child(
+                                                div()
+                                                    .font_family(mono_font.clone())
+                                                    .text_size(px(9.5))
+                                                    .text_color(rgb(theme.text_muted))
+                                                    .child("ON DELETE"),
+                                            )
+                                            .child(select_trigger(
+                                                tokens,
+                                                ("sqlite-ddl-fk-del", (tab_id.0 << 8) | idx as u64),
+                                                fk.on_delete.as_deref().unwrap_or("—").to_owned(),
+                                                fk.on_delete.is_none(),
+                                                true,
+                                                Some(mono_font),
+                                                cx.listener(
+                                                    move |_, event: &MouseDownEvent, _, cx| {
+                                                        del_e.update(cx, |s, cx| {
+                                                            s.open_dropdown(
+                                                                tab_id,
+                                                                event.position,
+                                                                140.0,
+                                                                DropdownTarget::DdlFkOnDelete {
+                                                                    fk_index: idx,
+                                                                },
+                                                                cx,
+                                                            );
+                                                        });
+                                                        cx.stop_propagation();
+                                                    },
+                                                ),
+                                            )),
                                     )
                                     .child(
-                                        svg()
-                                            .path(LucideIcon::X.path())
-                                            .size(px(12.0))
-                                            .text_color(rgb(theme.text_muted)),
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(5.0))
+                                            .child(
+                                                div()
+                                                    .font_family(mono_font.clone())
+                                                    .text_size(px(9.5))
+                                                    .text_color(rgb(theme.text_muted))
+                                                    .child("ON UPDATE"),
+                                            )
+                                            .child(select_trigger(
+                                                tokens,
+                                                ("sqlite-ddl-fk-upd", (tab_id.0 << 8) | idx as u64),
+                                                fk.on_update.as_deref().unwrap_or("—").to_owned(),
+                                                fk.on_update.is_none(),
+                                                true,
+                                                Some(mono_font),
+                                                cx.listener(
+                                                    move |_, event: &MouseDownEvent, _, cx| {
+                                                        upd_e.update(cx, |s, cx| {
+                                                            s.open_dropdown(
+                                                                tab_id,
+                                                                event.position,
+                                                                140.0,
+                                                                DropdownTarget::DdlFkOnUpdate {
+                                                                    fk_index: idx,
+                                                                },
+                                                                cx,
+                                                            );
+                                                        });
+                                                        cx.stop_propagation();
+                                                    },
+                                                ),
+                                            )),
                                     ),
                             ),
                     );
@@ -501,36 +725,56 @@ impl SqliteWorkbenchView {
                 form = form.child(fk_section);
 
                 // Table CHECK constraints section
-                let mut check_section = div().flex().flex_col().gap(px(6.0)).child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .text_size(px(tokens.metrics.ui_text_xs))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(theme.text_heading))
-                                .child(i18n.t("sqlite.ddl.check")),
-                        )
-                        .child(
-                            button(
-                                tokens,
-                                format!("+ {}", i18n.t("sqlite.ddl.add_check")),
-                                ButtonTone::Secondary,
+                let mut check_section = div()
+                    .pt(px(10.0))
+                    .border_t_1()
+                    .border_color(hairline)
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(tokens.metrics.ui_text_xs))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(rgb(theme.text_heading))
+                                            .child(i18n.t("sqlite.ddl.check")),
+                                    )
+                                    .when(!ddl.table_checks.is_empty(), |row| {
+                                        row.child(status_pill(
+                                            tokens,
+                                            ddl.table_checks.len().to_string(),
+                                            StatusPillOptions::new(StatusTone::Neutral).compact(),
+                                        ))
+                                    }),
                             )
-                            .h(px(22.0))
-                            .px(px(8.0))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |_, _, _, cx| {
-                                    add_check_entity
-                                        .update(cx, |s, cx| s.ddl_add_check(tab_id, cx));
-                                    cx.stop_propagation();
-                                }),
+                            .child(
+                                button(
+                                    tokens,
+                                    format!("+ {}", i18n.t("sqlite.ddl.add_check")),
+                                    ButtonTone::Secondary,
+                                )
+                                .h(px(22.0))
+                                .px(px(8.0))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |_, _, _, cx| {
+                                        add_check_entity
+                                            .update(cx, |s, cx| s.ddl_add_check(tab_id, cx));
+                                        cx.stop_propagation();
+                                    }),
+                                ),
                             ),
-                        ),
-                );
+                    );
                 for (idx, field) in ddl.table_checks.iter().enumerate() {
                     let rm_e = entity.clone();
                     check_section = check_section.child(
@@ -572,6 +816,7 @@ impl SqliteWorkbenchView {
             DdlDialogKind::AddColumn { table } => {
                 if let Some(col) = ddl.columns.first() {
                     let nn_e = entity.clone();
+                    let type_dd_e = entity.clone();
                     form = form
                         .child(
                             div()
@@ -583,31 +828,100 @@ impl SqliteWorkbenchView {
                         .child(
                             div()
                                 .flex()
-                                .items_center()
-                                .gap(px(8.0))
-                                .child(div().flex_1().min_w_0().child(col.name_field.clone()))
-                                .child(div().w(px(120.0)).flex_none().child(col.type_field.clone()))
-                                .child(flag_chip(
-                                    ("sqlite-ddl-add-nn", tab_id.0),
-                                    "NOT NULL",
-                                    col.not_null,
+                                .flex_wrap()
+                                .items_end()
+                                .gap(px(10.0))
+                                .child(div().flex_1().min_w(px(150.0)).child(form_field(
                                     tokens,
-                                    mono_font,
-                                    cx.listener(move |_, _, _, cx| {
-                                        nn_e.update(cx, |s, cx| {
-                                            s.ddl_toggle_column_flag(tab_id, 0, "not_null", cx);
-                                        });
-                                        cx.stop_propagation();
-                                    }),
-                                )),
+                                    i18n.t("sqlite.ddl.column_name"),
+                                    col.name_field.clone(),
+                                )))
+                                .child(div().w(px(140.0)).flex_none().child(form_field(
+                                    tokens,
+                                    i18n.t("sqlite.ddl.type"),
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(3.0))
+                                        .child(div().flex_1().min_w_0().child(col.type_field.clone()))
+                                        .child(
+                                            div()
+                                                .id(("sqlite-ddl-add-type-dd", tab_id.0))
+                                                .size(px(24.0))
+                                                .flex_none()
+                                                .rounded(px(tokens.radii.xs))
+                                                .border_1()
+                                                .border_color(border)
+                                                .hover(move |s| s.bg(hover_bg))
+                                                .cursor_pointer()
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .on_mouse_down(
+                                                    MouseButton::Left,
+                                                    cx.listener(
+                                                        move |_, event: &MouseDownEvent, _, cx| {
+                                                            type_dd_e.update(cx, |s, cx| {
+                                                                s.open_dropdown(
+                                                                    tab_id,
+                                                                    event.position,
+                                                                    128.0,
+                                                                    DropdownTarget::DdlColumnType {
+                                                                        col_index: 0,
+                                                                    },
+                                                                    cx,
+                                                                );
+                                                            });
+                                                            cx.stop_propagation();
+                                                        },
+                                                    ),
+                                                )
+                                                .child(
+                                                    svg()
+                                                        .path(LucideIcon::ChevronDown.path())
+                                                        .size(px(11.0))
+                                                        .text_color(rgb(theme.text_muted)),
+                                                ),
+                                        ),
+                                )))
+                                .child(
+                                    div().pb(px(5.0)).child(
+                                        checkbox::checkbox(
+                                            tokens,
+                                            ("sqlite-ddl-add-nn", tab_id.0),
+                                            "NOT NULL".to_owned(),
+                                            col.not_null,
+                                        )
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |_, _, _, cx| {
+                                                nn_e.update(cx, |s, cx| {
+                                                    s.ddl_toggle_column_flag(
+                                                        tab_id, 0, "not_null", cx,
+                                                    );
+                                                });
+                                                cx.stop_propagation();
+                                            }),
+                                        ),
+                                    ),
+                                ),
                         )
                         .child(
                             div()
                                 .flex()
-                                .items_center()
-                                .gap(px(8.0))
-                                .child(div().flex_1().min_w_0().child(col.default_field.clone()))
-                                .child(div().flex_1().min_w_0().child(col.check_field.clone())),
+                                .flex_wrap()
+                                .items_start()
+                                .gap(px(10.0))
+                                .child(div().flex_1().min_w(px(150.0)).child(form_field(
+                                    tokens,
+                                    "DEFAULT",
+                                    col.default_field.clone(),
+                                )))
+                                .child(div().flex_1().min_w(px(150.0)).child(form_field(
+                                    tokens,
+                                    "CHECK",
+                                    col.check_field.clone(),
+                                ))),
                         );
                 }
             }
@@ -695,46 +1009,40 @@ impl SqliteWorkbenchView {
                     .child(
                         div()
                             .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(ddl.primary_name_field.clone()),
-                            )
-                            .child(flag_chip(
-                                ("sqlite-ddl-ix-uq", tab_id.0),
-                                &i18n.t("sqlite.ddl.unique_index"),
-                                ddl.unique_index,
+                            .flex_wrap()
+                            .items_end()
+                            .gap(px(12.0))
+                            .child(div().flex_1().min_w(px(180.0)).child(form_field(
                                 tokens,
-                                mono_font,
-                                cx.listener(move |_, _, _, cx| {
-                                    uq_entity.update(cx, |s, cx| {
-                                        s.ddl_toggle_unique_index(tab_id, cx);
-                                    });
-                                    cx.stop_propagation();
-                                }),
-                            )),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(5.0))
+                                i18n.t("sqlite.ddl.index_name"),
+                                ddl.primary_name_field.clone(),
+                            )))
                             .child(
-                                div()
-                                    .font_family(mono_font.clone())
-                                    .text_size(px(tokens.metrics.ui_text_xs))
-                                    .text_color(rgb(theme.text_muted))
-                                    .child(format!(
-                                        "{} ({table})",
-                                        i18n.t("sqlite.structure.columns")
-                                    )),
-                            )
-                            .child(col_chips),
+                                div().pb(px(5.0)).child(
+                                    checkbox::checkbox(
+                                        tokens,
+                                        ("sqlite-ddl-ix-uq", tab_id.0),
+                                        i18n.t("sqlite.ddl.unique_index"),
+                                        ddl.unique_index,
+                                    )
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |_, _, _, cx| {
+                                            uq_entity.update(cx, |s, cx| {
+                                                s.ddl_toggle_unique_index(tab_id, cx);
+                                            });
+                                            cx.stop_propagation();
+                                        }),
+                                    ),
+                                ),
+                            ),
                     )
-                    .child(ddl.secondary_field.clone());
+                    .child(form_field(
+                        tokens,
+                        format!("{} ({table})", i18n.t("sqlite.structure.columns")),
+                        col_chips,
+                    ))
+                    .child(form_field(tokens, "WHERE", ddl.secondary_field.clone()));
             }
             DdlDialogKind::CreateView => {
                 let rep_entity = entity.clone();
@@ -742,51 +1050,46 @@ impl SqliteWorkbenchView {
                     .child(
                         div()
                             .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(ddl.primary_name_field.clone()),
-                            )
-                            .child(flag_chip(
-                                ("sqlite-ddl-view-rep", tab_id.0),
-                                &i18n.t("sqlite.ddl.replace_view"),
-                                ddl.replace_view,
+                            .flex_wrap()
+                            .items_end()
+                            .gap(px(12.0))
+                            .child(div().flex_1().min_w(px(180.0)).child(form_field(
                                 tokens,
-                                mono_font,
-                                cx.listener(move |_, _, _, cx| {
-                                    rep_entity.update(cx, |s, cx| {
-                                        s.ddl_toggle_replace_view(tab_id, cx);
-                                    });
-                                    cx.stop_propagation();
-                                }),
-                            )),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.0))
+                                i18n.t("sqlite.ddl.view_name"),
+                                ddl.primary_name_field.clone(),
+                            )))
                             .child(
-                                div()
-                                    .text_size(px(tokens.metrics.ui_text_xs))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(theme.text_muted))
-                                    .child(i18n.t("sqlite.ddl.select_sql")),
-                            )
-                            .child(
-                                div()
-                                    .w_full()
-                                    .h(px(140.0))
-                                    .rounded(px(ctrl_radius))
-                                    .border_1()
-                                    .border_color(border)
-                                    .overflow_hidden()
-                                    .child(ddl.select_sql_field.clone()),
+                                div().pb(px(5.0)).child(
+                                    checkbox::checkbox(
+                                        tokens,
+                                        ("sqlite-ddl-view-rep", tab_id.0),
+                                        i18n.t("sqlite.ddl.replace_view"),
+                                        ddl.replace_view,
+                                    )
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |_, _, _, cx| {
+                                            rep_entity.update(cx, |s, cx| {
+                                                s.ddl_toggle_replace_view(tab_id, cx);
+                                            });
+                                            cx.stop_propagation();
+                                        }),
+                                    ),
+                                ),
                             ),
-                    );
+                    )
+                    .child(form_field(
+                        tokens,
+                        i18n.t("sqlite.ddl.select_sql"),
+                        div()
+                            .w_full()
+                            .h(px(140.0))
+                            .rounded(px(ctrl_radius))
+                            .border_1()
+                            .border_color(border)
+                            .overflow_hidden()
+                            .child(ddl.select_sql_field.clone()),
+                    ));
             }
             DdlDialogKind::CreateTrigger { table } => {
                 let rep_entity = entity.clone();
@@ -797,102 +1100,129 @@ impl SqliteWorkbenchView {
                     .child(
                         div()
                             .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(ddl.primary_name_field.clone()),
-                            )
-                            .child(flag_chip(
-                                ("sqlite-ddl-trg-rep", tab_id.0),
-                                &i18n.t("sqlite.ddl.replace_trigger"),
-                                ddl.replace_view,
+                            .flex_wrap()
+                            .items_end()
+                            .gap(px(12.0))
+                            .child(div().flex_1().min_w(px(180.0)).child(form_field(
                                 tokens,
-                                mono_font,
-                                cx.listener(move |_, _, _, cx| {
-                                    rep_entity.update(cx, |s, cx| {
-                                        s.ddl_toggle_replace_view(tab_id, cx);
-                                    });
-                                    cx.stop_propagation();
-                                }),
-                            )),
+                                i18n.t("sqlite.ddl.trigger_name"),
+                                ddl.primary_name_field.clone(),
+                            )))
+                            .child(
+                                div().pb(px(5.0)).child(
+                                    checkbox::checkbox(
+                                        tokens,
+                                        ("sqlite-ddl-trg-rep", tab_id.0),
+                                        i18n.t("sqlite.ddl.replace_trigger"),
+                                        ddl.replace_view,
+                                    )
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |_, _, _, cx| {
+                                            rep_entity.update(cx, |s, cx| {
+                                                s.ddl_toggle_replace_view(tab_id, cx);
+                                            });
+                                            cx.stop_propagation();
+                                        }),
+                                    ),
+                                ),
+                            ),
                     )
                     .child(
                         div()
                             .flex()
                             .flex_wrap()
-                            .items_center()
-                            .gap(px(6.0))
-                            .child(flag_chip(
-                                ("sqlite-ddl-trg-timing", tab_id.0),
-                                &format!(
-                                    "{}: {}",
-                                    i18n.t("sqlite.ddl.trigger_timing"),
-                                    ddl.trigger_timing
+                            .items_end()
+                            .gap(px(10.0))
+                            .child(div().flex_1().min_w(px(120.0)).child(form_field(
+                                tokens,
+                                i18n.t("sqlite.ddl.trigger_timing"),
+                                select_trigger(
+                                    tokens,
+                                    ("sqlite-ddl-trg-timing", tab_id.0),
+                                    ddl.trigger_timing.clone(),
+                                    false,
+                                    false,
+                                    Some(mono_font),
+                                    cx.listener(move |_, event: &MouseDownEvent, _, cx| {
+                                        timing_entity.update(cx, |s, cx| {
+                                            s.open_dropdown(
+                                                tab_id,
+                                                event.position,
+                                                140.0,
+                                                DropdownTarget::DdlTriggerTiming,
+                                                cx,
+                                            );
+                                        });
+                                        cx.stop_propagation();
+                                    }),
                                 ),
-                                true,
+                            )))
+                            .child(div().flex_1().min_w(px(120.0)).child(form_field(
                                 tokens,
-                                mono_font,
-                                cx.listener(move |_, _, _, cx| {
-                                    timing_entity
-                                        .update(cx, |s, cx| s.cycle_trigger_timing(tab_id, cx));
-                                    cx.stop_propagation();
-                                }),
-                            ))
-                            .child(flag_chip(
-                                ("sqlite-ddl-trg-event", tab_id.0),
-                                &format!(
-                                    "{}: {}",
-                                    i18n.t("sqlite.ddl.trigger_event"),
-                                    ddl.trigger_event
+                                i18n.t("sqlite.ddl.trigger_event"),
+                                select_trigger(
+                                    tokens,
+                                    ("sqlite-ddl-trg-event", tab_id.0),
+                                    ddl.trigger_event.clone(),
+                                    false,
+                                    false,
+                                    Some(mono_font),
+                                    cx.listener(move |_, event: &MouseDownEvent, _, cx| {
+                                        event_entity.update(cx, |s, cx| {
+                                            s.open_dropdown(
+                                                tab_id,
+                                                event.position,
+                                                140.0,
+                                                DropdownTarget::DdlTriggerEvent,
+                                                cx,
+                                            );
+                                        });
+                                        cx.stop_propagation();
+                                    }),
                                 ),
-                                true,
+                            )))
+                            .child(div().flex_1().min_w(px(150.0)).child(form_field(
                                 tokens,
-                                mono_font,
-                                cx.listener(move |_, _, _, cx| {
-                                    event_entity
-                                        .update(cx, |s, cx| s.cycle_trigger_event(tab_id, cx));
-                                    cx.stop_propagation();
-                                }),
-                            ))
-                            .child(flag_chip(
-                                ("sqlite-ddl-trg-table", tab_id.0),
-                                &format!("ON {table}"),
-                                !table.is_empty(),
-                                tokens,
-                                mono_font,
-                                cx.listener(move |_, _, _, cx| {
-                                    tbl_entity
-                                        .update(cx, |s, cx| s.cycle_trigger_table(tab_id, cx));
-                                    cx.stop_propagation();
-                                }),
-                            )),
+                                i18n.t("sqlite.mock.table"),
+                                select_trigger(
+                                    tokens,
+                                    ("sqlite-ddl-trg-table", tab_id.0),
+                                    if table.is_empty() {
+                                        "—".to_owned()
+                                    } else {
+                                        table.clone()
+                                    },
+                                    table.is_empty(),
+                                    false,
+                                    Some(mono_font),
+                                    cx.listener(move |_, event: &MouseDownEvent, _, cx| {
+                                        tbl_entity.update(cx, |s, cx| {
+                                            s.open_dropdown(
+                                                tab_id,
+                                                event.position,
+                                                180.0,
+                                                DropdownTarget::DdlTriggerTable,
+                                                cx,
+                                            );
+                                        });
+                                        cx.stop_propagation();
+                                    }),
+                                ),
+                            ))),
                     )
-                    .child(
+                    .child(form_field(
+                        tokens,
+                        i18n.t("sqlite.ddl.trigger_body"),
                         div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.0))
-                            .child(
-                                div()
-                                    .text_size(px(tokens.metrics.ui_text_xs))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(theme.text_muted))
-                                    .child(i18n.t("sqlite.ddl.trigger_body")),
-                            )
-                            .child(
-                                div()
-                                    .w_full()
-                                    .h(px(140.0))
-                                    .rounded(px(ctrl_radius))
-                                    .border_1()
-                                    .border_color(border)
-                                    .overflow_hidden()
-                                    .child(ddl.select_sql_field.clone()),
-                            ),
-                    );
+                            .w_full()
+                            .h(px(140.0))
+                            .rounded(px(ctrl_radius))
+                            .border_1()
+                            .border_color(border)
+                            .overflow_hidden()
+                            .child(ddl.select_sql_field.clone()),
+                    ));
             }
         }
 
@@ -1262,29 +1592,76 @@ impl SqliteWorkbenchView {
                                 modal.preview.total_rows
                             )),
                     )
-                    .child(
+                    .child({
+                        let pick_tbl_e = entity.clone();
+                        let tbl_border = surface::control_border_color(tokens);
                         div()
                             .flex()
-                            .items_center()
-                            .gap(px(10.0))
+                            .flex_wrap()
+                            .items_end()
+                            .gap(px(12.0))
                             .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(4.0))
-                                    .child(
-                                        div()
-                                            .text_size(px(tokens.metrics.ui_text_xs))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(rgb(theme.text_muted))
-                                            .child(i18n.t("sqlite.import.table")),
-                                    )
-                                    .child(modal.table_field.clone()),
+                                div().flex_1().min_w(px(200.0)).child(form_field(
+                                    tokens,
+                                    i18n.t("sqlite.import.table"),
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(4.0))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .child(modal.table_field.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .id(("sqlite-import-table-dd", tab_id.0))
+                                                .size(px(26.0))
+                                                .flex_none()
+                                                .rounded(px(tokens.radii.sm))
+                                                .border_1()
+                                                .border_color(tbl_border)
+                                                .bg(surface::control_soft_fill_color(tokens))
+                                                .when(!running, |el| {
+                                                    el.cursor_pointer()
+                                                    .hover(move |s| s.bg(hover_bg))
+                                                    .on_mouse_down(
+                                                        MouseButton::Left,
+                                                        cx.listener(
+                                                            move |_,
+                                                                  event: &MouseDownEvent,
+                                                                  _,
+                                                                  cx| {
+                                                                pick_tbl_e.update(cx, |s, cx| {
+                                                                    s.open_dropdown(
+                                                                        tab_id,
+                                                                        event.position,
+                                                                        180.0,
+                                                                        DropdownTarget::ImportTable,
+                                                                        cx,
+                                                                    );
+                                                                });
+                                                                cx.stop_propagation();
+                                                            },
+                                                        ),
+                                                    )
+                                                })
+                                                .when(running, |el| el.opacity(0.45))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .child(
+                                                    svg()
+                                                        .path(LucideIcon::ChevronDown.path())
+                                                        .size(px(12.0))
+                                                        .text_color(rgb(theme.text_muted)),
+                                                ),
+                                        ),
+                                )),
                             )
                             .child(
-                                div().pt(px(18.0)).child(
+                                div().pb(px(5.0)).child(
                                     oxideterm_gpui_ui::checkbox::checkbox_with(
                                         tokens,
                                         ("sqlite-import-create", tab_id.0),
@@ -1307,22 +1684,13 @@ impl SqliteWorkbenchView {
                                         }),
                                     ),
                                 ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.0))
-                            .child(
-                                div()
-                                    .text_size(px(tokens.metrics.ui_text_xs))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(theme.text_muted))
-                                    .child(i18n.t("sqlite.import.preview")),
                             )
-                            .child(preview_table),
-                    )
+                    })
+                    .child(form_field(
+                        tokens,
+                        i18n.t("sqlite.import.preview"),
+                        preview_table,
+                    ))
                     .when_some(modal.progress, |col, p| {
                         let ratio = if p.total == 0 {
                             0.0
@@ -1612,7 +1980,7 @@ impl SqliteWorkbenchView {
             .flex()
             .flex_col()
             .gap(px(8.0));
-        for (spec, field) in &prompt.params {
+        for (spec, field) in prompt.sql.params().iter().zip(&prompt.params) {
             list = list.child(
                 div()
                     .flex()

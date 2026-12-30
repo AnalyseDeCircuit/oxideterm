@@ -2071,6 +2071,15 @@
     },
     "grid": {
       "counts": "Grid",
+      "discard_confirm": "保留中の変更（{{count}} 件）を破棄しますか？",
+      "mark_delete": "削除予定にする",
+      "unmark_delete": "削除予定を解除",
+      "copy_selection": "選択範囲をコピー",
+      "select_column": "列全体を選択",
+      "reset_width": "列幅をリセット",
+      "search_columns": "列名を検索",
+      "reset_columns": "リセット",
+      "filter_pending": "{{action}}（未確定の値で DB を検索）",
       "selected": "{{count}} selected"
     },
     "library": {

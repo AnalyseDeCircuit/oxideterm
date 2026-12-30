@@ -24,7 +24,7 @@ struct GridCopy {
     edits: GridEdits,
     rows: RangeInclusive<usize>,
     columns: Vec<usize>,
-    loaded: Option<(usize, usize, Arc<SqliteValue>)>,
+    loaded: Option<(usize, usize, SelectedValue)>,
     format: Format,
 }
 
@@ -107,6 +107,13 @@ impl GridCopy {
     }
 
     fn render(self, db: Option<&SqliteDatabase>) -> Result<String> {
+        match db {
+            Some(db) => db.with_grid_reader(|reader| self.encode(Some(reader))),
+            None => self.encode(None),
+        }
+    }
+
+    fn encode(self, mut reader: Option<&mut oxideterm_sqlite::GridReader<'_>>) -> Result<String> {
         let mut out = Output::default();
         let multiple = self.rows.start() != self.rows.end() || self.columns.len() > 1;
         if matches!(self.format, Format::Insert) {
@@ -135,6 +142,7 @@ impl GridCopy {
             let value_at = |col: usize| {
                 changes
                     .and_then(|m| m.get(&self.page.columns[col]))
+                    .map(Arc::as_ref)
                     .or_else(|| values.get(col))
                     .context("sqlite.work.conflict")
             };
@@ -159,7 +167,8 @@ impl GridCopy {
                 }
             }
             let fetched = match identity {
-                Some(key) if !deferred.is_empty() => db
+                Some(key) if !deferred.is_empty() => reader
+                    .as_deref_mut()
                     .context("sqlite.work.conflict")?
                     .read_columns(key, &deferred)?,
                 _ => Vec::new(),

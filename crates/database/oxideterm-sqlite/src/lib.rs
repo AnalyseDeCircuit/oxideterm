@@ -34,7 +34,8 @@ pub use bookmarks::{
 };
 pub use charts::{
     ChartAggregation, ChartConfig, ChartPoint, ChartSeriesData, ChartType, compute_chart_data,
-    export_chart_png, export_chart_svg, infer_default_chart_config,
+    compute_chart_data_until, export_chart_png, export_chart_svg, infer_chart_config_until,
+    infer_default_chart_config,
 };
 pub use codegen::{CodegenTarget, generate_schema_code};
 pub use compare::{
@@ -50,7 +51,7 @@ pub use ddl::{
     build_drop_table_sql, build_drop_trigger_sql, build_drop_view_sql, build_rename_column_sql,
     build_rename_table_sql,
 };
-pub use edits::{GridEdits, PendingEditBatch};
+pub use edits::{GridEdits, GridReader, PendingEditBatch};
 pub use engine::{
     SQLITE_HEADER_MAGIC, SqliteDatabase, SqliteOpenMode, SqlitePathValidationError,
     validate_sqlite_file_path,
@@ -78,9 +79,9 @@ pub use search::{
 };
 pub use snippets::{SqlSnippet, SqlSnippetLibraryData, SqlSnippetStore};
 pub use sql_tools::{
-    FilterCombinator, FilterOp, SqlParamKind, SqlParamSpec, SqlRiskFinding, SqlRiskLevel,
-    WhereFilterRule, build_where_clause, classify_sql_risk, extract_sql_params, format_sql,
-    split_sql_statements, substitute_sql_params,
+    FilterCombinator, FilterOp, ParsedSql, SqlParamKind, SqlParamSpec, SqlRiskFinding,
+    SqlRiskLevel, WhereFilterRule, analyze_sql, build_where_clause, classify_sql_risk,
+    extract_sql_params, format_sql, split_sql_statements, substitute_sql_params,
 };
 pub use worker::{DatabaseWorker, GridRead, OpenedDatabase, SnapshotDir};
 

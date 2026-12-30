@@ -2090,6 +2090,15 @@
     },
     "grid": {
       "counts": "Grid",
+      "discard_confirm": "Abandonner les modifications en attente ({{count}}) ?",
+      "mark_delete": "Marquer pour suppression",
+      "unmark_delete": "Annuler la suppression",
+      "copy_selection": "Copier la sélection",
+      "select_column": "Sélectionner la colonne",
+      "reset_width": "Réinitialiser la largeur",
+      "search_columns": "Rechercher une colonne",
+      "reset_columns": "Réinitialiser",
+      "filter_pending": "{{action}} (interroger la base avec la valeur en attente)",
       "selected": "{{count}} selected"
     },
     "library": {

@@ -3,7 +3,7 @@
 
 use crate::{SqliteValue, quote_sqlite_ident};
 use anyhow::{Result, ensure};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SqlParamKind {
@@ -138,9 +138,17 @@ pub(crate) fn tokens(sql: &str) -> impl Iterator<Item = Token<'_>> {
 }
 
 pub(crate) fn statement_slices(sql: &str) -> impl Iterator<Item = &str> {
+    scan_statements(sql, |_: &mut (), _| {}).map(|(stmt, _)| stmt)
+}
+
+fn scan_statements<'a: 'v, 'v, T: Default + 'v>(
+    sql: &'a str,
+    mut visit: impl FnMut(&mut T, Token<'a>) + 'v,
+) -> impl Iterator<Item = (&'a str, T)> + 'v {
     let mut iter = tokens(sql).filter(|t| t.kind != Kind::Comment);
     let mut start = 0;
     std::iter::from_fn(move || {
+        let mut state = T::default();
         let mut first = true;
         let mut create = false;
         let mut trigger = false;
@@ -155,10 +163,11 @@ pub(crate) fn statement_slices(sql: &str) -> impl Iterator<Item = &str> {
                 let part = sql[start..t.start].trim();
                 start = t.start + 1;
                 if !first {
-                    return Some(part);
+                    return Some((part, state));
                 }
                 continue;
             }
+            visit(&mut state, t);
             if first {
                 create = t.is("CREATE");
                 first = false;
@@ -174,7 +183,7 @@ pub(crate) fn statement_slices(sql: &str) -> impl Iterator<Item = &str> {
             }
             after_separator = false;
         }
-        (!first).then(|| sql[start..].trim())
+        (!first).then(|| (sql[start..].trim(), state))
     })
 }
 
@@ -196,95 +205,187 @@ pub struct SqlRiskFinding {
     pub reason_key: &'static str,
 }
 
-pub fn classify_sql_risk(sql: &str) -> Vec<SqlRiskFinding> {
-    use SqlRiskLevel::*;
-    statement_slices(sql)
-        .filter_map(|stmt| {
-            let mut depth = 0usize;
-            let mut words = tokens(stmt).filter(|t| {
-                match t.text {
-                    "(" => depth += 1,
-                    ")" => depth = depth.saturating_sub(1),
-                    _ => {}
-                }
-                depth == 0 && t.kind == Kind::Word
-            });
-            let mut verb = words.next()?;
-            if verb.is("WITH") {
-                verb = words.find(|t| {
-                    ["SELECT", "INSERT", "REPLACE", "UPDATE", "DELETE"]
-                        .iter()
-                        .any(|s| t.is(s))
-                })?;
-            }
-            let (level, reason_key) = match verb.text.to_ascii_uppercase().as_str() {
-                "DROP" => (Destructive, "sqlite.risk.drop"),
-                "TRUNCATE" => (Destructive, "sqlite.risk.truncate"),
-                "DELETE" if !words.any(|t| t.is("WHERE")) => {
-                    (Destructive, "sqlite.risk.delete_no_where")
-                }
-                "UPDATE" if !words.any(|t| t.is("WHERE")) => {
-                    (Destructive, "sqlite.risk.update_no_where")
-                }
-                "ALTER"
-                    if words.next().is_some_and(|t| t.is("TABLE"))
-                        && words.any(|t| t.is("DROP")) =>
-                {
-                    (Caution, "sqlite.risk.alter_drop")
-                }
-                _ => return None,
-            };
-            Some(SqlRiskFinding {
-                level,
-                statement_preview: stmt.chars().take(160).collect(),
-                reason_key,
-            })
+#[derive(Default)]
+enum Verb {
+    #[default]
+    Start,
+    With,
+    Delete,
+    Update,
+    Alter,
+    AlterTable,
+    Finding(SqlRiskLevel, &'static str),
+    Other,
+}
+
+#[derive(Default)]
+struct StatementRisk {
+    depth: usize,
+    verb: Verb,
+}
+
+impl StatementRisk {
+    fn observe(&mut self, token: Token<'_>) {
+        use SqlRiskLevel::*;
+        use Verb::*;
+        match token.text {
+            "(" => self.depth += 1,
+            ")" => self.depth = self.depth.saturating_sub(1),
+            _ => {}
+        }
+        if self.depth != 0 || token.kind != Kind::Word {
+            return;
+        }
+        self.verb = match self.verb {
+            Start if token.is("WITH") => With,
+            Start if token.is("DROP") => Finding(Destructive, "sqlite.risk.drop"),
+            Start if token.is("TRUNCATE") => Finding(Destructive, "sqlite.risk.truncate"),
+            Start if token.is("ALTER") => Alter,
+            Start | With if token.is("UPDATE") => Update,
+            Start | With if token.is("DELETE") => Delete,
+            With if !token.is("SELECT") && !token.is("INSERT") && !token.is("REPLACE") => With,
+            Start | With => Other,
+            Alter if token.is("TABLE") => AlterTable,
+            Alter => Other,
+            AlterTable if token.is("DROP") => Finding(Caution, "sqlite.risk.alter_drop"),
+            Update | Delete if token.is("WHERE") => Other,
+            _ => return,
+        };
+    }
+
+    fn finding(self, statement: &str) -> Option<SqlRiskFinding> {
+        let (level, reason_key) = match self.verb {
+            Verb::Finding(level, key) => (level, key),
+            Verb::Delete => (SqlRiskLevel::Destructive, "sqlite.risk.delete_no_where"),
+            Verb::Update => (SqlRiskLevel::Destructive, "sqlite.risk.update_no_where"),
+            _ => return None,
+        };
+        Some(SqlRiskFinding {
+            level,
+            reason_key,
+            statement_preview: statement.chars().take(160).collect(),
         })
+    }
+}
+
+pub fn classify_sql_risk(sql: &str) -> Vec<SqlRiskFinding> {
+    scan_statements(sql, StatementRisk::observe)
+        .filter_map(|(stmt, risk)| risk.finding(stmt))
         .collect()
 }
 
-fn params(sql: &str) -> impl Iterator<Item = (usize, SqlParamSpec)> + '_ {
-    let mut question = 0;
-    tokens(sql).filter_map(move |t| {
+fn param_spec(t: Token<'_>, kind: SqlParamKind, question: &mut usize) -> SqlParamSpec {
+    let name = match kind {
+        SqlParamKind::Template => t.text[2..t.text.len() - 2].trim().to_owned(),
+        SqlParamKind::PositionalQuestion => {
+            *question += 1;
+            format!("?{question}")
+        }
+        _ => t.text[1..].to_owned(),
+    };
+    SqlParamSpec {
+        kind,
+        name,
+        token: t.text.to_owned(),
+    }
+}
+
+// Keep byte offsets bound to their original, immutable SQL until the dialog
+// is submitted. Changing parameter values never requires retokenizing it.
+pub struct ParsedSql {
+    source: String,
+    params: Vec<SqlParamSpec>,
+    occurrences: Vec<(usize, usize)>,
+}
+
+impl ParsedSql {
+    pub fn params(&self) -> &[SqlParamSpec] {
+        &self.params
+    }
+    pub fn into_source(self) -> String {
+        self.source
+    }
+    pub fn substitute(&self, values: &HashMap<String, SqliteValue>) -> Result<String> {
+        render_params(&self.source, &self.params, &self.occurrences, values)
+    }
+}
+
+#[derive(Default)]
+struct Parameters<'a> {
+    named: HashMap<&'a str, usize>,
+    question: usize,
+    specs: Vec<SqlParamSpec>,
+}
+
+impl<'a> Parameters<'a> {
+    fn add(&mut self, t: Token<'a>) -> Option<usize> {
         let Kind::Param(kind) = t.kind else {
             return None;
         };
-        let name = match kind {
-            SqlParamKind::Template => t.text[2..t.text.len() - 2].trim().to_owned(),
-            SqlParamKind::PositionalQuestion => {
-                question += 1;
-                format!("?{question}")
+        let next = self.specs.len();
+        if kind != SqlParamKind::PositionalQuestion {
+            let slot = *self.named.entry(t.text).or_insert(next);
+            if slot != next {
+                return Some(slot);
             }
-            _ => t.text[1..].to_owned(),
-        };
-        Some((
-            t.start,
-            SqlParamSpec {
-                kind,
-                name,
-                token: t.text.to_owned(),
-            },
-        ))
-    })
+        }
+        self.specs.push(param_spec(t, kind, &mut self.question));
+        Some(next)
+    }
+}
+
+// Substituted SQL must still be checked before execution.
+pub fn analyze_sql(source: String) -> (ParsedSql, Vec<SqlRiskFinding>) {
+    let mut parameters = Parameters::default();
+    let mut occurrences = Vec::new();
+    let mut findings = Vec::new();
+    for (stmt, risk) in scan_statements(&source, |risk: &mut StatementRisk, t| {
+        if let Some(slot) = parameters.add(t) {
+            occurrences.push((t.start, slot));
+        }
+        risk.observe(t);
+    }) {
+        if let Some(finding) = risk.finding(stmt) {
+            findings.push(finding);
+        }
+    }
+    let params = parameters.specs;
+    (
+        ParsedSql {
+            source,
+            params,
+            occurrences,
+        },
+        findings,
+    )
 }
 
 /// Repeated tokens share one prompt. Anonymous placeholders use ?1, ?2, ...
 /// independently of numbered $ parameters.
 pub fn extract_sql_params(sql: &str) -> Vec<SqlParamSpec> {
-    let mut seen = HashSet::new();
-    params(sql)
-        .filter_map(|(_, spec)| {
-            (spec.kind == SqlParamKind::PositionalQuestion || seen.insert(spec.token.clone()))
-                .then_some(spec)
-        })
-        .collect()
+    let mut parameters = Parameters::default();
+    for t in tokens(sql) {
+        parameters.add(t);
+    }
+    parameters.specs
 }
 
 pub fn substitute_sql_params(sql: &str, values: &HashMap<String, SqliteValue>) -> Result<String> {
-    let mut out = String::new();
-    let mut start = 0;
-    for (offset, spec) in params(sql) {
-        out.push_str(&sql[start..offset]);
+    let mut parameters = Parameters::default();
+    let occurrences = tokens(sql)
+        .filter_map(|t| parameters.add(t).map(|i| (t.start, i)))
+        .collect::<Vec<_>>();
+    render_params(sql, &parameters.specs, &occurrences, values)
+}
+
+fn render_params(
+    sql: &str,
+    params: &[SqlParamSpec],
+    occurrences: &[(usize, usize)],
+    values: &HashMap<String, SqliteValue>,
+) -> Result<String> {
+    let mut literals = Vec::with_capacity(params.len());
+    for spec in params {
         let value = values
             .get(&spec.name)
             .or_else(|| values.get(&spec.token))
@@ -293,16 +394,22 @@ pub fn substitute_sql_params(sql: &str, values: &HashMap<String, SqliteValue>) -
             !matches!(value, SqliteValue::Deferred { .. }),
             "sqlite.work.limit"
         );
-        let literal = match value {
+        literals.push(match value {
             SqliteValue::Real(n) if n.is_finite() => format!("{n:?}"),
             _ => value.predicate_literal(),
-        };
+        });
+    }
+    let mut out = String::with_capacity(sql.len());
+    let mut start = 0;
+    for &(offset, slot) in occurrences {
+        out.push_str(&sql[start..offset]);
+        let literal = &literals[slot];
         // An adjacent minus and negative literal must not become a line comment.
         if out.ends_with('-') && literal.starts_with('-') {
             out.push(' ');
         }
-        out.push_str(&literal);
-        start = offset + spec.token.len();
+        out.push_str(literal);
+        start = offset + params[slot].token.len();
     }
     out.push_str(&sql[start..]);
     Ok(out)
@@ -485,7 +592,7 @@ pub struct WhereFilterRule {
 /// Returns the expression for SqliteTableBrowseRequest, without a WHERE prefix.
 pub fn build_where_clause(rules: &[WhereFilterRule], combinator: FilterCombinator) -> String {
     use FilterOp::*;
-    let literal = |s: &str| SqliteValue::Text(s.to_owned()).sql_literal();
+    let literal = crate::model::text_literal;
     rules
         .iter()
         .map(|rule| {

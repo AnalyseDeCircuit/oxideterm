@@ -69,6 +69,15 @@ impl SqliteWorkbenchEntity {
         if session.busy.is_some() {
             return;
         }
+        // The host ignores edits while a database job owns the session. Do not
+        // open a new editor against rows that may be replaced before it returns.
+        let edit_grid = session.active_tab().and_then(|tab| match &tab.kind {
+            InnerTabKind::Table(table) => Some(table.data_grid.downgrade()),
+            _ => None,
+        });
+        if let Some(grid) = &edit_grid {
+            let _ = grid.update(cx, |grid, _| grid.set_edits_blocked(true));
+        }
         let ticket = Arc::new(());
         session.busy = Some(ticket.clone());
         session.stopped = false;
@@ -89,6 +98,9 @@ impl SqliteWorkbenchEntity {
                     return;
                 }
                 session.busy = None;
+                if let Some(grid) = edit_grid {
+                    let _ = grid.update(cx, |grid, _| grid.set_edits_blocked(false));
+                }
                 let result = reply.and_then(|(result, transaction, mode)| {
                     session.transaction = transaction;
                     session.mode = mode;
@@ -847,7 +859,8 @@ impl SqliteWorkbenchEntity {
         req.sort_direction = direction;
         req.offset = 0;
         let grid = table.data_grid.clone();
-        grid.update(cx, |grid, _| grid.begin_sort());
+        let pending = column.as_ref().or(table.sort_column.as_ref()).cloned();
+        grid.update(cx, |grid, cx| grid.begin_sort(pending, cx));
         // Keep the old page, sort arrow and pagination together until SQLite
         // accepts the new order. A failed or cancelled sort leaves them intact.
         self.submit_result(
@@ -955,6 +968,25 @@ impl SqliteWorkbenchEntity {
             entry.row_count = page.total_rows;
         }
         table.last_error = page.truncated.then(|| self.env.i18n.t("sqlite.work.limit"));
+        if !table.hidden_columns.is_empty() {
+            let columns: BTreeSet<&str> = page.columns.iter().map(String::as_str).collect();
+            table
+                .hidden_columns
+                .retain(|key| columns.contains(key.as_ref()));
+            if table.hidden_columns.len() == page.columns.len() {
+                table.hidden_columns.clear();
+            }
+            table.data_grid.update(cx, |grid, cx| {
+                grid.set_hidden_columns(table.hidden_columns.clone(), cx)
+            });
+        }
+        if table
+            .result
+            .as_ref()
+            .is_none_or(|old| old.columns != page.columns)
+        {
+            table.column_names_folded.take();
+        }
         table.result = Some(Arc::new(page));
         if !table
             .structure
@@ -983,6 +1015,9 @@ impl SqliteWorkbenchEntity {
     }
 
     pub fn commit_pending_edits(&mut self, id: TabId, inner: u64, cx: &mut Context<Self>) {
+        if !self.flush_grid_edit(id, inner, cx) {
+            return;
+        }
         let Some(s) = self.sessions.get(&id) else {
             return;
         };
@@ -993,6 +1028,9 @@ impl SqliteWorkbenchEntity {
         else {
             return;
         };
+        if t.pending_edits.is_empty() {
+            return;
+        }
         let name = t.table_name.clone();
         let batch = t.pending_edits.clone();
         self.submit(
@@ -1063,6 +1101,8 @@ impl SqliteWorkbenchEntity {
         q.result_has_params = false;
         q.result = None;
         q.results.clear();
+        q.chart_task = None;
+        q.applied_chart_filter = None;
         q.chart_filter = None;
         q.chart_data = None;
         q.chart_error = None;
@@ -1128,11 +1168,12 @@ impl SqliteWorkbenchEntity {
             self.execute_query(id, inner, sql, true, None, cx);
             return;
         }
-        let specs = oxideterm_sqlite::extract_sql_params(&sql);
-        if !specs.is_empty() {
-            let params = specs
-                .into_iter()
-                .map(|spec| (spec, self.new_field("sqlite.params.value", "", cx)))
+        let (sql, findings) = oxideterm_sqlite::analyze_sql(sql);
+        if !sql.params().is_empty() {
+            let params = sql
+                .params()
+                .iter()
+                .map(|_| self.new_field("sqlite.params.value", "", cx))
                 .collect();
             self.sessions.get_mut(&id).unwrap().pending_param_prompt = Some(PendingParamPrompt {
                 inner_id: inner,
@@ -1143,7 +1184,7 @@ impl SqliteWorkbenchEntity {
             cx.notify();
             return;
         }
-        self.check_query_risk(id, inner, sql, None, cx);
+        self.run_or_confirm(id, inner, sql.into_source(), None, findings, cx);
     }
 
     pub fn submit_param_prompt(&mut self, id: TabId, cx: &mut Context<Self>) {
@@ -1154,7 +1195,7 @@ impl SqliteWorkbenchEntity {
             return;
         };
         let mut values = HashMap::new();
-        for (spec, field) in &p.params {
+        for (spec, field) in p.sql.params().iter().zip(&p.params) {
             let text = field.read(cx).text();
             let value = if text.eq_ignore_ascii_case("NULL") {
                 SqliteValue::Null
@@ -1180,10 +1221,18 @@ impl SqliteWorkbenchEntity {
                 return;
             }
         }
-        match oxideterm_sqlite::substitute_sql_params(&p.sql, &values) {
+        match p.sql.substitute(&values) {
             Ok(sql) => {
                 let prompt = s.pending_param_prompt.take().unwrap();
-                self.check_query_risk(id, prompt.inner_id, sql, Some(prompt.sql), cx);
+                let findings = oxideterm_sqlite::classify_sql_risk(&sql);
+                self.run_or_confirm(
+                    id,
+                    prompt.inner_id,
+                    sql,
+                    Some(prompt.sql.into_source()),
+                    findings,
+                    cx,
+                );
             }
             Err(err) => {
                 p.error = Some(failure(err, &self.env.i18n));
@@ -1199,15 +1248,15 @@ impl SqliteWorkbenchEntity {
         }
     }
 
-    fn check_query_risk(
+    fn run_or_confirm(
         &mut self,
         id: TabId,
         inner: u64,
         sql: String,
         history_sql: Option<String>,
+        findings: Vec<oxideterm_sqlite::SqlRiskFinding>,
         cx: &mut Context<Self>,
     ) {
-        let findings = oxideterm_sqlite::classify_sql_risk(&sql);
         if !findings.is_empty() {
             self.sessions.get_mut(&id).unwrap().pending_risk_confirm = Some(PendingRiskConfirm {
                 inner_id: inner,
@@ -1384,6 +1433,8 @@ impl SqliteWorkbenchEntity {
         }
         q.result_index = index;
         q.result_mode = QueryResultViewMode::Result;
+        q.chart_task = None;
+        q.applied_chart_filter = None;
         q.chart_filter = None;
         q.chart_data = None;
         q.chart_error = None;
@@ -1585,7 +1636,7 @@ impl SqliteWorkbenchEntity {
         };
         let (inner, row, col) = (cell.inner_tab_id, cell.row_index, cell.col_index);
         // The grid indexes the filtered page; a rerun indexes the original SQL result.
-        let source_row = if q.chart_filter.is_some() {
+        let source_row = if q.applied_chart_filter.is_some() {
             let Some(visible) = q.result.as_ref().and_then(|r| r.rows.get(row)) else {
                 return;
             };
@@ -1611,7 +1662,7 @@ impl SqliteWorkbenchEntity {
                     && (sel.inner_tab_id, sel.row_index, sel.col_index) == (inner, row, col)
                 {
                     sel.formatted.get_mut().take();
-                    sel.value = Arc::new(value);
+                    sel.value = SelectedValue::shared(Arc::new(value));
                 }
             },
             cx,
@@ -1726,6 +1777,9 @@ impl SqliteWorkbenchEntity {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.flush_grid_edit(id, inner, cx) {
+            return;
+        }
         let Some(s) = self.sessions.get(&id) else {
             return;
         };

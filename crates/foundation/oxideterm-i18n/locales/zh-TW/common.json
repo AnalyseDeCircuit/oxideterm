@@ -2071,6 +2071,15 @@
     },
     "grid": {
       "counts": "格線",
+      "discard_confirm": "捨棄 {{count}} 項暫存變更？",
+      "mark_delete": "標記刪除",
+      "unmark_delete": "取消刪除",
+      "copy_selection": "複製選取範圍",
+      "select_column": "選取整欄",
+      "reset_width": "還原預設欄寬",
+      "search_columns": "搜尋欄名",
+      "reset_columns": "重設",
+      "filter_pending": "{{action}}（以暫存值查詢資料庫）",
       "selected": "已選 {{count}} 格"
     },
     "library": {

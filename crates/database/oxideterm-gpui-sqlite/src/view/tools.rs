@@ -3,9 +3,10 @@
 
 use super::{
     SqliteWorkbenchView, dialog_card, dialog_overlay, modals::control_radius, popover_surface,
+    select_trigger,
 };
 use crate::session::{
-    CodegenModalState, CompareModalMode, CompareModalState, GlobalSearchModalState,
+    CodegenModalState, CompareModalMode, CompareModalState, DropdownTarget, GlobalSearchModalState,
     GlobalSearchMode, MockModalState, SqliteTabSession,
 };
 use gpui::{prelude::*, *};
@@ -13,6 +14,7 @@ use oxideterm_gpui_ui::{
     ScrollableElement, StatusPillOptions, StatusTone,
     button::{ButtonTone, button},
     checkbox,
+    form_field::form_field,
     icons::LucideIcon,
     motion, segmented_control, status_pill, surface,
 };
@@ -601,7 +603,6 @@ impl SqliteWorkbenchView {
         let entity = self.entity.clone();
         let border = surface::control_border_color(tokens);
         let hairline = surface::hairline_divider_color(tokens, false);
-        let hover_bg = surface::control_soft_hover_color(tokens);
         let close_bg = entity.clone();
         let close_hdr = entity.clone();
         let pick_e = entity.clone();
@@ -1005,7 +1006,9 @@ impl SqliteWorkbenchView {
                                     )),
                             ),
                     )
-                    .child(
+                    .child(form_field(
+                        tokens,
+                        i18n.t("sqlite.compare.select_target"),
                         div()
                             .flex()
                             .items_center()
@@ -1016,8 +1019,9 @@ impl SqliteWorkbenchView {
                                     i18n.t("sqlite.compare.pick_target"),
                                     ButtonTone::Secondary,
                                 )
-                                .h(px(26.0))
+                                .h(px(28.0))
                                 .px(px(10.0))
+                                .flex_none()
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(move |_, _, _, cx| {
@@ -1032,60 +1036,65 @@ impl SqliteWorkbenchView {
                                 div()
                                     .min_w_0()
                                     .flex_1()
-                                    .truncate()
-                                    .font_family(mono_font.clone())
-                                    .text_size(px(tokens.metrics.ui_text_2xs))
-                                    .text_color(if modal.target_path.is_some() {
-                                        rgb(theme.text)
-                                    } else {
-                                        rgb(theme.text_muted)
-                                    })
-                                    .child(target_label),
+                                    .h(px(28.0))
+                                    .px(px(8.0))
+                                    .rounded(px(tokens.radii.sm))
+                                    .border_1()
+                                    .border_color(hairline)
+                                    .bg(surface::control_soft_fill_color(tokens))
+                                    .flex()
+                                    .items_center()
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .flex_1()
+                                            .truncate()
+                                            .font_family(mono_font.clone())
+                                            .text_size(px(tokens.metrics.ui_text_2xs))
+                                            .text_color(if modal.target_path.is_some() {
+                                                rgb(theme.text)
+                                            } else {
+                                                rgb(theme.text_muted)
+                                            })
+                                            .child(target_label),
+                                    ),
                             ),
-                    )
+                    ))
                     .when(modal.mode != CompareModalMode::SchemaDiff, |col| {
                         col.child(
                             div()
                                 .flex()
-                                .items_center()
-                                .gap(px(8.0))
-                                .child(
-                                    div()
-                                        .id(("sqlite-cmp-table", tab_id.0))
-                                        .h(px(26.0))
-                                        .px(px(10.0))
-                                        .rounded(px(tokens.radii.sm))
-                                        .border_1()
-                                        .border_color(border)
-                                        .bg(surface::control_soft_fill_color(tokens))
-                                        .hover(move |s| s.bg(hover_bg))
-                                        .cursor_pointer()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(6.0))
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(move |_, _, _, cx| {
-                                                table_e.update(cx, |s, cx| {
-                                                    s.cycle_compare_table(tab_id, cx);
-                                                });
-                                                cx.stop_propagation();
-                                            }),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(tokens.metrics.ui_text_2xs))
-                                                .text_color(rgb(theme.text_muted))
-                                                .child(i18n.t("sqlite.compare.table")),
-                                        )
-                                        .child(
-                                            div()
-                                                .font_family(mono_font.clone())
-                                                .text_size(px(tokens.metrics.ui_text_xs))
-                                                .text_color(rgb(theme.text))
-                                                .child(modal.selected_table.clone()),
-                                        ),
-                                )
+                                .flex_wrap()
+                                .items_end()
+                                .gap(px(10.0))
+                                .child(div().flex_1().min_w(px(180.0)).child(form_field(
+                                    tokens,
+                                    i18n.t("sqlite.compare.table"),
+                                    select_trigger(
+                                        tokens,
+                                        ("sqlite-cmp-table", tab_id.0),
+                                        if modal.selected_table.is_empty() {
+                                            "—".to_owned()
+                                        } else {
+                                            modal.selected_table.clone()
+                                        },
+                                        modal.selected_table.is_empty(),
+                                        false,
+                                        Some(mono_font),
+                                        cx.listener(move |_, event: &MouseDownEvent, _, cx| {
+                                            table_e.update(cx, |s, cx| {
+                                                s.open_dropdown(
+                                                    tab_id,
+                                                    event.position,
+                                                    200.0,
+                                                    DropdownTarget::CompareTable,
+                                                    cx,
+                                                );
+                                            });
+                                            cx.stop_propagation();
+                                        }),
+                                    ),
+                                )))
                                 .when(modal.mode == CompareModalMode::Transfer, |row| {
                                     row.child(
                                         checkbox::checkbox(
@@ -1200,9 +1209,7 @@ impl SqliteWorkbenchView {
         let theme = tokens.ui;
         let tab_id = self.tab_id;
         let entity = self.entity.clone();
-        let border = surface::control_border_color(tokens);
         let hairline = surface::hairline_divider_color(tokens, false);
-        let hover_bg = surface::control_soft_hover_color(tokens);
         let close_bg = entity.clone();
         let close_hdr = entity.clone();
         let close_btn = entity.clone();
@@ -1253,32 +1260,28 @@ impl SqliteWorkbenchView {
                                 .child(rule.column_name.clone()),
                         )
                         .child(
-                            div()
-                                .id(("sqlite-mock-preset", (tab_id.0 << 8) | idx as u64))
-                                .h(px(22.0))
-                                .px(px(8.0))
-                                .rounded(px(tokens.radii.xs))
-                                .border_1()
-                                .border_color(surface::color_with_alpha(theme.accent, 0x55))
-                                .bg(surface::color_with_alpha(theme.accent, 0x16))
-                                .hover(move |s| s.bg(hover_bg))
-                                .cursor_pointer()
-                                .flex()
-                                .items_center()
-                                .font_family(mono_font.clone())
-                                .text_size(px(10.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(theme.accent))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |_, _, _, cx| {
-                                        preset_e.update(cx, |s, cx| {
-                                            s.cycle_mock_rule_preset(tab_id, idx, cx);
-                                        });
-                                        cx.stop_propagation();
-                                    }),
-                                )
-                                .child(mock_preset_label(rule.preset)),
+                            select_trigger(
+                                tokens,
+                                ("sqlite-mock-preset", (tab_id.0 << 8) | idx as u64),
+                                mock_preset_label(rule.preset).to_owned(),
+                                false,
+                                true,
+                                Some(mono_font),
+                                cx.listener(move |_, event: &MouseDownEvent, _, cx| {
+                                    preset_e.update(cx, |s, cx| {
+                                        s.open_dropdown(
+                                            tab_id,
+                                            event.position,
+                                            150.0,
+                                            DropdownTarget::MockPreset { rule_index: idx },
+                                            cx,
+                                        );
+                                    });
+                                    cx.stop_propagation();
+                                }),
+                            )
+                            .w(px(136.0))
+                            .flex_none(),
                         ),
                 );
             }
@@ -1326,72 +1329,84 @@ impl SqliteWorkbenchView {
                     .child(
                         div()
                             .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .id(("sqlite-mock-table", tab_id.0))
-                                    .h(px(28.0))
-                                    .px(px(10.0))
-                                    .rounded(px(tokens.radii.sm))
-                                    .border_1()
-                                    .border_color(border)
-                                    .bg(surface::control_soft_fill_color(tokens))
-                                    .hover(move |s| s.bg(hover_bg))
-                                    .cursor_pointer()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.0))
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |_, _, _, cx| {
-                                            table_e
-                                                .update(cx, |s, cx| s.cycle_mock_table(tab_id, cx));
-                                            cx.stop_propagation();
-                                        }),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(tokens.metrics.ui_text_2xs))
-                                            .text_color(rgb(theme.text_muted))
-                                            .child(i18n.t("sqlite.mock.table")),
-                                    )
-                                    .child(
-                                        div()
-                                            .font_family(mono_font.clone())
-                                            .text_size(px(tokens.metrics.ui_text_xs))
-                                            .text_color(rgb(theme.text))
-                                            .child(modal.table.clone()),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .w(px(110.0))
-                                    .flex_none()
-                                    .child(modal.row_count_field.clone()),
-                            )
-                            .child(
-                                div()
-                                    .w(px(110.0))
-                                    .flex_none()
-                                    .child(modal.seed_field.clone()),
-                            ),
+                            .flex_wrap()
+                            .items_end()
+                            .gap(px(10.0))
+                            .child(div().flex_1().min_w(px(180.0)).child(form_field(
+                                tokens,
+                                i18n.t("sqlite.mock.table"),
+                                select_trigger(
+                                    tokens,
+                                    ("sqlite-mock-table", tab_id.0),
+                                    if modal.table.is_empty() {
+                                        "—".to_owned()
+                                    } else {
+                                        modal.table.clone()
+                                    },
+                                    modal.table.is_empty(),
+                                    false,
+                                    Some(mono_font),
+                                    cx.listener(move |_, event: &MouseDownEvent, _, cx| {
+                                        table_e.update(cx, |s, cx| {
+                                            s.open_dropdown(
+                                                tab_id,
+                                                event.position,
+                                                200.0,
+                                                DropdownTarget::MockTable,
+                                                cx,
+                                            );
+                                        });
+                                        cx.stop_propagation();
+                                    }),
+                                ),
+                            )))
+                            .child(div().w(px(110.0)).flex_none().child(form_field(
+                                tokens,
+                                i18n.t("sqlite.mock.rows"),
+                                modal.row_count_field.clone(),
+                            )))
+                            .child(div().w(px(110.0)).flex_none().child(form_field(
+                                tokens,
+                                i18n.t("sqlite.mock.seed"),
+                                modal.seed_field.clone(),
+                            ))),
                     )
-                    .child(rules_list)
                     .child(
                         div()
+                            .rounded(px(tokens.radii.sm))
+                            .border_1()
+                            .border_color(hairline)
+                            .overflow_hidden()
                             .flex()
                             .flex_col()
-                            .gap(px(4.0))
                             .child(
                                 div()
+                                    .h(px(26.0))
+                                    .px(px(10.0))
+                                    .border_b_1()
+                                    .border_color(hairline)
+                                    .bg(surface::control_soft_fill_color(tokens))
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
                                     .text_size(px(tokens.metrics.ui_text_2xs))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(rgb(theme.text_muted))
-                                    .child(i18n.t("sqlite.mock.preview")),
+                                    .child(i18n.t("sqlite.structure.columns"))
+                                    .child(
+                                        div()
+                                            .w(px(136.0))
+                                            .flex_none()
+                                            .child(i18n.t("sqlite.mock.preset")),
+                                    ),
                             )
-                            .child(preview_box),
+                            .child(div().p(px(6.0)).child(rules_list)),
                     )
+                    .child(form_field(
+                        tokens,
+                        i18n.t("sqlite.mock.preview"),
+                        preview_box,
+                    ))
                     .when_some(modal.error.clone(), |col, err| {
                         col.child(
                             div()

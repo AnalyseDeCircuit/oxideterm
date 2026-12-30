@@ -2090,6 +2090,15 @@
     },
     "grid": {
       "counts": "Grid",
+      "discard_confirm": "Vorgemerkte Änderungen verwerfen ({{count}})?",
+      "mark_delete": "Zum Löschen markieren",
+      "unmark_delete": "Löschmarkierung aufheben",
+      "copy_selection": "Auswahl kopieren",
+      "select_column": "Spalte auswählen",
+      "reset_width": "Spaltenbreite zurücksetzen",
+      "search_columns": "Spalten suchen",
+      "reset_columns": "Zurücksetzen",
+      "filter_pending": "{{action}} (Datenbank mit vorgemerktem Wert abfragen)",
       "selected": "{{count}} selected"
     },
     "library": {

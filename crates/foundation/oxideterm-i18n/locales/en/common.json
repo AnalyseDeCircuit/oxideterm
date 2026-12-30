@@ -2090,6 +2090,15 @@
     },
     "grid": {
       "counts": "Grid",
+      "discard_confirm": "Discard staged changes ({{count}})?",
+      "mark_delete": "Mark for deletion",
+      "unmark_delete": "Unmark deletion",
+      "copy_selection": "Copy selection",
+      "select_column": "Select column",
+      "reset_width": "Reset column width",
+      "search_columns": "Search columns",
+      "reset_columns": "Reset",
+      "filter_pending": "{{action}} (query database with staged value)",
       "selected": "{{count}} selected"
     },
     "library": {

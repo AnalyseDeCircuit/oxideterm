@@ -14,7 +14,8 @@ mod tools;
 mod tree;
 
 use crate::session::{
-    InnerTab, InnerTabKind, SqliteContextMenuTarget, SqliteTabSession, TableViewMode,
+    InnerTab, InnerTabKind, SqliteContextMenuTarget, SqliteDropdown, SqliteTabSession,
+    TableViewMode,
 };
 use crate::state::SqliteWorkbenchEntity;
 use gpui::{prelude::*, *};
@@ -221,7 +222,296 @@ pub(super) fn dialog_overlay(
     )
 }
 
+pub(super) fn toolbar_sep(tokens: &ThemeTokens) -> Div {
+    oxideterm_gpui_ui::separator::separator(
+        tokens,
+        oxideterm_gpui_ui::separator::SeparatorOrientation::Vertical,
+    )
+    .h(px(12.0))
+    .flex_none()
+}
+
+pub(super) fn toolbar_action(
+    tokens: &ThemeTokens,
+    label: String,
+    icon: Option<LucideIcon>,
+    enabled: bool,
+    active: bool,
+) -> Div {
+    use oxideterm_gpui_ui::button::{ButtonRadius, ContextChipOptions, context_chip};
+    let color = rgb(if active {
+        tokens.ui.accent
+    } else {
+        tokens.ui.text
+    });
+    let leading = icon.map(|ic| {
+        svg()
+            .path(ic.path())
+            .size(px(12.0))
+            .flex_none()
+            .text_color(if active {
+                rgb(tokens.ui.accent)
+            } else {
+                rgb(tokens.ui.text_muted)
+            })
+            .into_any_element()
+    });
+    context_chip(
+        tokens,
+        ContextChipOptions::new()
+            .disabled(!enabled)
+            .radius(ButtonRadius::Sm)
+            .border_color(rgba(0x00000000))
+            .text_color(color),
+        leading,
+        div().whitespace_nowrap().child(label).into_any_element(),
+        Vec::new(),
+    )
+    .flex_none()
+    .when(!enabled, |el| el.opacity(0.45))
+}
+
+pub(super) fn toolbar_strip(
+    id: (&'static str, u64),
+    tokens: &ThemeTokens,
+    bg: Hsla,
+    row: Div,
+) -> Div {
+    use oxideterm_gpui_ui::ScrollableElement;
+    let seam = oxideterm_gpui_ui::chrome_seam_color(tokens, false);
+    div()
+        .h(px(36.0))
+        .w_full()
+        .flex_none()
+        .border_b_1()
+        .border_color(seam)
+        .bg(bg)
+        .child(
+            div()
+                .id(id)
+                .size_full()
+                .overflow_x_scrollbar()
+                .child(row.h_full().min_w_full().px(px(10.0)).flex().items_center()),
+        )
+}
+
+pub(super) fn select_trigger(
+    tokens: &ThemeTokens,
+    id: (&'static str, u64),
+    label: String,
+    placeholder: bool,
+    compact: bool,
+    mono_font: Option<&SharedString>,
+    on_open: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let theme = tokens.ui;
+    let modern = tokens.is_modern_shell();
+    let border = surface::control_border_color(tokens);
+    let hover_bg = surface::control_soft_hover_color(tokens);
+    let radius = if modern {
+        tokens.radii.modern_scaled(6.0, 8.0)
+    } else {
+        tokens.radii.sm
+    };
+    let mut trigger = div()
+        .id(id)
+        .h(px(if compact { 24.0 } else { 28.0 }))
+        .px(px(if compact { 8.0 } else { 10.0 }))
+        .rounded(px(radius))
+        .border_1()
+        .border_color(border)
+        .bg(surface::control_soft_fill_color(tokens))
+        .hover(move |s| s.bg(hover_bg))
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(6.0))
+        .on_mouse_down(MouseButton::Left, on_open);
+    if modern {
+        trigger = trigger.shadow(surface::modern_control_shadow(tokens));
+    }
+    let mut text = div()
+        .min_w_0()
+        .flex_1()
+        .truncate()
+        .text_size(px(if compact {
+            tokens.metrics.ui_text_2xs
+        } else {
+            tokens.metrics.ui_text_xs
+        }))
+        .text_color(if placeholder {
+            rgb(theme.text_muted)
+        } else {
+            rgb(theme.text)
+        })
+        .child(label);
+    if let Some(mono) = mono_font {
+        text = text.font_family(mono.clone());
+    }
+    trigger.child(text).child(
+        svg()
+            .path(LucideIcon::ChevronDown.path())
+            .size(px(if compact { 11.0 } else { 12.0 }))
+            .flex_none()
+            .text_color(rgb(theme.text_muted)),
+    )
+}
+
 impl SqliteWorkbenchView {
+    fn render_active_dropdown(
+        &self,
+        dropdown: &SqliteDropdown,
+        tokens: &ThemeTokens,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        use oxideterm_gpui_ui::{
+            ScrollableElement,
+            context_menu::{clamp_context_menu_position, context_menu_viewport_backdrop},
+            modal::TAURI_POPOVER_LAYER_PRIORITY,
+        };
+        let theme = tokens.ui;
+        let hover_bg = surface::control_soft_hover_color(tokens);
+        let selected_bg =
+            surface::color_with_alpha(theme.accent, if theme.is_light() { 0x16 } else { 0x24 });
+        let tab_id = self.tab_id;
+        let close_left = self.entity.clone();
+        let close_right = self.entity.clone();
+        let item_h = 28.0_f32;
+        let vertical_chrome = 10.0_f32;
+        let max_list_h = 260.0_f32;
+        let estimated_h = (dropdown.options.len() as f32 * item_h + vertical_chrome)
+            .min(max_list_h + vertical_chrome);
+        let longest_chars = dropdown
+            .options
+            .iter()
+            .map(|o| o.label.chars().count())
+            .max()
+            .unwrap_or(8);
+        let width = (longest_chars as f32 * 7.5 + 48.0)
+            .max(dropdown.min_width)
+            .clamp(120.0, 320.0);
+        let viewport = window.viewport_size();
+        let placement = clamp_context_menu_position(
+            dropdown.x,
+            dropdown.y + 4.0,
+            f32::from(viewport.width),
+            f32::from(viewport.height),
+            width,
+            estimated_h,
+            8.0,
+        );
+
+        let mut list = div()
+            .id(("sqlite-dropdown-scroll", tab_id.0))
+            .w_full()
+            .max_h(px(max_list_h))
+            .overflow_y_scrollbar()
+            .p(px(4.0))
+            .flex()
+            .flex_col()
+            .gap(px(1.0));
+
+        for (idx, opt) in dropdown.options.iter().enumerate() {
+            let pick_e = self.entity.clone();
+            let value = opt.value.clone();
+            let selected = opt.selected;
+            list = list.child(
+                div()
+                    .id(("sqlite-dropdown-opt", (tab_id.0 << 12) | idx as u64))
+                    .h(px(item_h))
+                    .px(px(8.0))
+                    .rounded(px(tokens.radii.xs))
+                    .when(selected, |el| el.bg(selected_bg))
+                    .hover(move |s| s.bg(if selected { selected_bg } else { hover_bg }))
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |_, _, _, cx| {
+                            pick_e.update(cx, |s, cx| {
+                                s.select_dropdown_option(tab_id, value.clone(), cx);
+                            });
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .truncate()
+                            .text_size(px(tokens.metrics.ui_text_xs))
+                            .font_weight(if selected {
+                                FontWeight::MEDIUM
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .text_color(if selected {
+                                rgb(theme.accent)
+                            } else {
+                                rgb(theme.text)
+                            })
+                            .child(opt.label.clone()),
+                    )
+                    .when(selected, |row| {
+                        row.child(
+                            svg()
+                                .path(LucideIcon::Check.path())
+                                .size(px(12.0))
+                                .flex_none()
+                                .text_color(rgb(theme.accent)),
+                        )
+                    }),
+            );
+        }
+
+        let popup = oxideterm_gpui_ui::modal::overlay_content_boundary(
+            popover_surface(tokens).w(px(width)).child(list),
+        );
+
+        deferred(
+            anchored()
+                .anchor(Corner::TopLeft)
+                .position(point(px(0.0), px(0.0)))
+                .position_mode(AnchoredPositionMode::Window)
+                .child(
+                    context_menu_viewport_backdrop(viewport)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |_, _, _, cx| {
+                                close_left.update(cx, |s, cx| s.close_dropdown(tab_id, cx));
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |_, _, _, cx| {
+                                close_right.update(cx, |s, cx| s.close_dropdown(tab_id, cx));
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(placement.x))
+                                .top(px(placement.y))
+                                .child(motion::popover_zoom_enter(
+                                    tokens,
+                                    ("sqlite-dropdown-anim", tab_id.0),
+                                    popup,
+                                    -4.0,
+                                    point(0.5, 0.0),
+                                )),
+                        ),
+                ),
+        )
+        .with_priority(TAURI_POPOVER_LAYER_PRIORITY + 1)
+        .into_any_element()
+    }
     fn popover(&self, panel: Div, kind: crate::state::Popover) -> Div {
         let entity = self.entity.downgrade();
         let id = self.tab_id;
@@ -508,18 +798,43 @@ impl SqliteWorkbenchView {
         let tab_id = self.tab_id;
 
         if key == "escape" && !mods.platform && !mods.control && !mods.alt {
+            let grid_first = self
+                .entity
+                .read(cx)
+                .session(tab_id)
+                .and_then(|s| s.active_tab())
+                .and_then(InnerTab::visible_grid)
+                .is_some_and(|g| {
+                    g.focus_handle(cx).contains_focused(window, cx)
+                        && (g.read(cx).is_editing() || g.read(cx).selection_info().is_some())
+                });
             let dismissed = self
                 .entity
-                .update(cx, |s, cx| s.dismiss_active_overlay(tab_id, cx));
+                .update(cx, |s, cx| s.dismiss_active_overlay(tab_id, grid_first, cx));
             if dismissed {
                 return true;
             }
             return false;
         }
 
-        if key.eq_ignore_ascii_case("f5") && !mods.platform && !mods.control && !mods.alt {
-            self.refresh_active_view(cx);
-            return true;
+        let refresh =
+            key.eq_ignore_ascii_case("f5") && !mods.platform && !mods.control && !mods.alt;
+        if refresh || (primary && !mods.alt && matches!(key, "r" | "n" | "o" | "f")) {
+            let inner = self
+                .entity
+                .read(cx)
+                .session(tab_id)
+                .and_then(|s| s.active_inner_tab);
+            if inner.is_some_and(|id| {
+                self.entity
+                    .update(cx, |s, cx| !s.flush_grid_edit(tab_id, id, cx))
+            }) {
+                return true;
+            }
+            if refresh {
+                self.refresh_active_view(cx);
+                return true;
+            }
         }
 
         // Format SQL: Alt+Shift+F inside a query tab
@@ -562,9 +877,11 @@ impl SqliteWorkbenchView {
                     let tab = s.active_tab()?;
                     match &tab.kind {
                         InnerTabKind::Query(_) => Some((tab.id, true, false)),
-                        InnerTabKind::Table(t) => {
-                            Some((tab.id, false, !t.pending_edits.is_empty()))
-                        }
+                        InnerTabKind::Table(t) => Some((
+                            tab.id,
+                            false,
+                            !t.pending_edits.is_empty() || t.data_grid.read(cx).is_editing(),
+                        )),
                         _ => None,
                     }
                 });
@@ -625,6 +942,14 @@ impl SqliteWorkbenchView {
             "f" if !mods.shift => {
                 let where_field = self.entity.read(cx).session(tab_id).and_then(|s| {
                     match &s.active_tab()?.kind {
+                        InnerTabKind::Table(t)
+                            if t.column_picker_open
+                                && t.result.as_ref().is_some_and(|page| {
+                                    page.columns.len() >= crate::session::COLUMN_SEARCH_THRESHOLD
+                                }) =>
+                        {
+                            Some(t.column_search.clone())
+                        }
                         InnerTabKind::Table(t) => Some(t.where_field.clone()),
                         _ => None,
                     }
@@ -781,6 +1106,7 @@ impl SqliteWorkbenchView {
         }) = s.active_tab()
         {
             if t.data_grid.read(cx).is_editing()
+                || (t.column_picker_open && t.column_search.focus_handle(cx).is_focused(window))
                 || t.where_field.focus_handle(cx).is_focused(window)
                 || t.filter_rules
                     .iter()
@@ -1124,12 +1450,47 @@ impl SqliteWorkbenchView {
         let tab_id = self.tab_id;
         let entity = self.entity.clone();
 
-        let left_summary = if let Some((notice, is_error)) = &session.status_notice {
+        let cell_coord = session
+            .active_tab()
+            .and_then(InnerTab::visible_grid)
+            .and_then(|grid| grid.read(cx).selection_info())
+            .map(|(focus, rows, cols)| {
+                if rows == 1 && cols == 1 {
+                    let mut label = format!("R{} · C{}", focus.row + 1, focus.col + 1);
+                    if let Some(cell) = session.selected_cell.as_ref().filter(|c| {
+                        Some(c.inner_tab_id) == session.active_inner_tab
+                            && (c.row_index, c.col_index) == (focus.row, focus.col)
+                    }) {
+                        label.push_str(&format!(
+                            " · {} ({})",
+                            cell.column_name,
+                            cell.value.type_name()
+                        ));
+                    }
+                    label
+                } else {
+                    entity
+                        .read(cx)
+                        .env
+                        .i18n
+                        .t("sqlite.grid.selected")
+                        .replace("{{count}}", &format!("{rows} × {cols}"))
+                }
+            });
+        let left_summary = if session
+            .active_tab()
+            .and_then(InnerTab::visible_grid)
+            .is_some_and(|grid| grid.read(cx).has_invalid_edit())
+        {
+            (entity.read(cx).env.i18n.t("sqlite.work.hex"), true)
+        } else if let Some((notice, is_error)) = &session.status_notice {
             (notice.clone(), *is_error)
         } else if let Some(active) = session.active_tab() {
             match &active.kind {
                 InnerTabKind::Table(table) => {
-                    if let Some(ref res) = table.result {
+                    if let Some(ref error) = table.last_error {
+                        (error.clone(), true)
+                    } else if let Some(ref res) = table.result {
                         (
                             format!("{} · {:.1} ms", table.table_name, res.duration_ms),
                             false,
@@ -1179,14 +1540,6 @@ impl SqliteWorkbenchView {
             (session.display_name.clone(), false)
         };
 
-        let cell_coord = session.selected_cell.as_ref().map(|c| {
-            format!(
-                "R{} · {} ({})",
-                c.row_index + 1,
-                c.column_name,
-                c.value.type_name()
-            )
-        });
         let can_export = session.active_tab().is_some_and(|tab| match &tab.kind {
             InnerTabKind::Table(t) => t.mode == TableViewMode::Data && t.result.is_some(),
             InnerTabKind::Query(q) => q.result.is_some(),
@@ -1251,7 +1604,9 @@ impl SqliteWorkbenchView {
                 .child(div().w(px(1.0)).h(px(11.0)).flex_none().bg(seam))
                 .child(
                     div()
-                        .flex_none()
+                        .min_w_0()
+                        .max_w(px(300.))
+                        .truncate()
                         .text_color(rgb(theme.text_muted))
                         .child(coord),
                 );
@@ -1496,6 +1851,10 @@ impl Render for SqliteWorkbenchView {
             .codegen_modal
             .as_ref()
             .map(|modal| self.render_codegen_modal(modal, &tokens, &i18n, &mono_font, cx));
+        let dropdown_overlay = session
+            .active_dropdown
+            .as_ref()
+            .map(|dd| self.render_active_dropdown(dd, &tokens, window, cx));
         let drop_entity = self.entity.clone();
         let drop_tab_id = self.tab_id;
         let tree_drawer = self.tree_motion.animate_drawer(
@@ -1786,6 +2145,14 @@ impl Render for SqliteWorkbenchView {
             .inset_0()
         });
 
+        let tab_id = self.tab_id;
+        let owner = self.entity.clone();
+        let active_grid = session.active_tab().and_then(|tab| match &tab.kind {
+            InnerTabKind::Table(t) if t.mode == TableViewMode::Data => {
+                Some((tab.id, t.data_grid.clone()))
+            }
+            _ => None,
+        });
         div()
             .relative()
             .size_full()
@@ -1793,6 +2160,18 @@ impl Render for SqliteWorkbenchView {
             .flex()
             .flex_col()
             .track_focus(&self.focus_handle)
+            .when_some(active_grid, |root, (inner, grid)| {
+                root.on_mouse_down_all(move |event, phase, _, window, cx| {
+                    if phase == DispatchPhase::Capture
+                        && !window.has_active_prompt()
+                        && grid.read(cx).editing_outside(event.position)
+                        && !owner.update(cx, |s, cx| s.flush_grid_edit(tab_id, inner, cx))
+                    {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                })
+            })
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.handle_key_down(event, window, cx) {
                     window.prevent_default();
@@ -1885,6 +2264,7 @@ impl Render for SqliteWorkbenchView {
             .when_some(compare_modal, |root, modal| root.child(modal))
             .when_some(mock_modal, |root, modal| root.child(modal))
             .when_some(codegen_modal, |root, modal| root.child(modal))
+            .when_some(dropdown_overlay, |root, dd| root.child(dd))
             .when_some(drag_capture, |root, capture| root.child(capture))
             .into_any_element()
     }

@@ -3,7 +3,9 @@
 
 use super::SqliteWorkbenchView;
 use crate::convert::foreign_key_target;
-use crate::session::{InnerTabKind, SqliteContextMenu, SqliteContextMenuTarget, SqliteTabSession};
+use crate::session::{
+    InnerTab, InnerTabKind, SqliteContextMenu, SqliteContextMenuTarget, SqliteTabSession,
+};
 use crate::state::SqliteWorkbenchEntity;
 use gpui::{prelude::*, *};
 use oxideterm_gpui_ui::{
@@ -638,15 +640,36 @@ impl SqliteWorkbenchView {
                 col,
             } => {
                 let (inner_id, is_table, row, col) = (*inner_id, *is_table, *row, *col);
+                let grid = session
+                    .active_tab()
+                    .filter(|t| t.id == inner_id)
+                    .and_then(InnerTab::visible_grid);
+                let shortcut = Some(if cfg!(target_os = "macos") {
+                    "⌘C"
+                } else {
+                    "Ctrl+C"
+                });
+                let multi = grid.filter(|g| {
+                    g.read(cx)
+                        .selection_info()
+                        .is_some_and(|(_, r, c)| r > 1 || c > 1)
+                });
+                if let Some(grid) = multi.cloned() {
+                    push_item(
+                        &mut entries,
+                        LucideIcon::Copy,
+                        i18n.t("sqlite.grid.copy_selection"),
+                        shortcut,
+                        false,
+                        false,
+                        Box::new(move |_, _, cx| grid.update(cx, |g, cx| g.copy_selection(cx))),
+                    );
+                }
                 push_item(
                     &mut entries,
                     LucideIcon::Copy,
                     i18n.t("sqlite.ctx.copy_value"),
-                    Some(if cfg!(target_os = "macos") {
-                        "⌘C"
-                    } else {
-                        "Ctrl+C"
-                    }),
+                    if multi.is_some() { None } else { shortcut },
                     false,
                     false,
                     Box::new(move |s, _, cx| {
@@ -682,14 +705,34 @@ impl SqliteWorkbenchView {
                         _ => None,
                     });
                     if let Some(tbl) = table_state {
+                        let identity = tbl
+                            .result
+                            .as_ref()
+                            .and_then(|r| r.identities.get(row))
+                            .and_then(Option::as_deref);
+                        let name = tbl.result.as_ref().and_then(|r| r.columns.get(col));
+                        let staged =
+                            identity.and_then(|key| tbl.pending_edits.update_for(key, name?));
+                        let displayed =
+                            staged.or_else(|| tbl.result.as_ref()?.rows.get(row)?.get(col));
+                        let no_value =
+                            matches!(displayed, None | Some(SqliteValue::Deferred { .. }));
+                        let filter_label = |label: String| {
+                            if staged.is_some() {
+                                i18n.t("sqlite.grid.filter_pending")
+                                    .replace("{{action}}", &label)
+                            } else {
+                                label
+                            }
+                        };
                         entries.push(MenuEntry::Separator);
                         push_item(
                             &mut entries,
                             LucideIcon::ListFilter,
-                            i18n.t("sqlite.ctx.filter_equal"),
+                            filter_label(i18n.t("sqlite.ctx.filter_equal")),
                             None,
                             false,
-                            is_busy,
+                            is_busy || no_value,
                             Box::new(move |s, _, cx| {
                                 s.filter_table_by_cell(tab_id, inner_id, row, col, false, cx)
                             }),
@@ -697,10 +740,10 @@ impl SqliteWorkbenchView {
                         push_item(
                             &mut entries,
                             LucideIcon::ListFilter,
-                            i18n.t("sqlite.ctx.filter_not_equal"),
+                            filter_label(i18n.t("sqlite.ctx.filter_not_equal")),
                             None,
                             false,
-                            is_busy,
+                            is_busy || no_value,
                             Box::new(move |s, _, cx| {
                                 s.filter_table_by_cell(tab_id, inner_id, row, col, true, cx)
                             }),
@@ -708,8 +751,8 @@ impl SqliteWorkbenchView {
 
                         // Single-column foreign key jump when cell is non-NULL
                         let fk_label = tbl.result.as_ref().and_then(|res| {
-                            let val = res.rows.get(row)?.get(col)?;
-                            if matches!(val, SqliteValue::Null) {
+                            let val = displayed?;
+                            if matches!(val, SqliteValue::Null | SqliteValue::Deferred { .. }) {
                                 return None;
                             }
                             let col_name = res.columns.get(col)?;
@@ -746,11 +789,7 @@ impl SqliteWorkbenchView {
                                     _ => false,
                                 }
                             });
-                            let has_identity = tbl
-                                .result
-                                .as_ref()
-                                .and_then(|r| r.identities.get(row))
-                                .is_some_and(Option::is_some);
+                            let has_identity = identity.is_some();
                             if can_edit_cell || has_identity {
                                 entries.push(MenuEntry::Separator);
                             }
@@ -770,28 +809,43 @@ impl SqliteWorkbenchView {
                                         }),
                                     );
                                 }
-                                push_item(
-                                    &mut entries,
-                                    LucideIcon::Minus,
-                                    i18n.t("sqlite.ctx.set_null"),
-                                    None,
-                                    false,
-                                    is_busy,
-                                    Box::new(move |s, _, cx| {
-                                        s.stage_grid_cell_null(tab_id, inner_id, row, col, cx)
-                                    }),
-                                );
+                                if !tbl.structure.as_deref().zip(name).is_some_and(
+                                    |(info, name)| {
+                                        crate::convert::column_requires_value(info, name)
+                                    },
+                                ) {
+                                    push_item(
+                                        &mut entries,
+                                        LucideIcon::Minus,
+                                        i18n.t("sqlite.ctx.set_null"),
+                                        None,
+                                        false,
+                                        is_busy,
+                                        Box::new(move |s, _, cx| {
+                                            s.stage_grid_cell_null(tab_id, inner_id, row, col, cx)
+                                        }),
+                                    );
+                                }
                             }
-                            if has_identity {
+                            if let Some(key) = identity {
+                                let deleted = tbl.pending_edits.deleted(key);
                                 push_item(
                                     &mut entries,
-                                    LucideIcon::Trash2,
-                                    i18n.t("sqlite.ctx.delete_row"),
+                                    if deleted {
+                                        LucideIcon::Undo2
+                                    } else {
+                                        LucideIcon::Trash2
+                                    },
+                                    if deleted {
+                                        i18n.t("sqlite.grid.unmark_delete")
+                                    } else {
+                                        i18n.t("sqlite.grid.mark_delete")
+                                    },
                                     None,
-                                    true,
+                                    !deleted,
                                     is_busy,
                                     Box::new(move |s, _, cx| {
-                                        s.toggle_delete_selected_row(tab_id, inner_id, cx)
+                                        s.toggle_delete_row(tab_id, inner_id, row, cx)
                                     }),
                                 );
                             }
@@ -817,6 +871,36 @@ impl SqliteWorkbenchView {
                 let Some(col_name) = col_name else {
                     return entries;
                 };
+                if let Some(grid) = session
+                    .active_tab()
+                    .filter(|t| t.id == inner_id)
+                    .and_then(InnerTab::visible_grid)
+                    .cloned()
+                {
+                    let select = grid.clone();
+                    push_item(
+                        &mut entries,
+                        LucideIcon::Table,
+                        i18n.t("sqlite.grid.select_column"),
+                        None,
+                        false,
+                        is_busy,
+                        Box::new(move |_, window, cx| {
+                            window.focus(&select.focus_handle(cx), cx);
+                            select.update(cx, |g, cx| g.select_column(col, false, cx));
+                        }),
+                    );
+                    push_item(
+                        &mut entries,
+                        LucideIcon::RotateCcw,
+                        i18n.t("sqlite.grid.reset_width"),
+                        None,
+                        false,
+                        false,
+                        Box::new(move |_, _, cx| grid.update(cx, |g, cx| g.reset_width(col, cx))),
+                    );
+                    entries.push(MenuEntry::Separator);
+                }
                 if is_table {
                     let c_asc = col_name.clone();
                     push_item(
@@ -877,7 +961,7 @@ impl SqliteWorkbenchView {
                         i18n.t("sqlite.ctx.hide_column"),
                         None,
                         false,
-                        false,
+                        session.active_tab().is_some_and(|t|matches!(&t.kind,InnerTabKind::Table(tbl) if tbl.result.as_ref().is_none_or(|r|r.columns.len()<=tbl.hidden_columns.len()+1))),
                         Box::new(move |s, _, cx| {
                             s.toggle_column_visibility(tab_id, inner_id, &c_hide, cx)
                         }),

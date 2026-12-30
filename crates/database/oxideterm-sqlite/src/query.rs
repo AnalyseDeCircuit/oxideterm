@@ -57,15 +57,15 @@ fn identity(
     table: &Arc<SqliteTableStructure>,
     version: (i64, u64),
     original: Arc<[SqliteValue]>,
-    names: &[String],
+    key_indices: Option<&[usize]>,
     id: Option<i64>,
 ) -> Option<Arc<RowIdentity>> {
     if table.is_view {
         return None;
     }
     let mut keys = Vec::new();
-    for name in &table.key_columns {
-        let value = &original[names.iter().position(|s| s == name)?];
+    for (name, &index) in table.key_columns.iter().zip(key_indices?) {
+        let value = &original[index];
         if matches!(value, SqliteValue::Null | SqliteValue::Deferred { .. }) {
             keys.clear();
             break;
@@ -98,6 +98,12 @@ fn read_result(
         .skip(offset)
         .map(|col| col.name().to_owned())
         .collect();
+    let key_indices = table.and_then(|(info, _)| {
+        info.key_columns
+            .iter()
+            .map(|name| columns.iter().position(|column| column == name))
+            .collect::<Option<Vec<_>>>()
+    });
     let column_types = metadata
         .iter()
         .skip(offset)
@@ -154,7 +160,9 @@ fn read_result(
             }
         }
         let cells: Arc<[SqliteValue]> = cells.into();
-        identities.push(table.and_then(|(t, v)| identity(t, v, cells.clone(), &columns, id)));
+        identities.push(
+            table.and_then(|(t, v)| identity(t, v, cells.clone(), key_indices.as_deref(), id)),
+        );
         rows.push(cells);
     }
     Ok(SqliteResultSet {

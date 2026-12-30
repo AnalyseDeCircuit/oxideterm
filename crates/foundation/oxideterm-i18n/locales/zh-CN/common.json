@@ -2071,6 +2071,15 @@
     },
     "grid": {
       "counts": "网格",
+      "discard_confirm": "放弃 {{count}} 项暂存更改？",
+      "mark_delete": "标记删除",
+      "unmark_delete": "取消删除",
+      "copy_selection": "复制选区",
+      "select_column": "选择整列",
+      "reset_width": "恢复默认列宽",
+      "search_columns": "搜索列名",
+      "reset_columns": "重置",
+      "filter_pending": "{{action}}（用暂存值查库）",
       "selected": "已选 {{count}} 格"
     },
     "library": {

@@ -6,6 +6,7 @@ use anyhow::{Context, Result, ensure};
 use image::{Rgba, RgbaImage};
 use serde::{Deserialize, Serialize};
 use std::{
+    borrow::Cow,
     collections::HashMap,
     f64::consts::{FRAC_PI_2, TAU},
     fmt::Write,
@@ -93,6 +94,14 @@ pub struct ChartSeriesData {
     pub total: f64,
 }
 
+fn chart_label(value: &SqliteValue) -> Cow<'_, str> {
+    match value {
+        SqliteValue::Text(s) => Cow::Borrowed(s),
+        SqliteValue::Null => Cow::Borrowed("NULL"),
+        other => Cow::Owned(other.display_raw()),
+    }
+}
+
 fn number(value: &SqliteValue) -> Option<f64> {
     let n = match value {
         SqliteValue::Integer(i) => *i as f64,
@@ -104,10 +113,20 @@ fn number(value: &SqliteValue) -> Option<f64> {
 }
 
 pub fn infer_default_chart_config(result: &SqliteResultSet) -> Option<ChartConfig> {
+    infer_chart_config_until(result, || false)
+}
+
+pub fn infer_chart_config_until(
+    result: &SqliteResultSet,
+    cancelled: impl Fn() -> bool,
+) -> Option<ChartConfig> {
     let mut text = None;
     let mut integer = None;
     let mut numeric = Vec::new();
     for i in 0..result.columns.len() {
+        if cancelled() {
+            return None;
+        }
         let value = result
             .rows
             .iter()
@@ -164,6 +183,15 @@ pub fn compute_chart_data(
     config: &ChartConfig,
     filter_dimension: Option<(&str, &str)>,
 ) -> Result<ChartSeriesData> {
+    compute_chart_data_until(result, config, filter_dimension, || false)
+}
+
+pub fn compute_chart_data_until(
+    result: &SqliteResultSet,
+    config: &ChartConfig,
+    filter_dimension: Option<(&str, &str)>,
+    cancelled: impl Fn() -> bool,
+) -> Result<ChartSeriesData> {
     use ChartAggregation::*;
     let index = |s: &str| {
         result
@@ -182,11 +210,16 @@ pub fn compute_chart_data(
     let mut points: Vec<ChartPoint> = Vec::new();
     let mut groups = HashMap::new();
     for row in &result.rows {
-        if let Some((i, value)) = filter
-            && row.get(i).context("sqlite.work.conflict")?.display_raw() != value
-        {
-            continue;
-        }
+        ensure!(!cancelled(), "sqlite.work.stopped");
+        let filtered_label = if let Some((i, value)) = filter {
+            let label = chart_label(row.get(i).context("sqlite.work.conflict")?);
+            if label != value {
+                continue;
+            }
+            (i == dimension).then_some(label)
+        } else {
+            None
+        };
         let key = row.get(dimension).context("sqlite.work.conflict")?;
         ensure!(
             !matches!(key, SqliteValue::Deferred { .. }),
@@ -200,11 +233,15 @@ pub fn compute_chart_data(
         } else {
             1.
         };
-        let label = key.display_raw();
-        let i = *groups.entry(label.clone()).or_insert_with(|| {
+        let label = filtered_label.unwrap_or_else(|| chart_label(key));
+        let i = *groups.entry(label).or_insert_with_key(|label| {
             points.push(ChartPoint {
-                label,
-                x_numeric: number(key),
+                label: label.to_string(),
+                x_numeric: if measure == Some(dimension) {
+                    Some(v)
+                } else {
+                    number(key)
+                },
                 value: v,
                 count: 0,
             });

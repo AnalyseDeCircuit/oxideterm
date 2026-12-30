@@ -2071,6 +2071,15 @@
     },
     "grid": {
       "counts": "Grid",
+      "discard_confirm": "Buang perubahan tertunda ({{count}})?",
+      "mark_delete": "Tandai untuk dihapus",
+      "unmark_delete": "Batalkan tanda hapus",
+      "copy_selection": "Salin pilihan",
+      "select_column": "Pilih kolom",
+      "reset_width": "Atur ulang lebar kolom",
+      "search_columns": "Cari kolom",
+      "reset_columns": "Atur ulang",
+      "filter_pending": "{{action}} (cari di basis data dengan nilai tertunda)",
       "selected": "{{count}} selected"
     },
     "library": {

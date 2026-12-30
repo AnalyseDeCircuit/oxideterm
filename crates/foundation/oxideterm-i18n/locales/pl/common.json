@@ -2109,6 +2109,15 @@
     },
     "grid": {
       "counts": "Grid",
+      "discard_confirm": "Odrzucić oczekujące zmiany ({{count}})?",
+      "mark_delete": "Oznacz do usunięcia",
+      "unmark_delete": "Cofnij oznaczenie",
+      "copy_selection": "Kopiuj zaznaczenie",
+      "select_column": "Zaznacz kolumnę",
+      "reset_width": "Przywróć szerokość kolumny",
+      "search_columns": "Szukaj kolumn",
+      "reset_columns": "Resetuj",
+      "filter_pending": "{{action}} (szukaj w bazie według oczekującej wartości)",
       "selected": "{{count}} selected"
     },
     "library": {

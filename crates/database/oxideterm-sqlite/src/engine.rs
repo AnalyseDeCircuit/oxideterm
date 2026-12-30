@@ -14,6 +14,8 @@ use std::{cell::RefCell, sync::Arc};
 #[derive(Default)]
 struct MetadataCache {
     version: i64,
+    schema: Option<Arc<SqliteSchemaOverview>>,
+    stats: Option<((i64, u64), Vec<crate::TableStorageStat>)>,
     catalog: Option<SchemaIndex>,
     structures: HashMap<String, Arc<SqliteTableStructure>>,
     count: Option<(String, (i64, u64), u64)>,
@@ -389,7 +391,106 @@ impl SqliteDatabase {
         Ok(count)
     }
 
-    pub fn table_structure(&self, name: &str) -> Result<Arc<SqliteTableStructure>> {
+    // Compute the exact totals in a single snapshot. A diagnostics refresh
+    // doesn't need column defaults, FK details or every index's DDL.
+    pub(crate) fn diagnostic_stats(
+        &self,
+        tables: &[SqliteObjectEntry],
+        cacheable: bool,
+    ) -> Result<Vec<crate::TableStorageStat>> {
+        self.sync_schema_version()?;
+        let version = self.data_version()?;
+        if cacheable
+            && let Some((stamp, stats)) = &self.cache.borrow().stats
+            && *stamp == version
+        {
+            return Ok(stats.clone());
+        }
+        let mut metadata = HashMap::new();
+        let mut stmt = self.conn.prepare(
+            "SELECT p.name, p.ncol, CASE WHEN p.type = 'table' THEN \
+             (SELECT count(*) FROM pragma_index_list(p.name, 'main')) ELSE 0 END, p.type \
+             FROM pragma_table_list AS p WHERE p.schema = 'main'",
+        )?;
+        let mut has_virtual = false;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            has_virtual |= row.get_ref(3)?.as_str()? == "virtual";
+            metadata.insert(
+                row.get::<_, String>(0)?,
+                (row.get::<_, usize>(1)?, row.get::<_, usize>(2)?),
+            );
+        }
+        let mut stats = Vec::with_capacity(tables.len());
+        for chunk in tables.chunks(32) {
+            anyhow::ensure!(
+                !self.cancel.load(std::sync::atomic::Ordering::Acquire),
+                "sqlite.work.stopped"
+            );
+            let sql = chunk
+                .iter()
+                .map(|t| {
+                    format!(
+                        "(SELECT count(*) FROM {})",
+                        crate::query::qualified(&t.name)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            let mut counts = self.conn.prepare(&format!("SELECT {sql}"))?;
+            let mut rows = counts.query([])?;
+            let row = rows.next()?.context("sqlite.work.conflict")?;
+            for (i, entry) in chunk.iter().enumerate() {
+                let &(column_count, index_count) =
+                    metadata.get(&entry.name).context("sqlite.work.conflict")?;
+                stats.push(crate::TableStorageStat {
+                    name: entry.name.clone(),
+                    row_count: row.get(i)?,
+                    column_count,
+                    index_count,
+                });
+            }
+        }
+        // A virtual table may reflect data outside this database's version counter.
+        if cacheable && !has_virtual {
+            self.cache.borrow_mut().stats = Some((version, stats.clone()));
+        }
+        Ok(stats)
+    }
+
+    pub fn schema_snapshot(&self) -> Result<Arc<SqliteSchemaOverview>> {
+        let tx = self
+            .conn
+            .is_autocommit()
+            .then(|| self.conn.unchecked_transaction())
+            .transpose()?;
+        self.sync_schema_version()?;
+        if tx.is_some()
+            && let Some(schema) = &self.cache.borrow().schema
+        {
+            return Ok(schema.clone());
+        }
+        let mut catalog = self.load_catalog()?;
+        for entry in catalog.tables.iter_mut().chain(&mut catalog.views) {
+            let info = self.cache.borrow().structures.get(&entry.name).cloned();
+            entry.columns = if let Some(info) = info {
+                let mut columns = info.columns.clone();
+                for col in &mut columns {
+                    col.foreign_key = None;
+                }
+                columns
+            } else {
+                self.load_columns(&entry.name, &[])?
+            };
+        }
+        let schema = Arc::new(catalog);
+        if let Some(tx) = tx {
+            tx.commit()?;
+            self.cache.borrow_mut().schema = Some(schema.clone());
+        }
+        Ok(schema)
+    }
+    fn sync_schema_version(&self) -> Result<i64> {
         let schema_version = self
             .conn
             .query_row("PRAGMA main.schema_version", [], |r| r.get::<_, i64>(0))?;
@@ -401,6 +502,13 @@ impl SqliteDatabase {
                     ..Default::default()
                 };
             }
+        }
+        Ok(schema_version)
+    }
+    pub fn table_structure(&self, name: &str) -> Result<Arc<SqliteTableStructure>> {
+        let schema_version = self.sync_schema_version()?;
+        {
+            let cache = self.cache.borrow();
             if let Some(found) = cache.structures.get(name) {
                 return Ok(found.clone());
             }

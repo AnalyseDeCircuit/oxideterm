@@ -224,7 +224,9 @@ fn hidden_columns_keep_snapshot_coordinates_across_scrolling_and_reordering() {
         state.selected_columns(state.select_all_visible().unwrap()),
         &[0, 2]
     );
-    assert_eq!(state.selection.unwrap().focus, coord(1, 2));
+    let remaining = state.selection.unwrap();
+    assert_eq!(remaining.focus, coord(1, 0));
+    assert_eq!(state.selected_columns(remaining), &[0]);
     assert_eq!(state.move_focus(coord(0, 0), 1, 1), Some(coord(1, 2)));
     assert_eq!(state.move_focus(coord(1, 2), 0, -1), Some(coord(1, 0)));
     assert_eq!(state.column_x_offset(2), Some(80.));

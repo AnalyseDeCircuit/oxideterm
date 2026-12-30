@@ -2071,6 +2071,15 @@
     },
     "grid": {
       "counts": "Grid",
+      "discard_confirm": "Bekleyen değişiklikler ({{count}}) silinsin mi?",
+      "mark_delete": "Silmek için işaretle",
+      "unmark_delete": "Silme işaretini kaldır",
+      "copy_selection": "Seçimi kopyala",
+      "select_column": "Sütunu seç",
+      "reset_width": "Sütun genişliğini sıfırla",
+      "search_columns": "Sütun ara",
+      "reset_columns": "Sıfırla",
+      "filter_pending": "{{action}} (veritabanında bekleyen değerle ara)",
       "selected": "{{count}} selected"
     },
     "library": {

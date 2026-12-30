@@ -58,6 +58,31 @@ impl SqliteValue {
         }
     }
 
+    /// Classify the parsed value at the same time as pretty-printing it.
+    /// JSON scalars are still displayed as TEXT in the type badge.
+    pub fn pretty_with_type(&self) -> (String, &'static str) {
+        let Self::Text(text) = self else {
+            return (self.display_raw(), self.type_name());
+        };
+        let trimmed = text.trim();
+        if matches!(
+            trimmed.as_bytes().first(),
+            Some(b'{' | b'[' | b'"' | b'-' | b'0'..=b'9' | b'n' | b'f' | b't')
+        ) && let Ok(parsed) = serde_json::from_str::<serde_json::Value>(trimmed)
+        {
+            let kind = if parsed.is_array() || parsed.is_object() {
+                "JSON"
+            } else {
+                "TEXT"
+            };
+            return (
+                serde_json::to_string_pretty(&parsed).unwrap_or_else(|_| text.clone()),
+                kind,
+            );
+        }
+        (text.clone(), "TEXT")
+    }
+
     pub fn display_raw(&self) -> String {
         match self {
             Self::Null => "NULL".to_string(),
@@ -122,6 +147,48 @@ pub(crate) fn blob_literal(bytes: &[u8]) -> String {
     out
 }
 
+// Validate through deserialize_any rather than building a JSON tree. Unlike
+// skipping raw tokens this retains number, escape and recursion validation.
+struct JsonCheck;
+impl<'a> serde::de::Visitor<'a> for JsonCheck {
+    type Value = Self;
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a JSON value")
+    }
+    fn visit_unit<E>(self) -> Result<Self, E> {
+        Ok(self)
+    }
+    fn visit_bool<E>(self, _: bool) -> Result<Self, E> {
+        Ok(self)
+    }
+    fn visit_i64<E>(self, _: i64) -> Result<Self, E> {
+        Ok(self)
+    }
+    fn visit_u64<E>(self, _: u64) -> Result<Self, E> {
+        Ok(self)
+    }
+    fn visit_f64<E>(self, _: f64) -> Result<Self, E> {
+        Ok(self)
+    }
+    fn visit_str<E>(self, _: &str) -> Result<Self, E> {
+        Ok(self)
+    }
+    fn visit_seq<S: serde::de::SeqAccess<'a>>(self, mut seq: S) -> Result<Self, S::Error> {
+        while seq.next_element::<JsonCheck>()?.is_some() {}
+        Ok(self)
+    }
+    fn visit_map<M: serde::de::MapAccess<'a>>(self, mut map: M) -> Result<Self, M::Error> {
+        while map.next_entry::<JsonCheck, JsonCheck>()?.is_some() {}
+        Ok(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for JsonCheck {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        d.deserialize_any(JsonCheck)
+    }
+}
+
 pub fn looks_like_json(text: &str) -> bool {
     let trimmed = text.trim();
     if trimmed.len() < 2 {
@@ -129,16 +196,11 @@ pub fn looks_like_json(text: &str) -> bool {
     }
     let starts_json = (trimmed.starts_with('{') && trimmed.ends_with('}'))
         || (trimmed.starts_with('[') && trimmed.ends_with(']'));
-    starts_json && serde_json::from_str::<serde_json::Value>(trimmed).is_ok()
+    starts_json && serde_json::from_str::<JsonCheck>(trimmed).is_ok()
 }
 
 pub fn format_value_pretty_json(value: &SqliteValue) -> String {
-    match value {
-        SqliteValue::Text(text) => serde_json::from_str::<serde_json::Value>(text.trim())
-            .and_then(|parsed| serde_json::to_string_pretty(&parsed))
-            .unwrap_or_else(|_| text.clone()),
-        other => other.display_raw(),
-    }
+    value.pretty_with_type().0
 }
 
 pub fn format_value_hex(value: &SqliteValue) -> String {

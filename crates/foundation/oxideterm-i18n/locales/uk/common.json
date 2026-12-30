@@ -2109,6 +2109,15 @@
     },
     "grid": {
       "counts": "Grid",
+      "discard_confirm": "Скасувати відкладені зміни ({{count}})?",
+      "mark_delete": "Позначити для видалення",
+      "unmark_delete": "Зняти позначку видалення",
+      "copy_selection": "Копіювати виділення",
+      "select_column": "Виділити стовпець",
+      "reset_width": "Скинути ширину стовпця",
+      "search_columns": "Пошук стовпців",
+      "reset_columns": "Скинути",
+      "filter_pending": "{{action}} (пошук у БД за незбереженим значенням)",
       "selected": "{{count}} selected"
     },
     "library": {

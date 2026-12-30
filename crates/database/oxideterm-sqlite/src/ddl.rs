@@ -544,20 +544,13 @@ pub fn build_alter_table_rebuild_sql(
 impl SqliteDatabase {
     pub fn load_diagnostics(&self) -> Result<SqliteDiagnostics> {
         let conn = self.conn();
+        let tx = conn
+            .is_autocommit()
+            .then(|| conn.unchecked_transaction())
+            .transpose()?;
         let catalog = self.load_catalog()?;
-        let mut table_stats = Vec::with_capacity(catalog.tables.len());
-        for entry in catalog.tables {
-            ensure!(!self.cancel.load(Ordering::Acquire), "sqlite.work.stopped");
-            let info = self.table_structure(&entry.name)?;
-            let sql = format!("SELECT count(*) FROM {}", qualified(&entry.name));
-            table_stats.push(TableStorageStat {
-                name: entry.name,
-                row_count: conn.query_row(&sql, [], |r| r.get(0))?,
-                index_count: info.indexes.len(),
-                column_count: info.columns.len(),
-            });
-        }
-        Ok(SqliteDiagnostics {
+        let table_stats = self.diagnostic_stats(&catalog.tables, tx.is_some())?;
+        let diagnostics = SqliteDiagnostics {
             pragma: self.pragma_info()?,
             freelist_count: conn.pragma_query_value(None, "freelist_count", |r| r.get(0))?,
             cache_size: conn.pragma_query_value(None, "cache_size", |r| r.get(0))?,
@@ -568,7 +561,11 @@ impl SqliteDatabase {
             total_indexes: catalog.indexes.len(),
             total_triggers: catalog.triggers.len(),
             table_stats,
-        })
+        };
+        if let Some(tx) = tx {
+            tx.commit()?;
+        }
+        Ok(diagnostics)
     }
 
     pub fn wal_checkpoint(&mut self) -> Result<(i64, i64, i64)> {
