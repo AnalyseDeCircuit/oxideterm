@@ -193,7 +193,8 @@
       "help": "Aide et À propos",
       "keybindings": "Raccourcis clavier",
       "graphics": "Graphiques",
-      "network": "Réseau & accès"
+      "network": "Réseau & accès",
+      "themes": "Thèmes"
     },
     "vault": {
       "title": "Coffre d’identifiants",
@@ -1049,7 +1050,12 @@
       "session_log_size_limit_policy": "Lorsque la taille maximale est atteinte",
       "session_log_size_limit_policy_hint": "Arrêter la journalisation ou basculer automatiquement vers un nouveau fichier .log numéroté lorsque la limite est atteinte.",
       "session_log_size_limit_policy_stop": "Arrêter la journalisation",
-      "session_log_size_limit_policy_rotate": "Scinder dans un nouveau fichier"
+      "session_log_size_limit_policy_rotate": "Scinder dans un nouveau fichier",
+      "font_custom": "Pile de polices personnalisée...",
+      "font_group_builtin": "Intégrées",
+      "font_group_system": "Polices système",
+      "font_search_placeholder": "Rechercher des polices...",
+      "font_no_matches": "Aucune police correspondante"
     },
     "appearance": {
       "mode": "Mode d’apparence",
@@ -2808,6 +2814,13 @@
       "testing": "Test en cours...",
       "test_success": "Connecté en {{elapsed}} ms",
       "test_error": "Échec du test : {{error}}"
+    },
+    "themes": {
+      "title": "Thèmes",
+      "description": "Parcourez, prévisualisez et personnalisez les thèmes de l’application et du terminal.",
+      "filter_all": "Tous",
+      "match_app": "Suivre l’app",
+      "empty_custom": "Aucun thème personnalisé pour le moment."
     }
   },
   "terminal": {

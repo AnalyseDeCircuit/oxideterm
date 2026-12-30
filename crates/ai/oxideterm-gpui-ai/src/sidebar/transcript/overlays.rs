@@ -179,40 +179,49 @@ impl AiAssistantSidebarView {
         } else {
             let owner = cx.entity();
             list = list.child(
-                oxideterm_gpui_ui::virtual_list::tauri_virtual_uniform_list(
-                    "ai-conversation-rows",
-                    count,
-                    self.conversation_scroll.clone(),
-                    TauriVirtualListSpec::new(px(AI_CONVERSATION_ROW_HEIGHT), 2),
-                    move |range, _, app| {
-                        owner.update(app, |view, cx| {
-                            range
-                                .filter_map(|i| {
-                                    let state = view.state.read(cx).conversation_state();
-                                    let c = state.conversations.get(*order.get(i)?)?;
-                                    let row = AiConversationListRow {
-                                        archived: c.archived,
-                                        id: Arc::from(c.id.as_str()),
-                                        title: c.title.clone(),
-                                        cli_origin: c.origin == "cli",
-                                        turn_count: c.turn_count,
-                                        updated_at_ms: c.updated_at_ms,
-                                        active: state.active_conversation_id.as_ref()
-                                            == Some(&c.id),
-                                    };
-                                    Some(view.render_ai_conversation_item(
-                                        row,
-                                        i + 1 == count && !loading && !failed && !has_more,
-                                        cx,
-                                    ))
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(
+                        oxideterm_gpui_ui::virtual_list::tauri_virtual_uniform_list(
+                            "ai-conversation-rows",
+                            count,
+                            self.conversation_scroll.clone(),
+                            TauriVirtualListSpec::new(px(AI_CONVERSATION_ROW_HEIGHT), 2),
+                            move |range, _, app| {
+                                owner.update(app, |view, cx| {
+                                    range
+                                        .filter_map(|i| {
+                                            let state = view.state.read(cx).conversation_state();
+                                            let c = state.conversations.get(*order.get(i)?)?;
+                                            let row = AiConversationListRow {
+                                                archived: c.archived,
+                                                id: Arc::from(c.id.as_str()),
+                                                title: c.title.clone(),
+                                                cli_origin: c.origin == "cli",
+                                                turn_count: c.turn_count,
+                                                updated_at_ms: c.updated_at_ms,
+                                                active: state.active_conversation_id.as_ref()
+                                                    == Some(&c.id),
+                                            };
+                                            Some(view.render_ai_conversation_item(
+                                                row,
+                                                i + 1 == count && !loading && !failed && !has_more,
+                                                cx,
+                                            ))
+                                        })
+                                        .collect::<Vec<_>>()
                                 })
-                                .collect::<Vec<_>>()
-                        })
-                    },
-                )
-                .flex_1()
-                .min_h_0()
-                .w_full(),
+                            },
+                        )
+                        .size_full(),
+                    )
+                    .child(oxideterm_gpui_ui::scroll::vertical_scrollbar_layer(
+                        "ai-conversation-dropdown-scrollbar",
+                        &scroll_handle,
+                    )),
             );
         }
         if loading || failed || has_more {
@@ -270,10 +279,6 @@ impl AiAssistantSidebarView {
             // owner; setting overflow-hidden on the scroll owner disables it.
             .overflow_hidden()
             .child(list)
-            .child(oxideterm_gpui_ui::scroll::vertical_scrollbar_layer(
-                "ai-conversation-dropdown-scrollbar",
-                &scroll_handle,
-            ))
             .into_any_element()
     }
 

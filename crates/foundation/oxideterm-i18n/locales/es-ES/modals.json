@@ -666,7 +666,10 @@
       "container_port_forward_start": "Reenviar",
       "container_port_forward_stop": "Detener",
       "container_port_forward_failed": "Error al reenviar el puerto del pod",
-      "container_active_port_forwards": "Reenvíos de puertos activos"
+      "container_active_port_forwards": "Reenvíos de puertos activos",
+      "remote_desktop_default_resolution": "Resolución predeterminada",
+      "remote_desktop_default_resolution_auto": "Automática (ventana)",
+      "remote_desktop_default_resolution_multimon_hint": "Se ignora al usar todas las pantallas locales."
     },
     "managed_key": {
       "selector": {

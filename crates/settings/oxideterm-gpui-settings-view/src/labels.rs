@@ -111,16 +111,30 @@ pub fn ide_agent_label(mode: IdeAgentMode, i18n: &I18n) -> String {
     }
 }
 
-pub fn font_family_label(family: FontFamily) -> String {
+pub fn font_family_label(family: FontFamily, i18n: &I18n) -> String {
     match family {
-        FontFamily::Jetbrains => "JetBrains Mono NF (Subset) ✓".to_string(),
-        FontFamily::Meslo => "MesloLGM NF (Subset) ✓".to_string(),
-        FontFamily::Maple => "Maple Mono NF CN (Subset) ✓".to_string(),
+        FontFamily::Jetbrains => "JetBrains Mono NF (Subset)".to_string(),
+        FontFamily::Meslo => "MesloLGM NF".to_string(),
+        FontFamily::Maple => "Maple Mono NF CN (Subset)".to_string(),
         FontFamily::Cascadia => "Cascadia Code".to_string(),
         FontFamily::Consolas => "Consolas".to_string(),
         FontFamily::Menlo => "Menlo".to_string(),
-        FontFamily::Custom => "Custom...".to_string(),
+        FontFamily::Custom => i18n.t("settings_view.terminal.font_custom"),
     }
+}
+
+pub fn font_family_display_label(
+    family: FontFamily,
+    custom_font_family: &str,
+    i18n: &I18n,
+) -> String {
+    if family == FontFamily::Custom {
+        let trimmed = custom_font_family.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    font_family_label(family, i18n)
 }
 
 pub fn terminal_cjk_font_label(family: &str, i18n: &I18n) -> String {
@@ -128,7 +142,7 @@ pub fn terminal_cjk_font_label(family: &str, i18n: &I18n) -> String {
     if family.is_empty() {
         i18n.t("settings_view.terminal.cjk_font_auto")
     } else if family == oxideterm_settings::MAPLE_MONO_SUBSET_FAMILY {
-        "Maple Mono NF CN (Subset) ✓".to_string()
+        "Maple Mono NF CN (Subset)".to_string()
     } else {
         family.to_string()
     }

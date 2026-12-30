@@ -15,6 +15,8 @@ use oxideterm_settings::{
 use oxideterm_theme::ThemeTokens;
 use std::rc::Rc;
 
+mod fonts;
+pub use fonts::FontSearchState;
 mod network;
 
 #[cfg(not(target_family = "wasm"))]
@@ -86,6 +88,8 @@ pub trait CoreSelectOwner: Sized + 'static {
     fn set_custom_cjk(&mut self, ide: bool, custom: bool);
     fn duplicate_id(&self) -> Option<&str>;
     fn duplicate(&mut self, id: &str, cx: &mut gpui::Context<Self>);
+    fn font_search_field(&self) -> gpui::Entity<oxideterm_gpui_editor::line_edit::LineField>;
+    fn clear_font_search(&mut self, cx: &mut gpui::Context<Self>);
 }
 
 pub struct CoreSelectMenu<'a, S> {
@@ -178,7 +182,10 @@ impl<S: CoreSelectOwner> CoreSelectMenu<'_, S> {
                 }
                 Some(popup)
             }
-            (SettingsTab::Appearance, SettingsSelect::CustomThemeDuplicate) => {
+            (
+                SettingsTab::Themes | SettingsTab::Appearance,
+                SettingsSelect::CustomThemeDuplicate,
+            ) => {
                 let mut popup = select_panel_overlay_popup_with_max_height(
                     &self.tokens,
                     width,
@@ -334,170 +341,16 @@ impl<S: CoreSelectOwner> CoreSelectMenu<'_, S> {
                 Some(popup)
             }
             (SettingsTab::Ide, SettingsSelect::IdeFontFamily) => {
-                let mut popup = select_overlay_popup(&self.tokens, width);
-                for family in
-                    std::iter::once(None).chain(font_family_options().iter().copied().map(Some))
-                {
-                    popup = popup.child(select_option_action(
-                        select_option(
-                            &self.tokens,
-                            family.map(font_family_label).unwrap_or_else(|| {
-                                self.i18n.t("settings_view.ide.follow_terminal")
-                            }),
-                            family == settings.ide.font_family,
-                        ),
-                        false,
-                        false,
-                        self.action(move |this, _event, _window, cx| {
-                            this.send(SelectMenuRequest::Close, _window, cx);
-                            this.send(
-                                SelectMenuRequest::Edit(Box::new(move |settings| {
-                                    settings.ide.font_family = family
-                                })),
-                                _window,
-                                cx,
-                            );
-                            cx.stop_propagation();
-                        }),
-                    ));
-                }
-                Some(popup)
+                Some(self.render_font_family_menu(open_select, true, width, cx))
             }
             (SettingsTab::Ide, SettingsSelect::IdeCjkFontFamily) => {
-                let mut popup = select_overlay_popup(&self.tokens, width);
-                let current_family = settings.ide.cjk_font_family.as_deref().map(str::trim);
-                let custom = self.owner.read(cx).custom_cjk(true)
-                    || current_family.is_some_and(cjk_font_is_custom);
-                for family in std::iter::once(None)
-                    .chain(terminal_cjk_font_options().iter().copied().map(Some))
-                {
-                    popup = popup.child(select_option_action(
-                        select_option(
-                            &self.tokens,
-                            family
-                                .map(|family| terminal_cjk_font_label(family, &self.i18n))
-                                .unwrap_or_else(|| {
-                                    self.i18n.t("settings_view.ide.follow_terminal")
-                                }),
-                            !custom && family == current_family,
-                        ),
-                        false,
-                        false,
-                        self.action(move |this, _event, _window, cx| {
-                            this.send(SelectMenuRequest::Close, _window, cx);
-                            this.owner.update(cx, |state, _| {
-                                state.set_custom_cjk(true, false);
-                            });
-                            this.send(
-                                SelectMenuRequest::Edit(Box::new(move |settings| {
-                                    settings.ide.cjk_font_family = family.map(str::to_string)
-                                })),
-                                _window,
-                                cx,
-                            );
-                            cx.stop_propagation();
-                        }),
-                    ));
-                }
-                popup = popup.child(select_option_action(
-                    select_option(
-                        &self.tokens,
-                        self.i18n.t("settings_view.terminal.cjk_font_custom"),
-                        custom,
-                    ),
-                    false,
-                    false,
-                    self.action(|this, _, window, cx| {
-                        this.owner.update(cx, |state, _| {
-                            state.set_custom_cjk(true, true);
-                        });
-                        this.send(
-                            SelectMenuRequest::Focus(SettingsInput::IdeCjkFontFamily),
-                            window,
-                            cx,
-                        );
-                        cx.stop_propagation();
-                    }),
-                ));
-                Some(popup)
+                Some(self.render_cjk_font_menu(open_select, true, width, cx))
             }
             (SettingsTab::Terminal, SettingsSelect::TerminalFontFamily) => {
-                let mut popup = select_overlay_popup(&self.tokens, width);
-                for &family in font_family_options() {
-                    popup = popup.child(select_option_action(
-                        select_option(
-                            &self.tokens,
-                            font_family_label(family),
-                            family == settings.terminal.font_family,
-                        ),
-                        false,
-                        false,
-                        self.action(move |this, _event, _window, cx| {
-                            this.send(SelectMenuRequest::Close, _window, cx);
-                            this.send(
-                                SelectMenuRequest::Edit(Box::new(move |settings| {
-                                    settings.terminal.font_family = family
-                                })),
-                                _window,
-                                cx,
-                            );
-                            cx.stop_propagation();
-                        }),
-                    ));
-                }
-                Some(popup)
+                Some(self.render_font_family_menu(open_select, false, width, cx))
             }
             (SettingsTab::Terminal, SettingsSelect::TerminalCjkFontFamily) => {
-                let mut popup = select_overlay_popup(&self.tokens, width);
-                let current_family = settings.terminal.cjk_font_family.trim();
-                let custom =
-                    self.owner.read(cx).custom_cjk(false) || cjk_font_is_custom(current_family);
-                for &family in terminal_cjk_font_options() {
-                    popup = popup.child(select_option_action(
-                        select_option(
-                            &self.tokens,
-                            terminal_cjk_font_label(family, &self.i18n),
-                            !custom && family == current_family,
-                        ),
-                        false,
-                        false,
-                        self.action(move |this, _event, _window, cx| {
-                            this.send(SelectMenuRequest::Close, _window, cx);
-                            this.owner.update(cx, |state, _| {
-                                state.set_custom_cjk(false, false);
-                            });
-                            this.send(
-                                SelectMenuRequest::Edit(Box::new(move |settings| {
-                                    settings.terminal.cjk_font_family = family.to_string()
-                                })),
-                                _window,
-                                cx,
-                            );
-                            cx.stop_propagation();
-                        }),
-                    ));
-                }
-                popup = popup.child(select_option_action(
-                    select_option(
-                        &self.tokens,
-                        self.i18n.t("settings_view.terminal.cjk_font_custom"),
-                        custom,
-                    ),
-                    false,
-                    false,
-                    self.action(|this, _, window, cx| {
-                        this.owner.update(cx, |state, _| {
-                            state.set_custom_cjk(false, true);
-                        });
-                        this.send(
-                            SelectMenuRequest::Focus(SettingsInput::TerminalCjkFontFamily),
-                            window,
-                            cx,
-                        );
-                        cx.stop_propagation();
-                    }),
-                ));
-                Some(popup)
+                Some(self.render_cjk_font_menu(open_select, false, width, cx))
             }
             (SettingsTab::Terminal, SettingsSelect::TerminalEncoding) => {
                 let mut popup = select_overlay_popup(&self.tokens, width);

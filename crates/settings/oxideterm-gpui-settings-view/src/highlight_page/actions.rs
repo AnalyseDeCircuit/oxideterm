@@ -36,6 +36,7 @@ pub enum HighlightEdit {
     AddSemanticRule,
     DeleteSemanticRule(usize),
     ToggleSemanticRule(usize),
+    SemanticColor(usize, String),
     Priority(usize, i16),
 }
 
@@ -85,6 +86,13 @@ impl HighlightEdit {
                 let _ = edit_custom_semantic_scheme(settings, |scheme| {
                     if let Some(rule) = scheme.rules.get_mut(index) {
                         rule.enabled = !rule.enabled;
+                    }
+                });
+            }
+            Self::SemanticColor(index, hex) => {
+                let _ = edit_custom_semantic_scheme(settings, |scheme| {
+                    if let Some(&class) = oxideterm_settings_model::SEMANTIC_CLASSES.get(index) {
+                        scheme.colors.insert(class, hex);
                     }
                 });
             }
@@ -257,6 +265,18 @@ impl SettingsWorkspaceEntity {
                 }
                 HighlightEdit::Remove(index)
             }
+            SetColor(input, hex) => match input {
+                crate::SettingsInput::HighlightForeground(index) => {
+                    HighlightEdit::Rule(index, Box::new(move |rule| rule.foreground = Some(hex)))
+                }
+                crate::SettingsInput::HighlightBackground(index) => {
+                    HighlightEdit::Rule(index, Box::new(move |rule| rule.background = Some(hex)))
+                }
+                crate::SettingsInput::SemanticSchemeColor(index) => {
+                    HighlightEdit::SemanticColor(index, hex)
+                }
+                _ => return HighlightOutcome::None,
+            },
         };
         HighlightOutcome::Edit(edit)
     }

@@ -3528,6 +3528,7 @@ impl ConnectionFormView {
     ) -> AnyElement {
         let swatch = parse_rgb24_hex(value).unwrap_or(TAURI_EDIT_COLOR_FALLBACK);
         let can_clear = !value.is_empty() || self.mixed(field.batch_key(), cx);
+        let picker_owner = cx.weak_entity();
         form_field(
             &self.tokens,
             label,
@@ -3535,14 +3536,31 @@ impl ConnectionFormView {
                 .flex()
                 .items_center()
                 .gap_3()
-                .child(
-                    div()
-                        .size(px(self.tokens.metrics.form_input_height))
-                        .rounded(px(self.tokens.radii.md))
-                        .border_1()
-                        .border_color(rgb(self.tokens.ui.border))
-                        .bg(rgb(swatch)),
-                )
+                .child(oxideterm_gpui_ui::color_picker_swatch(
+                    SharedString::from(format!("connection-color-picker-{}", field.batch_key())),
+                    &self.tokens,
+                    swatch,
+                    self.tokens.metrics.form_input_height,
+                    self.tokens.radii.md,
+                    move |hex, _window, cx| {
+                        let _ = picker_owner.update(cx, |this, cx| {
+                            this.update_connection_form_state(cx, |state| {
+                                if let Some(form) = state.form.as_mut() {
+                                    form.assign(field.batch_key());
+                                    match field {
+                                        NewConnectionField::Color => form.color = hex,
+                                        NewConnectionField::IconBackgroundColor => {
+                                            form.icon_background_color = hex
+                                        }
+                                        _ => {}
+                                    }
+                                    form.error = None;
+                                }
+                            });
+                            cx.notify();
+                        });
+                    },
+                ))
                 .child(div().flex_1().child(self.render_connection_input(
                     value,
                     TAURI_EDIT_COLOR_FALLBACK_TEXT.to_string(),
@@ -5387,6 +5405,146 @@ impl ConnectionFormView {
                 capabilities,
                 cx,
             ))
+            .child({
+                    let modern = self.tokens.is_modern_shell();
+                    let theme = self.tokens.ui;
+                    let (selected, use_all_monitors) = self
+                        .connection_form_state(cx)
+                        .form
+                        .as_ref()
+                        .map(|form| {
+                            (
+                                form.remote_desktop_session_options.display.default_resolution,
+                                form.remote_desktop_session_options.display.use_all_monitors,
+                            )
+                        })
+                        .unwrap_or((None, false));
+                    let mixed = self.mixed(NewConnectionForm::DEFAULT_RESOLUTION, cx);
+                    let chip_radius = if modern {
+                        self.tokens.radii.modern_row()
+                    } else {
+                        self.tokens.radii.md
+                    };
+                    let idle_border = if modern {
+                        oxideterm_gpui_ui::control_border_color(&self.tokens)
+                    } else {
+                        rgb(theme.border)
+                    };
+                    let idle_bg = if modern {
+                        oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
+                    } else {
+                        rgb(theme.bg_secondary)
+                    };
+                    let hover_bg = if modern {
+                        oxideterm_gpui_ui::control_soft_hover_color(&self.tokens)
+                    } else {
+                        rgb(theme.bg_hover)
+                    };
+                    let active_border = if modern {
+                        rgba((theme.accent << 8) | 0x66)
+                    } else {
+                        rgb(theme.accent)
+                    };
+                    let active_bg = rgba(
+                        (theme.accent << 8)
+                            | if modern && !theme.is_light() {
+                                0x26
+                            } else {
+                                0x1a
+                            },
+                    );
+                    let choices: Vec<(Option<oxideterm_remote_desktop::RemoteDesktopSize>, String)> =
+                        std::iter::once((
+                            None,
+                            self.i18n
+                                .t("modals.new_connection.remote_desktop_default_resolution_auto"),
+                        ))
+                        .chain(
+                            oxideterm_remote_desktop::REMOTE_DESKTOP_COMMON_RESOLUTIONS
+                                .into_iter()
+                                .map(|size| (Some(size), format!("{} × {}", size.width, size.height))),
+                        )
+                        .collect();
+
+                    let mut options = div()
+                        .w_full()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(6.0))
+                        .when(use_all_monitors, |row| row.opacity(0.55));
+                    for (choice, label) in choices {
+                        let active = !mixed && selected == choice;
+                        options = options.child(
+                            div()
+                                .h(px(28.0))
+                                .px(px(10.0))
+                                .rounded(px(chip_radius))
+                                .border_1()
+                                .border_color(if active { active_border } else { idle_border })
+                                .bg(if active { active_bg } else { idle_bg })
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .whitespace_nowrap()
+                                .text_size(px(self.tokens.metrics.ui_text_xs))
+                                .font_weight(if active {
+                                    gpui::FontWeight::SEMIBOLD
+                                } else {
+                                    gpui::FontWeight::MEDIUM
+                                })
+                                .text_color(if active {
+                                    rgb(theme.accent)
+                                } else {
+                                    rgb(theme.text_secondary)
+                                })
+                                .cursor_pointer()
+                                .when(!active, |chip| {
+                                    chip.hover(move |style| {
+                                        style.bg(hover_bg).text_color(rgb(theme.text))
+                                    })
+                                })
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _event, _window, cx| {
+                                        this.update_connection_form_state(cx, |state| {
+                                            if let Some(form) = state.form.as_mut() {
+                                                form.select_default_resolution(choice);
+                                            }
+                                        });
+                                        cx.notify();
+                                        cx.stop_propagation();
+                                    }),
+                                )
+                                .child(label),
+                        );
+                    }
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(self.tokens.spacing.one))
+                        .child(form_field(
+                            &self.tokens,
+                            self.batch_segmented_label(
+                                NewConnectionForm::DEFAULT_RESOLUTION,
+                                self.i18n.t(
+                                    "modals.new_connection.remote_desktop_default_resolution",
+                                ),
+                                cx,
+                            ),
+                            options,
+                        ))
+                        .children(self.batch_reset(
+                            NewConnectionForm::DEFAULT_RESOLUTION,
+                            false,
+                            cx,
+                        ))
+                        .when(use_all_monitors, |section| {
+                            section.child(self.render_connection_hint(self.i18n.t(
+                                "modals.new_connection.remote_desktop_default_resolution_multimon_hint",
+                            )))
+                        })
+            })
             .child(self.form_hairline())
             .child({
                 let selected = self

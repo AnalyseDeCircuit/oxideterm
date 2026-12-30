@@ -11,7 +11,7 @@ use oxideterm_settings_model::SettingsSectionId;
 use crate::{
     SettingsInput, SettingsSelect, cjk_font_is_custom, compact_decimal,
     components::{SettingsCalloutTone, SettingsControls},
-    font_family_label, set_ide_auto_save, set_ide_word_wrap, terminal_cjk_font_label,
+    font_family_display_label, set_ide_auto_save, set_ide_word_wrap, terminal_cjk_font_label,
     terminal_page::SETTINGS_TERMINAL_CUSTOM_FONT_INPUT_WIDTH,
 };
 
@@ -82,7 +82,13 @@ impl SettingsControls<'_> {
                     settings
                         .ide
                         .font_family
-                        .map(font_family_label)
+                        .map(|family| {
+                            font_family_display_label(
+                                family,
+                                &settings.ide.custom_font_family,
+                                self.i18n,
+                            )
+                        })
                         .unwrap_or_else(|| self.i18n.t("settings_view.ide.follow_terminal")),
                     self.tokens.metrics.settings_select_width,
                     cx,

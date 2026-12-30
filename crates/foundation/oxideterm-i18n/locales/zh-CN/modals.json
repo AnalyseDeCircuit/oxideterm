@@ -652,7 +652,10 @@
       "container_port_forward_start": "转发",
       "container_port_forward_stop": "停止",
       "container_port_forward_failed": "Pod 端口转发失败",
-      "container_active_port_forwards": "活动端口转发"
+      "container_active_port_forwards": "活动端口转发",
+      "remote_desktop_default_resolution": "默认分辨率",
+      "remote_desktop_default_resolution_auto": "自动（随窗口）",
+      "remote_desktop_default_resolution_multimon_hint": "启用「使用所有本地显示器」时由本地显示器布局决定分辨率。"
     },
     "managed_key": {
       "selector": {

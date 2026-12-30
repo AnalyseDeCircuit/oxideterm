@@ -16,22 +16,13 @@ use gpui::TextSystem;
 use oxideterm_settings::{FontFamily, PersistedSettings};
 
 const JETBRAINS_REGULAR: &[u8] =
-    include_bytes!("../resources/fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-Subset-Regular.ttf");
+    include_bytes!("../resources/fonts/JetBrainsMono/JetBrainsMonoNerdFont-Subset-Regular.ttf");
 const JETBRAINS_BOLD: &[u8] =
-    include_bytes!("../resources/fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-Subset-Bold.ttf");
+    include_bytes!("../resources/fonts/JetBrainsMono/JetBrainsMonoNerdFont-Subset-Bold.ttf");
 const JETBRAINS_ITALIC: &[u8] =
-    include_bytes!("../resources/fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-Subset-Italic.ttf");
-const JETBRAINS_BOLD_ITALIC: &[u8] = include_bytes!(
-    "../resources/fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-Subset-BoldItalic.ttf"
-);
-const MESLO_REGULAR: &[u8] =
-    include_bytes!("../resources/fonts/Meslo/MesloLGMNerdFontMono-Subset-Regular.ttf");
-const MESLO_BOLD: &[u8] =
-    include_bytes!("../resources/fonts/Meslo/MesloLGMNerdFontMono-Subset-Bold.ttf");
-const MESLO_ITALIC: &[u8] =
-    include_bytes!("../resources/fonts/Meslo/MesloLGMNerdFontMono-Subset-Italic.ttf");
-const MESLO_BOLD_ITALIC: &[u8] =
-    include_bytes!("../resources/fonts/Meslo/MesloLGMNerdFontMono-Subset-BoldItalic.ttf");
+    include_bytes!("../resources/fonts/JetBrainsMono/JetBrainsMonoNerdFont-Subset-Italic.ttf");
+const JETBRAINS_BOLD_ITALIC: &[u8] =
+    include_bytes!("../resources/fonts/JetBrainsMono/JetBrainsMonoNerdFont-Subset-BoldItalic.ttf");
 const MAPLE_REGULAR: &[u8] =
     include_bytes!("../resources/fonts/MapleMono/MapleMono-NF-CN-Subset-Regular.ttf.zst");
 const MAPLE_BOLD: &[u8] =
@@ -47,10 +38,6 @@ pub(crate) enum BundledTerminalFace {
     JetBrainsBold,
     JetBrainsItalic,
     JetBrainsBoldItalic,
-    MesloRegular,
-    MesloBold,
-    MesloItalic,
-    MesloBoldItalic,
     MapleRegular,
     MapleBold,
     MapleItalic,
@@ -64,10 +51,6 @@ impl BundledTerminalFace {
             Self::JetBrainsBold => JETBRAINS_BOLD,
             Self::JetBrainsItalic => JETBRAINS_ITALIC,
             Self::JetBrainsBoldItalic => JETBRAINS_BOLD_ITALIC,
-            Self::MesloRegular => MESLO_REGULAR,
-            Self::MesloBold => MESLO_BOLD,
-            Self::MesloItalic => MESLO_ITALIC,
-            Self::MesloBoldItalic => MESLO_BOLD_ITALIC,
             Self::MapleRegular => MAPLE_REGULAR,
             Self::MapleBold => MAPLE_BOLD,
             Self::MapleItalic => MAPLE_ITALIC,
@@ -106,10 +89,6 @@ const ALL_TERMINAL_FACES: &[BundledTerminalFace] = &[
     BundledTerminalFace::JetBrainsBold,
     BundledTerminalFace::JetBrainsItalic,
     BundledTerminalFace::JetBrainsBoldItalic,
-    BundledTerminalFace::MesloRegular,
-    BundledTerminalFace::MesloBold,
-    BundledTerminalFace::MesloItalic,
-    BundledTerminalFace::MesloBoldItalic,
     BundledTerminalFace::MapleRegular,
     BundledTerminalFace::MapleBold,
     BundledTerminalFace::MapleItalic,
@@ -166,14 +145,14 @@ fn critical_faces_for_family(family: FontFamily) -> &'static [BundledTerminalFac
             BundledTerminalFace::JetBrainsRegular,
             BundledTerminalFace::JetBrainsBold,
         ],
-        FontFamily::Meslo => &[
-            BundledTerminalFace::MesloRegular,
-            BundledTerminalFace::MesloBold,
-        ],
         // Maple is large: regular is the critical path; other weights stay
         // deferred until a run actually uses that style.
         FontFamily::Maple => &[BundledTerminalFace::MapleRegular],
-        FontFamily::Cascadia | FontFamily::Consolas | FontFamily::Menlo | FontFamily::Custom => &[],
+        FontFamily::Meslo
+        | FontFamily::Cascadia
+        | FontFamily::Consolas
+        | FontFamily::Menlo
+        | FontFamily::Custom => &[],
     }
 }
 
@@ -275,10 +254,6 @@ mod tests {
                 | BundledTerminalFace::JetBrainsBoldItalic => {
                     oxideterm_settings::JETBRAINS_MONO_SUBSET_FAMILY
                 }
-                BundledTerminalFace::MesloRegular
-                | BundledTerminalFace::MesloBold
-                | BundledTerminalFace::MesloItalic
-                | BundledTerminalFace::MesloBoldItalic => oxideterm_settings::MESLO_SUBSET_FAMILY,
                 BundledTerminalFace::MapleRegular
                 | BundledTerminalFace::MapleBold
                 | BundledTerminalFace::MapleItalic
@@ -304,9 +279,7 @@ mod tests {
 
     #[test]
     fn terminal_open_loads_maple_only_for_explicit_choices() {
-        use BundledTerminalFace::{
-            JetBrainsBold, JetBrainsRegular, MapleRegular, MesloBold, MesloRegular,
-        };
+        use BundledTerminalFace::{JetBrainsBold, JetBrainsRegular, MapleRegular};
         let mut auto = PersistedSettings::default();
         auto.terminal.font_family = FontFamily::Jetbrains;
         auto.terminal.cjk_font_family.clear();
@@ -319,7 +292,7 @@ mod tests {
             (
                 FontFamily::Meslo,
                 oxideterm_settings::MAPLE_MONO_SUBSET_FAMILY,
-                vec![JetBrainsRegular, MesloRegular, MesloBold],
+                vec![JetBrainsRegular, JetBrainsBold],
             ),
         ] {
             let mut settings = PersistedSettings::default();

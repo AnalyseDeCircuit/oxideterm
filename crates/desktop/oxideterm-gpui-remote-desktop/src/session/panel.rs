@@ -27,6 +27,7 @@ use oxideterm_gpui_ui::{
     surface::{color_for_background, color_for_background_or_alpha},
 };
 use oxideterm_i18n::I18n;
+use oxideterm_remote_desktop::REMOTE_DESKTOP_COMMON_RESOLUTIONS;
 
 mod certificate;
 mod keys_menu;

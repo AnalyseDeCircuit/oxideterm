@@ -7,10 +7,11 @@ use super::{
 use crate::session::{QueryResultViewMode, QueryTabState, SqliteTabSession};
 use gpui::{prelude::*, *};
 use oxideterm_gpui_ui::{
-    ScrollableElement,
+    ScrollableElement, StatusPillOptions, StatusTone,
     button::{ButtonTone, button},
     icons::LucideIcon,
-    motion, surface,
+    motion, status_pill, surface,
+    typography::tabular_nums_features,
 };
 use oxideterm_i18n::I18n;
 use oxideterm_theme::ThemeTokens;
@@ -460,15 +461,21 @@ impl SqliteWorkbenchView {
                         cx,
                     )),
             )
-            .when_some(query.last_duration_ms, |bar, ms| {
-                bar.child(
-                    div()
-                        .font_family(mono_font.clone())
-                        .text_size(px(tokens.metrics.ui_text_2xs))
-                        .text_color(rgb(theme.text_muted))
-                        .child(format!("{ms:.2} ms")),
-                )
-            });
+            .when_some(
+                (query.result_mode != QueryResultViewMode::Messages)
+                    .then_some(query.last_duration_ms)
+                    .flatten(),
+                |bar, ms| {
+                    bar.child(
+                        div()
+                            .font_family(mono_font.clone())
+                            .font_features(tabular_nums_features())
+                            .text_size(px(tokens.metrics.ui_text_2xs))
+                            .text_color(rgb(theme.text_muted))
+                            .child(format!("{ms:.2} ms")),
+                    )
+                },
+            );
 
         let result_body: AnyElement = match query.result_mode {
             QueryResultViewMode::Result => div()
@@ -489,6 +496,7 @@ impl SqliteWorkbenchView {
                 cx,
             ),
             QueryResultViewMode::Messages => {
+                let border = surface::control_border_color(tokens);
                 let mut box_div = div()
                     .id(("sqlite-query-msg", inner_id))
                     .flex_1()
@@ -498,21 +506,298 @@ impl SqliteWorkbenchView {
                     .p(px(12.0))
                     .flex()
                     .flex_col()
-                    .gap(px(6.0))
-                    .font_family(mono_font.clone())
-                    .text_size(px(tokens.metrics.ui_text_xs));
+                    .gap(px(10.0));
+
+                let executed_sql = query
+                    .executed_text
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+
                 if let Some(err) = &query.last_error {
-                    box_div = box_div.child(div().text_color(rgb(theme.error)).child(err.clone()));
-                } else if let Some(msg) = &query.message {
-                    box_div =
-                        box_div.child(div().text_color(rgb(theme.success)).child(msg.clone()));
+                    let copy_err = err.clone();
+                    let err_card = div()
+                        .w_full()
+                        .p(px(10.0))
+                        .rounded(px(tokens.radii.md))
+                        .border_1()
+                        .border_color(surface::color_with_alpha(theme.error, 0x66))
+                        .bg(surface::color_with_alpha(theme.error, 0x12))
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.0))
+                                        .child(
+                                            svg()
+                                                .path(LucideIcon::AlertCircle.path())
+                                                .size(px(14.0))
+                                                .text_color(rgb(theme.error)),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(tokens.metrics.ui_text_xs))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(rgb(theme.error))
+                                                .child(i18n.t("sqlite.query.messages")),
+                                        ),
+                                )
+                                .child(
+                                    button(tokens, i18n.t("menu.copy"), ButtonTone::Secondary)
+                                        .h(px(22.0))
+                                        .px(px(8.0))
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |_, _, _, cx| {
+                                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                                    copy_err.clone(),
+                                                ));
+                                                cx.stop_propagation();
+                                            }),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .font_family(mono_font.clone())
+                                .text_size(px(tokens.metrics.ui_text_xs))
+                                .text_color(rgb(theme.text))
+                                .child(err.clone()),
+                        );
+                    box_div = box_div.child(err_card);
+                } else if query.message.is_some() || !query.results.is_empty() {
+                    let total_rows: usize = query.results.iter().map(|r| r.rows.len()).sum();
+                    let total_cols: usize = query
+                        .results
+                        .get(query.result_index)
+                        .map_or(0, |r| r.columns.len());
+                    let any_truncated = query.results.iter().any(|r| r.truncated);
+                    let duration_str = query
+                        .last_duration_ms
+                        .map(|ms| format!("{ms:.2} ms"))
+                        .unwrap_or_default();
+
+                    let mut copy_lines = Vec::new();
+                    if let Some(msg) = &query.message {
+                        copy_lines.push(msg.clone());
+                    }
+                    if let Some(sql) = executed_sql {
+                        copy_lines.push(sql.to_owned());
+                    }
+                    let copy_payload = copy_lines.join("\n");
+
+                    let summary_card = div()
+                        .w_full()
+                        .px(px(10.0))
+                        .py(px(8.0))
+                        .rounded(px(tokens.radii.md))
+                        .border_1()
+                        .border_color(border)
+                        .bg(self.card_bg(tokens, has_background))
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(
+                                    svg()
+                                        .path(LucideIcon::CheckCircle.path())
+                                        .size(px(14.0))
+                                        .text_color(rgb(theme.success)),
+                                )
+                                .child(status_pill(
+                                    tokens,
+                                    format!("{} rows", total_rows),
+                                    StatusPillOptions::new(StatusTone::Success).compact(),
+                                ))
+                                .when(total_cols > 0, |row| {
+                                    row.child(status_pill(
+                                        tokens,
+                                        format!("{} cols", total_cols),
+                                        StatusPillOptions::new(StatusTone::Neutral).compact(),
+                                    ))
+                                })
+                                .when(!duration_str.is_empty(), |row| {
+                                    row.child(status_pill(
+                                        tokens,
+                                        duration_str,
+                                        StatusPillOptions::new(StatusTone::Info).compact(),
+                                    ))
+                                })
+                                .when(any_truncated, |row| {
+                                    row.child(status_pill(
+                                        tokens,
+                                        i18n.t("sqlite.work.limit"),
+                                        StatusPillOptions::new(StatusTone::Warning).compact(),
+                                    ))
+                                }),
+                        )
+                        .child(
+                            button(tokens, i18n.t("menu.copy"), ButtonTone::Secondary)
+                                .h(px(22.0))
+                                .px(px(8.0))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |_, _, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            copy_payload.clone(),
+                                        ));
+                                        cx.stop_propagation();
+                                    }),
+                                ),
+                        );
+                    box_div = box_div.child(summary_card);
+
+                    if !query.results.is_empty() {
+                        let mut list = div()
+                            .w_full()
+                            .rounded(px(tokens.radii.md))
+                            .border_1()
+                            .border_color(border)
+                            .bg(self.card_bg(tokens, has_background))
+                            .overflow_hidden()
+                            .flex()
+                            .flex_col();
+
+                        for (idx, res) in query.results.iter().enumerate() {
+                            let active = idx == query.result_index;
+                            let select_entity = entity.clone();
+                            let sql_preview = res
+                                .rerun_sql
+                                .as_deref()
+                                .or_else(|| {
+                                    (query.results.len() == 1).then_some(executed_sql).flatten()
+                                })
+                                .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+                                .unwrap_or_else(|| format!("Result #{}", idx + 1));
+
+                            list = list.child(
+                                div()
+                                    .id(("sqlite-msg-res", (inner_id << 8) | idx as u64))
+                                    .w_full()
+                                    .px(px(10.0))
+                                    .py(px(7.0))
+                                    .when(idx > 0, |row| row.border_t_1().border_color(seam))
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(rgb(theme.bg_hover)))
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(10.0))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |_, _, _, cx| {
+                                            select_entity.update(cx, |s, cx| {
+                                                s.select_result(tab_id, inner_id, idx, cx);
+                                                s.set_query_result_mode(
+                                                    tab_id,
+                                                    inner_id,
+                                                    QueryResultViewMode::Result,
+                                                    cx,
+                                                );
+                                            });
+                                            cx.stop_propagation();
+                                        }),
+                                    )
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .flex_1()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.0))
+                                            .child(
+                                                div()
+                                                    .flex_none()
+                                                    .font_family(mono_font.clone())
+                                                    .font_features(tabular_nums_features())
+                                                    .text_size(px(tokens.metrics.ui_text_2xs))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(if active {
+                                                        rgb(theme.accent)
+                                                    } else {
+                                                        rgb(theme.text_muted)
+                                                    })
+                                                    .child(format!("#{}", idx + 1)),
+                                            )
+                                            .child(
+                                                div()
+                                                    .min_w_0()
+                                                    .flex_1()
+                                                    .truncate()
+                                                    .font_family(mono_font.clone())
+                                                    .text_size(px(tokens.metrics.ui_text_xs))
+                                                    .text_color(rgb(theme.text))
+                                                    .child(sql_preview),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(10.0))
+                                            .font_family(mono_font.clone())
+                                            .font_features(tabular_nums_features())
+                                            .text_size(px(tokens.metrics.ui_text_2xs))
+                                            .text_color(rgb(theme.text_muted))
+                                            .child(format!(
+                                                "{} × {}",
+                                                res.rows.len(),
+                                                res.columns.len()
+                                            ))
+                                            .child(format!("{:.2} ms", res.duration_ms)),
+                                    ),
+                            );
+                        }
+                        box_div = box_div.child(list);
+                    }
                 } else {
                     box_div = box_div.child(
                         div()
+                            .flex_1()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(tokens.metrics.ui_text_xs))
                             .text_color(rgb(theme.text_muted))
                             .child(i18n.t("sqlite.query.empty_result")),
                     );
                 }
+
+                if let Some(sql) = executed_sql
+                    && query.last_error.is_some()
+                {
+                    box_div = box_div.child(
+                        div()
+                            .w_full()
+                            .p(px(10.0))
+                            .rounded(px(tokens.radii.md))
+                            .border_1()
+                            .border_color(border)
+                            .bg(self.card_bg(tokens, has_background))
+                            .font_family(mono_font.clone())
+                            .text_size(px(tokens.metrics.ui_text_xs))
+                            .text_color(rgb(theme.text_muted))
+                            .child(sql.to_owned()),
+                    );
+                }
+
                 box_div.into_any_element()
             }
             QueryResultViewMode::Explain => {

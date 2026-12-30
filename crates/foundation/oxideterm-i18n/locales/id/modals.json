@@ -652,7 +652,10 @@
       "container_port_forward_start": "Teruskan",
       "container_port_forward_stop": "Hentikan",
       "container_port_forward_failed": "Gagal meneruskan port pod",
-      "container_active_port_forwards": "Penerusan port aktif"
+      "container_active_port_forwards": "Penerusan port aktif",
+      "remote_desktop_default_resolution": "Resolusi default",
+      "remote_desktop_default_resolution_auto": "Otomatis (sesuai jendela)",
+      "remote_desktop_default_resolution_multimon_hint": "Diabaikan saat menggunakan semua layar lokal."
     },
     "managed_key": {
       "selector": {

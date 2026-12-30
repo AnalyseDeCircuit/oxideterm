@@ -666,7 +666,10 @@
       "container_port_forward_start": "Forward",
       "container_port_forward_stop": "Stop",
       "container_port_forward_failed": "Failed to forward pod port",
-      "container_active_port_forwards": "Active port forwards"
+      "container_active_port_forwards": "Active port forwards",
+      "remote_desktop_default_resolution": "Default resolution",
+      "remote_desktop_default_resolution_auto": "Auto (fit window)",
+      "remote_desktop_default_resolution_multimon_hint": "Ignored while using all local displays."
     },
     "managed_key": {
       "selector": {

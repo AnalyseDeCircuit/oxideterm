@@ -12,9 +12,8 @@ use crate::{OnboardingRequest, OnboardingThemeTarget};
 
 pub const ONBOARDING_TOTAL_STEPS: usize = 4;
 
-pub const ONBOARDING_FONT_OPTIONS: [(FontFamily, &str, bool); 4] = [
+pub const ONBOARDING_FONT_OPTIONS: [(FontFamily, &str, bool); 3] = [
     (FontFamily::Jetbrains, "JetBrains Mono NF (Subset)", true),
-    (FontFamily::Meslo, "MesloLGM NF (Subset)", true),
     (FontFamily::Maple, "Maple Mono NF CN (Subset)", true),
     (FontFamily::Custom, "Custom...", false),
 ];

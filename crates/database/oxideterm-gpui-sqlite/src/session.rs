@@ -606,7 +606,7 @@ pub struct QueryTabState {
 pub(crate) struct ErScene {
     pub graph: Arc<sql::ErGraph>,
     tiles: std::collections::HashMap<(i32, i32), BTreeSet<usize>>,
-    bounds: Option<(f32, f32, f32, f32)>,
+    pub bounds: Option<(f32, f32, f32, f32)>,
     pub by_name: std::collections::HashMap<String, usize>,
     pub positions: Arc<Vec<(f32, f32)>>,
     pub endpoints: Arc<Vec<(usize, Option<usize>, usize, Option<usize>)>>,
@@ -728,6 +728,7 @@ pub(crate) struct ErCamera {
 pub struct ErTabState {
     pub(crate) graph: Option<ErScene>,
     pub(crate) viewport: std::rc::Rc<std::cell::Cell<(f32, f32)>>,
+    pub(crate) viewport_origin: std::rc::Rc<std::cell::Cell<(f32, f32)>>,
     pub(crate) manual_camera: Option<ErCamera>,
     pub selected_table: Option<String>,
     pub loading: bool,

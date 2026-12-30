@@ -450,6 +450,52 @@ impl PageState {
                 oxideterm_settings::AppearanceScheme::from_dark(d),
                 dark,
             ),
+            AppearanceAction::SelectTheme(target, id) => {
+                let scheme = self.edit_scheme(dark);
+                target.apply_for_scheme(&mut self.settings, scheme, id);
+            }
+            AppearanceAction::EditCustomTheme(target, id) => {
+                let scheme = self.edit_scheme(dark);
+                self.editor = Some(crate::theme_editor::prepare_theme_editor_with_base(
+                    &self.settings,
+                    target,
+                    &id,
+                    Some(id.clone()),
+                    scheme,
+                    self.i18n.t("settings_view.custom_theme.new_theme_name"),
+                ));
+                self.editor_scroll = ScrollHandle::new();
+                cx.notify();
+                return;
+            }
+            AppearanceAction::ThemeGalleryTarget(target) => {
+                self.theme_gallery_target = target;
+                cx.notify();
+                return;
+            }
+            AppearanceAction::ThemeGalleryFilter(filter) => {
+                self.theme_gallery_filter = filter;
+                cx.notify();
+                return;
+            }
+            AppearanceAction::SyncTerminalToApp => {
+                let scheme = self.edit_scheme(dark);
+                let resolved_dark = scheme.unwrap_or(dark);
+                let app_id = if scheme.is_none() {
+                    oxideterm_settings_model::ThemeTarget::Application
+                        .selected_id(&self.settings)
+                        .to_owned()
+                } else {
+                    oxideterm_settings_model::ThemeTarget::Application
+                        .scheme_id(&self.settings, resolved_dark)
+                        .to_owned()
+                };
+                oxideterm_settings_model::ThemeTarget::Terminal.apply_for_scheme(
+                    &mut self.settings,
+                    scheme,
+                    app_id,
+                );
+            }
             AppearanceAction::UiStyle(style) => self.settings.appearance.ui_style = style,
             AppearanceAction::Corner(style) => self.settings.appearance.corner_style = style,
             AppearanceAction::Icon(variant) => self.settings.appearance.app_icon = variant,
@@ -487,6 +533,24 @@ impl PageState {
         self.select = None;
         match request {
             ThemeEditorRequest::Focus(id) => self.focus_input(id),
+            ThemeEditorRequest::SetColor(input, hex) => {
+                if let Some(editor) = self.editor.as_mut() {
+                    match input {
+                        SettingsInput::CustomThemeTerminalColor(index) => {
+                            if let Some(slot) = editor.terminal_colors.get_mut(index) {
+                                *slot = hex;
+                            }
+                        }
+                        SettingsInput::CustomThemeUiColor(index) => {
+                            if let Some(slot) = editor.ui_colors.get_mut(index) {
+                                *slot = hex;
+                            }
+                        }
+                        _ => {}
+                    }
+                    editor.error = None;
+                }
+            }
             ThemeEditorRequest::ChangeSection => self.fields.blur(),
             ThemeEditorRequest::Close => {
                 self.fields.blur();
@@ -713,6 +777,14 @@ impl CoreSelectOwner for PageState {
             editor.ui_colors = app_ui_colors_to_colors(ThemeTokens::from_builtin(theme).ui);
             cx.notify();
         }
+    }
+
+    fn font_search_field(&self) -> gpui::Entity<oxideterm_gpui_editor::line_edit::LineField> {
+        self.font_search.field()
+    }
+
+    fn clear_font_search(&mut self, cx: &mut Context<Self>) {
+        self.font_search.clear(cx);
     }
 }
 

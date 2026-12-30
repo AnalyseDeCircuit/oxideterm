@@ -99,13 +99,14 @@ impl QuickMonitor {
         } else {
             rgb(ui.bg_hover)
         };
-        // Wrap whole readings below the clipped first line before displacing the toggle.
+        // Keep readings on a single intrinsic-width row so InlinePresence can
+        // measure and slide the summary smoothly without mid-flight wrap reflow;
+        // the outer slot in QuickMonitor still clips cleanly on narrow windows.
         let mut row = div()
             .id("terminal-quick-monitor-summary")
             .flex()
-            .flex_wrap()
-            .flex_initial()
-            .min_w_0()
+            .flex_none()
+            .items_center()
             .h(px(24.))
             .px(px(if modern { 8. } else { 6. }))
             .rounded(px(if modern {

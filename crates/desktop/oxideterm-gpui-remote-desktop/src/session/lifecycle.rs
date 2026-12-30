@@ -1022,6 +1022,7 @@ impl RemoteDesktopSessionEntity {
             return false;
         }
         self.start_connection_audit("desktop_connect", None);
+        let initial_request_size = self.initial_display_size(initial_request_size);
         let profile = self.worker_profile();
         let provider = self.provider.clone();
         let password_available = self.password.is_some();
@@ -1085,7 +1086,7 @@ impl RemoteDesktopSessionEntity {
         self.start_connection_audit("desktop_reconnect", Some(source));
         let (initial_request_size, initial_viewport_size) =
             initial_remote_desktop_sizes_for_session(self);
-        let initial_request_size = self.single_display_size(initial_request_size);
+        let initial_request_size = self.initial_display_size(initial_request_size);
         let profile = self.worker_profile();
         let provider = self.provider.clone();
         let password_available = self.password.is_some();
@@ -1149,6 +1150,20 @@ impl RemoteDesktopSessionEntity {
         self.profile.session_options.display.use_all_monitors
             && self.provider.capabilities.multi_monitor
             && self.last_monitor_layout.monitors.len() > 1
+    }
+
+    fn initial_display_size(&mut self, fallback: RemoteDesktopSize) -> RemoteDesktopSize {
+        if let Some(size) = self
+            .profile
+            .session_options
+            .display
+            .effective_default_resolution(self.profile.protocol)
+        {
+            // Like a manual preset, this is already in physical pixels and must survive layout.
+            self.follow_window_size = false;
+            return self.single_display_size(size);
+        }
+        self.single_display_size(fallback)
     }
 
     fn single_display_size(&self, size: RemoteDesktopSize) -> RemoteDesktopSize {
@@ -1316,11 +1331,6 @@ impl RemoteDesktopSessionEntity {
             viewport_size,
             self.last_viewport_scale_factor,
         );
-        let request_size = self.single_display_size(request_size);
-        let resize_request = RemoteDesktopResizeRequestState {
-            size: request_size,
-            scale_factor: self.last_viewport_scale_factor,
-        };
         if self.worker.is_none() {
             if self.automatic_reconnect_worker_generation.is_some() {
                 return false;
@@ -1349,6 +1359,11 @@ impl RemoteDesktopSessionEntity {
         if self.uses_monitor_layout() || !self.follow_window_size {
             return false;
         }
+        let request_size = self.single_display_size(request_size);
+        let resize_request = RemoteDesktopResizeRequestState {
+            size: request_size,
+            scale_factor: self.last_viewport_scale_factor,
+        };
         if let Some((scheduled, _)) = &self.pending_viewport_resize {
             if *scheduled == resize_request {
                 return false;
@@ -1435,8 +1450,7 @@ impl RemoteDesktopSessionEntity {
     /// Batch-opened tabs stay in the background until activation, but the
     /// helper only launches once a viewport is measured. Seed the default
     /// initial size so the layout probe can start the helper without a first
-    /// render; the first real canvas measurement overwrites the seed and the
-    /// session resizes to the actual viewport once connected.
+    /// render. Only sessions following the window resize to the real viewport.
     pub fn seed_background_initial_viewport(&mut self, cx: &mut Context<Self>) {
         if self.geometry.viewport_size().is_none()
             && let Some(scale_factor) = self.last_viewport_scale_factor

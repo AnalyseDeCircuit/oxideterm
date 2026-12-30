@@ -192,7 +192,8 @@
       "help": "Trợ giúp & Giới thiệu",
       "keybindings": "Phím tắt",
       "graphics": "Đồ họa",
-      "network": "Mạng & Truy cập"
+      "network": "Mạng & Truy cập",
+      "themes": "Chủ đề"
     },
     "vault": {
       "title": "Kho thông tin xác thực",
@@ -1047,7 +1048,12 @@
       "session_log_size_limit_policy": "Khi đạt kích thước tệp tối đa",
       "session_log_size_limit_policy_hint": "Dừng ghi nhật ký hoặc tự động tách sang tệp .log đánh số mới khi đạt giới hạn kích thước.",
       "session_log_size_limit_policy_stop": "Dừng ghi nhật ký",
-      "session_log_size_limit_policy_rotate": "Tách sang tệp mới"
+      "session_log_size_limit_policy_rotate": "Tách sang tệp mới",
+      "font_custom": "Ngăn xếp phông chữ tùy chỉnh...",
+      "font_group_builtin": "Tích hợp sẵn",
+      "font_group_system": "Phông chữ hệ thống",
+      "font_search_placeholder": "Tìm kiếm phông chữ...",
+      "font_no_matches": "Không tìm thấy phông chữ phù hợp"
     },
     "appearance": {
       "mode": "Chế độ giao diện",
@@ -2784,6 +2790,13 @@
       "testing": "Đang kiểm tra...",
       "test_success": "Đã kết nối trong {{elapsed}} ms",
       "test_error": "Kiểm tra thất bại: {{error}}"
+    },
+    "themes": {
+      "title": "Chủ đề",
+      "description": "Duyệt, xem trước và tùy chỉnh chủ đề màu ứng dụng và terminal.",
+      "filter_all": "Tất cả",
+      "match_app": "Theo ứng dụng",
+      "empty_custom": "Chưa có chủ đề tùy chỉnh nào."
     }
   },
   "terminal": {

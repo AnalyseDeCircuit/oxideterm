@@ -1547,6 +1547,18 @@ impl SqliteWorkbenchView {
         }
     }
 
+    pub(crate) fn card_bg(&self, tokens: &ThemeTokens, has_background: bool) -> Hsla {
+        if has_background {
+            rgba(
+                (tokens.ui.bg_panel << 8)
+                    | oxideterm_gpui_ui::theme_glass_card_background_alpha(tokens),
+            )
+            .into()
+        } else {
+            rgb(tokens.ui.bg_panel).into()
+        }
+    }
+
     fn render_inner_tab_strip(
         &mut self,
         session: &SqliteTabSession,

@@ -666,7 +666,10 @@
       "container_port_forward_start": "Rediriger",
       "container_port_forward_stop": "Arrêter",
       "container_port_forward_failed": "Échec de la redirection du port du pod",
-      "container_active_port_forwards": "Redirections de ports actives"
+      "container_active_port_forwards": "Redirections de ports actives",
+      "remote_desktop_default_resolution": "Résolution par défaut",
+      "remote_desktop_default_resolution_auto": "Auto (fenêtre)",
+      "remote_desktop_default_resolution_multimon_hint": "Ignorée lorsque tous les écrans locaux sont utilisés."
     },
     "managed_key": {
       "selector": {

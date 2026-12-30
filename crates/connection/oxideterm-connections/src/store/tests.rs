@@ -5573,6 +5573,9 @@ mod tests {
             },
             display: oxideterm_remote_desktop::RemoteDesktopDisplayOptions {
                 use_all_monitors: true,
+                default_resolution: Some(
+                    oxideterm_remote_desktop::REMOTE_DESKTOP_COMMON_RESOLUTIONS[2],
+                ),
             },
             keyboard: Default::default(),
             rdp: oxideterm_remote_desktop::RemoteDesktopRdpOptions {

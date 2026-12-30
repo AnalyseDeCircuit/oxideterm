@@ -764,7 +764,10 @@ fn save_remote_desktop_profile(
             ssh_gateway_connection_id: existing
                 .and_then(|profile| profile.ssh_gateway_connection_id.clone()),
             read_only: profile.read_only,
-            session_options: remote_desktop_options(&profile.options),
+            session_options: remote_desktop_options(
+                &profile.options,
+                existing.and_then(|saved| saved.session_options.display.default_resolution),
+            ),
         })
         .map_err(public_store_error)?;
     Ok(format!("{CONNECTION_KEY_DESKTOP_PREFIX}{}", saved.id))
@@ -976,7 +979,10 @@ fn terminal_options(options: &PublicTerminalOptions) -> ConnectionTerminalOption
     }
 }
 
-fn remote_desktop_options(options: &PublicRemoteDesktopOptions) -> RemoteDesktopSessionOptions {
+fn remote_desktop_options(
+    options: &PublicRemoteDesktopOptions,
+    default_resolution: Option<oxideterm_remote_desktop::RemoteDesktopSize>,
+) -> RemoteDesktopSessionOptions {
     RemoteDesktopSessionOptions {
         video_decode: None,
         clipboard: RemoteDesktopClipboardOptions {
@@ -990,6 +996,7 @@ fn remote_desktop_options(options: &PublicRemoteDesktopOptions) -> RemoteDesktop
         },
         display: RemoteDesktopDisplayOptions {
             use_all_monitors: options.use_all_monitors,
+            default_resolution,
         },
         keyboard: Default::default(),
         rdp: RemoteDesktopRdpOptions {

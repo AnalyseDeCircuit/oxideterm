@@ -185,6 +185,8 @@ impl NewConnectionForm {
 
 impl NewConnectionForm {
     pub(crate) const VIDEO_DECODE: &str = "remote_desktop_session_options.video_decode";
+    pub(crate) const DEFAULT_RESOLUTION: &str =
+        "remote_desktop_session_options.display.default_resolution";
     pub(crate) const MODIFIER_PRESET: &str =
         "remote_desktop_session_options.keyboard.modifier_preset";
 
@@ -203,6 +205,16 @@ impl NewConnectionForm {
     ) {
         self.assign(Self::VIDEO_DECODE);
         self.remote_desktop_session_options.video_decode = choice;
+    }
+
+    pub(crate) fn select_default_resolution(
+        &mut self,
+        choice: Option<oxideterm_remote_desktop::RemoteDesktopSize>,
+    ) {
+        self.assign(Self::DEFAULT_RESOLUTION);
+        self.remote_desktop_session_options
+            .display
+            .default_resolution = choice;
     }
 
     pub(crate) fn select_modifier_preset(

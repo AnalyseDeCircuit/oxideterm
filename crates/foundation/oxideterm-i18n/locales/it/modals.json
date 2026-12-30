@@ -666,7 +666,10 @@
       "container_port_forward_start": "Inoltra",
       "container_port_forward_stop": "Arresta",
       "container_port_forward_failed": "Inoltro porta del pod non riuscito",
-      "container_active_port_forwards": "Inoltri di porta attivi"
+      "container_active_port_forwards": "Inoltri di porta attivi",
+      "remote_desktop_default_resolution": "Risoluzione predefinita",
+      "remote_desktop_default_resolution_auto": "Automatica (finestra)",
+      "remote_desktop_default_resolution_multimon_hint": "Ignorata quando sono in uso tutti gli schermi locali."
     },
     "managed_key": {
       "selector": {

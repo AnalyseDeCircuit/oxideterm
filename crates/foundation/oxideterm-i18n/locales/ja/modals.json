@@ -652,7 +652,10 @@
       "container_port_forward_start": "転送",
       "container_port_forward_stop": "停止",
       "container_port_forward_failed": "Pod ポートフォワードに失敗しました",
-      "container_active_port_forwards": "アクティブなポートフォワード"
+      "container_active_port_forwards": "アクティブなポートフォワード",
+      "remote_desktop_default_resolution": "デフォルト解像度",
+      "remote_desktop_default_resolution_auto": "自動（ウィンドウに合わせる）",
+      "remote_desktop_default_resolution_multimon_hint": "すべてのローカルディスプレイ使用時は無視されます。"
     },
     "managed_key": {
       "selector": {

@@ -2,13 +2,17 @@ use super::*;
 use futures_util::FutureExt;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
-enum ExitIntent {
+pub(in crate::workspace) enum ExitIntent {
     #[default]
     Quit,
     Restart,
     Install,
 }
 impl gpui::Global for ExitIntent {}
+
+pub(in crate::workspace) fn active_exit_intent(cx: &App) -> ExitIntent {
+    cx.try_global::<ExitIntent>().copied().unwrap_or_default()
+}
 
 #[derive(Default)]
 struct HistoryQuit {

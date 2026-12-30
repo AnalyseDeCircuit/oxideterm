@@ -1517,4 +1517,12 @@ impl CoreSelectOwner for SettingsWorkspaceEntity {
     fn duplicate(&mut self, id: &str, cx: &mut gpui::Context<Self>) {
         self.duplicate_theme_editor_from(id, cx);
     }
+
+    fn font_search_field(&self) -> gpui::Entity<oxideterm_gpui_editor::line_edit::LineField> {
+        self.font_search.field()
+    }
+
+    fn clear_font_search(&mut self, cx: &mut gpui::Context<Self>) {
+        self.font_search.clear(cx);
+    }
 }

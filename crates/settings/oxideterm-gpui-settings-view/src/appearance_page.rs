@@ -22,16 +22,23 @@ mod desktop;
 pub use desktop::*;
 mod background;
 pub(crate) use background::{APPEARANCE_BACKGROUND_SCOPE_SWITCHER_ID, BackgroundControls};
+mod themes_gallery;
+pub use themes_gallery::ThemeGalleryFilter;
 pub const APPEARANCE_BORDER_RADIUS_MIN: f32 = 0.0;
 pub const APPEARANCE_BORDER_RADIUS_MAX: f32 = 16.0;
 pub const APPEARANCE_UI_FONT_SIZE_MIN: f32 = 11.0;
 pub const APPEARANCE_UI_FONT_SIZE_MAX: f32 = 20.0;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum AppearanceAction {
     Mode(Option<AppearanceScheme>),
     Scheme(bool),
     Assign(bool),
+    SelectTheme(ThemeTarget, String),
+    EditCustomTheme(ThemeTarget, String),
+    ThemeGalleryTarget(ThemeTarget),
+    ThemeGalleryFilter(ThemeGalleryFilter),
+    SyncTerminalToApp,
     Import(ThemeTarget),
     Export(ThemeTarget),
     Edit(ThemeTarget),
@@ -49,6 +56,8 @@ pub struct CoreAppearancePage<'a> {
     pub controls: SettingsControls<'a>,
     pub system_dark: bool,
     pub edit_scheme: Option<bool>,
+    pub theme_gallery_target: ThemeTarget,
+    pub theme_gallery_filter: ThemeGalleryFilter,
     pub onboarding: bool,
     pub desktop: bool,
     pub dispatch: Rc<dyn Fn(AppearanceAction, &mut App)>,
@@ -65,14 +74,14 @@ impl CoreAppearancePage<'_> {
         action: AppearanceAction,
     ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + use<> {
         let dispatch = self.dispatch.clone();
-        move |_, _, cx| dispatch(action, cx)
+        move |_, _, cx| dispatch(action.clone(), cx)
     }
     fn click(
         &self,
         action: AppearanceAction,
     ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + use<> {
         let dispatch = self.dispatch.clone();
-        move |_, _, cx| dispatch(action, cx)
+        move |_, _, cx| dispatch(action.clone(), cx)
     }
     fn workspace_toolbar_action_button(
         &self,
@@ -102,10 +111,9 @@ impl CoreAppearancePage<'_> {
             self.controls.dispatch.clone(),
         )
     }
-    pub fn appearance_theme_controls_with_hints(
+    pub(crate) fn appearance_mode_and_scheme_controls(
         &self,
         settings: &PersistedSettings,
-        show_hints: bool,
         cx: &App,
     ) -> Vec<AnyElement> {
         use oxideterm_settings::AppearanceScheme;
@@ -167,9 +175,19 @@ impl CoreAppearancePage<'_> {
                     .into_any_element(),
             );
         }
+        rows.push(self.appearance_scheme_control("theme-scheme", false, cx));
+        rows
+    }
+
+    pub fn appearance_theme_controls_with_hints(
+        &self,
+        settings: &PersistedSettings,
+        show_hints: bool,
+        cx: &App,
+    ) -> Vec<AnyElement> {
         let _ = show_hints;
+        let mut rows = self.appearance_mode_and_scheme_controls(settings, cx);
         rows.extend([
-            self.appearance_scheme_control("theme-scheme", false, cx),
             self.appearance_theme_target_row(settings, ThemeTarget::Application, false, cx),
             self.appearance_theme_target_row(settings, ThemeTarget::Terminal, false, cx),
         ]);
@@ -655,15 +673,16 @@ impl CoreAppearancePage<'_> {
         preview: Option<AnyElement>,
         cx: &App,
     ) -> AnyElement {
-        // Keep the live preview above the theme selectors so palette
-        // edits reflect immediately without scrolling down the card.
-        let mut rows = Vec::new();
-        if let Some(preview) = preview {
-            rows.push(preview);
+        if self.onboarding {
+            let mut rows = Vec::new();
+            if let Some(preview) = preview {
+                rows.push(preview);
+            }
+            let controls = self.appearance_theme_controls_with_hints(settings, false, cx);
+            rows.extend(self.separated_settings_rows(controls));
+            return self.appearance_card(self.i18n.t("settings_view.appearance.theme"), None, rows);
         }
-        let controls = self.appearance_theme_controls_with_hints(settings, false, cx);
-        rows.extend(self.separated_settings_rows(controls));
-        self.appearance_card(self.i18n.t("settings_view.appearance.theme"), None, rows)
+        self.themes_page(settings, preview, cx)
     }
 
     pub(crate) fn animation_row(&self, settings: &PersistedSettings, cx: &App) -> AnyElement {

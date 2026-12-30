@@ -11,6 +11,7 @@ pub mod bounds_probe;
 pub mod button;
 pub mod checkbox;
 pub mod choice_dialog;
+pub mod color_picker;
 pub mod command;
 pub mod command_panel;
 pub mod confirm;
@@ -69,6 +70,9 @@ pub use button::{
     split_footer_button, tauri_focus_visible_ring, toolbar_button,
 };
 pub use checkbox::{CheckboxOptions, CheckboxState, checkbox, checkbox_with, checkbox_with_state};
+pub use color_picker::{
+    COLOR_PICKER_PRESETS, ColorPickerSwatch, color_picker_swatch, format_rgb24_hex,
+};
 pub use command_panel::{CommandPanelOptions, command_panel, command_panel_body};
 pub use confirm::{
     ConfirmDialogAction, ConfirmDialogVariant, ConfirmDialogView, confirm_dialog,

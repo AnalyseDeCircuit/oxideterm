@@ -240,7 +240,6 @@ pub fn compact_decimal(value: f64) -> String {
 pub fn font_family_options() -> &'static [FontFamily] {
     &[
         FontFamily::Jetbrains,
-        FontFamily::Meslo,
         FontFamily::Maple,
         FontFamily::Cascadia,
         FontFamily::Consolas,

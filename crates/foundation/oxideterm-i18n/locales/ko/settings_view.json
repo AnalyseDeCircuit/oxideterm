@@ -192,7 +192,8 @@
       "help": "도움말 및 정보",
       "keybindings": "키 바인딩",
       "graphics": "그래픽",
-      "network": "네트워크 및 외부 접근"
+      "network": "네트워크 및 외부 접근",
+      "themes": "테마"
     },
     "vault": {
       "title": "자격 증명 보관함",
@@ -1047,7 +1048,12 @@
       "session_log_size_limit_policy": "최대 파일 크기 도달 시 동작",
       "session_log_size_limit_policy_hint": "활성 로그 파일이 크기 제한에 도달하면 기록을 중지하거나 번호가 붙은 새 .log 파일로 자동 분할합니다.",
       "session_log_size_limit_policy_stop": "기록 중지",
-      "session_log_size_limit_policy_rotate": "새 파일로 분할"
+      "session_log_size_limit_policy_rotate": "새 파일로 분할",
+      "font_custom": "사용자 지정 글꼴 스택...",
+      "font_group_builtin": "내장 글꼴",
+      "font_group_system": "시스템 글꼴",
+      "font_search_placeholder": "글꼴 검색...",
+      "font_no_matches": "일치하는 글꼴이 없습니다"
     },
     "appearance": {
       "mode": "화면 모드",
@@ -2784,6 +2790,13 @@
       "testing": "테스트 중...",
       "test_success": "{{elapsed}} ms 만에 연결됨",
       "test_error": "테스트 실패: {{error}}"
+    },
+    "themes": {
+      "title": "테마",
+      "description": "앱과 터미널 색상 테마를 탐색하고 미리 보고 사용자 지정합니다.",
+      "filter_all": "전체",
+      "match_app": "앱 테마와 일치",
+      "empty_custom": "사용자 지정 테마가 아직 없습니다."
     }
   },
   "terminal": {

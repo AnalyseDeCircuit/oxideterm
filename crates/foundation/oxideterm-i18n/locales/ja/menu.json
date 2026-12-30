@@ -25,6 +25,12 @@
     "previous_tab": "前のタブ",
     "language": "言語",
     "settings": "設定",
-    "view": "表示"
+    "view": "表示",
+    "install_update_title": "OxideTerm を終了してアップデートをインストール",
+    "confirm_install_update": "アップデートをインストールするには OxideTerm を終了する必要があります。開いているターミナルとリモートセッションは閉じられ、終了後にインストーラーが自動で続行します。",
+    "install_update_confirm": "終了してインストール",
+    "restart_title": "OxideTerm を再起動",
+    "confirm_restart": "変更を適用するため OxideTerm を再起動しますか？開いているターミナルとリモートセッションは閉じられます。",
+    "restart_confirm": "今すぐ再起動"
   }
 }

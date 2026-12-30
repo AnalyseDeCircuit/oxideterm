@@ -25,6 +25,12 @@
     "previous_tab": "Tab Sebelumnya",
     "language": "Bahasa",
     "settings": "Pengaturan",
-    "view": "Tampilan"
+    "view": "Tampilan",
+    "install_update_title": "Keluar dari OxideTerm untuk Memasang Pembaruan",
+    "confirm_install_update": "OxideTerm perlu ditutup sebelum memasang pembaruan. Terminal dan sesi jarak jauh yang aktif akan ditutup, lalu pemasang akan melanjutkan otomatis setelah aplikasi keluar.",
+    "install_update_confirm": "Keluar dan Pasang",
+    "restart_title": "Mulai Ulang OxideTerm",
+    "confirm_restart": "Mulai ulang OxideTerm untuk menerapkan perubahan? Terminal dan sesi jarak jauh yang aktif akan ditutup.",
+    "restart_confirm": "Mulai Ulang Sekarang"
   }
 }

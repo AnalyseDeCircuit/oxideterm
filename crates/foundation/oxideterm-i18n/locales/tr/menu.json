@@ -25,6 +25,12 @@
     "previous_tab": "Önceki Sekme",
     "language": "Dil",
     "settings": "Ayarlar",
-    "view": "Görünüm"
+    "view": "Görünüm",
+    "install_update_title": "Güncellemeyi yüklemek için OxideTerm'den çık",
+    "confirm_install_update": "Güncellemeyi yüklemeden önce OxideTerm'in kapatılması gerekir. Etkin terminaller ve uzak oturumlar kapatılacak, çıkıştan sonra yükleyici otomatik olarak devam edecektir.",
+    "install_update_confirm": "Çık ve yükle",
+    "restart_title": "OxideTerm'i yeniden başlat",
+    "confirm_restart": "Değişiklikleri uygulamak için OxideTerm yeniden başlatılsın mı? Etkin terminaller ve uzak oturumlar kapatılacaktır.",
+    "restart_confirm": "Şimdi yeniden başlat"
   }
 }

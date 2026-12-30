@@ -680,7 +680,10 @@
       "container_port_forward_start": "Przekieruj",
       "container_port_forward_stop": "Zatrzymaj",
       "container_port_forward_failed": "Nie udało się przekierować portu poda",
-      "container_active_port_forwards": "Aktywne przekierowania portów"
+      "container_active_port_forwards": "Aktywne przekierowania portów",
+      "remote_desktop_default_resolution": "Domyślna rozdzielczość",
+      "remote_desktop_default_resolution_auto": "Auto (dopasuj do okna)",
+      "remote_desktop_default_resolution_multimon_hint": "Ignorowane przy użyciu wszystkich lokalnych monitorów."
     },
     "managed_key": {
       "selector": {

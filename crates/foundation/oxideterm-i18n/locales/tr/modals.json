@@ -652,7 +652,10 @@
       "container_port_forward_start": "Yönlendir",
       "container_port_forward_stop": "Durdur",
       "container_port_forward_failed": "Pod portu yönlendirilemedi",
-      "container_active_port_forwards": "Etkin port yönlendirmeleri"
+      "container_active_port_forwards": "Etkin port yönlendirmeleri",
+      "remote_desktop_default_resolution": "Varsayılan çözünürlük",
+      "remote_desktop_default_resolution_auto": "Otomatik (pencereye sığdır)",
+      "remote_desktop_default_resolution_multimon_hint": "Tüm yerel ekranlar kullanılırken yoksayılır."
     },
     "managed_key": {
       "selector": {

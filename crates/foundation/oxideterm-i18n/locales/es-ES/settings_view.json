@@ -193,7 +193,8 @@
       "help": "Ayuda e Info",
       "keybindings": "Atajos de teclado",
       "graphics": "Gráficos",
-      "network": "Red y acceso"
+      "network": "Red y acceso",
+      "themes": "Temas"
     },
     "vault": {
       "title": "Bóveda de credenciales",
@@ -1049,7 +1050,12 @@
       "session_log_size_limit_policy": "Al alcanzar el tamaño máximo de archivo",
       "session_log_size_limit_policy_hint": "Detener el registro o dividir automáticamente en un nuevo archivo .log numerado al alcanzar el límite de tamaño.",
       "session_log_size_limit_policy_stop": "Detener registro",
-      "session_log_size_limit_policy_rotate": "Dividir en nuevo archivo"
+      "session_log_size_limit_policy_rotate": "Dividir en nuevo archivo",
+      "font_custom": "Pila de fuentes personalizada...",
+      "font_group_builtin": "Integradas",
+      "font_group_system": "Fuentes del sistema",
+      "font_search_placeholder": "Buscar fuentes...",
+      "font_no_matches": "No se encontraron fuentes"
     },
     "appearance": {
       "mode": "Modo de apariencia",
@@ -2808,6 +2814,13 @@
       "testing": "Probando...",
       "test_success": "Conectado en {{elapsed}} ms",
       "test_error": "La prueba falló: {{error}}"
+    },
+    "themes": {
+      "title": "Temas",
+      "description": "Explora, previsualiza y personaliza los temas de la aplicación y del terminal.",
+      "filter_all": "Todos",
+      "match_app": "Igualar a la app",
+      "empty_custom": "Aún no hay temas personalizados."
     }
   },
   "terminal": {

@@ -74,28 +74,6 @@ const REMOTE_DESKTOP_RESIZE_DEBOUNCE: Duration = Duration::from_millis(120);
 const REMOTE_DESKTOP_RESIZE_MENU_WIDTH: f32 = 240.0;
 const REMOTE_DESKTOP_RESIZE_MENU_GAP: f32 = 4.0;
 const REMOTE_DESKTOP_RESIZE_MENU_VIEWPORT_PADDING: f32 = 8.0;
-const REMOTE_DESKTOP_COMMON_RESOLUTIONS: [RemoteDesktopSize; 5] = [
-    RemoteDesktopSize {
-        width: 1280,
-        height: 720,
-    },
-    RemoteDesktopSize {
-        width: 1366,
-        height: 768,
-    },
-    RemoteDesktopSize {
-        width: 1920,
-        height: 1080,
-    },
-    RemoteDesktopSize {
-        width: 2560,
-        height: 1440,
-    },
-    RemoteDesktopSize {
-        width: 3840,
-        height: 2160,
-    },
-];
 const REMOTE_DESKTOP_SCROLL_PIXEL_STEP: f32 = 120.0;
 const REMOTE_DESKTOP_DELIVERY_BUDGET: delivery::DeliveryBudget =
     delivery::DeliveryBudget::new(64, Duration::from_millis(4));

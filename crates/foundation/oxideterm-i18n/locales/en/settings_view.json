@@ -193,7 +193,8 @@
       "help": "Help & About",
       "keybindings": "Keybindings",
       "graphics": "Graphics",
-      "network": "Network & Access"
+      "network": "Network & Access",
+      "themes": "Themes"
     },
     "vault": {
       "title": "Credential Vault",
@@ -1049,7 +1050,12 @@
       "session_log_size_limit_policy": "When Maximum File Size Is Reached",
       "session_log_size_limit_policy_hint": "Stop logging or automatically split into a new numbered .log file when the active file reaches the size limit.",
       "session_log_size_limit_policy_stop": "Stop Logging",
-      "session_log_size_limit_policy_rotate": "Split Into New File"
+      "session_log_size_limit_policy_rotate": "Split Into New File",
+      "font_custom": "Custom font stack...",
+      "font_group_builtin": "Built-in",
+      "font_group_system": "System fonts",
+      "font_search_placeholder": "Search fonts...",
+      "font_no_matches": "No matching fonts"
     },
     "appearance": {
       "mode": "Appearance mode",
@@ -2808,6 +2814,13 @@
       "testing": "Testing...",
       "test_success": "Connected in {{elapsed}} ms",
       "test_error": "Test failed: {{error}}"
+    },
+    "themes": {
+      "title": "Themes",
+      "description": "Browse, preview, and customize application and terminal color themes.",
+      "filter_all": "All",
+      "match_app": "Match App",
+      "empty_custom": "No custom themes yet."
     }
   },
   "terminal": {

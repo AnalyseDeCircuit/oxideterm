@@ -40,6 +40,8 @@ impl SettingsWorkspaceEntity {
         AppearancePageData {
             system_dark,
             edit_scheme: self.editing_scheme(),
+            theme_gallery_target: self.theme_gallery_target,
+            theme_gallery_filter: self.theme_gallery_filter,
             onboarding,
             render_policy,
             vibrancy_mode: if render_policy.allow_vibrancy {
@@ -81,6 +83,45 @@ impl SettingsWorkspaceEntity {
                     system_dark,
                 )
             })),
+            SelectTheme(target, id) => {
+                let scheme = self.editing_scheme();
+                AppearanceEffect::Edit(Box::new(move |settings| {
+                    target.apply_for_scheme(settings, scheme, id)
+                }))
+            }
+            EditCustomTheme(target, id) => {
+                let editor = crate::theme_editor::prepare_theme_editor_with_base(
+                    settings,
+                    target,
+                    &id,
+                    Some(id.clone()),
+                    self.editing_scheme(),
+                    i18n.t("settings_view.custom_theme.new_theme_name"),
+                );
+                self.open_theme_editor(editor, cx);
+                AppearanceEffect::EditorOpened
+            }
+            ThemeGalleryTarget(target) => {
+                self.theme_gallery_target = target;
+                cx.notify();
+                AppearanceEffect::Handled
+            }
+            ThemeGalleryFilter(filter) => {
+                self.theme_gallery_filter = filter;
+                cx.notify();
+                AppearanceEffect::Handled
+            }
+            SyncTerminalToApp => {
+                let scheme = self.editing_scheme();
+                let dark = scheme.unwrap_or(system_dark);
+                let app_id = oxideterm_settings_model::ThemeTarget::Application
+                    .scheme_id(settings, dark)
+                    .to_string();
+                AppearanceEffect::Edit(Box::new(move |settings| {
+                    oxideterm_settings_model::ThemeTarget::Terminal
+                        .apply_for_scheme(settings, scheme, app_id)
+                }))
+            }
             Import(target) => {
                 self.pick_theme_import(target, i18n, runtime.clone(), cx);
                 AppearanceEffect::Handled

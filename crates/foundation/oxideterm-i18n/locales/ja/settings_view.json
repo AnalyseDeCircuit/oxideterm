@@ -192,7 +192,8 @@
       "help": "ヘルプと詳細",
       "keybindings": "キーバインド",
       "graphics": "グラフィックス",
-      "network": "ネットワーク・外部"
+      "network": "ネットワーク・外部",
+      "themes": "テーマ"
     },
     "vault": {
       "title": "認証情報保管庫",
@@ -1047,7 +1048,12 @@
       "session_log_size_limit_policy": "最大ファイルサイズ到達時の動作",
       "session_log_size_limit_policy_hint": "ログファイルが上限に達したとき、記録を停止するか連番付きの新しい .log ファイルに自動分割します。",
       "session_log_size_limit_policy_stop": "記録を停止",
-      "session_log_size_limit_policy_rotate": "新しいファイルに分割"
+      "session_log_size_limit_policy_rotate": "新しいファイルに分割",
+      "font_custom": "カスタムフォントスタック...",
+      "font_group_builtin": "内蔵フォント",
+      "font_group_system": "システムフォント",
+      "font_search_placeholder": "フォントを検索...",
+      "font_no_matches": "一致するフォントがありません"
     },
     "appearance": {
       "mode": "外観モード",
@@ -2784,6 +2790,13 @@
       "testing": "テスト中...",
       "test_success": "{{elapsed}} ms で接続しました",
       "test_error": "テスト失敗: {{error}}"
+    },
+    "themes": {
+      "title": "テーマ",
+      "description": "アプリとターミナルのカラーテーマを閲覧・プレビュー・カスタマイズします。",
+      "filter_all": "すべて",
+      "match_app": "アプリに合わせる",
+      "empty_custom": "カスタムテーマはまだありません。"
     }
   },
   "terminal": {

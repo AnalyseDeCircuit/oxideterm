@@ -567,7 +567,7 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
             },
         ),
         settings_search_entry(
-            SettingsTab::Appearance,
+            SettingsTab::Themes,
             SettingsSectionId::AppearanceTheme,
             "settings_view.appearance.theme",
             &[

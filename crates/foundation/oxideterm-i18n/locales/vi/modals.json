@@ -652,7 +652,10 @@
       "container_port_forward_start": "Chuyển tiếp",
       "container_port_forward_stop": "Dừng",
       "container_port_forward_failed": "Chuyển tiếp cổng pod thất bại",
-      "container_active_port_forwards": "Chuyển tiếp cổng đang hoạt động"
+      "container_active_port_forwards": "Chuyển tiếp cổng đang hoạt động",
+      "remote_desktop_default_resolution": "Độ phân giải mặc định",
+      "remote_desktop_default_resolution_auto": "Tự động (theo cửa sổ)",
+      "remote_desktop_default_resolution_multimon_hint": "Bị bỏ qua khi sử dụng tất cả màn hình cục bộ."
     },
     "managed_key": {
       "selector": {

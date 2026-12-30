@@ -25,6 +25,12 @@
     "previous_tab": "Onglet précédent",
     "language": "Langue",
     "settings": "Paramètres",
-    "view": "Affichage"
+    "view": "Affichage",
+    "install_update_title": "Quitter OxideTerm pour installer la mise à jour",
+    "confirm_install_update": "OxideTerm doit se fermer avant d'installer la mise à jour. Les terminaux et sessions distantes actifs seront fermés, puis l'installateur poursuivra automatiquement.",
+    "install_update_confirm": "Quitter et installer",
+    "restart_title": "Redémarrer OxideTerm",
+    "confirm_restart": "Redémarrer OxideTerm pour appliquer les modifications ? Les terminaux et sessions distantes actifs seront fermés.",
+    "restart_confirm": "Redémarrer"
   }
 }

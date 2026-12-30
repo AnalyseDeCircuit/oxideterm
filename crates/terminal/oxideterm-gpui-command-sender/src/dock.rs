@@ -222,14 +222,20 @@ impl DockMeasurements {
                 }
             });
         if modern {
+            // Match the terminal canvas background (and its wallpaper scrim alpha
+            // when a window background image is active) so no two-tone seam appears
+            // between the terminal viewport and the floating dock gutter.
+            let gutter_bg: Hsla = if has_window_background {
+                let alpha =
+                    (tokens.metrics.sidebar_vibrancy_alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
+                rgba((tokens.terminal.background << 8) | alpha).into()
+            } else {
+                rgb(tokens.terminal.background).into()
+            };
             div()
                 .w_full()
                 .flex_none()
-                // Match the terminal canvas background around the floating dock so
-                // no two-tone seam appears between the terminal and the dock gutter.
-                .when(!has_window_background, |gutter| {
-                    gutter.bg(rgb(tokens.terminal.background))
-                })
+                .bg(gutter_bg)
                 .px(px(TERMINAL_DOCK_MODERN_OUTER_INSET_X))
                 .pt(px(TERMINAL_DOCK_MODERN_OUTER_INSET_TOP))
                 .pb(px(TERMINAL_DOCK_MODERN_OUTER_INSET_BOTTOM))

@@ -666,7 +666,10 @@
       "container_port_forward_start": "Encaminhar",
       "container_port_forward_stop": "Parar",
       "container_port_forward_failed": "Falha ao encaminhar a porta do pod",
-      "container_active_port_forwards": "Encaminhamentos de porta ativos"
+      "container_active_port_forwards": "Encaminhamentos de porta ativos",
+      "remote_desktop_default_resolution": "Resolução padrão",
+      "remote_desktop_default_resolution_auto": "Automática (janela)",
+      "remote_desktop_default_resolution_multimon_hint": "Ignorada ao usar todos os monitores locais."
     },
     "managed_key": {
       "selector": {

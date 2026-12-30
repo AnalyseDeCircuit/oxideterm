@@ -25,6 +25,12 @@
     "previous_tab": "上一个标签页",
     "language": "语言",
     "settings": "设置",
-    "view": "视图"
+    "view": "视图",
+    "install_update_title": "安装更新并退出 OxideTerm",
+    "confirm_install_update": "安装更新前需要先退出 OxideTerm。当前打开的终端和远程会话将被关闭；退出后安装程序会自动继续完成升级。",
+    "install_update_confirm": "退出并安装",
+    "restart_title": "重启 OxideTerm",
+    "confirm_restart": "需要重启 OxideTerm 以应用更改。当前打开的终端和远程会话将被关闭。",
+    "restart_confirm": "立即重启"
   }
 }

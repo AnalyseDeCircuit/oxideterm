@@ -129,7 +129,7 @@ impl SqliteWorkbenchView {
         let border = surface::control_border_color(tokens);
         let hairline = surface::hairline_divider_color(tokens, false);
         let hover_bg = surface::control_soft_hover_color(tokens);
-        let card_bg = rgb(theme.bg_panel);
+        let card_bg = self.card_bg(tokens, has_background);
         let card_radius = if tokens.is_modern_shell() {
             tokens.radii.modern_scaled(10.0, 14.0)
         } else {

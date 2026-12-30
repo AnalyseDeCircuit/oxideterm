@@ -25,6 +25,12 @@
     "previous_tab": "Tab trước",
     "language": "Ngôn ngữ",
     "settings": "Cài đặt",
-    "view": "Xem"
+    "view": "Xem",
+    "install_update_title": "Thoát OxideTerm để cài đặt bản cập nhật",
+    "confirm_install_update": "OxideTerm cần thoát trước khi cài đặt bản cập nhật. Các phiên terminal và kết nối từ xa đang hoạt động sẽ đóng lại, sau đó trình cài đặt sẽ tự động tiếp tục.",
+    "install_update_confirm": "Thoát và cài đặt",
+    "restart_title": "Khởi động lại OxideTerm",
+    "confirm_restart": "Khởi động lại OxideTerm để áp dụng thay đổi? Các phiên terminal và kết nối từ xa đang hoạt động sẽ đóng lại.",
+    "restart_confirm": "Khởi động lại ngay"
   }
 }

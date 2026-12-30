@@ -59,7 +59,7 @@ impl Tools {
             }
         };
         let language = setting_link(SettingsTab::General);
-        let theme = setting_link(SettingsTab::Appearance);
+        let theme = setting_link(SettingsTab::Themes);
         let font = setting_link(SettingsTab::Terminal);
         let radius = setting_link(SettingsTab::Appearance);
         let launch_owner = owner.clone();

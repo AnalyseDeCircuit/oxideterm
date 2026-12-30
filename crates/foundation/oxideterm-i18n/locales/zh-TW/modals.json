@@ -652,7 +652,10 @@
       "container_port_forward_start": "轉發",
       "container_port_forward_stop": "停止",
       "container_port_forward_failed": "Pod 連接埠轉發失敗",
-      "container_active_port_forwards": "使用中的連接埠轉發"
+      "container_active_port_forwards": "使用中的連接埠轉發",
+      "remote_desktop_default_resolution": "預設解析度",
+      "remote_desktop_default_resolution_auto": "自動（隨視窗）",
+      "remote_desktop_default_resolution_multimon_hint": "啟用「使用所有本機顯示器」時將由本機顯示器配置決定解析度。"
     },
     "managed_key": {
       "selector": {

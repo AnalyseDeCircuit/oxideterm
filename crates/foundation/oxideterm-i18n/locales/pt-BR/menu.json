@@ -25,6 +25,12 @@
     "previous_tab": "Aba anterior",
     "language": "Idioma",
     "settings": "Configurações",
-    "view": "Visualizar"
+    "view": "Visualizar",
+    "install_update_title": "Sair do OxideTerm para instalar a atualização",
+    "confirm_install_update": "O OxideTerm precisa ser encerrado antes de instalar a atualização. Terminais e sessões remotas ativos serão fechados, e o instalador continuará automaticamente ao sair.",
+    "install_update_confirm": "Sair e instalar",
+    "restart_title": "Reiniciar OxideTerm",
+    "confirm_restart": "Reiniciar o OxideTerm para aplicar as alterações? Terminais e sessões remotas ativos serão fechados.",
+    "restart_confirm": "Reiniciar agora"
   }
 }

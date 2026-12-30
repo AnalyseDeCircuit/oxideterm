@@ -652,7 +652,10 @@
       "container_port_forward_start": "포워딩",
       "container_port_forward_stop": "중지",
       "container_port_forward_failed": "Pod 포트 포워딩 실패",
-      "container_active_port_forwards": "활성 포트 포워딩"
+      "container_active_port_forwards": "활성 포트 포워딩",
+      "remote_desktop_default_resolution": "기본 해상도",
+      "remote_desktop_default_resolution_auto": "자동 (창 맞춤)",
+      "remote_desktop_default_resolution_multimon_hint": "모든 로컬 디스플레이 사용 시 무시됩니다."
     },
     "managed_key": {
       "selector": {

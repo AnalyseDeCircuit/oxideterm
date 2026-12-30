@@ -52,6 +52,7 @@ impl SqliteWorkbenchEntity {
         let er = ErTabState {
             graph: None,
             viewport: Default::default(),
+            viewport_origin: Default::default(),
             manual_camera: None,
             selected_table: None,
             loading: false,
@@ -152,6 +153,123 @@ impl SqliteWorkbenchEntity {
             camera.pan.0 = w * 0.5 - (w * 0.5 - camera.pan.0) * ratio;
             camera.pan.1 = h * 0.5 - (h * 0.5 - camera.pan.1) * ratio;
             camera.zoom = zoom;
+            er.manual_camera = Some(camera);
+            cx.notify();
+        }
+    }
+
+    pub fn zoom_er_canvas_at(
+        &mut self,
+        id: TabId,
+        window_position: gpui::Point<gpui::Pixels>,
+        factor: f32,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(er) = self.er_mut(id) else {
+            return false;
+        };
+        let old = er.camera();
+        let next_zoom = (old.zoom * factor).clamp(ErTabState::MIN_ZOOM, 4.0);
+        if (next_zoom - old.zoom).abs() < f32::EPSILON {
+            return false;
+        }
+        let (origin_x, origin_y) = er.viewport_origin.get();
+        let cursor_x = f32::from(window_position.x) - origin_x;
+        let cursor_y = f32::from(window_position.y) - origin_y;
+        let graph_x = (cursor_x - old.pan.0) / old.zoom;
+        let graph_y = (cursor_y - old.pan.1) / old.zoom;
+        let mut next = ErCamera {
+            pan: (
+                cursor_x - graph_x * next_zoom,
+                cursor_y - graph_y * next_zoom,
+            ),
+            zoom: next_zoom,
+        };
+
+        // Match topology canvas: when zooming out and the entire diagram fits inside
+        // the viewport, gently pull toward center so nodes never drift into a corner.
+        let (vp_w, vp_h) = er.viewport.get();
+        if factor < 1.0
+            && vp_w > 1.0
+            && vp_h > 1.0
+            && let Some((min_x, min_y, max_x, max_y)) = er.graph.as_ref().and_then(|g| g.bounds)
+            && (max_x - min_x) * next_zoom <= vp_w * 0.92
+            && (max_y - min_y) * next_zoom <= vp_h * 0.92
+        {
+            let target_x = vp_w * 0.5 - ((min_x + max_x) * 0.5) * next_zoom;
+            let target_y = vp_h * 0.5 - ((min_y + max_y) * 0.5) * next_zoom;
+            next.pan.0 += (target_x - next.pan.0) * 0.28;
+            next.pan.1 += (target_y - next.pan.1) * 0.28;
+        }
+
+        er.manual_camera = Some(next);
+        cx.notify();
+        true
+    }
+
+    pub fn handle_er_scroll(
+        &mut self,
+        id: TabId,
+        event: &gpui::ScrollEvent,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let should_zoom = event.modifiers.platform
+            || event.modifiers.control
+            || event.modifiers.alt
+            || matches!(
+                event.delta,
+                gpui::ScrollDelta::Lines(_) | gpui::ScrollDelta::Pages(_)
+            );
+
+        if should_zoom {
+            let delta = event.delta.pixel_delta(gpui::px(24.0));
+            let vertical = f32::from(delta.y);
+            if vertical == 0.0 {
+                return false;
+            }
+            let factor = (1.0 + vertical * 0.004).clamp(0.82, 1.22);
+            return self.zoom_er_canvas_at(id, event.position, factor, cx);
+        }
+
+        // Trackpad two-finger scroll pans smoothly in 2D like the topology canvas.
+        let delta = event.delta.pixel_delta(gpui::px(16.0));
+        let dx = f32::from(delta.x);
+        let dy = f32::from(delta.y);
+        if dx == 0.0 && dy == 0.0 {
+            return false;
+        }
+        self.pan_er_canvas(id, dx, dy, cx);
+        true
+    }
+
+    pub fn handle_er_pinch(
+        &mut self,
+        id: TabId,
+        event: &gpui::PinchEvent,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if event.delta == 0.0 {
+            return false;
+        }
+        let factor = (1.0 + event.delta).clamp(0.75, 1.35);
+        self.zoom_er_canvas_at(id, event.position, factor, cx)
+    }
+
+    pub fn center_er_on_world(
+        &mut self,
+        id: TabId,
+        world_x: f32,
+        world_y: f32,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(er) = self.er_mut(id) {
+            let (vp_w, vp_h) = er.viewport.get();
+            if vp_w <= 1.0 || vp_h <= 1.0 {
+                return;
+            }
+            let mut camera = er.camera();
+            camera.pan.0 = vp_w * 0.5 - world_x * camera.zoom;
+            camera.pan.1 = vp_h * 0.5 - world_y * camera.zoom;
             er.manual_camera = Some(camera);
             cx.notify();
         }

@@ -194,7 +194,8 @@
       "help": "Довідка та про програму",
       "keybindings": "Комбінації клавіш",
       "graphics": "Графіка",
-      "network": "Мережа та доступ"
+      "network": "Мережа та доступ",
+      "themes": "Теми"
     },
     "vault": {
       "title": "Сховище облікових даних",
@@ -1051,7 +1052,12 @@
       "session_log_size_limit_policy": "Після досягнення максимального розміру файлу",
       "session_log_size_limit_policy_hint": "Зупиняти журналювання або автоматично створювати новий пронумерований файл .log, коли активний файл досягає ліміту розміру.",
       "session_log_size_limit_policy_stop": "Зупинити журналювання",
-      "session_log_size_limit_policy_rotate": "Розділити на новий файл"
+      "session_log_size_limit_policy_rotate": "Розділити на новий файл",
+      "font_custom": "Власний стек шрифтів...",
+      "font_group_builtin": "Вбудовані",
+      "font_group_system": "Системні шрифти",
+      "font_search_placeholder": "Пошук шрифтів...",
+      "font_no_matches": "Шрифти не знайдено"
     },
     "appearance": {
       "mode": "Режим вигляду",
@@ -2851,6 +2857,13 @@
       "testing": "Перевірка...",
       "test_success": "Підключено за {{elapsed}} мс",
       "test_error": "Помилка перевірки: {{error}}"
+    },
+    "themes": {
+      "title": "Теми",
+      "description": "Перегляд, попередній перегляд і налаштування тем застосунку та термінала.",
+      "filter_all": "Усі",
+      "match_app": "Як у застосунку",
+      "empty_custom": "Власних тем поки немає."
     }
   },
   "terminal": {

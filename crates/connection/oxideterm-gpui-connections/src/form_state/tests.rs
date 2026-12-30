@@ -157,6 +157,9 @@ fn remote_desktop_edit_form_restores_options_without_loading_secret() {
         },
         display: RemoteDesktopDisplayOptions {
             use_all_monitors: true,
+            default_resolution: Some(
+                oxideterm_remote_desktop::REMOTE_DESKTOP_COMMON_RESOLUTIONS[2],
+            ),
         },
         keyboard: Default::default(),
         rdp: RemoteDesktopRdpOptions {

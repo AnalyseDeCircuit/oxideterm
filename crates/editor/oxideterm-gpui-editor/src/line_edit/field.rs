@@ -122,9 +122,8 @@ impl LineField {
             // deliver a separate paste event with the clipboard payload.
             #[cfg(not(target_family = "wasm"))]
             "v" | "insert"
-                if self.preserve_breaks
-                    && ((key == "v" && mods == Modifiers::secondary_key(cx))
-                        || (key == "insert" && mods == Modifiers::shift())) =>
+                if (key == "v" && mods == Modifiers::secondary_key(cx))
+                    || (key == "insert" && mods == Modifiers::shift()) =>
             {
                 if let Some(item) = cx.read_from_clipboard() {
                     self.paste(item, w, cx);
@@ -238,7 +237,16 @@ impl Render for LineField {
                     cx.notify();
                 }
             }))
-            .on_key_down(cx.listener(Self::key))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|v, _, w, cx| {
+                    w.focus(&v.focus, cx);
+                    cx.stop_propagation();
+                }),
+            )
+            // Intercept during capture phase so global Workspace Copy/Cut/Paste
+            // keybindings cannot steal Cmd/Ctrl+C/X/V before the focused field.
+            .capture_key_down(cx.listener(Self::key))
     }
 }
 

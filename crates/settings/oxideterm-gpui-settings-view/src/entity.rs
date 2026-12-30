@@ -460,6 +460,8 @@ pub struct SettingsWorkspaceEntity {
     pub theme_preview_page: crate::ThemePreviewPage,
     pub(crate) command_specs: Option<crate::command_specs::CommandSpecsDraft>,
     pub appearance_edit_dark: Option<bool>,
+    pub theme_gallery_target: ThemeTarget,
+    pub theme_gallery_filter: crate::appearance_page::ThemeGalleryFilter,
     pub(crate) slider_drag: Option<SettingsSlider>,
     pub pending_slider_position: Option<f32>,
     /// The first pointer change owns a rollback snapshot until the drag ends.
@@ -496,6 +498,7 @@ pub struct SettingsWorkspaceEntity {
     trigger_input_draft: Zeroizing<String>,
     pub terminal_cjk_font_custom: bool,
     pub ide_cjk_font_custom: bool,
+    pub(crate) font_search: crate::select_menu::FontSearchState,
     pub portable_dialog_presence: oxideterm_gpui_ui::motion::ExitPresence,
     pub portable_dialog_exit_task: Option<Task<()>>,
     pub portable_action_task: Option<Task<()>>,
@@ -715,6 +718,8 @@ impl SettingsWorkspaceEntity {
             theme_preview_page: Default::default(),
             command_specs: None,
             appearance_edit_dark: None,
+            theme_gallery_target: ThemeTarget::Application,
+            theme_gallery_filter: crate::appearance_page::ThemeGalleryFilter::All,
             slider_drag: None,
             pending_slider_position: None,
             slider_baseline: None,
@@ -750,6 +755,11 @@ impl SettingsWorkspaceEntity {
             provider_header_value_drafts: HashMap::new(),
             terminal_cjk_font_custom: false,
             ide_cjk_font_custom: false,
+            font_search: crate::select_menu::FontSearchState::new(
+                oxideterm_theme::default_tokens(),
+                String::new(),
+                cx,
+            ),
             portable_dialog_presence: oxideterm_gpui_ui::motion::ExitPresence::visible(),
             portable_dialog_exit_task: None,
             portable_action_task: None,
@@ -906,7 +916,7 @@ impl SettingsWorkspaceEntity {
         if !self.route.set_active_tab(tab) {
             return false;
         }
-        if previous_tab == SettingsTab::Appearance {
+        if matches!(previous_tab, SettingsTab::Appearance | SettingsTab::Themes) {
             for preview in [
                 &self.theme_background_preview,
                 &self.background_preview,
@@ -2038,6 +2048,33 @@ impl SettingsWorkspaceEntity {
         editor.active_section = section;
         cx.notify();
         true
+    }
+
+    pub fn set_theme_editor_color(
+        &mut self,
+        input: SettingsInput,
+        hex: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(editor) = self.theme_editor.as_mut() else {
+            return;
+        };
+        let editor = Arc::make_mut(editor);
+        match input {
+            SettingsInput::CustomThemeTerminalColor(index) => {
+                if let Some(slot) = editor.terminal_colors.get_mut(index) {
+                    *slot = hex;
+                }
+            }
+            SettingsInput::CustomThemeUiColor(index) => {
+                if let Some(slot) = editor.ui_colors.get_mut(index) {
+                    *slot = hex;
+                }
+            }
+            _ => return,
+        }
+        editor.error = None;
+        cx.notify();
     }
 
     pub fn duplicate_theme_editor_from(&mut self, theme_id: &str, cx: &mut Context<Self>) -> bool {

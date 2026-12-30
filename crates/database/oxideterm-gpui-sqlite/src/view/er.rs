@@ -1,7 +1,7 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::{SqliteWorkbenchView, toolbar_action, toolbar_sep, toolbar_strip};
+use super::{SqliteWorkbenchView, WorkbenchDrag, toolbar_action, toolbar_sep, toolbar_strip};
 use crate::session::{ErScene, ErTabState, SqliteContextMenuTarget};
 use gpui::{prelude::*, *};
 use oxideterm_gpui_ui::{
@@ -10,6 +10,8 @@ use oxideterm_gpui_ui::{
 };
 use oxideterm_i18n::I18n;
 use oxideterm_theme::ThemeTokens;
+use std::cell::Cell;
+use std::rc::Rc;
 
 const ER_CARD_HEADER_H: f32 = 36.0;
 const ER_CARD_ROW_H: f32 = 22.0;
@@ -23,7 +25,8 @@ fn column_anchor_y(y: f32, column: Option<usize>) -> f32 {
 fn render_er_canvas_backdrop_and_edges(
     view: EntityId,
     scene: &ErScene,
-    viewport: std::rc::Rc<std::cell::Cell<(f32, f32)>>,
+    viewport: Rc<Cell<(f32, f32)>>,
+    viewport_origin: Rc<Cell<(f32, f32)>>,
     pan: (f32, f32),
     zoom: f32,
     selected_table: Option<String>,
@@ -43,6 +46,7 @@ fn render_er_canvas_backdrop_and_edges(
     canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
+            viewport_origin.set((f32::from(bounds.origin.x), f32::from(bounds.origin.y)));
             let width = f32::from(bounds.size.width);
             let height = f32::from(bounds.size.height);
             let previous = viewport.replace((width, height));
@@ -436,10 +440,16 @@ impl SqliteWorkbenchView {
         {
             let (width, height) = er.viewport.get();
             let pan = camera.pan;
-            let wheel_entity = entity.clone();
+            let scroll_entity = entity.clone();
+            let pinch_entity = entity.clone();
             let clear_select_entity = entity.clone();
             let canvas_ctx_entity = entity.clone();
-            let card_bg = rgb(theme.bg_panel);
+            let minimap_entity = entity.clone();
+            let is_dragging_er = matches!(
+                self.active_drag,
+                Some(WorkbenchDrag::ErPan { .. } | WorkbenchDrag::ErNode { .. })
+            );
+            let card_bg = self.card_bg(tokens, has_background);
             let card_radius = if tokens.is_modern_shell() {
                 tokens.radii.modern_scaled(8.0, 12.0)
             } else {
@@ -453,18 +463,28 @@ impl SqliteWorkbenchView {
                 .min_h_0()
                 .w_full()
                 .overflow_hidden()
-                .cursor(CursorStyle::OpenHand)
+                .cursor(if is_dragging_er {
+                    CursorStyle::ClosedHand
+                } else {
+                    CursorStyle::OpenHand
+                })
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                        clear_select_entity.update(cx, |s, cx| {
-                            s.select_er_node(tab_id, None, cx);
-                        });
-                        this.begin_er_pan(
-                            (f32::from(event.position.x), f32::from(event.position.y)),
-                            pan,
-                            cx,
-                        );
+                        if event.click_count >= 2 {
+                            clear_select_entity.update(cx, |s, cx| {
+                                s.reset_er_view(tab_id, cx);
+                            });
+                        } else {
+                            clear_select_entity.update(cx, |s, cx| {
+                                s.select_er_node(tab_id, None, cx);
+                            });
+                            this.begin_er_pan(
+                                (f32::from(event.position.x), f32::from(event.position.y)),
+                                pan,
+                                cx,
+                            );
+                        }
                         window.prevent_default();
                         cx.stop_propagation();
                     }),
@@ -484,13 +504,12 @@ impl SqliteWorkbenchView {
                     }),
                 )
                 .on_scroll(cx.listener(move |_, event: &ScrollEvent, _, cx| {
-                    let delta = event.delta.pixel_delta(px(16.0));
-                    let dy = f32::from(delta.y);
-                    if dy.abs() > 0.1 {
-                        let factor = if dy > 0.0 { 1.08 } else { 1.0 / 1.08 };
-                        wheel_entity.update(cx, |s, cx| {
-                            s.zoom_er_canvas(tab_id, factor, cx);
-                        });
+                    if scroll_entity.update(cx, |s, cx| s.handle_er_scroll(tab_id, event, cx)) {
+                        cx.stop_propagation();
+                    }
+                }))
+                .on_pinch(cx.listener(move |_, event: &PinchEvent, _, cx| {
+                    if pinch_entity.update(cx, |s, cx| s.handle_er_pinch(tab_id, event, cx)) {
                         cx.stop_propagation();
                     }
                 }))
@@ -498,6 +517,7 @@ impl SqliteWorkbenchView {
                     cx.entity_id(),
                     graph,
                     er.viewport.clone(),
+                    er.viewport_origin.clone(),
                     pan,
                     zoom,
                     er.selected_table.clone(),
@@ -717,6 +737,26 @@ impl SqliteWorkbenchView {
                 viewport = viewport.child(card);
             }
 
+            if width > 1.0 && height > 1.0 {
+                viewport = viewport.child(div().absolute().bottom(px(16.0)).right(px(16.0)).child(
+                    render_er_minimap(
+                        inner_id,
+                        tokens,
+                        has_background,
+                        graph,
+                        pan,
+                        zoom,
+                        (width, height),
+                        er.selected_table.as_deref(),
+                        move |wx, wy, _window, cx| {
+                            minimap_entity.update(cx, |s, cx| {
+                                s.center_er_on_world(tab_id, wx, wy, cx);
+                            });
+                        },
+                    ),
+                ));
+            }
+
             viewport.into_any_element()
         } else {
             div()
@@ -752,4 +792,155 @@ impl SqliteWorkbenchView {
             .child(body)
             .into_any_element()
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_er_minimap(
+    inner_id: u64,
+    tokens: &ThemeTokens,
+    has_background: bool,
+    scene: &ErScene,
+    pan: (f32, f32),
+    zoom: f32,
+    viewport_size: (f32, f32),
+    selected_table: Option<&str>,
+    on_jump: impl Fn(f32, f32, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    const MAP_W: f32 = 156.0;
+    const MAP_H: f32 = 92.0;
+    const MAP_PAD: f32 = 8.0;
+
+    let theme = tokens.ui;
+    let (min_x, min_y, max_x, max_y) = scene.bounds.unwrap_or_else(|| {
+        let mut x0 = f32::INFINITY;
+        let mut y0 = f32::INFINITY;
+        let mut x1 = f32::NEG_INFINITY;
+        let mut y1 = f32::NEG_INFINITY;
+        for (node, &(px_x, px_y)) in scene.graph.nodes.iter().zip(scene.positions.iter()) {
+            let h = ER_CARD_HEADER_H + node.columns.len() as f32 * ER_CARD_ROW_H;
+            x0 = x0.min(px_x);
+            y0 = y0.min(px_y);
+            x1 = x1.max(px_x + node.width);
+            y1 = y1.max(px_y + h);
+        }
+        if x0.is_finite() {
+            (x0, y0, x1, y1)
+        } else {
+            (0.0, 0.0, 240.0, 140.0)
+        }
+    });
+
+    let bw = (max_x - min_x).max(120.0);
+    let bh = (max_y - min_y).max(80.0);
+    let scale = ((MAP_W - MAP_PAD * 2.0) / bw).min((MAP_H - MAP_PAD * 2.0) / bh);
+    let map_ox = (MAP_W - bw * scale) * 0.5 - min_x * scale;
+    let map_oy = (MAP_H - bh * scale) * 0.5 - min_y * scale;
+
+    let origin_cell = Rc::new(Cell::new((0.0_f32, 0.0_f32)));
+    let on_jump = Rc::new(on_jump);
+
+    let markers: Vec<(f32, f32, f32, f32, bool)> = scene
+        .graph
+        .nodes
+        .iter()
+        .zip(scene.positions.iter())
+        .map(|(node, &(nx, ny))| {
+            let h = ER_CARD_HEADER_H + node.columns.len() as f32 * ER_CARD_ROW_H;
+            let selected = selected_table.is_some_and(|sel| sel == node.name);
+            (nx, ny, node.width, h, selected)
+        })
+        .collect();
+
+    let origin_paint = origin_cell.clone();
+    let paint_canvas = canvas(
+        move |bounds, _window, _cx| {
+            origin_paint.set((f32::from(bounds.origin.x), f32::from(bounds.origin.y)));
+            bounds
+        },
+        move |bounds, _, window, _cx| {
+            let ox = f32::from(bounds.origin.x);
+            let oy = f32::from(bounds.origin.y);
+
+            for &(nx, ny, nw, nh, selected) in &markers {
+                let fill_color = if selected {
+                    rgba((theme.accent << 8) | 0xcc)
+                } else {
+                    rgba((theme.text_muted << 8) | 0x88)
+                };
+                window.paint_quad(gpui::quad(
+                    gpui::Bounds {
+                        origin: point(px(ox + map_ox + nx * scale), px(oy + map_oy + ny * scale)),
+                        size: gpui::size(px((nw * scale).max(5.0)), px((nh * scale).max(4.0))),
+                    },
+                    px(2.0),
+                    fill_color,
+                    gpui::Edges::default(),
+                    gpui::transparent_black(),
+                    gpui::BorderStyle::default(),
+                ));
+            }
+
+            let (vp_w, vp_h) = viewport_size;
+            if zoom > 0.0 && vp_w > 1.0 && vp_h > 1.0 {
+                let vw_left = -pan.0 / zoom;
+                let vw_top = -pan.1 / zoom;
+                let vw_right = (vp_w - pan.0) / zoom;
+                let vw_bottom = (vp_h - pan.1) / zoom;
+
+                let rx1 = (map_ox + vw_left * scale).clamp(2.0, MAP_W - 6.0);
+                let ry1 = (map_oy + vw_top * scale).clamp(2.0, MAP_H - 6.0);
+                let rx2 = (map_ox + vw_right * scale).clamp(rx1 + 4.0, MAP_W - 2.0);
+                let ry2 = (map_oy + vw_bottom * scale).clamp(ry1 + 4.0, MAP_H - 2.0);
+
+                window.paint_quad(gpui::quad(
+                    gpui::Bounds {
+                        origin: point(px(ox + rx1), px(oy + ry1)),
+                        size: gpui::size(px(rx2 - rx1), px(ry2 - ry1)),
+                    },
+                    px(2.0),
+                    rgba((theme.accent << 8) | 0x1a),
+                    gpui::Edges::all(px(1.0)),
+                    rgba((theme.accent << 8) | 0xcc),
+                    gpui::BorderStyle::default(),
+                ));
+            }
+        },
+    )
+    .size_full();
+
+    let jump_to = move |pos: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut App| {
+        let (ox, oy) = origin_cell.get();
+        let lx = f32::from(pos.x) - ox;
+        let ly = f32::from(pos.y) - oy;
+        let world_x = (lx - map_ox) / scale;
+        let world_y = (ly - map_oy) / scale;
+        on_jump(world_x, world_y, window, cx);
+    };
+    let jump_drag = jump_to.clone();
+
+    div()
+        .id(("sqlite-er-minimap", inner_id))
+        .w(px(MAP_W))
+        .h(px(MAP_H))
+        .rounded(px(tokens.radii.md))
+        .border_1()
+        .border_color(rgba((theme.border << 8) | 0xb0))
+        .bg(rgba(
+            (theme.bg_panel << 8) | if has_background { 0xd0 } else { 0xea },
+        ))
+        .shadow_sm()
+        .overflow_hidden()
+        .cursor(CursorStyle::PointingHand)
+        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+            jump_to(event.position, window, cx);
+            cx.stop_propagation();
+        })
+        .on_mouse_move(move |event, window, cx| {
+            if event.pressed_button == Some(MouseButton::Left) {
+                jump_drag(event.position, window, cx);
+                cx.stop_propagation();
+            }
+        })
+        .child(paint_canvas)
+        .into_any_element()
 }

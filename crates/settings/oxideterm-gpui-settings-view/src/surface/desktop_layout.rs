@@ -5,7 +5,7 @@ use oxideterm_connections::{
 use oxideterm_settings::{BackgroundScope, PersistedSettings, SettingsUpstreamProxyAuth};
 use oxideterm_settings_model::{
     SETTINGS_SECTION_HEADER_ITEM_COUNT, SettingsDynamicSectionCounts, SettingsSectionId,
-    ThemeTarget, is_custom_theme_id, settings_section_list_item_count, settings_tab_section_at,
+    ThemeTarget, settings_section_list_item_count, settings_tab_section_at,
 };
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -257,7 +257,7 @@ fn hash_settings_section_layout(
         SettingsTab::Sftp => {
             settings.sftp.speed_limit_enabled.hash(hasher);
         }
-        SettingsTab::Appearance => {
+        SettingsTab::Appearance | SettingsTab::Themes => {
             if section == Some(SettingsSectionId::AppearanceEffects) {
                 settings.appearance.in_app_frosted_glass.hash(hasher);
             }
@@ -278,8 +278,11 @@ fn hash_settings_section_layout(
                 }
             }
             if section == Some(SettingsSectionId::AppearanceTheme) {
+                (state.theme_gallery_target as u8).hash(hasher);
+                state.theme_gallery_filter.hash(hasher);
+                settings.custom_themes.len().hash(hasher);
                 for target in [ThemeTarget::Application, ThemeTarget::Terminal] {
-                    is_custom_theme_id(target.scheme_id(settings, dark)).hash(hasher);
+                    target.scheme_id(settings, dark).hash(hasher);
                 }
             } else if section == Some(SettingsSectionId::AppearanceBackground) {
                 // Source, effect capabilities, and collapsible background sub-panels add or

@@ -192,7 +192,8 @@
       "help": "帮助与关于",
       "keybindings": "快捷键",
       "graphics": "图形",
-      "network": "网络与外部访问"
+      "network": "网络与外部访问",
+      "themes": "主题"
     },
     "vault": {
       "title": "凭据保险库",
@@ -1047,7 +1048,12 @@
       "session_log_size_limit_policy": "达到最大文件大小时",
       "session_log_size_limit_policy_hint": "当前日志文件达到单文件上限时，停止记录或自动切分为带序号的新 .log 文件继续记录。",
       "session_log_size_limit_policy_stop": "停止记录",
-      "session_log_size_limit_policy_rotate": "自动切分新文件"
+      "session_log_size_limit_policy_rotate": "自动切分新文件",
+      "font_custom": "自定义字体栈...",
+      "font_group_builtin": "内置字体",
+      "font_group_system": "系统字体",
+      "font_search_placeholder": "搜索字体...",
+      "font_no_matches": "未找到匹配字体"
     },
     "appearance": {
       "mode": "外观模式",
@@ -2784,6 +2790,13 @@
       "testing": "测试中...",
       "test_success": "已连接，用时 {{elapsed}} ms",
       "test_error": "测试失败：{{error}}"
+    },
+    "themes": {
+      "title": "主题",
+      "description": "浏览、实时预览并自定义应用与终端配色主题。",
+      "filter_all": "全部",
+      "match_app": "跟随应用主题",
+      "empty_custom": "暂无自定义主题。"
     }
   },
   "terminal": {

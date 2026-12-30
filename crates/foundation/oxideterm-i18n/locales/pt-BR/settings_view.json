@@ -193,7 +193,8 @@
       "help": "Ajuda e Sobre",
       "keybindings": "Atalhos de teclado",
       "graphics": "Gráficos",
-      "network": "Rede e acesso"
+      "network": "Rede e acesso",
+      "themes": "Temas"
     },
     "vault": {
       "title": "Cofre de credenciais",
@@ -1049,7 +1050,12 @@
       "session_log_size_limit_policy": "Ao atingir o tamanho máximo do arquivo",
       "session_log_size_limit_policy_hint": "Parar o registro ou dividir automaticamente em um novo arquivo .log numerado quando o limite for atingido.",
       "session_log_size_limit_policy_stop": "Parar registro",
-      "session_log_size_limit_policy_rotate": "Dividir em novo arquivo"
+      "session_log_size_limit_policy_rotate": "Dividir em novo arquivo",
+      "font_custom": "Pilha de fontes personalizada...",
+      "font_group_builtin": "Integradas",
+      "font_group_system": "Fontes do sistema",
+      "font_search_placeholder": "Pesquisar fontes...",
+      "font_no_matches": "Nenhuma fonte encontrada"
     },
     "appearance": {
       "mode": "Modo de aparência",
@@ -2808,6 +2814,13 @@
       "testing": "Testando...",
       "test_success": "Conectado em {{elapsed}} ms",
       "test_error": "Falha no teste: {{error}}"
+    },
+    "themes": {
+      "title": "Temas",
+      "description": "Explore, visualize e personalize os temas do aplicativo e do terminal.",
+      "filter_all": "Todos",
+      "match_app": "Igualar ao app",
+      "empty_custom": "Nenhum tema personalizado ainda."
     }
   },
   "terminal": {

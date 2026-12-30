@@ -193,7 +193,8 @@
       "help": "Aiuto e Info",
       "keybindings": "Scorciatoie",
       "graphics": "Grafica",
-      "network": "Rete e accesso"
+      "network": "Rete e accesso",
+      "themes": "Temi"
     },
     "vault": {
       "title": "Cassaforte delle credenziali",
@@ -1049,7 +1050,12 @@
       "session_log_size_limit_policy": "Al raggiungimento della dimensione massima",
       "session_log_size_limit_policy_hint": "Interrompi la registrazione o dividi automaticamente in un nuovo file .log numerato quando viene raggiunto il limite.",
       "session_log_size_limit_policy_stop": "Interrompi registrazione",
-      "session_log_size_limit_policy_rotate": "Dividi in nuovo file"
+      "session_log_size_limit_policy_rotate": "Dividi in nuovo file",
+      "font_custom": "Stack di font personalizzato...",
+      "font_group_builtin": "Integrati",
+      "font_group_system": "Font di sistema",
+      "font_search_placeholder": "Cerca font...",
+      "font_no_matches": "Nessun font corrispondente"
     },
     "appearance": {
       "mode": "Modalità aspetto",
@@ -2808,6 +2814,13 @@
       "testing": "Test in corso...",
       "test_success": "Connesso in {{elapsed}} ms",
       "test_error": "Test non riuscito: {{error}}"
+    },
+    "themes": {
+      "title": "Temi",
+      "description": "Esplora, visualizza in anteprima e personalizza i temi di app e terminale.",
+      "filter_all": "Tutti",
+      "match_app": "Uguale all’app",
+      "empty_custom": "Nessun tema personalizzato ancora."
     }
   },
   "terminal": {

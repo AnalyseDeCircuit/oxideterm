@@ -194,7 +194,8 @@
       "help": "Pomoc i informacje",
       "keybindings": "Skróty klawiszowe",
       "graphics": "Grafika",
-      "network": "Sieć i dostęp"
+      "network": "Sieć i dostęp",
+      "themes": "Motywy"
     },
     "vault": {
       "title": "Sejf poświadczeń",
@@ -1051,7 +1052,12 @@
       "session_log_size_limit_policy": "Po osiągnięciu maksymalnego rozmiaru pliku",
       "session_log_size_limit_policy_hint": "Zatrzymaj rejestrowanie lub automatycznie utwórz nowy numerowany plik .log, gdy bieżący plik osiągnie limit rozmiaru.",
       "session_log_size_limit_policy_stop": "Zatrzymaj rejestrowanie",
-      "session_log_size_limit_policy_rotate": "Podziel na nowy plik"
+      "session_log_size_limit_policy_rotate": "Podziel na nowy plik",
+      "font_custom": "Własny stos czcionek...",
+      "font_group_builtin": "Wbudowane",
+      "font_group_system": "Czcionki systemowe",
+      "font_search_placeholder": "Szukaj czcionek...",
+      "font_no_matches": "Brak pasujących czcionek"
     },
     "appearance": {
       "mode": "Tryb wyglądu",
@@ -2851,6 +2857,13 @@
       "testing": "Testowanie...",
       "test_success": "Połączono w {{elapsed}} ms",
       "test_error": "Test nie powiódł się: {{error}}"
+    },
+    "themes": {
+      "title": "Motywy",
+      "description": "Przeglądaj, podglądaj i dostosowuj motywy aplikacji oraz terminala.",
+      "filter_all": "Wszystkie",
+      "match_app": "Dopasuj do aplikacji",
+      "empty_custom": "Brak własnych motywów."
     }
   },
   "terminal": {

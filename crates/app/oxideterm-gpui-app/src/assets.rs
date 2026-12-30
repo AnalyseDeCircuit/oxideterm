@@ -8,7 +8,7 @@ use oxideterm_gpui_shell::PortableAssets;
 // SVG has its own font database; only regular faces are needed for its bundled fallbacks.
 const SVG_FONTS: &[(&str, BundledTerminalFace)] = &[
     (
-        "fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-Subset-Regular.ttf",
+        "fonts/JetBrainsMono/JetBrainsMonoNerdFont-Subset-Regular.ttf",
         BundledTerminalFace::JetBrainsRegular,
     ),
     (
@@ -245,7 +245,7 @@ mod tests {
         let paths = assets.list("fonts").unwrap();
         let expected = [
             (
-                "fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-Subset-Regular.ttf",
+                "fonts/JetBrainsMono/JetBrainsMonoNerdFont-Subset-Regular.ttf",
                 oxideterm_settings::JETBRAINS_MONO_SUBSET_FAMILY,
                 'A',
             ),

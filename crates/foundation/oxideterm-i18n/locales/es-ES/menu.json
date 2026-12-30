@@ -25,6 +25,12 @@
     "previous_tab": "Pestaña anterior",
     "language": "Idioma",
     "settings": "Configuración",
-    "view": "Ver"
+    "view": "Ver",
+    "install_update_title": "Salir de OxideTerm para instalar la actualización",
+    "confirm_install_update": "OxideTerm debe cerrarse antes de instalar la actualización. Se cerrarán los terminales y sesiones remotas activos, y el instalador continuará automáticamente al salir.",
+    "install_update_confirm": "Salir e instalar",
+    "restart_title": "Reiniciar OxideTerm",
+    "confirm_restart": "¿Reiniciar OxideTerm para aplicar los cambios? Se cerrarán los terminales y sesiones remotas activos.",
+    "restart_confirm": "Reiniciar ahora"
   }
 }

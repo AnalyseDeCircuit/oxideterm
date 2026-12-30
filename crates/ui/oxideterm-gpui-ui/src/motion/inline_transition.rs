@@ -123,7 +123,11 @@ impl Element for InlinePresence {
                 current.updated_at = None;
             } else {
                 if let Some(updated_at) = current.updated_at {
-                    let dt = now.saturating_duration_since(updated_at).as_secs_f32();
+                    // Cap frame delta so an occasional slow frame never causes a spring jump.
+                    let dt = now
+                        .saturating_duration_since(updated_at)
+                        .as_secs_f32()
+                        .min(0.05);
                     let prev_target = if current.visible { 1.0 } else { 0.0 };
                     current.progress = config.step(current.progress, prev_target, dt);
                 }
@@ -160,13 +164,24 @@ impl Element for InlinePresence {
 
         let show_child = self.visible || running;
         let measured = state;
+        let lock_child_width = if spatial && running {
+            measured_width
+        } else {
+            None
+        };
+        let effective_opacity = if spatial && running && measured_width.is_none() {
+            0.0
+        } else {
+            opacity
+        };
         let child = if show_child {
             self.content.take().map(|content| {
                 div()
                     .flex_none()
+                    .when_some(lock_child_width, |el, width| el.w(px(width)))
                     .flex()
                     .items_center()
-                    .opacity(opacity)
+                    .opacity(effective_opacity)
                     .child(content)
             })
         } else {
@@ -188,6 +203,11 @@ impl Element for InlinePresence {
                     return;
                 }
                 let mut current = measured.borrow_mut();
+                // Never overwrite measured_width mid-animation once captured; otherwise
+                // flexible children shrink with the animated container and distort the spring.
+                if current.updated_at.is_some() && current.measured_width.is_some() {
+                    return;
+                }
                 let changed = current
                     .measured_width
                     .is_none_or(|prev| (prev - natural_width).abs() > WIDTH_SETTLE_EPSILON);
@@ -202,9 +222,8 @@ impl Element for InlinePresence {
         if !self.visible && !running {
             container = container.w(px(0.0));
         } else if spatial && running {
-            if let Some(width) = measured_width {
-                container = container.w(px((width * extent).max(0.0)));
-            }
+            let animated_width = measured_width.map_or(0.0, |width| (width * extent).max(0.0));
+            container = container.w(px(animated_width));
         }
 
         let mut rendered = container.into_any_element();

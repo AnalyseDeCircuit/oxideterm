@@ -106,7 +106,11 @@ impl SettingsControls<'_> {
                         "settings_view.terminal.font_family",
                         "",
                         SettingsSelect::TerminalFontFamily,
-                        font_family_label(settings.terminal.font_family),
+                        font_family_display_label(
+                            settings.terminal.font_family,
+                            &settings.terminal.custom_font_family,
+                            &self.i18n,
+                        ),
                         self.tokens.metrics.settings_select_width,
                         cx,
                     ));

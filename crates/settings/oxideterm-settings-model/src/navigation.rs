@@ -417,12 +417,12 @@ pub fn settings_tab_sections(
         ],
         SettingsTab::Terminal => terminal_settings_sections(dynamic.terminal_page).to_vec(),
         SettingsTab::Appearance => vec![
-            SettingsSectionId::AppearanceTheme,
             SettingsSectionId::AppearanceBackground,
             SettingsSectionId::AppearanceLayout,
             SettingsSectionId::AppearanceEffects,
             SettingsSectionId::AppearanceAppIcon,
         ],
+        SettingsTab::Themes => vec![SettingsSectionId::AppearanceTheme],
         // Reconnect controls share one card and therefore one virtual section.
         SettingsTab::Discovery => vec![SettingsSectionId::DiscoverySources],
         SettingsTab::Connections => {

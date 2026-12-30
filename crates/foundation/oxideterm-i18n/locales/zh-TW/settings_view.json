@@ -192,7 +192,8 @@
       "help": "說明與關於",
       "keybindings": "快捷鍵",
       "graphics": "圖形",
-      "network": "網路與外部存取"
+      "network": "網路與外部存取",
+      "themes": "主題"
     },
     "vault": {
       "title": "憑證保險庫",
@@ -1047,7 +1048,12 @@
       "session_log_size_limit_policy": "達到最大檔案大小時",
       "session_log_size_limit_policy_hint": "目前日誌檔案達到單檔上限時，停止記錄或自動切分為帶序號的新 .log 檔案繼續記錄。",
       "session_log_size_limit_policy_stop": "停止記錄",
-      "session_log_size_limit_policy_rotate": "自動切分新檔案"
+      "session_log_size_limit_policy_rotate": "自動切分新檔案",
+      "font_custom": "自訂字體堆疊...",
+      "font_group_builtin": "內建字體",
+      "font_group_system": "系統字體",
+      "font_search_placeholder": "搜尋字體...",
+      "font_no_matches": "找不到符合的字體"
     },
     "appearance": {
       "mode": "外觀模式",
@@ -2784,6 +2790,13 @@
       "testing": "測試中...",
       "test_success": "已連線，用時 {{elapsed}} ms",
       "test_error": "測試失敗：{{error}}"
+    },
+    "themes": {
+      "title": "主題",
+      "description": "瀏覽、即時預覽並自訂應用程式與終端機配色主題。",
+      "filter_all": "全部",
+      "match_app": "與應用主題一致",
+      "empty_custom": "尚無自訂主題。"
     }
   },
   "terminal": {

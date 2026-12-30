@@ -280,6 +280,8 @@ pub(super) fn render_section(
                 controls: c,
                 system_dark: dark,
                 edit_scheme: state.edit_scheme(dark),
+                theme_gallery_target: state.theme_gallery_target,
+                theme_gallery_filter: state.theme_gallery_filter,
                 onboarding: false,
                 desktop: false,
                 dispatch: Rc::new(move |action, cx| {
@@ -578,6 +580,24 @@ impl PortableSettingsSurface {
                 }
                 Some(list.into_any_element())
             } else {
+                if matches!(
+                    select,
+                    SettingsSelect::TerminalFontFamily
+                        | SettingsSelect::TerminalCjkFontFamily
+                        | SettingsSelect::IdeFontFamily
+                        | SettingsSelect::IdeCjkFontFamily
+                ) {
+                    let tokens_val = *tokens;
+                    let placeholder = state
+                        .i18n
+                        .t("settings_view.terminal.font_search_placeholder");
+                    self.state.update(cx, |state, cx| {
+                        state
+                            .font_search
+                            .sync_environment(tokens_val, placeholder, cx);
+                    });
+                }
+                let state = self.state.read(cx);
                 CoreSelectMenu {
                     settings: &state.settings,
                     tokens,

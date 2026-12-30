@@ -680,7 +680,10 @@
       "container_port_forward_start": "Перенаправити",
       "container_port_forward_stop": "Зупинити",
       "container_port_forward_failed": "Не вдалося перенаправити порт Pod",
-      "container_active_port_forwards": "Активні перенаправлення портів"
+      "container_active_port_forwards": "Активні перенаправлення портів",
+      "remote_desktop_default_resolution": "Роздільна здатність за замовчуванням",
+      "remote_desktop_default_resolution_auto": "Авто (за вікном)",
+      "remote_desktop_default_resolution_multimon_hint": "Ігнорується під час використання всіх локальних дисплеїв."
     },
     "managed_key": {
       "selector": {

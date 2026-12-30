@@ -193,7 +193,8 @@
       "help": "Hilfe & Info",
       "keybindings": "Tastenkürzel",
       "graphics": "Grafik",
-      "network": "Netzwerk & Zugriff"
+      "network": "Netzwerk & Zugriff",
+      "themes": "Themes"
     },
     "vault": {
       "title": "Tresor für Zugangsdaten",
@@ -1049,7 +1050,12 @@
       "session_log_size_limit_policy": "Bei Erreichen der maximalen Dateigröße",
       "session_log_size_limit_policy_hint": "Aufzeichnung anhalten oder automatisch in eine neue nummerierte .log-Datei aufteilen, wenn das Größenlimit erreicht wird.",
       "session_log_size_limit_policy_stop": "Aufzeichnung anhalten",
-      "session_log_size_limit_policy_rotate": "In neue Datei aufteilen"
+      "session_log_size_limit_policy_rotate": "In neue Datei aufteilen",
+      "font_custom": "Benutzerdefinierter Schriftstapel...",
+      "font_group_builtin": "Integriert",
+      "font_group_system": "Systemschriften",
+      "font_search_placeholder": "Schriften suchen...",
+      "font_no_matches": "Keine passenden Schriften"
     },
     "appearance": {
       "mode": "Darstellungsmodus",
@@ -2808,6 +2814,13 @@
       "testing": "Test läuft...",
       "test_success": "Verbunden in {{elapsed}} ms",
       "test_error": "Test fehlgeschlagen: {{error}}"
+    },
+    "themes": {
+      "title": "Themes",
+      "description": "App- und Terminal-Farbthemes durchsuchen, ansehen und anpassen.",
+      "filter_all": "Alle",
+      "match_app": "An App anpassen",
+      "empty_custom": "Noch keine eigenen Themes."
     }
   },
   "terminal": {

@@ -66,6 +66,7 @@ macro_rules! profile_fields {
             remote_desktop_session_options.clipboard.images, remote_desktop_session_options.clipboard.files,
             remote_desktop_session_options.audio.playback, remote_desktop_session_options.audio.capture,
             remote_desktop_session_options.display.use_all_monitors,
+            remote_desktop_session_options.display.default_resolution,
             remote_desktop_session_options.keyboard.modifier_preset,
             remote_desktop_session_options.rdp.alternate_shell, remote_desktop_session_options.rdp.work_dir,
             remote_desktop_session_options.rdp.negotiate_kerberos,
@@ -1391,6 +1392,8 @@ mod tests {
             row.id = id.into();
             if id == "b" {
                 row.session_options.video_decode = Some(VideoDecodePreference::Software);
+                row.session_options.display.default_resolution =
+                    Some(oxideterm_remote_desktop::REMOTE_DESKTOP_COMMON_RESOLUTIONS[2]);
                 row.session_options.keyboard.modifier_preset =
                     Some(RemoteDesktopModifierPreset::Passthrough);
             }
@@ -1449,6 +1452,12 @@ mod tests {
         );
         draft.undo_batch(Form::MODIFIER_PRESET);
         assert!(draft.batch_changes().is_empty() && draft.mixed(Form::MODIFIER_PRESET));
+        assert!(draft.mixed(Form::DEFAULT_RESOLUTION));
+        draft.select_default_resolution(None);
+        let display = merge(&draft).remote_desktop_session_options.display;
+        assert_eq!(display.default_resolution, None);
+        draft.undo_batch(Form::DEFAULT_RESOLUTION);
+        assert!(draft.batch_changes().is_empty() && draft.mixed(Form::DEFAULT_RESOLUTION));
     }
 
     #[test]

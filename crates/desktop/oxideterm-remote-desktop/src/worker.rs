@@ -468,6 +468,10 @@ pub fn effective_session_options(
         },
         display: crate::RemoteDesktopDisplayOptions {
             use_all_monitors: requested.display.use_all_monitors && capabilities.multi_monitor,
+            default_resolution: requested
+                .display
+                .default_resolution
+                .map(|s| RemoteDesktopSize::clamped(s.width, s.height)),
         },
         // Keyboard mapping is a local client policy, not a negotiated provider capability.
         keyboard: requested.keyboard,
@@ -884,6 +888,10 @@ mod tests {
             },
             display: crate::RemoteDesktopDisplayOptions {
                 use_all_monitors: true,
+                default_resolution: Some(RemoteDesktopSize {
+                    width: 9000,
+                    height: 1080,
+                }),
             },
             keyboard: crate::RemoteDesktopKeyboardOptions::default(),
             rdp: crate::RemoteDesktopRdpOptions {
@@ -904,6 +912,19 @@ mod tests {
         assert!(effective.audio.playback);
         assert!(!effective.audio.capture);
         assert!(effective.display.use_all_monitors);
+        assert_eq!(
+            effective.display.default_resolution,
+            Some(RemoteDesktopSize {
+                width: RemoteDesktopSize::MAX_DIMENSION,
+                height: 1080,
+            })
+        );
+        assert_eq!(
+            effective
+                .display
+                .effective_default_resolution(RemoteDesktopProtocol::Rdp),
+            None
+        );
         assert_eq!(
             effective.rdp.network_profile,
             crate::RemoteDesktopRdpNetworkProfile::LowBandwidth

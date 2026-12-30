@@ -204,6 +204,16 @@ impl SidebarMotion {
         self.generation = self.generation.wrapping_add(1);
     }
 
+    fn spring_from(&self) -> f32 {
+        // Once a transition has settled at its target, start any freshly mounted
+        // spring at `target` so tab switches never replay a completed collapse/expand.
+        if (self.current.get() - self.target).abs() <= 0.1 {
+            self.target
+        } else {
+            self.from
+        }
+    }
+
     pub fn animate<E: IntoElement + 'static>(
         &self,
         tokens: &ThemeTokens,
@@ -212,7 +222,8 @@ impl SidebarMotion {
         apply_width: impl Fn(E, f32) -> E + 'static,
     ) -> AnyElement {
         let current = self.current.clone();
-        let phase = if self.target < self.from {
+        let from = self.spring_from();
+        let phase = if self.target < from {
             MotionPhase::Exit
         } else {
             MotionPhase::Enter
@@ -221,7 +232,7 @@ impl SidebarMotion {
             .with_spring(
                 (id, self.generation),
                 phase_spatial_spring(tokens, MotionDuration::Control, phase, self.target)
-                    .from(self.from)
+                    .from(from)
                     .with_epsilon(0.1),
                 move |element, width| {
                     current.set(width);
@@ -243,22 +254,23 @@ impl SidebarMotion {
         content: AnyElement,
     ) -> AnyElement {
         let current = self.current.clone();
+        let from = self.spring_from();
         let spatial = tokens.motion.enabled && tokens.motion.spatial_enabled;
-        let phase = if self.target < self.from {
+        let phase = if self.target < from {
             MotionPhase::Exit
         } else {
             MotionPhase::Enter
         };
         DrawerViewportElement {
             content: Some(content),
-            width: self.from,
+            width: from,
             shift_x: 0.0,
             rendered: None,
         }
         .with_spring(
             (id, self.generation),
             phase_spatial_spring(tokens, MotionDuration::Control, phase, self.target)
-                .from(self.from)
+                .from(from)
                 .with_epsilon(0.1),
             move |mut drawer, width| {
                 current.set(width);
@@ -289,8 +301,9 @@ impl SidebarMotion {
         surface: Div,
     ) -> AnyElement {
         let current = self.current.clone();
+        let from = self.spring_from();
         let spatial = tokens.motion.enabled && tokens.motion.spatial_enabled;
-        let phase = if self.target < self.from {
+        let phase = if self.target < from {
             MotionPhase::Exit
         } else {
             MotionPhase::Enter
@@ -299,7 +312,7 @@ impl SidebarMotion {
             surface: Some(surface),
             offset_x: 0.0,
             opacity: if expanded_width > 0.0 {
-                (self.from / expanded_width).clamp(0.0, 1.0)
+                (from / expanded_width).clamp(0.0, 1.0)
             } else {
                 0.0
             },
@@ -308,7 +321,7 @@ impl SidebarMotion {
         .with_spring(
             (id, self.generation),
             phase_spring(tokens, MotionDuration::Control, phase, self.target)
-                .from(self.from)
+                .from(from)
                 .with_epsilon(0.1),
             move |mut overlay, width| {
                 current.set(width);

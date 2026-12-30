@@ -41,6 +41,7 @@ pub(crate) fn tab_icon(tab: SettingsTab) -> &'static str {
         SettingsTabIcon::Sparkles => "lucide/sparkles.svg",
         SettingsTabIcon::Square => "lucide/square.svg",
         SettingsTabIcon::Terminal => "lucide/terminal.svg",
+        SettingsTabIcon::WandSparkles => "lucide/wand-sparkles.svg",
         SettingsTabIcon::WifiOff => "lucide/wifi-off.svg",
     }
 }

@@ -158,8 +158,9 @@ fn supported(tab: SettingsTab, section: SettingsSectionId) -> bool {
         ),
         SettingsTab::Appearance => matches!(
             section,
-            AppearanceTheme | AppearanceLayout | AppearanceEffects | AppearanceAppIcon
+            AppearanceLayout | AppearanceEffects | AppearanceAppIcon
         ),
+        SettingsTab::Themes => section == AppearanceTheme,
         SettingsTab::Terminal => matches!(
             section,
             TerminalPageSwitcher
@@ -292,7 +293,10 @@ struct PageState {
     slider: Option<SettingsSlider>,
     terminal_custom: bool,
     ide_custom: bool,
+    font_search: crate::select_menu::FontSearchState,
     scheme: Option<bool>,
+    theme_gallery_target: oxideterm_settings_model::ThemeTarget,
+    theme_gallery_filter: crate::appearance_page::ThemeGalleryFilter,
     editor: Option<ThemeEditorState>,
     editor_scroll: ScrollHandle,
     known_hosts: host::KnownHosts,
@@ -417,7 +421,14 @@ impl PortableSettingsSurface {
             slider: None,
             terminal_custom: false,
             ide_custom: false,
+            font_search: crate::select_menu::FontSearchState::new(
+                initial_tokens,
+                String::new(),
+                cx,
+            ),
             scheme: None,
+            theme_gallery_target: oxideterm_settings_model::ThemeTarget::Application,
+            theme_gallery_filter: crate::appearance_page::ThemeGalleryFilter::All,
             editor: None,
             editor_scroll: ScrollHandle::new(),
             known_hosts: Default::default(),
@@ -911,6 +922,9 @@ impl PageState {
                             .follow_system_appearance
                             .hash(&mut h);
                         self.settings.appearance.manual_scheme.hash(&mut h);
+                        (self.theme_gallery_target as u8).hash(&mut h);
+                        self.theme_gallery_filter.hash(&mut h);
+                        self.settings.custom_themes.len().hash(&mut h);
                         for target in [
                             oxideterm_settings_model::ThemeTarget::Application,
                             oxideterm_settings_model::ThemeTarget::Terminal,

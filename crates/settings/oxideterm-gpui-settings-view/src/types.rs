@@ -24,6 +24,7 @@ pub fn settings_tab_from_ai_section(section: &str) -> Option<SettingsTab> {
         "general" | "portable" => Some(SettingsTab::General),
         "terminal" => Some(SettingsTab::Terminal),
         "appearance" => Some(SettingsTab::Appearance),
+        "themes" | "theme" => Some(SettingsTab::Themes),
         "local" | "local_terminal" => Some(SettingsTab::Terminal),
         "discovery" => Some(SettingsTab::Discovery),
         "connections" | "connection_manager" => Some(SettingsTab::Connections),

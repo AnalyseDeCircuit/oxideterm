@@ -238,6 +238,21 @@ impl Default for RemoteDesktopAudioOptions {
 #[serde(rename_all = "camelCase")]
 pub struct RemoteDesktopDisplayOptions {
     pub use_all_monitors: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_resolution: Option<RemoteDesktopSize>,
+}
+
+impl RemoteDesktopDisplayOptions {
+    pub fn effective_default_resolution(
+        &self,
+        _protocol: RemoteDesktopProtocol,
+    ) -> Option<RemoteDesktopSize> {
+        if self.use_all_monitors {
+            return None;
+        }
+        self.default_resolution
+            .map(|s| RemoteDesktopSize::clamped(s.width, s.height))
+    }
 }
 
 /// RDP network and visual quality policy persisted with a connection profile.
@@ -638,6 +653,29 @@ pub struct RemoteDesktopSize {
     pub width: u32,
     pub height: u32,
 }
+
+pub const REMOTE_DESKTOP_COMMON_RESOLUTIONS: [RemoteDesktopSize; 5] = [
+    RemoteDesktopSize {
+        width: 1280,
+        height: 720,
+    },
+    RemoteDesktopSize {
+        width: 1366,
+        height: 768,
+    },
+    RemoteDesktopSize {
+        width: 1920,
+        height: 1080,
+    },
+    RemoteDesktopSize {
+        width: 2560,
+        height: 1440,
+    },
+    RemoteDesktopSize {
+        width: 3840,
+        height: 2160,
+    },
+];
 
 impl RemoteDesktopSize {
     pub const MIN_WIDTH: u32 = 200;

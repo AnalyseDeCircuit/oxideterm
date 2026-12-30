@@ -194,7 +194,8 @@
       "help": "Справка и о программе",
       "keybindings": "Горячие клавиши",
       "graphics": "Графика",
-      "network": "Сеть и доступ"
+      "network": "Сеть и доступ",
+      "themes": "Темы"
     },
     "vault": {
       "title": "Хранилище учётных данных",
@@ -1051,7 +1052,12 @@
       "session_log_size_limit_policy": "При достижении макс. размера файла",
       "session_log_size_limit_policy_hint": "Остановить запись или автоматически разбить на новый пронумерованный файл .log.",
       "session_log_size_limit_policy_stop": "Остановить запись",
-      "session_log_size_limit_policy_rotate": "Разбить на новый файл"
+      "session_log_size_limit_policy_rotate": "Разбить на новый файл",
+      "font_custom": "Пользовательский стек шрифтов...",
+      "font_group_builtin": "Встроенные",
+      "font_group_system": "Системные шрифты",
+      "font_search_placeholder": "Поиск шрифтов...",
+      "font_no_matches": "Шрифты не найдены"
     },
     "appearance": {
       "mode": "Режим оформления",
@@ -2851,6 +2857,13 @@
       "testing": "Проверка...",
       "test_success": "Подключено за {{elapsed}} мс",
       "test_error": "Ошибка проверки: {{error}}"
+    },
+    "themes": {
+      "title": "Темы",
+      "description": "Просмотр, предпросмотр и настройка цветовых тем приложения и терминала.",
+      "filter_all": "Все",
+      "match_app": "Как в приложении",
+      "empty_custom": "Пользовательских тем пока нет."
     }
   },
   "terminal": {

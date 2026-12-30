@@ -1644,10 +1644,8 @@ impl DataGridView {
         let divider = surface::hairline_divider_color(&self.tokens, false);
 
         let header_bg = if is_focus_col {
-            Some(surface::color_with_alpha(
-                ui.accent,
-                if ui.is_light() { 0x24 } else { 0x30 },
-            ))
+            // Match active row-number gutter and text editor active line gutter (0xcc accent fill).
+            Some(surface::color_with_alpha(ui.accent, 0xcc))
         } else if sort_dir.is_some() {
             Some(surface::color_with_alpha(
                 ui.accent,
@@ -1660,7 +1658,7 @@ impl DataGridView {
         };
 
         let label_color = if is_focus_col {
-            rgb(ui.accent)
+            rgb(ui.bg)
         } else if sort_dir.is_some() || is_selected_col {
             rgb(ui.text_heading)
         } else {
@@ -1731,7 +1729,7 @@ impl DataGridView {
                         .path(LucideIcon::KeyRound.path())
                         .size(px(11.0))
                         .flex_none()
-                        .text_color(rgb(ui.warning)),
+                        .text_color(rgb(if is_focus_col { ui.bg } else { ui.warning })),
                 )
             })
             .when(has_fk, |el| {
@@ -1740,7 +1738,7 @@ impl DataGridView {
                         .path(LucideIcon::Link2.path())
                         .size(px(11.0))
                         .flex_none()
-                        .text_color(rgb(ui.accent)),
+                        .text_color(rgb(if is_focus_col { ui.bg } else { ui.accent })),
                 )
             })
             .when(show_unique_tag, |el| {
@@ -1749,15 +1747,19 @@ impl DataGridView {
                         .flex_none()
                         .px(px(3.0))
                         .rounded(px(2.5))
-                        .bg(surface::color_with_alpha(
-                            ui.accent,
-                            if ui.is_light() { 0x12 } else { 0x1c },
-                        ))
+                        .bg(if is_focus_col {
+                            surface::color_with_alpha(ui.bg, 0x26)
+                        } else {
+                            surface::color_with_alpha(
+                                ui.accent,
+                                if ui.is_light() { 0x12 } else { 0x1c },
+                            )
+                        })
                         .font_family(self.mono_font.clone())
                         .text_size(px(8.5))
                         .line_height(px(11.0))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(ui.accent))
+                        .text_color(rgb(if is_focus_col { ui.bg } else { ui.accent }))
                         .child("UQ"),
                 )
             })
@@ -1777,17 +1779,25 @@ impl DataGridView {
                             .max_w(px(52.0))
                             .px(px(4.0))
                             .rounded(px(3.0))
-                            .bg(surface::color_with_alpha(
-                                ui.text_muted,
-                                if ui.is_light() { 0x12 } else { 0x18 },
-                            ))
+                            .bg(if is_focus_col {
+                                surface::color_with_alpha(ui.bg, 0x26)
+                            } else {
+                                surface::color_with_alpha(
+                                    ui.text_muted,
+                                    if ui.is_light() { 0x12 } else { 0x18 },
+                                )
+                            })
                             .flex()
                             .items_center()
                             .font_family(self.mono_font.clone())
                             .text_size(px(9.5))
                             .line_height(px(12.0))
                             .font_weight(FontWeight::NORMAL)
-                            .text_color(surface::color_with_alpha(ui.text_muted, 0xc8))
+                            .text_color(if is_focus_col {
+                                surface::color_with_alpha(ui.bg, 0xe8)
+                            } else {
+                                surface::color_with_alpha(ui.text_muted, 0xc8)
+                            })
                             .child(div().min_w_0().truncate().child(ty)),
                     )
                 })
@@ -1828,8 +1838,13 @@ impl DataGridView {
                 )
             })
             .when(column.sortable || self.context_menu, |el| {
+                let hover_text = if is_focus_col {
+                    rgb(ui.bg)
+                } else {
+                    rgb(ui.text_heading)
+                };
                 el.cursor_pointer()
-                    .hover(move |style| style.text_color(rgb(ui.text_heading)))
+                    .hover(move |style| style.text_color(hover_text))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -1860,7 +1875,9 @@ impl DataGridView {
                     .path(icon.path())
                     .size(px(12.))
                     .flex_none()
-                    .text_color(rgb(if loading || sort_icon.is_some() {
+                    .text_color(rgb(if is_focus_col {
+                        ui.bg
+                    } else if loading || sort_icon.is_some() {
                         ui.accent
                     } else {
                         ui.text_muted
@@ -1930,7 +1947,12 @@ impl DataGridView {
             .when_some(header_bg, |cell, bg| cell.bg(bg))
             // Hover covers the resize hit zone too; sorting still belongs only to the label.
             .when(column.sortable, |cell| {
-                cell.hover(move |style| style.bg(hover_bg))
+                let cell_hover_bg = if is_focus_col {
+                    surface::color_with_alpha(ui.accent, 0xdc)
+                } else {
+                    hover_bg
+                };
+                cell.hover(move |style| style.bg(cell_hover_bg))
             })
             .child(label_area)
             .child(resize_handle)
@@ -1951,8 +1973,27 @@ impl DataGridView {
         let active = state
             .selection
             .is_some_and(|s| s.focus == CellCoord { row, col });
-        let selected_bg =
-            surface::color_with_alpha(ui.accent, if ui.is_light() { 0x1a } else { 0x24 });
+        let multi_selection = state.selection.is_some_and(|s| s.anchor != s.focus);
+        // Excel/Sheets style: in multi-cell selections, keep the active focus cell
+        // visually lighter/clearer instead of drawing a second colliding border.
+        let cell_selection_bg = if !selected {
+            None
+        } else if active && multi_selection {
+            Some(surface::color_with_alpha(
+                ui.bg,
+                if ui.is_light() { 0x78 } else { 0x55 },
+            ))
+        } else if active {
+            Some(surface::color_with_alpha(
+                ui.accent,
+                if ui.is_light() { 0x0e } else { 0x16 },
+            ))
+        } else {
+            Some(surface::color_with_alpha(
+                ui.accent,
+                if ui.is_light() { 0x1a } else { 0x24 },
+            ))
+        };
 
         if let Some(edit) = &self.editing
             && edit.coord == (CellCoord { row, col })
@@ -2221,7 +2262,7 @@ impl DataGridView {
             .border_r_1()
             .border_b_1()
             .border_color(divider)
-            .when(selected, |el| el.bg(selected_bg))
+            .when_some(cell_selection_bg, |el, bg| el.bg(bg))
             .when(self.context_menu, |el| {
                 el.on_mouse_down(
                     MouseButton::Right,
@@ -2258,17 +2299,6 @@ impl DataGridView {
                         .size(px(4.))
                         .rounded_full()
                         .bg(rgb(ui.warning)),
-                )
-            })
-            // Paint the active focus ring as an inset overlay so cell text never
-            // shifts by 1px when moving the selection cursor across cells.
-            .when(active, |el| {
-                el.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .border_1()
-                        .border_color(rgb(ui.accent)),
                 )
             })
             .into_any_element()
@@ -2631,9 +2661,18 @@ impl DataGridView {
 
     fn paint_selection(&self, bounds: Bounds<Pixels>, window: &mut Window) {
         let state = &self.state;
-        let Some(range) = state.selection.filter(|s| s.anchor != s.focus) else {
+        let Some(range) = state.selection else {
             return;
         };
+        // Inline cell editor renders its own 2px frame; avoid double-stroking it.
+        if range.anchor == range.focus
+            && self
+                .editing
+                .as_ref()
+                .is_some_and(|edit| edit.coord == range.focus)
+        {
+            return;
+        }
         let (a, b) = range.normalized();
         let (Some(x0), Some(x1)) = (state.column_x_offset(a.col), state.column_x_offset(b.col))
         else {
@@ -2651,8 +2690,10 @@ impl DataGridView {
         let right = origin + px(x1 + state.column_widths[b.col] - state.scroll_x);
         let y0 = row_y(a.row);
         let y1 = row_y(b.row + 1);
-        let color = surface::color_with_alpha(self.tokens.ui.accent, 0xc0);
-        // Clip each edge independently: a scrolled-off edge must not stick to the viewport.
+        let stroke = px(1.5);
+        let color = rgb(self.tokens.ui.accent);
+        // Clip each edge independently so scrolled-off edges never stick to the viewport,
+        // and inset vertical edges by `stroke` so corners are never overdrawn twice.
         let mut edge = |x: Pixels, y: Pixels, r: Pixels, b: Pixels| {
             let p = point(x.max(origin), y.max(viewport.top()));
             let q = point(
@@ -2663,10 +2704,10 @@ impl DataGridView {
                 window.paint_quad(fill(Bounds::from_corners(p, q), color));
             }
         };
-        edge(left, y0, right, y0 + px(1.));
-        edge(left, y1 - px(1.), right, y1);
-        edge(left, y0, left + px(1.), y1);
-        edge(right - px(1.), y0, right, y1);
+        edge(left, y0, right, y0 + stroke);
+        edge(left, y1 - stroke, right, y1);
+        edge(left, y0 + stroke, left + stroke, y1 - stroke);
+        edge(right - stroke, y0 + stroke, right, y1 - stroke);
     }
 
     fn viewport_probe(&self, scrollbar: bool, cx: &Context<Self>) -> impl IntoElement {

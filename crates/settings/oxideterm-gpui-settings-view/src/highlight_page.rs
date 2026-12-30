@@ -106,7 +106,7 @@ pub use actions::{HighlightEdit, HighlightModal, HighlightOutcome};
 mod files;
 pub use files::{HighlightFileKind, HighlightFileOperation, HighlightFileResult};
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum HighlightRequest {
     OpenSemantic,
     CloseSemantic,
@@ -127,6 +127,7 @@ pub enum HighlightRequest {
     Priority(usize, i16),
     Move(usize, isize),
     Remove(usize),
+    SetColor(SettingsInput, String),
 }
 
 pub struct HighlightPage<'a> {
@@ -211,7 +212,7 @@ impl HighlightPage<'_> {
     ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + use<> {
         let dispatch = self.dispatch.clone();
         move |_, window, cx| {
-            dispatch(request, window, cx);
+            dispatch(request.clone(), window, cx);
             cx.stop_propagation();
         }
     }
@@ -1248,6 +1249,7 @@ impl HighlightPage<'_> {
         cx: &App,
     ) -> AnyElement {
         let swatch_color = parse_color_hex(&value);
+        let dispatch = self.dispatch.clone();
         div()
             .w_full()
             .min_w(px(0.0))
@@ -1259,20 +1261,16 @@ impl HighlightPage<'_> {
                     .flex()
                     .items_center()
                     .gap(px(6.0))
-                    .child(
-                        div()
-                            .w(px(10.0))
-                            .h(px(10.0))
-                            .flex_none()
-                            .rounded_full()
-                            .border_1()
-                            .border_color(if swatch_color.is_some() {
-                                rgba((self.tokens.ui.border << 8) | 0xb3)
-                            } else {
-                                rgba((self.tokens.ui.text_muted << 8) | 0x66)
-                            })
-                            .when_some(swatch_color, |dot, color| dot.bg(rgb(color))),
-                    )
+                    .child(oxideterm_gpui_ui::color_picker_swatch(
+                        gpui::SharedString::from(format!("highlight-color-picker-{input:?}")),
+                        self.tokens,
+                        swatch_color.unwrap_or(self.tokens.ui.accent),
+                        16.0,
+                        8.0,
+                        move |hex, window, cx| {
+                            dispatch(HighlightRequest::SetColor(input, hex), window, cx);
+                        },
+                    ))
                     .child(
                         div()
                             .min_w(px(0.0))

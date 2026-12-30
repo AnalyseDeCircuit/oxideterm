@@ -666,7 +666,10 @@
       "container_port_forward_start": "Weiterleiten",
       "container_port_forward_stop": "Stoppen",
       "container_port_forward_failed": "Pod-Portweiterleitung fehlgeschlagen",
-      "container_active_port_forwards": "Aktive Portweiterleitungen"
+      "container_active_port_forwards": "Aktive Portweiterleitungen",
+      "remote_desktop_default_resolution": "Standardauflösung",
+      "remote_desktop_default_resolution_auto": "Automatisch (Fenster)",
+      "remote_desktop_default_resolution_multimon_hint": "Wird ignoriert, wenn alle lokalen Bildschirme verwendet werden."
     },
     "managed_key": {
       "selector": {

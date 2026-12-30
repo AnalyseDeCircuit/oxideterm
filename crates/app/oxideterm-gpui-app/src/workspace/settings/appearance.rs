@@ -220,6 +220,11 @@ impl oxideterm_gpui_settings_view::desktop_controls::EditorHost for WorkspaceApp
                 self.ime_marked_text = None;
                 window.focus(&self.focus_handle, cx);
             }
+            ThemeEditorRequest::SetColor(input, hex) => {
+                self.settings_workspace.update(cx, |state, cx| {
+                    state.set_theme_editor_color(input, hex, cx);
+                });
+            }
             ThemeEditorRequest::ChangeSection => {
                 self.blur_text_inputs(cx);
                 self.finish_settings_slider_drag(cx);

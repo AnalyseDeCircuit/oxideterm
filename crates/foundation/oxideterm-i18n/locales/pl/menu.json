@@ -25,6 +25,12 @@
     "previous_tab": "Poprzednia karta",
     "language": "Język",
     "settings": "Ustawienia",
-    "view": "Widok"
+    "view": "Widok",
+    "install_update_title": "Zamknij OxideTerm, aby zainstalować aktualizację",
+    "confirm_install_update": "Przed zainstalowaniem aktualizacji należy zamknąć OxideTerm. Aktywne terminale i sesje zdalne zostaną zamknięte, a instalator automatycznie dokończy aktualizację.",
+    "install_update_confirm": "Zamknij i zainstaluj",
+    "restart_title": "Uruchom ponownie OxideTerm",
+    "confirm_restart": "Uruchomić ponownie OxideTerm, aby zastosować zmiany? Aktywne terminale i sesje zdalne zostaną zamknięte.",
+    "restart_confirm": "Uruchom ponownie"
   }
 }

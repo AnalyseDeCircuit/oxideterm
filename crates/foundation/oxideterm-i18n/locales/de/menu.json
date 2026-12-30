@@ -25,6 +25,12 @@
     "previous_tab": "Vorheriger Tab",
     "language": "Sprache",
     "settings": "Einstellungen",
-    "view": "Ansicht"
+    "view": "Ansicht",
+    "install_update_title": "OxideTerm zum Installieren des Updates beenden",
+    "confirm_install_update": "OxideTerm muss beendet werden, bevor das Update installiert wird. Aktive Terminals und Remote-Sitzungen werden geschlossen, und der Installer startet nach dem Beenden automatisch.",
+    "install_update_confirm": "Beenden & installieren",
+    "restart_title": "OxideTerm neu starten",
+    "confirm_restart": "OxideTerm neu starten, um Änderungen anzuwenden? Aktive Terminals und Remote-Sitzungen werden geschlossen.",
+    "restart_confirm": "Jetzt neu starten"
   }
 }

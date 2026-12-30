@@ -123,7 +123,7 @@ impl EditorMetrics {
 }
 
 const EDITOR_CODE_FONT_FALLBACKS: &[&str] = &[
-    "JetBrainsMono NFM",
+    "JetBrainsMono NF",
     "JetBrains Mono NF (Subset)",
     "JetBrains Mono",
     "SF Mono",

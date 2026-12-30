@@ -680,7 +680,10 @@
       "container_port_forward_start": "Пробросить",
       "container_port_forward_stop": "Остановить",
       "container_port_forward_failed": "Не удалось пробросить порт пода",
-      "container_active_port_forwards": "Активные пробросы портов"
+      "container_active_port_forwards": "Активные пробросы портов",
+      "remote_desktop_default_resolution": "Разрешение по умолчанию",
+      "remote_desktop_default_resolution_auto": "Авто (по окну)",
+      "remote_desktop_default_resolution_multimon_hint": "Игнорируется при использовании всех локальных мониторов."
     },
     "managed_key": {
       "selector": {
