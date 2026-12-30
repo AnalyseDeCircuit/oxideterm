@@ -111,6 +111,20 @@ impl CommandGrid {
             .as_ref()
             .is_some_and(|id| id.strong_count() == 0)
     }
+
+    pub(crate) fn covers<T: EventListener>(
+        &self,
+        term: &Term<T>,
+        end: TerminalCommandPosition,
+    ) -> bool {
+        self.identity == term.history_identity()
+            && self.resize == term.resize_generation()
+            && self.evicted == term.primary_scrolled_out_lines()
+            && term
+                .primary_grid()
+                .history_prefix_preserved(self.cleared, end.line, end.column)
+    }
+
     pub(crate) fn capture<T: EventListener>(term: &Term<T>) -> Self {
         Self {
             identity: term.history_identity(),
@@ -1459,6 +1473,49 @@ pub(crate) fn cursor_position<T: EventListener>(term: &Term<T>) -> TerminalComma
         // Semantic boundaries sit after that cell until the next write wraps.
         column: content.cursor.point.column.0 + usize::from(term.grid().cursor.input_needs_wrap),
     }
+}
+
+/// Resolve against the live grid even when the cursor is outside the viewport.
+pub(crate) fn provisional_output_end<T: EventListener>(
+    term: &Term<T>,
+    mark: &TerminalCommandMark,
+) -> usize {
+    let cursor = cursor_position(term).line;
+    let start = mark.output_start_line();
+    let mut first = cursor;
+    let history = term.grid().history_size() as i32;
+    while first > start
+        && term.grid()[Line(first as i32 - history - 1)]
+            .cell(oxideterm_terminal_engine::index::Column(term.columns() - 1))
+            .flags
+            .contains(Flags::WRAPLINE)
+    {
+        first -= 1;
+    }
+    let text = line_text(term, first);
+    if text.is_empty() {
+        return first.max(start);
+    }
+    if !mark.command_line_clipped {
+        let echo = line_text(term, mark.command_line);
+        // With no reliable command suffix, only reuse a prompt token actually
+        // present on the input row, including its separator (e.g. "$ " vs "$42").
+        let prefix = mark
+            .command
+            .as_deref()
+            .and_then(|command| echo.strip_suffix(command))
+            .or_else(|| {
+                echo.split_inclusive(' ')
+                    .next()
+                    .filter(|token| token.ends_with(' ') && is_likely_prompt_input_line(token))
+            });
+        if prefix.is_some_and(|prefix| {
+            !prefix.trim().is_empty() && (text.starts_with(prefix) || text == prefix.trim_end())
+        }) {
+            return prompt_block_start_line(term, first).max(start);
+        }
+    }
+    (cursor + 1).max(start)
 }
 
 pub(crate) fn prompt_block_start_line<T: EventListener>(

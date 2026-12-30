@@ -92,10 +92,6 @@ fn command_output_from_grid<T: EventListener>(
             .mode()
             .intersects(TermMode::ALT_SCREEN | TermMode::MOUSE_MODE)
         || !std::ptr::eq(term.grid(), term.primary_grid())
-        || mark
-            .grid
-            .as_ref()
-            .is_some_and(|grid| grid.expired() || *grid != crate::CommandGrid::capture(term))
     {
         return None;
     }
@@ -110,21 +106,29 @@ fn command_output_from_grid<T: EventListener>(
         if mark.detection_source == crate::TerminalCommandMarkDetectionSource::ShellIntegration {
             return None;
         }
-        let last = mark
-            .end_line
-            .unwrap_or_else(|| crate::shell_integration::cursor_position(term).line);
+        let end = mark.end_line.map_or_else(
+            || crate::shell_integration::provisional_output_end(term, mark),
+            |line| line.saturating_add(1),
+        );
         (
             Position {
                 line: mark.output_start_line(),
                 column: 0,
             },
             Position {
-                line: last.saturating_add(1),
+                line: end,
                 column: 0,
             },
         )
     };
-    if end < start || end.line > term.total_lines() || end.column > term.columns() {
+    if end < start
+        || end.line > term.total_lines()
+        || end.column > term.columns()
+        || mark
+            .grid
+            .as_ref()
+            .is_some_and(|grid| grid.expired() || !grid.covers(term, end))
+    {
         return None;
     }
     Some(crate::shell_integration::text_between_positions(
@@ -738,6 +742,42 @@ mod tests {
                 retry: false,
             }]
         );
+    }
+
+    #[test]
+    fn command_output_survives_prompt_redraw_but_not_erasure_of_its_own_cells() {
+        let size = TerminalSize {
+            cols: 32,
+            rows: 3,
+            cell_width: 8,
+            cell_height: 16,
+        };
+        let mut term = Term::new(Config::default(), &size, VoidListener);
+        let mut parser = TerminalParser::new();
+        let mut integration = crate::shell_integration::TerminalShellIntegration::default();
+        integration.advance(
+            &mut parser,
+            &mut term,
+            b"\x1b]133;A\x07$ \x1b]133;B\x07echo first\r\n\x1b]133;C\x07first\r\n\x1b]133;D;0\x07$ draft",
+            |_| {},
+        );
+        let first = integration.command_marks().pop().unwrap();
+        integration.advance(
+            &mut parser,
+            &mut term,
+            b"\r\x1b[J\x1b]133;A\x07$ \x1b]133;B\x07printf second\r\n\x1b]133;C\x07second\x1b]133;D;0\x07$ draft",
+            |_| {},
+        );
+        let second = integration.command_marks().pop().unwrap();
+        parser.advance(&mut term, b"\x1b[7G\x1b[J$ new");
+        assert_eq!(command_output_text_from_term(&term, &first), "first");
+        assert_eq!(command_output_text_from_term(&term, &second), "second");
+        // A later prompt redraw must not hide an earlier destructive erase.
+        parser.advance(&mut term, b"\x1b[5G\x1b[JXX$ edit\x1b[7G\x1b[J");
+        assert_eq!(command_output_from_grid(&term, &second, None), None);
+        assert_eq!(command_output_text_from_term(&term, &first), "first");
+        parser.advance(&mut term, b"\x1b[3J");
+        assert_eq!(command_output_from_grid(&term, &first, None), None);
     }
 
     #[test]

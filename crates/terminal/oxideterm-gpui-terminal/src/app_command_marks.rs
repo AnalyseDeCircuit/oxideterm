@@ -6,6 +6,7 @@ struct CommandMarkWindow {
     index: std::cell::OnceCell<Vec<(usize, usize)>>,
     rendered: Option<(Range<usize>, usize, usize)>,
     pending_copy: Option<(String, render::CommandBlockCopy)>,
+    copy_feedback: Option<(render::CommandCopyFeedback, gpui::Task<()>)>,
 }
 
 impl TerminalPane {
@@ -88,7 +89,7 @@ impl TerminalPane {
             .as_deref()
             .is_some_and(|id| self.mark_by_id(id).is_none())
         {
-            self.selected_command_mark_id = None;
+            self.set_selected_command_mark(None);
         }
         if self
             .hovered_command_mark_id
@@ -541,17 +542,26 @@ impl TerminalPane {
         }
     }
 
+    fn set_selected_command_mark(&mut self, selected: Option<String>) -> bool {
+        if self.selected_command_mark_id == selected {
+            return false;
+        }
+        // The retry and its feedback timer belong to this selection only.
+        self.mark_window.pending_copy = None;
+        self.mark_window.copy_feedback = None;
+        self.selected_command_mark_id = selected;
+        true
+    }
+
     pub(crate) fn select_command_mark_by_id(
         &mut self,
         command_mark_id: Option<String>,
         cx: &mut Context<Self>,
     ) {
         let selected = command_mark_id.filter(|id| self.mark_by_id(id).is_some());
-        if self.selected_command_mark_id == selected {
-            return;
+        if self.set_selected_command_mark(selected) {
+            cx.notify();
         }
-        self.selected_command_mark_id = selected;
-        cx.notify();
     }
 
     pub(crate) fn jump_to_command_mark_from_context_menu(
@@ -574,7 +584,7 @@ impl TerminalPane {
         let Some(target_line) = self.command_mark_start_line(&target_id) else {
             return;
         };
-        self.selected_command_mark_id = Some(target_id);
+        self.set_selected_command_mark(Some(target_id));
         self.scroll_to_absolute_line(target_line, cx);
     }
 
@@ -763,7 +773,7 @@ impl TerminalPane {
                     .retain(|_, id| id != &removed.command_id);
             }
             if self.selected_command_mark_id.as_ref() == Some(&removed.command_id) {
-                self.selected_command_mark_id = None;
+                self.set_selected_command_mark(None);
             }
             if self.hovered_command_mark_id.as_ref() == Some(&removed.command_id) {
                 self.hovered_command_mark_id = None;

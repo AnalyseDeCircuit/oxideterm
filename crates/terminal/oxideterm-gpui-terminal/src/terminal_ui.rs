@@ -310,6 +310,12 @@ impl TerminalUiPreferenceOverrides {
 }
 
 impl TerminalUiPreferences {
+    pub(crate) fn command_integration_enabled(&self) -> bool {
+        self.command_marks_enabled
+            || self.command_folding_enabled
+            || self.command_marks_show_hover_actions
+    }
+
     /// Resolves the effective visual bell style by applying any per-connection
     /// bell policy override on top of the global terminal bell style.
     pub fn effective_bell_style(&self) -> TerminalBellStyle {
@@ -631,6 +637,9 @@ pub struct TerminalCommandSelectionLabels {
     pub copy_all: String,
     pub copy_all_shortcut: Option<String>,
     pub copy_title: String,
+    pub copied: String,
+    pub no_output: String,
+    pub copy_failed: String,
     pub copy_command: String,
     pub copy_command_and_output: String,
     pub copy_options: String,
@@ -673,6 +682,9 @@ impl Default for TerminalCommandSelectionLabels {
             copy_all: "Copy All".to_string(),
             copy_all_shortcut: None,
             copy_title: i18n.t("terminal.command_selection.copy_title"),
+            copied: i18n.t("terminal.command_selection.copied"),
+            no_output: i18n.t("terminal.command_selection.no_output"),
+            copy_failed: i18n.t("terminal.command_selection.copy_failed"),
             copy_command: i18n.t("terminal.command_selection.copy_command"),
             copy_command_and_output: i18n.t("terminal.command_selection.copy_command_and_output"),
             copy_options: i18n.t("terminal.command_selection.copy_options"),
