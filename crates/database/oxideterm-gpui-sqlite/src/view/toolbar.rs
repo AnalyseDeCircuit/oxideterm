@@ -50,12 +50,30 @@ impl SqliteWorkbenchView {
         let pragma_entity = entity.clone();
         let inspector_entity = entity.clone();
 
+        let privacy = oxideterm_gpui_ui::privacy_mode_enabled();
         let is_remote = session.remote_source_label.is_some();
+        let db_name_display = if privacy && oxideterm_gpui_ui::privacy_mask_local_files() {
+            oxideterm_gpui_ui::mask_filename(&session.display_name)
+        } else {
+            session.display_name.clone()
+        };
         let path_display = if is_remote {
             i18n.t("sqlite.work.snapshot")
         } else {
-            session.path.display().to_string()
+            let raw = session.path.display().to_string();
+            if privacy {
+                oxideterm_gpui_ui::mask_path(&raw)
+            } else {
+                raw
+            }
         };
+        let remote_label_display = session.remote_source_label.as_ref().map(|label| {
+            if privacy {
+                oxideterm_gpui_ui::mask_text_endpoints(label)
+            } else {
+                label.clone()
+            }
+        });
         let size_display = session
             .pragma
             .as_ref()
@@ -162,7 +180,7 @@ impl SqliteWorkbenchView {
                                                     .text_size(px(tokens.metrics.ui_text_sm))
                                                     .font_weight(FontWeight::SEMIBOLD)
                                                     .text_color(rgb(theme.text_heading))
-                                                    .child(session.display_name.clone()),
+                                                    .child(db_name_display),
                                             ),
                                     )
                                     .child(
@@ -179,16 +197,13 @@ impl SqliteWorkbenchView {
                                                 path_display
                                             }),
                                     )
-                                    .when_some(
-                                        session.remote_source_label.clone(),
-                                        |row, remote_label| {
-                                            row.child(status_pill(
-                                                tokens,
-                                                remote_label,
-                                                StatusPillOptions::new(StatusTone::Info).compact(),
-                                            ))
-                                        },
-                                    ),
+                                    .when_some(remote_label_display, |row, remote_label| {
+                                        row.child(status_pill(
+                                            tokens,
+                                            remote_label,
+                                            StatusPillOptions::new(StatusTone::Info).compact(),
+                                        ))
+                                    }),
                             )
                             .child(
                                 div()

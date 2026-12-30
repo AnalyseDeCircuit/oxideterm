@@ -352,6 +352,48 @@ impl SqliteWorkbenchView {
                 ),
         );
 
+        let display_formatted = if oxideterm_gpui_ui::privacy_mode_enabled() {
+            let col_lower = sel.column_name.to_lowercase();
+            let sensitive_col = [
+                "pass",
+                "pwd",
+                "token",
+                "secret",
+                "key",
+                "credential",
+                "auth",
+                "cookie",
+                "session",
+                "email",
+                "mail",
+                "phone",
+                "mobile",
+                "tel",
+                "address",
+                "card",
+                "ssn",
+                "密码",
+                "密钥",
+                "令牌",
+                "邮箱",
+                "手机",
+                "电话",
+                "地址",
+                "身份证",
+            ]
+            .iter()
+            .any(|part| col_lower.contains(*part));
+            if sensitive_col && !matches!(sel.value.as_ref(), oxideterm_sqlite::SqliteValue::Null) {
+                SharedString::from("••••••••")
+            } else {
+                SharedString::from(oxideterm_gpui_ui::redact_sensitive_text(
+                    &formatted, true, true,
+                ))
+            }
+        } else {
+            formatted
+        };
+
         pane = pane.child(
             div()
                 .id(("sqlite-insp-scroll", tab_id.0))
@@ -363,7 +405,7 @@ impl SqliteWorkbenchView {
                 .font_family(mono_font.clone())
                 .text_size(px(tokens.metrics.ui_text_xs))
                 .text_color(rgb(theme.text))
-                .child(formatted),
+                .child(display_formatted),
         );
 
         if matches!(

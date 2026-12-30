@@ -5,10 +5,7 @@ use super::{SqliteWorkbenchView, toolbar_action, toolbar_sep, toolbar_strip};
 use crate::session::{ErScene, ErTabState, SqliteContextMenuTarget};
 use gpui::{prelude::*, *};
 use oxideterm_gpui_ui::{
-    StatusPillOptions, StatusTone,
-    button::{ButtonTone, button},
-    icons::LucideIcon,
-    status_pill, surface,
+    StatusPillOptions, StatusTone, icons::LucideIcon, status_pill, surface,
     typography::tabular_nums_features,
 };
 use oxideterm_i18n::I18n;

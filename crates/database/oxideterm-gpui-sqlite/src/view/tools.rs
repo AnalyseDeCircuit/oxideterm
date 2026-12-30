@@ -478,7 +478,15 @@ impl SqliteWorkbenchView {
                                 .font_family(mono_font.clone())
                                 .text_size(px(tokens.metrics.ui_text_2xs))
                                 .text_color(rgb(theme.text_muted))
-                                .child(hit.snippet.clone()),
+                                .child(if oxideterm_gpui_ui::privacy_mode_enabled() {
+                                    oxideterm_gpui_ui::redact_sensitive_text(
+                                        &hit.snippet,
+                                        true,
+                                        true,
+                                    )
+                                } else {
+                                    hit.snippet.clone()
+                                }),
                         ),
                 );
             }
@@ -948,7 +956,14 @@ impl SqliteWorkbenchView {
         let target_label = modal
             .target_path
             .as_ref()
-            .map(|p| p.display().to_string())
+            .map(|p| {
+                let raw = p.display().to_string();
+                if oxideterm_gpui_ui::privacy_mode_enabled() {
+                    oxideterm_gpui_ui::mask_path(&raw)
+                } else {
+                    raw
+                }
+            })
             .unwrap_or_else(|| i18n.t("sqlite.compare.no_target"));
 
         let card = dialog_card(tokens, 680.0)

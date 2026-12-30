@@ -7,7 +7,10 @@ mod jobs;
 use crate::convert::{foreign_key_target, result_set_to_snapshot, structure_columns_snapshot};
 use crate::session::*;
 use anyhow::Result;
-use gpui::{AppContext, ClipboardItem, Context, Entity, EventEmitter, SharedString};
+use gpui::{
+    AppContext, ClipboardItem, Context, Entity, EventEmitter, Focusable, Pixels, Point,
+    SharedString, Window,
+};
 use oxideterm_editor_syntax::LanguageId;
 use oxideterm_gpui_datagrid::{DataGridEvent, DataGridLabels, DataGridSortDirection, DataGridView};
 use oxideterm_gpui_editor::{
@@ -424,6 +427,7 @@ impl SqliteWorkbenchEntity {
             tools_menu_open: false,
             context_menu: None,
             active_dropdown: None,
+            pagination_popover: None,
             global_search_modal: None,
             compare_modal: None,
             mock_modal: None,
@@ -888,6 +892,13 @@ impl SqliteWorkbenchEntity {
             {
                 session.pending_risk_confirm = None;
             }
+            if session
+                .pagination_popover
+                .as_ref()
+                .is_some_and(|p| p.inner_id == inner_id)
+            {
+                session.pagination_popover = None;
+            }
             session.tabs.remove(pos);
             if session.active_inner_tab == Some(inner_id) {
                 let next_idx = pos.saturating_sub(1);
@@ -1031,16 +1042,147 @@ impl SqliteWorkbenchEntity {
         if self.sessions.get(&tab_id).is_some_and(|s| s.busy.is_some()) {
             return;
         }
+        let clamped = size.clamp(MIN_PAGE_SIZE, MAX_PAGE_SIZE);
+        let mut changed = false;
         if let Some(session) = self.sessions.get_mut(&tab_id)
             && let Some(InnerTab {
                 kind: InnerTabKind::Table(table),
                 ..
             }) = session.tabs.iter_mut().find(|t| t.id == inner_id)
         {
-            table.page_size = size;
+            if table.page_size == clamped && table.page_index == 0 {
+                return;
+            }
+            table.page_size = clamped;
             table.page_index = 0;
+            changed = true;
         }
-        self.reload_table_tab(tab_id, inner_id, cx);
+        if changed {
+            self.reload_table_tab(tab_id, inner_id, cx);
+        }
+    }
+
+    pub fn jump_to_table_page(
+        &mut self,
+        tab_id: TabId,
+        inner_id: u64,
+        page_1_based: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if self.sessions.get(&tab_id).is_some_and(|s| s.busy.is_some()) {
+            return;
+        }
+        let mut changed = false;
+        if let Some(session) = self.sessions.get_mut(&tab_id)
+            && let Some(InnerTab {
+                kind: InnerTabKind::Table(table),
+                ..
+            }) = session.tabs.iter_mut().find(|t| t.id == inner_id)
+        {
+            let total = table
+                .result
+                .as_ref()
+                .and_then(|r| r.total_rows)
+                .unwrap_or(0) as usize;
+            let total_pages = total.div_ceil(table.page_size.max(1)).max(1);
+            let target = page_1_based.clamp(1, total_pages).saturating_sub(1);
+            if target == table.page_index {
+                return;
+            }
+            table.page_index = target;
+            changed = true;
+        }
+        if changed {
+            self.reload_table_tab(tab_id, inner_id, cx);
+        }
+    }
+
+    pub fn open_pagination_popover(
+        &mut self,
+        tab_id: TabId,
+        inner_id: u64,
+        kind: PaginationPopoverKind,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let already_same = self
+            .sessions
+            .get(&tab_id)
+            .and_then(|s| s.pagination_popover.as_ref())
+            .is_some_and(|p| p.inner_id == inner_id && p.kind == kind);
+        if already_same {
+            self.close_pagination_popover(tab_id, cx);
+            return;
+        }
+        let initial = self
+            .sessions
+            .get(&tab_id)
+            .and_then(|s| s.tabs.iter().find(|t| t.id == inner_id))
+            .and_then(|t| match &t.kind {
+                InnerTabKind::Table(table) => Some(match kind {
+                    PaginationPopoverKind::PageSize => table.page_size.to_string(),
+                    PaginationPopoverKind::JumpPage => (table.page_index + 1).to_string(),
+                }),
+                _ => None,
+            });
+        let Some(initial) = initial else {
+            return;
+        };
+        let placeholder_key = match kind {
+            PaginationPopoverKind::PageSize => "sqlite.pagination.rows_per_page",
+            PaginationPopoverKind::JumpPage => "sqlite.pagination.jump_to_page",
+        };
+        let field = self.new_field(placeholder_key, &initial, cx);
+        let sub = cx.subscribe(&field, move |this, _, event: &FieldEvent, cx| {
+            if matches!(event, FieldEvent::Submit) {
+                this.apply_pagination_popover(tab_id, cx);
+            }
+        });
+        field.focus_handle(cx).focus(window, cx);
+        if let Some(session) = self.sessions.get_mut(&tab_id) {
+            session.close_popovers();
+            session.pagination_popover = Some(PaginationPopoverState {
+                inner_id,
+                kind,
+                x: f32::from(position.x),
+                y: f32::from(position.y),
+                field,
+                _sub: sub,
+            });
+            cx.notify();
+        }
+    }
+
+    pub fn apply_pagination_popover(&mut self, tab_id: TabId, cx: &mut Context<Self>) {
+        let Some(popover) = self
+            .sessions
+            .get_mut(&tab_id)
+            .and_then(|s| s.pagination_popover.take())
+        else {
+            return;
+        };
+        let raw = popover.field.read(cx).text().trim().to_owned();
+        cx.notify();
+        let Ok(value) = raw.parse::<usize>() else {
+            return;
+        };
+        match popover.kind {
+            PaginationPopoverKind::PageSize => {
+                self.set_table_page_size(tab_id, popover.inner_id, value, cx);
+            }
+            PaginationPopoverKind::JumpPage => {
+                self.jump_to_table_page(tab_id, popover.inner_id, value, cx);
+            }
+        }
+    }
+
+    pub fn close_pagination_popover(&mut self, tab_id: TabId, cx: &mut Context<Self>) {
+        if let Some(session) = self.sessions.get_mut(&tab_id)
+            && session.pagination_popover.take().is_some()
+        {
+            cx.notify();
+        }
     }
 
     pub fn step_table_page(
@@ -2202,6 +2344,21 @@ impl SqliteWorkbenchEntity {
                 FilterCombinator::And => FilterCombinator::Or,
                 FilterCombinator::Or => FilterCombinator::And,
             };
+            cx.notify();
+        }
+    }
+
+    pub fn set_filter_combinator(
+        &mut self,
+        id: TabId,
+        inner: u64,
+        combinator: FilterCombinator,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(t) = self.table_mut(id, inner)
+            && t.filter_combinator != combinator
+        {
+            t.filter_combinator = combinator;
             cx.notify();
         }
     }

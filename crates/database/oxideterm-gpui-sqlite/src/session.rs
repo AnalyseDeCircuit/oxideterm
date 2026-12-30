@@ -52,8 +52,10 @@ pub enum StructureDetailTab {
 
 pub const MAX_QUERY_HISTORY: usize = 30;
 pub const DEFAULT_PAGE_SIZE: usize = 200;
+pub const MIN_PAGE_SIZE: usize = 1;
+pub const MAX_PAGE_SIZE: usize = 5000;
 pub(crate) const COLUMN_SEARCH_THRESHOLD: usize = 12;
-pub const PAGE_SIZE_OPTIONS: &[usize] = &[50, 100, 200, 500];
+pub const PAGE_SIZE_OPTIONS: &[usize] = &[50, 100, 200, 500, 1000];
 
 pub struct InsertRowField {
     pub mode: InsertMode,
@@ -883,6 +885,25 @@ pub enum DropdownTarget {
     FilterColumn { inner_id: u64, rule_index: usize },
     FilterOp { inner_id: u64, rule_index: usize },
     InsertMode { inner_id: u64, col_index: usize },
+    ChartDimension { inner_id: u64 },
+    ChartMeasure { inner_id: u64 },
+    ChartAggregation { inner_id: u64 },
+    ExportActive,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaginationPopoverKind {
+    PageSize,
+    JumpPage,
+}
+
+pub struct PaginationPopoverState {
+    pub inner_id: u64,
+    pub kind: PaginationPopoverKind,
+    pub x: f32,
+    pub y: f32,
+    pub field: Entity<LineField>,
+    pub _sub: Subscription,
 }
 
 #[derive(Clone, Debug)]
@@ -936,6 +957,7 @@ pub struct SqliteTabSession {
     pub tools_menu_open: bool,
     pub context_menu: Option<SqliteContextMenu>,
     pub active_dropdown: Option<SqliteDropdown>,
+    pub pagination_popover: Option<PaginationPopoverState>,
     pub global_search_modal: Option<GlobalSearchModalState>,
     pub compare_modal: Option<CompareModalState>,
     pub mock_modal: Option<MockModalState>,
@@ -955,6 +977,7 @@ impl SqliteTabSession {
         self.tools_menu_open = false;
         self.context_menu = None;
         self.active_dropdown = None;
+        self.pagination_popover = None;
         self.export_menu_open = false;
         self.pragma_popover_open = false;
         self.snippets_open = false;

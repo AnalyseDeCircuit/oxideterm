@@ -2154,7 +2154,17 @@
       "clean": "Compacta",
       "engine": "Motor y PRAGMA",
       "no_tables": "Esta base de datos aún no tiene tablas.",
-      "integrity_check": "Comprobar integridad"
+      "integrity_check": "Comprobar integridad",
+      "foreign_keys": "Claves foráneas",
+      "encoding": "Codificación",
+      "busy_timeout": "Tiempo de espera",
+      "schema_version": "Versión del esquema"
+    },
+    "pagination": {
+      "rows_per_page": "Filas por página",
+      "jump_to_page": "Ir a la página",
+      "first_page": "Primera",
+      "last_page": "Última"
     }
   }
 }

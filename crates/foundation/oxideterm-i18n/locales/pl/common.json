@@ -2173,7 +2173,17 @@
       "clean": "Zwarty",
       "engine": "Silnik i PRAGMA",
       "no_tables": "Ta baza danych nie ma jeszcze żadnych tabel.",
-      "integrity_check": "Sprawdź integralność"
+      "integrity_check": "Sprawdź integralność",
+      "foreign_keys": "Klucze obce",
+      "encoding": "Kodowanie",
+      "busy_timeout": "Limit oczekiwania",
+      "schema_version": "Wersja schematu"
+    },
+    "pagination": {
+      "rows_per_page": "Wierszy na stronę",
+      "jump_to_page": "Przejdź do strony",
+      "first_page": "Pierwsza",
+      "last_page": "Ostatnia"
     }
   }
 }

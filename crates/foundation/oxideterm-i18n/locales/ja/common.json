@@ -2135,7 +2135,17 @@
       "clean": "最適",
       "engine": "エンジンと PRAGMA",
       "no_tables": "このデータベースにはまだテーブルがありません。",
-      "integrity_check": "整合性チェック"
+      "integrity_check": "整合性チェック",
+      "foreign_keys": "外部キー",
+      "encoding": "エンコーディング",
+      "busy_timeout": "ビジータイムアウト",
+      "schema_version": "スキーマバージョン"
+    },
+    "pagination": {
+      "rows_per_page": "1ページの行数",
+      "jump_to_page": "ページへ移動",
+      "first_page": "最初",
+      "last_page": "最後"
     }
   }
 }

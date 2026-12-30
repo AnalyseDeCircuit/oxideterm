@@ -2135,7 +2135,17 @@
       "clean": "紧凑",
       "engine": "引擎与 PRAGMA",
       "no_tables": "当前数据库还没有数据表。",
-      "integrity_check": "完整性检查"
+      "integrity_check": "完整性检查",
+      "foreign_keys": "外键约束",
+      "encoding": "文本编码",
+      "busy_timeout": "锁等待超时",
+      "schema_version": "架构版本"
+    },
+    "pagination": {
+      "rows_per_page": "每页行数",
+      "jump_to_page": "跳转页码",
+      "first_page": "首页",
+      "last_page": "末页"
     }
   }
 }

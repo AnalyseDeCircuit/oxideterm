@@ -126,7 +126,6 @@ impl SqliteWorkbenchView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = tokens.ui;
-        let seam = oxideterm_gpui_ui::chrome_seam_color(tokens, false);
         let border = surface::control_border_color(tokens);
         let hairline = surface::hairline_divider_color(tokens, false);
         let hover_bg = surface::control_soft_hover_color(tokens);
@@ -153,21 +152,21 @@ impl SqliteWorkbenchView {
             } else {
                 0.0
             };
-            (f32::from(window.viewport_size().width) - tree_w - insp_w - 220.0).clamp(320.0, 1400.0)
+            (f32::from(window.viewport_size().width) - tree_w - insp_w - 220.0).max(320.0)
         };
         let pad = if canvas_w < 520.0 { 10.0 } else { 14.0 };
-        let content_w = (canvas_w - pad * 2.0).min(1200.0).max(260.0);
+        let content_w = (canvas_w - pad * 2.0).max(260.0);
         let two_col = content_w >= 780.0;
-        let right_col_w = if content_w >= 960.0 { 300.0 } else { 268.0 };
+        let right_col_w = (content_w * 0.28).clamp(268.0, 420.0);
         let tables_w = if two_col {
             content_w - right_col_w - 12.0
         } else {
             content_w
         };
         let show_row_bar = tables_w >= 460.0;
-        let show_cols_idx = tables_w >= 390.0;
-        let show_quick_actions = tables_w >= 320.0;
-        let show_version_pill = canvas_w >= 540.0;
+        let show_row_pct = tables_w >= 620.0;
+        let show_cols_idx = tables_w >= 410.0;
+        let show_quick_actions = tables_w >= 330.0;
 
         let tab_id = self.tab_id;
         let entity = self.entity.clone();
@@ -202,40 +201,38 @@ impl SqliteWorkbenchView {
                         .child(
                             svg()
                                 .path(LucideIcon::Database.path())
-                                .size(px(14.0))
+                                .size(px(13.5))
                                 .flex_none()
                                 .text_color(rgb(theme.accent)),
                         )
-                        .child(
-                            div()
-                                .whitespace_nowrap()
-                                .text_size(px(tokens.metrics.ui_text_xs))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(theme.text_heading))
-                                .child(session.display_name.clone()),
-                        )
-                        .child(status_pill(
-                            tokens,
-                            i18n.t(if is_rw {
-                                "sqlite.mode.readwrite"
-                            } else {
-                                "sqlite.mode.readonly"
-                            }),
-                            StatusPillOptions::new(if is_rw {
-                                StatusTone::Success
-                            } else {
-                                StatusTone::Neutral
-                            })
-                            .compact(),
-                        ))
-                        .when(show_version_pill, |row| {
-                            row.when_some(pragma_opt, |row, p| {
-                                row.child(status_pill(
-                                    tokens,
-                                    format!("SQLite {}", p.sqlite_version),
-                                    StatusPillOptions::new(StatusTone::Neutral).compact(),
-                                ))
-                            })
+                        .when_some(pragma_opt, |row, p| {
+                            row.child(
+                                div()
+                                    .whitespace_nowrap()
+                                    .font_family(mono_font.clone())
+                                    .text_size(px(tokens.metrics.ui_text_xs))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(theme.text_heading))
+                                    .child(format!("SQLite {}", p.sqlite_version)),
+                            )
+                            .child(
+                                div()
+                                    .whitespace_nowrap()
+                                    .font_family(mono_font.clone())
+                                    .text_size(px(tokens.metrics.ui_text_2xs))
+                                    .text_color(rgb(theme.text_muted))
+                                    .child(format!("· {}", p.encoding)),
+                            )
+                            .child(status_pill(
+                                tokens,
+                                p.journal_mode.to_ascii_uppercase(),
+                                StatusPillOptions::new(if is_wal {
+                                    StatusTone::Info
+                                } else {
+                                    StatusTone::Neutral
+                                })
+                                .compact(),
+                            ))
                         }),
                 )
                 .child(
@@ -385,59 +382,77 @@ impl SqliteWorkbenchView {
             let total_objects =
                 info.total_tables + info.total_views + info.total_indexes + info.total_triggers;
 
-            let kpi_card =
-                |icon: LucideIcon, label: String, value: String, meta: AnyElement| -> AnyElement {
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .p(px(12.0))
-                        .rounded(px(card_radius))
-                        .border_1()
-                        .border_color(border)
-                        .bg(card_bg)
-                        .overflow_hidden()
-                        .clip_rounded()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.0))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(6.0))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_size(px(tokens.metrics.ui_text_2xs))
-                                        .text_color(rgb(theme.text_muted))
-                                        .child(label),
-                                )
-                                .child(
-                                    svg()
-                                        .path(icon.path())
-                                        .size(px(13.0))
-                                        .flex_none()
-                                        .text_color(rgb(theme.text_muted)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .truncate()
-                                .font_family(mono_font.clone())
-                                .font_features(tabular_nums_features())
-                                .text_size(px(tokens.metrics.ui_text_base + 4.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(theme.text_heading))
-                                .child(value),
-                        )
-                        .child(meta)
-                        .into_any_element()
-                };
+            let kpi_card = |icon: LucideIcon,
+                            tint: u32,
+                            label: String,
+                            value: String,
+                            meta: AnyElement|
+             -> AnyElement {
+                let badge_bg =
+                    surface::color_with_alpha(tint, if theme.is_light() { 0x18 } else { 0x26 });
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .p(px(14.0))
+                    .rounded(px(card_radius))
+                    .border_1()
+                    .border_color(border)
+                    .bg(card_bg)
+                    .overflow_hidden()
+                    .clip_rounded()
+                    .flex()
+                    .flex_col()
+                    .justify_between()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(tokens.metrics.ui_text_xs))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(theme.text_muted))
+                                    .child(label),
+                            )
+                            .child(
+                                div()
+                                    .size(px(24.0))
+                                    .flex_none()
+                                    .rounded(px(tokens.radii.sm))
+                                    .bg(badge_bg)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(
+                                        svg()
+                                            .path(icon.path())
+                                            .size(px(13.0))
+                                            .text_color(rgb(tint)),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .font_family(mono_font.clone())
+                            .font_features(tabular_nums_features())
+                            .text_size(px(tokens.metrics.ui_text_base + 6.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(theme.text_heading))
+                            .child(value),
+                    )
+                    .child(meta)
+                    .into_any_element()
+            };
 
             let card_size = kpi_card(
                 LucideIcon::HardDrive,
+                theme.accent,
                 i18n.t("sqlite.overview.db_size"),
                 format_bytes(db_bytes),
                 div()
@@ -455,6 +470,7 @@ impl SqliteWorkbenchView {
             );
             let card_rows = kpi_card(
                 LucideIcon::Table,
+                theme.success,
                 i18n.t("sqlite.overview.total_rows"),
                 format_count(total_rows),
                 div()
@@ -470,70 +486,145 @@ impl SqliteWorkbenchView {
                     ))
                     .into_any_element(),
             );
+            let obj_total_f = (total_objects.max(1)) as f32;
+            let obj_segments: [(usize, u32, String); 4] = [
+                (
+                    info.total_tables,
+                    theme.accent,
+                    i18n.t("sqlite.tree.tables"),
+                ),
+                (info.total_views, theme.success, i18n.t("sqlite.tree.views")),
+                (info.total_indexes, 0x8b5cf6, i18n.t("sqlite.tree.indexes")),
+                (
+                    info.total_triggers,
+                    theme.warning,
+                    i18n.t("sqlite.tree.triggers"),
+                ),
+            ];
+            let mut seg_bar = div()
+                .w_full()
+                .h(px(4.0))
+                .rounded_full()
+                .bg(surface::control_soft_fill_color(tokens))
+                .overflow_hidden()
+                .flex()
+                .gap(px(1.5));
+            let mut seg_legend = div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.0))
+                .font_family(mono_font.clone())
+                .font_features(tabular_nums_features())
+                .text_size(px(tokens.metrics.ui_text_2xs))
+                .text_color(rgb(theme.text_muted));
+            for (count, color, name) in &obj_segments {
+                if *count > 0 {
+                    seg_bar = seg_bar.child(
+                        div()
+                            .h_full()
+                            .w(relative(*count as f32 / obj_total_f))
+                            .bg(rgb(*color)),
+                    );
+                }
+                seg_legend = seg_legend.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(div().size(px(5.0)).rounded_full().bg(rgb(*color)))
+                        .child(format!("{count} {name}")),
+                );
+            }
             let card_objects = kpi_card(
                 LucideIcon::Layers,
+                0x8b5cf6,
                 i18n.t("sqlite.overview.schema_objects"),
                 format_count(total_objects as u64),
                 div()
+                    .w_full()
                     .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(8.0))
-                    .font_family(mono_font.clone())
-                    .font_features(tabular_nums_features())
-                    .text_size(px(tokens.metrics.ui_text_2xs))
-                    .text_color(rgb(theme.text_muted))
-                    .child(format!("{} T", info.total_tables))
-                    .child(format!("{} V", info.total_views))
-                    .child(format!("{} I", info.total_indexes))
-                    .child(format!("{} Tr", info.total_triggers))
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(seg_bar)
+                    .child(seg_legend)
                     .into_any_element(),
             );
+            let free_tone_color = if info.freelist_count == 0 {
+                theme.success
+            } else if free_pct >= 15.0 {
+                theme.warning
+            } else {
+                theme.accent
+            };
+            let used_ratio = ((100.0 - free_pct) / 100.0).clamp(0.0, 1.0) as f32;
             let card_free = kpi_card(
                 LucideIcon::Gauge,
+                free_tone_color,
                 i18n.t("sqlite.overview.fragmentation"),
                 format_bytes(free_bytes),
-                if info.freelist_count == 0 {
-                    div()
-                        .flex()
-                        .items_center()
-                        .child(status_pill(
-                            tokens,
-                            i18n.t("sqlite.overview.clean"),
-                            StatusPillOptions::new(StatusTone::Success).compact(),
-                        ))
-                        .into_any_element()
-                } else {
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(status_pill(
-                            tokens,
-                            format!("{free_pct:.1}%"),
-                            StatusPillOptions::new(if free_pct >= 15.0 {
-                                StatusTone::Warning
-                            } else {
-                                StatusTone::Neutral
-                            })
-                            .compact(),
-                        ))
-                        .child(
-                            div()
-                                .truncate()
-                                .font_family(mono_font.clone())
-                                .font_features(tabular_nums_features())
-                                .text_size(px(tokens.metrics.ui_text_2xs))
-                                .text_color(rgb(theme.text_muted))
-                                .child(format!(
-                                    "{} {}",
-                                    format_count(info.freelist_count),
-                                    i18n.t("sqlite.diagnostics.freelist")
-                                )),
-                        )
-                        .into_any_element()
-                },
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(4.0))
+                            .rounded_full()
+                            .bg(surface::control_soft_fill_color(tokens))
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(relative(used_ratio))
+                                    .rounded_full()
+                                    .bg(rgb(free_tone_color)),
+                            ),
+                    )
+                    .child(if info.freelist_count == 0 {
+                        div()
+                            .flex()
+                            .items_center()
+                            .child(status_pill(
+                                tokens,
+                                i18n.t("sqlite.overview.clean"),
+                                StatusPillOptions::new(StatusTone::Success).compact(),
+                            ))
+                            .into_any_element()
+                    } else {
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(status_pill(
+                                tokens,
+                                format!("{free_pct:.1}%"),
+                                StatusPillOptions::new(if free_pct >= 15.0 {
+                                    StatusTone::Warning
+                                } else {
+                                    StatusTone::Neutral
+                                })
+                                .compact(),
+                            ))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_family(mono_font.clone())
+                                    .font_features(tabular_nums_features())
+                                    .text_size(px(tokens.metrics.ui_text_2xs))
+                                    .text_color(rgb(theme.text_muted))
+                                    .child(format!(
+                                        "{} {}",
+                                        format_count(info.freelist_count),
+                                        i18n.t("sqlite.diagnostics.freelist")
+                                    )),
+                            )
+                            .into_any_element()
+                    })
+                    .into_any_element(),
             );
 
             // Symmetrical responsive KPI layout: 4-col (>=760), 2x2 (>=380), 1-col (<380).
@@ -592,10 +683,18 @@ impl SqliteWorkbenchView {
 
             let create_table_e = entity.clone();
             let create_table_empty_e = entity.clone();
+            let bar_fill_top =
+                surface::color_with_alpha(theme.accent, if theme.is_light() { 0x99 } else { 0xb8 });
             let bar_fill =
-                surface::color_with_alpha(theme.accent, if theme.is_light() { 0x30 } else { 0x44 });
+                surface::color_with_alpha(theme.accent, if theme.is_light() { 0x38 } else { 0x52 });
             let bar_track = surface::control_soft_fill_color(tokens);
-            let rows_col_w = if show_row_bar { 148.0 } else { 68.0 };
+            let rows_col_w = if show_row_pct {
+                (tables_w * 0.34).clamp(210.0, 320.0)
+            } else if show_row_bar {
+                (tables_w * 0.28).clamp(156.0, 260.0)
+            } else {
+                72.0
+            };
 
             let mut tables_card = div()
                 .when(two_col, |el| el.flex_1().min_w_0())
@@ -729,7 +828,7 @@ impl SqliteWorkbenchView {
                         .when(show_cols_idx, |hdr| {
                             hdr.child(
                                 div()
-                                    .w(px(44.0))
+                                    .w(px(56.0))
                                     .flex_none()
                                     .flex()
                                     .justify_end()
@@ -737,7 +836,7 @@ impl SqliteWorkbenchView {
                             )
                             .child(
                                 div()
-                                    .w(px(44.0))
+                                    .w(px(56.0))
                                     .flex_none()
                                     .flex()
                                     .justify_end()
@@ -745,7 +844,7 @@ impl SqliteWorkbenchView {
                             )
                         })
                         .when(show_quick_actions, |hdr| {
-                            hdr.child(div().w(px(44.0)).flex_none())
+                            hdr.child(div().w(px(52.0)).flex_none())
                         }),
                 );
 
@@ -849,7 +948,7 @@ impl SqliteWorkbenchView {
                                             div()
                                                 .flex_1()
                                                 .h(px(6.0))
-                                                .rounded(px(3.0))
+                                                .rounded_full()
                                                 .bg(bar_track)
                                                 .overflow_hidden()
                                                 .when(frac > 0.0, |bar| {
@@ -857,29 +956,57 @@ impl SqliteWorkbenchView {
                                                         div()
                                                             .h_full()
                                                             .w(relative(frac))
-                                                            .rounded(px(3.0))
-                                                            .bg(bar_fill),
+                                                            .rounded_full()
+                                                            .bg(if idx < 3 {
+                                                                bar_fill_top
+                                                            } else {
+                                                                bar_fill
+                                                            }),
                                                     )
                                                 }),
                                         )
                                     })
                                     .child(
                                         div()
-                                            .w(px(62.0))
+                                            .w(px(64.0))
                                             .flex_none()
                                             .flex()
                                             .justify_end()
                                             .font_family(mono_font.clone())
                                             .font_features(tabular_nums_features())
                                             .text_size(px(tokens.metrics.ui_text_2xs))
+                                            .font_weight(if idx < 3 && t.row_count > 0 {
+                                                FontWeight::MEDIUM
+                                            } else {
+                                                FontWeight::NORMAL
+                                            })
                                             .text_color(rgb(theme.text))
                                             .child(format_count(t.row_count)),
-                                    ),
+                                    )
+                                    .when(show_row_pct, |cell| {
+                                        let pct = if total_rows > 0 {
+                                            (t.row_count as f64 / total_rows as f64) * 100.0
+                                        } else {
+                                            0.0
+                                        };
+                                        cell.child(
+                                            div()
+                                                .w(px(42.0))
+                                                .flex_none()
+                                                .flex()
+                                                .justify_end()
+                                                .font_family(mono_font.clone())
+                                                .font_features(tabular_nums_features())
+                                                .text_size(px(tokens.metrics.ui_text_2xs))
+                                                .text_color(rgb(theme.text_muted))
+                                                .child(format!("{pct:.1}%")),
+                                        )
+                                    }),
                             )
                             .when(show_cols_idx, |row| {
                                 row.child(
                                     div()
-                                        .w(px(44.0))
+                                        .w(px(56.0))
                                         .flex_none()
                                         .flex()
                                         .justify_end()
@@ -891,7 +1018,7 @@ impl SqliteWorkbenchView {
                                 )
                                 .child(
                                     div()
-                                        .w(px(44.0))
+                                        .w(px(56.0))
                                         .flex_none()
                                         .flex()
                                         .justify_end()
@@ -905,21 +1032,22 @@ impl SqliteWorkbenchView {
                             .when(show_quick_actions, |row| {
                                 row.child(
                                     div()
-                                        .w(px(44.0))
+                                        .w(px(52.0))
                                         .flex_none()
                                         .flex()
                                         .items_center()
                                         .justify_end()
-                                        .gap(px(2.0))
+                                        .gap(px(4.0))
                                         .child(
                                             div()
                                                 .id(SharedString::from(format!(
                                                     "sqlite-ov-struct-{inner_id}-{idx}"
                                                 )))
-                                                .size(px(20.0))
+                                                .size(px(22.0))
                                                 .rounded(px(tokens.radii.xs))
+                                                .opacity(0.55)
                                                 .cursor_pointer()
-                                                .hover(move |s| s.bg(hover_bg))
+                                                .hover(move |s| s.opacity(1.0).bg(hover_bg))
                                                 .flex()
                                                 .items_center()
                                                 .justify_center()
@@ -957,10 +1085,11 @@ impl SqliteWorkbenchView {
                                                 .id(SharedString::from(format!(
                                                     "sqlite-ov-sql-{inner_id}-{idx}"
                                                 )))
-                                                .size(px(20.0))
+                                                .size(px(22.0))
                                                 .rounded(px(tokens.radii.xs))
+                                                .opacity(0.55)
                                                 .cursor_pointer()
-                                                .hover(move |s| s.bg(hover_bg))
+                                                .hover(move |s| s.opacity(1.0).bg(hover_bg))
                                                 .flex()
                                                 .items_center()
                                                 .justify_center()
@@ -998,20 +1127,21 @@ impl SqliteWorkbenchView {
                     }));
             }
 
-            // Engine & PRAGMA configuration + optional Views card
-            let kv_row = |label: String, value: AnyElement| {
+            // Engine & PRAGMA configuration: 3-tile status summary + 2-column localized spec grid
+            let status_tile = |label: String, value: AnyElement| {
                 div()
-                    .min_h(px(30.0))
-                    .px(px(12.0))
-                    .border_b_1()
+                    .flex_1()
+                    .min_w_0()
+                    .p(px(8.0))
+                    .rounded(px(tokens.radii.sm))
+                    .border_1()
                     .border_color(hairline)
+                    .bg(surface::control_soft_fill_color(tokens))
                     .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.0))
+                    .flex_col()
+                    .gap(px(5.0))
                     .child(
                         div()
-                            .min_w_0()
                             .truncate()
                             .text_size(px(tokens.metrics.ui_text_2xs))
                             .text_color(rgb(theme.text_muted))
@@ -1019,16 +1149,41 @@ impl SqliteWorkbenchView {
                     )
                     .child(value)
             };
-            let mono_val = |v: String| {
+            let spec_cell = |label: String, val: String| {
                 div()
-                    .flex_none()
-                    .font_family(mono_font.clone())
-                    .font_features(tabular_nums_features())
-                    .text_size(px(tokens.metrics.ui_text_2xs))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(theme.text))
-                    .child(v)
-                    .into_any_element()
+                    .flex_1()
+                    .min_w_0()
+                    .px(px(12.0))
+                    .py(px(8.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(tokens.metrics.ui_text_2xs))
+                            .text_color(rgb(theme.text_muted))
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .font_family(mono_font.clone())
+                            .font_features(tabular_nums_features())
+                            .text_size(px(tokens.metrics.ui_text_xs))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(theme.text))
+                            .child(val),
+                    )
+            };
+            let spec_pair = |left: Div, right: Div| {
+                div()
+                    .w_full()
+                    .border_t_1()
+                    .border_color(hairline)
+                    .flex()
+                    .child(left.border_r_1().border_color(hairline))
+                    .child(right)
             };
 
             let engine_card = div()
@@ -1066,63 +1221,112 @@ impl SqliteWorkbenchView {
                                 .child(i18n.t("sqlite.overview.engine")),
                         ),
                 )
-                .child(kv_row(
-                    i18n.t("sqlite.diagnostics.journal_mode"),
-                    status_pill(
-                        tokens,
-                        p.journal_mode.to_ascii_uppercase(),
-                        StatusPillOptions::new(if is_wal {
-                            StatusTone::Info
-                        } else {
-                            StatusTone::Neutral
-                        })
-                        .compact(),
-                    )
-                    .into_any_element(),
+                .child(
+                    div()
+                        .p(px(10.0))
+                        .flex()
+                        .gap(px(6.0))
+                        .child(status_tile(
+                            i18n.t("sqlite.diagnostics.journal_mode"),
+                            div()
+                                .flex()
+                                .items_center()
+                                .child(status_pill(
+                                    tokens,
+                                    p.journal_mode.to_ascii_uppercase(),
+                                    StatusPillOptions::new(if is_wal {
+                                        StatusTone::Info
+                                    } else {
+                                        StatusTone::Neutral
+                                    })
+                                    .compact(),
+                                ))
+                                .into_any_element(),
+                        ))
+                        .child(status_tile(
+                            i18n.t("sqlite.overview.foreign_keys"),
+                            div()
+                                .flex()
+                                .items_center()
+                                .child(status_pill(
+                                    tokens,
+                                    if p.foreign_keys { "ON" } else { "OFF" }.to_owned(),
+                                    StatusPillOptions::new(if p.foreign_keys {
+                                        StatusTone::Success
+                                    } else {
+                                        StatusTone::Warning
+                                    })
+                                    .compact(),
+                                ))
+                                .into_any_element(),
+                        ))
+                        .child(status_tile(
+                            i18n.t("sqlite.overview.encoding"),
+                            div()
+                                .font_family(mono_font.clone())
+                                .text_size(px(tokens.metrics.ui_text_xs))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(theme.text_heading))
+                                .child(p.encoding.clone())
+                                .into_any_element(),
+                        )),
+                )
+                .child(spec_pair(
+                    spec_cell(
+                        i18n.t("sqlite.diagnostics.page_size"),
+                        format!("{} B", format_count(page_size)),
+                    ),
+                    spec_cell(
+                        i18n.t("sqlite.diagnostics.page_count"),
+                        format_count(page_count),
+                    ),
                 ))
-                .child(kv_row(
-                    "foreign_keys".to_owned(),
-                    status_pill(
-                        tokens,
-                        if p.foreign_keys { "ON" } else { "OFF" }.to_owned(),
-                        StatusPillOptions::new(if p.foreign_keys {
-                            StatusTone::Success
-                        } else {
-                            StatusTone::Warning
-                        })
-                        .compact(),
-                    )
-                    .into_any_element(),
+                .child(spec_pair(
+                    spec_cell(
+                        i18n.t("sqlite.diagnostics.freelist"),
+                        format_count(info.freelist_count),
+                    ),
+                    spec_cell(
+                        i18n.t("sqlite.diagnostics.cache_size"),
+                        info.cache_size.to_string(),
+                    ),
                 ))
-                .child(kv_row("encoding".to_owned(), mono_val(p.encoding.clone())))
-                .child(kv_row(
-                    i18n.t("sqlite.diagnostics.page_size"),
-                    mono_val(format!("{} B", format_count(page_size))),
+                .child(spec_pair(
+                    spec_cell(
+                        i18n.t("sqlite.diagnostics.wal_autocheckpoint"),
+                        info.wal_autocheckpoint.to_string(),
+                    ),
+                    spec_cell(
+                        i18n.t("sqlite.overview.busy_timeout"),
+                        format!("{} ms", p.busy_timeout_ms),
+                    ),
                 ))
-                .child(kv_row(
-                    i18n.t("sqlite.diagnostics.page_count"),
-                    mono_val(format_count(page_count)),
-                ))
-                .child(kv_row(
-                    i18n.t("sqlite.diagnostics.freelist"),
-                    mono_val(format_count(info.freelist_count)),
-                ))
-                .child(kv_row(
-                    i18n.t("sqlite.diagnostics.cache_size"),
-                    mono_val(info.cache_size.to_string()),
-                ))
-                .child(kv_row(
-                    i18n.t("sqlite.diagnostics.wal_autocheckpoint"),
-                    mono_val(info.wal_autocheckpoint.to_string()),
-                ))
-                .child(kv_row(
-                    "busy_timeout".to_owned(),
-                    mono_val(format!("{} ms", p.busy_timeout_ms)),
-                ))
-                .child(kv_row(
-                    "schema_version".to_owned(),
-                    mono_val(p.schema_version.to_string()),
-                ));
+                .child(
+                    div()
+                        .w_full()
+                        .border_t_1()
+                        .border_color(hairline)
+                        .px(px(12.0))
+                        .py(px(7.0))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_size(px(tokens.metrics.ui_text_2xs))
+                                .text_color(rgb(theme.text_muted))
+                                .child(i18n.t("sqlite.overview.schema_version")),
+                        )
+                        .child(
+                            div()
+                                .font_family(mono_font.clone())
+                                .font_features(tabular_nums_features())
+                                .text_size(px(tokens.metrics.ui_text_2xs))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(theme.text))
+                                .child(p.schema_version.to_string()),
+                        ),
+                );
 
             let views_card = (!session.schema.views.is_empty()).then(|| {
                 let mut card = div()
@@ -1379,14 +1583,10 @@ impl SqliteWorkbenchView {
                 .min_h_0()
                 .w_full()
                 .overflow_y_scrollbar()
-                .p(px(pad))
-                .flex()
-                .flex_col()
-                .items_center()
                 .child(
                     div()
                         .w_full()
-                        .max_w(px(1200.0))
+                        .p(px(pad))
                         .flex()
                         .flex_col()
                         .gap(px(12.0))

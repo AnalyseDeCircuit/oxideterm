@@ -2173,7 +2173,17 @@
       "clean": "Компактно",
       "engine": "Движок и PRAGMA",
       "no_tables": "В этой базе данных пока нет таблиц.",
-      "integrity_check": "Проверка целостности"
+      "integrity_check": "Проверка целостности",
+      "foreign_keys": "Внешние ключи",
+      "encoding": "Кодировка",
+      "busy_timeout": "Тайм-аут блокировки",
+      "schema_version": "Версия схемы"
+    },
+    "pagination": {
+      "rows_per_page": "Строк на странице",
+      "jump_to_page": "Перейти к странице",
+      "first_page": "Первая",
+      "last_page": "Последняя"
     }
   }
 }

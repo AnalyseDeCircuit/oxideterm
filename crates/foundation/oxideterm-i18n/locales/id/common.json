@@ -2135,7 +2135,17 @@
       "clean": "Rapi",
       "engine": "Mesin & PRAGMA",
       "no_tables": "Basis data ini belum memiliki tabel.",
-      "integrity_check": "Pemeriksaan Integritas"
+      "integrity_check": "Pemeriksaan Integritas",
+      "foreign_keys": "Kunci asing",
+      "encoding": "Pengodean",
+      "busy_timeout": "Batas tunggu",
+      "schema_version": "Versi skema"
+    },
+    "pagination": {
+      "rows_per_page": "Baris per halaman",
+      "jump_to_page": "Ke halaman",
+      "first_page": "Pertama",
+      "last_page": "Terakhir"
     }
   }
 }

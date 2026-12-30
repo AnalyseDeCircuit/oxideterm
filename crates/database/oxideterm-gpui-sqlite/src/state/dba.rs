@@ -1590,6 +1590,10 @@ impl SqliteWorkbenchEntity {
             cx.notify();
             return true;
         }
+        if s.pagination_popover.take().is_some() {
+            cx.notify();
+            return true;
+        }
         if s.context_menu.take().is_some() {
             cx.notify();
             return true;
@@ -2256,6 +2260,69 @@ impl SqliteWorkbenchEntity {
                 })
                 .collect()
             }
+            DropdownTarget::ChartDimension { inner_id } => {
+                let Some(q) = self.query(id, *inner_id) else {
+                    return;
+                };
+                let (Some(cfg), Some(res)) = (&q.chart_config, &q.result) else {
+                    return;
+                };
+                res.columns
+                    .iter()
+                    .map(|col| DropdownOption {
+                        selected: col == &cfg.dimension_col,
+                        label: col.clone(),
+                        value: col.clone(),
+                    })
+                    .collect()
+            }
+            DropdownTarget::ChartMeasure { inner_id } => {
+                let Some(q) = self.query(id, *inner_id) else {
+                    return;
+                };
+                let (Some(cfg), Some(res)) = (&q.chart_config, &q.result) else {
+                    return;
+                };
+                res.columns
+                    .iter()
+                    .map(|col| DropdownOption {
+                        selected: col == &cfg.measure_col,
+                        label: col.clone(),
+                        value: col.clone(),
+                    })
+                    .collect()
+            }
+            DropdownTarget::ChartAggregation { inner_id } => {
+                let cur = self
+                    .query(id, *inner_id)
+                    .and_then(|q| q.chart_config.as_ref())
+                    .map(|cfg| cfg.aggregation);
+                ChartAggregation::ALL
+                    .iter()
+                    .map(|agg| DropdownOption {
+                        value: format!("{agg:?}"),
+                        label: agg.label().to_owned(),
+                        selected: cur == Some(*agg),
+                    })
+                    .collect()
+            }
+            DropdownTarget::ExportActive => [
+                ("csv", "CSV (.csv)".to_owned()),
+                ("json", "JSON (.json)".to_owned()),
+                (
+                    "md",
+                    format!("{} (.md)", self.env.i18n.t("sqlite.export.markdown")),
+                ),
+                ("xlsx", self.env.i18n.t("sqlite.export.xlsx")),
+                ("sql", "SQL INSERT (.sql)".to_owned()),
+            ]
+            .into_iter()
+            .map(|(value, label)| DropdownOption {
+                value: value.to_owned(),
+                label,
+                selected: false,
+            })
+            .collect(),
         };
         if options.is_empty() {
             return;
@@ -2273,7 +2340,13 @@ impl SqliteWorkbenchEntity {
         }
     }
 
-    pub fn select_dropdown_option(&mut self, id: TabId, value: String, cx: &mut Context<Self>) {
+    pub fn select_dropdown_option(
+        &mut self,
+        id: TabId,
+        value: String,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
         let target = self
             .sessions
             .get_mut(&id)
@@ -2474,6 +2547,52 @@ impl SqliteWorkbenchEntity {
                         .and_then(|d| d.fields.get_mut(col_index))
                 {
                     field.mode = mode;
+                }
+            }
+            DropdownTarget::ChartDimension { inner_id } => {
+                self.change_chart(id, inner_id, |cfg, _, _| cfg.dimension_col = value, cx);
+                return;
+            }
+            DropdownTarget::ChartMeasure { inner_id } => {
+                self.change_chart(
+                    id,
+                    inner_id,
+                    |cfg, _, _| {
+                        cfg.measure_col = value;
+                        if cfg.aggregation == ChartAggregation::Count {
+                            cfg.aggregation = ChartAggregation::Sum;
+                        }
+                    },
+                    cx,
+                );
+                return;
+            }
+            DropdownTarget::ChartAggregation { inner_id } => {
+                let agg = match value.as_str() {
+                    "Count" => Some(ChartAggregation::Count),
+                    "Sum" => Some(ChartAggregation::Sum),
+                    "Avg" => Some(ChartAggregation::Avg),
+                    "Min" => Some(ChartAggregation::Min),
+                    "Max" => Some(ChartAggregation::Max),
+                    _ => None,
+                };
+                if let Some(agg) = agg {
+                    self.change_chart(id, inner_id, |cfg, _, _| cfg.aggregation = agg, cx);
+                    return;
+                }
+            }
+            DropdownTarget::ExportActive => {
+                let fmt = match value.as_str() {
+                    "csv" => Some(ExportFormat::Csv),
+                    "json" => Some(ExportFormat::Json),
+                    "md" => Some(ExportFormat::Markdown),
+                    "xlsx" => Some(ExportFormat::Xlsx),
+                    "sql" => Some(ExportFormat::SqlInsert),
+                    _ => None,
+                };
+                if let Some(fmt) = fmt {
+                    self.export_active_result(id, fmt, window, cx);
+                    return;
                 }
             }
         }

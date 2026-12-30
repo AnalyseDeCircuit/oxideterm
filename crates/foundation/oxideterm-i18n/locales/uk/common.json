@@ -2173,7 +2173,17 @@
       "clean": "Компактно",
       "engine": "Рушій і PRAGMA",
       "no_tables": "У цій базі даних ще немає таблиць.",
-      "integrity_check": "Перевірка цілісності"
+      "integrity_check": "Перевірка цілісності",
+      "foreign_keys": "Зовнішні ключі",
+      "encoding": "Кодування",
+      "busy_timeout": "Тайм-аут очікування",
+      "schema_version": "Версія схеми"
+    },
+    "pagination": {
+      "rows_per_page": "Рядків на сторінці",
+      "jump_to_page": "Перейти до сторінки",
+      "first_page": "Перша",
+      "last_page": "Остання"
     }
   }
 }

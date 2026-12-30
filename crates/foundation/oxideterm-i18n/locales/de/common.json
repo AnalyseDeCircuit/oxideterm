@@ -2154,7 +2154,17 @@
       "clean": "Kompakt",
       "engine": "Engine & PRAGMA",
       "no_tables": "Diese Datenbank enthält noch keine Tabellen.",
-      "integrity_check": "Integritätsprüfung"
+      "integrity_check": "Integritätsprüfung",
+      "foreign_keys": "Fremdschlüssel",
+      "encoding": "Kodierung",
+      "busy_timeout": "Busy-Timeout",
+      "schema_version": "Schemaversion"
+    },
+    "pagination": {
+      "rows_per_page": "Zeilen pro Seite",
+      "jump_to_page": "Gehe zu Seite",
+      "first_page": "Erste",
+      "last_page": "Letzte"
     }
   }
 }

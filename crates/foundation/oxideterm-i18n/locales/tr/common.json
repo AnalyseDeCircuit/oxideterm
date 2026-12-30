@@ -2135,7 +2135,17 @@
       "clean": "Temiz",
       "engine": "Motor ve PRAGMA",
       "no_tables": "Bu veritabanında henüz tablo yok.",
-      "integrity_check": "Bütünlük Denetimi"
+      "integrity_check": "Bütünlük Denetimi",
+      "foreign_keys": "Yabancı anahtarlar",
+      "encoding": "Kodlama",
+      "busy_timeout": "Meşgul zaman aşımı",
+      "schema_version": "Şema sürümü"
+    },
+    "pagination": {
+      "rows_per_page": "Sayfa başına satır",
+      "jump_to_page": "Sayfaya git",
+      "first_page": "İlk",
+      "last_page": "Son"
     }
   }
 }

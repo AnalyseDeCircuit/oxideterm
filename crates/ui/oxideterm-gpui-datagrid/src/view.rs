@@ -131,6 +131,42 @@ impl CellPreview {
     }
 }
 
+fn is_sensitive_column(key: &str, label: &str) -> bool {
+    let field = format!("{key} {label}").to_lowercase();
+    [
+        "pass",
+        "pwd",
+        "token",
+        "secret",
+        "key",
+        "credential",
+        "auth",
+        "cookie",
+        "session",
+        "signature",
+        "email",
+        "mail",
+        "phone",
+        "mobile",
+        "tel",
+        "address",
+        "addr",
+        "card",
+        "ssn",
+        "id_card",
+        "密码",
+        "密钥",
+        "令牌",
+        "邮箱",
+        "手机",
+        "电话",
+        "地址",
+        "身份证",
+    ]
+    .iter()
+    .any(|part| field.contains(*part))
+}
+
 impl DataGridView {
     fn preview_at(&self, position: Point<Pixels>) -> Option<CellCoord> {
         if self.state.active_resize.is_some()
@@ -938,7 +974,13 @@ impl DataGridView {
         cx.notify();
     }
 
-    fn select_rows(&mut self, row: Option<usize>, extend: bool, cx: &mut Context<Self>) {
+    fn select_rows(
+        &mut self,
+        row: Option<usize>,
+        extend: bool,
+        toggle: bool,
+        cx: &mut Context<Self>,
+    ) {
         let Some(mut range) = self.state.select_all_visible() else {
             return;
         };
@@ -951,6 +993,17 @@ impl DataGridView {
             range.focus.row = row;
             range.focus.col = range.anchor.col;
             range.anchor.col = *self.state.visible_columns().last().unwrap();
+        }
+        if toggle
+            && !extend
+            && self
+                .state
+                .selection
+                .is_some_and(|s| s.normalized() == range.normalized())
+        {
+            self.clear_selection(cx);
+            cx.emit(DataGridEvent::SelectionCleared);
+            return;
         }
         self.select_range(range, cx);
     }
@@ -969,6 +1022,16 @@ impl DataGridView {
             .map_or(col, |s| s.anchor.col);
         range.focus.col = col;
         std::mem::swap(&mut range.anchor.row, &mut range.focus.row);
+        if !extend
+            && self
+                .state
+                .selection
+                .is_some_and(|s| s.normalized() == range.normalized())
+        {
+            self.clear_selection(cx);
+            cx.emit(DataGridEvent::SelectionCleared);
+            return;
+        }
         self.select_range(range, cx);
     }
 
@@ -1074,7 +1137,7 @@ impl DataGridView {
                 return;
             }
             match key {
-                "a" => self.select_rows(None, false, cx),
+                "a" => self.select_rows(None, false, false, cx),
                 "c" if self.state.selection.is_some() => self.copy_selection(cx),
                 "z" if self.history && mods.shift => cx.emit(DataGridEvent::RedoRequested),
                 "z" if self.history => cx.emit(DataGridEvent::UndoRequested),
@@ -1572,10 +1635,19 @@ impl DataGridView {
             let (start, end) = range.normalized();
             (start.col..=end.col).contains(&col)
         });
+        let is_focus_col = self
+            .state
+            .selection
+            .is_some_and(|range| range.focus.col == col);
         let hover_bg = surface::control_soft_hover_color(&self.tokens);
         let divider = surface::hairline_divider_color(&self.tokens, false);
 
-        let header_bg = if sort_dir.is_some() {
+        let header_bg = if is_focus_col {
+            Some(surface::color_with_alpha(
+                ui.accent,
+                if ui.is_light() { 0x18 } else { 0x22 },
+            ))
+        } else if sort_dir.is_some() {
             Some(surface::color_with_alpha(
                 ui.accent,
                 if ui.is_light() { 0x10 } else { 0x14 },
@@ -1583,13 +1655,15 @@ impl DataGridView {
         } else if is_selected_col {
             Some(surface::color_with_alpha(
                 ui.accent,
-                if ui.is_light() { 0x09 } else { 0x0c },
+                if ui.is_light() { 0x0a } else { 0x0e },
             ))
         } else {
             None
         };
 
-        let label_color = if sort_dir.is_some() || is_selected_col {
+        let label_color = if is_focus_col {
+            rgb(ui.accent)
+        } else if sort_dir.is_some() || is_selected_col {
             rgb(ui.text_heading)
         } else {
             rgb(ui.text_secondary)
@@ -1850,6 +1924,7 @@ impl DataGridView {
             .child(div().h_full().w(px(1.)).bg(divider));
 
         div()
+            .relative()
             .flex()
             .flex_none()
             .h_full()
@@ -1861,6 +1936,17 @@ impl DataGridView {
             })
             .child(label_area)
             .child(resize_handle)
+            .when(is_focus_col, |cell| {
+                cell.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(px(2.0))
+                        .bg(rgb(ui.accent)),
+                )
+            })
     }
 
     fn cell(&self, row: usize, col: usize, deleted: bool, cx: &Context<Self>) -> AnyElement {
@@ -2015,6 +2101,18 @@ impl DataGridView {
                 el.into_any_element()
             }
             Int | Float | Decimal | Timestamp | Json => {
+                let privacy = oxideterm_gpui_ui::privacy_mode_enabled();
+                let display_text: SharedString = if privacy && kind == Json {
+                    if is_sensitive_column(&column.key, &column.label) {
+                        "••••••••".into()
+                    } else {
+                        oxideterm_gpui_ui::redact_sensitive_text(&text, true, true).into()
+                    }
+                } else if privacy && is_sensitive_column(&column.key, &column.label) {
+                    "••••••••".into()
+                } else {
+                    text
+                };
                 let color = match kind {
                     Timestamp | Json => ui.text_secondary,
                     _ => ui.text,
@@ -2026,7 +2124,7 @@ impl DataGridView {
                     .font_family(self.mono_font.clone())
                     .font_features(tabular_nums_features())
                     .text_color(rgb(color))
-                    .child(text);
+                    .child(display_text);
                 el = match col_align {
                     DataGridAlign::Left => el,
                     DataGridAlign::Center => el.text_center(),
@@ -2035,18 +2133,28 @@ impl DataGridView {
                 el.into_any_element()
             }
             Text => {
-                let value = cell.and_then(|c| c.raw.as_ref()).filter(|s| {
-                    !s.is_empty() && s.len() <= 2048 && !oxideterm_gpui_ui::privacy_mode_enabled()
-                });
+                let privacy = oxideterm_gpui_ui::privacy_mode_enabled();
+                let display_text: SharedString = if privacy {
+                    if is_sensitive_column(&column.key, &column.label) {
+                        "••••••••".into()
+                    } else {
+                        oxideterm_gpui_ui::redact_sensitive_text(&text, true, true).into()
+                    }
+                } else {
+                    text
+                };
+                let value = cell
+                    .and_then(|c| c.raw.as_ref())
+                    .filter(|s| !s.is_empty() && s.len() <= 2048 && !privacy);
                 let label = if value.is_some() {
-                    let styled = StyledText::new(text);
+                    let styled = StyledText::new(display_text);
                     self.preview
                         .layouts
                         .borrow_mut()
                         .insert((row, col), styled.layout().clone());
                     styled.into_any_element()
                 } else {
-                    text.into_any_element()
+                    display_text.into_any_element()
                 };
                 let mut el = div()
                     .w_full()
@@ -2202,6 +2310,11 @@ impl DataGridView {
                 (start.row..=end.row).contains(&r)
             })
         });
+        let row_is_focus = row.is_some_and(|r| {
+            self.state
+                .selection
+                .is_some_and(|range| range.focus.row == r)
+        });
         let deleted = row.is_some_and(|r| {
             self.state
                 .snapshot
@@ -2226,19 +2339,22 @@ impl DataGridView {
         let gutter = self.state.snapshot.show_row_numbers.then(|| {
             let gutter_cell_bg = if row.is_none() {
                 header_bg
+            } else if row_is_focus {
+                surface::color_with_alpha(ui.accent, if ui.is_light() { 0x1c } else { 0x26 })
             } else if row_is_selected {
-                surface::color_with_alpha(ui.accent, if ui.is_light() { 0x12 } else { 0x18 })
+                surface::color_with_alpha(ui.accent, if ui.is_light() { 0x0e } else { 0x14 })
             } else {
                 gutter_bg
             };
             div()
+                .relative()
                 .cursor_pointer()
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                         if !this.sorting && this.editing.is_none() {
                             window.focus(&this.focus_handle, cx);
-                            this.select_rows(row, event.modifiers.shift, cx);
+                            this.select_rows(row, event.modifiers.shift, true, cx);
                         }
                         cx.stop_propagation();
                     }),
@@ -2257,10 +2373,24 @@ impl DataGridView {
                 .text_size(px(11.0))
                 .font_family(self.mono_font.clone())
                 .font_features(tabular_nums_features())
-                .text_color(if row_is_selected {
-                    rgb(ui.accent)
+                .when(row_is_focus, |el| el.font_weight(FontWeight::SEMIBOLD))
+                .text_color(if row_is_focus {
+                    rgb(ui.accent).into()
+                } else if row_is_selected {
+                    surface::color_with_alpha(ui.accent, 0xcc)
                 } else {
-                    surface::color_with_alpha(ui.text_muted, 0xc8).into()
+                    surface::color_with_alpha(ui.text_muted, 0xc8)
+                })
+                .when(row_is_focus, |el| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .right_0()
+                            .w(px(2.0))
+                            .bg(rgb(ui.accent)),
+                    )
                 })
                 .when(deleted, |el| {
                     el.child(

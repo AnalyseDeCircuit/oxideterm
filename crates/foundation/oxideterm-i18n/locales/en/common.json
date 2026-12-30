@@ -2154,7 +2154,17 @@
       "clean": "Clean",
       "engine": "Engine & PRAGMA",
       "no_tables": "This database has no tables yet.",
-      "integrity_check": "Integrity Check"
+      "integrity_check": "Integrity Check",
+      "foreign_keys": "Foreign keys",
+      "encoding": "Encoding",
+      "busy_timeout": "Busy timeout",
+      "schema_version": "Schema version"
+    },
+    "pagination": {
+      "rows_per_page": "Rows per page",
+      "jump_to_page": "Go to page",
+      "first_page": "First",
+      "last_page": "Last"
     }
   }
 }

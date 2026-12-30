@@ -1,7 +1,10 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::{SqliteWorkbenchView, WorkbenchDrag, popover_surface, select_trigger, toolbar_strip};
+use super::{
+    SqliteWorkbenchView, WorkbenchDrag, popover_surface, select_trigger, toolbar_action,
+    toolbar_strip,
+};
 use crate::session::{
     DropdownTarget, InsertMode, StructureDetailTab, TableTabState, TableViewMode,
 };
@@ -14,6 +17,7 @@ use oxideterm_gpui_ui::{
 };
 
 const SQLITE_TABLE_MODE_SELECTOR_ID: &str = "sqlite-table-mode-selector";
+const SQLITE_FILTER_COMB_SELECTOR_ID: &str = "sqlite-filter-comb-selector";
 use oxideterm_i18n::I18n;
 use oxideterm_sqlite::{FilterCombinator, FilterOp, SqliteOpenMode};
 use oxideterm_theme::ThemeTokens;
@@ -642,13 +646,33 @@ impl SqliteWorkbenchView {
 
         if table.mode == TableViewMode::Data {
             if table.filter_builder_open {
-                let comb_e = entity.clone();
+                let comb_and_e = entity.clone();
+                let comb_or_e = entity.clone();
                 let add_rule_e = entity.clone();
                 let apply_rules_e = entity.clone();
-                let comb_label = match table.filter_combinator {
-                    FilterCombinator::And => i18n.t("sqlite.filter.and"),
-                    FilterCombinator::Or => i18n.t("sqlite.filter.or"),
-                };
+                let active_comb_idx = usize::from(table.filter_combinator == FilterCombinator::Or);
+                let prev_comb_idx = self
+                    .user_motion
+                    .previous_index_for(SQLITE_FILTER_COMB_SELECTOR_ID, active_comb_idx)
+                    .unwrap_or(active_comb_idx)
+                    .min(1);
+                let comb_transitioning = self
+                    .user_motion
+                    .is_active_for(SQLITE_FILTER_COMB_SELECTOR_ID, active_comb_idx);
+                let comb_indicator = segmented_control::selection_indicator(
+                    tokens,
+                    SQLITE_FILTER_COMB_SELECTOR_ID,
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .w(relative(0.5))
+                        .rounded(px(tokens.radii.xs))
+                        .bg(rgb(theme.bg_card)),
+                    prev_comb_idx as f32 * 0.5,
+                    active_comb_idx as f32 * 0.5,
+                    comb_transitioning,
+                );
                 let mut rules_col = div().flex().flex_col().gap(px(6.0));
                 for (r_idx, rule) in table.filter_rules.iter().enumerate() {
                     let col_e = entity.clone();
@@ -765,71 +789,162 @@ impl SqliteWorkbenchView {
                         .child(
                             div()
                                 .flex()
+                                .flex_wrap()
                                 .items_center()
-                                .gap(px(6.0))
+                                .justify_between()
+                                .gap(px(8.0))
                                 .child(
                                     div()
-                                        .id(("sqlite-flt-comb", inner_id))
-                                        .h(px(24.0))
-                                        .px(px(8.0))
-                                        .rounded(px(tokens.radii.xs))
+                                        .p(px(2.0))
+                                        .rounded(px(tokens.radii.sm))
                                         .border_1()
                                         .border_color(border)
-                                        .hover(move |s| s.bg(hover_bg))
-                                        .cursor_pointer()
+                                        .bg(surface::control_soft_fill_color(tokens))
+                                        .overflow_hidden()
+                                        .clip_rounded()
+                                        .child(
+                                            div()
+                                                .relative()
+                                                .grid()
+                                                .grid_cols(2)
+                                                .child(comb_indicator)
+                                                .child(
+                                                    div()
+                                                        .id(("sqlite-flt-comb-and", inner_id))
+                                                        .relative()
+                                                        .h(px(20.0))
+                                                        .px(px(8.0))
+                                                        .rounded(px(tokens.radii.xs))
+                                                        .cursor_pointer()
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .whitespace_nowrap()
+                                                        .text_size(px(tokens.metrics.ui_text_2xs))
+                                                        .font_weight(if active_comb_idx == 0 {
+                                                            FontWeight::MEDIUM
+                                                        } else {
+                                                            FontWeight::NORMAL
+                                                        })
+                                                        .text_color(if active_comb_idx == 0 {
+                                                            rgb(theme.text_heading)
+                                                        } else {
+                                                            rgb(theme.text_muted)
+                                                        })
+                                                        .on_mouse_down(
+                                                            MouseButton::Left,
+                                                            cx.listener(move |this, _, _, cx| {
+                                                                this.user_motion
+                                                                    .begin_with_previous_index(
+                                                                    SQLITE_FILTER_COMB_SELECTOR_ID,
+                                                                    Some(active_comb_idx),
+                                                                    0,
+                                                                    None,
+                                                                );
+                                                                comb_and_e.update(cx, |s, cx| {
+                                                                    s.set_filter_combinator(
+                                                                        tab_id,
+                                                                        inner_id,
+                                                                        FilterCombinator::And,
+                                                                        cx,
+                                                                    );
+                                                                });
+                                                                cx.stop_propagation();
+                                                            }),
+                                                        )
+                                                        .child(i18n.t("sqlite.filter.and")),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id(("sqlite-flt-comb-or", inner_id))
+                                                        .relative()
+                                                        .h(px(20.0))
+                                                        .px(px(8.0))
+                                                        .rounded(px(tokens.radii.xs))
+                                                        .cursor_pointer()
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .whitespace_nowrap()
+                                                        .text_size(px(tokens.metrics.ui_text_2xs))
+                                                        .font_weight(if active_comb_idx == 1 {
+                                                            FontWeight::MEDIUM
+                                                        } else {
+                                                            FontWeight::NORMAL
+                                                        })
+                                                        .text_color(if active_comb_idx == 1 {
+                                                            rgb(theme.text_heading)
+                                                        } else {
+                                                            rgb(theme.text_muted)
+                                                        })
+                                                        .on_mouse_down(
+                                                            MouseButton::Left,
+                                                            cx.listener(move |this, _, _, cx| {
+                                                                this.user_motion
+                                                                    .begin_with_previous_index(
+                                                                    SQLITE_FILTER_COMB_SELECTOR_ID,
+                                                                    Some(active_comb_idx),
+                                                                    1,
+                                                                    None,
+                                                                );
+                                                                comb_or_e.update(cx, |s, cx| {
+                                                                    s.set_filter_combinator(
+                                                                        tab_id,
+                                                                        inner_id,
+                                                                        FilterCombinator::Or,
+                                                                        cx,
+                                                                    );
+                                                                });
+                                                                cx.stop_propagation();
+                                                            }),
+                                                        )
+                                                        .child(i18n.t("sqlite.filter.or")),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    div()
                                         .flex()
                                         .items_center()
-                                        .font_family(mono_font.clone())
-                                        .text_size(px(tokens.metrics.ui_text_2xs))
-                                        .text_color(rgb(theme.text_muted))
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(move |_, _, _, cx| {
-                                                comb_e.update(cx, |s, cx| {
-                                                    s.toggle_filter_combinator(
-                                                        tab_id, inner_id, cx,
-                                                    );
-                                                });
-                                                cx.stop_propagation();
-                                            }),
+                                        .gap(px(6.0))
+                                        .child(
+                                            toolbar_action(
+                                                tokens,
+                                                i18n.t("sqlite.filter.add_rule"),
+                                                Some(LucideIcon::Plus),
+                                                true,
+                                                false,
+                                            )
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(move |_, _, _, cx| {
+                                                    add_rule_e.update(cx, |s, cx| {
+                                                        s.add_filter_rule(tab_id, inner_id, cx);
+                                                    });
+                                                    cx.stop_propagation();
+                                                }),
+                                            ),
                                         )
-                                        .child(comb_label),
-                                )
-                                .child(
-                                    button(
-                                        tokens,
-                                        format!("+ {}", i18n.t("sqlite.filter.add_rule")),
-                                        ButtonTone::Secondary,
-                                    )
-                                    .h(px(24.0))
-                                    .px(px(8.0))
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |_, _, _, cx| {
-                                            add_rule_e.update(cx, |s, cx| {
-                                                s.add_filter_rule(tab_id, inner_id, cx);
-                                            });
-                                            cx.stop_propagation();
-                                        }),
-                                    ),
-                                )
-                                .child(
-                                    button(
-                                        tokens,
-                                        i18n.t("sqlite.table.apply_filter"),
-                                        ButtonTone::Primary,
-                                    )
-                                    .h(px(24.0))
-                                    .px(px(10.0))
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |_, _, _, cx| {
-                                            apply_rules_e.update(cx, |s, cx| {
-                                                s.apply_filter_builder(tab_id, inner_id, cx);
-                                            });
-                                            cx.stop_propagation();
-                                        }),
-                                    ),
+                                        .child(
+                                            button(
+                                                tokens,
+                                                i18n.t("sqlite.table.apply_filter"),
+                                                ButtonTone::Primary,
+                                            )
+                                            .h(px(24.0))
+                                            .px(px(10.0))
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(move |_, _, _, cx| {
+                                                    apply_rules_e.update(cx, |s, cx| {
+                                                        s.apply_filter_builder(
+                                                            tab_id, inner_id, cx,
+                                                        );
+                                                    });
+                                                    cx.stop_propagation();
+                                                }),
+                                            ),
+                                        ),
                                 ),
                         ),
                 );

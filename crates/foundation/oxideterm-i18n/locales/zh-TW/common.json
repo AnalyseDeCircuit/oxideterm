@@ -2135,7 +2135,17 @@
       "clean": "緊湊",
       "engine": "引擎與 PRAGMA",
       "no_tables": "目前資料庫尚無資料表。",
-      "integrity_check": "完整性檢查"
+      "integrity_check": "完整性檢查",
+      "foreign_keys": "外鍵約束",
+      "encoding": "文字編碼",
+      "busy_timeout": "鎖定逾時",
+      "schema_version": "結構版本"
+    },
+    "pagination": {
+      "rows_per_page": "每頁行數",
+      "jump_to_page": "跳轉頁碼",
+      "first_page": "首頁",
+      "last_page": "末頁"
     }
   }
 }

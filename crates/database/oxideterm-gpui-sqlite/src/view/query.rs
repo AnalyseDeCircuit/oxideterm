@@ -30,7 +30,6 @@ impl SqliteWorkbenchView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = tokens.ui;
-        let border = surface::control_border_color(tokens);
         let seam = oxideterm_gpui_ui::chrome_seam_color(tokens, false);
         let hover_bg = surface::control_soft_hover_color(tokens);
         let tab_id = self.tab_id;

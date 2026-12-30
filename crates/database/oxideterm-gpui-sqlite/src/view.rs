@@ -14,8 +14,9 @@ mod tools;
 mod tree;
 
 use crate::session::{
-    InnerTab, InnerTabKind, SqliteContextMenuTarget, SqliteDropdown, SqliteTabSession,
-    TableViewMode,
+    DropdownTarget, InnerTab, InnerTabKind, MAX_PAGE_SIZE, MIN_PAGE_SIZE, PAGE_SIZE_OPTIONS,
+    PaginationPopoverKind, PaginationPopoverState, SqliteContextMenuTarget, SqliteDropdown,
+    SqliteTabSession, TableViewMode,
 };
 use crate::state::SqliteWorkbenchEntity;
 use gpui::{prelude::*, *};
@@ -25,7 +26,7 @@ use oxideterm_gpui_ui::{
     motion::{self, DrawerEdge, MotionDuration, SidebarMotion, UserSegmentedControlMotionState},
     surface,
 };
-use oxideterm_sqlite::{ExportFormat, SqliteOpenMode};
+use oxideterm_sqlite::SqliteOpenMode;
 use oxideterm_theme::ThemeTokens;
 use oxideterm_workspace::TabId;
 
@@ -432,9 +433,9 @@ impl SqliteWorkbenchView {
                     .gap(px(8.0))
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |_, _, _, cx| {
+                        cx.listener(move |_, _, window, cx| {
                             pick_e.update(cx, |s, cx| {
-                                s.select_dropdown_option(tab_id, value.clone(), cx);
+                                s.select_dropdown_option(tab_id, value.clone(), window, cx);
                             });
                             cx.stop_propagation();
                         }),
@@ -505,6 +506,354 @@ impl SqliteWorkbenchView {
                                     popup,
                                     -4.0,
                                     point(0.5, 0.0),
+                                )),
+                        ),
+                ),
+        )
+        .with_priority(TAURI_POPOVER_LAYER_PRIORITY + 1)
+        .into_any_element()
+    }
+
+    fn render_pagination_popover(
+        &self,
+        popover: &PaginationPopoverState,
+        session: &SqliteTabSession,
+        tokens: &ThemeTokens,
+        i18n: &oxideterm_i18n::I18n,
+        mono_font: &SharedString,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        use oxideterm_gpui_ui::{
+            context_menu::{clamp_context_menu_position, context_menu_viewport_backdrop},
+            modal::TAURI_POPOVER_LAYER_PRIORITY,
+        };
+        let theme = tokens.ui;
+        let seam = surface::hairline_divider_color(tokens, false);
+        let hover_bg = surface::control_soft_hover_color(tokens);
+        let selected_bg =
+            surface::color_with_alpha(theme.accent, if theme.is_light() { 0x16 } else { 0x24 });
+        let tab_id = self.tab_id;
+        let inner_id = popover.inner_id;
+
+        let (current_page, total_pages, current_size) = session
+            .tabs
+            .iter()
+            .find(|t| t.id == inner_id)
+            .and_then(|t| match &t.kind {
+                InnerTabKind::Table(tbl) => {
+                    let total =
+                        tbl.result.as_ref().and_then(|r| r.total_rows).unwrap_or(0) as usize;
+                    let total_pages = total.div_ceil(tbl.page_size.max(1)).max(1);
+                    Some((tbl.page_index + 1, total_pages, tbl.page_size))
+                }
+                _ => None,
+            })
+            .unwrap_or((1, 1, crate::session::DEFAULT_PAGE_SIZE));
+
+        let width = match popover.kind {
+            PaginationPopoverKind::PageSize => 176.0_f32,
+            PaginationPopoverKind::JumpPage => 188.0_f32,
+        };
+        let estimated_h = match popover.kind {
+            PaginationPopoverKind::PageSize => 68.0 + PAGE_SIZE_OPTIONS.len() as f32 * 28.0,
+            PaginationPopoverKind::JumpPage => {
+                if total_pages > 2 {
+                    104.0
+                } else {
+                    68.0
+                }
+            }
+        };
+        let viewport = window.viewport_size();
+        // Status bar sits at the bottom edge; anchor above the trigger when space permits.
+        let desired_y = (popover.y - estimated_h - 10.0).max(8.0);
+        let placement = clamp_context_menu_position(
+            popover.x - width * 0.5,
+            desired_y,
+            f32::from(viewport.width),
+            f32::from(viewport.height),
+            width,
+            estimated_h,
+            8.0,
+        );
+
+        let (title, hint) = match popover.kind {
+            PaginationPopoverKind::PageSize => (
+                i18n.t("sqlite.pagination.rows_per_page"),
+                format!("{MIN_PAGE_SIZE}–{MAX_PAGE_SIZE}"),
+            ),
+            PaginationPopoverKind::JumpPage => (
+                i18n.t("sqlite.pagination.jump_to_page"),
+                format!("1–{total_pages}"),
+            ),
+        };
+
+        let apply_e = self.entity.clone();
+        let mut body = div().w_full().flex().flex_col().child(
+            div()
+                .px(px(10.0))
+                .pt(px(8.0))
+                .pb(px(6.0))
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .text_size(px(tokens.metrics.ui_text_2xs))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(theme.text_muted))
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(tokens.metrics.ui_text_2xs))
+                                .font_family(mono_font.clone())
+                                .text_color(rgb(theme.text_muted))
+                                .opacity(0.75)
+                                .child(hint),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(div().flex_1().min_w_0().child(popover.field.clone()))
+                        .child(
+                            div()
+                                .id(("sqlite-page-pop-apply", tab_id.0))
+                                .size(px(24.0))
+                                .flex_none()
+                                .rounded(px(tokens.radii.xs))
+                                .bg(selected_bg)
+                                .hover(move |s| {
+                                    s.bg(surface::color_with_alpha(
+                                        theme.accent,
+                                        if theme.is_light() { 0x26 } else { 0x38 },
+                                    ))
+                                })
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |_, _, _, cx| {
+                                        apply_e.update(cx, |s, cx| {
+                                            s.apply_pagination_popover(tab_id, cx);
+                                        });
+                                        cx.stop_propagation();
+                                    }),
+                                )
+                                .child(
+                                    svg()
+                                        .path(LucideIcon::CornerDownLeft.path())
+                                        .size(px(12.0))
+                                        .text_color(rgb(theme.accent)),
+                                ),
+                        ),
+                ),
+        );
+
+        match popover.kind {
+            PaginationPopoverKind::PageSize => {
+                let mut presets = div()
+                    .w_full()
+                    .border_t_1()
+                    .border_color(seam)
+                    .p(px(4.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.0));
+                for (idx, &size) in PAGE_SIZE_OPTIONS.iter().enumerate() {
+                    let pick_e = self.entity.clone();
+                    let selected = current_size == size;
+                    presets = presets.child(
+                        div()
+                            .id(("sqlite-page-size-preset", (tab_id.0 << 8) | idx as u64))
+                            .h(px(26.0))
+                            .px(px(8.0))
+                            .rounded(px(tokens.radii.xs))
+                            .when(selected, |el| el.bg(selected_bg))
+                            .hover(move |s| s.bg(if selected { selected_bg } else { hover_bg }))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |_, _, _, cx| {
+                                    pick_e.update(cx, |s, cx| {
+                                        s.close_pagination_popover(tab_id, cx);
+                                        s.set_table_page_size(tab_id, inner_id, size, cx);
+                                    });
+                                    cx.stop_propagation();
+                                }),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(tokens.metrics.ui_text_xs))
+                                    .font_family(mono_font.clone())
+                                    .font_weight(if selected {
+                                        FontWeight::MEDIUM
+                                    } else {
+                                        FontWeight::NORMAL
+                                    })
+                                    .text_color(if selected {
+                                        rgb(theme.accent)
+                                    } else {
+                                        rgb(theme.text)
+                                    })
+                                    .child(format!("{size} / page")),
+                            )
+                            .when(selected, |row| {
+                                row.child(
+                                    svg()
+                                        .path(LucideIcon::Check.path())
+                                        .size(px(12.0))
+                                        .flex_none()
+                                        .text_color(rgb(theme.accent)),
+                                )
+                            }),
+                    );
+                }
+                body = body.child(presets);
+            }
+            PaginationPopoverKind::JumpPage if total_pages > 2 => {
+                let first_e = self.entity.clone();
+                let last_e = self.entity.clone();
+                let can_first = current_page > 1;
+                let can_last = current_page < total_pages;
+                body = body.child(
+                    div()
+                        .w_full()
+                        .border_t_1()
+                        .border_color(seam)
+                        .p(px(6.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .id(("sqlite-page-jump-first", tab_id.0))
+                                .flex_1()
+                                .h(px(24.0))
+                                .px(px(6.0))
+                                .rounded(px(tokens.radii.xs))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .gap(px(4.0))
+                                .text_size(px(tokens.metrics.ui_text_2xs))
+                                .text_color(rgb(theme.text_muted))
+                                .when(can_first, |el| {
+                                    el.cursor_pointer()
+                                        .hover(move |s| s.bg(hover_bg).text_color(rgb(theme.text)))
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |_, _, _, cx| {
+                                                first_e.update(cx, |s, cx| {
+                                                    s.close_pagination_popover(tab_id, cx);
+                                                    s.jump_to_table_page(tab_id, inner_id, 1, cx);
+                                                });
+                                                cx.stop_propagation();
+                                            }),
+                                        )
+                                })
+                                .when(!can_first, |el| el.opacity(0.38))
+                                .child(format!("{} (1)", i18n.t("sqlite.pagination.first_page"))),
+                        )
+                        .child(
+                            div()
+                                .id(("sqlite-page-jump-last", tab_id.0))
+                                .flex_1()
+                                .h(px(24.0))
+                                .px(px(6.0))
+                                .rounded(px(tokens.radii.xs))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .gap(px(4.0))
+                                .text_size(px(tokens.metrics.ui_text_2xs))
+                                .text_color(rgb(theme.text_muted))
+                                .when(can_last, |el| {
+                                    el.cursor_pointer()
+                                        .hover(move |s| s.bg(hover_bg).text_color(rgb(theme.text)))
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |_, _, _, cx| {
+                                                last_e.update(cx, |s, cx| {
+                                                    s.close_pagination_popover(tab_id, cx);
+                                                    s.jump_to_table_page(
+                                                        tab_id,
+                                                        inner_id,
+                                                        total_pages,
+                                                        cx,
+                                                    );
+                                                });
+                                                cx.stop_propagation();
+                                            }),
+                                        )
+                                })
+                                .when(!can_last, |el| el.opacity(0.38))
+                                .child(format!(
+                                    "{} ({total_pages})",
+                                    i18n.t("sqlite.pagination.last_page")
+                                )),
+                        ),
+                );
+            }
+            PaginationPopoverKind::JumpPage => {}
+        }
+
+        let close_left = self.entity.clone();
+        let close_right = self.entity.clone();
+        let popup = oxideterm_gpui_ui::modal::overlay_content_boundary(
+            popover_surface(tokens).w(px(width)).child(body),
+        );
+
+        deferred(
+            anchored()
+                .anchor(Corner::TopLeft)
+                .position(point(px(0.0), px(0.0)))
+                .position_mode(AnchoredPositionMode::Window)
+                .child(
+                    context_menu_viewport_backdrop(viewport)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |_, _, _, cx| {
+                                close_left
+                                    .update(cx, |s, cx| s.close_pagination_popover(tab_id, cx));
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |_, _, _, cx| {
+                                close_right
+                                    .update(cx, |s, cx| s.close_pagination_popover(tab_id, cx));
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(placement.x))
+                                .top(px(placement.y))
+                                .child(motion::popover_zoom_enter(
+                                    tokens,
+                                    ("sqlite-pagination-pop-anim", tab_id.0),
+                                    popup,
+                                    4.0,
+                                    point(0.5, 1.0),
                                 )),
                         ),
                 ),
@@ -1097,6 +1446,7 @@ impl SqliteWorkbenchView {
             || s.mock_modal.is_some()
             || s.import_modal.is_some()
             || s.pending_param_prompt.is_some()
+            || s.pagination_popover.is_some()
         {
             return true;
         }
@@ -1548,6 +1898,8 @@ impl SqliteWorkbenchView {
         let table_paging = session.active_tab().and_then(|tab| match &tab.kind {
             InnerTabKind::Table(t) if t.mode == TableViewMode::Data => {
                 let total_rows = t.result.as_ref().and_then(|r| r.total_rows).unwrap_or(0) as usize;
+                let total_pages = total_rows.div_ceil(t.page_size.max(1)).max(1);
+                let current_page = (t.page_index + 1).min(total_pages);
                 let start_row = if total_rows == 0 {
                     0
                 } else {
@@ -1556,6 +1908,8 @@ impl SqliteWorkbenchView {
                 let end_row = ((t.page_index + 1) * t.page_size).min(total_rows);
                 Some((
                     tab.id,
+                    current_page,
+                    total_pages,
                     start_row,
                     end_row,
                     total_rows,
@@ -1613,12 +1967,22 @@ impl SqliteWorkbenchView {
         }
 
         let mut right = div().flex_none().flex().items_center().gap(px(8.0));
-        if let Some((inner_id, start_row, end_row, total_rows, page_size, can_prev, can_next)) =
-            table_paging
+        if let Some((
+            inner_id,
+            current_page,
+            total_pages,
+            start_row,
+            end_row,
+            total_rows,
+            page_size,
+            can_prev,
+            can_next,
+        )) = table_paging
         {
             let prev_entity = entity.clone();
             let next_entity = entity.clone();
             let size_entity = entity.clone();
+            let jump_entity = entity.clone();
             right = right.child(
                 div()
                     .flex_none()
@@ -1628,22 +1992,38 @@ impl SqliteWorkbenchView {
                     .text_color(rgb(theme.text_muted))
                     .child(
                         div()
-                            .id(("sqlite-page-size-cycle", inner_id))
-                            .px(px(5.0))
-                            .py(px(1.0))
+                            .id(("sqlite-page-size-dd", inner_id))
+                            .px(px(6.0))
+                            .py(px(2.0))
                             .rounded(px(tokens.radii.xs))
                             .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap(px(3.0))
                             .hover(move |s| s.bg(hover_bg).text_color(rgb(theme.text)))
                             .on_mouse_down(
                                 MouseButton::Left,
-                                cx.listener(move |_, _, _, cx| {
+                                cx.listener(move |_, event: &MouseDownEvent, window, cx| {
                                     size_entity.update(cx, |s, cx| {
-                                        s.cycle_table_page_size(tab_id, inner_id, cx);
+                                        s.open_pagination_popover(
+                                            tab_id,
+                                            inner_id,
+                                            PaginationPopoverKind::PageSize,
+                                            event.position,
+                                            window,
+                                            cx,
+                                        );
                                     });
                                     cx.stop_propagation();
                                 }),
                             )
-                            .child(format!("{page_size}/p")),
+                            .child(format!("{page_size}/p"))
+                            .child(
+                                svg()
+                                    .path(LucideIcon::ChevronDown.path())
+                                    .size(px(10.0))
+                                    .text_color(rgb(theme.text_muted)),
+                            ),
                     )
                     .child(div().w(px(1.0)).h(px(11.0)).flex_none().bg(seam))
                     .child(
@@ -1675,7 +2055,32 @@ impl SqliteWorkbenchView {
                                     .text_color(rgb(theme.text_muted)),
                             ),
                     )
-                    .child(format!("{start_row}–{end_row} / {total_rows}"))
+                    .child(
+                        div()
+                            .id(("sqlite-page-jump", inner_id))
+                            .px(px(6.0))
+                            .py(px(2.0))
+                            .rounded(px(tokens.radii.xs))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover_bg).text_color(rgb(theme.text)))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |_, event: &MouseDownEvent, window, cx| {
+                                    jump_entity.update(cx, |s, cx| {
+                                        s.open_pagination_popover(
+                                            tab_id,
+                                            inner_id,
+                                            PaginationPopoverKind::JumpPage,
+                                            event.position,
+                                            window,
+                                            cx,
+                                        );
+                                    });
+                                    cx.stop_propagation();
+                                }),
+                            )
+                            .child(format!("{current_page} / {total_pages}")),
+                    )
                     .child(
                         div()
                             .id(("sqlite-page-next", inner_id))
@@ -1704,6 +2109,12 @@ impl SqliteWorkbenchView {
                                     .size(px(12.0))
                                     .text_color(rgb(theme.text_muted)),
                             ),
+                    )
+                    .child(
+                        div()
+                            .pl(px(2.0))
+                            .opacity(0.75)
+                            .child(format!("{start_row}–{end_row} / {total_rows}")),
                     ),
             );
         }
@@ -1712,37 +2123,49 @@ impl SqliteWorkbenchView {
             if table_paging.is_some() {
                 right = right.child(div().w(px(1.0)).h(px(11.0)).flex_none().bg(seam));
             }
-            let mut export_row = div().flex().items_center().gap(px(2.0));
-            for (label, fmt) in [
-                ("CSV", ExportFormat::Csv),
-                ("JSON", ExportFormat::Json),
-                ("MD", ExportFormat::Markdown),
-                ("XLSX", ExportFormat::Xlsx),
-                ("SQL", ExportFormat::SqlInsert),
-            ] {
-                let export_entity = entity.clone();
-                export_row = export_row.child(
-                    div()
-                        .id(("sqlite-export", (tab_id.0 << 4) | fmt as u64))
-                        .px(px(5.0))
-                        .py(px(1.0))
-                        .rounded(px(tokens.radii.xs))
-                        .cursor_pointer()
-                        .text_color(rgb(theme.text_muted))
-                        .hover(move |s| s.bg(hover_bg).text_color(rgb(theme.accent)))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |_, _, window, cx| {
-                                export_entity.update(cx, |state, cx| {
-                                    state.export_active_result(tab_id, fmt, window, cx);
-                                });
-                                cx.stop_propagation();
-                            }),
-                        )
-                        .child(label),
-                );
-            }
-            right = right.child(export_row);
+            let export_entity = entity.clone();
+            let export_label = entity.read(cx).env.i18n.t("sqlite.codegen.export");
+            right = right.child(
+                div()
+                    .id(("sqlite-export-dd", tab_id.0))
+                    .px(px(6.0))
+                    .py(px(2.0))
+                    .rounded(px(tokens.radii.xs))
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .text_color(rgb(theme.text_muted))
+                    .hover(move |s| s.bg(hover_bg).text_color(rgb(theme.text)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |_, event: &MouseDownEvent, _, cx| {
+                            export_entity.update(cx, |s, cx| {
+                                s.open_dropdown(
+                                    tab_id,
+                                    event.position,
+                                    168.0,
+                                    DropdownTarget::ExportActive,
+                                    cx,
+                                );
+                            });
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .child(
+                        svg()
+                            .path(LucideIcon::Download.path())
+                            .size(px(11.0))
+                            .text_color(rgb(theme.text_muted)),
+                    )
+                    .child(export_label)
+                    .child(
+                        svg()
+                            .path(LucideIcon::ChevronDown.path())
+                            .size(px(10.0))
+                            .text_color(rgb(theme.text_muted)),
+                    ),
+            );
         }
 
         bar.child(left).child(right).into_any_element()
@@ -1855,6 +2278,9 @@ impl Render for SqliteWorkbenchView {
             .active_dropdown
             .as_ref()
             .map(|dd| self.render_active_dropdown(dd, &tokens, window, cx));
+        let pagination_overlay = session.pagination_popover.as_ref().map(|pop| {
+            self.render_pagination_popover(pop, session, &tokens, &i18n, &mono_font, window, cx)
+        });
         let drop_entity = self.entity.clone();
         let drop_tab_id = self.tab_id;
         let tree_drawer = self.tree_motion.animate_drawer(
@@ -2265,6 +2691,7 @@ impl Render for SqliteWorkbenchView {
             .when_some(mock_modal, |root, modal| root.child(modal))
             .when_some(codegen_modal, |root, modal| root.child(modal))
             .when_some(dropdown_overlay, |root, dd| root.child(dd))
+            .when_some(pagination_overlay, |root, pop| root.child(pop))
             .when_some(drag_capture, |root, capture| root.child(capture))
             .into_any_element()
     }

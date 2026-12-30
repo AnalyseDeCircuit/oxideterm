@@ -1435,6 +1435,11 @@ impl SqliteWorkbenchView {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("import");
+        let file_name_display = if oxideterm_gpui_ui::privacy_mode_enabled() {
+            oxideterm_gpui_ui::mask_filename(file_name)
+        } else {
+            file_name.to_owned()
+        };
         let fmt_label = match modal.preview.format {
             ImportFormat::Csv => "CSV",
             ImportFormat::Json => "JSON",
@@ -1585,7 +1590,7 @@ impl SqliteWorkbenchView {
                             .font_features(tabular_nums_features())
                             .text_size(px(tokens.metrics.ui_text_xs))
                             .text_color(rgb(theme.text_muted))
-                            .child(file_name.to_owned())
+                            .child(file_name_display)
                             .child(format!(
                                 "{} cols · {} rows",
                                 modal.preview.headers.len(),
@@ -1835,6 +1840,11 @@ impl SqliteWorkbenchView {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("restore.sql");
+        let file_name_display = if oxideterm_gpui_ui::privacy_mode_enabled() {
+            oxideterm_gpui_ui::mask_filename(file_name)
+        } else {
+            file_name.to_owned()
+        };
 
         let card = dialog_card(tokens, 420.0)
             .child(
@@ -1873,7 +1883,7 @@ impl SqliteWorkbenchView {
                             .text_size(px(tokens.metrics.ui_text_xs))
                             .text_color(rgb(theme.text_muted))
                             .truncate()
-                            .child(file_name.to_owned()),
+                            .child(file_name_display),
                     )
                     .child(
                         div()
