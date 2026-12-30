@@ -1494,6 +1494,17 @@ pub(crate) fn provisional_output_end<T: EventListener>(
     }
     let text = line_text(term, first);
     if text.is_empty() {
+        // A full row of indentation may wrap before the first printable glyph.
+        // Only discard an empty logical line, not its nonempty continuation.
+        for line in first + 1..=cursor {
+            let row = &term.grid()[Line(line as i32 - history)];
+            if row.iter().take(row.occupied_len()).any(|cell| {
+                (cell.c != '\0' && !cell.c.is_whitespace())
+                    || cell.zerowidth().is_some_and(|chars| !chars.is_empty())
+            }) {
+                return cursor + 1;
+            }
+        }
         return first.max(start);
     }
     if !mark.command_line_clipped {

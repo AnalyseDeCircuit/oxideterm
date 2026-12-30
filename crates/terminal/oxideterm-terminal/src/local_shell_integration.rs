@@ -257,7 +257,7 @@ fn prepare_known_shell(
         "bash" | "git-bash" => prepare_bash(config, directory.path(), &hook)?,
         "zsh" => prepare_zsh(config, directory.path(), env, &hook)?,
         "fish" => prepare_fish(config, directory.path(), &hook)?,
-        "nu" | "nu.exe" => prepare_nushell(config, directory.path())?,
+        "nu" | "nu.exe" => prepare_nushell(config, directory.path(), default_args)?,
         "pwsh" | "powershell" => prepare_powershell(config, directory.path(), default_args, &hook)?,
         _ => return Ok(None),
     };
@@ -482,13 +482,21 @@ fn prepare_fish(config: &LocalPtyConfig, directory: &Path, history: &str) -> Res
     Ok(args)
 }
 
-fn prepare_nushell(config: &LocalPtyConfig, directory: &Path) -> Result<Vec<String>> {
+fn prepare_nushell(
+    config: &LocalPtyConfig,
+    directory: &Path,
+    default_args: &[String],
+) -> Result<Vec<String>> {
+    if !config.load_profile {
+        // --config alone still loads env.nu and autoload files. Keep the
+        // profile opt-out and execute only our hook, as in the WSL launcher.
+        let mut args = default_args.to_vec();
+        args.extend(["--execute".into(), nushell_prompt_hook(config)]);
+        return Ok(args);
+    }
     let config_path = directory.join("config.nu");
-    let user_config = config
-        .load_profile
-        .then(nushell_user_config_path)
-        .flatten()
-        .filter(|path| path != &config_path && path.is_file());
+    let user_config =
+        nushell_user_config_path().filter(|path| path != &config_path && path.is_file());
     let source = user_config
         .as_deref()
         .map(|path| format!("source {}\n", nu_quote(&path.display().to_string())))
@@ -835,7 +843,7 @@ mod tests {
             ("wsl-ubuntu", "bashrc"),
         ] {
             let (mut config, shell) = config_for(shell_id);
-            config.load_profile = false;
+            config.load_profile = shell_id == "nu";
             let launch = prepare_local_shell_launch(&config, &shell, HashMap::new(), Vec::new());
             let integration = launch
                 .integration
@@ -887,6 +895,23 @@ mod tests {
                     || matches!(shell_id, "zsh"),
                 "{shell_id}"
             );
+        }
+
+        let (mut config, shell) = config_for("nu");
+        config.load_profile = false;
+        config.command_integration_enabled = true;
+        for report_cwd in [false, true] {
+            config.current_directory_shell_integration = report_cwd;
+            let args = shell_args_for_profile(&shell, config.load_profile);
+            let launch = prepare_local_shell_launch(&config, &shell, HashMap::new(), args);
+            let [opt_out, execute, hook] = launch.args.as_slice() else {
+                panic!("expected a profile-free interactive Nushell launch");
+            };
+            assert_eq!(opt_out, "--no-config-file");
+            assert_eq!(execute, "--execute");
+            assert!(hook.contains("shell_integration.osc133 = true"));
+            assert_eq!(hook.contains("shell_integration.osc7 = true"), report_cwd);
+            assert!(!hook.contains('\r'));
         }
     }
 

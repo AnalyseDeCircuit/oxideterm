@@ -31,7 +31,36 @@ fn push_escaped_arg(cmd: &mut String, arg: &str) {
     }
 }
 
-pub(super) fn cmdline(shell: &Shell, mut escape_args: bool) -> String {
+fn push_cmd_command(cmd: &mut String, args: &[String]) {
+    if let [command] = args {
+        // A single payload is already cmd.exe syntax, not a CRT argument.
+        cmd.push(' ');
+        cmd.push_str(command);
+        return;
+    }
+
+    // Preserve argument boundaries for callers supplying a split command.
+    // cmd.exe removes the outer pair if the command itself starts with a quote.
+    let start = cmd.len();
+    for arg in args {
+        cmd.push(' ');
+        if arg.is_empty()
+            || (!arg.contains('"') && arg.contains([' ', '\t', '&', '|', '<', '>', '(', ')', '^']))
+        {
+            cmd.push('"');
+            cmd.push_str(arg);
+            cmd.push('"');
+        } else {
+            cmd.push_str(arg);
+        }
+    }
+    if cmd[start..].starts_with(" \"") {
+        cmd.insert(start + 1, '"');
+        cmd.push('"');
+    }
+}
+
+pub(super) fn cmdline(shell: &Shell, escape_args: bool) -> String {
     let mut cmd = String::new();
     if escape_args {
         push_escaped_arg(&mut cmd, &shell.program);
@@ -42,14 +71,14 @@ pub(super) fn cmdline(shell: &Shell, mut escape_args: bool) -> String {
     let is_cmd = shell.program.rsplit(['\\', '/']).next().is_some_and(|name| {
         name.eq_ignore_ascii_case("cmd.exe") || name.eq_ignore_ascii_case("cmd")
     });
-    for arg in &shell.args {
+    let mut args = shell.args.iter();
+    while let Some(arg) = args.next() {
         cmd.push(' ');
         if escape_args {
             push_escaped_arg(&mut cmd, arg);
-            // cmd.exe parses the remainder as command text. CRT backslashes
-            // before embedded quotes would become part of the command.
-            if is_cmd && arg.eq_ignore_ascii_case("/c") {
-                escape_args = false;
+            if is_cmd && (arg.eq_ignore_ascii_case("/c") || arg.eq_ignore_ascii_case("/k")) {
+                push_cmd_command(&mut cmd, args.as_slice());
+                break;
             }
         } else {
             cmd.push_str(arg);
@@ -119,5 +148,15 @@ mod test {
         );
         let tool = Shell::new("othercmd.exe".into(), vec!["/c".into(), command.into()]);
         assert_eq!(cmdline(&tool, true), r#"othercmd.exe /c "type \"C:\folder name\input.txt\"""#);
+        let split = Shell::new(
+            "cmd.exe".into(),
+            vec!["/c".into(), "type".into(), r"C:\folder name\input.txt".into(), "".into()],
+        );
+        assert_eq!(cmdline(&split, true), r#"cmd.exe /c type "C:\folder name\input.txt" """#);
+        let quoted = Shell::new(
+            "cmd".into(),
+            vec!["/s".into(), "/K".into(), r"C:\Program Files\tool.exe".into(), "a&b".into()],
+        );
+        assert_eq!(cmdline(&quoted, true), r#"cmd /s /K ""C:\Program Files\tool.exe" "a&b"""#);
     }
 }

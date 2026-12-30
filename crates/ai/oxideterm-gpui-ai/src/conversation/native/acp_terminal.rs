@@ -11,13 +11,13 @@ use oxideterm_ai::{
 
 use crate::conversation::{
     AiConversationController,
-    acp_terminal::{AcpTerminalBridge, AcpTerminalStatus},
+    acp_terminal::{AcpTerminalBridge, AcpTerminalLaunch, AcpTerminalStatus},
 };
 
-fn acp_terminal_program(
-    spec: &oxideterm_ai::AcpTerminalCreateSpec,
-    cwd: &std::path::Path,
-) -> Option<std::path::PathBuf> {
+fn resolve_terminal_launch(
+    spec: oxideterm_ai::AcpTerminalCreateSpec,
+    cwd: std::path::PathBuf,
+) -> Option<AcpTerminalLaunch> {
     // ConPTY merges environment names case-insensitively. Unix keeps Path and PATH distinct.
     let path = spec
         .env
@@ -27,7 +27,8 @@ fn acp_terminal_program(
         })
         .cloned()
         .or_else(oxideterm_terminal::local_terminal_search_path);
-    which::which_in(&spec.command, path, cwd).ok()
+    let program = which::which_in(&spec.command, path, &cwd).ok()?;
+    Some(AcpTerminalLaunch { spec, cwd, program })
 }
 
 impl AcpTerminalBridge<oxideterm_gpui_terminal::SharedTerminalSession> {
@@ -51,9 +52,13 @@ impl AcpTerminalBridge<oxideterm_gpui_terminal::SharedTerminalSession> {
         }
 
         Self {
-            launch: Box::new(move |mut spec, cwd, window, cx| {
+            launch: Box::new(move |request, window, cx| {
                 // ACP supplies a complete argv even when the program is a known shell.
-                let program = acp_terminal_program(&spec, &cwd)?;
+                let AcpTerminalLaunch {
+                    mut spec,
+                    cwd,
+                    program,
+                } = request;
                 let title = std::path::Path::new(&spec.command)
                     .file_name()
                     .and_then(|name| name.to_str())
@@ -100,7 +105,7 @@ where
         match event {
             CreateTerminal {
                 request,
-                response_tx,
+                mut response_tx,
             } => {
                 let session_id = request.session_id.to_string();
                 let Some((root, policy)) =
@@ -123,23 +128,53 @@ where
                     }
                 };
                 let window = window.window_handle();
+                let runtime = self.state.read(cx).task_runtime().clone();
                 self.acp.update(cx, |_, cx| {
                     cx.spawn(async move |acp, cx| {
-                        let cwd =
-                            resolve_acp_terminal_working_directory(&root, spec.cwd.as_deref())
-                                .await;
+                        let cwd = match resolve_acp_terminal_working_directory(
+                            &root,
+                            spec.cwd.as_deref(),
+                        )
+                        .await
+                        {
+                            Ok(cwd) => cwd,
+                            Err(error) => {
+                                let _ = response_tx.send(Err(error));
+                                return;
+                            }
+                        };
+                        // PATH can contain network mounts. The worker only resolves paths;
+                        // it never launches a process after cancellation.
+                        let lookup =
+                            runtime.spawn_blocking(move || resolve_terminal_launch(spec, cwd));
+                        let result = tokio::select! {
+                            _ = response_tx.closed() => return,
+                            result = lookup => result,
+                        };
+                        let Ok(Some(launch)) = result else {
+                            let _ = response_tx.send(Err(acp_internal_error(
+                                "ACP terminal program could not be resolved",
+                            )));
+                            return;
+                        };
                         let _ = cx.update_window(window, |_, window, cx| {
-                            let cwd = match cwd {
-                                Ok(cwd) => cwd,
-                                Err(error) => {
-                                    let _ = response_tx.send(Err(error));
-                                    return;
-                                }
-                            };
-                            let output_limit = spec.output_byte_limit;
-                            let terminal_id = next_acp_terminal_id();
+                            if response_tx.is_closed() {
+                                return;
+                            }
                             let Some(acp) = acp.upgrade() else { return };
-                            let Some(session) = (bridge.launch)(spec, cwd, window, cx) else {
+                            // The session may have closed or changed roots during lookup.
+                            if !acp
+                                .read(cx)
+                                .session_context(&agent_id, &session_id)
+                                .is_some_and(|(current, policy)| current == root && policy.terminal)
+                            {
+                                let _ =
+                                    response_tx.send(Err(acp_method_not_found("terminal/create")));
+                                return;
+                            }
+                            let output_limit = launch.spec.output_byte_limit;
+                            let terminal_id = next_acp_terminal_id();
+                            let Some(session) = (bridge.launch)(launch, window, cx) else {
                                 let _ = response_tx.send(Err(acp_internal_error(
                                     "ACP terminal could not be created",
                                 )));
@@ -271,10 +306,8 @@ fn acp_terminal_resolves_mixed_case_path_before_the_inherited_path() {
             cwd: None,
             output_byte_limit: None,
         };
-        assert_eq!(
-            acp_terminal_program(&spec, cwd.path()).as_deref(),
-            Some(expected.as_path())
-        );
+        let launch = resolve_terminal_launch(spec, cwd.path().to_owned()).unwrap();
+        assert_eq!(launch.program, expected);
     }
 }
 
@@ -320,8 +353,9 @@ fn acp_terminal_preserves_shell_named_program_and_arguments(cx: &mut gpui::TestA
             cwd: None,
             output_byte_limit: None,
         };
+        let launch = resolve_terminal_launch(spec, cwd.path().to_owned()).unwrap();
         let session = cx
-            .update(|window, cx| (bridge.launch)(spec, cwd.path().to_owned(), window, cx))
+            .update(|window, cx| (bridge.launch)(launch, window, cx))
             .unwrap();
         assert_eq!(
             session.lock().cwd_integration_launch_state(),

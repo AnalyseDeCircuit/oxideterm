@@ -840,5 +840,19 @@ mod tests {
             TerminalSessionBackend::command_output_text(&session, &fallback_mark),
             expected
         );
+
+        // A still-running command may indent past a full terminal width.
+        let mut running = fallback_mark;
+        running.end_line = None;
+        running.is_closed = false;
+        running.closed_by = None;
+        let wrapped = format!("{}hello", " ".repeat(100));
+        session
+            .parser_state
+            .feed_plain_transport_output_to_terminal(wrapped.as_bytes());
+        assert_eq!(
+            TerminalSessionBackend::command_output_text(&session, &running),
+            format!("{expected}\n{wrapped}")
+        );
     }
 }

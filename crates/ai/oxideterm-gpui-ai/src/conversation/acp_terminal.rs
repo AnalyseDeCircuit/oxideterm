@@ -19,9 +19,14 @@ impl AcpTerminalStatus {
     }
 }
 
+pub struct AcpTerminalLaunch {
+    pub spec: AcpTerminalCreateSpec,
+    pub cwd: PathBuf,
+    pub program: PathBuf,
+}
+
 pub struct AcpTerminalBridge<Terminal> {
-    pub launch:
-        Box<dyn FnOnce(AcpTerminalCreateSpec, PathBuf, &mut Window, &mut App) -> Option<Terminal>>,
+    pub launch: Box<dyn FnOnce(AcpTerminalLaunch, &mut Window, &mut App) -> Option<Terminal>>,
     pub read_output: fn(&Terminal) -> (String, AcpTerminalStatus),
     pub status: fn(&Terminal) -> AcpTerminalStatus,
     pub stop: fn(&Terminal),
