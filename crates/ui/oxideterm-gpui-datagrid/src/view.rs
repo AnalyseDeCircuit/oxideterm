@@ -6,8 +6,8 @@ use crate::{
 use gpui::{prelude::*, *};
 use oxideterm_gpui_editor::line_edit::{FieldEvent, LineField};
 use oxideterm_gpui_ui::{
-    TauriTableMetrics, icons::LucideIcon, scroll::Scrollbar, surface, tooltip,
-    typography::tabular_nums_features, virtual_list::tauri_virtual_list,
+    icons::LucideIcon, scroll::Scrollbar, surface, tooltip, typography::tabular_nums_features,
+    virtual_list::tauri_virtual_list,
 };
 use oxideterm_theme::ThemeTokens;
 use std::{
@@ -17,9 +17,11 @@ use std::{
     sync::Arc,
 };
 
-const ROW_NUMBER_GUTTER_WIDTH: f32 = 48.0;
+pub(crate) const GRID_HEADER_HEIGHT: f32 = 28.0;
+pub(crate) const GRID_ROW_HEIGHT: f32 = 26.0;
+const ROW_NUMBER_GUTTER_WIDTH: f32 = 42.0;
 const RESIZE_HANDLE_WIDTH: f32 = 8.0;
-const HEADER_TYPE_BADGE_MIN_COL_WIDTH: f32 = 116.0;
+const HEADER_TYPE_BADGE_MIN_COL_WIDTH: f32 = 104.0;
 const HORIZONTAL_SCROLLBAR_HEIGHT: f32 = 10.0;
 const HORIZONTAL_SCROLLBAR_THUMB_MIN_WIDTH: f32 = 36.0;
 const FOOTER_HEIGHT: f32 = 28.0;
@@ -435,7 +437,7 @@ impl DataGridView {
         labels: DataGridLabels,
         cx: &mut Context<Self>,
     ) -> Self {
-        let row_height = TauriTableMetrics::from_tokens(&tokens).row_min_height;
+        let row_height = GRID_ROW_HEIGHT;
         Self {
             preview: Default::default(),
             fitting: Default::default(),
@@ -695,8 +697,7 @@ impl DataGridView {
             });
         }
         self.state.finish_resize();
-        self.state
-            .set_row_height(TauriTableMetrics::from_tokens(&tokens).row_min_height);
+        self.state.set_row_height(GRID_ROW_HEIGHT);
         self.tokens = tokens;
         self.mono_font = mono_font;
         self.height = height;
@@ -1645,7 +1646,7 @@ impl DataGridView {
         let header_bg = if is_focus_col {
             Some(surface::color_with_alpha(
                 ui.accent,
-                if ui.is_light() { 0x18 } else { 0x22 },
+                if ui.is_light() { 0x24 } else { 0x30 },
             ))
         } else if sort_dir.is_some() {
             Some(surface::color_with_alpha(
@@ -1653,10 +1654,7 @@ impl DataGridView {
                 if ui.is_light() { 0x10 } else { 0x14 },
             ))
         } else if is_selected_col {
-            Some(surface::color_with_alpha(
-                ui.accent,
-                if ui.is_light() { 0x0a } else { 0x0e },
-            ))
+            Some(surface::color_with_alpha(ui.accent, 0x0c))
         } else {
             None
         };
@@ -1805,7 +1803,7 @@ impl DataGridView {
             .flex_1()
             .h_full()
             .gap(px(5.0))
-            .pl(px(10.0))
+            .pl(px(8.0))
             .pr(px(2.0))
             .when(column.align == DataGridAlign::Right, |el| el.justify_end())
             .when(column.align == DataGridAlign::Center, |el| {
@@ -1936,17 +1934,6 @@ impl DataGridView {
             })
             .child(label_area)
             .child(resize_handle)
-            .when(is_focus_col, |cell| {
-                cell.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .right_0()
-                        .bottom_0()
-                        .h(px(2.0))
-                        .bg(rgb(ui.accent)),
-                )
-            })
     }
 
     fn cell(&self, row: usize, col: usize, deleted: bool, cx: &Context<Self>) -> AnyElement {
@@ -2228,7 +2215,7 @@ impl DataGridView {
             .flex_none()
             .h_full()
             .w(px(state.column_widths[col]))
-            .px(px(10.0))
+            .px(px(8.0))
             .gap(px(4.0))
             .overflow_hidden()
             .border_r_1()
@@ -2292,7 +2279,6 @@ impl DataGridView {
     fn strip(&self, row: Option<usize>, visible: Range<usize>, x: f32, cx: &Context<Self>) -> Div {
         let ui = self.tokens.ui;
         let modern = self.tokens.is_modern_shell();
-        let metrics = TauriTableMetrics::from_tokens(&self.tokens);
         let divider = surface::hairline_divider_color(&self.tokens, false);
         let header_bg = if modern {
             surface::control_soft_fill_color(&self.tokens)
@@ -2340,9 +2326,11 @@ impl DataGridView {
             let gutter_cell_bg = if row.is_none() {
                 header_bg
             } else if row_is_focus {
-                surface::color_with_alpha(ui.accent, if ui.is_light() { 0x1c } else { 0x26 })
+                // Match oxideterm-gpui-editor active line-number gutter (0xcc accent fill).
+                surface::color_with_alpha(ui.accent, 0xcc)
             } else if row_is_selected {
-                surface::color_with_alpha(ui.accent, if ui.is_light() { 0x0e } else { 0x14 })
+                // Match oxideterm-gpui-editor selected line gutter (0x0c accent blend).
+                gpui::ColorExt::blend(&gutter_bg, &surface::color_with_alpha(ui.accent, 0x0c))
             } else {
                 gutter_bg
             };
@@ -2375,22 +2363,11 @@ impl DataGridView {
                 .font_features(tabular_nums_features())
                 .when(row_is_focus, |el| el.font_weight(FontWeight::SEMIBOLD))
                 .text_color(if row_is_focus {
-                    rgb(ui.accent).into()
+                    rgb(ui.bg).into()
                 } else if row_is_selected {
-                    surface::color_with_alpha(ui.accent, 0xcc)
+                    rgb(ui.text).into()
                 } else {
                     surface::color_with_alpha(ui.text_muted, 0xc8)
-                })
-                .when(row_is_focus, |el| {
-                    el.child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .right_0()
-                            .w(px(2.0))
-                            .bg(rgb(ui.accent)),
-                    )
                 })
                 .when(deleted, |el| {
                     el.child(
@@ -2398,7 +2375,11 @@ impl DataGridView {
                             .path(LucideIcon::Trash2.path())
                             .size(px(10.))
                             .mr(px(3.))
-                            .text_color(rgb(ui.error)),
+                            .text_color(if row_is_focus {
+                                rgb(ui.bg)
+                            } else {
+                                rgb(ui.error)
+                            }),
                     )
                 })
                 .child(row.map_or_else(|| "#".to_owned(), |i| (i + 1).to_string()))
@@ -2422,7 +2403,7 @@ impl DataGridView {
 
         if row.is_none() {
             line = line
-                .h(px(metrics.header_min_height))
+                .h(px(GRID_HEADER_HEIGHT))
                 .bg(header_bg)
                 .border_b_1()
                 .border_color(surface::chrome_seam_color(&self.tokens, false))
