@@ -175,6 +175,9 @@ pub fn persisted_settings_input_value(
         SettingsInput::UpdateProxyPort => settings.general.update_proxy.port.to_string(),
         SettingsInput::UpdateProxyNoProxy => settings.general.update_proxy.no_proxy.clone(),
         SettingsInput::SftpSpeedLimitKbps => settings.sftp.speed_limit_kbps.to_string(),
+        SettingsInput::SftpDefaultLocalPath => {
+            settings.sftp.default_local_path.clone().unwrap_or_default()
+        }
         SettingsInput::InBandTransferMaxChunkBytes => settings
             .terminal
             .in_band_transfer
@@ -675,6 +678,18 @@ pub fn apply_persisted_settings_input_draft(
         SettingsInput::SftpSpeedLimitKbps => parse_i64(draft)
             .map(|value| settings.sftp.speed_limit_kbps = value.max(0))
             .into(),
+        SettingsInput::SftpDefaultLocalPath => {
+            let directory = draft.trim();
+            if directory.is_empty() {
+                settings.sftp.default_local_path = None;
+                SettingsInputDraftApply::Applied
+            } else if Path::new(directory).is_absolute() {
+                settings.sftp.default_local_path = Some(directory.to_string());
+                SettingsInputDraftApply::Applied
+            } else {
+                SettingsInputDraftApply::Invalid
+            }
+        }
         SettingsInput::InBandTransferMaxChunkBytes => parse_i64(draft)
             .map(|value| settings.terminal.in_band_transfer.max_chunk_bytes = value.max(1024))
             .into(),
@@ -1529,6 +1544,26 @@ mod tests {
         assert_eq!(ranges[0].1.as_str(), "vim");
         assert_eq!(ranges[1].0, 4..4);
         assert!(ranges[1].1.is_empty());
+    }
+
+    #[test]
+    fn sftp_default_local_path_draft_accepts_absolute_paths_and_clears_when_empty() {
+        let mut settings = PersistedSettings::default();
+        let directory = std::env::temp_dir().join("sftp files");
+        let directory = directory.to_str().unwrap();
+        for (draft, applied, expected) in [
+            (format!(" {directory} "), true, Some(directory)),
+            ("relative/files".to_string(), false, Some(directory)),
+            (" ".to_string(), true, None),
+        ] {
+            let result = apply_persisted_settings_input_draft(
+                &mut settings,
+                SettingsInput::SftpDefaultLocalPath,
+                &draft,
+            );
+            assert_eq!(result == SettingsInputDraftApply::Applied, applied);
+            assert_eq!(settings.sftp.default_local_path.as_deref(), expected);
+        }
     }
 
     #[test]

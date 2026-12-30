@@ -331,6 +331,7 @@ pub enum SettingsWindowRequest {
     MoveSlider(MouseMoveEvent),
     FinishSlider,
     PickSessionLogDirectory,
+    PickSftpDefaultLocalPath,
 }
 
 /// Borrow active text only while painting. The host and settings entity

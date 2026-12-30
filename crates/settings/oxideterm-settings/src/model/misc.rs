@@ -131,6 +131,9 @@ pub struct SftpSettings {
     pub auto_open_on_connect: bool,
     #[serde(default)]
     pub follow_terminal_directory: bool,
+    // None opens the system Downloads folder. The path belongs to this device and is not synced.
+    #[serde(default)]
+    pub default_local_path: Option<String>,
     // Keep the interactive SFTP console opt-in so connection trees stay compact by default.
     #[serde(default)]
     pub console_enabled: bool,
@@ -171,6 +174,7 @@ impl Default for SftpSettings {
             external_edit_conflict_action: SftpExternalEditConflictAction::Ask,
             auto_open_on_connect: false,
             follow_terminal_directory: false,
+            default_local_path: None,
             console_enabled: false,
             presentation: SftpPresentationPreference::Ask,
             sidebar_view_mode: SftpSidebarViewMode::Flat,

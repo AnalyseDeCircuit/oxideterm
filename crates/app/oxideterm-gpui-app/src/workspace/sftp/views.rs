@@ -140,9 +140,11 @@ impl WorkspaceApp {
         let sort_direction =
             oxideterm_gpui_sftp::sftp_sort_direction_from_pref(sftp_settings.sort_direction);
         let sort_case_sensitive = sftp_settings.sort_case_sensitive;
+        let default_local_path = sftp_settings.default_local_path.clone();
         let view = cx.new(|cx| {
             let mut entity = SftpWorkspaceEntity::new(cx);
             entity.apply_sort_preferences(sort_field, sort_direction, sort_case_sensitive);
+            entity.set_configured_local_path(default_local_path);
             entity
         });
         let events = cx.subscribe(

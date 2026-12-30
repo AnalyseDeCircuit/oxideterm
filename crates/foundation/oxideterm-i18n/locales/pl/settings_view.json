@@ -1974,6 +1974,8 @@
       "auto_open_on_connect_hint": "Dotyczy połączeń skonfigurowanych zgodnie z ustawieniem globalnym.",
       "follow_terminal_directory": "Śledź katalog terminala",
       "follow_terminal_directory_hint": "Wyświetlaj bieżący katalog terminala SSH na pasku bocznym SFTP, gdy powłoka zgłosi zmianę.",
+      "default_local_path": "Domyślny folder lokalny",
+      "default_local_path_placeholder": "Folder Pobrane",
       "console_enabled": "Włącz konsolę SFTP",
       "console_enabled_hint": "Pokaż punkty dostępu do interaktywnej konsoli SFTP w drzewie sesji, na pasku narzędzi SFTP, w menu połączenia i w Palecie poleceń.",
       "unlimited_placeholder": "0 = bez limitu",

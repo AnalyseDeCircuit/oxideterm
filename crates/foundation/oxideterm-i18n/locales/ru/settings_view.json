@@ -1974,6 +1974,8 @@
       "auto_open_on_connect_hint": "Действует для подключений с глобальной настройкой.",
       "follow_terminal_directory": "Следовать за каталогом терминала",
       "follow_terminal_directory_hint": "Показывать текущий каталог SSH-терминала на боковой панели SFTP, когда Shell сообщает о переходе.",
+      "default_local_path": "Локальная папка по умолчанию",
+      "default_local_path_placeholder": "Папка «Загрузки»",
       "console_enabled": "Включить консоль SFTP",
       "console_enabled_hint": "Показывать точки входа в интерактивную консоль SFTP в дереве сессий, панели SFTP, меню подключений и палитре команд.",
       "unlimited_placeholder": "0 = без лимита",

@@ -314,6 +314,13 @@ impl WorkspaceApp {
             self.sftp_transfer_manager
                 .apply_settings(sftp_runtime_settings_from_settings(&settings));
         }
+        if previous_settings.sftp.default_local_path != settings.sftp.default_local_path {
+            for view in self.sftp_views().cloned().collect::<Vec<_>>() {
+                view.update(cx, |sftp, _| {
+                    sftp.set_configured_local_path(settings.sftp.default_local_path.clone())
+                });
+            }
+        }
         if settings.sftp.follow_terminal_directory
             && !previous_settings.sftp.follow_terminal_directory
         {

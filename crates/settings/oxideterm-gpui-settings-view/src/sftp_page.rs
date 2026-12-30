@@ -109,55 +109,60 @@ impl SettingsControls<'_> {
     ) -> AnyElement {
         let settings = self.settings;
         if section == SettingsSectionId::SftpOpening {
+            let rows = vec![
+                self.bool_row(
+                    "settings_view.sftp.auto_open_on_connect",
+                    "",
+                    settings.sftp.auto_open_on_connect,
+                    |settings, enabled| settings.sftp.auto_open_on_connect = enabled,
+                    cx,
+                ),
+                self.bool_row(
+                    "settings_view.sftp.follow_terminal_directory",
+                    "",
+                    settings.sftp.follow_terminal_directory,
+                    |settings, enabled| settings.sftp.follow_terminal_directory = enabled,
+                    cx,
+                ),
+                self.bool_row(
+                    "settings_view.sftp.console_enabled",
+                    "",
+                    settings.sftp.console_enabled,
+                    |settings, enabled| settings.sftp.console_enabled = enabled,
+                    cx,
+                ),
+                self.setting_row(
+                    "settings_view.sftp.presentation",
+                    "",
+                    self.sftp_select_control(
+                        SettingsSelect::SftpPresentation,
+                        sftp_presentation_label(settings.sftp.presentation, self.i18n),
+                        cx,
+                    ),
+                    cx,
+                ),
+                self.setting_row(
+                    "settings_view.sftp.protocol",
+                    "",
+                    self.sftp_select_control(
+                        SettingsSelect::SftpProtocol,
+                        file_transfer_protocol_label(settings.sftp.transfer_protocol, self.i18n),
+                        cx,
+                    ),
+                    cx,
+                ),
+            ];
+            #[cfg(not(target_family = "wasm"))]
+            let mut rows = rows;
+            // Only the desktop host has a local filesystem to choose from.
+            #[cfg(not(target_family = "wasm"))]
+            if state.is_some() {
+                rows.push(self.sftp_default_local_path_row(cx));
+            }
             return self.settings_card(
                 "settings_view.sftp.opening",
                 "",
-                self.separated_settings_rows(vec![
-                    self.bool_row(
-                        "settings_view.sftp.auto_open_on_connect",
-                        "",
-                        settings.sftp.auto_open_on_connect,
-                        |settings, enabled| settings.sftp.auto_open_on_connect = enabled,
-                        cx,
-                    ),
-                    self.bool_row(
-                        "settings_view.sftp.follow_terminal_directory",
-                        "",
-                        settings.sftp.follow_terminal_directory,
-                        |settings, enabled| settings.sftp.follow_terminal_directory = enabled,
-                        cx,
-                    ),
-                    self.bool_row(
-                        "settings_view.sftp.console_enabled",
-                        "",
-                        settings.sftp.console_enabled,
-                        |settings, enabled| settings.sftp.console_enabled = enabled,
-                        cx,
-                    ),
-                    self.setting_row(
-                        "settings_view.sftp.presentation",
-                        "",
-                        self.sftp_select_control(
-                            SettingsSelect::SftpPresentation,
-                            sftp_presentation_label(settings.sftp.presentation, self.i18n),
-                            cx,
-                        ),
-                        cx,
-                    ),
-                    self.setting_row(
-                        "settings_view.sftp.protocol",
-                        "",
-                        self.sftp_select_control(
-                            SettingsSelect::SftpProtocol,
-                            file_transfer_protocol_label(
-                                settings.sftp.transfer_protocol,
-                                self.i18n,
-                            ),
-                            cx,
-                        ),
-                        cx,
-                    ),
-                ]),
+                self.separated_settings_rows(rows),
             );
         }
 
@@ -248,6 +253,47 @@ impl SettingsControls<'_> {
             "",
             self.separated_settings_rows(performance_rows),
         )
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn sftp_default_local_path_row(&self, cx: &App) -> AnyElement {
+        use crate::components::SettingsWindowRequest;
+        use oxideterm_gpui_ui::button::ButtonVariant;
+
+        let configured = self.settings.sftp.default_local_path.as_deref();
+        let control = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .child(
+                self.settings_text_input_control(
+                    SettingsInput::SftpDefaultLocalPath,
+                    configured.unwrap_or_default(),
+                    self.i18n
+                        .t("settings_view.sftp.default_local_path_placeholder"),
+                    self.tokens.metrics.settings_text_input_wide_width,
+                    cx,
+                ),
+            )
+            .child(self.directory_button(
+                "settings_view.general.change",
+                ButtonVariant::Outline,
+                || SettingsWindowRequest::PickSftpDefaultLocalPath,
+            ))
+            .when(configured.is_some(), |row| {
+                row.child(self.directory_button(
+                    "settings_view.general.reset_to_default",
+                    ButtonVariant::Ghost,
+                    || {
+                        SettingsWindowRequest::Edit(Box::new(|settings| {
+                            settings.sftp.default_local_path = None;
+                        }))
+                    },
+                ))
+            })
+            .into_any_element();
+        self.setting_row("settings_view.sftp.default_local_path", "", control, cx)
     }
 
     fn render_sftp_editing_card(

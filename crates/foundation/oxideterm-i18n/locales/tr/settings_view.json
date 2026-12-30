@@ -1930,6 +1930,8 @@
       "auto_open_on_connect_hint": "Genel ayarı izlemeye ayarlı bağlantılar için geçerlidir.",
       "follow_terminal_directory": "Terminal dizinini izle",
       "follow_terminal_directory_hint": "Kabuk değişiklik bildirdiğinde SSH terminalinin geçerli dizinini SFTP kenar çubuğunda gösterin.",
+      "default_local_path": "Varsayılan Yerel Klasör",
+      "default_local_path_placeholder": "İndirilenler klasörü",
       "console_enabled": "SFTP konsolunu etkinleştir",
       "console_enabled_hint": "Oturum ağacında, SFTP araç çubuğunda, bağlantı menüsünde ve komut paletinde etkileşimli SFTP konsolu giriş noktalarını gösterin.",
       "unlimited_placeholder": "0 = sınırsız",

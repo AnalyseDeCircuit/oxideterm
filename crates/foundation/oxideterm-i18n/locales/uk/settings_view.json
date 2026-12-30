@@ -1974,6 +1974,8 @@
       "auto_open_on_connect_hint": "Застосовується до з’єднань, для яких вибрано глобальне налаштування.",
       "follow_terminal_directory": "Слідувати за каталогом термінала",
       "follow_terminal_directory_hint": "Показувати поточний каталог SSH-термінала на бічній панелі SFTP, коли оболонка повідомляє про зміну.",
+      "default_local_path": "Типова локальна тека",
+      "default_local_path_placeholder": "Тека «Завантаження»",
       "console_enabled": "Увімкнути консоль SFTP",
       "console_enabled_hint": "Показувати точки входу інтерактивної консолі SFTP у дереві сеансів, на панелі інструментів SFTP, у меню з’єднання та в Палітрі команд.",
       "unlimited_placeholder": "0 = без обмежень",

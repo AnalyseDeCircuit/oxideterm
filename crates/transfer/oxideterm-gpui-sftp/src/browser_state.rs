@@ -77,6 +77,7 @@ impl SftpWorkspaceEntity {
 
     pub(crate) fn apply_local_listing(&mut self, path: String, files: Vec<SftpFileEntry>) {
         self.cancel_local_listing();
+        self.configured_local_unverified = false;
         self.local_completion_task = None;
         self.completion_selection.remove(&SftpPane::Local);
         self.local_path_completion.dismiss();
@@ -171,6 +172,39 @@ impl SftpWorkspaceEntity {
         self.set_sort(SftpPane::Local, field, direction);
         self.set_sort(SftpPane::Remote, field, direction);
         self.set_sort_case_sensitive(case_sensitive);
+    }
+
+    fn initial_local_path(&self) -> &str {
+        self.configured_local_path
+            .as_deref()
+            .unwrap_or(&self.default_local_path)
+    }
+
+    /// Changes where servers without a remembered local directory start.
+    /// Open tabs keep the directory they display.
+    pub fn set_configured_local_path(&mut self, path: Option<String>) {
+        let previous = self.initial_local_path().to_owned();
+        self.configured_local_path = path;
+        // Leaving a server also remembers an untouched default, which must not outlive the setting.
+        self.local_path_by_remote
+            .retain(|_, remembered| *remembered != previous);
+        // The sidebar has no local pane, so nothing else would reveal a stale download target.
+        if self.current_surface_id == Some(SftpSurfaceId::Sidebar) && self.local_path == previous {
+            let next = self.initial_local_path().to_owned();
+            self.set_browser_directory(SftpPane::Local, next);
+        }
+    }
+
+    /// Resolves a server's starting directory without touching the filesystem.
+    pub(crate) fn open_initial_local_path(&mut self, remote_id: &SftpRemoteId) {
+        let path = self
+            .local_path_by_remote
+            .get(remote_id)
+            .cloned()
+            .unwrap_or_else(|| self.initial_local_path().to_owned());
+        let configured = self.configured_local_path.as_ref() == Some(&path);
+        self.apply_local_listing(path, Vec::new());
+        self.configured_local_unverified = configured;
     }
 
     // A replacement can have the same path and length but different names or metadata.

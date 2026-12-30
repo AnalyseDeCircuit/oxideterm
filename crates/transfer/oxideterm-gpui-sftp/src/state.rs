@@ -683,6 +683,9 @@ pub struct SftpWorkspaceEntity {
     pub local_files: Arc<Vec<SftpFileEntry>>,
     pub(crate) file_order: [file_list::FileOrder; 2],
     pub(crate) default_local_path: String,
+    pub(crate) configured_local_path: Option<String>,
+    // The configured directory may be gone; only its first listing may fall back.
+    pub(crate) configured_local_unverified: bool,
     pub(crate) local_load_pending: bool,
     pub(crate) local_listing_task: Option<Task<()>>,
     pub(crate) local_completion_task: Option<Task<()>>,
@@ -868,6 +871,8 @@ impl SftpWorkspaceEntity {
             local_files: Arc::default(),
             file_order: Default::default(),
             default_local_path: local_path,
+            configured_local_path: None,
+            configured_local_unverified: false,
             local_load_pending: false,
             local_listing_task: None,
             local_completion_task: None,

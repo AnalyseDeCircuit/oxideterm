@@ -140,6 +140,27 @@ impl WorkspaceApp {
         .detach();
     }
 
+    pub(in crate::workspace) fn pick_sftp_default_local_path(&mut self, cx: &mut Context<Self>) {
+        let selection = oxideterm_gpui_settings_view::entity::picker::pick_path(
+            cx,
+            self.i18n.t("settings_view.sftp.default_local_path"),
+            true,
+        );
+        cx.spawn(async move |workspace, cx| {
+            let Some(selected_directory) = selection.await else {
+                return;
+            };
+            let directory = selected_directory.to_string_lossy().to_string();
+            let _ = workspace.update(cx, |this, cx| {
+                this.edit_settings(
+                    |settings| settings.sftp.default_local_path = Some(directory),
+                    cx,
+                );
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn toggle_focus_handoff_command(&mut self, name: String, cx: &mut Context<Self>) {
         if let Some(input) = self.focused_settings_input.take() {
             self.clear_settings_input_draft(input);

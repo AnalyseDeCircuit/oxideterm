@@ -175,12 +175,7 @@ impl SftpWorkspaceEntity {
         self.current_remote_id = Some(remote_id.clone());
         self.view_generation = self.view_generation.wrapping_add(1);
         self.clear_sftp_tree_state();
-        let local_path = self
-            .local_path_by_remote
-            .get(&remote_id)
-            .cloned()
-            .unwrap_or_else(|| self.default_local_path.clone());
-        self.apply_local_listing(local_path, Vec::new());
+        self.open_initial_local_path(&remote_id);
         self.request_local_listing(surface_id);
 
         let remembered_remote = self
@@ -1273,6 +1268,14 @@ impl SftpWorkspaceEntity {
             }
             state.finish_local_listing();
             if state.local_path == path {
+                let unverified = std::mem::take(&mut state.configured_local_unverified);
+                if unverified && result.is_err() {
+                    // An unplugged drive or removed folder must not leave a new tab unusable.
+                    state.apply_local_listing(state.default_local_path.clone(), Vec::new());
+                    state.reload_local_directory(None, cx);
+                    cx.notify();
+                    return;
+                }
                 state.replace_pane_files(SftpPane::Local, local_files_or_error(&path, result));
                 state.select_completed_path(SftpPane::Local);
                 cx.notify();

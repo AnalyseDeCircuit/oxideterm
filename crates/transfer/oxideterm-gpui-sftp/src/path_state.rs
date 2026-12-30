@@ -199,6 +199,63 @@ mod tests {
     }
 
     #[gpui::test]
+    fn configured_local_directory_opens_or_falls_back_when_missing(cx: &mut TestAppContext) {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let system_default = root.to_string_lossy().into_owned();
+        let readable = root.join("src").to_string_lossy().into_owned();
+        let missing = root
+            .join("no-such-directory")
+            .to_string_lossy()
+            .into_owned();
+        let tab = SftpSurfaceId::Tab(TabId(7));
+        for (configured, expected, listed) in [
+            (Some(&readable), &readable, "path_state.rs"),
+            (Some(&missing), &system_default, "Cargo.toml"),
+            (None, &system_default, "Cargo.toml"),
+        ] {
+            let view = cx.new(SftpWorkspaceEntity::new);
+            view.update(cx, |s, _| {
+                s.default_local_path = system_default.clone();
+                s.set_configured_local_path(configured.cloned());
+                s.activate_view(tab, SftpRemoteId::Node(NodeId::new("server")));
+            });
+            cx.run_until_parked();
+            view.update(cx, |s, cx| {
+                assert_eq!(&s.local_path, expected);
+                assert_eq!(&s.local_path_input, expected);
+                assert!(s.local_files.iter().any(|entry| entry.name == listed));
+                // Only the automatic start falls back; a path the user enters reports its error.
+                s.set_path(SftpPane::Local, missing.clone(), cx);
+            });
+            cx.run_until_parked();
+            view.read_with(cx, |s, _| assert_eq!(s.local_path, missing));
+        }
+    }
+
+    #[test]
+    fn changing_the_configured_directory_moves_only_untouched_defaults() {
+        let remote = |name: &str| SftpRemoteId::Node(NodeId::new(name));
+        let mut sftp = SftpWorkspaceEntity::default();
+        sftp.set_configured_local_path(Some("/first".into()));
+        sftp.activate_view(SftpSurfaceId::Sidebar, remote("chosen"));
+        sftp.apply_local_listing("/chosen".into(), Vec::new());
+        sftp.activate_view(SftpSurfaceId::Sidebar, remote("untouched"));
+        sftp.activate_view(SftpSurfaceId::Sidebar, remote("current"));
+        sftp.set_configured_local_path(Some("/second".into()));
+        assert_eq!(sftp.local_path, "/second");
+        for (server, expected) in [("untouched", "/second"), ("chosen", "/chosen")] {
+            sftp.activate_view(SftpSurfaceId::Sidebar, remote(server));
+            assert_eq!(sftp.local_path, expected, "{server}");
+        }
+
+        let mut tab = SftpWorkspaceEntity::default();
+        tab.set_configured_local_path(Some("/first".into()));
+        tab.activate_view(SftpSurfaceId::Tab(TabId(1)), remote("current"));
+        tab.set_configured_local_path(Some("/second".into()));
+        assert_eq!(tab.local_path, "/first", "an open tab keeps its directory");
+    }
+
+    #[gpui::test]
     fn synchronized_local_navigation_waits_for_a_readable_directory(cx: &mut TestAppContext) {
         let view = cx.new(SftpWorkspaceEntity::new);
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));

@@ -595,13 +595,13 @@ impl SettingsControls<'_> {
                         wide_width,
                         cx,
                     ))
-                    .child(self.session_log_directory_button(
+                    .child(self.directory_button(
                         "settings_view.general.change",
                         ButtonVariant::Outline,
                         || SettingsWindowRequest::PickSessionLogDirectory,
                     ))
                     .when(settings.terminal.session_log.directory.is_some(), |row| {
-                        row.child(self.session_log_directory_button(
+                        row.child(self.directory_button(
                             "settings_view.general.reset_to_default",
                             ButtonVariant::Ghost,
                             || {
@@ -1116,7 +1116,7 @@ impl SettingsControls<'_> {
                 .into_any_element(),
         )
     }
-    fn session_log_directory_button(
+    pub(crate) fn directory_button(
         &self,
         label: &'static str,
         variant: ButtonVariant,

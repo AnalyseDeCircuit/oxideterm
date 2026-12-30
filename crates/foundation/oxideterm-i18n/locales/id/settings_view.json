@@ -1930,6 +1930,8 @@
       "auto_open_on_connect_hint": "Berlaku untuk koneksi yang diatur mengikuti pengaturan global.",
       "follow_terminal_directory": "Ikuti direktori terminal",
       "follow_terminal_directory_hint": "Tampilkan direktori terminal SSH saat ini di bilah samping SFTP ketika shell melaporkan perubahan.",
+      "default_local_path": "Folder Lokal Bawaan",
+      "default_local_path_placeholder": "Folder Unduhan",
       "console_enabled": "Aktifkan konsol SFTP",
       "console_enabled_hint": "Tampilkan pintasan konsol SFTP interaktif di pohon sesi, bilah alat SFTP, menu koneksi, dan palet perintah.",
       "unlimited_placeholder": "0 = tak terbatas",
