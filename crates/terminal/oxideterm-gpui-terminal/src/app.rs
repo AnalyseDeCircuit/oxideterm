@@ -4302,7 +4302,9 @@ impl TerminalPane {
         let privilege_observation = self.observe_privilege_input("paste", &bytes, now, cx);
         let text = std::str::from_utf8(&bytes);
         let trackable_single_line_paste = text.ok().filter(|text| !text.contains(['\r', '\n']));
-        let paste_submits = !mode.contains(TermMode::BRACKETED_PASTE)
+        // Line paste sends a real terminator outside the bracketed body.
+        // A final fragment without one stays in the editor until the user submits it.
+        let paste_submits = (submit_line_ending || !mode.contains(TermMode::BRACKETED_PASTE))
             && text.is_ok_and(|text| {
                 text.strip_suffix("\r\n")
                     .or_else(|| text.strip_suffix(['\r', '\n']))
@@ -4330,9 +4332,6 @@ impl TerminalPane {
             } else {
                 self.observe_inference_input(&bytes, mode);
                 if let Some(text) = trackable_single_line_paste {
-                    if submit_line_ending {
-                        self.observe_inference_input(b"\r", mode);
-                    }
                     self.observe_autosuggest_input_bytes(text.as_bytes(), cx);
                 } else {
                     self.reset_history_input();

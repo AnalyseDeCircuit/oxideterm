@@ -4963,7 +4963,12 @@ mod tests {
             command_frame(pane, b"~/repo $ ", cx);
             pane.send_user_protocol_bytes(b"pwd\r", cx);
             pane.send_user_protocol_bytes(b"run\r", cx);
-            command_frame(pane, b"pwd\r\n/repo\r\n~/repo $ run\r\n> ", cx);
+            // A prompt-shaped output row with a same-length suffix is not the queued echo.
+            command_frame(
+                pane,
+                b"pwd\r\n/repo\r\n~/repo $ log\r\n~/repo $ run\r\n> ",
+                cx,
+            );
             command_frame(pane, b"ready\r\n/tmp/report $ ", cx);
             assert_eq!(pane.command_marks.len(), 2);
             assert_eq!(pane.command_marks[1].copyable_command(), Some("run"));
@@ -4974,7 +4979,7 @@ mod tests {
                 terminal
                     .try_command_output(&pane.command_marks[0], None)
                     .as_deref(),
-                Some("/repo")
+                Some("/repo\n~/repo $ log")
             );
             assert_eq!(
                 terminal
@@ -4982,6 +4987,73 @@ mod tests {
                     .as_deref(),
                 Some("> ready\n/tmp/report $\ndone")
             );
+        });
+    }
+
+    #[gpui::test]
+    fn command_inference_keeps_empty_enters_out_of_ssh_output(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| TerminalScrollTestRoot);
+        for more in [false, true] {
+            let pane = cx
+                .update(|window, cx| cx.new(|cx| ssh_history_pane(Default::default(), window, cx)));
+            pane.update(cx, |pane, cx| {
+                command_frame(pane, b"$ ", cx);
+                pane.send_user_protocol_bytes(b"run\r", cx);
+                pane.send_user_protocol_bytes(b"\r", cx);
+                if more {
+                    pane.send_user_protocol_bytes(b"echo two\r", cx);
+                }
+                command_frame(pane, b"run\r\none\r\n$ \r\n$ ", cx);
+                command_frame(pane, if more { b"echo two\r\ntwo\r\n$ " } else { b"" }, cx);
+                assert_eq!(pane.command_marks.len(), if more { 2 } else { 1 });
+                let terminal = pane.terminal.lock();
+                assert_eq!(
+                    terminal
+                        .try_command_output(&pane.command_marks[0], None)
+                        .as_deref(),
+                    Some("one")
+                );
+                if more {
+                    let second = &pane.command_marks[1];
+                    assert_eq!(second.copyable_command(), Some("echo two"));
+                    assert_eq!(
+                        terminal.try_command_output(second, None).as_deref(),
+                        Some("two")
+                    );
+                }
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn command_inference_tracks_only_real_enters_in_bracketed_line_paste(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| TerminalScrollTestRoot);
+        let pane =
+            cx.update(|window, cx| cx.new(|cx| ssh_history_pane(Default::default(), window, cx)));
+        pane.update(cx, |pane, cx| {
+            command_frame(pane, b"\x1b[?2004h$ ", cx);
+            pane.paste_text("draft\n", cx);
+            command_frame(pane, b"draft\r\n$ ", cx);
+            assert!(pane.command_marks.is_empty());
+
+            pane.paste_text_without_broadcast("pwd\r\n", true, cx);
+            command_frame(pane, b"pwd\r\n/tmp\r\n$ ", cx);
+            pane.paste_text_without_broadcast("echo", true, cx);
+            command_frame(pane, b"echo", cx);
+            pane.send_user_protocol_bytes(b" ok\r", cx);
+            command_frame(pane, b" ok\r\nok\r\n$ ", cx);
+            assert_eq!(pane.command_marks.len(), 2);
+            let terminal = pane.terminal.lock();
+            for (mark, command, output) in [
+                (&pane.command_marks[0], "pwd", "/tmp"),
+                (&pane.command_marks[1], "echo ok", "ok"),
+            ] {
+                assert_eq!(mark.copyable_command(), Some(command));
+                assert_eq!(
+                    terminal.try_command_output(mark, None).as_deref(),
+                    Some(output)
+                );
+            }
         });
     }
 

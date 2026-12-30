@@ -184,37 +184,33 @@ impl TerminalSession {
                     *pending = None;
                     return;
                 }
-                if pending
-                    .as_ref()
-                    .is_some_and(crate::CommandSubmission::submitted)
-                {
-                    update.1 = crate::CommandSubmission::resolve(pending, term, id);
-                    // A rejected echo cannot prove where the preceding output ended.
-                    if pending.is_none() && update.1.is_none() {
-                        if let Some(mark) = open.as_deref_mut() {
+                // Empty submissions close the preceding range but have no mark.
+                // Drain them here: there may be no further PTY event to wake us.
+                while pending.is_some() {
+                    let Some((boundary, created)) =
+                        crate::CommandSubmission::resolve(pending, term, id)
+                    else {
+                        if pending.is_none()
+                            && let Some(mark) = open.take()
+                        {
                             mark.retire_inferred();
                             update.0 = true;
                         }
                         return;
+                    };
+                    if let Some(mark) = open.take() {
+                        update.0 = mark.finish_inferred(term, origin, Some(boundary), matches);
+                    }
+                    if let Some(mut mark) = created {
+                        if pending.is_none() {
+                            mark.finish_inferred(term, 0, None, matches);
+                        }
+                        update.1 = Some(mark);
+                        return;
                     }
                 }
-                // While typeahead is unresolved, the cursor may already be
-                // at a later prompt. Only a verified next echo can split it.
-                if pending.is_some() && update.1.is_none() {
-                    return;
-                }
-                if let Some(mark) = open.as_deref_mut() {
-                    update.0 = mark.finish_inferred(
-                        term,
-                        origin,
-                        update.1.as_ref().map(|m| m.start_line),
-                        matches,
-                    );
-                }
-                if pending.is_none()
-                    && let Some(mark) = &mut update.1
-                {
-                    mark.finish_inferred(term, 0, None, matches);
+                if let Some(mark) = open.take() {
+                    update.0 = mark.finish_inferred(term, origin, None, matches);
                 }
             }))?;
         Some(update)

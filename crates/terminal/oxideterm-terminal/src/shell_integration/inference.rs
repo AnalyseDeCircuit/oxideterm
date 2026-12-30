@@ -60,6 +60,11 @@ impl LiteralEcho {
     }
 }
 
+enum VerifiedEcho {
+    Empty,
+    Command(Option<Zeroizing<String>>),
+}
+
 struct PendingEcho {
     submitted: Option<u64>,
     literal: Option<LiteralEcho>,
@@ -206,102 +211,27 @@ impl CommandSubmission {
         self.echo.submitted.is_some()
     }
 
-    pub(crate) fn resolve<T: EventListener>(
-        pending: &mut Option<Self>,
+    fn verified_echo<T: EventListener>(
+        &self,
         term: &Term<T>,
-        id: impl FnOnce() -> String,
-    ) -> Option<TerminalCommandMark> {
-        let input = pending.as_mut()?;
-        let started_at = input.echo.submitted?;
-        let current = CommandGrid::capture(term);
-        let lost = current.evicted.saturating_sub(input.grid.evicted);
-        if input.grid.identity != current.identity
-            || input.grid.resize != current.resize
-            || input.grid.cleared != current.cleared
-            || input.line < lost
-        {
-            *pending = None;
-            return None;
-        }
-        let cursor = cursor_position(term);
+        command_line: usize,
+        last: usize,
+    ) -> Option<VerifiedEcho> {
         let grid = term.primary_grid();
-        if input.seek_prompt {
-            if input.echo.literal.is_none() {
-                *pending = None;
-                return None;
-            }
-            // Visit completed lines only once. Never search arbitrary history
-            // for an unanchored echo or treat an edited line as typeahead.
-            while input.line - lost < cursor.line {
-                let line = input.line - lost;
-                if input.line.saturating_sub(input.start) >= term.screen_lines() {
-                    *pending = None;
-                    return None;
+        // A queued literal needs only one scalar past its expected length
+        // to reject longer output. A right prompt still needs its padding.
+        let limit = self.prompt.len()
+            + match &self.echo.literal {
+                Some(literal) if self.seek_prompt && self.right_prompt.is_none() => {
+                    literal.length.min(MAX_COMMAND_TEXT_LENGTH)
                 }
-                let row = Line(line as i32 - grid.history_size() as i32);
-                if row > grid.topmost_line()
-                    && !reflow::wraps(grid, row - 1)
-                    && Zeroizing::new(text_between_excluding(
-                        term,
-                        TerminalCommandPosition { line, column: 0 },
-                        TerminalCommandPosition {
-                            line,
-                            column: term.columns(),
-                        },
-                        1,
-                        input.prompt.len() + 4,
-                        &[],
-                        None,
-                    ))
-                    .starts_with(input.prompt.as_str())
-                {
-                    input.start = prompt_block_start_line(term, line) + lost;
-                    break;
-                }
-                input.line += 1;
-            }
-        }
-        let start_line = input.start.saturating_sub(lost);
-        let command_line = input.line - lost;
-        let mut next = command_line;
-        // A delayed echo (including a recalled or tab-completed line) is
-        // authoritative only after the line editor has advanced past it.
-        loop {
-            if next >= cursor.line {
-                return None;
-            }
-            let row = Line(next as i32 - grid.history_size() as i32);
-            next += 1;
-            if !reflow::wraps(grid, row) {
-                break;
-            }
-        }
-        let mut input = pending.take()?;
-        let next_row = &grid[Line(next as i32 - grid.history_size() as i32)];
-        // A secondary prompt does not confirm execution of the first line.
-        if next == cursor.line
-            && cursor.column <= 2
-            && next_row.line_length().0 <= 2
-            && next_row.cell(oxideterm_terminal_engine::index::Column(0)).c == '>'
-            && next_row.iter().nth(1).is_some_and(|cell| cell.c == ' ')
-        {
-            // A split "> ready" is indistinguishable from PS2 until more
-            // output arrives or the user continues the line.
-            input.possible_continuation = true;
-            *pending = Some(input);
-            return None;
-        }
-        let output = TerminalCommandPosition {
-            line: next,
-            column: 0,
-        };
-        let limit = MAX_COMMAND_TEXT_LENGTH + input.prompt.len();
+                _ => MAX_COMMAND_TEXT_LENGTH,
+            };
         // Exclude terminal padding before applying the byte limit.
-        let last = next - 1;
         let row = &grid[Line(last as i32 - grid.history_size() as i32)];
         let mut end = row.line_length().0;
         let mut ambiguous_suffix = false;
-        if let Some(suffix) = &input.right_prompt
+        if let Some(suffix) = &self.right_prompt
             && last == command_line
             && end > suffix.column
         {
@@ -324,7 +254,7 @@ impl CommandSubmission {
                 ambiguous_suffix = suffix.key.hash_one(right.as_str()) != suffix.tag;
                 end = column;
             } else {
-                ambiguous_suffix = input.echo.literal.is_none();
+                ambiguous_suffix = self.echo.literal.is_none();
             }
         }
         let echo = Zeroizing::new(text_between_excluding(
@@ -343,12 +273,23 @@ impl CommandSubmission {
             &[],
             None,
         ));
-        let text = echo.strip_prefix(input.prompt.as_str())?;
+        // Grid extraction removes the trailing spaces of a bare prompt.
+        if self.seek_prompt
+            && self
+                .echo
+                .literal
+                .as_ref()
+                .is_some_and(|literal| literal.length == 0)
+        {
+            return (!ambiguous_suffix && echo.as_str() == self.prompt.trim_end())
+                .then_some(VerifiedEcho::Empty);
+        }
+        let text = echo.strip_prefix(self.prompt.as_str())?;
         if text.is_empty()
             || text.starts_with(char::is_whitespace)
             || text.chars().any(char::is_control)
             || text.ends_with('\\')
-            || input
+            || self
                 .echo
                 .literal
                 .as_ref()
@@ -356,8 +297,96 @@ impl CommandSubmission {
         {
             return None;
         }
-        let command = (!ambiguous_suffix && text.len() <= MAX_COMMAND_TEXT_LENGTH)
-            .then(|| Zeroizing::new(text.to_owned()));
+        Some(VerifiedEcho::Command(
+            (!ambiguous_suffix && text.len() <= MAX_COMMAND_TEXT_LENGTH)
+                .then(|| Zeroizing::new(text.to_owned())),
+        ))
+    }
+
+    /// A verified boundary may be an empty Enter, which has no command of its own.
+    pub(crate) fn resolve<T: EventListener>(
+        pending: &mut Option<Self>,
+        term: &Term<T>,
+        id: impl FnOnce() -> String,
+    ) -> Option<(usize, Option<TerminalCommandMark>)> {
+        let input = pending.as_mut()?;
+        let started_at = input.echo.submitted?;
+        let current = CommandGrid::capture(term);
+        let lost = current.evicted.saturating_sub(input.grid.evicted);
+        if input.grid.identity != current.identity
+            || input.grid.resize != current.resize
+            || input.grid.cleared != current.cleared
+            || input.line < lost
+        {
+            *pending = None;
+            return None;
+        }
+        let cursor = cursor_position(term);
+        let grid = term.primary_grid();
+        if input.seek_prompt && input.echo.literal.is_none() {
+            *pending = None;
+            return None;
+        }
+        let search_end = input
+            .start
+            .saturating_add(term.screen_lines())
+            .saturating_sub(lost);
+        let (command_line, next, verified) = loop {
+            let line = input.line - lost;
+            if line >= cursor.line {
+                return None;
+            }
+            if input.seek_prompt && line >= search_end {
+                *pending = None;
+                return None;
+            }
+            let row = Line(line as i32 - grid.history_size() as i32);
+            if input.seek_prompt && (row == grid.topmost_line() || reflow::wraps(grid, row - 1)) {
+                input.line += 1;
+                continue;
+            }
+            // A partial wrapped echo must wait for the line editor to advance.
+            let mut next = line + 1;
+            while reflow::wraps(grid, Line((next - 1) as i32 - grid.history_size() as i32)) {
+                if input.seek_prompt && next >= search_end {
+                    *pending = None;
+                    return None;
+                }
+                if next >= cursor.line {
+                    return None;
+                }
+                next += 1;
+            }
+            if let Some(verified) = input.verified_echo(term, line, next - 1) {
+                break (line, next, verified);
+            }
+            if !input.seek_prompt {
+                *pending = None;
+                return None;
+            }
+            // Output can begin with the very same prompt. Only consume the
+            // queued submission after its complete literal echo matches.
+            input.line = next + lost;
+        };
+        let start_line = if input.seek_prompt {
+            prompt_block_start_line(term, command_line)
+        } else {
+            input.start.saturating_sub(lost)
+        };
+        let next_row = &grid[Line(next as i32 - grid.history_size() as i32)];
+        if matches!(verified, VerifiedEcho::Command(_))
+            && next == cursor.line
+            && cursor.column <= 2
+            && next_row.line_length().0 <= 2
+            && next_row.cell(oxideterm_terminal_engine::index::Column(0)).c == '>'
+            && next_row.iter().nth(1).is_some_and(|cell| cell.c == ' ')
+        {
+            // A split "> ready" is indistinguishable from PS2 until more
+            // output arrives or the user continues the line.
+            input.possible_continuation = true;
+            return None;
+        }
+        let mut input = pending.take()?;
         if let Some(following) = input.queued.pop_front() {
             let mut queued = Self::new(current.clone(), next, next, input.prompt.clone());
             queued.echo = following;
@@ -366,6 +395,13 @@ impl CommandSubmission {
             queued.right_prompt = input.right_prompt;
             *pending = Some(queued);
         }
+        let VerifiedEcho::Command(command) = verified else {
+            return Some((start_line, None));
+        };
+        let output = TerminalCommandPosition {
+            line: next,
+            column: 0,
+        };
         let mut mark = TerminalCommandMark {
             command_id: id(),
             command: None,
@@ -399,7 +435,7 @@ impl CommandSubmission {
             anchors: reflow::CommandAnchors::capture(grid, &mark),
         }));
         mark.grid = Some(stamp);
-        Some(mark)
+        Some((start_line, Some(mark)))
     }
 }
 
