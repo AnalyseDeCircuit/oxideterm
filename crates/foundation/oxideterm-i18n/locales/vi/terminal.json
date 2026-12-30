@@ -154,6 +154,8 @@
       "find": "Tìm...",
       "manage_triggers": "Quản lý trình kích hoạt cho phiên này...",
       "select_command": "Chọn lệnh",
+      "collapse": "Thu gọn",
+      "expand": "Mở rộng",
       "collapse_output": "Thu gọn đầu ra",
       "expand_output": "Mở rộng đầu ra",
       "folded_output": "Đã thu gọn {{count}} dòng đầu ra",

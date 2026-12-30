@@ -153,10 +153,10 @@ pub use shell_completion::{
     tokenize_terminal_command_line,
 };
 pub use shell_integration::{
-    CommandGrid, ShellIntegrationEvent, ShellIntegrationEventKind, ShellIntegrationLifecycleState,
-    ShellIntegrationSource, ShellIntegrationStatus, TerminalCommandMark,
-    TerminalCommandMarkClosedBy, TerminalCommandMarkConfidence, TerminalCommandMarkDetectionSource,
-    TerminalCommandMarkEvent, TerminalCommandPosition,
+    CommandGrid, CommandSubmission, ShellIntegrationEvent, ShellIntegrationEventKind,
+    ShellIntegrationLifecycleState, ShellIntegrationSource, ShellIntegrationStatus,
+    TerminalCommandMark, TerminalCommandMarkClosedBy, TerminalCommandMarkConfidence,
+    TerminalCommandMarkDetectionSource, TerminalCommandMarkEvent, TerminalCommandPosition,
 };
 
 pub use oxideterm_terminal_emulator::TerminalPalette;

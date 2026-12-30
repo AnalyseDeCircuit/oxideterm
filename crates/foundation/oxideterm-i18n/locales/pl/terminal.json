@@ -247,6 +247,8 @@
       "find": "Znajdź...",
       "manage_triggers": "Zarządzaj wyzwalaczami tej sesji...",
       "select_command": "Zaznacz polecenie",
+      "collapse": "Zwiń",
+      "expand": "Rozwiń",
       "collapse_output": "Zwiń wyjście",
       "expand_output": "Rozwiń wyjście",
       "folded_output_one": "Zwinięto {{count}} wiersz wyjścia",

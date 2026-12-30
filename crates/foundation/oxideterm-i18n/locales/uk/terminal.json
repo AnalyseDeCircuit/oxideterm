@@ -247,6 +247,8 @@
       "find": "Знайти...",
       "manage_triggers": "Керувати тригерами цього сеансу...",
       "select_command": "Виділити команду",
+      "collapse": "Згорнути",
+      "expand": "Розгорнути",
       "collapse_output": "Згорнути вивід",
       "expand_output": "Розгорнути вивід",
       "folded_output_one": "Згорнуто {{count}} рядок виводу",

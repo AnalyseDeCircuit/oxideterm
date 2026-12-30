@@ -155,6 +155,8 @@
       "find": "Buscar...",
       "manage_triggers": "Administrar activadores de esta sesión...",
       "select_command": "Seleccionar comando",
+      "collapse": "Contraer",
+      "expand": "Expandir",
       "collapse_output": "Contraer salida",
       "expand_output": "Expandir salida",
       "folded_output_one": "{{count}} línea de salida contraída",

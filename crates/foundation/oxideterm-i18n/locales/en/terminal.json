@@ -246,6 +246,8 @@
       "find": "Find...",
       "manage_triggers": "Manage triggers for this session...",
       "select_command": "Select command",
+      "collapse": "Collapse",
+      "expand": "Expand",
       "collapse_output": "Collapse output",
       "expand_output": "Expand output",
       "folded_output_one": "{{count}} output line collapsed",

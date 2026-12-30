@@ -1703,6 +1703,8 @@ wait"#;
         let marks = integration.command_marks();
         assert_eq!(marks.len(), 3);
         assert_eq!(marks[1].command.as_deref(), Some("theme"));
+        assert!(!marks[1].can_copy_output());
+        assert!(marks[2].can_copy_output());
         assert_eq!(marks[1].exit_code, None);
         assert_eq!(
             marks[1].output_confidence,

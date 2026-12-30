@@ -1,5 +1,8 @@
 #[derive(Default)]
 struct CommandMarkWindow {
+    inference: command_inference::CommandInference,
+    // The latest audited input can precede the first shell execution event.
+    pending_audit: Option<TerminalCommandMark>,
     // Physical indices stay stable during output bursts. Only a structural
     // mark change needs to materialize the accumulated scrollback eviction.
     origin: usize,
@@ -38,9 +41,17 @@ impl TerminalPane {
     fn mark_retained(&self, mark: &TerminalCommandMark) -> bool {
         !mark.stale
             && !mark.is_bookmark()
+            && (mark.command_line >= self.mark_window.origin || !mark.inferred())
             && mark
                 .end_line
                 .is_none_or(|line| line >= self.mark_window.origin)
+    }
+
+    fn command_header_visible(&self, mark: &TerminalCommandMark) -> bool {
+        self.mark_retained(mark)
+            && !self
+                .command_folding
+                .hides_line(mark.command_line.saturating_sub(self.mark_window.origin))
     }
 
     fn mark_by_id(&self, id: &str) -> Option<&TerminalCommandMark> {
@@ -93,11 +104,18 @@ impl TerminalPane {
             prompt.start_line = prompt.start_line.saturating_sub(lines);
         }
         self.command_fact_ledger.trim_history(lines);
-        if self.command_marks.is_empty() {
+        if self.command_marks.is_empty() && self.mark_window.pending_audit.is_none() {
             return;
         }
         self.mark_window.origin += lines;
         self.trim_fold_origin(lines);
+        self.reconcile_command_selection();
+    }
+
+    fn reconcile_command_selection(&mut self) {
+        if self.mark_window.inference.reflow {
+            return;
+        }
         if self
             .selected_command_mark_id
             .as_deref()
@@ -120,7 +138,13 @@ impl TerminalPane {
             return;
         }
         let len = self.command_marks.len();
-        self.command_marks.retain_mut(|m| m.trim_history(origin));
+        // Pending inferred anchors still refer to the pre-resize layout.
+        let reflow = self.mark_window.inference.reflow;
+        if let Some(mark) = &mut self.mark_window.pending_audit {
+            mark.trim_history(origin);
+        }
+        self.command_marks
+            .retain_mut(|m| (reflow && m.inferred()) || m.trim_history(origin));
         if len != self.command_marks.len() {
             self.prune_command_mark_aliases();
         }
@@ -190,12 +214,11 @@ impl TerminalPane {
         {
             return;
         }
-        let interactive =
-            self.preferences.command_folding_enabled && !self.long_line_view_enabled();
+        let interactive = !self.long_line_view_enabled();
         let marks = self.mark_index()[candidates]
             .iter()
             .map(|&(i, _)| &self.command_marks[i])
-            .filter(|m| self.mark_retained(m))
+            .filter(|m| self.command_header_visible(m))
             .map(|source| {
                 let mut mark = command_mark_annotation(source);
                 let map = |line: usize| self.mark_display_line(line.saturating_sub(origin));
@@ -324,20 +347,21 @@ impl TerminalPane {
         cx: &mut Context<Self>,
     ) -> Option<String> {
         let command = command.trim();
-        if command.is_empty()
-            || (!self.settings.command_marks_enabled
-                && source != TerminalCommandMarkDetectionSource::Ai
-                && !self.command_fact_ledger.audit_enabled())
-        {
+        if command.is_empty() {
             return None;
         }
+        // Independently observed submissions (e.g. an OSC 7 prompt with
+        // audit enabled) keep their original audit path. Only verified echo
+        // or a protocol event may supply their visual PTY range.
+        let audit_only = source == TerminalCommandMarkDetectionSource::UserInputObserved
+            && self.supports_command_inference();
         let (boundary, mut audit) = {
             let terminal = self.terminal.lock();
             if !command_mark_ui_available(true, terminal.maintenance_mode()) {
                 return None;
             }
             (
-                terminal.try_command_boundary(true),
+                terminal.try_command_boundary(!audit_only),
                 terminal.audit_context(),
             )
         };
@@ -352,12 +376,15 @@ impl TerminalPane {
         };
         self.materialize_command_origin();
         let now = now_millis();
-        self.close_open_command_marks_before(
-            start_line,
-            TerminalCommandMarkClosedBy::NextCommand,
-            TerminalCommandMarkConfidence::High,
-            cx,
-        );
+        if !audit_only {
+            self.retire_inference();
+            self.close_open_command_marks_before(
+                start_line,
+                TerminalCommandMarkClosedBy::NextCommand,
+                TerminalCommandMarkConfidence::High,
+                cx,
+            );
+        }
 
         let mark = TerminalCommandMark {
             command_id: next_command_mark_id(),
@@ -382,6 +409,13 @@ impl TerminalPane {
             finished_at: None,
         };
         let command_id = mark.command_id.clone();
+        if audit_only {
+            self.command_fact_ledger.set_audit_context(audit);
+            self.command_fact_ledger.create_from_mark(&mark);
+            self.mark_window.pending_audit = Some(mark);
+            return Some(command_id);
+        }
+        self.mark_window.pending_audit = None;
         // User submissions can already be echoed; injected commands may still
         // be at the bare prompt. Never retain the command row or a pending draft.
         self.mark_window.provisional_prompt = prompt.as_deref().and_then(|row| {
@@ -495,12 +529,16 @@ impl TerminalPane {
         }
         self.marks_overlapping(absolute_line..absolute_line.saturating_add(1))
             .rev()
-            .find(|mark| absolute_line <= self.selectable_command_mark_end_line(mark))
+            .find(|mark| {
+                self.command_header_visible(mark)
+                    && absolute_line <= self.selectable_command_mark_end_line(mark)
+            })
             .map(|mark| mark.command_id.as_str())
     }
 
     pub(crate) fn command_mark_start_line(&self, command_mark_id: &str) -> Option<usize> {
         self.mark_by_id(command_mark_id)
+            .filter(|mark| self.command_header_visible(mark))
             .map(|mark| self.mark_start(mark))
     }
 
@@ -549,7 +587,7 @@ impl TerminalPane {
             .iter()
             .rev()
             .map(|&(i, _)| &self.command_marks[i])
-            .find(|mark| self.mark_retained(mark))
+            .find(|mark| self.command_header_visible(mark))
             .map(|mark| mark.command_id.clone())
     }
 
@@ -560,9 +598,11 @@ impl TerminalPane {
         let marks = self.mark_index();
         let start = marks
             .partition_point(|&(i, _)| self.mark_start(&self.command_marks[i]) <= absolute_line);
-        marks
-            .get(start)
-            .map(|&(i, _)| self.command_marks[i].command_id.clone())
+        marks[start..]
+            .iter()
+            .map(|&(i, _)| &self.command_marks[i])
+            .find(|mark| self.command_header_visible(mark))
+            .map(|mark| mark.command_id.clone())
     }
 
     pub(crate) fn copy_command_mark_command_to_clipboard(
@@ -617,9 +657,15 @@ impl TerminalPane {
                 self.next_command_mark_id_after_line(reference_line)
             }
         };
-        let Some(target_id) = target_id else {
+        if let Some(target_id) = target_id {
+            self.jump_to_command_mark(target_id, cx);
+        }
+    }
+
+    fn jump_to_command_mark(&mut self, target_id: String, cx: &mut Context<Self>) {
+        if !self.command_actions_available(self.render_mode) {
             return;
-        };
+        }
         let Some(target_line) = self.command_mark_start_line(&target_id) else {
             return;
         };
@@ -679,7 +725,7 @@ impl TerminalPane {
             if mark.is_bookmark() {
                 continue;
             }
-            if mark.is_closed {
+            if mark.is_closed || mark.inferred() {
                 break;
             }
             mark.is_closed = true;
@@ -706,6 +752,8 @@ impl TerminalPane {
     }
 
     fn invalidate_open_marks(&mut self, reason: TerminalCommandMarkClosedBy) {
+        self.mark_window.pending_audit = None;
+        self.retire_inference();
         self.materialize_command_origin();
         self.ai_command_prompt = None;
         let now = now_millis();
@@ -757,7 +805,16 @@ impl TerminalPane {
             .enumerate()
             .rev()
             .find(|(_, m)| !m.is_bookmark())?;
-        if candidate.is_closed
+        Some((index, self.matching_submission_source(candidate, mark)?))
+    }
+
+    fn matching_submission_source(
+        &self,
+        candidate: &TerminalCommandMark,
+        mark: &TerminalCommandMark,
+    ) -> Option<TerminalCommandMarkDetectionSource> {
+        if candidate.inferred()
+            || candidate.is_closed
             || candidate.stale
             || candidate.command_line_clipped
             || candidate.detection_source == TerminalCommandMarkDetectionSource::ShellIntegration
@@ -778,10 +835,10 @@ impl TerminalPane {
         {
             return None;
         }
-        if let Some(command) = mark.command.as_deref() {
+        if let Some(command) = mark.copyable_command() {
             let extracted = command.trim();
             if submitted == extracted {
-                return Some((index, candidate.detection_source));
+                return Some(candidate.detection_source);
             }
             // Right prompts (e.g. fish_right_prompt / RPROMPT) sit on the same row
             // between OSC 133 B and C, appending >= 2 spaces and the right prompt.
@@ -789,6 +846,15 @@ impl TerminalPane {
             if !rest.starts_with("  ") || !right_prompt_clock(rest.trim_start_matches(' ')) {
                 return None;
             }
+        }
+        let echoed = mark
+            .grid
+            .as_ref()?
+            .echo_prompt(submitted, right_prompt_clock)?;
+        if candidate.detection_source == TerminalCommandMarkDetectionSource::UserInputObserved {
+            return (candidate.command_line == mark.command_line
+                && command_inference::shell_prompt(echoed))
+            .then_some(candidate.detection_source);
         }
         // Some shells emit OSC 133 C without B (or capture a right prompt between B and C).
         // Neither timing nor a nearby line alone proves that this boundary belongs to the AI submission.
@@ -801,12 +867,8 @@ impl TerminalPane {
             return None;
         }
         let expected = prompt.prompt.as_deref()?;
-        let echoed = mark
-            .grid
-            .as_ref()?
-            .echo_prompt(submitted, right_prompt_clock)?;
         (expected.as_str() == echoed || same_prompt_except_clock(expected, echoed))
-            .then_some((index, candidate.detection_source))
+            .then_some(candidate.detection_source)
     }
 
     fn trim_command_marks(&mut self) {
@@ -818,7 +880,7 @@ impl TerminalPane {
                 .position(|m| m.is_closed)
                 .unwrap_or(0);
             let removed = self.command_marks.remove(at);
-            if removed.submitted_by.is_some() {
+            if !self.command_mark_id_aliases.is_empty() {
                 self.command_mark_id_aliases
                     .retain(|_, id| id != &removed.command_id);
             }
@@ -871,8 +933,13 @@ impl TerminalPane {
                 }
             }
         }
-        // Heuristic ranges have no terminal anchors. Preserve their durable facts
-        // while retiring only the visual coordinates that cannot be rebased.
+        // Parser events contain only protocol marks. The pane rebases
+        // visual-only anchors once the producer releases the grid.
+        self.mark_window.inference.reflow = false;
+        for old in self.command_marks.iter().filter(|mark| mark.inferred()) {
+            marks.push(old.clone());
+            self.mark_window.inference.reflow = true;
+        }
         let retained: HashSet<&str> = marks.iter().map(|mark| mark.command_id.as_str()).collect();
         self.command_mark_id_aliases
             .retain(|_, id| retained.contains(id.as_str()));

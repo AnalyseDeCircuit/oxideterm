@@ -387,7 +387,7 @@ impl SettingsControls<'_> {
                 "",
                 self.separated_settings_rows(vec![
                     self.bool_row(
-                        "settings_view.terminal.command_marks",
+                        "settings_view.terminal.command_marks_highlight",
                         "",
                         settings.terminal.command_marks.enabled,
                         set_command_marks_enabled,
@@ -405,6 +405,16 @@ impl SettingsControls<'_> {
                         "",
                         settings.terminal.command_marks.show_hover_actions,
                         set_command_marks_hover_actions,
+                        cx,
+                    ),
+                    self.bool_row(
+                        "settings_view.terminal.command_marks_detect",
+                        "settings_view.terminal.command_marks_detect_hint",
+                        settings
+                            .terminal
+                            .command_marks
+                            .auto_detect_command_boundaries,
+                        set_auto_detect_command_boundaries,
                         cx,
                     ),
                 ]),

@@ -155,6 +155,8 @@
       "find": "Rechercher...",
       "manage_triggers": "Gérer les déclencheurs de cette session...",
       "select_command": "Sélectionner la commande",
+      "collapse": "Replier",
+      "expand": "Déplier",
       "collapse_output": "Replier la sortie",
       "expand_output": "Déplier la sortie",
       "folded_output_one": "{{count}} ligne de sortie repliée",

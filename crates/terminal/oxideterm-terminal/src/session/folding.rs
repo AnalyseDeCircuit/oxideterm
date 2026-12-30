@@ -137,6 +137,62 @@ impl TerminalSession {
         result
     }
 
+    /// Read a submission and its following prompt under the same grid lock.
+    /// Only user-originated input supplies a candidate.
+    pub fn try_observe_command(
+        &self,
+        pending: &mut Option<crate::CommandSubmission>,
+        open: Option<&mut TerminalCommandMark>,
+        origin: usize,
+        id: fn() -> String,
+        matches: fn(&str, &str) -> bool,
+    ) -> Option<(bool, Option<TerminalCommandMark>)> {
+        let mut update = (false, None);
+        let mut open = open;
+        self.backend
+            .try_fold_access(FoldAccess(&mut |term, _, _, _| {
+                if term.mode().intersects(
+                    TermMode::ALT_SCREEN | TermMode::MOUSE_MODE | TermMode::FOCUS_IN_OUT,
+                ) {
+                    *pending = None;
+                    return;
+                }
+                if pending
+                    .as_ref()
+                    .is_some_and(crate::CommandSubmission::submitted)
+                {
+                    update.1 = crate::CommandSubmission::resolve(pending, term, id);
+                    // A rejected echo cannot prove where the preceding output ended.
+                    if pending.is_none() && update.1.is_none() {
+                        if let Some(mark) = open.as_deref_mut() {
+                            mark.retire_inferred();
+                            update.0 = true;
+                        }
+                        return;
+                    }
+                }
+                if let Some(mark) = open.as_deref_mut() {
+                    update.0 = mark.finish_inferred(
+                        term,
+                        origin,
+                        update.1.as_ref().map(|m| m.start_line),
+                        matches,
+                    );
+                }
+                if let Some(mark) = &mut update.1 {
+                    mark.finish_inferred(term, 0, None, matches);
+                }
+            }))?;
+        Some(update)
+    }
+
+    pub fn try_reflow_inferred_commands(&self, marks: &mut Vec<TerminalCommandMark>) -> Option<()> {
+        self.backend
+            .try_fold_access(FoldAccess(&mut |term, _, _, _| {
+                crate::shell_integration::reflow::reflow_inferred(term, marks);
+            }))
+    }
+
     pub fn try_command_output(
         &self,
         mark: &TerminalCommandMark,

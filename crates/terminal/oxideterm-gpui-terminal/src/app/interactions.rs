@@ -2323,9 +2323,7 @@ impl TerminalPane {
             self.selecting = false;
             self.selection_autoscroll_position = None;
             self.set_selected_command_mark(
-                self.command_mark_id_at_absolute_line(
-                    self.absolute_line_for_position(event.position),
-                ),
+                self.command_at_position(event.position).map(str::to_owned),
             );
             cx.notify();
             return;
@@ -2741,10 +2739,7 @@ impl TerminalPane {
         let can_hover_command_marks =
             can_hover_terminal_content && self.command_actions_available(mode);
         let hovered_command_mark_id = can_hover_command_marks
-            .then(|| {
-                let absolute_line = self.absolute_line_for_position(event.position);
-                self.command_at_line(absolute_line)
-            })
+            .then(|| self.command_at_position(event.position))
             .flatten();
         let mark_changed = hovered_command_mark_id != self.hovered_command_mark_id.as_deref();
         if mark_changed {
@@ -3285,6 +3280,42 @@ impl TerminalPane {
         !self.settings.selection_requires_shift || shift
     }
 
+    fn command_at_position(&self, position: gpui::Point<Pixels>) -> Option<&str> {
+        let bounds = self.bounds.filter(|bounds| bounds.contains(&position))?;
+        // Line numbers and timestamps are outside the highlight. The fold
+        // control still belongs to the command it operates on.
+        if f32::from(position.x - bounds.origin.x) < self.terminal_content_padding_x()
+            && !self.command_gutter_contains(position)
+        {
+            return None;
+        }
+        let (painted, offset) = self.painted_viewport();
+        let y = f32::from(position.y - bounds.origin.y) - TERMINAL_CONTENT_PADDING;
+        let height = self.metrics.line_height_f32();
+        // Text drags clamp to the nearest cell. Blank space below a folded
+        // viewport must not inherit the command on its last painted row.
+        if !(0.0..self.snapshot.rows as f32 * height).contains(&y) {
+            return None;
+        }
+        let row = ((y - offset) / height).floor() as usize;
+        painted.lines.get(row)?;
+        self.command_at_line(self.displayed_absolute_line(row))
+    }
+
+    pub(super) fn dismiss_command_mark_outside(
+        &mut self,
+        event: &MouseDownEvent,
+        _: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected_command_mark_id.is_some()
+            && self.command_at_position(event.position) != self.selected_command_mark_id.as_deref()
+        {
+            self.hovered_command_mark_id = None;
+            self.select_command_mark_by_id(None, cx);
+        }
+    }
+
     fn select_command_mark_at_position(
         &mut self,
         position: gpui::Point<Pixels>,
@@ -3294,10 +3325,10 @@ impl TerminalPane {
         if !self.command_actions_available(mode) {
             return;
         }
-        let absolute_line = self.absolute_line_for_position(position);
         let selected = self
-            .command_mark_id_at_absolute_line(absolute_line)
-            .filter(|id| self.selected_command_mark_id.as_ref() != Some(id));
+            .command_at_position(position)
+            .filter(|id| self.selected_command_mark_id.as_deref() != Some(*id))
+            .map(str::to_owned);
         if self.set_selected_command_mark(selected) {
             cx.notify();
         }
@@ -4569,6 +4600,524 @@ mod tests {
         pane
     }
 
+    fn command_frame(pane: &mut TerminalPane, output: &[u8], cx: &mut Context<TerminalPane>) {
+        pane.terminal.lock().feed_recording_output(output);
+        pane.tick(cx);
+        pane.snapshot = pane.terminal.lock().snapshot();
+        pane.refresh_command_folding();
+    }
+
+    #[gpui::test]
+    fn command_inference_keeps_outer_protocol_and_nested_folds_across_reflow(
+        cx: &mut TestAppContext,
+    ) {
+        let (_, cx) = cx.add_window_view(|_, _| TerminalScrollTestRoot);
+        let pane = cx.update(|window, cx| {
+            cx.new(|cx| {
+                let mut pane = ssh_history_pane(
+                    TerminalUiPreferences {
+                        command_folding_enabled: true,
+                        ..Default::default()
+                    },
+                    window,
+                    cx,
+                );
+                pane.session_kind = oxideterm_terminal::TerminalSessionKind::LocalPty;
+                pane
+            })
+        });
+        pane.update(cx, |pane, cx| {
+            command_frame(
+                pane,
+                b"\x1b]133;A\x07$ \x1b]133;B\x07docker exec -it abc sh\r\n\x1b]133;C\x07sh-5.1# ",
+                cx,
+            );
+            let outer = pane.command_marks[0].command_id.clone();
+            pane.send_user_protocol_bytes(b"ls -al", cx);
+            pane.send_user_protocol_bytes(b"\r", cx);
+            command_frame(
+                pane,
+                b"ls -al\r\nlong-directory-name-123456789\r\ntwo\r\nsh-5.1# ",
+                cx,
+            );
+            let inner = pane.command_marks[1].command_id.clone();
+            assert_eq!(
+                pane.command_mark_id_at_absolute_line(2).as_ref(),
+                Some(&inner)
+            );
+            pane.select_command_mark_by_id(Some(inner.clone()), cx);
+            pane.toggle_command_fold(&inner, cx);
+            let mut preferences = pane.preferences.clone();
+            for (guides, cols) in [(false, 14), (true, 24)] {
+                preferences.command_folding_enabled = guides;
+                pane.set_preferences(preferences.clone(), cx);
+                pane.terminal
+                    .lock()
+                    .resize_with_cell_size(cols, 8, 8, 16)
+                    .unwrap();
+                command_frame(pane, b"", cx);
+                assert_eq!(pane.selected_command_mark_id.as_ref(), Some(&inner));
+                assert_eq!(pane.collapsed_command_ids(), [inner.clone()].into());
+                let mark = pane.mark_by_id(&inner).unwrap();
+                assert_eq!(
+                    pane.terminal
+                        .lock()
+                        .try_command_output(mark, mark.copyable_command())
+                        .as_deref(),
+                    Some("ls -al\nlong-directory-name-123456789\ntwo")
+                );
+            }
+            pane.send_user_protocol_bytes(b"pwd\r", cx);
+            command_frame(pane, b"pwd\r\n/app\r\nsh-5.1# ", cx);
+            assert!(!pane.mark_by_id(&outer).unwrap().is_closed);
+            assert_eq!(pane.command_facts().len(), 1);
+            assert_eq!(
+                pane.terminal
+                    .lock()
+                    .try_command_output(&pane.command_marks[2], None)
+                    .as_deref(),
+                Some("/app")
+            );
+            pane.send_user_protocol_bytes(b"exit\r", cx);
+            command_frame(
+                pane,
+                b"exit\r\n\x1b]133;D;7\x07\x1b]133;A\x07$ \x1b]133;B\x07",
+                cx,
+            );
+            pane.send_user_protocol_bytes(b"ll\r", cx);
+            command_frame(pane, b"ll\r\n\x1b]133;C\x07listing\r\n\x1b]133;D;0\x07", cx);
+            assert_eq!(
+                pane.command_marks
+                    .iter()
+                    .map(|m| (m.copyable_command(), m.exit_code))
+                    .collect::<Vec<_>>(),
+                [
+                    (Some("docker exec -it abc sh"), Some(7)),
+                    (Some("ls -al"), None),
+                    (Some("pwd"), None),
+                    (Some("exit"), None),
+                    (Some("ll"), Some(0))
+                ]
+            );
+            assert_eq!(pane.command_facts().len(), 2);
+            pane.toggle_command_fold(&outer, cx);
+            assert_eq!(pane.collapsed_command_ids(), [outer.clone()].into());
+            assert_eq!(
+                pane.command_mark_id_at_absolute_line(1).as_ref(),
+                Some(&outer)
+            );
+            assert_eq!(
+                pane.next_command_mark_id_after_line(0).as_ref(),
+                Some(&pane.command_marks[4].command_id)
+            );
+            pane.toggle_command_fold(&outer, cx);
+            assert_eq!(pane.collapsed_command_ids(), [inner.clone()].into());
+            let pwd = pane.command_marks[2].command_id.clone();
+            pane.toggle_command_fold(&pwd, cx);
+            pane.toggle_command_fold(&outer, cx);
+            let hit = pane.terminal.lock().search_matches("two").remove(0);
+            pane.scroll_to_search_match(&hit, cx);
+            assert_eq!(pane.collapsed_command_ids(), [pwd.clone()].into());
+            assert!(
+                pane.displayed_snapshot()
+                    .lines
+                    .iter()
+                    .any(|row| row.text().trim() == "two")
+            );
+            pane.toggle_command_fold(&inner, cx);
+            pane.handle_terminal_event(
+                TerminalEvent::CommandMark(
+                    oxideterm_terminal::TerminalCommandMarkEvent::HistoryTrimmed { lines: 2 },
+                ),
+                cx,
+            );
+            pane.refresh_command_folding();
+            assert_eq!(pane.collapsed_command_ids(), [pwd].into());
+        });
+    }
+
+    #[gpui::test]
+    fn command_inference_keeps_folded_output_hidden_between_resize_frames(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| TerminalScrollTestRoot);
+        let pane =
+            cx.update(|window, cx| cx.new(|cx| ssh_history_pane(Default::default(), window, cx)));
+        pane.update(cx, |pane, cx| {
+            command_frame(pane, b"before-123456789\r\n$ ", cx);
+            pane.send_user_protocol_bytes(b"run\r", cx);
+            command_frame(
+                pane,
+                b"run\r\none\r\ntwo\r\nthree\r\nfour\r\nfive\r\n$ ",
+                cx,
+            );
+            let id = pane.command_mark_id_at_absolute_line(1).unwrap();
+            pane.toggle_command_fold(&id, cx);
+            let check_frame =
+                |pane: &mut TerminalPane, (cols, rows, header): (usize, usize, usize)| {
+                    let (frame, _, _) = pane.render_snapshot_for_smooth_scroll();
+                    assert_eq!((frame.cols, frame.rows), (cols, rows));
+                    assert_eq!(frame.lines[header].text().trim_end(), "$ run");
+                    assert_eq!(frame.lines[header + 1].text().trim_end(), "");
+                    assert_eq!(frame.lines[header + 2].text().trim_end(), "$");
+                    assert_eq!(pane.displayed_absolute_line(header + 2), header + 6);
+                };
+            let mut previous = (24, 8, 1);
+            for next @ (cols, rows, _) in [(24, 5, 1), (12, 5, 2), (24, 8, 1)] {
+                pane.resize_grid(cols, rows, cx).unwrap();
+                // The grid has changed but the pane has not drained Reflowed yet.
+                pane.refresh_command_folding();
+                check_frame(pane, previous);
+                assert_eq!(pane.command_fold_state(&id), None);
+                pane.tick(cx);
+                if rows == 5 {
+                    // The folded viewport needs history above the raw five rows.
+                    let owner = pane.terminal.clone();
+                    let _busy = owner.lock();
+                    pane.refresh_command_folding();
+                    check_frame(pane, previous);
+                    assert_eq!(pane.command_fold_state(&id), None);
+                }
+                pane.refresh_command_folding();
+                check_frame(pane, next);
+                assert_eq!(pane.command_fold_state(&id), Some(true));
+                previous = next;
+            }
+
+            pane.resize_grid(24, 6, cx).unwrap();
+            let alternate = {
+                let mut terminal = pane.terminal.lock();
+                terminal.feed_recording_output(b"\x1b[?1049h\x1b[Heditor");
+                terminal.snapshot()
+            };
+            pane.snapshot = pane.stamp_snapshot(alternate);
+            pane.refresh_command_folding();
+            assert_eq!(
+                pane.displayed_snapshot().lines[0].text().trim_end(),
+                "editor"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn command_inference_rebases_once_when_output_trims_history_after_resize(
+        cx: &mut TestAppContext,
+    ) {
+        let (_, cx) = cx.add_window_view(|_, _| TerminalScrollTestRoot);
+        let pane = cx.update(|window, cx| {
+            cx.new(|cx| {
+                ssh_history_pane(
+                    TerminalUiPreferences {
+                        scrollback_lines: 2,
+                        ..Default::default()
+                    },
+                    window,
+                    cx,
+                )
+            })
+        });
+        pane.update(cx, |pane, cx| {
+            command_frame(pane, b"a\r\nb\r\nc\r\nd\r\n$ ", cx);
+            pane.send_user_protocol_bytes(b"pwd\r", cx);
+            command_frame(pane, b"pwd\r\n/work\r\n$ ", cx);
+            let id = pane.command_mark_id_at_absolute_line(4).unwrap();
+            pane.select_command_mark_by_id(Some(id.clone()), cx);
+            pane.terminal
+                .lock()
+                .resize_with_cell_size(30, 8, 8, 16)
+                .unwrap();
+            // One frame contains both a reflow and a one-line eviction.
+            command_frame(pane, b"\r\nx\r\ny\r\nz\r\n", cx);
+            assert_eq!(pane.selected_command_mark_id.as_ref(), Some(&id));
+            assert_eq!(pane.command_mark_start_line(&id), Some(3));
+            let marks = pane.command_marks();
+            assert_eq!(
+                pane.terminal
+                    .lock()
+                    .try_command_output(&marks[0], None)
+                    .as_deref(),
+                Some("/work")
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn command_inference_reuses_audited_input_when_shell_execution_arrives(
+        cx: &mut TestAppContext,
+    ) {
+        use oxideterm_terminal::TerminalCommandMarkDetectionSource::UserInputObserved;
+        let (_, cx) = cx.add_window_view(|_, _| TerminalScrollTestRoot);
+        for (infer, separate_echo, protocol) in [
+            (true, true, "133;C;cmdline_url=pwd"),
+            (true, false, "133;C"),
+            (false, false, "133;C;cmdline_url=pwd"),
+        ] {
+            let pane = cx.update(|window, cx| {
+                cx.new(|cx| {
+                    ssh_history_pane(
+                        TerminalUiPreferences {
+                            auto_detect_command_boundaries: infer,
+                            ssh_client_side_history_fallback: false,
+                            ..Default::default()
+                        },
+                        window,
+                        cx,
+                    )
+                })
+            });
+            pane.update(cx, |pane, cx| {
+                command_frame(pane, b"\x1b]7;file://host/tmp\x07$ ", cx);
+                pane.send_user_protocol_bytes(b"pwd\r", cx);
+                // Playback has no audit service. Submit at the same boundary as a live audit.
+                let id = pane
+                    .begin_command_mark("pwd", UserInputObserved, cx)
+                    .unwrap();
+                let echo = if separate_echo {
+                    command_frame(pane, b"pwd\r\n", cx);
+                    pane.select_command_mark_by_id(Some(id.clone()), cx);
+                    ""
+                } else {
+                    "pwd\r\n"
+                };
+                let output = format!("{echo}\x1b]{protocol}\x07/tmp\r\n\x1b]133;D;2\x07");
+                command_frame(pane, output.as_bytes(), cx);
+                let facts = pane.command_facts();
+                assert_eq!(facts.len(), 1);
+                assert_eq!(facts[0].client_mark_id, id);
+                assert_eq!(facts[0].command.as_deref(), Some("pwd"));
+                assert_eq!(facts[0].exit_code, Some(2));
+                assert_eq!(pane.command_mark_id_at_absolute_line(1), Some(id.clone()));
+                if separate_echo {
+                    assert_eq!(pane.selected_command_mark_id.as_ref(), Some(&id));
+                }
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn command_inference_does_not_copy_a_following_submission_or_prompt_header(
+        cx: &mut TestAppContext,
+    ) {
+        let (_, cx) = cx.add_window_view(|_, _| TerminalScrollTestRoot);
+        let pane =
+            cx.update(|window, cx| cx.new(|cx| ssh_history_pane(Default::default(), window, cx)));
+        pane.update(cx, |pane, cx| {
+            command_frame(pane, b"$ ", cx);
+            pane.send_user_protocol_bytes(b"printf x\r", cx);
+            command_frame(pane, b"printf x\r\nx$ ", cx);
+            pane.send_user_protocol_bytes(b"pwd\r", cx);
+            command_frame(pane, b"pwd\r\n/tmp\r\n$ ", cx);
+            let first = &pane.command_marks[0];
+            assert_eq!(first.copyable_command(), Some("printf x"));
+            assert_eq!(pane.terminal.lock().try_command_output(first, None), None);
+            assert_eq!(pane.command_mark_id_at_absolute_line(2), None);
+
+            command_frame(pane, b"\r\n~/repo ......\r\n$ ", cx);
+            pane.send_user_protocol_bytes(b"check\r", cx);
+            command_frame(
+                pane,
+                b"check\r\ntests/a.py ......\r\n~/repo ......\r\n$ ",
+                cx,
+            );
+            let mark = &pane.command_marks[1];
+            assert_eq!(
+                pane.terminal
+                    .lock()
+                    .try_command_output(mark, None)
+                    .as_deref(),
+                Some("tests/a.py ......")
+            );
+            assert_eq!(pane.command_mark_id_at_absolute_line(7), None);
+        });
+    }
+
+    #[gpui::test]
+    fn command_inference_waits_for_ssh_echo_and_adopts_late_protocol_once(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| TerminalScrollTestRoot);
+        let pane = cx.update(|window, cx| {
+            cx.new(|cx| {
+                ssh_history_pane(
+                    TerminalUiPreferences {
+                        command_marks_enabled: false,
+                        command_marks_show_hover_actions: false,
+                        command_folding_enabled: false,
+                        ssh_client_side_history_fallback: false,
+                        ..Default::default()
+                    },
+                    window,
+                    cx,
+                )
+            })
+        });
+        pane.update(cx, |pane, cx| {
+            command_frame(pane, b"\x1b]7;file://host/tmp\x07$ pretend\r\n$ ", cx);
+            pane.send_user_protocol_bytes(b"\x1b[A", cx);
+            pane.send_user_protocol_bytes(b"\r", cx);
+            command_frame(pane, b"pw", cx);
+            assert!(pane.command_marks().is_empty());
+            command_frame(pane, b"d\r\n/tmp\r\n$", cx);
+            assert!(!pane.command_marks[0].is_closed);
+            command_frame(pane, b"\r\nstill running", cx);
+            assert_eq!(pane.command_marks[0].copyable_command(), Some("pwd"));
+            assert!(!pane.command_marks[0].can_copy_output());
+            command_frame(pane, b"\r\n$ ", cx);
+            let first = pane.command_marks[0].command_id.clone();
+            assert_eq!(
+                pane.terminal
+                    .lock()
+                    .try_command_output(&pane.command_marks[0], None)
+                    .as_deref(),
+                Some("/tmp\n$\nstill running")
+            );
+            pane.toggle_command_fold(&first, cx);
+            assert_eq!(pane.collapsed_command_ids(), [first.clone()].into());
+            pane.send_user_protocol_bytes(b"p\t", cx);
+            pane.send_user_protocol_bytes(b"\r", cx);
+            command_frame(pane, b"pwd\r\n", cx);
+            let second = pane.command_marks[1].command_id.clone();
+            assert_ne!(first, second);
+            assert!(pane.command_facts().is_empty());
+            assert!(pane.autosuggest_command_records().is_empty());
+            assert!(pane.ai_command_records().is_empty());
+            pane.select_command_mark_by_id(Some(second.clone()), cx);
+            command_frame(
+                pane,
+                b"\x1b]133;C;cmdline_url=pwd\x07/real\r\n\x1b]133;D;2\x07",
+                cx,
+            );
+            assert_eq!(pane.command_marks.len(), 2);
+            assert_eq!(pane.selected_command_mark_id.as_ref(), Some(&second));
+            assert_eq!(pane.mark_by_id(&first).unwrap().exit_code, None);
+            let adopted = pane.mark_by_id(&second).unwrap();
+            assert_eq!(adopted.exit_code, Some(2));
+            assert_eq!(
+                pane.terminal
+                    .lock()
+                    .try_command_output(adopted, None)
+                    .as_deref(),
+                Some("/real")
+            );
+            assert_eq!(pane.command_facts().len(), 1);
+        });
+    }
+
+    #[gpui::test]
+    fn command_inference_and_ssh_history_are_independent_with_all_controls_hidden(
+        cx: &mut TestAppContext,
+    ) {
+        let (_, cx) = cx.add_window_view(|_, _| TerminalScrollTestRoot);
+        for (infer, history) in [(true, false), (false, true), (true, true), (false, false)] {
+            let pane = cx.update(|window, cx| {
+                cx.new(|cx| {
+                    ssh_history_pane(
+                        TerminalUiPreferences {
+                            command_marks_enabled: false,
+                            command_marks_show_hover_actions: false,
+                            command_folding_enabled: false,
+                            auto_detect_command_boundaries: infer,
+                            ssh_client_side_history_fallback: history,
+                            ..Default::default()
+                        },
+                        window,
+                        cx,
+                    )
+                })
+            });
+            pane.update(cx, |pane, cx| {
+                command_frame(pane, b"$ ", cx);
+                pane.send_user_protocol_bytes(b"pwd", cx);
+                command_frame(pane, b"pwd", cx);
+                pane.send_user_protocol_bytes(b"\r", cx);
+                command_frame(pane, b"\r\n/app\r\n$ ", cx);
+                let records = pane.history_command_records();
+                assert_eq!(
+                    records
+                        .iter()
+                        .map(|r| r.command.as_str())
+                        .collect::<Vec<_>>(),
+                    if history { vec!["pwd"] } else { vec![] }
+                );
+                assert_eq!(pane.command_marks.len(), usize::from(infer));
+                if infer {
+                    let id = pane.command_mark_id_at_absolute_line(1).unwrap();
+                    assert_eq!(
+                        pane.mark_by_id(&id).unwrap().copyable_command(),
+                        Some("pwd")
+                    );
+                    pane.toggle_command_fold(&id, cx);
+                    assert_eq!(pane.collapsed_command_ids(), [id].into());
+                }
+                assert!(pane.command_facts().is_empty());
+                assert!(pane.ai_command_records().is_empty());
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn command_inference_excludes_unconfirmed_input_and_clears_pending_submissions(
+        cx: &mut TestAppContext,
+    ) {
+        let (_, cx) = cx.add_window_view(|_, _| TerminalScrollTestRoot);
+        let pane = cx.update(|window, cx| {
+            cx.new(|cx| ssh_history_pane(TerminalUiPreferences::default(), window, cx))
+        });
+        pane.update(cx, |pane, cx| {
+            command_frame(pane, b"mysql> ", cx);
+            pane.send_user_protocol_bytes(b"query\r", cx);
+            command_frame(pane, b"query\r\n>>> ", cx);
+            pane.send_user_protocol_bytes(b"answer\r", cx);
+            command_frame(pane, b"answer\r\nPassword: ", cx);
+            pane.send_user_protocol_bytes(b"hidden\r", cx);
+            command_frame(pane, b"\r\n$ ", cx);
+            pane.send_user_protocol_bytes(b"noecho\r", cx);
+            command_frame(pane, b"\r\n$ ", cx);
+            pane.send_user_protocol_bytes(b"unechoed\r", cx);
+            command_frame(pane, b"unrelated output\r\n$ ", cx);
+            pane.send_user_protocol_bytes(b" ", cx);
+            command_frame(pane, b" ", cx);
+            pane.send_user_protocol_bytes(b"private\r", cx);
+            command_frame(pane, b"private\r\n$ ", cx);
+            pane.send_user_protocol_bytes(b"cancel", cx);
+            pane.send_user_protocol_bytes(b"\x03", cx);
+            command_frame(pane, b"cancel^C\r\n$ ", cx);
+            pane.send_user_protocol_bytes(b"echo \\\r", cx);
+            command_frame(pane, b"echo \\\r\n> ", cx);
+            pane.send_user_protocol_bytes(b"continued\r", cx);
+            command_frame(pane, b"continued\r\ncontinued\r\n\x1b[?1049h$ ", cx);
+            pane.send_user_protocol_bytes(b"editor\r", cx);
+            command_frame(pane, b"editor\r\n$ \x1b[?1049l$ ", cx);
+            pane.send_user_protocol_bytes(b"discard\r", cx);
+            let mut preferences = pane.preferences.clone();
+            preferences.auto_detect_command_boundaries = false;
+            pane.set_preferences(preferences.clone(), cx);
+            preferences.auto_detect_command_boundaries = true;
+            pane.set_preferences(preferences, cx);
+            command_frame(pane, b"discard\r\n$ ", cx);
+            pane.send_user_protocol_bytes(b"old\r", cx);
+            pane.set_ssh_reconnect_pending(true, cx);
+            pane.set_ssh_reconnect_pending(false, cx);
+            command_frame(pane, "old\r\nuser@host:/目录$ ".as_bytes(), cx);
+            pane.paste_text("echo abcdefghijklmnopqrstuvwxyz", cx);
+            pane.send_user_protocol_bytes(b"\r", cx);
+            command_frame(
+                pane,
+                b"echo abcdefghijklmnopqrstuvwxyz\r\nok\r\nuser@host:/tmp$ ",
+                cx,
+            );
+            let marks = pane.command_marks();
+            assert_eq!(marks.len(), 1);
+            assert_eq!(
+                marks[0].copyable_command(),
+                Some("echo abcdefghijklmnopqrstuvwxyz")
+            );
+            assert_eq!(
+                pane.terminal
+                    .lock()
+                    .try_command_output(&marks[0], None)
+                    .as_deref(),
+                Some("ok")
+            );
+        });
+    }
+
     #[gpui::test]
     fn ssh_fallback_records_to_host_history_and_inserts_selected_suggestions(
         cx: &mut TestAppContext,
@@ -4579,6 +5128,7 @@ mod tests {
             cx.new(|cx| {
                 ssh_history_pane(
                     TerminalUiPreferences {
+                        auto_detect_command_boundaries: false,
                         command_history: host.clone(),
                         command_marks_enabled: true,
                         ..Default::default()
@@ -6880,17 +7430,18 @@ mod tests {
             env: [("ZDOTDIR".into(), dir.path().display().to_string())].into(),
             ..Default::default()
         };
-        for (marks, folding, hover, expect_commands) in [
-            (true, false, true, true),
-            (true, false, false, true),
-            (false, true, false, true),
-            (false, false, true, true),
-            (false, false, false, false),
+        for (marks, folding, hover) in [
+            (true, false, true),
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+            (false, false, false),
         ] {
             let preferences = TerminalUiPreferences {
                 command_marks_enabled: marks,
                 command_folding_enabled: folding,
                 command_marks_show_hover_actions: hover,
+                auto_detect_command_boundaries: false,
                 current_directory_awareness_enabled: false,
                 ..Default::default()
             };
@@ -6905,10 +7456,14 @@ mod tests {
                 .write_text("\x1b[A\rprint -r -- ./probe-\t\r")
                 .unwrap();
             wait_for_real_pty_text(&mut session, "\n./probe-file\nprobe>").unwrap();
+            session.write_text("print -r -- failed; false\r").unwrap();
+            wait_for_real_pty_text(&mut session, "\nfailed\nprobe>").unwrap();
             let mut copied = Vec::new();
+            let mut statuses = Vec::new();
             for event in session.take_events() {
                 match event {
                     TerminalEvent::CommandMark(TerminalCommandMarkEvent::Closed(mark)) => {
+                        statuses.push(mark.exit_code);
                         let command = mark.copyable_command().expect("copyable Zsh command");
                         copied.push(session.try_command_output(&mark, Some(command)).unwrap());
                     }
@@ -6917,19 +7472,17 @@ mod tests {
                 }
             }
             session.shutdown();
-            if expect_commands {
-                assert_eq!(
-                    copied,
-                    [
-                        "ll\nlisting",
-                        "ll\nlisting",
-                        "print -r -- ./probe-file\n./probe-file"
-                    ],
-                    "marks={marks}, folding={folding}, hover={hover}"
-                );
-            } else {
-                assert!(copied.is_empty());
-            }
+            assert_eq!(statuses, [Some(0), Some(0), Some(0), Some(1)]);
+            assert_eq!(
+                copied,
+                [
+                    "ll\nlisting",
+                    "ll\nlisting",
+                    "print -r -- ./probe-file\n./probe-file",
+                    "print -r -- failed; false\nfailed"
+                ],
+                "marks={marks}, folding={folding}, hover={hover}"
+            );
         }
     }
 
@@ -7744,6 +8297,164 @@ mod tests {
         );
 
         assert_eq!(privilege_prompt_text_from_snapshot(&snapshot), "");
+    }
+
+    #[gpui::test]
+    fn command_toolbar_dismisses_on_outside_click_without_consuming_it(cx: &mut TestAppContext) {
+        use gpui::prelude::*;
+        struct Host(gpui::Entity<TerminalPane>, usize);
+        impl Render for Host {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .flex()
+                    .child(div().flex_1().h_full().child(self.0.clone()))
+                    .child(
+                        div().w(px(80.)).h_full().on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|host, _, _, _| host.1 += 1),
+                        ),
+                    )
+            }
+        }
+        let (host, cx) = cx.add_window_view(|window, cx| {
+            Host(
+                cx.new(|cx| {
+                    ssh_history_pane(
+                        TerminalUiPreferences {
+                            free_type_mode: true,
+                            ..Default::default()
+                        },
+                        window,
+                        cx,
+                    )
+                }),
+                0,
+            )
+        });
+        cx.simulate_resize(gpui::size(px(640.), px(240.)));
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+        });
+        cx.run_until_parked();
+        let pane = host.read_with(cx, |host, _| host.0.clone());
+        pane.update(cx, |pane, cx| {
+            pane.toggle_terminal_line_numbers(cx);
+            command_frame(
+                pane,
+                b"\x1b]133;A\x07$ \x1b]133;B\x07first\r\n\x1b]133;C\x07one\r\n\x1b]133;D;0\x07\
+                \x1b]133;A\x07$ \x1b]133;B\x07second\r\n\x1b]133;C\x07two\r\n\x1b]133;D;0\x07\
+                \x1b]133;A\x07$ \x1b]133;B\x07draft",
+                cx,
+            );
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let (row, line_number) = pane.read_with(cx, |pane, _| {
+            let origin = pane.content_origin();
+            let x =
+                origin.x + px(pane.terminal_content_padding_x()) + pane.metrics.cell_width * 3.5;
+            let y = origin.y + px(TERMINAL_CONTENT_PADDING);
+            let height = pane.metrics.line_height;
+            let row = move |line: f32| point(x, y + height * (line + 0.5));
+            (
+                row,
+                point(origin.x + px(pane.timestamp_gutter_width() / 2.), row(3.).y),
+            )
+        });
+        let mut click = |position, expected: Option<usize>| {
+            cx.simulate_click(position, Default::default());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            pane.read_with(cx, |pane, _| {
+                assert_eq!(
+                    pane.selected_command_mark_id.as_ref(),
+                    expected.map(|index| &pane.command_marks[index].command_id),
+                    "click at {position:?}"
+                );
+            });
+            assert_eq!(
+                cx.debug_bounds("command-next").is_some(),
+                expected.is_some()
+            );
+        };
+        click(row(1.), Some(0));
+        click(row(3.), Some(1));
+        click(row(3.), None);
+        click(row(1.), Some(0));
+        click(line_number, None);
+        click(row(1.), Some(0));
+        click(row(4.), None);
+        click(row(1.), Some(0));
+        click(row(6.), None);
+        click(row(1.), Some(0));
+        click(point(px(600.), px(30.)), None);
+        click(row(1.), Some(0));
+        assert_eq!(host.read_with(cx, |host, _| host.1), 1);
+
+        // Without a toolbar or a local selection gesture, mouse-up cannot dismiss the mark.
+        pane.update(cx, |pane, cx| {
+            pane.settings.command_marks_show_hover_actions = false;
+            pane.settings.selection_requires_shift = true;
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.simulate_click(row(6.), Default::default());
+        pane.read_with(cx, |pane, _| {
+            assert_eq!(pane.selected_command_mark_id, None)
+        });
+    }
+
+    #[gpui::test]
+    fn command_toolbar_navigates_from_the_selected_block_and_stops_at_both_ends(
+        cx: &mut TestAppContext,
+    ) {
+        let (pane, cx) = cx.add_window_view(|window, cx| {
+            TerminalPane::new_recording_playback(32, 10, Default::default(), window, cx).unwrap()
+        });
+        cx.simulate_resize(gpui::size(px(260.0), px(200.0)));
+        cx.run_until_parked();
+        let ids = pane.update(cx, |pane, cx| {
+            // The middle block has a position but no trusted command text or end.
+            let stream = format!(
+                "\x1b]133;A\x07$ \x1b]133;B\x07first\r\n\x1b]133;C\x07{}\x1b]133;D;0\x07\
+                 \x1b]133;A\x07$ middle\r\n\x1b]133;C\x07running\r\n\
+                 \x1b]133;A\x07$ \x1b]133;B\x07last\r\n\x1b]133;C\x07done\r\n\x1b]133;D;0\x07",
+                "output\r\n".repeat(30)
+            );
+            command_frame(pane, stream.as_bytes(), cx);
+            let ids = pane
+                .command_marks
+                .iter()
+                .map(|m| m.command_id.clone())
+                .collect::<Vec<_>>();
+            pane.select_command_mark_by_id(Some(ids[2].clone()), cx);
+            ids
+        });
+        for (button, expected) in [
+            ("command-next", 2),
+            ("command-previous", 1),
+            ("command-previous", 0),
+            ("command-previous", 0),
+            ("command-next", 1),
+            ("command-next", 2),
+        ] {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let bounds = cx.debug_bounds(button).expect("visible navigation button");
+            assert!(
+                bounds.left() >= px(0.) && bounds.right() <= px(260.),
+                "{button} outside the pane: {bounds:?}"
+            );
+            cx.simulate_click(bounds.center(), Default::default());
+            pane.read_with(cx, |pane, _| {
+                assert_eq!(pane.selected_command_mark_id.as_ref(), Some(&ids[expected]));
+                let top = pane.snapshot.scrollback_lines - pane.snapshot.display_offset;
+                assert!(
+                    (top..top + pane.snapshot.rows)
+                        .contains(&pane.command_marks[expected].command_line)
+                );
+            });
+        }
     }
 
     #[gpui::test]

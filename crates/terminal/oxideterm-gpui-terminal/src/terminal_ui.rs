@@ -208,7 +208,7 @@ pub struct TerminalUiPreferences {
     pub command_marks_enabled: bool,
     pub command_folding_enabled: bool,
     pub command_marks_user_input_observed: bool,
-    pub command_marks_heuristic_detection: bool,
+    pub auto_detect_command_boundaries: bool,
     pub command_marks_show_hover_actions: bool,
     pub command_history: SharedTerminalCommandHistory,
     pub terminal_encoding: TerminalEncoding,
@@ -310,12 +310,6 @@ impl TerminalUiPreferenceOverrides {
 }
 
 impl TerminalUiPreferences {
-    pub(crate) fn command_integration_enabled(&self) -> bool {
-        self.command_marks_enabled
-            || self.command_folding_enabled
-            || self.command_marks_show_hover_actions
-    }
-
     /// Resolves the effective visual bell style by applying any per-connection
     /// bell policy override on top of the global terminal bell style.
     pub fn effective_bell_style(&self) -> TerminalBellStyle {
@@ -384,7 +378,7 @@ impl Default for TerminalUiPreferences {
             command_marks_enabled: TERMINAL_COMMAND_MARKS_ENABLED,
             command_folding_enabled: false,
             command_marks_user_input_observed: false,
-            command_marks_heuristic_detection: false,
+            auto_detect_command_boundaries: true,
             command_marks_show_hover_actions: TERMINAL_COMMAND_MARKS_SHOW_HOVER_ACTIONS,
             command_history: SharedTerminalCommandHistory::default(),
             terminal_encoding: TerminalEncoding::Utf8,
@@ -1146,8 +1140,7 @@ impl TerminalUiSettings {
             bidi_enabled: preferences.bidi_enabled,
             current_directory_awareness_enabled: preferences.current_directory_awareness_enabled,
             command_marks_enabled: preferences.command_marks_enabled,
-            // Tauri wires manual input through an autosuggest recorder fallback;
-            // GPUI enables the same user-visible fallback whenever marks are on.
+            // Only transports outside local/SSH PTYs still use the legacy manual fallback.
             command_marks_user_input_observed: preferences.command_marks_user_input_observed
                 || preferences.command_marks_enabled,
             command_marks_show_hover_actions: preferences.command_marks_show_hover_actions,
