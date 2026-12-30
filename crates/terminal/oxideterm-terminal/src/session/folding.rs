@@ -99,24 +99,6 @@ impl TerminalSession {
         result
     }
 
-    /// A redraw can change the clear stamp without erasing the submission.
-    pub fn submission_grid_covers(
-        &self,
-        submitted: &crate::CommandGrid,
-        mark: &TerminalCommandMark,
-    ) -> bool {
-        let (Some(grid), Some(end)) = (&mark.grid, mark.output_start) else {
-            return false;
-        };
-        let mut retained = false;
-        self.backend
-            .try_fold_access(FoldAccess(&mut |term, _, _, _| {
-                retained = grid.covers(term, end) && submitted.covers(term, end);
-            }))
-            .is_some()
-            && retained
-    }
-
     /// OSC 133 C without B has no command text. Verify the echo against the
     /// submitted command and return only the prompt preceding it.
     pub fn try_command_echo_prompt(
@@ -124,20 +106,8 @@ impl TerminalSession {
         mark: &TerminalCommandMark,
         command: &str,
     ) -> Option<zeroize::Zeroizing<String>> {
-        self.try_command_echo_with_right_prompt(mark, command, |_| false)
-    }
-
-    pub fn try_command_echo_with_right_prompt(
-        &self,
-        mark: &TerminalCommandMark,
-        command: &str,
-        is_right_prompt: impl Fn(&str) -> bool,
-    ) -> Option<zeroize::Zeroizing<String>> {
         let end = mark.output_start?;
         let grid = mark.grid.as_ref()?;
-        if grid.reported_command && mark.command.as_deref().map(str::trim) != Some(command) {
-            return None;
-        }
         let mut result = None;
         self.backend
             .try_fold_access(FoldAccess(&mut |term, _, _, _| {
@@ -158,14 +128,8 @@ impl TerminalSession {
                 let mut echo = zeroize::Zeroizing::new(
                     crate::shell_integration::text_between_positions(term, start, end, None),
                 );
-                let prefix_len = if let Some(prefix) = echo.trim_end().strip_suffix(command) {
-                    Some(prefix.trim_end().len())
-                } else {
-                    strip_right_aligned_prompt_suffix(&echo, term, end, &is_right_prompt)
-                        .and_then(|trimmed| trimmed.strip_suffix(command))
-                        .map(|prefix| prefix.trim_end().len())
-                };
-                if let Some(len) = prefix_len {
+                if let Some(prefix) = echo.trim_end().strip_suffix(command) {
+                    let len = prefix.trim_end().len();
                     echo.truncate(len);
                     result = Some(echo);
                 }
@@ -259,53 +223,4 @@ impl TerminalSession {
             }))?;
         result
     }
-}
-
-fn strip_right_aligned_prompt_suffix<'a>(
-    echo: &'a str,
-    term: &Term<LocalEventListener>,
-    end: crate::TerminalCommandPosition,
-    is_right_prompt: &impl Fn(&str) -> bool,
-) -> Option<&'a str> {
-    use oxideterm_terminal_engine::grid::Dimensions;
-    use oxideterm_terminal_engine::index::Line;
-    let trimmed = echo.trim_end();
-    if trimmed.is_empty() || term.columns() < 4 {
-        return None;
-    }
-    let scrollback = term.total_lines().saturating_sub(term.screen_lines());
-    let last_line = end
-        .line
-        .saturating_sub(usize::from(end.column == 0))
-        .min(term.total_lines().saturating_sub(1));
-    let row = &term.grid()[Line(last_line as i32 - scrollback as i32)];
-    // Right prompts (fish_right_prompt / RPROMPT) sit flush against the right edge
-    // (or one column shy to avoid auto-wrap), separated from command text by >= 2 spaces.
-    let last_occupied_col = row
-        .iter()
-        .enumerate()
-        .take(term.columns())
-        .rev()
-        .find(|(_, cell)| cell.c != '\0' && !cell.c.is_whitespace())
-        .map(|(col, _)| col)?;
-    if last_occupied_col + 1 < term.columns().saturating_sub(1) {
-        return None;
-    }
-    let line_start = trimmed.rfind('\n').map_or(0, |idx| idx + 1);
-    let bytes = &trimmed.as_bytes()[line_start..];
-    let mut i = bytes.len();
-    while i > 0 {
-        if bytes[i - 1] == b' ' {
-            let gap_end = i;
-            while i > 0 && bytes[i - 1] == b' ' {
-                i -= 1;
-            }
-            if gap_end - i >= 2 && is_right_prompt(&trimmed[line_start + gap_end..]) {
-                return Some(trimmed[..line_start + i].trim_end());
-            }
-        } else {
-            i -= 1;
-        }
-    }
-    None
 }

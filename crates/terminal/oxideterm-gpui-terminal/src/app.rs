@@ -6145,6 +6145,9 @@ impl TerminalPane {
                                 cx,
                             );
                         }
+                        if let Some(grid) = &mut mark.grid {
+                            grid.discard_echo();
+                        }
                         if foreground && let Some(command) = mark.command.as_deref() {
                             // Shell integration is the terminal-owned
                             // submitted-command source. Feed it to the
@@ -9563,10 +9566,25 @@ mod tests {
                 "[14:05:06]",
                 width = 80 - "(14:05:06) dev@box ~> false".len()
             );
-            pane.terminal
-                .lock()
-                .feed_recording_output(no_b_right.as_bytes());
-            pane.tick(cx);
+            // Keep the session locked while matching the actual parser event:
+            // a competing drain must not turn the same echo into a mismatch.
+            let events = {
+                let mut session = pane.terminal.lock();
+                session.feed_recording_output(no_b_right.as_bytes());
+                let events = session.take_events();
+                let created = events.iter().find_map(|event| match event {
+                    TerminalEvent::CommandMark(TerminalCommandMarkEvent::Created(mark)) => Some(mark),
+                    _ => None,
+                }).expect("OSC C command mark");
+                let (index, source) = pane.shell_integration_dedup_candidate(created)
+                    .expect("the queued echo must still identify the submission");
+                assert_eq!(source, TerminalCommandMarkDetectionSource::Ai);
+                assert_eq!(pane.command_marks[index].command_id, third);
+                events
+            };
+            for event in events {
+                pane.handle_terminal_event(event, cx);
+            }
             let third_record = pane
                 .ai_command_records()
                 .into_iter()

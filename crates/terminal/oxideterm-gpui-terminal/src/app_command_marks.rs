@@ -775,11 +775,7 @@ impl TerminalPane {
             return None;
         }
         if let (Some(before), Some(after)) = (&candidate.grid, &mark.grid)
-            && before != after
-            && !self
-                .terminal
-                .try_lock()?
-                .submission_grid_covers(before, mark)
+            && !after.covers_submission(before)
         {
             return None;
         }
@@ -806,11 +802,11 @@ impl TerminalPane {
             return None;
         }
         let expected = prompt.prompt.as_deref()?;
-        let echoed = self
-            .terminal
-            .try_lock()?
-            .try_command_echo_with_right_prompt(mark, submitted, right_prompt_clock)?;
-        (expected.as_str() == echoed.as_str() || same_prompt_except_clock(expected, &echoed))
+        let echoed = mark
+            .grid
+            .as_ref()?
+            .echo_prompt(submitted, right_prompt_clock)?;
+        (expected.as_str() == echoed || same_prompt_except_clock(expected, echoed))
             .then_some((index, candidate.detection_source))
     }
 
@@ -1992,7 +1988,9 @@ fn is_prompt_trailing_meta(mut meta: &str) -> bool {
                 return false;
             };
             let inside = &group[1..1 + close_offset];
-            if inside.is_empty() || inside.contains(['$', '#', '%', '>', '<', ';', '&']) {
+            if inside.is_empty()
+                || inside.contains(['$', '#', '%', '>', '<', ';', '&', '❯', '➜', 'λ', '›', '»'])
+            {
                 return false;
             }
             meta = group[1 + close_offset + 1..].trim_start();
@@ -2008,17 +2006,26 @@ fn is_prompt_trailing_meta(mut meta: &str) -> bool {
     true
 }
 
-fn is_shell_prompt_path_and_meta(text: &str) -> bool {
+fn shell_prompt_path(text: &str) -> Option<&str> {
     let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return false;
+    if !trimmed.starts_with(['/', '~']) {
+        return None;
     }
-    let (path, meta) = trimmed
-        .split_once(char::is_whitespace)
-        .unwrap_or((trimmed, ""));
-    (path == "~" || path.starts_with("~/") || path.starts_with('/'))
-        && !path.contains(['$', '#', '%', '>', '<', ';', '|', '&'])
-        && is_prompt_trailing_meta(meta)
+    // Spaces belong to the directory unless the entire remaining suffix is
+    // recognized metadata. A second prompt sigil may introduce a draft.
+    let mut path = trimmed;
+    for (at, separator) in trimmed.match_indices(char::is_whitespace) {
+        let rest = &trimmed[at + separator.len()..];
+        if !rest.starts_with(char::is_whitespace) && is_prompt_trailing_meta(rest) {
+            path = trimmed[..at].trim_end();
+            break;
+        }
+    }
+    ((path == "~" || path.starts_with("~/") || path.starts_with('/'))
+        && !path.contains([
+            '$', '#', '%', '>', '<', ';', '|', '&', '❯', '➜', 'λ', '›', '»',
+        ]))
+    .then_some(path)
 }
 
 // Match a shell identity, not a particular shell's theme. Keep this separate
@@ -2042,7 +2049,7 @@ fn ai_prompt_identity(prompt: &str) -> Option<PromptIdentity<'_>> {
             .and_then(|rest| rest.strip_suffix(']'))
             && let Some((host, rest)) = inside.split_once([':', ' ', '\t'])
             && is_valid_prompt_user_host(host)
-            && is_shell_prompt_path_and_meta(rest)
+            && shell_prompt_path(rest).is_some()
         {
             return Some(PromptIdentity::UserHost { host, suffix });
         }
@@ -2058,10 +2065,10 @@ fn ai_prompt_identity(prompt: &str) -> Option<PromptIdentity<'_>> {
         let valid_path = match (rest.trim(), trailing) {
             ("", path) => {
                 let path = path.strip_prefix(':').unwrap_or(path).trim_start();
-                is_shell_prompt_path_and_meta(path)
+                shell_prompt_path(path).is_some()
             }
-            (path, "") => is_shell_prompt_path_and_meta(path),
-            (path, meta) => is_shell_prompt_path_and_meta(path) && is_prompt_trailing_meta(meta),
+            (path, "") => shell_prompt_path(path).is_some(),
+            (path, meta) => shell_prompt_path(path).is_some() && is_prompt_trailing_meta(meta),
         };
         if is_valid_prompt_user_host(host) && valid_path {
             return Some(PromptIdentity::UserHost { host, suffix });
@@ -2087,10 +2094,7 @@ fn path_prompt(prompt: &str) -> Option<(&str, char)> {
         return None;
     }
     let prefix = body.strip_suffix(suffix)?.trim_end();
-    if !is_shell_prompt_path_and_meta(prefix) {
-        return None;
-    }
-    Some((prefix.split_whitespace().next()?, suffix))
+    Some((shell_prompt_path(prefix)?, suffix))
 }
 
 fn cd_prompt_target(command: &str, path: &str) -> Option<Zeroizing<String>> {
@@ -2127,7 +2131,9 @@ fn ai_prompt_matches(
         return suffix == ending
             && (boundary
                 || (path == actual
-                    && (expected == current || same_prompt_except_clock(expected, current)))
+                    && (matches!(suffix, '❯' | '➜' | 'λ')
+                        || expected == current
+                        || same_prompt_except_clock(expected, current)))
                 || (target_path == Some(actual) && path != actual));
     }
     if let Some(identity) = ai_prompt_identity(expected) {
@@ -2641,6 +2647,14 @@ mod ai_prompt_return_tests {
                 "dev@box[15:45:35] ~/repo (main) > ",
             ),
             ("14:05:01 ~> ", "14:05:02 ~> "),
+            ("dev@box:~$ ", "dev@box:/tmp/my dir$ "),
+            (
+                "dev@box ~/old> ",
+                "dev@box ~/my repo git:(main) [14:05:03]> ",
+            ),
+            ("~/my repo (main) ❯ ", "~/my repo (dev*) ❯ "),
+            ("/tmp/a b git:(main) ➜ ", "/tmp/a b git:(feature) 2s ➜ "),
+            ("~/project λ ", "~/project [main] λ "),
             ("(14:05:01) user@host ~> ", "(14:05:02) user@host /var> "),
             (
                 "[02:05:01 PM] user@host ~> ",
@@ -2668,6 +2682,11 @@ mod ai_prompt_return_tests {
             ("14:05:01 ~> ", "cd /tmp", "14:05:03 /tmp> "),
             ("[14:05:01] ~> ", "cd -- /tmp", "[14:05:02] /tmp> "),
             ("[14:05:01] ~> ", "cd src", "[14:05:03] ~/src (main)> "),
+            (
+                "[14:05:01] ~> ",
+                "cd '/tmp/my dir'",
+                "[14:05:02] /tmp/my dir (main)> ",
+            ),
         ] {
             let mut command = tracker(before);
             assert!(!command.returned(&snapshot(after), 2, quiet, false));
@@ -2682,6 +2701,18 @@ mod ai_prompt_return_tests {
                 quiet,
                 false
             ));
+        }
+        let project = tracker("~/my repo (main) ❯ ");
+        for other in [
+            "~/my other (main) ❯ ",
+            "~/my repo (dev*) ➜ ",
+            "~/my repo ❯ echo ❯ ",
+            "~/my repo (password) ❯ ",
+        ] {
+            assert!(
+                !project.returned(&snapshot(other), 2, quiet, false),
+                "{other}"
+            );
         }
         // Custom labels and a menu can have identical syntax. An OSC input
         // boundary must corroborate the custom label, including the cursor.
