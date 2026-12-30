@@ -1,6 +1,78 @@
 use super::*;
 use oxideterm_terminal_engine::screen::cell::LineLength;
-use std::sync::Arc;
+use std::{
+    collections::VecDeque,
+    hash::{BuildHasher, DefaultHasher, Hasher, RandomState},
+    sync::Arc,
+};
+
+// Bound outstanding submissions independently of the scrollback limit.
+const MAX_TYPEAHEAD: usize = 16;
+
+// Compare literal insertions across arbitrary input packet boundaries without
+// retaining a second copy of the command. Whole words leave no byte tail in
+// the hasher. Terminal rows omit trailing spaces, but not internal ones.
+struct LiteralEcho {
+    key: RandomState,
+    state: DefaultHasher,
+    spaces: usize,
+    length: usize,
+}
+
+impl LiteralEcho {
+    fn new() -> Self {
+        let key = RandomState::new();
+        let state = key.build_hasher();
+        Self {
+            key,
+            state,
+            spaces: 0,
+            length: 0,
+        }
+    }
+
+    fn push(&mut self, bytes: &[u8]) {
+        self.length = self.length.saturating_add(bytes.len());
+        if self.length > MAX_COMMAND_TEXT_LENGTH {
+            return;
+        }
+        for &byte in bytes {
+            if byte == b' ' {
+                self.spaces += 1;
+            } else {
+                for _ in 0..std::mem::take(&mut self.spaces) {
+                    self.state.write_u64(u64::from(b' '));
+                }
+                self.state.write_u64(u64::from(byte));
+            }
+        }
+    }
+
+    fn matches(&self, text: &str) -> bool {
+        if self.length > MAX_COMMAND_TEXT_LENGTH || text.len() != self.length - self.spaces {
+            return false;
+        }
+        let mut actual = self.key.build_hasher();
+        for byte in text.bytes() {
+            actual.write_u64(u64::from(byte));
+        }
+        actual.finish() == self.state.finish()
+    }
+}
+
+struct PendingEcho {
+    submitted: Option<u64>,
+    literal: Option<LiteralEcho>,
+}
+
+impl PendingEcho {
+    fn new() -> Self {
+        Self {
+            submitted: None,
+            literal: Some(LiteralEcho::new()),
+        }
+    }
+}
 
 // Capture the empty editor, never the keystrokes. Only a later visible echo
 // on this exact grid can become copyable text.
@@ -9,8 +81,17 @@ pub struct CommandSubmission {
     start: usize,
     line: usize,
     prompt: Zeroizing<String>,
-    submitted: Option<u64>,
-    typed_bytes: Option<usize>,
+    echo: PendingEcho,
+    queued: VecDeque<PendingEcho>,
+    seek_prompt: bool,
+    possible_continuation: bool,
+    right_prompt: Option<RightPrompt>,
+}
+
+struct RightPrompt {
+    column: usize,
+    key: RandomState,
+    tag: u64,
 }
 
 #[derive(Clone)]
@@ -33,29 +114,78 @@ impl CommandSubmission {
             start,
             line,
             prompt,
-            submitted: None,
-            typed_bytes: Some(0),
+            echo: PendingEcho::new(),
+            queued: VecDeque::new(),
+            seek_prompt: false,
+            possible_continuation: false,
+            right_prompt: None,
         }
     }
 
-    // A plain insertion has a predictable echo length. After editing,
-    // completion or history recall only the line editor knows the text.
-    pub fn observe(&mut self, bytes: &[u8]) {
-        if self.submitted() {
-            return;
+    pub(crate) fn with_editor<T: EventListener>(mut self, term: &Term<T>) -> Option<Self> {
+        let cursor = cursor_position(term);
+        let row = &term.grid()[term.grid().cursor.point.line];
+        let end = row.line_length().0;
+        if let Some(offset) = row
+            .iter()
+            .take(end)
+            .skip(cursor.column)
+            .position(|c| !c.c.is_whitespace() && c.c != '\0')
+        {
+            let column = cursor.column + offset;
+            // A padded draft is not proof of a right prompt.
+            if offset < 2 || end < term.columns().saturating_sub(1) {
+                return None;
+            }
+            let right = Zeroizing::new(text_between_positions(
+                term,
+                TerminalCommandPosition { column, ..cursor },
+                TerminalCommandPosition {
+                    column: end,
+                    ..cursor
+                },
+                None,
+            ));
+            let key = RandomState::new();
+            self.right_prompt = Some(RightPrompt {
+                column,
+                tag: key.hash_one(right.as_str()),
+                key,
+            });
         }
+        Some(self)
+    }
+
+    // Typeahead has no editor snapshot of its own. Only an exact echo
+    // following another copy of the original prompt can establish its row.
+    pub fn observe(&mut self, bytes: &[u8]) -> bool {
+        if self.possible_continuation {
+            return false;
+        }
+        if self.submitted() && self.queued.back().is_none_or(|e| e.submitted.is_some()) {
+            if self.queued.len() >= MAX_TYPEAHEAD || bytes.first() == Some(&b' ') {
+                return false;
+            }
+            self.queued.push_back(PendingEcho::new());
+        }
+        let echo = self.queued.back_mut().unwrap_or(&mut self.echo);
         let len = bytes
             .iter()
             .position(|c| matches!(c, b'\r' | b'\n'))
             .unwrap_or(bytes.len());
-        if bytes[..len].iter().any(u8::is_ascii_control) || bytes[..len].ends_with(b" ") {
-            self.typed_bytes = None;
-        } else if let Some(count) = &mut self.typed_bytes {
-            *count = count.saturating_add(len);
+        if bytes[..len].iter().any(u8::is_ascii_control) {
+            // Completion and history recall replace the visible editor text.
+            echo.literal = None;
+        } else if let Some(literal) = &mut echo.literal {
+            literal.push(&bytes[..len]);
         }
         if len < bytes.len() {
-            self.submitted = Some(now_millis());
+            if !matches!(&bytes[len..], b"\r" | b"\n" | b"\r\n") {
+                return false;
+            }
+            echo.submitted = Some(now_millis());
         }
+        true
     }
 
     pub fn covered_by(&self, mark: &TerminalCommandMark) -> bool {
@@ -73,7 +203,7 @@ impl CommandSubmission {
     }
 
     pub fn submitted(&self) -> bool {
-        self.submitted.is_some()
+        self.echo.submitted.is_some()
     }
 
     pub(crate) fn resolve<T: EventListener>(
@@ -81,8 +211,8 @@ impl CommandSubmission {
         term: &Term<T>,
         id: impl FnOnce() -> String,
     ) -> Option<TerminalCommandMark> {
-        let input = pending.as_ref()?;
-        let started_at = input.submitted?;
+        let input = pending.as_mut()?;
+        let started_at = input.echo.submitted?;
         let current = CommandGrid::capture(term);
         let lost = current.evicted.saturating_sub(input.grid.evicted);
         if input.grid.identity != current.identity
@@ -93,10 +223,46 @@ impl CommandSubmission {
             *pending = None;
             return None;
         }
-        let start_line = input.start.saturating_sub(lost);
-        let command_line = input.line - lost;
         let cursor = cursor_position(term);
         let grid = term.primary_grid();
+        if input.seek_prompt {
+            if input.echo.literal.is_none() {
+                *pending = None;
+                return None;
+            }
+            // Visit completed lines only once. Never search arbitrary history
+            // for an unanchored echo or treat an edited line as typeahead.
+            while input.line - lost < cursor.line {
+                let line = input.line - lost;
+                if input.line.saturating_sub(input.start) >= term.screen_lines() {
+                    *pending = None;
+                    return None;
+                }
+                let row = Line(line as i32 - grid.history_size() as i32);
+                if row > grid.topmost_line()
+                    && !reflow::wraps(grid, row - 1)
+                    && Zeroizing::new(text_between_excluding(
+                        term,
+                        TerminalCommandPosition { line, column: 0 },
+                        TerminalCommandPosition {
+                            line,
+                            column: term.columns(),
+                        },
+                        1,
+                        input.prompt.len() + 4,
+                        &[],
+                        None,
+                    ))
+                    .starts_with(input.prompt.as_str())
+                {
+                    input.start = prompt_block_start_line(term, line) + lost;
+                    break;
+                }
+                input.line += 1;
+            }
+        }
+        let start_line = input.start.saturating_sub(lost);
+        let command_line = input.line - lost;
         let mut next = command_line;
         // A delayed echo (including a recalled or tab-completed line) is
         // authoritative only after the line editor has advanced past it.
@@ -110,12 +276,19 @@ impl CommandSubmission {
                 break;
             }
         }
-        let input = pending.take()?;
+        let mut input = pending.take()?;
         let next_row = &grid[Line(next as i32 - grid.history_size() as i32)];
         // A secondary prompt does not confirm execution of the first line.
-        if next_row.cell(oxideterm_terminal_engine::index::Column(0)).c == '>'
+        if next == cursor.line
+            && cursor.column <= 2
+            && next_row.line_length().0 <= 2
+            && next_row.cell(oxideterm_terminal_engine::index::Column(0)).c == '>'
             && next_row.iter().nth(1).is_some_and(|cell| cell.c == ' ')
         {
+            // A split "> ready" is indistinguishable from PS2 until more
+            // output arrives or the user continues the line.
+            input.possible_continuation = true;
+            *pending = Some(input);
             return None;
         }
         let output = TerminalCommandPosition {
@@ -126,6 +299,34 @@ impl CommandSubmission {
         // Exclude terminal padding before applying the byte limit.
         let last = next - 1;
         let row = &grid[Line(last as i32 - grid.history_size() as i32)];
+        let mut end = row.line_length().0;
+        let mut ambiguous_suffix = false;
+        if let Some(suffix) = &input.right_prompt
+            && last == command_line
+            && end > suffix.column
+        {
+            let column = suffix.column;
+            let right = Zeroizing::new(text_between_positions(
+                term,
+                TerminalCommandPosition { line: last, column },
+                TerminalCommandPosition {
+                    line: last,
+                    column: end,
+                },
+                None,
+            ));
+            if row
+                .iter()
+                .skip(column.saturating_sub(2))
+                .take(2)
+                .all(|cell| cell.c.is_whitespace())
+            {
+                ambiguous_suffix = suffix.key.hash_one(right.as_str()) != suffix.tag;
+                end = column;
+            } else {
+                ambiguous_suffix = input.echo.literal.is_none();
+            }
+        }
         let echo = Zeroizing::new(text_between_excluding(
             term,
             TerminalCommandPosition {
@@ -134,7 +335,7 @@ impl CommandSubmission {
             },
             TerminalCommandPosition {
                 line: last,
-                column: row.line_length().0,
+                column: end,
             },
             MAX_COMMAND_TEXT_LENGTH,
             // Keep one complete UTF-8 scalar beyond the copy limit.
@@ -147,13 +348,24 @@ impl CommandSubmission {
             || text.starts_with(char::is_whitespace)
             || text.chars().any(char::is_control)
             || text.ends_with('\\')
-            || (text.len() <= MAX_COMMAND_TEXT_LENGTH
-                && input.typed_bytes.is_some_and(|len| len != text.len()))
+            || input
+                .echo
+                .literal
+                .as_ref()
+                .is_some_and(|literal| !literal.matches(text))
         {
             return None;
         }
-        let command =
-            (text.len() <= MAX_COMMAND_TEXT_LENGTH).then(|| Zeroizing::new(text.to_owned()));
+        let command = (!ambiguous_suffix && text.len() <= MAX_COMMAND_TEXT_LENGTH)
+            .then(|| Zeroizing::new(text.to_owned()));
+        if let Some(following) = input.queued.pop_front() {
+            let mut queued = Self::new(current.clone(), next, next, input.prompt.clone());
+            queued.echo = following;
+            queued.queued = input.queued;
+            queued.seek_prompt = true;
+            queued.right_prompt = input.right_prompt;
+            *pending = Some(queued);
+        }
         let mut mark = TerminalCommandMark {
             command_id: id(),
             command: None,
@@ -206,7 +418,7 @@ impl TerminalCommandMark {
         term: &Term<T>,
         origin: usize,
         boundary: Option<usize>,
-        matches: fn(&str, &str) -> bool,
+        matches: fn(&str, &str, Option<&str>) -> bool,
     ) -> bool {
         let Some(grid) = &mut self.grid else {
             return false;
@@ -239,11 +451,13 @@ impl TerminalCommandMark {
             if cursor.column == 1 && matches!(prompt.as_str(), "$" | "#") {
                 return false;
             }
-            if !grid
-                .inferred
-                .as_ref()
-                .is_some_and(|range| matches(range.prompt.trim_end(), &prompt))
-            {
+            if !grid.inferred.as_ref().is_some_and(|range| {
+                matches(
+                    range.prompt.trim_end(),
+                    &prompt,
+                    range.command.as_ref().map(|c| c.as_str()),
+                )
+            }) {
                 return false;
             }
             // A multi-line editor restores its header before the input row.
@@ -306,7 +520,13 @@ mod tests {
             let command = format!("echo {}中", "a".repeat(bytes - "echo 中".len()));
             session.feed_recording_output(format!("{command}\r\nok\r\n$ ").as_bytes());
             let (_, mark) = session
-                .try_observe_command(&mut Some(input), None, 0, || "recall".into(), |a, b| a == b)
+                .try_observe_command(
+                    &mut Some(input),
+                    None,
+                    0,
+                    || "recall".into(),
+                    |a, b, _| a == b,
+                )
                 .unwrap();
             let mark = mark.unwrap();
             assert_eq!(

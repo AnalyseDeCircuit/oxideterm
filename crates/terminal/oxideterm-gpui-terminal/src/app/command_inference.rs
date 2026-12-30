@@ -37,15 +37,37 @@ pub(super) fn shell_prompt(prompt: &str) -> bool {
         })
 }
 
-fn prompt_returned(expected: &str, current: &str) -> bool {
-    let expected = expected.trim_end();
-    let current = current.trim_end();
-    shell_prompt(current)
-        && (ai_prompt_matches(expected, current, None, false)
-            || (expected.starts_with('➜') && current.starts_with('➜'))
-            || (expected.starts_with(['/', '~'])
-                && current.starts_with(['/', '~'])
-                && expected.chars().last() == current.chars().last()))
+fn prompt_returned(expected: &str, current: &str, command: Option<&str>) -> bool {
+    if !shell_prompt(current) {
+        return false;
+    }
+    let expected = strip_leading_prompt_prefixes(expected.trim_end());
+    let current = strip_leading_prompt_prefixes(current.trim_end());
+    // A trailing pwd reports the directory without changing it. Keep the
+    // stricter single-command contract for AI dispatch and cwd tracking.
+    let cd = command.filter(|text| text.starts_with("cd")).map(|text| {
+        text.rsplit_once(';')
+            .or_else(|| text.rsplit_once("&&"))
+            .filter(|(_, tail)| tail.trim() == "pwd")
+            .map_or(text, |(head, _)| head.trim_end())
+    });
+    if let Some(before) = expected.strip_prefix('➜') {
+        let Some(after) = current.strip_prefix('➜') else {
+            return false;
+        };
+        return before == after
+            || cd
+                .and_then(simple_cd_target)
+                .and_then(|target| resolve_prompt_cd(&target, shell_prompt_path(before)?))
+                .is_some_and(|target| target.as_str() == after.trim());
+    }
+    if ai_prompt_matches(expected, current, None, false) {
+        return true;
+    }
+    // A path and a sigil alone can be ordinary output. Only the submitted
+    // directory change can justify a new unqualified path.
+    cd.and_then(|text| cd_prompt_target(text, expected))
+        .is_some_and(|target| ai_prompt_matches(expected, current, Some(&target), false))
 }
 
 impl TerminalPane {
@@ -97,13 +119,7 @@ impl TerminalPane {
         if !self.inference_allowed(terminal.maintenance_mode()) {
             return;
         }
-        let Some((grid, start, line, Some(prompt))) = terminal.try_command_boundary(true) else {
-            return;
-        };
-        if shell_prompt(&prompt) {
-            self.mark_window.inference.input =
-                Some(CommandSubmission::new(grid, start, line, prompt));
-        }
+        self.mark_window.inference.input = terminal.try_command_submission(shell_prompt);
     }
 
     pub(super) fn observe_inference_input(&mut self, bytes: &[u8], mode: TermMode) {
@@ -116,7 +132,10 @@ impl TerminalPane {
         if !self.inference_allowed(mode) || canceled {
             self.mark_window.inference.input = None;
         } else if let Some(input) = &mut self.mark_window.inference.input {
-            input.observe(bytes);
+            if !input.observe(bytes) {
+                self.retire_inference();
+                self.mark_window.inference.blocked = !ended;
+            }
         } else if ended {
             // A new submission without a recognized prompt (e.g. after
             // printf without a newline) invalidates the previous output end.
@@ -265,6 +284,13 @@ impl TerminalPane {
             }
             self.command_marks.push(mark);
             self.trim_command_marks();
+            // Drain already echoed typeahead even when no more PTY bytes arrive.
+            self.mark_window.inference.retry = self
+                .mark_window
+                .inference
+                .input
+                .as_ref()
+                .is_some_and(CommandSubmission::submitted);
         } else if !closed {
             return false;
         }

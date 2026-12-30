@@ -21,6 +21,7 @@ struct FoldScroll {
     anchor: usize,
     row: usize,
     clear_selection: bool,
+    search: bool,
 }
 
 struct ExpandFoldHighlight {
@@ -284,10 +285,9 @@ impl TerminalPane {
                                 window.prevent_default();
                                 cx.stop_propagation();
                                 window.focus(&this.focus_handle, cx);
-                                // Nested blocks share the gutter. Resolve the same physical
-                                // row as selection, regardless of which rail received the click.
+                                // A nested command without output has no rail of its own.
                                 let line = this.absolute_line_for_position(event.position);
-                                if let Some(id) = this.command_mark_id_at_absolute_line(line) {
+                                if let Some(id) = this.fold_target_at_line(line) {
                                     this.toggle_command_fold(&id, cx);
                                 }
                             }),
@@ -299,7 +299,18 @@ impl TerminalPane {
             .collect()
     }
 
-    fn command_grid_pending(&self) -> bool {
+    fn fold_target_at_line(&self, line: usize) -> Option<String> {
+        self.marks_overlapping(line..line.saturating_add(1))
+            .rev()
+            .find(|mark| {
+                self.command_header_visible(mark)
+                    && line <= self.selectable_command_mark_end_line(mark)
+                    && self.foldable_output(mark).is_some()
+            })
+            .map(|mark| mark.command_id.clone())
+    }
+
+    pub(super) fn command_grid_pending(&self) -> bool {
         self.command_reflow_pending
             || self.mark_window.inference.reflow
             || self.last_pty_resize.is_some_and(|(cols, rows, _, _)| {
@@ -518,6 +529,16 @@ impl TerminalPane {
     }
 
     pub(super) fn request_fold_scroll(&mut self, anchor: usize, row: usize, clear_selection: bool) {
+        self.queue_fold_scroll(anchor, row, clear_selection, false);
+    }
+
+    fn queue_fold_scroll(
+        &mut self,
+        anchor: usize,
+        row: usize,
+        clear_selection: bool,
+        search: bool,
+    ) {
         let clear_selection = clear_selection
             || self
                 .command_folding
@@ -528,8 +549,27 @@ impl TerminalPane {
             anchor,
             row,
             clear_selection,
+            search,
         });
         self.refresh_command_folding();
+    }
+
+    pub(super) fn request_fold_search(&mut self, found: &TerminalSearchMatch) {
+        let line = (self.snapshot.scrollback_lines as i64 + i64::from(found.line)).max(0) as usize;
+        self.expand_folds_for_search(found);
+        self.queue_fold_scroll(line, (self.snapshot.rows / 3).max(1), false, true);
+    }
+
+    pub(super) fn cancel_search_reveal(&mut self) {
+        self.pending_search_reveal = None;
+        if self
+            .command_folding
+            .pending
+            .as_ref()
+            .is_some_and(|request| request.search)
+        {
+            self.command_folding.pending = None;
+        }
     }
 
     pub(super) fn refresh_command_folding(&mut self) {
@@ -541,7 +581,16 @@ impl TerminalPane {
             && !self.long_line_view_enabled()
             && command_mark_ui_available(true, self.render_mode);
         if self.command_folding.deferred {
-            self.command_folding.pending = None;
+            if self
+                .command_folding
+                .pending
+                .take()
+                .is_some_and(|request| request.search)
+                && self.pending_search_reveal.is_none()
+            {
+                self.pending_search_reveal = Some(SearchReveal::Selected);
+            }
+            self.cancel_deferred_selection();
             return;
         }
         let mut previous = self.refresh_fold_index();
@@ -593,12 +642,24 @@ impl TerminalPane {
                     self.command_folding.valid_line_counts = 0..0;
                 }
                 self.command_folding.deferred = true;
+                self.cancel_deferred_selection();
             } else {
                 self.command_folding.ranges.clear();
                 self.command_folding.valid_line_counts = 0..0;
                 self.mapping_changed();
             }
             self.snapshot_dirty = true;
+        }
+    }
+
+    pub(super) fn cancel_deferred_selection(&mut self) {
+        if matches!(
+            self.left_mouse_gesture,
+            Some(LeftMouseGesture::LocalSelection)
+        ) {
+            self.left_mouse_gesture = None;
+            self.selecting = false;
+            self.selection_autoscroll_position = None;
         }
     }
 
@@ -1442,7 +1503,19 @@ pub(super) mod tests {
             running_mark.end_line = None;
 
             pane.command_marks.push(long_mark.clone());
+            let mut nested = foldable_mark("no-output");
+            nested.start_line = 40;
+            nested.command_line = 40;
+            nested.end_line = Some(40);
+            nested.output_start = Some(TerminalCommandPosition {
+                line: 41,
+                column: 0,
+            });
+            nested.output_end = nested.output_start;
+            pane.command_marks.push(nested);
             pane.command_marks.push(running_mark.clone());
+            assert_eq!(pane.command_at_line(40), Some("no-output"));
+            assert_eq!(pane.fold_target_at_line(40).as_deref(), Some("cmd-long"));
 
             // Mid-output viewport (header off-screen above): full visible rail is clickable.
             assert_eq!(

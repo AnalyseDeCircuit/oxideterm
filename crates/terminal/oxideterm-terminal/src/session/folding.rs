@@ -52,6 +52,32 @@ impl TerminalSession {
         usize,
         Option<zeroize::Zeroizing<String>>,
     )> {
+        self.command_boundary(capture_prompt, |grid, start, line, prompt, _| {
+            Some((grid, start, line, prompt))
+        })
+    }
+
+    pub fn try_command_submission(
+        &self,
+        is_prompt: fn(&str) -> bool,
+    ) -> Option<crate::CommandSubmission> {
+        self.command_boundary(true, |grid, start, line, prompt, term| {
+            let prompt = prompt.filter(|text| is_prompt(text))?;
+            crate::CommandSubmission::new(grid, start, line, prompt).with_editor(term)
+        })
+    }
+
+    fn command_boundary<R>(
+        &self,
+        capture_prompt: bool,
+        read: impl Fn(
+            crate::CommandGrid,
+            usize,
+            usize,
+            Option<zeroize::Zeroizing<String>>,
+            &Term<LocalEventListener>,
+        ) -> Option<R>,
+    ) -> Option<R> {
         let mut result = None;
         self.backend
             .try_fold_access(FoldAccess(&mut |term, _, _, _| {
@@ -89,12 +115,13 @@ impl TerminalSession {
                     }
                     text
                 });
-                result = Some((
+                result = read(
                     crate::CommandGrid::capture(term),
                     start,
                     cursor.line,
                     prompt,
-                ));
+                    term,
+                );
             }))?;
         result
     }
@@ -145,7 +172,7 @@ impl TerminalSession {
         open: Option<&mut TerminalCommandMark>,
         origin: usize,
         id: fn() -> String,
-        matches: fn(&str, &str) -> bool,
+        matches: fn(&str, &str, Option<&str>) -> bool,
     ) -> Option<(bool, Option<TerminalCommandMark>)> {
         let mut update = (false, None);
         let mut open = open;
@@ -171,6 +198,11 @@ impl TerminalSession {
                         return;
                     }
                 }
+                // While typeahead is unresolved, the cursor may already be
+                // at a later prompt. Only a verified next echo can split it.
+                if pending.is_some() && update.1.is_none() {
+                    return;
+                }
                 if let Some(mark) = open.as_deref_mut() {
                     update.0 = mark.finish_inferred(
                         term,
@@ -179,7 +211,9 @@ impl TerminalSession {
                         matches,
                     );
                 }
-                if let Some(mark) = &mut update.1 {
+                if pending.is_none()
+                    && let Some(mark) = &mut update.1
+                {
                     mark.finish_inferred(term, 0, None, matches);
                 }
             }))?;

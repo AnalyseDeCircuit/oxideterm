@@ -187,7 +187,12 @@ pub(crate) fn reflow_inferred<T: EventListener>(
         let Some(command) = resolve(&lines, anchors.command) else {
             return false;
         };
-        if grid.identity != stamp.identity || mark.command_line_clipped {
+        // Logical heads survive a partial erase. Resize discards the old
+        // prefix coordinates, so a newer clear stamp cannot certify them.
+        if grid.identity != stamp.identity
+            || grid.cleared != stamp.cleared
+            || mark.command_line_clipped
+        {
             return false;
         }
         *grid = CommandGrid {

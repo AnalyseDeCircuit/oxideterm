@@ -701,7 +701,7 @@ pub struct TerminalPane {
     search_task: Option<gpui::Task<()>>,
     selected_search_match: Option<usize>,
     search_navigation_needs_viewport_anchor: bool,
-    pending_search_reveal: bool,
+    pending_search_reveal: Option<SearchReveal>,
     hovered_link: Option<TerminalLinkRange>,
     hovered_privacy_cell: Option<(usize, usize)>,
     timestamp_hover: Option<TerminalTextHover>,
@@ -956,6 +956,12 @@ pub use oxideterm_gpui_terminal_view::timestamps::{
 use oxideterm_gpui_terminal_view::timestamps::{
     record_timestampable_rows, trim_row_timestamp_history,
 };
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SearchReveal {
+    Nearest,
+    Selected,
+}
 
 #[derive(Clone)]
 struct TerminalSearchCache {
@@ -1837,7 +1843,7 @@ impl TerminalPane {
             search_task: None,
             selected_search_match: None,
             search_navigation_needs_viewport_anchor: false,
-            pending_search_reveal: false,
+            pending_search_reveal: None,
             hovered_link: None,
             hovered_privacy_cell: None,
             timestamp_hover: None,
@@ -4080,6 +4086,7 @@ impl TerminalPane {
         cx: &mut Context<Self>,
     ) -> TerminalSearchStatus {
         self.cancel_search_refresh();
+        self.cancel_search_reveal();
         self.search_options = options;
         let compiled = query
             .as_deref()
@@ -4089,7 +4096,7 @@ impl TerminalPane {
         self.search_pattern = compiled.and_then(Result::ok).map(Arc::new);
         self.search_query = query;
         self.selected_search_match = selected_match.or(Some(0));
-        self.pending_search_reveal = true;
+        self.pending_search_reveal = Some(SearchReveal::Nearest);
         self.search_navigation_needs_viewport_anchor = false;
         self.schedule_search_refresh(cx);
         cx.notify();
@@ -4155,7 +4162,7 @@ impl TerminalPane {
         let Some(query) = self.search_query.as_ref().filter(|query| !query.is_empty()) else {
             self.search_cache = None;
             self.selected_search_match = None;
-            self.pending_search_reveal = false;
+            self.pending_search_reveal = None;
             return;
         };
         if !self.is_presented() {
@@ -4218,7 +4225,7 @@ impl TerminalPane {
                     elapsed.as_micros().min(u128::from(u64::MAX)) as u64;
                 this.selected_search_match = if matches.is_empty() {
                     None
-                } else if this.pending_search_reveal {
+                } else if this.pending_search_reveal == Some(SearchReveal::Nearest) {
                     let snapshot = this.terminal.lock().snapshot_consuming_damage();
                     this.snapshot = this.stamp_snapshot(snapshot);
                     this.nearest_search_match(&matches)
@@ -4229,7 +4236,7 @@ impl TerminalPane {
                 };
                 // Refreshing highlights must not override a user's viewport. Only a new
                 // query requests a reveal, and manual scrolling cancels that request.
-                if std::mem::take(&mut this.pending_search_reveal) {
+                if this.pending_search_reveal.take().is_some() {
                     this.scroll_to_selected_search_match(cx);
                 }
                 cx.emit(TerminalPaneEvent::SearchStatusChanged);
@@ -7213,6 +7220,7 @@ impl TerminalPane {
                 }
                 // Keep collapse identities while the parser publishes rebased boundaries.
                 self.command_reflow_pending = true;
+                self.cancel_deferred_selection();
             }
         }
         let Some((snapshot, selection, mode)) = next else {

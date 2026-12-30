@@ -22,9 +22,9 @@ use zeroize::Zeroizing;
 use super::{
     FreeTypeDragAction, FreeTypeDragState, HorizontalScrollbarDrag, HorizontalScrollbarGeometry,
     LeftMouseGesture, PendingTerminalEditorClipboard, ScrollbarDrag, ScrollbarGeometry,
-    SelectionHighlightCache, SmoothScrollAnimation, TerminalContextAction, TerminalContextMenu,
-    TerminalKeybindings, TerminalPane, TerminalPaneEvent, TerminalShortcut, TmuxSeparatorDirection,
-    TmuxSeparatorDrag,
+    SearchReveal, SelectionHighlightCache, SmoothScrollAnimation, TerminalContextAction,
+    TerminalContextMenu, TerminalKeybindings, TerminalPane, TerminalPaneEvent, TerminalShortcut,
+    TmuxSeparatorDirection, TmuxSeparatorDrag,
 };
 use crate::command_facts::TerminalAutosuggestInputState;
 use crate::terminal_ui::*;
@@ -286,7 +286,7 @@ impl TerminalPane {
         }
 
         if key == "end" && modifiers.platform {
-            self.pending_search_reveal = false;
+            self.cancel_search_reveal();
             self.search_navigation_needs_viewport_anchor = true;
             let snapshot = {
                 let mut terminal = self.terminal.lock();
@@ -300,7 +300,7 @@ impl TerminalPane {
         }
 
         if key == "home" && modifiers.platform {
-            self.pending_search_reveal = false;
+            self.cancel_search_reveal();
             self.search_navigation_needs_viewport_anchor = true;
             let snapshot = {
                 let mut terminal = self.terminal.lock();
@@ -843,7 +843,7 @@ impl TerminalPane {
         let Some(scroll_delta) = self.determine_scroll_delta(event, scroll_multiplier) else {
             return;
         };
-        self.pending_search_reveal = false;
+        self.cancel_search_reveal();
         self.search_navigation_needs_viewport_anchor = true;
 
         if report_mouse {
@@ -1926,7 +1926,7 @@ impl TerminalPane {
             return;
         };
 
-        self.pending_search_reveal = false;
+        self.cancel_search_reveal();
         self.search_navigation_needs_viewport_anchor = true;
 
         let available = (geometry.track_height - geometry.height).max(px(1.0));
@@ -2086,7 +2086,7 @@ impl TerminalPane {
 
         if let Some(view) = self.logical_viewport() {
             let previous = view.physical_top_line;
-            self.pending_search_reveal = false;
+            self.cancel_search_reveal();
             self.search_navigation_needs_viewport_anchor = true;
             self.move_logical_rows(-delta_rows);
             if self
@@ -2110,7 +2110,7 @@ impl TerminalPane {
             return;
         }
 
-        self.pending_search_reveal = false;
+        self.cancel_search_reveal();
         self.search_navigation_needs_viewport_anchor = true;
 
         self.clear_smooth_scroll_remainder();
@@ -2137,7 +2137,7 @@ impl TerminalPane {
 
     fn apply_scroll_action(&mut self, action: TerminalScrollAction, cx: &mut Context<Self>) {
         self.show_scrollbar(cx);
-        self.pending_search_reveal = false;
+        self.cancel_search_reveal();
         self.search_navigation_needs_viewport_anchor = true;
         if self.long_line_view_active() {
             self.clear_smooth_scroll_remainder();
@@ -2191,7 +2191,7 @@ impl TerminalPane {
     }
 
     pub(super) fn select_next_search_match(&mut self, forward: bool, cx: &mut Context<Self>) {
-        self.pending_search_reveal = false;
+        self.cancel_search_reveal();
         let matches = self.current_search_matches();
         if matches.is_empty() {
             self.selected_search_match = None;
@@ -2272,14 +2272,17 @@ impl TerminalPane {
             cx.notify();
             return;
         }
-        let line =
-            (self.snapshot.scrollback_lines as i64 + i64::from(search_match.line)).max(0) as usize;
-        if self.folding_active() {
-            self.expand_folds_for_search(search_match);
+        if self.command_grid_pending() || self.command_folding.deferred {
+            // A physical line from the retained frame cannot be replayed after reflow.
+            self.pending_search_reveal = Some(SearchReveal::Selected);
+            cx.notify();
+        } else if self.folding_active() {
             self.clear_smooth_scroll_remainder();
-            self.request_fold_scroll(line, (self.snapshot.rows / 3).max(1), false);
+            self.request_fold_search(search_match);
             cx.notify();
         } else {
+            let line = (self.snapshot.scrollback_lines as i64 + i64::from(search_match.line)).max(0)
+                as usize;
             self.scroll_to_absolute_line(line, cx);
         }
     }
@@ -2462,6 +2465,11 @@ impl TerminalPane {
                 self.send_protocol_bytes(&report, cx);
             }
         } else if self.selection_allowed(event.modifiers.shift) {
+            if self.command_folding.deferred
+                || (self.folding_active() && self.command_grid_pending())
+            {
+                return;
+            }
             if event.button == MouseButton::Left {
                 self.left_mouse_gesture = Some(LeftMouseGesture::LocalSelection);
             }
@@ -2863,6 +2871,7 @@ impl TerminalPane {
                 Some(LeftMouseGesture::LocalSelection) => None,
                 None => {
                     if !outside
+                        && !self.command_folding.deferred
                         && !self.command_gutter_contains(event.position)
                         && !self.selection_allowed(event.modifiers.shift)
                     {
@@ -3284,7 +3293,8 @@ impl TerminalPane {
         let bounds = self.bounds.filter(|bounds| bounds.contains(&position))?;
         // Line numbers and timestamps are outside the highlight. The fold
         // control still belongs to the command it operates on.
-        if f32::from(position.x - bounds.origin.x) < self.terminal_content_padding_x()
+        if f32::from(position.x - bounds.origin.x)
+            < self.terminal_content_padding_x() - f32::from(self.pinned_horizontal_offset())
             && !self.command_gutter_contains(position)
         {
             return None;
@@ -4767,6 +4777,19 @@ mod tests {
                 pane.refresh_command_folding();
                 check_frame(pane, previous);
                 assert_eq!(pane.command_fold_state(&id), None);
+                pane.handle_mouse_down(
+                    &MouseDownEvent {
+                        button: MouseButton::Left,
+                        position: point(
+                            px(pane.terminal_content_padding_x() + 3.),
+                            px(TERMINAL_CONTENT_PADDING) + pane.metrics.line_height * 1.5,
+                        ),
+                        click_count: 2,
+                        ..Default::default()
+                    },
+                    cx,
+                );
+                assert_eq!(pane.terminal.lock().selection(), None);
                 pane.tick(cx);
                 if rows == 5 {
                     // The folded viewport needs history above the raw five rows.
@@ -4930,6 +4953,78 @@ mod tests {
     }
 
     #[gpui::test]
+    fn command_inference_splits_ssh_typeahead_and_waits_for_the_actual_prompt(
+        cx: &mut TestAppContext,
+    ) {
+        let (_, cx) = cx.add_window_view(|_, _| TerminalScrollTestRoot);
+        let pane =
+            cx.update(|window, cx| cx.new(|cx| ssh_history_pane(Default::default(), window, cx)));
+        pane.update(cx, |pane, cx| {
+            command_frame(pane, b"~/repo $ ", cx);
+            pane.send_user_protocol_bytes(b"pwd\r", cx);
+            pane.send_user_protocol_bytes(b"run\r", cx);
+            command_frame(pane, b"pwd\r\n/repo\r\n~/repo $ run\r\n> ", cx);
+            command_frame(pane, b"ready\r\n/tmp/report $ ", cx);
+            assert_eq!(pane.command_marks.len(), 2);
+            assert_eq!(pane.command_marks[1].copyable_command(), Some("run"));
+            assert!(!pane.command_marks[1].can_copy_output());
+            command_frame(pane, b"\r\ndone\r\n~/repo $ ", cx);
+            let terminal = pane.terminal.lock();
+            assert_eq!(
+                terminal
+                    .try_command_output(&pane.command_marks[0], None)
+                    .as_deref(),
+                Some("/repo")
+            );
+            assert_eq!(
+                terminal
+                    .try_command_output(&pane.command_marks[1], None)
+                    .as_deref(),
+                Some("> ready\n/tmp/report $\ndone")
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn command_inference_excludes_a_right_clock_and_checks_prefixed_cd(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| TerminalScrollTestRoot);
+        let pane =
+            cx.update(|window, cx| cx.new(|cx| ssh_history_pane(Default::default(), window, cx)));
+        pane.update(cx, |pane, cx| {
+            command_frame(pane, b"(.v) ~$ \x1b[20G12:34\x1b[9G", cx);
+            pane.send_user_protocol_bytes(b"\x1b[A\r", cx);
+            command_frame(pane, b"cd /; pwd\x1b[20G12:34\r\nmoved\r\n(.v) /$ ", cx);
+            let mark = &pane.command_marks[0];
+            assert_eq!(mark.copyable_command(), Some("cd /; pwd"));
+            assert_eq!(
+                pane.terminal
+                    .lock()
+                    .try_command_output(mark, None)
+                    .as_deref(),
+                Some("moved")
+            );
+
+            command_frame(pane, b"\x1b[20G12:34\x1b[9G", cx);
+            pane.send_user_protocol_bytes(b"pwd\r", cx);
+            command_frame(pane, b"pwd\x1b[20G12:35\r\n/\r\n(.v) /$ ", cx);
+            assert_eq!(pane.command_marks[1].copyable_command(), None);
+
+            // ED0 erases only a suffix of the last output row, retaining its logical head.
+            command_frame(pane, b"\x1b[2;3H\x1b[Jnew", cx);
+            pane.terminal
+                .lock()
+                .resize_with_cell_size(30, 8, 8, 16)
+                .unwrap();
+            command_frame(pane, b"", cx);
+            assert!(
+                pane.command_marks
+                    .iter()
+                    .all(|mark| !mark.can_copy_output())
+            );
+        });
+    }
+
+    #[gpui::test]
     fn command_inference_waits_for_ssh_echo_and_adopts_late_protocol_once(cx: &mut TestAppContext) {
         let (_, cx) = cx.add_window_view(|_, _| TerminalScrollTestRoot);
         let pane = cx.update(|window, cx| {
@@ -5071,6 +5166,9 @@ mod tests {
             command_frame(pane, b"\r\n$ ", cx);
             pane.send_user_protocol_bytes(b"unechoed\r", cx);
             command_frame(pane, b"unrelated output\r\n$ ", cx);
+            pane.send_user_protocol_bytes(b"echo ", cx);
+            pane.send_user_protocol_bytes(b"yes\r", cx);
+            command_frame(pane, b"echo bad\r\n$ ", cx);
             pane.send_user_protocol_bytes(b" ", cx);
             command_frame(pane, b" ", cx);
             pane.send_user_protocol_bytes(b"private\r", cx);
@@ -8402,6 +8500,16 @@ mod tests {
         cx.simulate_click(row(6.), Default::default());
         pane.read_with(cx, |pane, _| {
             assert_eq!(pane.selected_command_mark_id, None)
+        });
+        pane.update(cx, |pane, _| {
+            let shift = px(pane.timestamp_gutter_width());
+            pane.horizontal_scroll_offset_px = shift;
+            let mut text = row(1.);
+            text.x = pane.content_origin().x + px(pane.terminal_content_padding_x() + 1.) - shift;
+            assert_eq!(
+                pane.command_at_position(text),
+                Some(pane.command_marks[0].command_id.as_str())
+            );
         });
     }
 

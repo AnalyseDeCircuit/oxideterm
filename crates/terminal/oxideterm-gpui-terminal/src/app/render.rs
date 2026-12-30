@@ -512,6 +512,15 @@ impl Render for TerminalPane {
             }
         }
         self.refresh_command_folding();
+        if self.pending_search_reveal == Some(super::SearchReveal::Selected)
+            && !self.command_folding.deferred
+            && !self.command_grid_pending()
+            && self.search_task.is_none()
+            && self.search_cache.is_some()
+        {
+            self.pending_search_reveal = None;
+            self.scroll_to_selected_search_match(cx);
+        }
         self.refresh_long_line_view();
         let now = Instant::now();
         let _ = self.advance_smooth_scroll_animation(now);
