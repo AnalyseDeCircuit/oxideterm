@@ -865,6 +865,17 @@ mod tests {
             TerminalSessionBackend::command_output_text(&session, &running),
             format!("{expected}\n{wrapped}\ntests/test_a.py ......")
         );
+        let snapshot = TerminalSessionBackend::snapshot(&session);
+        let cursor = snapshot.scrollback_lines + snapshot.cursor_row;
+        let prompt = running.echo_prompt_prefix("$ seq 450");
+        assert_eq!(
+            running.provisional_snapshot_end(&snapshot, 0, prompt),
+            cursor - 1
+        );
+        assert_eq!(
+            running.provisional_snapshot_end(&snapshot, 0, Some("# ")),
+            cursor + 1
+        );
 
         // Only the repeated header belongs to this two-line prompt. Both the
         // viewport and the live grid must keep the similar-looking last result.
@@ -878,7 +889,10 @@ mod tests {
         running.start_line = cursor - 4;
         running.command_line = cursor - 3;
         running.command = Some("check".into());
-        assert_eq!(running.provisional_snapshot_end(&snapshot, 0), cursor - 1);
+        assert_eq!(
+            running.provisional_snapshot_end(&snapshot, 0, None),
+            cursor - 1
+        );
         assert_eq!(
             TerminalSessionBackend::command_output_text(&session, &running),
             "tests/test_b.py ......"

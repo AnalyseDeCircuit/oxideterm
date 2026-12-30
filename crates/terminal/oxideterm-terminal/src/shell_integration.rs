@@ -1483,6 +1483,7 @@ pub(crate) fn provisional_output_end<T: EventListener>(
     let history = term.grid().history_size() as i32;
     mark.provisional_end(
         cursor_position(term).line,
+        None,
         |line| {
             term.grid()[Line(line as i32 - history)]
                 .cell(oxideterm_terminal_engine::index::Column(term.columns() - 1))
@@ -1500,6 +1501,7 @@ impl TerminalCommandMark {
         &self,
         snapshot: &crate::TerminalSnapshot,
         origin: usize,
+        submitted_prompt: Option<&str>,
     ) -> usize {
         let top = snapshot
             .scrollback_lines
@@ -1508,6 +1510,7 @@ impl TerminalCommandMark {
         let row = |line: usize| snapshot.lines.get(line.checked_sub(top)?);
         self.provisional_end(
             top + snapshot.cursor_row,
+            submitted_prompt,
             |line| row(line).is_some_and(|row| row.wrapped),
             |line| {
                 let mut text = String::new();
@@ -1525,6 +1528,7 @@ impl TerminalCommandMark {
     fn provisional_end(
         &self,
         cursor: usize,
+        submitted_prompt: Option<&str>,
         wrapped: impl Fn(usize) -> bool,
         text_at: impl Fn(usize) -> Option<String>,
     ) -> usize {
@@ -1548,20 +1552,12 @@ impl TerminalCommandMark {
         if self.command_line_clipped {
             return cursor + 1;
         }
-        let Some(echo) = text_at(self.command_line).map(Zeroizing::new) else {
-            return cursor + 1;
+        let echo = text_at(self.command_line).map(Zeroizing::new);
+        let prefix = match echo.as_deref() {
+            Some(echo) => self.echo_prompt_prefix(echo),
+            // The grid can still retain the input row after it leaves the viewport.
+            None => submitted_prompt,
         };
-        // Without a reliable command suffix, require a prompt token with its
-        // original separator so "$42" is not mistaken for "$ " plus input.
-        let prefix = self
-            .command
-            .as_deref()
-            .and_then(|command| echo.strip_suffix(command))
-            .or_else(|| {
-                echo.split_inclusive(' ')
-                    .next()
-                    .filter(|token| token.ends_with(' ') && is_likely_prompt_input_line(token))
-            });
         if !prefix.is_some_and(|prefix| {
             !prefix.trim().is_empty()
                 && (text.starts_with(prefix) || text.as_str() == prefix.trim_end())
@@ -1585,6 +1581,19 @@ impl TerminalCommandMark {
             }
         }
         header
+    }
+
+    // Without a reliable command suffix, require a prompt token with its
+    // original separator so "$42" is not mistaken for "$ " plus input.
+    pub fn echo_prompt_prefix<'a>(&self, echo: &'a str) -> Option<&'a str> {
+        self.command
+            .as_deref()
+            .and_then(|command| echo.trim_end().strip_suffix(command))
+            .or_else(|| {
+                echo.split_inclusive(' ')
+                    .next()
+                    .filter(|token| token.ends_with(' ') && is_likely_prompt_input_line(token))
+            })
     }
 }
 

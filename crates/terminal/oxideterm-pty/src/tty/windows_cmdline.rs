@@ -59,6 +59,25 @@ fn cmd_parses_arguments(program: &str) -> bool {
         || BUILTINS.iter().any(|name| program.eq_ignore_ascii_case(name))
 }
 
+fn push_cmd_external_arg(cmd: &mut String, arg: &str) {
+    if !arg.contains('"') {
+        push_crt_arg(cmd, arg, arg.contains(['&', '|', '<', '>', '(', ')', '^']));
+        return;
+    }
+
+    // The child needs CRT quoting, but cmd.exe consumes the command first.
+    // Escape every quote (including the outer pair) for cmd so it never
+    // toggles quote state. Protect operators and literal carets in that layer.
+    let mut encoded = zeroize::Zeroizing::new(String::with_capacity(arg.len() * 2 + 2));
+    push_crt_arg(&mut encoded, arg, true);
+    for ch in encoded.chars() {
+        if matches!(ch, '"' | '^' | '&' | '|' | '<' | '>' | '(' | ')') {
+            cmd.push('^');
+        }
+        cmd.push(ch);
+    }
+}
+
 fn push_cmd_command(cmd: &mut String, args: &[String]) {
     if let [command] = args {
         // A single payload is already cmd.exe syntax, not a CRT argument.
@@ -73,10 +92,11 @@ fn push_cmd_command(cmd: &mut String, args: &[String]) {
     let external = args.first().is_some_and(|program| !cmd_parses_arguments(program));
     for (index, arg) in args.iter().enumerate() {
         cmd.push(' ');
-        let metachar = arg.contains(['&', '|', '<', '>', '(', ')', '^']);
         if external && index != 0 {
-            push_crt_arg(cmd, arg, metachar);
-        } else if arg.is_empty() || (!arg.contains('"') && (metachar || arg.contains([' ', '\t']))) {
+            push_cmd_external_arg(cmd, arg);
+        } else if arg.is_empty()
+            || (!arg.contains('"') && arg.contains([' ', '\t', '&', '|', '<', '>', '(', ')', '^']))
+        {
             cmd.push('"');
             cmd.push_str(arg);
             cmd.push('"');
@@ -198,5 +218,22 @@ mod test {
             );
             assert_eq!(cmdline(&shell, true), expected);
         }
+
+        let json = Shell::new(
+            "cmd.exe".into(),
+            vec![
+                "/d".into(), "/s".into(), "/c".into(), "tool.exe".into(),
+                r#"{"a":"x&y"}"#.into(), "NEXT".into(),
+            ],
+        );
+        assert_eq!(
+            cmdline(&json, true),
+            r#"cmd.exe /d /s /c tool.exe ^"{\^"a\^":\^"x^&y\^"}^" NEXT"#,
+        );
+        let odd = Shell::new(
+            "cmd".into(),
+            vec!["/k".into(), "tool.exe".into(), "a\"b".into(), "x&y".into()],
+        );
+        assert_eq!(cmdline(&odd, true), r#"cmd /k tool.exe ^"a\^"b^" "x&y""#);
     }
 }

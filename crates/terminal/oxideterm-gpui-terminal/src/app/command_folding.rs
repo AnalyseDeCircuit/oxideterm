@@ -352,6 +352,17 @@ impl TerminalPane {
     }
 
     pub(super) fn command_marks_changed(&mut self) {
+        if let Some((id, _)) = &self.mark_window.provisional_prompt {
+            let latest = self.command_marks.iter().rfind(|mark| !mark.is_bookmark());
+            if latest.is_none_or(|mark| {
+                mark.command_id != *id
+                    || mark.is_closed
+                    || mark.stale
+                    || mark.output_start.is_some()
+            }) {
+                self.mark_window.provisional_prompt = None;
+            }
+        }
         self.mark_window.index.take();
         self.command_marks_render_cache_dirty = true;
         self.command_folding.valid_line_counts = 0..0;

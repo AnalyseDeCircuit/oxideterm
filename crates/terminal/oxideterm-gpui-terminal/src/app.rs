@@ -9294,9 +9294,21 @@ mod tests {
                 pane.ai_command_input_pending(),
                 "quiet progress output must not free input"
             );
+            // The command echo is now outside the four-row viewport. A draft
+            // belongs to the prompt, not to the open mark's selectable range.
             pane.terminal
                 .lock()
-                .feed_recording_output(b"\r\ninner@host:~$");
+                .feed_recording_output(b"\r\none\r\ntwo\r\nthree\r\ninner@host:~$ draft");
+            pane.tick(cx);
+            let snapshot = pane.terminal.lock().snapshot();
+            pane.snapshot = pane.stamp_snapshot(snapshot);
+            let mark = pane.mark_by_id(&id).unwrap();
+            let cursor = pane.absolute_cursor_line();
+            assert!(mark.command_line < pane.snapshot.scrollback_lines);
+            assert_eq!(pane.selectable_command_mark_end_line(mark), cursor - 1);
+            pane.terminal
+                .lock()
+                .feed_recording_output(b"\r\x1b[2Kinner@host:~$");
             pane.tick(cx);
             // Recording injection bypasses the live PTY drain's activity clock.
             pane.last_terminal_activity = Instant::now();
