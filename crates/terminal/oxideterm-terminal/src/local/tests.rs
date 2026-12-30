@@ -56,6 +56,67 @@ mod tests {
     }
 
     #[cfg(unix)]
+    async fn wait_for_pty_text(session: &LocalPtySession, expected: &str) {
+        let activity = session.event_rx.activity_receiver();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let text = session
+                    .snapshot()
+                    .lines
+                    .iter()
+                    .flat_map(|row| row.cells.iter().map(|cell| cell.ch))
+                    .collect::<String>();
+                if text.contains(expected) {
+                    break;
+                }
+                assert!(activity.notified().await);
+            }
+        })
+        .await
+        .expect("PTY fixture did not reach its readiness marker");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_encoding_change_finishes_utf8_before_a_quiet_gbk_tail() {
+        let config = crate::LocalPtyConfig {
+            shell: Some(crate::ShellInfo::new("test-sh", "Test", "/bin/sh").with_args(vec![
+                "-c".into(),
+                r#"stty -echo; printf READY; read -r a; printf X; read -r b; printf '\326\320'; read -r stay"#.into(),
+            ])),
+            load_profile: false,
+            ..Default::default()
+        };
+        let mut session = LocalPtySession::spawn_with_config_graphics_and_encoding(
+            80,
+            6,
+            config,
+            Default::default(),
+            TerminalEncoding::Utf8,
+            100,
+        )
+        .unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(wait_for_pty_text(&session, "READY"));
+        // Emit the marker and unfinished scalar in one parser turn, independent
+        // of how the kernel splits PTY reads.
+        session.set_output_processor(Some(std::sync::Arc::new(|bytes| {
+            if bytes == b"X" {
+                b"OLD\xe4".to_vec()
+            } else {
+                bytes.to_vec()
+            }
+        })));
+        session.write_input(b"\n").unwrap();
+        runtime.block_on(wait_for_pty_text(&session, "OLD"));
+        session.set_encoding(TerminalEncoding::Gbk);
+        session.write_input(b"\n").unwrap();
+        // D6 D0 is complete GBK. No newline or EOF may be needed to show it.
+        runtime.block_on(wait_for_pty_text(&session, "OLD\u{fffd}中"));
+        session.shutdown();
+    }
+
+    #[cfg(unix)]
     #[test]
     fn ordinary_pty_marker_never_receives_tmux_bootstrap_commands() {
         let directory = tempfile::tempdir().unwrap();
@@ -77,29 +138,8 @@ mod tests {
             100,
         )
         .unwrap();
-        let activity = session.event_rx.activity_receiver();
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        let wait_for = |session: &LocalPtySession, expected: &str| {
-            runtime.block_on(async {
-                tokio::time::timeout(std::time::Duration::from_secs(5), async {
-                    loop {
-                        let text = session
-                            .snapshot()
-                            .lines
-                            .iter()
-                            .flat_map(|row| row.cells.iter().map(|cell| cell.ch))
-                            .collect::<String>();
-                        if text.contains(expected) {
-                            break;
-                        }
-                        assert!(activity.notified().await);
-                    }
-                })
-                .await
-                .expect("PTY fixture did not reach its readiness marker")
-            });
-        };
-        wait_for(&session, "READY");
+        runtime.block_on(wait_for_pty_text(&session, "READY"));
         session.write_input(b"probe\n").unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {

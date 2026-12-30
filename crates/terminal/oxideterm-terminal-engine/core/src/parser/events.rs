@@ -43,6 +43,8 @@ pub trait EventSink {
     fn print_sgr_lines(&mut self, _lines: &mut SgrLines<'_>) {}
 
     fn execute(&mut self, _byte: u8) {}
+    /// Raw observers still see CAN/SUB. A cancelled DCS/APC has no text cell.
+    fn cancel_string(&mut self, byte: u8) { self.execute(byte); }
     fn esc_dispatch(&mut self, _intermediates: &[u8], _ignore: bool, _byte: u8) {}
     fn csi_dispatch(&mut self, _params: &Params<'_>, _intermediates: &[u8], _ignore: bool, _action: char) {}
     fn osc_dispatch(&mut self, _fields: &[&[u8]], _bell_terminated: bool) {}

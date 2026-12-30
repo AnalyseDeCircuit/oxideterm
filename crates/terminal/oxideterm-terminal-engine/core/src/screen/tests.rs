@@ -79,6 +79,18 @@ fn split_c1_strings_respect_utf8_and_reply_width() {
             b"\x1bP1$r0\"q\x1b\\\x1b[1;1R\x9b4;48;320t\x9b6;16;8t\x9b8;3;40t\x901$r0\"q\x9c"
         );
     }
+
+    // A legal continuation stays inside DCS, but E0 9C and F4 9C are
+    // impossible UTF-8 prefixes. Their ST must release the following log.
+    let input = b"\x90A\xc3\x9chidden\x9cA\x90A\xe0\x9cB\x90A\xf4\x9cC";
+    for split in 0..=input.len() {
+        let mut term = Term::new(Config::default(), &TermSize::new(40, 3), Wire::default());
+        let mut parser = crate::TerminalParser::new();
+        parser.advance(&mut term, &input[..split]);
+        parser.advance(&mut term, &input[split..]);
+        let text: String = (0..3).map(|x| term.grid[Line(0)].cell(Column(x)).c).collect();
+        assert_eq!(text, "ABC", "split {split}");
+    }
 }
 
 #[test]
@@ -220,7 +232,8 @@ fn origin_relative_motion_and_reports_use_the_same_margins() {
 fn line_endings_substitution_and_tab_reset_obey_wire_controls() {
     let mut term = Term::new(Config::default(), &TermSize::new(32, 10), Replies::default());
     let mut parser = ansi::Processor::<ansi::StdSyncHandler>::new();
-    parser.advance(&mut term, b"abc\x1b[20h\nA\x0bB\x0cC\x1b[20$p\x1b[20l\nD\x1a");
+    parser.advance(&mut term, b"abc\x1b[20h\nA\x0bB\x0cC\x1b[20$p\x1b[20l\n");
+    parser.advance(&mut term, b"\x1bP$qm\x1a\x1bP\xff\x1a\x1b_app\x1aD\x1a");
     for (row, col, ch) in [(1, 0, 'A'), (2, 0, 'B'), (3, 0, 'C'), (4, 1, 'D'), (4, 2, '\u{fffd}')] {
         assert_eq!(term.grid[Line(row)].cell(Column(col)).c, ch);
     }
@@ -288,6 +301,13 @@ fn terminal_queries_commit_only_at_st_and_report_current_state() {
     term.set_legacy_keys(crate::attributes::LegacyKeys{backspace:"\x7f",delete:"\x08"});
     parser.advance(&mut term,b"\x1b[?67h\x1b=\x1bP+q544E;6B6273;6B64636831;6B656E74\x1b\\");
     assert_eq!(*term.event_proxy.0.borrow(),["\x1bP1+r544E=7674323230;6B6273=08;6B64636831=08;6B656E74=1B4F4D\x1b\\"]);
+    term.event_proxy.0.borrow_mut().clear();
+    // A corrupted header or payload must not synthesize a reply. A clean
+    // presentation-state query immediately afterwards must still work.
+    for byte in b"\x1bP$q\x7fm\x1b\\\x1bP+\x7fQ544e\x1b\\\x1b[1\xff$w\x1b[2$\x7fw\x1b[3g\x1b[2$w" {
+        parser.advance(&mut term, std::slice::from_ref(byte));
+    }
+    assert_eq!(*term.event_proxy.0.borrow(), ["\x1bP2$u\x1b\\"]);
 }
 
 #[test]

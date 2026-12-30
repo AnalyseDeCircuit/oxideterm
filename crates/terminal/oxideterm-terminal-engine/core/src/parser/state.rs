@@ -126,7 +126,7 @@ pub(super) struct Recording {
 
 impl Recording {
     pub(super) fn append(&mut self, bytes: &[u8], out: &mut Vec<u8>) {
-        use crate::stream::utf8_tail_pending;
+        use crate::stream::{utf8_continues, utf8_tail_pending};
         let pending = self.pending;
         self.pending = utf8_tail_pending(bytes, pending);
         let mut i = 0;
@@ -143,7 +143,7 @@ impl Recording {
             i += 1;
             if self.private {
                 self.private = !matches!(b, 0x18 | 0x1a)
-                    && !(b == 0x9c && utf8_tail_pending(&bytes[..i - 1], pending) == 0)
+                    && (b != 0x9c || utf8_continues(utf8_tail_pending(&bytes[..i - 1], pending), b))
                     && !(self.esc && b == b'\\');
                 self.esc = b == 27;
             } else if !self.header.is_empty() {
@@ -167,7 +167,7 @@ impl Recording {
                     out.push(27);
                 }
                 self.esc = b == 27;
-                if b == 0x90 && utf8_tail_pending(&bytes[..i - 1], pending) == 0 {
+                if b == 0x90 && !utf8_continues(utf8_tail_pending(&bytes[..i - 1], pending), b) {
                     self.header.push(b);
                 } else if !self.esc {
                     out.push(b);

@@ -1215,7 +1215,6 @@ impl SshParser {
         self.flush_text_tail();
         self.encoding = encoding;
         self.output_decoder.set_encoding(encoding);
-        self.output_decoder.reset();
         self.privilege_prompt = TerminalPrivilegePromptStream::default();
         self.input_encoder.set_encoding(encoding);
         self.encoding_detector.set_encoding(encoding);

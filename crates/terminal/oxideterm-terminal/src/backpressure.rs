@@ -454,43 +454,16 @@ impl Utf8ResidualGuard {
 }
 
 fn split_before_incomplete_utf8_tail(bytes: &[u8]) -> usize {
-    let len = bytes.len();
-    let max_tail = len.min(UTF8_RESIDUAL_MAX_BYTES - 1);
-
-    for tail_len in 1..=max_tail {
-        let start = len - tail_len;
-        let first = bytes[start];
-        let width = utf8_char_width(first);
-        if width == 0 {
-            continue;
-        }
-
-        if width > tail_len
-            && bytes[start + 1..]
-                .iter()
-                .all(|byte| is_utf8_continuation(*byte))
-        {
-            return start;
-        }
-
-        break;
+    // Never park an impossible prefix: its last byte may already end a DCS.
+    if oxideterm_terminal_engine::stream::utf8_tail_pending(bytes, 0) == 0 {
+        return bytes.len();
     }
-
-    len
-}
-
-fn utf8_char_width(byte: u8) -> usize {
-    match byte {
-        0x00..=0x7f => 1,
-        0xc2..=0xdf => 2,
-        0xe0..=0xef => 3,
-        0xf0..=0xf4 => 4,
-        _ => 0,
-    }
-}
-
-fn is_utf8_continuation(byte: u8) -> bool {
-    (0x80..=0xbf).contains(&byte)
+    let start = bytes.len().saturating_sub(UTF8_RESIDUAL_MAX_BYTES - 1);
+    start
+        + bytes[start..]
+            .iter()
+            .rposition(|&b| b >= 0xc2)
+            .expect("pending UTF-8 lead")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -614,6 +587,11 @@ mod tests {
         for (bytes, emitted, residual, must_borrow) in [
             (complete, Some(complete), None, true),
             (&[0xff, b'a'][..], Some(&[0xff, b'a'][..]), None, false),
+            (b"\xe0\x9c", Some(b"\xe0\x9c"), None, true),
+            (b"\xed\xa0", Some(b"\xed\xa0"), None, true),
+            (b"\xf0\x80", Some(b"\xf0\x80"), None, true),
+            (b"\xf4\x90", Some(b"\xf4\x90"), None, true),
+            (b"\xf0\x9c", None, Some(b"\xf0\x9c"), false),
             (&[0xe4, 0xbd][..], None, Some(&[0xe4, 0xbd][..]), false),
         ] {
             let mut guard = Utf8ResidualGuard::default();

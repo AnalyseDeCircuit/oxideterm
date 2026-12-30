@@ -1041,6 +1041,32 @@ mod tests {
                 }
             );
         }
+        // Exercise the display context as well as the standalone graphics
+        // consumer. Neither a cancelled upload nor a bad prefix owns "OK".
+        for bytes in [
+            b"\x90q~\xe0\x9cOK".as_slice(),
+            b"\x90q~\xf4\x9cOK",
+            b"\x90q~\xc3\x9chidden\x9cOK",
+            b"\x1bPq~\x1aOK",
+            b"\x1b_Gf=24;abc\x1aOK",
+        ] {
+            for split in 0..=bytes.len() {
+                let mut ingress = GraphicsIngress::new(GraphicsOptions::default());
+                let mut text = Vec::new();
+                for part in [&bytes[..split], &bytes[split..]] {
+                    ingress.advance_after_probe(
+                        part,
+                        &mut |segment, _| {
+                            if let TerminalGraphicsSegment::Terminal(data) = segment {
+                                text.extend_from_slice(&data);
+                            }
+                        },
+                        || GraphicsContext { substitute: true, ..cursor().into() },
+                    );
+                }
+                assert_eq!(text, b"OK", "split {split} of {bytes:?}");
+            }
+        }
         let text = "А\u{410}中\u{10eeee}".as_bytes();
         for split in 0..=text.len() {
             let mut ingress = GraphicsIngress::new(GraphicsOptions::default());

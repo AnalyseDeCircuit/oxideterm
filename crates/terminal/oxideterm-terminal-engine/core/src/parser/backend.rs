@@ -22,6 +22,7 @@ enum State {
     Csi(Phase),
     Dcs(Phase),
     DcsData,
+    IgnoreDcs,
     DcsEscape,
     Osc,
     OscEscape,
@@ -96,14 +97,14 @@ impl ByteParser {
                 },
                 State::Escape | State::ApcEscape | State::DcsEscape => self.escape(sink, rest),
                 State::Vt52Row | State::Vt52Column(_) => self.vt52_coordinate(sink, rest[0]),
-                State::Csi(phase) => self.header::<false>(sink, phase, rest),
-                State::Dcs(phase) => self.header::<true>(sink, phase, rest),
+                State::Csi(phase) => self.header::<false, _>(sink, phase, rest),
+                State::Dcs(phase) => self.header::<true, _>(sink, phase, rest),
                 State::Osc => self.osc_bytes(sink, rest),
                 State::OscEscape => self.finish_osc_escape(sink, rest),
                 State::DiscardOsc => self.discard_osc(sink, rest),
                 State::DcsData => self.dcs_bytes(sink, rest),
                 State::Apc => self.string_bytes::<true>(sink, rest),
-                State::IgnoreString => self.string_bytes::<false>(sink, rest),
+                State::IgnoreDcs | State::IgnoreString => self.string_bytes::<false>(sink, rest),
             };
         }
         pos

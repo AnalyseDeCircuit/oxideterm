@@ -171,13 +171,13 @@ impl TerminalParser {
         // A validated UTF-8 chunk cannot contain an unpaired continuation.
         let bytes = input.bytes;
         if !input.flush && !bytes.is_empty() && input.valid.is_none() {
-            use crate::stream::utf8_tail_pending;
+            use crate::stream::{utf8_continues, utf8_tail_pending};
             let pending = self.shell_utf8;
             self.shell_utf8 = utf8_tail_pending(bytes, pending);
             let mut start = 0;
             let mut changed = false;
             for i in memchr::memchr2_iter(0x9d, 0x9c, bytes) {
-                if utf8_tail_pending(&bytes[..i], pending) != 0 {
+                if utf8_continues(utf8_tail_pending(&bytes[..i], pending), bytes[i]) {
                     continue;
                 }
                 if start < i {

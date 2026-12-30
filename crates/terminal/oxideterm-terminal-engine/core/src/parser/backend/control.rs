@@ -145,8 +145,13 @@ impl ByteParser {
             self.start_escape();
         } else {
             debug_assert!(matches!(byte, 0x18 | 0x1a));
+            let string = matches!(self.state, State::Dcs(_) | State::DcsData | State::IgnoreDcs | State::Apc);
             self.state = State::Ground;
-            sink.execute(byte);
+            if string {
+                sink.cancel_string(byte);
+            } else {
+                sink.execute(byte);
+            }
         }
     }
 
@@ -194,6 +199,7 @@ impl ByteParser {
         match byte {
             0x18 | 0x1a | 0x1b => self.cancel_or_escape(sink, byte),
             0..=0x1f => sink.execute(byte),
+            0x7f..=0xff if S::DISPLAY_STRINGS => self.ignored = true,
             // A soft set has a two-byte intermediate name in addition to
             // its G-set selector. Do not expand CSI/DCS header grammar.
             0x20..=0x2f if self.intermediates.len() == 2
@@ -224,8 +230,8 @@ impl ByteParser {
 
     /// CSI and DCS share a header grammar. CSI executes embedded controls;
     /// DCS ignores them and waits for a string boundary after invalid headers.
-    pub(super) fn header<const DCS: bool>(
-        &mut self, sink: &mut impl EventSink, mut phase: Phase, bytes: &[u8],
+    pub(super) fn header<const DCS: bool, S: EventSink>(
+        &mut self, sink: &mut S, mut phase: Phase, bytes: &[u8],
     ) -> usize {
         let mut value = self.value;
         for (i, &byte) in bytes.iter().enumerate() {
@@ -238,7 +244,7 @@ impl ByteParser {
                     // A non-ASCII header cannot introduce a device query. Keep
                     // a split UTF-8 continuation out of the ST recovery path.
                     self.string_pending = crate::stream::utf8_tail_pending(&bytes[..=i], 0);
-                    self.state = State::IgnoreString;
+                    self.state = State::IgnoreDcs;
                     return i + 1;
                 },
                 0x18 | 0x1a | 0x1b => {
@@ -246,10 +252,15 @@ impl ByteParser {
                     return i + 1;
                 },
                 0..=0x1f => {
-                    if !DCS {
+                    if DCS {
+                        self.ignored |= S::DISPLAY_STRINGS;
+                    } else {
                         sink.execute(byte);
                     }
                 },
+                // Keep consuming the header through its final byte, but do not
+                // dispatch a query assembled by skipping corrupt wire bytes.
+                0x7f..=0xff if S::DISPLAY_STRINGS => self.ignored = true,
                 0x40..=0x7e => {
                     if phase == Phase::Ignore {
                         self.state = State::Ground;
@@ -276,7 +287,7 @@ impl ByteParser {
                 },
                 0x30..=0x3f if matches!(phase, Phase::Intermediate | Phase::Ignore) => {
                     if DCS {
-                        self.state = State::IgnoreString;
+                        self.state = State::IgnoreDcs;
                         return i + 1;
                     }
                     phase = Phase::Ignore;
@@ -287,7 +298,7 @@ impl ByteParser {
                 },
                 0x3c..=0x3f => {
                     if DCS {
-                        self.state = State::IgnoreString;
+                        self.state = State::IgnoreDcs;
                         return i + 1;
                     }
                     phase = Phase::Ignore;

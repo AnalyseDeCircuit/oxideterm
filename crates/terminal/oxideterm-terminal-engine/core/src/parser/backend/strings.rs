@@ -4,7 +4,7 @@
 use zeroize::{Zeroize, Zeroizing};
 
 use super::scan::osc_prefix;
-use crate::stream::{raw_st, utf8_tail_pending};
+use crate::stream::{raw_st, utf8_continues, utf8_tail_pending};
 use super::{Apc, ArrayVec, ByteParser, EventSink, State};
 
 const FIELD_LIMIT: usize = 16;
@@ -234,7 +234,7 @@ impl ByteParser {
         for (i, &byte) in bytes.iter().enumerate() {
             match byte {
                 0x9c if S::DISPLAY_STRINGS && (!sink.c1_controls()
-                    || utf8_tail_pending(&bytes[..i], self.string_pending) != 0) => {
+                    || utf8_continues(utf8_tail_pending(&bytes[..i], self.string_pending), byte)) => {
                     sink.put(byte);
                 },
                 0x18 | 0x1a | 0x1b | 0x9c => {
@@ -253,7 +253,8 @@ impl ByteParser {
                     }
                     return i + 1;
                 },
-                0x7f => (),
+                // Never join the two sides of a damaged device query.
+                0x7f => sink.finish_dcs(false),
                 0x80..=0xff if !S::DISPLAY_STRINGS => sink.finish_dcs(false),
                 _ => sink.put(byte),
             }

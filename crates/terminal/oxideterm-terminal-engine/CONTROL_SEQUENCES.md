@@ -40,7 +40,7 @@ infocmp -x oxideterm
 | LF、VT、FF；CSI 20 h/l | 支持 | LNM 开启时换行并回车，普通 Enter 发送 CR LF；关闭时保留列，Enter 发送 CR。应用数字键盘、协商键盘协议和连接明确指定的换行策略各自生效 |
 | ESC D/E/M | 支持 | IND 保持列，NEL 换行回车，RI 在上边距反向滚动 |
 | SI/SO、ESC ( / ) / * / + 后接 B 或 0 | 受限 | 指定 ASCII 或 DEC 绘图字符集，SI/SO 切换 G0/G1 |
-| CAN、SUB | 支持 | 取消未完成序列；SUB 产生替换字符 |
+| CAN、SUB | 支持 | 取消未完成序列；SUB 在普通文本中显示替换字符，取消 DCS/APC 时不额外写入字符 |
 | ESC H、CSI g、I、Z、?5W | 支持 | 设置、清除、前后跳转制表位，恢复八列制表间隔 |
 | CSI A/B/C/D/E/F、a/e | 支持 | 相对移动、上下行首；不会重复叠加原点偏移 |
 | CSI H/f、G、反引号、d、?6 h/l | 支持 | 行列定位、单轴定位、原点模式；CPR 使用相同坐标系 |

@@ -183,6 +183,10 @@ where
         control::execute(self.handler, byte);
     }
 
+    fn cancel_string(&mut self, byte: u8) {
+        self.observer.control(byte);
+    }
+
     fn hook(&mut self, params: &Params<'_>, intermediates: &[u8], ignore: bool, action: char) {
         self.state.query = None;
         let Some(fields) = params.plain() else { return };

@@ -393,6 +393,14 @@ where
     ) -> (usize, bool) {
         let processed_output = state.process_output(bytes);
         let processed_output = processed_output.as_ref();
+        if processed_output.is_empty() {
+            return (0, false);
+        }
+        // Legacy decoders own their multibyte tails. A complete GBK trail
+        // byte can look like the start of an unrelated UTF-8 character.
+        if !state.output_decoder.encoding().is_utf8() {
+            return self.advance_guarded_bytes(state, processed_output, lock_wait, false, checked);
+        }
         let guarded = state.utf8_guard.push(processed_output);
         let mut parsed = 0;
         let mut changed = false;
@@ -769,6 +777,16 @@ where
                     self.event_proxy.send_event(Event::Wakeup);
                 }
                 LocalGraphicsMsg::SetEncoding(encoding) => {
+                    // Drain under the old encoding. Leave any queued replies to
+                    // the normal writable turn, not the control-message loop.
+                    if let Some(tail) = state.utf8_guard.flush() {
+                        let mut lock_wait = Duration::ZERO;
+                        let (parsed, changed) =
+                            self.advance_guarded_bytes(state, &tail, &mut lock_wait, false, None);
+                        if changed || parsed > 0 {
+                            self.event_proxy.send_event(Event::Wakeup);
+                        }
+                    }
                     state.set_encoding(encoding);
                 }
                 LocalGraphicsMsg::SetGraphicsLimits(limits) => {
@@ -1746,7 +1764,6 @@ impl LocalGraphicsState {
 
     fn set_encoding(&mut self, encoding: TerminalEncoding) {
         self.output_decoder.set_encoding(encoding);
-        self.output_decoder.reset();
         self.privilege_prompt = TerminalPrivilegePromptStream::default();
         self.encoding_detector.set_encoding(encoding);
         if let Some(controller) = self.tmux_controller.as_mut() {

@@ -2,7 +2,7 @@ use oxideterm_terminal_engine_core::ansi::synchronized::{
     SYNC_BEGIN, SYNC_BUFFER_SIZE as SYNC_LIMIT, SYNC_END, SYNC_UPDATE_TIMEOUT as SYNC_TIMEOUT,
 };
 
-use oxideterm_terminal_engine_core::stream::Verbatim;
+use oxideterm_terminal_engine_core::stream::{Verbatim, utf8_continues};
 
 const UPLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -48,7 +48,7 @@ fn terminal_span(bytes: &[u8], pending: u8, utf8: bool) -> usize {
     } {
         i += offset;
         if bytes[i] != 0x1b {
-            if utf8_tail_pending(&bytes[..i], pending) == 0 {
+            if !utf8_continues(utf8_tail_pending(&bytes[..i], pending), bytes[i]) {
                 return i;
             }
             i += 1;
@@ -324,7 +324,8 @@ impl GraphicsIngress {
                 return false;
             }
             if bytes[i] != 0x1b {
-                return self.utf8_wire && utf8_tail_pending(&bytes[..i], self.utf8_remaining) == 0;
+                return self.utf8_wire
+                    && !utf8_continues(utf8_tail_pending(&bytes[..i], self.utf8_remaining), bytes[i]);
             }
             let suffix = &bytes[i..];
             match suffix.get(1) {
@@ -435,7 +436,7 @@ impl GraphicsIngress {
                 let len = end + usize::from(end < tail.len() && !escape);
                 if forward && len > 0 {
                     emit(TerminalGraphicsSegment::Terminal(tail[..len].into()), None);
-                } else if !forward && tail.get(end) == Some(&0x1a) && cursor().substitute {
+                } else if osc && tail.get(end) == Some(&0x1a) && cursor().substitute {
                     emit(TerminalGraphicsSegment::Terminal(tail[end..=end].into()), None);
                 }
                 self.state = if escape {
@@ -855,7 +856,7 @@ impl GraphicsIngress {
                 if !self.opaque_osc { self.opaque_osc = std::str::from_utf8(data).is_err(); }
                 !self.opaque_osc
             }
-            ParserState::Dcs(data) | ParserState::Apc(data) => utf8_tail_pending(data, 0) == 0,
+            ParserState::Dcs(data) | ParserState::Apc(data) => !utf8_continues(utf8_tail_pending(data, 0), byte),
             _ => true,
         };
         let osc = matches!(state, ParserState::Osc(_));
@@ -863,7 +864,7 @@ impl GraphicsIngress {
             if matches!(byte, 0x18 | 0x1a) {
                 if matches!(state, ParserState::Apc(_)) { self.kitty_chunks = None; }
                 if osc { self.iterm_parts = None; }
-                if byte == 0x1a && cursor().substitute { result.terminal_bytes.push(byte); }
+                if osc && byte == 0x1a && cursor().substitute { result.terminal_bytes.push(byte); }
                 return;
             }
             // At the limit the next byte can still be a legal terminator.
