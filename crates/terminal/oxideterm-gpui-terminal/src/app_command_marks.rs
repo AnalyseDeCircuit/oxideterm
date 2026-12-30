@@ -400,10 +400,9 @@ impl TerminalPane {
                 .filter(|&line| !self.command_reflow_pending && line <= command_line);
             let prompt =
                 prompt.and_then(|text| captured_ai_prompt(text, prompt_start_line.is_some()));
-            let target_path = prompt.as_deref().and_then(|text| {
-                let path = path_prompt(text)?.0;
-                cd_prompt_target(command, path)
-            });
+            let target_path = prompt
+                .as_deref()
+                .and_then(|text| cd_prompt_target(command, text));
             Some(AiCommandPrompt {
                 command_id: command_id.clone(),
                 prompt_start_line,
@@ -1631,7 +1630,7 @@ struct AiCommandPrompt {
     start_line: usize,
     start_output_generation: u64,
     prompt: Option<zeroize::Zeroizing<String>>,
-    target_path: Option<Zeroizing<String>>,
+    target_path: Option<PromptCdTarget>,
     observation: PromptObservation,
 }
 
@@ -2012,7 +2011,7 @@ fn shell_prompt_path(text: &str) -> Option<&str> {
         return None;
     }
     // Spaces belong to the directory unless the entire remaining suffix is
-    // recognized metadata. A second prompt sigil may introduce a draft.
+    // recognized metadata. Validate literal punctuation against the submission later.
     let mut path = trimmed;
     for (at, separator) in trimmed.match_indices(char::is_whitespace) {
         let rest = &trimmed[at + separator.len()..];
@@ -2021,20 +2020,55 @@ fn shell_prompt_path(text: &str) -> Option<&str> {
             break;
         }
     }
-    ((path == "~" || path.starts_with("~/") || path.starts_with('/'))
-        && !path.contains([
-            '$', '#', '%', '>', '<', ';', '|', '&', '❯', '➜', 'λ', '›', '»',
-        ]))
-    .then_some(path)
+    (path == "~" || path.starts_with("~/") || path.starts_with('/')).then_some(path)
 }
 
-// Match a shell identity, not a particular shell's theme. Keep this separate
-// from empty_ssh_directory_prompt, which authorizes automatic command injection.
-fn ai_prompt_identity(prompt: &str) -> Option<PromptIdentity<'_>> {
+struct PromptPath<'a> {
+    host: Option<&'a str>,
+    path: &'a str,
+    suffix: char,
+}
+
+impl PromptPath<'_> {
+    fn has_git_glyph(&self) -> bool {
+        matches!(self.suffix, '❯' | '➜' | 'λ')
+    }
+
+    fn directory_label(&self) -> &str {
+        if self.has_git_glyph() {
+            without_git_counts(self.path)
+        } else {
+            self.path
+        }
+    }
+
+    fn allows_path(&self, boundary: bool) -> bool {
+        // An exact cd target is checked separately. Even on a prompt row,
+        // a second sigil may be the start of an already typed command.
+        if boundary {
+            return !self.path.contains(self.suffix);
+        }
+        !self.path.contains([
+            '$', '#', '%', '>', '<', ';', '|', '&', '❯', '➜', 'λ', '›', '»',
+        ])
+    }
+}
+
+fn path_prompt(prompt: &str) -> Option<PromptPath<'_>> {
     let body = strip_leading_prompt_prefixes(prompt);
     let suffix = body.chars().last()?;
+    if !matches!(suffix, '>' | '$' | '#' | '%' | '❯' | '➜' | 'λ' | '›' | '»') {
+        return None;
+    }
+    let prefix = body.strip_suffix(suffix)?.trim_end();
+    if let Some(path) = shell_prompt_path(prefix) {
+        return Some(PromptPath {
+            host: None,
+            path,
+            suffix,
+        });
+    }
     if body.contains('@') && matches!(suffix, '>' | '$' | '#' | '%' | '›' | '»') {
-        let prefix = body.strip_suffix(suffix)?.trim_end();
         // Bracketed `[user@host path]>` / `$` / `#` / `%` with optional trailing clock.
         let (left, right) = split_prompt_clock(prefix).unwrap_or((prefix, ""));
         let bracketed = if left.is_empty() {
@@ -2049,9 +2083,16 @@ fn ai_prompt_identity(prompt: &str) -> Option<PromptIdentity<'_>> {
             .and_then(|rest| rest.strip_suffix(']'))
             && let Some((host, rest)) = inside.split_once([':', ' ', '\t'])
             && is_valid_prompt_user_host(host)
-            && shell_prompt_path(rest).is_some()
+            && !rest.trim().is_empty()
         {
-            return Some(PromptIdentity::UserHost { host, suffix });
+            // RHEL-style prompts may display only the directory basename.
+            let path = shell_prompt_path(rest)
+                .or_else(|| matches!(suffix, '$' | '#' | '%').then(|| rest.trim()))?;
+            return Some(PromptPath {
+                host: Some(host),
+                path,
+                suffix,
+            });
         }
         // A clock may precede the host, sit directly after it, or follow the path.
         let (host_path, trailing) = if left.is_empty() {
@@ -2062,15 +2103,32 @@ fn ai_prompt_identity(prompt: &str) -> Option<PromptIdentity<'_>> {
         let (host, rest) = host_path
             .split_once([':', ' ', '\t'])
             .unwrap_or((host_path, ""));
-        let valid_path = match (rest.trim(), trailing) {
-            ("", path) => {
-                let path = path.strip_prefix(':').unwrap_or(path).trim_start();
-                shell_prompt_path(path).is_some()
-            }
-            (path, "") => shell_prompt_path(path).is_some(),
-            (path, meta) => shell_prompt_path(path).is_some() && is_prompt_trailing_meta(meta),
+        let path = match (rest.trim(), trailing) {
+            ("", path) => path.strip_prefix(':').unwrap_or(path),
+            (path, meta) if is_prompt_trailing_meta(meta) => path,
+            _ => return None,
         };
-        if is_valid_prompt_user_host(host) && valid_path {
+        if is_valid_prompt_user_host(host) {
+            return Some(PromptPath {
+                host: Some(host),
+                path: shell_prompt_path(path)?,
+                suffix,
+            });
+        }
+    }
+    None
+}
+
+// Keep read-only prompt observation separate from empty_ssh_directory_prompt,
+// which authorizes automatic command injection.
+fn ai_prompt_identity(prompt: &str) -> Option<PromptIdentity<'_>> {
+    let body = strip_leading_prompt_prefixes(prompt);
+    let suffix = body.chars().last()?;
+    if let Some(parsed) = path_prompt(prompt) {
+        if !parsed.allows_path(false) {
+            return None;
+        }
+        if let Some(host) = parsed.host {
             return Some(PromptIdentity::UserHost { host, suffix });
         }
     }
@@ -2085,24 +2143,41 @@ fn ai_prompt_identity(prompt: &str) -> Option<PromptIdentity<'_>> {
     prompt_identity(prompt)
 }
 
-// A path by itself does not identify a shell. Only an observed, simple cd
-// can predict a different displayed path without a protocol boundary.
-fn path_prompt(prompt: &str) -> Option<(&str, char)> {
-    let body = strip_leading_prompt_prefixes(prompt);
-    let suffix = body.chars().last()?;
-    if !matches!(suffix, '>' | '$' | '#' | '%' | '❯' | '➜' | 'λ' | '›' | '»') {
-        return None;
-    }
-    let prefix = body.strip_suffix(suffix)?.trim_end();
-    Some((shell_prompt_path(prefix)?, suffix))
+struct PromptCdTarget {
+    literal: Zeroizing<String>,
+    with_branch: Option<Zeroizing<String>>,
 }
 
-fn cd_prompt_target(command: &str, path: &str) -> Option<Zeroizing<String>> {
-    // Resolve home-relative display paths without turning them into confirmed cwd.
+fn cd_prompt_target(command: &str, prompt: &str) -> Option<PromptCdTarget> {
     if !command.starts_with("cd") {
         return None;
     }
     let target = simple_cd_target(command)?;
+    let parsed = path_prompt(prompt)?;
+    let path = parsed.directory_label();
+    let literal = resolve_prompt_cd(&target, path)?;
+    // A bare branch is ambiguous with a directory containing spaces. Keep
+    // the full path and accept the alternative only if the same badge returns.
+    let with_branch = if parsed.has_git_glyph()
+        && let Some((base, branch)) = path.rsplit_once(' ')
+        && !branch.is_empty()
+    {
+        resolve_prompt_cd(&target, base).map(|mut destination| {
+            destination.push(' ');
+            destination.push_str(branch);
+            destination
+        })
+    } else {
+        None
+    };
+    Some(PromptCdTarget {
+        literal,
+        with_branch,
+    })
+}
+
+// Resolve home-relative display paths without turning them into confirmed cwd.
+fn resolve_prompt_cd(target: &SimpleCdWord, path: &str) -> Option<Zeroizing<String>> {
     let value = target.value.as_str();
     if !target.quoted && (value == "~" || value.starts_with("~/")) {
         return normalize_posix_display_path(value).map(Zeroizing::new);
@@ -2119,7 +2194,7 @@ fn cd_prompt_target(command: &str, path: &str) -> Option<Zeroizing<String>> {
 // such as "!1 ?2" can change without a directory change or an OSC boundary.
 fn without_git_counts(mut path: &str) -> &str {
     while let Some((prefix, token)) = path.rsplit_once(' ') {
-        let Some(count) = token.strip_prefix(['!', '?', '+', '~']) else {
+        let Some(count) = token.strip_prefix(['!', '?', '+', '~', '⇡', '⇣']) else {
             break;
         };
         if count.is_empty() || !count.bytes().all(|b| b.is_ascii_digit()) {
@@ -2133,27 +2208,42 @@ fn without_git_counts(mut path: &str) -> &str {
 fn ai_prompt_matches(
     expected: &str,
     current: &str,
-    target_path: Option<&str>,
+    target_path: Option<&PromptCdTarget>,
     boundary: bool,
 ) -> bool {
     if ssh_history_secret_prompt(expected) {
         return false;
     }
-    if let Some((path, suffix)) = path_prompt(expected) {
-        let Some((actual, ending)) = path_prompt(current) else {
+    if let Some(start) = path_prompt(expected) {
+        let Some(end) = path_prompt(current) else {
             return false;
         };
-        if suffix != ending {
+        if start.suffix != end.suffix || start.host != end.host || start.path.contains(start.suffix)
+        {
             return false;
         }
-        if boundary || (target_path == Some(actual) && path != actual) {
+        let path = start.directory_label();
+        let actual = end.directory_label();
+        if path != actual
+            && target_path.is_some_and(|target| {
+                target.literal.as_str() == actual
+                    || target
+                        .with_branch
+                        .as_deref()
+                        .is_some_and(|label| label == actual)
+            })
+        {
             return true;
         }
-        if matches!(suffix, '❯' | '➜' | 'λ') {
-            return path == actual || without_git_counts(path) == without_git_counts(actual);
+        if !end.allows_path(boundary) {
+            return false;
         }
-        return path == actual
-            && (expected == current || same_prompt_except_clock(expected, current));
+        return boundary
+            || start.host.is_some()
+            || (path == actual
+                && (start.has_git_glyph()
+                    || expected == current
+                    || same_prompt_except_clock(expected, current)));
     }
     if let Some(identity) = ai_prompt_identity(expected) {
         return Some(identity) == ai_prompt_identity(current);
@@ -2256,12 +2346,7 @@ impl AiCommandPrompt {
             // unrecognized preamble), allow recovery only on a structured shell prompt.
             return is_prompt_candidate(&current) && ai_prompt_identity(&current).is_some();
         };
-        ai_prompt_matches(
-            expected,
-            &current,
-            self.target_path.as_deref().map(String::as_str),
-            boundary,
-        )
+        ai_prompt_matches(expected, &current, self.target_path.as_ref(), boundary)
     }
 }
 
@@ -2667,6 +2752,7 @@ mod ai_prompt_return_tests {
             ),
             ("14:05:01 ~> ", "14:05:02 ~> "),
             ("dev@box:~$ ", "dev@box:/tmp/my dir$ "),
+            ("[root@box ~]# ", "[root@box src]# "),
             (
                 "dev@box ~/old> ",
                 "dev@box ~/my repo git:(main) [14:05:03]> ",
@@ -2675,6 +2761,8 @@ mod ai_prompt_return_tests {
             ("~/repo main ❯ ", "~/repo main !1 ❯ "),
             ("~/my repo main !1 ?2 ➜ ", "~/my repo main ➜ "),
             ("~/repo main !1 λ ", "~/repo main +2 λ "),
+            ("~/repo main ❯ ", "~/repo main ⇡1 ❯ "),
+            ("~/repo main ⇣2 ➜ ", "~/repo main ⇡1 ⇣3 ➜ "),
             ("/tmp/a b git:(main) ➜ ", "/tmp/a b git:(feature) 2s ➜ "),
             ("~/project λ ", "~/project [main] λ "),
             ("(14:05:01) user@host ~> ", "(14:05:02) user@host /var> "),
@@ -2699,11 +2787,46 @@ mod ai_prompt_return_tests {
             );
         }
 
+        // Only an observed cd or a fresh input boundary can confirm literal
+        // shell punctuation. Neither authorizes a draft or a different host.
+        let mut literal = tracker("dev@box:~$ ");
+        let punctuated = snapshot("dev@box:/tmp/a&b$ ");
+        assert!(!literal.returned(&punctuated, 2, quiet, false));
+        literal.target_path = cd_prompt_target("cd '/tmp/a&b'", "dev@box:~$");
+        assert!(literal.returned(&punctuated, 2, quiet, false));
+        for rejected in [
+            "dev@other:/tmp/a&b$ ",
+            "dev@box:/tmp/a&c$ ",
+            "dev@box:/tmp/a&b$ echo $ ",
+        ] {
+            assert!(
+                !literal.returned(&snapshot(rejected), 2, quiet, false),
+                "{rejected}"
+            );
+        }
+        literal.target_path = None;
+        literal.observation = PromptObservation::Returned {
+            line: 12,
+            column: None,
+        };
+        assert!(literal.returned(&punctuated, 2, quiet, false));
+        for rejected in ["dev@box:/tmp/a&b$ echo $ ", "dev@box:/tmp/a&b (password)$ "] {
+            assert!(
+                !literal.returned(&snapshot(rejected), 2, quiet, false),
+                "{rejected}"
+            );
+        }
+        assert!(!empty_ssh_directory_prompt(&punctuated));
+
         // Without a host, only a simple submitted cd predicts a new directory.
         for (before, submitted, after) in [
             ("14:05:01 ~> ", "cd /tmp", "14:05:03 /tmp> "),
             ("[14:05:01] ~> ", "cd -- /tmp", "[14:05:02] /tmp> "),
             ("[14:05:01] ~> ", "cd src", "[14:05:03] ~/src (main)> "),
+            ("~/repo main ❯ ", "cd src", "~/repo/src main ❯ "),
+            ("~/my repo main ⇡1 ❯ ", "cd src", "~/my repo/src main ⇣2 ❯ "),
+            ("~/my repo ❯ ", "cd src", "~/my repo/src ❯ "),
+            ("~/my repo ❯ ", "cd 'a&b'", "~/my repo/a&b ❯ "),
             (
                 "[14:05:01] ~> ",
                 "cd '/tmp/my dir'",
@@ -2712,7 +2835,7 @@ mod ai_prompt_return_tests {
         ] {
             let mut command = tracker(before);
             assert!(!command.returned(&snapshot(after), 2, quiet, false));
-            command.target_path = cd_prompt_target(submitted, "~");
+            command.target_path = cd_prompt_target(submitted, before.trim_end());
             assert!(
                 command.returned(&snapshot(after), 2, quiet, false),
                 "{after}"
@@ -2724,8 +2847,17 @@ mod ai_prompt_return_tests {
                 false
             ));
         }
+        let mut spaced = tracker("~/my repo ❯ ");
+        spaced.target_path = cd_prompt_target("cd src", "~/my repo ❯");
+        for other in ["~/my/src ❯ ", "~/my/src other ❯ ", "~/my repo/other ❯ "] {
+            assert!(
+                !spaced.returned(&snapshot(other), 2, quiet, false),
+                "{other}"
+            );
+        }
         for (before, after) in [
             ("~/my repo ❯ ", "~/my other ❯ "),
+            ("~/repo main ❯ ", "~/repo main ⇡draft ❯ "),
             ("~/my repo main ❯ ", "~/my other main !1 ❯ "),
             ("~/repo main ❯ ", "~/repo main !draft ❯ "),
             ("~/repo main > ", "~/repo main !1 > "),
