@@ -1045,6 +1045,9 @@ mod tests {
         // consumer. Neither a cancelled upload nor a bad prefix owns "OK".
         for bytes in [
             b"\x90q~\xe0\x9cOK".as_slice(),
+            b"\x90q~\xe2\x9cOK",
+            b"\x90q~\xe2\x9c\x93hidden\x9cOK",
+            b"\x90q~\xf0\x9c\x80\x80hidden\x9cOK",
             b"\x90q~\xf4\x9cOK",
             b"\x90q~\xc3\x9chidden\x9cOK",
             b"\x1bPq~\x1aOK",

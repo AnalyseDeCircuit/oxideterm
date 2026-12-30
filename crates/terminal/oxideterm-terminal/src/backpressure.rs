@@ -591,7 +591,7 @@ mod tests {
             (b"\xed\xa0", Some(b"\xed\xa0"), None, true),
             (b"\xf0\x80", Some(b"\xf0\x80"), None, true),
             (b"\xf4\x90", Some(b"\xf4\x90"), None, true),
-            (b"\xf0\x9c", None, Some(b"\xf0\x9c"), false),
+            (b"\xf0\x9c", None, Some(b"\xf0\x9c".as_slice()), false),
             (&[0xe4, 0xbd][..], None, Some(&[0xe4, 0xbd][..]), false),
         ] {
             let mut guard = Utf8ResidualGuard::default();

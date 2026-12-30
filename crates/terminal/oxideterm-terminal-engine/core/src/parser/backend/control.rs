@@ -92,6 +92,7 @@ impl ByteParser {
     pub(super) fn start_escape(&mut self) {
         self.intermediates.clear();
         self.ignored = false;
+        self.csi_padding = false;
         self.state = State::Escape;
     }
 
@@ -260,6 +261,7 @@ impl ByteParser {
                 },
                 // Keep consuming the header through its final byte, but do not
                 // dispatch a query assembled by skipping corrupt wire bytes.
+                0x7f if !DCS && S::DISPLAY_STRINGS => self.csi_padding = true,
                 0x7f..=0xff if S::DISPLAY_STRINGS => self.ignored = true,
                 0x40..=0x7e => {
                     if phase == Phase::Ignore {
@@ -275,7 +277,18 @@ impl ByteParser {
                             sink.hook(&params, &self.intermediates, self.ignored, byte as char);
                             self.state = State::DcsData;
                         } else {
-                            sink.csi_dispatch(&params, &self.intermediates, self.ignored, byte as char);
+                            // DEL padding is harmless in display edits, never in
+                            // requests that could send a response back to the peer.
+                            let rejected = self.csi_padding && !match (byte, self.intermediates.as_slice()) {
+                                (b'@'..=b'M' | b'P' | b'S' | b'T' | b'X' | b'Z'
+                                    | b'\x60'..=b'b' | b'd'..=b'h' | b'l' | b'm' | b'r', [])
+                                | (b'J' | b'K', [b'?']) | (b'q', [b' ']) => true,
+                                (b'h' | b'l', [b'?']) => params.plain().is_some_and(|modes| {
+                                    modes.iter().all(|&mode| matches!(mode, 6 | 7 | 12 | 25))
+                                }),
+                                _ => false,
+                            };
+                            sink.csi_dispatch(&params, &self.intermediates, self.ignored || rejected, byte as char);
                             self.state = State::Ground;
                         }
                     }

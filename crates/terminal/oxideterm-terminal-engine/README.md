@@ -26,7 +26,7 @@ oxideterm-terminal (会话)       oxideterm-terminal-emulator (快照 / Web)
 
 - 在持有对应网格时调用 `TerminalEngine::dispatch`。本地 PTY 和 `SessionDisplay` 在锁外调用 `prepare_input`，只将预检结果交给同一引擎一次。确认能直接通过的 `Prepared` 文本可以提前解码；`Ordered` 仍按图文顺序在回调中解码，不重复预检。
 - 具有 Shell 集成的流通过 `TerminalParser::advance_shell_observed` 处理元数据、历史坐标与录制，宿主只持久化过滤后的输出。Web 与已分离的内部 ANSI 序列使用 `TerminalParser::advance`。回复由原通道按序发回。
-- 宿主用 `sync_deadline` 安排唤醒。正常输入、空唤醒和明确的同步提交不同；到期或 EOF 用 `Input::Flush`，不再次执行传输过滤。短读、失焦、隐藏或线程交接均不重建解析器。SSH 重连重置流，回放重置重建引擎，tmux 每个窗格独立。
+- 宿主用 `sync_deadline` 安排唤醒。到期用 `Input::Flush` 处理到期任务，流结束用 `Input::Finish` 提交最后一帧；两者都不重复执行传输过滤。短读、失焦、隐藏或线程交接均不重建解析器。SSH 重连重置流，回放重置重建引擎，tmux 每个窗格独立。
 
 ## 从接收活动到画面更新
 

@@ -8,5 +8,6 @@ license.workspace = true
 version = "0.1.0"
 [dependencies]
 memchr.workspace = true
+oxideterm-terminal-attributes.workspace = true
 smallvec.workspace = true
 zeroize.workspace = true

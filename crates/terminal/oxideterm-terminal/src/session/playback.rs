@@ -100,7 +100,7 @@ impl PlaybackTerminalSession {
         if !self.engine.sync_due(eof) {
             return false;
         }
-        self.dispatch_output(Input::Flush);
+        self.dispatch_output(Input::flush(eof));
         true
     }
 

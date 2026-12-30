@@ -220,11 +220,15 @@ where
     fn advance_guarded_bytes(
         &self,
         state: &mut LocalGraphicsState,
-        bytes: &[u8],
+        input: Input<'_>,
         lock_wait: &mut Duration,
-        expire_sync: bool,
         checked: Option<crate::output::ScannedText<'_>>,
     ) -> (usize, bool) {
+        let bytes = match &input {
+            Input::Bytes(bytes) => *bytes,
+            Input::Flush | Input::Finish => &[][..],
+            _ => unreachable!("local output is prepared by the reader"),
+        };
         for kind in state
             .magic_scan
             .subscribed(state.output_capture.magic, bytes)
@@ -245,10 +249,10 @@ where
             .set_utf8_wire(output_decoder.encoding().is_utf8());
         // Only text that graphics ingress can pass through verbatim is decoded here.
         // Mixed graphics/text must keep their cursor and grid changes in wire order.
-        let input = if expire_sync {
-            Input::Flush
-        } else {
+        let input = if matches!(input, Input::Bytes(_)) {
             crate::output::prepare_output(&mut state.engine, bytes, checked)
+        } else {
+            input
         };
         let mut prepared = matches!(&input, Input::Prepared(_)).then(|| {
             let (hint, valid) = state
@@ -399,14 +403,19 @@ where
         // Legacy decoders own their multibyte tails. A complete GBK trail
         // byte can look like the start of an unrelated UTF-8 character.
         if !state.output_decoder.encoding().is_utf8() {
-            return self.advance_guarded_bytes(state, processed_output, lock_wait, false, checked);
+            return self.advance_guarded_bytes(
+                state,
+                Input::Bytes(processed_output),
+                lock_wait,
+                checked,
+            );
         }
         let guarded = state.utf8_guard.push(processed_output);
         let mut parsed = 0;
         let mut changed = false;
         for bytes in guarded.chunks() {
             let (count, next_changed) =
-                self.advance_guarded_bytes(state, bytes, lock_wait, false, checked);
+                self.advance_guarded_bytes(state, Input::Bytes(bytes), lock_wait, checked);
             parsed += count;
             changed |= next_changed;
         }
@@ -558,7 +567,7 @@ where
         }
         if state.engine.sync_due(eof) {
             let mut wait = Duration::ZERO;
-            self.advance_guarded_bytes(state, &[], &mut wait, true, None);
+            self.advance_guarded_bytes(state, Input::flush(eof), &mut wait, None);
         }
         if eof {
             self.terminal.lock().finish_peer();
@@ -781,8 +790,12 @@ where
                     // the normal writable turn, not the control-message loop.
                     if let Some(tail) = state.utf8_guard.flush() {
                         let mut lock_wait = Duration::ZERO;
-                        let (parsed, changed) =
-                            self.advance_guarded_bytes(state, &tail, &mut lock_wait, false, None);
+                        let (parsed, changed) = self.advance_guarded_bytes(
+                            state,
+                            Input::Bytes(&tail),
+                            &mut lock_wait,
+                            None,
+                        );
                         if changed || parsed > 0 {
                             self.event_proxy.send_event(Event::Wakeup);
                         }
@@ -1079,9 +1092,8 @@ where
         let processing_started = Instant::now();
         let (processed, graphics_changed) = self.advance_guarded_bytes(
             state,
-            &residual,
+            Input::Bytes(&residual),
             &mut terminal_lock_wait_duration,
-            false,
             None,
         );
         let output_processing_duration = processing_started

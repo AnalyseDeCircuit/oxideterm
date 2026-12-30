@@ -1,6 +1,7 @@
 // Copyright (C) 2026 OxideTerm contributors.
 // SPDX-License-Identifier: GPL-3.0-only
 
+use oxideterm_terminal_attributes::wire::{St, StTail, utf8_continues, utf8_tail_pending};
 use std::{borrow::Cow, error::Error, fmt};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -97,6 +98,11 @@ pub struct ControlStream {
     enter_match_bytes: usize,
     wrapping: bool,
     string: u8,
+    utf8_wire: bool,
+    legacy: bool,
+    charset_escape: bool,
+    pending_utf8: u8,
+    st_tail: StTail,
     escaped: bool,
     pane_stream: bool,
     envelope: Option<Zeroizing<Vec<u8>>>,
@@ -130,6 +136,11 @@ impl ControlStream {
             enter_match_bytes: 0,
             wrapping: false,
             string: 0,
+            utf8_wire: true,
+            legacy: false,
+            charset_escape: false,
+            pending_utf8: 0,
+            st_tail: StTail::default(),
             escaped: false,
             pane_stream: false,
             envelope: None,
@@ -158,17 +169,32 @@ impl ControlStream {
         self.mode
     }
 
+    pub fn set_utf8_wire(&mut self, utf8: bool) {
+        self.utf8_wire = utf8;
+    }
+
     /// Only a stream at a record boundary can bypass a marker-free block.
     pub fn at_terminal_boundary(&self) -> bool {
         self.mode == ControlStreamMode::Terminal
             && self.enter_match_bytes == 0
             && self.string == 0
+            && !self.charset_escape
+            && !self.legacy
+            && self.pending_utf8 == 0
             && self.envelope.is_none()
             && self.entry_probe.is_none()
     }
 
     /// Release tentative ordinary output only when no further bytes can arrive.
     pub fn finish_terminal(&mut self, mut emit: impl FnMut(&[u8])) -> bool {
+        let pending = self.st_tail.pending() && self.envelope.is_none();
+        if pending {
+            emit(self.st_tail.held());
+        }
+        self.st_tail = StTail::default();
+        self.pending_utf8 = 0;
+        self.charset_escape = false;
+        self.legacy = false;
         self.string = 0;
         self.envelope = None;
         self.escaped = false;
@@ -188,7 +214,7 @@ impl ControlStream {
             emit(&marker[..std::mem::take(&mut self.enter_match_bytes)]);
             true
         } else {
-            false
+            pending
         }
     }
 
@@ -198,9 +224,16 @@ impl ControlStream {
 
     pub fn advance(
         &mut self,
-        input: &[u8],
+        mut input: &[u8],
         mut emit: impl FnMut(StreamEvent<'_>),
     ) -> Result<(), ControlStreamError> {
+        if self.st_tail.pending() {
+            let Some((prefix, len)) = self.st_tail.resume(&mut input) else {
+                return Ok(());
+            };
+            let mut pos = 0;
+            self.advance_terminal(&prefix[..len], &mut pos, &mut emit)?;
+        }
         let mut cursor = 0;
         let mut failure = None;
         while cursor < input.len() {
@@ -257,6 +290,14 @@ impl ControlStream {
                 self.advance_envelope(input, cursor, emit);
                 continue;
             }
+            if self.charset_escape {
+                self.charset_escape = false;
+                match input[*cursor] {
+                    b'@' => self.legacy = true,
+                    b'G' | b'8' => self.legacy = false,
+                    _ => (),
+                }
+            }
             if self.enter_match_bytes != 0 {
                 if self.enter_match_bytes == 2 {
                     self.wrapping = input[*cursor] == b't';
@@ -273,6 +314,7 @@ impl ControlStream {
                         self.enter_match_bytes = 0;
                         if self.string != 0 {
                             // A complete marker inside an opaque string is payload.
+                            self.string = b'P';
                             emit(StreamEvent::TerminalOutput(Cow::Borrowed(marker)));
                         } else if self.wrapping {
                             self.envelope = Some(Zeroizing::new(Vec::new()));
@@ -284,12 +326,20 @@ impl ControlStream {
                     }
                 } else {
                     let length = std::mem::take(&mut self.enter_match_bytes);
-                    if self.string == 0 {
-                        if length >= 2 {
-                            self.string = b'P';
-                        } else if matches!(input[*cursor], b']' | b'_' | b'X' | b'^') {
-                            self.string = input[*cursor];
+                    self.string = if length >= 2 { b'P' } else { 0 };
+                    if length == 1 && matches!(input[*cursor], b']' | b'_' | b'X' | b'^' | b'%') {
+                        let kind = input[*cursor];
+                        if kind == b'%' {
+                            self.charset_escape = true;
+                        } else {
+                            self.string = kind;
                         }
+                        emit(StreamEvent::TerminalOutput(Cow::Borrowed(&marker[..1])));
+                        emit(StreamEvent::TerminalOutput(Cow::Borrowed(
+                            &input[*cursor..=*cursor],
+                        )));
+                        *cursor += 1;
+                        continue;
                     }
                     emit(StreamEvent::TerminalOutput(Cow::Borrowed(
                         &marker[..length],
@@ -297,53 +347,60 @@ impl ControlStream {
                 }
                 continue;
             }
-            // Search only at ground level. Keep ordinary runs borrowed, including
-            // CSI sequences, and remember string boundaries across transport reads.
+            // Strings are forwarded verbatim, but cannot bootstrap tmux.
+            // Hold only a possible split ST, never the entire ordinary string.
             let start = *cursor;
             while *cursor < input.len() {
                 let tail = &input[*cursor..];
                 if self.string != 0 {
-                    if self.escaped {
-                        self.escaped = false;
-                        if tail[0] == b'\\' {
-                            self.string = 0;
+                    let n = string_span(
+                        tail,
+                        self.string == b']',
+                        self.utf8_wire,
+                        self.legacy,
+                        &mut self.pending_utf8,
+                        &mut self.st_tail,
+                    );
+                    *cursor += n;
+                    if self.st_tail.pending() {
+                        if *cursor > start {
+                            emit(StreamEvent::TerminalOutput(Cow::Borrowed(
+                                &input[start..*cursor],
+                            )));
                         }
-                        *cursor += 1;
-                        continue;
-                    }
-                    let stop = if self.string == b']' {
-                        memchr::memchr3(0x1b, 7, 0x18, tail)
-                    } else {
-                        memchr::memchr3(0x1b, 0x18, 0x1a, tail)
-                    };
-                    let Some(stop) = stop else {
                         *cursor = input.len();
-                        break;
-                    };
-                    // Preserve the same partial-prefix/EOF contract inside a rejected DCS,
-                    // without allowing its contents to start a control session.
-                    if tail[stop] == 0x1b && tail.get(stop + 1) == Some(&b'P') {
-                        *cursor += stop;
+                        return Ok(());
+                    }
+                    if n == tail.len() || tail[n] == 0x1b {
                         break;
                     }
-                    *cursor += stop + 1;
-                    if tail[stop] == 0x1b {
-                        self.escaped = true;
-                    } else {
-                        self.string = 0;
+                    self.string = 0;
+                    *cursor += 1;
+                    continue;
+                }
+                let end = terminal_span(tail, self.utf8_wire, self.legacy, self.pending_utf8);
+                *cursor += end;
+                if end == tail.len() {
+                    self.pending_utf8 = utf8_tail_pending(tail, self.pending_utf8);
+                    break;
+                }
+                self.pending_utf8 = 0;
+                if tail[end] != 0x1b {
+                    self.string = tail[end] - 64;
+                    *cursor += 1;
+                    continue;
+                }
+                match tail.get(end + 1) {
+                    Some(b'P' | b'%') | None => break,
+                    Some(b'c') => {
+                        self.legacy = false;
+                        *cursor += 2;
                     }
-                } else if let Some(offset) = memchr::memchr(0x1b, tail) {
-                    *cursor += offset;
-                    match input.get(*cursor + 1) {
-                        Some(b'P') | None => break,
-                        Some(c @ (b']' | b'_' | b'X' | b'^')) => {
-                            self.string = *c;
-                            *cursor += 2;
-                        }
-                        _ => *cursor += 1,
+                    Some(c @ (b']' | b'_' | b'X' | b'^')) => {
+                        self.string = *c;
+                        *cursor += 2;
                     }
-                } else {
-                    *cursor = input.len();
+                    _ => *cursor += 1,
                 }
             }
             if *cursor > start {
@@ -370,7 +427,14 @@ impl ControlStream {
         while *cursor < input.len() {
             if !self.escaped {
                 let rest = &input[*cursor..];
-                let n = memchr::memchr3(0x1b, 0x18, 0x1a, rest).unwrap_or(rest.len());
+                let n = string_span(
+                    rest,
+                    self.string == b']',
+                    self.utf8_wire,
+                    self.legacy,
+                    &mut self.pending_utf8,
+                    &mut self.st_tail,
+                );
                 if n > 0 {
                     self.discarded |= n > self.maximum_line_bytes.saturating_sub(payload.len());
                     if !self.discarded {
@@ -381,6 +445,10 @@ impl ControlStream {
                         break;
                     }
                 }
+                if self.st_tail.pending() {
+                    *cursor = input.len();
+                    return;
+                }
             }
             let byte = input[*cursor];
             *cursor += 1;
@@ -390,16 +458,38 @@ impl ControlStream {
                     if !self.discarded {
                         emit(StreamEvent::Passthrough(payload));
                     }
+                    self.string = 0;
                     self.envelope = None;
                     return;
                 }
                 if byte != 0x1b {
-                    self.discarded = true;
+                    // A single ESC aborts the wrapper. Do not replay its bytes,
+                    // promote an embedded tmux marker or grant passthrough rights.
+                    if matches!(byte, b'P' | b']' | b'_' | b'^' | b'X') {
+                        // Do not submit an embedded OSC, DCS or APC as a new
+                        // command. Discard it through its own terminator.
+                        self.discarded = true;
+                        self.string = byte;
+                        continue;
+                    }
+                    if !matches!(byte, 0x18 | 0x1a | 0x30..=0x7e)
+                        && !(byte == 0x9c && self.utf8_wire)
+                    {
+                        self.discarded = true;
+                        continue;
+                    }
+                    self.envelope = None;
+                    self.string = 0;
+                    if byte == b'[' {
+                        emit(StreamEvent::TerminalOutput(Cow::Borrowed(b"\x1b[")));
+                    }
+                    return;
                 }
             } else if byte == 0x1b {
                 self.escaped = true;
                 continue;
-            } else if matches!(byte, 0x18 | 0x1a) {
+            } else if matches!(byte, 0x18 | 0x1a | 0x9c | 7) {
+                self.string = 0;
                 self.envelope = None;
                 return;
             }
@@ -651,6 +741,76 @@ fn trim_carriage_return(line: &[u8]) -> &[u8] {
     line.strip_suffix(b"\r").unwrap_or(line)
 }
 
+// Bound the lookahead of each SIMD scan. Repeated C1 strings must not
+// rescan the entire remainder of a binary packet for every transition.
+fn terminal_span(bytes: &[u8], utf8_wire: bool, legacy: bool, pending: u8) -> usize {
+    if !utf8_wire {
+        return memchr::memchr(0x1b, bytes).unwrap_or(bytes.len());
+    }
+    let mut start = 0;
+    for chunk in bytes.chunks(256) {
+        let end = memchr::memchr(0x1b, chunk).unwrap_or(chunk.len());
+        if !chunk[..end].is_ascii() {
+            let raw = |i: usize| {
+                legacy || !utf8_continues(utf8_tail_pending(&bytes[..start + i], pending), chunk[i])
+            };
+            let first = memchr::memchr3_iter(0x90, 0x9d, 0x9f, &chunk[..end])
+                .find(|&i| raw(i))
+                .unwrap_or(end);
+            let first = memchr::memchr2_iter(0x98, 0x9e, &chunk[..first])
+                .find(|&i| raw(i))
+                .unwrap_or(first);
+            if first < end {
+                return start + first;
+            }
+        }
+        if end < chunk.len() {
+            return start + end;
+        }
+        start += end;
+    }
+    bytes.len()
+}
+
+fn string_span(
+    bytes: &[u8],
+    osc: bool,
+    utf8_wire: bool,
+    legacy: bool,
+    pending: &mut u8,
+    probe: &mut StTail,
+) -> usize {
+    let mut end = 0;
+    for chunk in bytes.chunks(256) {
+        let mut n = memchr::memchr3(0x1b, 0x18, 0x1a, chunk).unwrap_or(chunk.len());
+        if osc {
+            n = memchr::memchr(7, &chunk[..n]).unwrap_or(n);
+        }
+        if utf8_wire {
+            for i in memchr::memchr_iter(0x9c, &chunk[..n]) {
+                let at = end + i;
+                if legacy
+                    || probe.check(utf8_tail_pending(&bytes[..at], *pending), &bytes[at..])
+                        != St::Data
+                {
+                    n = i;
+                    break;
+                }
+            }
+        }
+        end += n;
+        if n < chunk.len() {
+            break;
+        }
+    }
+    *pending = if end == bytes.len() || probe.pending() {
+        utf8_tail_pending(&bytes[..end], *pending)
+    } else {
+        0
+    };
+    end
+}
+
 const WRAPPER: &[u8] = b"\x1bPtmux;";
 
 #[cfg(test)]
@@ -715,6 +875,91 @@ mod tests {
             ]
         );
         assert_eq!(stream.mode(), ControlStreamMode::Control);
+    }
+
+    #[test]
+    fn string_boundaries_release_the_next_handshake_without_promoting_payload() {
+        let entry = b"\x1bP1000p%begin 1 9 0\n%end 1 9 0\n";
+        for prefix in [
+            b"\x1b]2;title\x9c".as_slice(),
+            b"\x1b]2;title\x1a",
+            b"\x1b]2;title\x1b[0m",
+            b"\x1bPA\xe2\x9cOK",
+            b"\x1b%@\x1bPA\xc3\x9c\x1b%G",
+        ] {
+            let wire = [prefix, entry.as_slice()].concat();
+            for split in 0..=wire.len() {
+                let mut stream = ControlStream::new();
+                let mut output = Vec::new();
+                let mut entered = 0;
+                for part in [&wire[..split], &wire[split..]] {
+                    stream
+                        .advance(part, |event| match event {
+                            StreamEvent::TerminalOutput(bytes) => output.extend_from_slice(&bytes),
+                            StreamEvent::ControlModeEntered => entered += 1,
+                            _ => (),
+                        })
+                        .unwrap();
+                }
+                assert_eq!(output, prefix, "split {split}");
+                assert_eq!(entered, 1, "split {split}");
+            }
+        }
+        let mut stream = ControlStream::new();
+        for bytes in [b"\x1b]2;\xe2\x9c\x93".as_slice(), entry, b"\x1b\\"] {
+            stream
+                .advance(bytes, |event| {
+                    assert!(matches!(event, StreamEvent::TerminalOutput(_)))
+                })
+                .unwrap();
+        }
+        assert!(stream.at_terminal_boundary());
+    }
+
+    #[test]
+    fn damaged_passthrough_discards_only_the_wrapper_and_never_grants_access() {
+        for (wire, expected) in [
+            (
+                b"\x1bPtmux;private\x1b[0mOK".as_slice(),
+                b"\x1b[0mOK".as_slice(),
+            ),
+            (b"\x1bPtmux;private\x9cOK", b"OK"),
+            (b"\x1bPtmux;private\x18OK", b"OK"),
+            (b"\x1bPtmux;private\x1b]52;c;secret\x07OK", b"OK"),
+            (
+                b"\x1bPtmux;private\x1bP1000p%begin 1 9 0\n%end 1 9 0\n\x1b\\OK",
+                b"OK",
+            ),
+        ] {
+            for split in 0..=wire.len() {
+                for mut stream in [ControlStream::new(), ControlStream::pane()] {
+                    let mut output = Vec::new();
+                    for part in [&wire[..split], &wire[split..]] {
+                        stream
+                            .advance(part, |event| match event {
+                                StreamEvent::TerminalOutput(bytes) => {
+                                    output.extend_from_slice(&bytes)
+                                }
+                                _ => panic!("damaged wrapper dispatched a command"),
+                            })
+                            .unwrap();
+                    }
+                    assert_eq!(output, expected, "split {split}");
+                    assert!(stream.at_terminal_boundary());
+                }
+            }
+        }
+        let mut payload = Vec::new();
+        let mut stream = ControlStream::pane();
+        for byte in b"\x1bPtmux;\x1b\x1b[31m\xe2\x9c\x93\x1b\\" {
+            stream
+                .advance(std::slice::from_ref(byte), |event| match event {
+                    StreamEvent::Passthrough(data) => payload.extend_from_slice(data),
+                    _ => panic!("escaped content left the envelope"),
+                })
+                .unwrap();
+        }
+        assert_eq!(payload, b"\x1b[31m\xe2\x9c\x93");
     }
 
     #[test]

@@ -600,6 +600,7 @@ enum ParserState {
 pub struct GraphicsContext {
     pub cursor: GraphicsCursor,
     pub c1: bool,
+    pub legacy: bool,
     pub vt52: bool,
     pub substitute: bool,
 }
@@ -607,12 +608,13 @@ pub struct GraphicsContext {
 impl From<GraphicsCursor> for GraphicsContext {
     fn from(cursor: GraphicsCursor) -> Self {
         // Standalone graphics consumers have no display to render SUB.
-        Self { cursor, c1: true, vt52: false, substitute: false }
+        Self { cursor, c1: true, legacy: false, vt52: false, substitute: false }
     }
 }
 
 pub struct GraphicsIngress {
     utf8_wire: bool,
+    st_tail: oxideterm_terminal_engine_core::stream::StTail,
     options: GraphicsOptions,
     state: ParserState,
     utf8_remaining: u8,
