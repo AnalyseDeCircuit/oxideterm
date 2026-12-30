@@ -60,24 +60,26 @@ pub(crate) fn tokens(sql: &str) -> impl Iterator<Item = Token<'_>> {
         i += 1;
         let kind = match c {
             b'-' if bytes.get(i) == Some(&b'-') => {
-                i += sql[i..].find('\n').unwrap_or(bytes.len() - i);
+                i += memchr::memchr(b'\n', &bytes[i..]).unwrap_or(bytes.len() - i);
                 Kind::Comment
             }
             b'/' if bytes.get(i) == Some(&b'*') => {
                 i += 1;
-                i += sql[i..].find("*/").map_or(bytes.len() - i, |n| n + 2);
+                i += memchr::memmem::find(&bytes[i..], b"*/").map_or(bytes.len() - i, |n| n + 2);
                 Kind::Comment
             }
             b'\'' | b'"' | b'`' | b'[' => {
                 let close = if c == b'[' { b']' } else { c };
                 while i < bytes.len() {
-                    i += 1;
-                    if bytes[i - 1] == close {
-                        if close == b']' || bytes.get(i) != Some(&close) {
-                            break;
-                        }
-                        i += 1;
+                    let Some(at) = memchr::memchr(close, &bytes[i..]) else {
+                        i = bytes.len();
+                        break;
+                    };
+                    i += at + 1;
+                    if close == b']' || bytes.get(i) != Some(&close) {
+                        break;
                     }
+                    i += 1;
                 }
                 Kind::Quoted
             }
@@ -292,12 +294,8 @@ pub fn substitute_sql_params(sql: &str, values: &HashMap<String, SqliteValue>) -
             "sqlite.work.limit"
         );
         let literal = match value {
-            SqliteValue::Text(text) if text.contains('\0') => format!(
-                "CAST({} AS TEXT)",
-                SqliteValue::Blob(text.as_bytes().to_vec()).sql_literal()
-            ),
             SqliteValue::Real(n) if n.is_finite() => format!("{n:?}"),
-            _ => value.sql_literal(),
+            _ => value.predicate_literal(),
         };
         // An adjacent minus and negative literal must not become a line comment.
         if out.ends_with('-') && literal.starts_with('-') {

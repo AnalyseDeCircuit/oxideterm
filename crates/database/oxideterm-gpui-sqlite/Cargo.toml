@@ -10,6 +10,8 @@ version = "0.1.0"
 [dependencies]
 anyhow.workspace = true
 gpui.workspace = true
+hex-simd.workspace = true
+memchr.workspace = true
 oxideterm-editor-syntax.workspace = true
 oxideterm-gpui-datagrid.workspace = true
 oxideterm-gpui-editor.workspace = true

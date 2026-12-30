@@ -49,12 +49,28 @@ pub fn sqlite_value_to_grid_cell(value: &SqliteValue, col_decl_type: Option<&str
 }
 
 fn single_line_preview(raw: &SharedString, limit: usize) -> SharedString {
-    let end = raw.char_indices().nth(limit).map(|(i, _)| i);
+    let end = if raw.len() > limit {
+        raw.char_indices().nth(limit).map(|(i, _)| i)
+    } else {
+        None
+    };
     let prefix = &raw[..end.unwrap_or(raw.len())];
-    if end.is_none() && !prefix.contains(['\n', '\r', '\t']) {
+    let bytes = prefix.as_bytes();
+    let mut breaks = memchr::memchr3_iter(b'\n', b'\r', b'\t', bytes).peekable();
+    if end.is_none() && breaks.peek().is_none() {
         return raw.clone();
     }
-    let mut line = prefix.replace("\r\n", " ").replace(['\n', '\r', '\t'], " ");
+    let mut line =
+        String::with_capacity(prefix.len() + if end.is_some() { '…'.len_utf8() } else { 0 });
+    let mut start = 0;
+    for at in breaks {
+        line.push_str(&prefix[start..at]);
+        if bytes[at] != b'\n' || at == 0 || bytes[at - 1] != b'\r' {
+            line.push(' ');
+        }
+        start = at + 1;
+    }
+    line.push_str(&prefix[start..]);
     if end.is_some() {
         line.push('…');
     }

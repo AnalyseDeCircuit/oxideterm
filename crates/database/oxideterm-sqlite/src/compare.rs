@@ -557,10 +557,12 @@ pub fn transfer_table_data(
             let row = rows.next()?.context("sqlite.work.conflict")?;
             let mut values = Vec::with_capacity(cols.len());
             for i in 0..cols.len() {
-                if let rusqlite::types::ValueRef::Text(text) = row.get_ref(i)? {
-                    std::str::from_utf8(text)?;
-                }
-                let v: Value = row.get(i)?;
+                let v = match row.get_ref(i)? {
+                    rusqlite::types::ValueRef::Text(text) => {
+                        Value::Text(simdutf8::compat::from_utf8(text)?.to_owned())
+                    }
+                    other => Value::from(other),
+                };
                 bytes += match &v {
                     Value::Text(s) => s.len(),
                     Value::Blob(b) => b.len(),

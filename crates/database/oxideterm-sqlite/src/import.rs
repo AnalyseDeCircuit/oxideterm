@@ -78,7 +78,7 @@ fn read_bounded(reader: impl Read) -> Result<Vec<u8>> {
 }
 
 fn utf8(bytes: &[u8]) -> Result<&str> {
-    Ok(std::str::from_utf8(bytes)?.trim_start_matches('\u{feff}'))
+    Ok(simdutf8::compat::from_utf8(bytes)?.trim_start_matches('\u{feff}'))
 }
 
 fn display(value: &Value) -> String {
@@ -184,33 +184,47 @@ pub fn preview_import_file(path: &Path) -> Result<ImportPreview> {
     Ok(preview)
 }
 
-fn csv(input: &str, data: &mut Data<'_>) -> Result<()> {
-    let mut chars = input.chars().peekable();
+fn csv(mut input: &str, data: &mut Data<'_>) -> Result<()> {
     let mut row = Vec::new();
-    while chars.peek().is_some() || !row.is_empty() {
+    // A trailing comma still contributes an empty field to the current row.
+    while !input.is_empty() || !row.is_empty() {
         ensure!(row.len() < MAX_COLUMNS, "sqlite.work.limit");
-        let mut field = String::new();
-        if chars.next_if_eq(&'"').is_some() {
+        let field = if let Some(mut tail) = input.strip_prefix('"') {
+            let mut field = String::new();
             loop {
-                let ch = chars.next().context("Unclosed CSV field")?;
-                if ch == '"' && chars.next_if_eq(&'"').is_none() {
-                    break;
+                let at = memchr::memchr(b'"', tail.as_bytes()).context("Unclosed CSV field")?;
+                field.push_str(&tail[..at]);
+                tail = &tail[at + 1..];
+                if let Some(escaped) = tail.strip_prefix('"') {
+                    field.push('"');
+                    tail = escaped;
+                } else {
+                    input = tail;
+                    break field;
                 }
-                field.push(ch);
             }
         } else {
-            while let Some(ch) = chars.next_if(|c| !matches!(*c, ',' | '\r' | '\n')) {
-                ensure!(ch != '"', "Invalid CSV quote");
-                field.push(ch);
-            }
-        }
+            let end = memchr::memchr3(b',', b'\r', b'\n', input.as_bytes()).unwrap_or(input.len());
+            let (field, tail) = input.split_at(end);
+            ensure!(
+                memchr::memchr(b'"', field.as_bytes()).is_none(),
+                "Invalid CSV quote"
+            );
+            input = tail;
+            field.to_owned()
+        };
         row.push(Value::Text(field));
-        match chars.next() {
-            Some(',') => continue,
-            Some('\r') => {
-                chars.next_if_eq(&'\n');
+        match input.as_bytes().first() {
+            Some(b',') => {
+                input = &input[1..];
+                continue;
             }
-            Some('\n') | None => {}
+            Some(b'\r') => {
+                input = &input[1..];
+                input = input.strip_prefix('\n').unwrap_or(input);
+            }
+            Some(b'\n') => input = &input[1..],
+            None => {}
             _ => bail!("Invalid CSV field separator"),
         }
         data.push_record(std::mem::take(&mut row))?;
@@ -300,8 +314,8 @@ fn read_sheet_xml(
                     _ => {}
                 }
             }
-            Event::Text(s) if capture => text.push_str(std::str::from_utf8(s.as_ref())?),
-            Event::CData(s) if capture => text.push_str(std::str::from_utf8(s.as_ref())?),
+            Event::Text(s) if capture => text.push_str(simdutf8::compat::from_utf8(s.as_ref())?),
+            Event::CData(s) if capture => text.push_str(simdutf8::compat::from_utf8(s.as_ref())?),
             Event::GeneralRef(r) if capture => {
                 let entity = format!("&{};", std::str::from_utf8(r.as_ref())?);
                 text.push_str(&quick_xml::escape::unescape(&entity)?);
@@ -475,17 +489,24 @@ fn json_cell(v: &serde_json::Value) -> Value {
 
 fn json(input: &str, data: &mut Data<'_>) -> Result<()> {
     // Bound allocation for densely packed arrays before building a JSON tree.
-    let mut quoted = false;
-    let mut escaped = false;
     let mut nodes = 0;
-    for b in input.bytes() {
-        if escaped {
-            escaped = false;
-        } else if quoted && b == b'\\' {
-            escaped = true;
-        } else if b == b'"' {
-            quoted = !quoted;
-        } else if !quoted && matches!(b, b',' | b'[' | b'{') {
+    let mut bytes = input.as_bytes();
+    while let Some((&b, rest)) = bytes.split_first() {
+        bytes = rest;
+        if b == b'"' {
+            // Skip string payloads; serde_json still validates escapes and termination.
+            loop {
+                let Some(at) = memchr::memchr2(b'"', b'\\', bytes) else {
+                    bytes = &[];
+                    break;
+                };
+                if bytes[at] == b'"' {
+                    bytes = &bytes[at + 1..];
+                    break;
+                }
+                bytes = bytes.get(at + 2..).unwrap_or_default();
+            }
+        } else if matches!(b, b',' | b'[' | b'{') {
             nodes += 1;
             ensure!(nodes <= MAX_CELLS + MAX_ROWS, "sqlite.work.limit");
         }

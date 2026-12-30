@@ -94,11 +94,11 @@ impl SqliteWorkbenchView {
                 let indices = &mut rows.visible[group];
                 indices.extend(entries.iter().enumerate().filter_map(|(i, entry)| {
                     (query.is_empty()
-                        || entry.name.to_ascii_lowercase().contains(query)
+                        || oxideterm_sqlite::identifier_contains(&entry.name, query)
                         || entry
                             .columns
                             .iter()
-                            .any(|c| c.name.to_ascii_lowercase().contains(query)))
+                            .any(|c| oxideterm_sqlite::identifier_contains(&c.name, query)))
                     .then_some(i)
                 }));
                 rows.forced[group] = !query.is_empty() && (group == 0 || !indices.is_empty());

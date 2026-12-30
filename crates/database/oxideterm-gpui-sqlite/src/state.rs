@@ -3015,25 +3015,23 @@ fn insert_field_placeholder(field: &InsertRowField) -> String {
 fn inspector_edit_text(value: &SqliteValue) -> String {
     match value {
         SqliteValue::Blob(bytes) if bytes.len() > MAX_INLINE_HEX_EDIT_BYTES => String::new(),
-        SqliteValue::Blob(bytes) => bytes.iter().map(|byte| format!("{byte:02X}")).collect(),
+        SqliteValue::Blob(bytes) => oxideterm_sqlite::encode_hex(bytes),
         SqliteValue::Null | SqliteValue::Deferred { .. } => String::new(),
         other => other.display_raw(),
     }
 }
 
-fn decode_hex(input: &str) -> Option<Vec<u8>> {
+fn hex_digits(input: &str) -> Option<&[u8]> {
     let trimmed = input.trim();
     let hex = trimmed
         .strip_prefix("0x")
         .or_else(|| trimmed.strip_prefix("0X"))
         .unwrap_or(trimmed);
-    if !hex.is_ascii() || !hex.len().is_multiple_of(2) {
-        return None;
-    }
-    (0..hex.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok())
-        .collect()
+    hex.len().is_multiple_of(2).then_some(hex.as_bytes())
+}
+
+fn decode_hex(input: &str) -> Option<Vec<u8>> {
+    hex_simd::decode_to_vec(hex_digits(input)?).ok()
 }
 
 fn parse_edited_value(input: &str, col_type: Option<&str>) -> SqliteValue {

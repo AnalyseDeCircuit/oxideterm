@@ -4,7 +4,9 @@
 use super::*;
 use anyhow::{Context as _, ensure};
 use oxideterm_gpui_datagrid::GridCopyTicket;
-use oxideterm_sqlite::{GridEdits, GridRead, SqliteResultSet};
+use oxideterm_sqlite::{
+    GridEdits, GridRead, SqliteResultSet, write_delimited_field, write_quoted_field,
+};
 use std::{io::Write, ops::RangeInclusive};
 
 #[derive(Clone, Copy)]
@@ -45,29 +47,12 @@ impl Write for Output {
 }
 
 impl Output {
-    fn quoted(&mut self, text: &str, quote: u8) -> Result<()> {
-        self.write_all(&[quote])?;
-        for part in text.as_bytes().split_inclusive(|&b| b == quote) {
-            self.write_all(part)?;
-            if part.last() == Some(&quote) {
-                self.write_all(&[quote])?;
-            }
-        }
-        self.write_all(&[quote])?;
-        Ok(())
-    }
-
     fn hex(&mut self, bytes: &[u8]) -> Result<()> {
-        const HEX: &[u8; 16] = b"0123456789ABCDEF";
         ensure!(
             bytes.len() <= (COPY_LIMIT - self.0.len()) / 2,
             "sqlite.work.limit"
         );
-        self.0.reserve(bytes.len() * 2);
-        for &b in bytes {
-            self.0.push(HEX[(b >> 4) as usize]);
-            self.0.push(HEX[(b & 15) as usize]);
-        }
+        hex_simd::encode_append(bytes, &mut self.0, hex_simd::AsciiCase::Upper);
         Ok(())
     }
 
@@ -88,17 +73,17 @@ impl Output {
             (Format::Json, SqliteValue::Null) => self.write_all(b"null")?,
             (Format::Json, SqliteValue::Integer(n)) => serde_json::to_writer(self, n)?,
             (Format::Json, SqliteValue::Real(n)) => serde_json::to_writer(self, n)?,
-            (Format::Insert, SqliteValue::Text(text)) if text.contains('\0') => {
+            (Format::Insert, SqliteValue::Text(text))
+                if memchr::memchr(0, text.as_bytes()).is_some() =>
+            {
                 self.write_all(b"CAST(X'")?;
                 self.hex(text.as_bytes())?;
                 self.write_all(b"' AS TEXT)")?;
             }
-            (Format::Insert, SqliteValue::Text(text)) => self.quoted(text, b'\'')?,
+            (Format::Insert, SqliteValue::Text(text)) => write_quoted_field(self, text, b'\'')?,
             (Format::Insert, _) => self.write_all(value.sql_literal().as_bytes())?,
-            (Format::Tsv, SqliteValue::Text(text))
-                if multiple && text.contains(['\t', '\r', '\n', '"']) =>
-            {
-                self.quoted(text, b'"')?
+            (Format::Tsv, SqliteValue::Text(text)) if multiple => {
+                write_delimited_field(self, text, b'\t')?
             }
             (Format::Tsv, SqliteValue::Text(text)) => self.write_all(text.as_bytes())?,
             (Format::Tsv, _) => self.write_all(value.display_raw().as_bytes())?,
@@ -126,13 +111,13 @@ impl GridCopy {
         let multiple = self.rows.start() != self.rows.end() || self.columns.len() > 1;
         if matches!(self.format, Format::Insert) {
             out.write_all(b"INSERT INTO ")?;
-            out.quoted(&self.table, b'"')?;
+            write_quoted_field(&mut out, &self.table, b'"')?;
             out.write_all(b" (")?;
             for (i, &col) in self.columns.iter().enumerate() {
                 if i != 0 {
                     out.write_all(b", ")?;
                 }
-                out.quoted(&self.page.columns[col], b'"')?;
+                write_quoted_field(&mut out, &self.page.columns[col], b'"')?;
             }
             out.write_all(b") VALUES (")?;
         }

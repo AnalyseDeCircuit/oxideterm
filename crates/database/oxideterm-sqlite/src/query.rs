@@ -149,11 +149,8 @@ fn read_result(
                     blob: matches!(val, ValueRef::Blob(_)),
                 });
             } else {
-                if let ValueRef::Text(text) = val {
-                    std::str::from_utf8(text)?;
-                }
                 *budget -= bytes;
-                cells.push(SqliteValue::from_value_ref(val));
+                cells.push(SqliteValue::read(val)?);
             }
         }
         let cells: Arc<[SqliteValue]> = cells.into();
@@ -218,10 +215,7 @@ impl SqliteDatabase {
             .next()?
             .ok_or_else(|| anyhow::anyhow!("sqlite.work.conflict"))?
             .get_ref(column)?;
-        if let ValueRef::Text(bytes) = value {
-            std::str::from_utf8(bytes)?;
-        }
-        Ok(SqliteValue::from_value_ref(value))
+        Ok(SqliteValue::read(value)?)
     }
 
     pub fn execute_sql(&self, sql: &str) -> Result<SqliteQueryOutcome> {

@@ -5,6 +5,7 @@ use crate::{
     SqliteDatabase, SqliteResultSet, SqliteTableBrowseRequest, SqliteValue, quote_sqlite_ident,
 };
 use anyhow::{Result, ensure};
+use rusqlite::types::ValueRef;
 use std::{
     collections::HashSet,
     io::{BufWriter, Seek, SeekFrom, Write},
@@ -31,11 +32,14 @@ pub enum ExportSource {
     RemoteCopy,
 }
 
-fn csv(field: &str) -> String {
-    if field.contains([',', '"', '\n', '\r']) {
-        format!("\"{}\"", field.replace('"', "\"\""))
+pub fn write_delimited_field(out: &mut dyn Write, field: &str, delimiter: u8) -> Result<()> {
+    let bytes = field.as_bytes();
+    if memchr::memchr3(delimiter, b'\n', b'\r', bytes).is_some()
+        || memchr::memchr(b'"', bytes).is_some()
+    {
+        write_quoted_field(out, field, b'"')
     } else {
-        field.into()
+        Ok(out.write_all(bytes)?)
     }
 }
 
@@ -82,17 +86,58 @@ fn xlsx_text(out: &mut dyn Write, text: &str) -> Result<()> {
     Ok(())
 }
 
-fn spreadsheet_value(value: &SqliteValue) -> String {
-    if let SqliteValue::Blob(bytes) = value {
-        use std::fmt::Write;
-        let mut text = String::from("0x");
-        for b in bytes {
-            let _ = write!(text, "{b:02X}");
-        }
-        text
-    } else {
-        value.display_raw()
+fn write_hex(out: &mut dyn Write, bytes: &[u8]) -> Result<()> {
+    use hex_simd::{AsOut, AsciiCase};
+    let mut buf = [std::mem::MaybeUninit::<u8>::uninit(); 4096];
+    for chunk in bytes.chunks(buf.len() / 2) {
+        let encoded = hex_simd::encode(chunk, buf.as_mut_slice().as_out(), AsciiCase::Upper);
+        out.write_all(encoded)?;
     }
+    Ok(())
+}
+
+pub fn write_quoted_field(out: &mut dyn Write, text: &str, quote: u8) -> Result<()> {
+    out.write_all(&[quote])?;
+    let bytes = text.as_bytes();
+    let mut start = 0;
+    for at in memchr::memchr_iter(quote, bytes) {
+        out.write_all(&bytes[start..=at])?;
+        out.write_all(&[quote])?;
+        start = at + 1;
+    }
+    out.write_all(&bytes[start..])?;
+    out.write_all(&[quote])?;
+    Ok(())
+}
+
+// Snapshot text is already UTF-8. Validate only raw SQLite text at the boundary.
+enum ExportCell<'a> {
+    Null,
+    Integer(i64),
+    Real(f64),
+    Text(&'a str),
+    Blob(&'a [u8]),
+}
+
+fn borrowed(value: &SqliteValue) -> Result<ExportCell<'_>> {
+    Ok(match value {
+        SqliteValue::Null => ExportCell::Null,
+        SqliteValue::Integer(v) => ExportCell::Integer(*v),
+        SqliteValue::Real(v) => ExportCell::Real(*v),
+        SqliteValue::Text(v) => ExportCell::Text(v),
+        SqliteValue::Blob(v) => ExportCell::Blob(v),
+        SqliteValue::Deferred { .. } => anyhow::bail!("sqlite.work.limit"),
+    })
+}
+
+fn from_sqlite(value: ValueRef<'_>) -> Result<ExportCell<'_>> {
+    Ok(match value {
+        ValueRef::Null => ExportCell::Null,
+        ValueRef::Integer(v) => ExportCell::Integer(v),
+        ValueRef::Real(v) => ExportCell::Real(v),
+        ValueRef::Text(bytes) => ExportCell::Text(simdutf8::compat::from_utf8(bytes)?),
+        ValueRef::Blob(bytes) => ExportCell::Blob(bytes),
+    })
 }
 
 // Workbook relationships resolve relative to the part that owns them.
@@ -169,11 +214,15 @@ impl<'a> Encoder<'a> {
         let names = unique_names(columns);
         let mut prefix = String::new();
         match format {
-            ExportFormat::Csv => writeln!(
-                writer,
-                "{}",
-                names.iter().map(|s| csv(s)).collect::<Vec<_>>().join(",")
-            )?,
+            ExportFormat::Csv => {
+                for (i, name) in names.iter().enumerate() {
+                    if i != 0 {
+                        writer.write_all(b",")?;
+                    }
+                    write_delimited_field(writer, name, b',')?;
+                }
+                writer.write_all(b"\n")?;
+            }
             ExportFormat::Json => writer.write_all(b"[")?,
             ExportFormat::Markdown => {
                 writeln!(
@@ -216,7 +265,7 @@ impl<'a> Encoder<'a> {
             row_number: 1,
         })
     }
-    fn row(&mut self, values: &[SqliteValue]) -> Result<()> {
+    fn row<'row>(&mut self, values: impl Iterator<Item = Result<ExportCell<'row>>>) -> Result<()> {
         let out = &mut self.writer;
         match self.format {
             ExportFormat::SqlInsert => out.write_all(self.prefix.as_bytes())?,
@@ -229,7 +278,7 @@ impl<'a> Encoder<'a> {
             }
             _ => {}
         }
-        for (i, value) in values.iter().enumerate() {
+        for (i, value) in values.enumerate() {
             if i > 0 {
                 out.write_all(match self.format {
                     ExportFormat::Csv => b",",
@@ -238,49 +287,53 @@ impl<'a> Encoder<'a> {
                     _ => b", ",
                 })?;
             }
-            ensure!(
-                !matches!(value, SqliteValue::Deferred { .. }),
-                "sqlite.work.limit"
-            );
-            match self.format {
-                ExportFormat::Markdown => {
-                    out.write_all(markdown(&spreadsheet_value(value)).as_bytes())?
-                }
-                ExportFormat::Xlsx => match value {
-                    SqliteValue::Null => out.write_all(b"<c/>")?,
-                    SqliteValue::Integer(n) => write!(out, "<c><v>{n}</v></c>")?,
-                    SqliteValue::Real(n) if n.is_finite() => write!(out, "<c><v>{n}</v></c>")?,
-                    _ => xlsx_text(*out, &spreadsheet_value(value))?,
-                },
-                ExportFormat::Json => {
-                    serde_json::to_writer(&mut **out, &self.names[i])?;
-                    out.write_all(b": ")?;
-                    match value {
-                        SqliteValue::Null => out.write_all(b"null")?,
-                        SqliteValue::Integer(n) => write!(out, "{n}")?,
-                        SqliteValue::Real(n) => serde_json::to_writer(&mut **out, n)?,
-                        SqliteValue::Text(s) => serde_json::to_writer(&mut **out, s)?,
-                        SqliteValue::Blob(b) => {
-                            out.write_all(b"\"0x")?;
-                            for byte in b {
-                                write!(out, "{byte:02X}")?;
-                            }
-                            out.write_all(b"\"")?;
+            let value = value?;
+            if self.format == ExportFormat::Json {
+                serde_json::to_writer(&mut **out, &self.names[i])?;
+                out.write_all(b": ")?;
+            }
+            match value {
+                ExportCell::Blob(bytes) => {
+                    let (start, end): (&[u8], &[u8]) = match self.format {
+                        ExportFormat::SqlInsert => (b"X'", b"'"),
+                        ExportFormat::Json => (b"\"0x", b"\""),
+                        ExportFormat::Xlsx => {
+                            ensure!(bytes.len() <= (32767 - 2) / 2, "sqlite.work.limit");
+                            (
+                                br#"<c t="inlineStr"><is><t xml:space="preserve">0x"#,
+                                b"</t></is></c>",
+                            )
                         }
-                        SqliteValue::Deferred { .. } => unreachable!(),
-                    }
+                        _ => (b"0x", b""),
+                    };
+                    out.write_all(start)?;
+                    write_hex(*out, bytes)?;
+                    out.write_all(end)?;
                 }
-                ExportFormat::Csv => match value {
-                    SqliteValue::Null => {}
-                    SqliteValue::Blob(b) => {
-                        out.write_all(b"0x")?;
-                        for byte in b {
-                            write!(out, "{byte:02X}")?;
-                        }
-                    }
-                    v => out.write_all(csv(&v.display_raw()).as_bytes())?,
+                ExportCell::Text(text) => match self.format {
+                    ExportFormat::Json => serde_json::to_writer(&mut **out, text)?,
+                    ExportFormat::Markdown => out.write_all(markdown(text).as_bytes())?,
+                    ExportFormat::Xlsx => xlsx_text(*out, text)?,
+                    ExportFormat::SqlInsert => write_quoted_field(*out, text, b'\'')?,
+                    ExportFormat::Csv => write_delimited_field(*out, text, b',')?,
                 },
-                ExportFormat::SqlInsert => out.write_all(value.sql_literal().as_bytes())?,
+                ExportCell::Null => out.write_all(match self.format {
+                    ExportFormat::Csv => b"",
+                    ExportFormat::Json => b"null",
+                    ExportFormat::Xlsx => b"<c/>",
+                    _ => b"NULL",
+                })?,
+                ExportCell::Integer(n) if self.format == ExportFormat::Xlsx => {
+                    write!(out, "<c><v>{n}</v></c>")?
+                }
+                ExportCell::Integer(n) => write!(out, "{n}")?,
+                ExportCell::Real(n) => match self.format {
+                    ExportFormat::Json => serde_json::to_writer(&mut **out, &n)?,
+                    ExportFormat::Xlsx if n.is_finite() => write!(out, "<c><v>{n}</v></c>")?,
+                    ExportFormat::Xlsx => xlsx_text(*out, &n.to_string())?,
+                    ExportFormat::SqlInsert if !n.is_finite() => out.write_all(b"NULL")?,
+                    _ => write!(out, "{n}")?,
+                },
             }
         }
         out.write_all(match self.format {
@@ -311,7 +364,7 @@ fn write_snapshot(
 ) -> Result<()> {
     let mut encoder = Encoder::new(out, format, table, &result.columns)?;
     for row in &result.rows {
-        encoder.row(row)?;
+        encoder.row(row.iter().map(borrowed))?;
     }
     encoder.finish()
 }
@@ -442,15 +495,7 @@ impl SqliteDatabase {
                     let mut encoder = Encoder::new(writer, format, table, &columns)?;
                     let mut cursor = stmt.query([])?;
                     while let Some(row) = cursor.next()? {
-                        let mut cells = Vec::with_capacity(columns.len());
-                        for i in 0..columns.len() {
-                            let v = row.get_ref(i)?;
-                            if let rusqlite::types::ValueRef::Text(b) = v {
-                                std::str::from_utf8(b)?;
-                            }
-                            cells.push(SqliteValue::from_value_ref(v));
-                        }
-                        encoder.row(&cells)?;
+                        encoder.row((0..columns.len()).map(|i| from_sqlite(row.get_ref(i)?)))?;
                     }
                     encoder.finish()
                 })

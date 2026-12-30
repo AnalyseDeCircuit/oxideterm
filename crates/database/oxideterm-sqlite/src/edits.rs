@@ -314,11 +314,7 @@ impl RowIdentity {
             .ok_or_else(|| anyhow::anyhow!("sqlite.work.conflict"))?;
         let mut out = Vec::with_capacity(len);
         for i in 0..len {
-            let v = row.get_ref(i)?;
-            if let rusqlite::types::ValueRef::Text(bytes) = v {
-                std::str::from_utf8(bytes)?;
-            }
-            out.push(SqliteValue::from_value_ref(v));
+            out.push(SqliteValue::read(row.get_ref(i)?)?);
         }
         ensure!(cursor.next()?.is_none(), "sqlite.work.conflict");
         Ok(out)

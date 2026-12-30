@@ -29,6 +29,25 @@ pub struct GlobalSearchHit {
     pub row_where_clause: Option<String>,
 }
 
+/// Match a pre-lowercased filter using SQLite's ASCII-only case folding.
+pub fn identifier_contains(name: &str, filter_lower: &str) -> bool {
+    let needle = filter_lower.as_bytes();
+    let Some(&first) = needle.first() else {
+        return true;
+    };
+    if needle.len() > name.len() {
+        return false;
+    }
+    // Bound the work per candidate even for long, repetitive filters.
+    if needle.len() > 32 {
+        return memchr::memmem::find(name.to_ascii_lowercase().as_bytes(), needle).is_some();
+    }
+    let bytes = name.as_bytes();
+    let starts = &bytes[..=bytes.len() - needle.len()];
+    memchr::memchr2_iter(first, first.to_ascii_uppercase(), starts)
+        .any(|at| bytes[at..at + needle.len()].eq_ignore_ascii_case(needle))
+}
+
 pub fn search_schema_objects(schema: &SqliteSchemaOverview, query: &str) -> Vec<GlobalSearchHit> {
     use GlobalSearchMatchKind::*;
     let needle = query.trim().to_lowercase();
@@ -36,6 +55,13 @@ pub fn search_schema_objects(schema: &SqliteSchemaOverview, query: &str) -> Vec<
     if needle.is_empty() {
         return hits;
     }
+    let matches = |name: &str| {
+        if name.is_ascii() {
+            identifier_contains(name, &needle)
+        } else {
+            name.to_lowercase().contains(&needle)
+        }
+    };
     for (kind, entries) in [
         (Table, &schema.tables),
         (View, &schema.views),
@@ -43,7 +69,7 @@ pub fn search_schema_objects(schema: &SqliteSchemaOverview, query: &str) -> Vec<
         (Trigger, &schema.triggers),
     ] {
         for entry in entries {
-            if entry.name.to_lowercase().contains(&needle) {
+            if matches(&entry.name) {
                 hits.push(GlobalSearchHit {
                     kind,
                     object_name: entry.name.clone(),
@@ -60,7 +86,7 @@ pub fn search_schema_objects(schema: &SqliteSchemaOverview, query: &str) -> Vec<
                 });
             }
             for c in &entry.columns {
-                if c.name.to_lowercase().contains(&needle) {
+                if matches(&c.name) {
                     hits.push(GlobalSearchHit {
                         kind: Column,
                         object_name: c.name.clone(),
@@ -79,12 +105,11 @@ pub fn search_schema_objects(schema: &SqliteSchemaOverview, query: &str) -> Vec<
 // Keep binary text and integral REALs intact in both jump predicates and sync SQL.
 pub(crate) fn literal(value: ValueRef<'_>) -> String {
     match value {
-        ValueRef::Text(bytes) if bytes.contains(&0) || std::str::from_utf8(bytes).is_err() => {
-            format!(
-                "CAST({} AS TEXT)",
-                SqliteValue::Blob(bytes.to_vec()).sql_literal()
-            )
-        }
+        ValueRef::Text(bytes) => match simdutf8::compat::from_utf8(bytes) {
+            Ok(text) if memchr::memchr(0, bytes).is_none() => crate::model::text_literal(text),
+            _ => format!("CAST({} AS TEXT)", crate::model::blob_literal(bytes)),
+        },
+        ValueRef::Blob(bytes) => crate::model::blob_literal(bytes),
         ValueRef::Real(n) if n.is_infinite() => if n.is_sign_negative() {
             "-1e999"
         } else {

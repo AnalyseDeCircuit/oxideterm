@@ -11,9 +11,12 @@ version = "0.1.0"
 anyhow.workspace = true
 rusqlite = { version = "0.37", features = ["bundled", "column_decltype", "hooks", "limits"] }
 futures.workspace = true
+hex-simd.workspace = true
 image.workspace = true
+memchr.workspace = true
 oxideterm-atomic-file.workspace = true
 quick-xml.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+simdutf8 = "0.1.5"
 zip.workspace = true

@@ -17,6 +17,15 @@ pub enum SqliteValue {
 }
 
 impl SqliteValue {
+    // Strict database reads must reject invalid text, not validate it and
+    // then ask the lossy conversion to scan the same bytes again.
+    pub(crate) fn read(value: ValueRef<'_>) -> Result<Self, simdutf8::compat::Utf8Error> {
+        match value {
+            ValueRef::Text(bytes) => Ok(Self::Text(simdutf8::compat::from_utf8(bytes)?.to_owned())),
+            other => Ok(Self::from_value_ref(other)),
+        }
+    }
+
     pub fn from_value_ref(value: ValueRef<'_>) -> Self {
         match value {
             ValueRef::Null => Self::Null,
@@ -60,6 +69,15 @@ impl SqliteValue {
         }
     }
 
+    pub fn predicate_literal(&self) -> String {
+        if let Self::Text(s) = self
+            && memchr::memchr(0, s.as_bytes()).is_some()
+        {
+            return format!("CAST({} AS TEXT)", blob_literal(s.as_bytes()));
+        }
+        self.sql_literal()
+    }
+
     pub fn sql_literal(&self) -> String {
         match self {
             Self::Deferred { .. } => "/* … */".to_string(),
@@ -72,19 +90,36 @@ impl SqliteValue {
                     "NULL".to_string()
                 }
             }
-            Self::Text(text) => format!("'{}'", text.replace('\'', "''")),
-            Self::Blob(bytes) => {
-                let mut out = String::with_capacity(bytes.len() * 2 + 3);
-                out.push_str("X'");
-                for byte in bytes {
-                    use std::fmt::Write;
-                    let _ = write!(&mut out, "{byte:02X}");
-                }
-                out.push('\'');
-                out
-            }
+            Self::Text(text) => text_literal(text),
+            Self::Blob(bytes) => blob_literal(bytes),
         }
     }
+}
+
+pub(crate) fn text_literal(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('\'');
+    let mut start = 0;
+    for at in memchr::memchr_iter(b'\'', text.as_bytes()) {
+        out.push_str(&text[start..=at]);
+        out.push('\'');
+        start = at + 1;
+    }
+    out.push_str(&text[start..]);
+    out.push('\'');
+    out
+}
+
+pub fn encode_hex(bytes: &[u8]) -> String {
+    hex_simd::encode_to_string(bytes, hex_simd::AsciiCase::Upper)
+}
+
+pub(crate) fn blob_literal(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2 + 3);
+    out.push_str("X'");
+    hex_simd::encode_append(bytes, &mut out, hex_simd::AsciiCase::Upper);
+    out.push('\'');
+    out
 }
 
 pub fn looks_like_json(text: &str) -> bool {
@@ -118,25 +153,31 @@ pub fn format_value_hex(value: &SqliteValue) -> String {
 }
 
 fn format_bytes_hex(bytes: &[u8]) -> String {
+    use hex_simd::{AsOut, AsciiCase};
     const MAX_HEX_BYTES: usize = 64 * 1024;
+    const ROW_BYTES: usize = 16;
+    // Offset, spaced hex pairs, group separators, ASCII and newline.
+    const LINE_BYTES: usize = 8 + ROW_BYTES * 3 + 2 + ROW_BYTES + 1;
     let slice = &bytes[..bytes.len().min(MAX_HEX_BYTES)];
-    let mut out = String::new();
-    for (row_idx, chunk) in slice.chunks(16).enumerate() {
+    let mut out = String::with_capacity(slice.len().div_ceil(ROW_BYTES) * LINE_BYTES);
+    let mut digits = [0u8; ROW_BYTES * 2];
+    for (row_idx, chunk) in slice.chunks(ROW_BYTES).enumerate() {
         use std::fmt::Write;
         if row_idx > 0 {
             out.push('\n');
         }
-        let _ = write!(&mut out, "{:06X}  ", row_idx * 16);
-        for (i, byte) in chunk.iter().enumerate() {
-            let _ = write!(&mut out, "{byte:02X} ");
-            if i == 7 {
+        let _ = write!(&mut out, "{:06X}  ", row_idx * ROW_BYTES);
+        let hex = hex_simd::encode(chunk, digits.as_mut_slice().as_out(), AsciiCase::Upper);
+        for i in 0..ROW_BYTES {
+            if i == ROW_BYTES / 2 {
                 out.push(' ');
             }
-        }
-        for i in chunk.len()..16 {
-            out.push_str("   ");
-            if i == 7 {
+            if i < chunk.len() {
+                out.push(hex[2 * i] as char);
+                out.push(hex[2 * i + 1] as char);
                 out.push(' ');
+            } else {
+                out.push_str("   ");
             }
         }
         out.push(' ');

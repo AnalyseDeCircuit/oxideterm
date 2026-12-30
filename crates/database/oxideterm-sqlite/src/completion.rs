@@ -132,10 +132,7 @@ fn match_score(candidate: &str, prefix_lower: &str) -> Option<u8> {
         .is_some_and(|part| part.eq_ignore_ascii_case(needle))
     {
         Some(0)
-    } else if name
-        .windows(needle.len())
-        .any(|part| part.eq_ignore_ascii_case(needle))
-    {
+    } else if crate::identifier_contains(candidate, prefix_lower) {
         Some(1)
     } else {
         None

@@ -56,7 +56,9 @@ pub use engine::{
     validate_sqlite_file_path,
 };
 pub use er::{ErColumnNode, ErEdge, ErGraph, ErTableNode, export_er_svg};
-pub use export::{ExportFormat, ExportSource, format_export};
+pub use export::{
+    ExportFormat, ExportSource, format_export, write_delimited_field, write_quoted_field,
+};
 pub use import::{
     ImportColumnMapping, ImportFormat, ImportOptions, ImportPreview, ImportProgress, ImportSummary,
     detect_import_format, preview_import_file,
@@ -68,10 +70,12 @@ pub use model::{
     RowIdentity, SqliteColumnInfo, SqliteExplainRow, SqliteForeignKeyInfo, SqliteIndexInfo,
     SqliteObjectEntry, SqliteObjectKind, SqlitePragmaInfo, SqliteQueryOutcome, SqliteResultSet,
     SqliteSchemaOverview, SqliteSortDirection, SqliteTableBrowseRequest, SqliteTableStructure,
-    SqliteValue, format_value_hex, format_value_pretty_json, looks_like_json,
+    SqliteValue, encode_hex, format_value_hex, format_value_pretty_json, looks_like_json,
 };
 pub use query::{current_statement, quote_sqlite_ident};
-pub use search::{GlobalSearchHit, GlobalSearchMatchKind, search_schema_objects};
+pub use search::{
+    GlobalSearchHit, GlobalSearchMatchKind, identifier_contains, search_schema_objects,
+};
 pub use snippets::{SqlSnippet, SqlSnippetLibraryData, SqlSnippetStore};
 pub use sql_tools::{
     FilterCombinator, FilterOp, SqlParamKind, SqlParamSpec, SqlRiskFinding, SqlRiskLevel,
