@@ -933,7 +933,11 @@ pub(crate) fn event_bytes(event: &TerminalEvent) -> usize {
             crate::TerminalCommandMarkEvent::Bookmark(mark)
             | crate::TerminalCommandMarkEvent::Created(mark)
             | crate::TerminalCommandMarkEvent::Closed(mark),
-        ) => mark.command_id.capacity() + mark.command.as_deref().map_or(0, str::len),
+        ) => {
+            mark.command_id.capacity()
+                + mark.command.as_deref().map_or(0, str::len)
+                + mark.grid.as_ref().map_or(0, crate::CommandGrid::echo_bytes)
+        }
         TerminalEvent::CommandMark(crate::TerminalCommandMarkEvent::Reflowed { marks, .. }) => {
             marks.capacity() * std::mem::size_of::<crate::TerminalCommandMark>()
                 + marks

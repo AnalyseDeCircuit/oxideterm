@@ -92,6 +92,20 @@ pub struct CommandGrid {
     // Only the parser owns a running ID. Once it closes, a queued UI
     // "running" copy must not read through to the next prompt.
     running: Option<std::sync::Weak<str>>,
+    prefix_since: u64,
+    // Only the Created event carries this evidence, never the history ring.
+    echo: Option<std::sync::Arc<CommandEcho>>,
+}
+
+struct CommandEcho {
+    text: Zeroizing<String>,
+    at_right_edge: bool,
+}
+
+impl std::fmt::Debug for CommandEcho {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CommandEcho(<redacted>)")
+    }
 }
 
 impl PartialEq for CommandGrid {
@@ -106,6 +120,49 @@ impl PartialEq for CommandGrid {
 impl Eq for CommandGrid {}
 
 impl CommandGrid {
+    /// Check at the OSC C boundary, not against a later (possibly busy) grid.
+    pub fn covers_submission(&self, submitted: &Self) -> bool {
+        self.identity == submitted.identity
+            && self.resize == submitted.resize
+            && self.evicted == submitted.evicted
+            && (self.prefix_since..=self.cleared).contains(&submitted.cleared)
+    }
+
+    pub fn echo_prompt(
+        &self,
+        command: &str,
+        is_right_prompt: impl Fn(&str) -> bool,
+    ) -> Option<&str> {
+        let echo = self.echo.as_ref()?;
+        let text = echo.text.trim_end();
+        if let Some(prefix) = text.strip_suffix(command) {
+            return Some(prefix.trim_end());
+        }
+        if !echo.at_right_edge {
+            return None;
+        }
+        // A bracketed clock can itself contain two spaces between date and time.
+        // Check each padding run once and require the complete clock and echo.
+        text.rmatch_indices("  ").find_map(|(at, gap)| {
+            let right = &text[at + gap.len()..];
+            if right.starts_with(' ') || !is_right_prompt(right) {
+                return None;
+            }
+            text[..at]
+                .trim_end()
+                .strip_suffix(command)
+                .map(str::trim_end)
+        })
+    }
+
+    pub fn discard_echo(&mut self) {
+        self.echo = None;
+    }
+
+    pub(crate) fn echo_bytes(&self) -> usize {
+        self.echo.as_ref().map_or(0, |echo| echo.text.capacity())
+    }
+
     pub(crate) fn expired(&self) -> bool {
         self.running
             .as_ref()
@@ -132,6 +189,8 @@ impl CommandGrid {
             cleared: term.primary_grid().history_cleared(),
             evicted: term.primary_scrolled_out_lines(),
             running: None,
+            prefix_since: term.primary_grid().history_cleared(),
+            echo: None,
         }
     }
 }
@@ -180,6 +239,8 @@ pub enum TerminalCommandMarkEvent {
     Reflowed {
         cols: usize,
         rows: usize,
+        prompt_start: Option<TerminalCommandPosition>,
+        input_start: Option<TerminalCommandPosition>,
         marks: Vec<TerminalCommandMark>,
     },
     /// The terminal cleared saved history, so existing visual line coordinates are invalid.
@@ -1035,6 +1096,23 @@ impl TerminalShellIntegration {
                     grid.running = Some(std::sync::Arc::downgrade(&active));
                 }
                 self.store_mark(&mark);
+                // The parser owns both the echo and erase history at this instant.
+                // A delayed UI read must not mistake lock contention for a mismatch.
+                if let (Some(grid), Some(end)) = (&mut mark.grid, mark.output_start) {
+                    grid.prefix_since = term
+                        .primary_grid()
+                        .history_prefix_since(end.line, end.column);
+                    if event.command.is_none()
+                        && !self.state.pending_command_text_from_protocol
+                        && mark
+                            .command
+                            .as_deref()
+                            .is_none_or(|text| text.contains("  "))
+                    {
+                        grid.echo = capture_command_echo(term, mark.command_line, end)
+                            .map(std::sync::Arc::new);
+                    }
+                }
                 self.state.active_command_id = Some(active);
                 self.state.active_start_line = Some(start_line);
                 self.state.prompt_start = None;
@@ -1614,6 +1692,55 @@ pub(crate) fn prompt_block_start_line<T: EventListener>(
         start_line = line;
     }
     start_line
+}
+
+fn capture_command_echo<T: EventListener>(
+    term: &Term<T>,
+    line: usize,
+    end: TerminalCommandPosition,
+) -> Option<CommandEcho> {
+    use oxideterm_terminal_engine::index::Column;
+    if term
+        .mode()
+        .intersects(TermMode::ALT_SCREEN | TermMode::MOUSE_MODE)
+        || line >= term.total_lines()
+        || end.line >= term.total_lines()
+        || end.column > term.columns()
+        || end.line.checked_sub(line)? > MAX_COMMAND_TEXT_LENGTH
+    {
+        return None;
+    }
+    // Leave room for the prompt plus one complete UTF-8 scalar so a
+    // truncated echo can never match a shorter submitted command.
+    const LIMIT: usize = MAX_COMMAND_TEXT_LENGTH + 512;
+    let text = Zeroizing::new(text_between_excluding(
+        term,
+        TerminalCommandPosition { line, column: 0 },
+        end,
+        MAX_COMMAND_TEXT_LENGTH + 1,
+        LIMIT + 4,
+        &[],
+        None,
+    ));
+    if text.is_empty() || text.len() > LIMIT {
+        return None;
+    }
+    let last = end.line.checked_sub(usize::from(end.column == 0))?;
+    let row = &term.grid()[Line(last as i32 - term.grid().history_size() as i32)];
+    let visible_end = if end.column == 0 {
+        term.columns()
+    } else {
+        end.column
+    };
+    let at_right_edge = term.columns() >= 4
+        && (term.columns() - 2..visible_end).any(|col| {
+            let ch = row.cell(Column(col)).c;
+            ch != '\0' && !ch.is_whitespace()
+        });
+    Some(CommandEcho {
+        text,
+        at_right_edge,
+    })
 }
 
 fn extract_command_from_visible_buffer<T: EventListener>(

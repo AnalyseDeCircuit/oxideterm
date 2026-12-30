@@ -617,12 +617,15 @@ impl<T: GridCell> Grid<T> {
 
     /// Whether an exclusive end in retained grid coordinates precedes every erase since capture.
     pub fn history_prefix_preserved(&self, since: u64, line: usize, column: usize) -> bool {
-        if since == self.history_cleared {
-            return true;
-        }
+        since == self.history_cleared
+            || (since < self.history_cleared && since >= self.history_prefix_since(line, column))
+    }
+
+    /// Oldest clear stamp from which this exclusive prefix is still intact.
+    pub fn history_prefix_since(&self, line: usize, column: usize) -> u64 {
         let end = (self.scrolled_out_lines + line, column);
         let index = self.preserved_prefixes.partition_point(|&(prefix, _)| prefix < end);
-        self.preserved_prefixes.get(index).is_some_and(|&(_, oldest)| since >= oldest)
+        self.preserved_prefixes.get(index).map_or(self.history_cleared, |&(_, oldest)| oldest)
     }
 
     pub fn scrolled_out_lines(&self) -> usize {

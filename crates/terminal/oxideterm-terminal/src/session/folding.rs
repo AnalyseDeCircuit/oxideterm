@@ -64,18 +64,26 @@ impl TerminalSession {
                 let cursor = crate::shell_integration::cursor_position(term);
                 let start = crate::shell_integration::prompt_block_start_line(term, cursor.line);
                 let prompt = capture_prompt.then(|| {
+                    use oxideterm_terminal_engine::screen::cell::Flags;
                     let grid = term.grid();
                     let row = &grid[grid.cursor.point.line];
                     let mut text = zeroize::Zeroizing::new(String::new());
                     for cell in row.iter().take(cursor.column) {
-                        text.push(cell.c);
+                        if cell.flags.intersects(
+                            Flags::WIDE_CHAR_SPACER
+                                | Flags::LEADING_WIDE_CHAR_SPACER
+                                | Flags::MULTI_SPACER,
+                        ) {
+                            continue;
+                        }
+                        text.push(if cell.c == '\0' { ' ' } else { cell.c });
                         text.extend(cell.zerowidth().into_iter().flatten().copied());
                     }
                     if row
                         .iter()
                         .skip(cursor.column)
                         .take(2)
-                        .any(|cell| !cell.c.is_whitespace())
+                        .any(|cell| !cell.c.is_whitespace() && cell.c != '\0')
                     {
                         text.clear();
                     }
