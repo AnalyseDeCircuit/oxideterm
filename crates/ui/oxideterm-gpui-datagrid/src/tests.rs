@@ -415,11 +415,12 @@ fn resize_guide_spans_the_grid_and_keeps_the_editor_active(cx: &mut gpui::TestAp
         ui.accent,
         if ui.is_light() { 0x09 } else { 0x0c },
     ));
+    let first_width = 100.;
     let snapshot = Arc::new(DataGridSnapshot {
         columns: vec![
             DataGridColumn {
                 editable: true,
-                ..column("name", 100.)
+                ..column("name", first_width)
             },
             column("id", 90.),
         ],
@@ -448,9 +449,20 @@ fn resize_guide_spans_the_grid_and_keeps_the_editor_active(cx: &mut gpui::TestAp
         )
     });
     cx.update(|w, app| grid.update(app, |g, cx| g.start_editing_cell(0, 0, w, cx)));
-    cx.update(|w, app| w.draw(app).clear(app));
-    let handle = point(px(145.), px(12.));
-    let target = point(px(185.), px(124.));
+    // Locate the focused header before hovering: the row-number gutter can change width.
+    let header_right = cx.update(|w, app| {
+        w.draw(app).clear(app);
+        let scale = w.scale_factor();
+        let inside = point(px(95.), px(GRID_HEADER_HEIGHT * 0.5)).scale(scale);
+        let header = w
+            .painted_quads()
+            .into_iter()
+            .find(|q| q.bounds.size.width.0 == first_width * scale && q.bounds.contains(&inside))
+            .expect("focused first header");
+        header.bounds.right().0 / scale
+    });
+    let handle = point(px(header_right - 3.), px(GRID_HEADER_HEIGHT * 0.5));
+    let target = point(handle.x + px(40.), px(124.));
     cx.simulate_mouse_move(handle, None, Default::default());
     let edge = cx.update(|w, app| {
         w.draw(app).clear(app);
@@ -462,6 +474,7 @@ fn resize_guide_spans_the_grid_and_keeps_the_editor_active(cx: &mut gpui::TestAp
             .expect("hover guide")
             .bounds;
         assert_eq!(guide.size.width.0, scale);
+        assert_eq!(guide.right().0, header_right * scale);
         assert!(guide.top().0 < 3. * scale && guide.bottom().0 < 216. * scale);
         guide.right().0
     });
