@@ -608,6 +608,7 @@ class ReleaseDocumentTests(unittest.TestCase):
                     "VT100-LICENSE-MIT",
                     "NOTICE",
                     "DISTRO-ICONS-NOTICE.md",
+                    "SERVICE-ICONS-NOTICE.md",
                     "CC-BY-SA-3.0.txt",
                     "CC-BY-SA-4.0.txt",
                     "CC-BY-SA-2.5.txt",

@@ -804,8 +804,9 @@ pub const DISTRO_ICONS: &[DistroIcon] = &[
     distro_icon("android", "Android", "distro-icons/android.svg"),
 ];
 
-// Database and infrastructure brand icons (Simple Icons, CC0-1.0), available
-// for manual selection in the connection form without affecting OS detection.
+// Database and infrastructure brand artwork is bundled with source attribution
+// and trademark usage notes (see SERVICE-ICONS-NOTICE.md); available for manual
+// selection in the connection form without affecting OS detection.
 pub const SERVICE_ICONS: &[DistroIcon] = &[
     dark_tinted_distro_icon(
         "postgresql",

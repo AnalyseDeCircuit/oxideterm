@@ -21,7 +21,7 @@ remain in this file.
 
 - **一等 SQLite 连接与完整工作台**：支持本地与远端只读快照打开 SQLite 数据库并校验文件头，工作台内置对象树（表 / 视图 / 索引 / 触发器）、可拖拽分栏、多标签管理、5 大区域右键菜单、快捷键、SQL 语法高亮/补全/格式化/片段库/参数占位符以及高危 SQL 二次确认。
 - **高性能虚拟化 DataGrid**：新增独立 `oxideterm-gpui-datagrid` 组件，支持虚拟化大数据源、行内单元格编辑与多步 Undo/Redo、可视化 `WHERE` 组合筛选、列显示/隐藏选择器、PK/FK 徽章与外键一键跳转、整列/整行/全选点击切换、与文本编辑器对齐的焦点行号高亮、紧凑高密度行列间距，以及底栏自定义每页行数（1–5000）与直接跳页/首末页跳转。
-- **DBA 工具箱与数据流转**：提供可视化表/索引/视图/触发器 DDL 设计器、交互式 ER 关系图（拖拽缩放与 SVG 导出）、响应式「库概览（Overview）」与 PRAGMA 维护浮层（完整性检查、`VACUUM`、`ANALYZE` 含只读写保护）、全局搜索、Schema Diff 与数据对比、跨连接导表、Mock 数据生成、多语言 Model/数据字典导出、CSV/JSON/XLSX/SQL 导入恢复与 5 格式聚合导出，以及查询结果一键切 BI 图表。
+- **DBA 工具箱与数据流转**：提供可视化表/索引/视图/触发器 DDL 设计器、交互式 ER 关系图（Sugiyama 横向分层自动排布、通道连线错位、孤立表归拢、一键「自动整理」、拖拽缩放与 SVG 导出）、响应式「库概览（Overview）」与 PRAGMA 维护浮层（完整性检查、`VACUUM`、`ANALYZE` 含只读写保护）、全局搜索、Schema Diff 与数据对比、跨连接导表、Mock 数据生成、多语言 Model/数据字典导出、CSV/JSON/XLSX/SQL 导入恢复与 5 格式聚合导出，以及查询结果一键切 BI 图表。
 - **性能与内存优化**：SQLite 与 DataGrid 路径引入虚拟化列表与元信息缓存，并用 SIMD 加速 UTF-8、十六进制与分隔符解析处理。
 
 #### 🧭 主机工具、连接管理与图标扩展
@@ -52,7 +52,7 @@ remain in this file.
 #### ⚙️ SSH、文件管理、远程桌面与平台修复
 
 - **SSH 登录动作与终端触发器**：支持匹配此前终端输出并在后续登录动作与触发器中复用正则捕获值，同时将登录捕获限定到新提示符并加固替换边界（PR [#1042](https://github.com/AnalyseDeCircuit/oxideterm/pull/1042)）。
-- **SSH、SFTP 与终端稳定性**：修复外层 tmux 焦点恢复顺序以确保准确上报 Shell 目录（PR [#1048](https://github.com/AnalyseDeCircuit/oxideterm/pull/1048)）；修复含方括号 IPv6 与成对括号的终端 URL 识别范围（PR [#1053](https://github.com/AnalyseDeCircuit/oxideterm/pull/1053)）；改善动态提示符识别、AI 命令与 Shell 事件配对、光标着色局部刷新与 SSH 粘贴就绪同步；SFTP 侧栏新增排序控制与不区分大小写排序，并修复关闭 SSH 会话后侧栏焦点跟随问题。
+- **SSH、SFTP 与终端稳定性**：修复外层 tmux 焦点恢复顺序以确保准确上报 Shell 目录（PR [#1048](https://github.com/AnalyseDeCircuit/oxideterm/pull/1048)）；修复含方括号 IPv6 与成对括号的终端 URL 识别范围（PR [#1053](https://github.com/AnalyseDeCircuit/oxideterm/pull/1053)）；恢复命令块复制与边栏折叠交互（PR [#1065](https://github.com/AnalyseDeCircuit/oxideterm/pull/1065)）；完善 fish 动态时间戳提示符识别与待处理 AI 命令恢复（PR [#1066](https://github.com/AnalyseDeCircuit/oxideterm/pull/1066)）；改善动态提示符识别、AI 命令与 Shell 事件配对、光标着色局部刷新与 SSH 粘贴就绪同步；SFTP 侧栏新增排序控制与不区分大小写排序，并修复关闭 SSH 会话后侧栏焦点跟随问题。
 - **本地文件管理与 IDE 修复**：仅对受支持的 ZIP 文件展示解压入口（PR [#1049](https://github.com/AnalyseDeCircuit/oxideterm/pull/1049)），允许在同一目录重试损坏的 ZIP 条目（PR [#1050](https://github.com/AnalyseDeCircuit/oxideterm/pull/1050)），压缩失败时保留原有 ZIP 文件（PR [#1052](https://github.com/AnalyseDeCircuit/oxideterm/pull/1052)）；修复 IDE 项目搜索打开匹配项时未携带原搜索模式的问题（PR [#1051](https://github.com/AnalyseDeCircuit/oxideterm/pull/1051)）；修复文本绘制错误导致的编辑器崩溃。
 - **远程桌面、BLE 与平台修复**：补齐 VNC 会话指标与 Fence RTT 本地化并复用 SSH 转发缓冲；修复 BLE 写入期间通知保持在线、链路所有权协调及 Web 端输入边界；修复 Windows PTY 批量读取后未重新挂载读就绪导致输出停滞的问题（PR [#1063](https://github.com/AnalyseDeCircuit/oxideterm/pull/1063)）；修复 macOS 外部唤起窗口未置前与本地 PowerShell 的 OSC 7 路径格式；新增面向正式版的紧急撤版工作流与防重放校验。
 
@@ -60,10 +60,11 @@ remain in this file.
 
 感谢以下外部贡献者参与本次更新：
 
-- @BilityLeu：为 SSH 登录动作与终端触发器新增历史输出匹配与正则捕获复用（PR [#1042](https://github.com/AnalyseDeCircuit/oxideterm/pull/1042)），并实现已保存连接的批量编辑功能（PR [#1056](https://github.com/AnalyseDeCircuit/oxideterm/pull/1056)）。
+- @BilityLeu：为 SSH 登录动作与终端触发器新增历史输出匹配与正则捕获复用（PR [#1042](https://github.com/AnalyseDeCircuit/oxideterm/pull/1042)）、实现已保存连接的批量编辑功能（PR [#1056](https://github.com/AnalyseDeCircuit/oxideterm/pull/1056)），并修复终端命令块复制与边栏折叠（PR [#1065](https://github.com/AnalyseDeCircuit/oxideterm/pull/1065)）。
 - @borisxxz：修复外层 tmux 焦点与目录上报（PR [#1048](https://github.com/AnalyseDeCircuit/oxideterm/pull/1048)）、本地 ZIP 解压入口与异常保留（PR [#1049](https://github.com/AnalyseDeCircuit/oxideterm/pull/1049)、PR [#1050](https://github.com/AnalyseDeCircuit/oxideterm/pull/1050)、PR [#1052](https://github.com/AnalyseDeCircuit/oxideterm/pull/1052)）、IDE 项目搜索跳转模式（PR [#1051](https://github.com/AnalyseDeCircuit/oxideterm/pull/1051)）以及终端 IPv6/括号 URL 识别范围（PR [#1053](https://github.com/AnalyseDeCircuit/oxideterm/pull/1053)）。
 - @allegrox：修复 WGPU 非 Quad 批次深度排序导致的阴影压暗与底层文字穿透（PR [#1058](https://github.com/AnalyseDeCircuit/oxideterm/pull/1058)）。
 - @DirType：修复 Windows PTY 批量读取后未重新挂载读就绪的问题（PR [#1063](https://github.com/AnalyseDeCircuit/oxideterm/pull/1063)）。
+- @AnityaLab：修复 fish 动态时间戳提示符识别与待处理 AI 命令恢复（PR [#1066](https://github.com/AnalyseDeCircuit/oxideterm/pull/1066)）。
 
 #### 升级与验证
 
@@ -84,7 +85,7 @@ The third 2.7.0 beta builds on `v2.7.0-beta.2` with a built-in SQLite workbench 
 
 - **First-class SQLite connection & workbench**: Open local SQLite databases or remote read-only snapshots with header validation, featuring an object tree (tables, views, indexes, triggers), resizable panes, multi-tab management, context menus across all five zones, keyboard shortcuts, SQL highlighting, caret completion, formatting, persistent snippets, parameter prompts, and destructive-SQL confirmation dialogs.
 - **High-density virtualized DataGrid**: Added the `oxideterm-gpui-datagrid` crate with virtualized data sources, inline cell editing with multi-step Undo/Redo, visual `WHERE` filter builder, column visibility picker, PK/FK badges with one-click foreign-key navigation, toggleable column/row/select-all selection, editor-aligned active row-gutter highlights, compact row/column density, and custom page-size input (1–5000) plus jump-to-page and first/last navigation.
-- **DBA suite & data transfer**: Added visual table/index/view/trigger DDL designers, an interactive ER diagram with pan/zoom and SVG export, a responsive Database Overview and PRAGMA maintenance popover (`Integrity`, `VACUUM`, `ANALYZE` with read-only write guards), global search, Schema Diff and Data Compare, cross-connection transfer, mock data generator, model/dictionary codegen, CSV/JSON/XLSX/SQL import & restore, unified 5-format export, and one-click BI charts from query results.
+- **DBA suite & data transfer**: Added visual table/index/view/trigger DDL designers, an interactive ER diagram (Sugiyama left-to-right layered auto-layout, staggered edge channels, isolated table grouping, one-click Auto Layout, pan/zoom, and SVG export), a responsive Database Overview and PRAGMA maintenance popover (`Integrity`, `VACUUM`, `ANALYZE` with read-only write guards), global search, Schema Diff and Data Compare, cross-connection transfer, mock data generator, model/dictionary codegen, CSV/JSON/XLSX/SQL import & restore, unified 5-format export, and one-click BI charts from query results.
 - **Performance optimizations**: Virtualized Overview, ER, and DataGrid views, cached database metadata, and accelerated UTF-8, hex, and delimiter processing with SIMD.
 
 #### 🧭 Host Tools, Connections & Icon Expansion
@@ -115,7 +116,7 @@ The third 2.7.0 beta builds on `v2.7.0-beta.2` with a built-in SQLite workbench 
 #### ⚙️ SSH, Files, Remote Desktop & Platform Fixes
 
 - **SSH login actions & triggers**: Added previous-output matching and regex capture reuse for SSH login actions and terminal triggers, scoped login captures to fresh prompts, and hardened terminal substitutions (PR [#1042](https://github.com/AnalyseDeCircuit/oxideterm/pull/1042)).
-- **SSH, SFTP & terminal reliability**: Restored outer tmux focus before reporting the shell directory (PR [#1048](https://github.com/AnalyseDeCircuit/oxideterm/pull/1048)); preserved bracketed IPv6 and balanced delimiters in terminal URL ranges (PR [#1053](https://github.com/AnalyseDeCircuit/oxideterm/pull/1053)); improved dynamic prompt detection, AI command/shell event pairing, cursor color invalidation, and SSH paste readiness; added SFTP sidebar sort controls with case-insensitive sorting; and kept SFTP focus tracking after an SSH session closes.
+- **SSH, SFTP & terminal reliability**: Restored outer tmux focus before reporting the shell directory (PR [#1048](https://github.com/AnalyseDeCircuit/oxideterm/pull/1048)); preserved bracketed IPv6 and balanced delimiters in terminal URL ranges (PR [#1053](https://github.com/AnalyseDeCircuit/oxideterm/pull/1053)); restored command block copying and gutter folding (PR [#1065](https://github.com/AnalyseDeCircuit/oxideterm/pull/1065)); handled dynamic fish timestamp prompts and recovered pending AI commands (PR [#1066](https://github.com/AnalyseDeCircuit/oxideterm/pull/1066)); improved dynamic prompt detection, AI command/shell event pairing, cursor color invalidation, and SSH paste readiness; added SFTP sidebar sort controls with case-insensitive sorting; and kept SFTP focus tracking after an SSH session closes.
 - **Local files & IDE fixes**: Offered Extract only for supported ZIP files (PR [#1049](https://github.com/AnalyseDeCircuit/oxideterm/pull/1049)), allowed retrying damaged ZIP entries in the same folder (PR [#1050](https://github.com/AnalyseDeCircuit/oxideterm/pull/1050)), preserved existing ZIPs when compression fails (PR [#1052](https://github.com/AnalyseDeCircuit/oxideterm/pull/1052)), used the original project search pattern when opening a match in the IDE (PR [#1051](https://github.com/AnalyseDeCircuit/oxideterm/pull/1051)), and avoided panicking on editor text painting errors.
 - **Remote desktop, BLE & platform fixes**: Reported VNC session metrics with localized Fence RTT and recycled SSH forwarding buffers; kept BLE notifications live during writes with coordinated link ownership and bounded web input; rearmed Windows PTY read readiness after bounded read batches (PR [#1063](https://github.com/AnalyseDeCircuit/oxideterm/pull/1063)); fixed external macOS launches not bringing OxideTerm to the foreground and local PowerShell OSC 7 absolute `file://` URIs; and added an Emergency Withdraw Release workflow with replay protection.
 
@@ -123,10 +124,11 @@ The third 2.7.0 beta builds on `v2.7.0-beta.2` with a built-in SQLite workbench 
 
 Thank you to the external contributors to this release:
 
-- @BilityLeu: Added previous-output matching and regex capture reuse for SSH login actions and terminal triggers (PR [#1042](https://github.com/AnalyseDeCircuit/oxideterm/pull/1042)), and implemented batch editing for saved connections (PR [#1056](https://github.com/AnalyseDeCircuit/oxideterm/pull/1056)).
+- @BilityLeu: Added previous-output matching and regex capture reuse for SSH login actions and terminal triggers (PR [#1042](https://github.com/AnalyseDeCircuit/oxideterm/pull/1042)), implemented batch editing for saved connections (PR [#1056](https://github.com/AnalyseDeCircuit/oxideterm/pull/1056)), and restored command block copying and gutter folding (PR [#1065](https://github.com/AnalyseDeCircuit/oxideterm/pull/1065)).
 - @borisxxz: Fixed outer tmux focus and directory reporting (PR [#1048](https://github.com/AnalyseDeCircuit/oxideterm/pull/1048)), local ZIP extraction and error preservation (PR [#1049](https://github.com/AnalyseDeCircuit/oxideterm/pull/1049), PR [#1050](https://github.com/AnalyseDeCircuit/oxideterm/pull/1050), PR [#1052](https://github.com/AnalyseDeCircuit/oxideterm/pull/1052)), IDE project search pattern preservation (PR [#1051](https://github.com/AnalyseDeCircuit/oxideterm/pull/1051)), and bracketed IPv6/balanced-delimiter terminal URL ranges (PR [#1053](https://github.com/AnalyseDeCircuit/oxideterm/pull/1053)).
 - @allegrox: Fixed WGPU non-quad batch depth ordering causing darkened shadows and text bleed-through (PR [#1058](https://github.com/AnalyseDeCircuit/oxideterm/pull/1058)).
 - @DirType: Fixed Windows PTY read readiness rearming after bounded read batches (PR [#1063](https://github.com/AnalyseDeCircuit/oxideterm/pull/1063)).
+- @AnityaLab: Fixed dynamic fish timestamp prompt handling and pending AI command recovery (PR [#1066](https://github.com/AnalyseDeCircuit/oxideterm/pull/1066)).
 
 #### Upgrade & Verification
 

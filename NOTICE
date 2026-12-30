@@ -126,3 +126,13 @@ their respective brand and trademark policies. See DISTRO-ICONS-NOTICE.md for
 sources, changes, file hashes, and trademark guidance. The complete CC BY 3.0,
 CC BY 4.0, CC BY-SA 2.5, CC BY-SA 3.0, and CC BY-SA 4.0 license texts accompany
 release packages.
+
+Database and infrastructure service icons
+Database and service brand icons (PostgreSQL, MySQL, MariaDB, SQLite, Redis,
+MongoDB, ClickHouse, DuckDB, Elasticsearch, InfluxDB, Apache Cassandra, Neo4j,
+CockroachDB, Supabase, Docker, Kubernetes, and NGINX; sourced via Simple Icons)
+are displayed solely so users can identify matching connections, subject to
+their respective brand and trademark policies. They are not relicensed under
+OxideTerm's code license, and Simple Icons' CC0-1.0 project license is not
+asserted as a trademark license. See SERVICE-ICONS-NOTICE.md for sources,
+changes, file hashes, and trademark guidance.
