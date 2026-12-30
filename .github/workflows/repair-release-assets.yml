@@ -160,21 +160,17 @@ jobs:
           cat dist-release/sha256sums.txt
 
       - name: Upload repaired assets to release
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
-        with:
-          files: |
-            dist-release/*.app.zip
-            dist-release/*.dmg
-            dist-release/*.tar.gz
-            dist-release/*.zip
-            dist-release/*.exe
-            dist-release/*.AppImage
-            dist-release/*.deb
-            dist-release/*.rpm
-            dist-release/*.sig
-            dist-release/sha256sums.txt
-          tag_name: ${{ inputs.tag }}
-          # Repair targets an existing release; overwrite assets in place
-          # instead of failing on duplicates.
-          update_release: true
-          fail_on_unmatched_files: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          # Repair must not mutate the release metadata or its target commit.
+          shopt -s failglob
+          # The general zip glob also covers app.zip. Check the latter separately
+          # so a missing macOS updater still fails repair without uploading it twice.
+          app_zips=(dist-release/*.app.zip)
+          printf 'Recovered %s macOS updater archive(s)\n' "${#app_zips[@]}"
+          assets=(dist-release/*.{zip,dmg,tar.gz,exe,AppImage,deb,rpm,sig} dist-release/sha256sums.txt)
+          gh release upload "${RELEASE_TAG}" "${assets[@]}" --repo "${GITHUB_REPOSITORY}" --clobber

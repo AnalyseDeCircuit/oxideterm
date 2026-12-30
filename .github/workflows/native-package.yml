@@ -123,10 +123,12 @@ jobs:
             exit 1
           fi
 
-          echo "raw_version=${raw_version}" >> "${GITHUB_OUTPUT}"
-          echo "release_commit=${release_commit}" >> "${GITHUB_OUTPUT}"
-          echo "release_tag=${release_tag}" >> "${GITHUB_OUTPUT}"
-          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          {
+            echo "raw_version=${raw_version}"
+            echo "release_commit=${release_commit}"
+            echo "release_tag=${release_tag}"
+            echo "version=${version}"
+          } >> "${GITHUB_OUTPUT}"
 
       - name: Resolve reusable artifacts and target matrices
         id: reuse_plan
@@ -1001,9 +1003,11 @@ jobs:
             prerelease=true
           fi
 
-          echo "tag=${RELEASE_TAG}" >> "${GITHUB_OUTPUT}"
-          echo "version=${RELEASE_VERSION}" >> "${GITHUB_OUTPUT}"
-          echo "prerelease=${prerelease}" >> "${GITHUB_OUTPUT}"
+          {
+            echo "tag=${RELEASE_TAG}"
+            echo "version=${RELEASE_VERSION}"
+            echo "prerelease=${prerelease}"
+          } >> "${GITHUB_OUTPUT}"
 
       - name: Resolve release notes
         id: release_notes
@@ -1046,7 +1050,6 @@ jobs:
           python3 .github/scripts/compose_release_notes.py "${compose_args[@]}"
 
           echo "channel=${notes_channel}" >> "${GITHUB_OUTPUT}"
-          echo "generate_release_notes=false" >> "${GITHUB_OUTPUT}"
           echo "body_path=release-notes.md" >> "${GITHUB_OUTPUT}"
 
       - name: Sign release assets
@@ -1116,32 +1119,46 @@ jobs:
           (cd dist-release && sha256sum "${checksum_assets[@]/#dist-release\//}" > sha256sums.txt)
 
       - name: Upload release assets
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
-        with:
-          files: |
-            dist-release/*.app.zip
-            dist-release/*.dmg
-            dist-release/*.tar.gz
-            dist-release/*.zip
-            dist-release/*.exe
-            dist-release/*.AppImage
-            dist-release/*.deb
-            dist-release/*.rpm
-            dist-release/*.sig
-            dist-release/sha256sums.txt
-          tag_name: ${{ steps.release_meta.outputs.tag }}
-          target_commitish: ${{ needs.validate-release-request.outputs.release_commit }}
-          name: OxideTerm Native ${{ steps.release_meta.outputs.version }}
-          prerelease: ${{ steps.release_meta.outputs.prerelease }}
-          # Stable releases become Latest automatically; prereleases must never
-          # displace the current stable release.
-          make_latest: ${{ steps.release_meta.outputs.prerelease == 'false' }}
-          body_path: ${{ steps.release_notes.outputs.body_path }}
-          generate_release_notes: ${{ steps.release_notes.outputs.generate_release_notes }}
-          # Re-running a release for the same tag (for example after a partial
-          # upload failure) must overwrite in place instead of failing on an
-          # existing release.
-          update_release: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.release_meta.outputs.tag }}
+          RELEASE_COMMIT: ${{ needs.validate-release-request.outputs.release_commit }}
+          RELEASE_VERSION: ${{ steps.release_meta.outputs.version }}
+          PRERELEASE: ${{ steps.release_meta.outputs.prerelease }}
+          MAKE_LATEST: ${{ steps.release_meta.outputs.prerelease == 'false' }}
+          NOTES: ${{ steps.release_notes.outputs.body_path }}
+          RELEASE_QUERY: |
+            query($owner:String!, $name:String!, $tag:String!) {
+              repository(owner:$owner, name:$name) { release(tagName:$tag) { databaseId } }
+            }
+        run: |
+          set -euo pipefail
+          repo="repos/${GITHUB_REPOSITORY}"
+          # The existing tag owns the commit. Resending target_commitish can require
+          # workflow-write access when main has newer workflow files than the tag.
+          commit="$(gh api "${repo}/commits/refs/tags/${RELEASE_TAG}" --jq .sha)"
+          if [[ "${commit}" != "${RELEASE_COMMIT}" ]]; then
+            echo "::error::Release tag changed during packaging." >&2
+            exit 1
+          fi
+
+          # GraphQL also finds an unpublished draft left by a failed upload.
+          release_id="$(gh api graphql -f query="${RELEASE_QUERY}" \
+            -f owner="${GITHUB_REPOSITORY_OWNER}" -f name="${GITHUB_REPOSITORY#*/}" \
+            -f tag="${RELEASE_TAG}" --jq '.data.repository.release.databaseId // empty')"
+          if [[ -z "${release_id}" ]]; then
+            release_id="$(gh api --method POST "${repo}/releases" \
+              -f tag_name="${RELEASE_TAG}" -F draft=true -F prerelease="${PRERELEASE}" --jq .id)"
+          fi
+
+          shopt -s nullglob
+          assets=(dist-release/*.{zip,dmg,tar.gz,exe,AppImage,deb,rpm,sig} dist-release/sha256sums.txt)
+          gh release upload "${RELEASE_TAG}" "${assets[@]}" --repo "${GITHUB_REPOSITORY}" --clobber
+
+          gh api --method PATCH "${repo}/releases/${release_id}" \
+            -f name="OxideTerm Native ${RELEASE_VERSION}" -F body="@${NOTES}" \
+            -F draft=false -F prerelease="${PRERELEASE}" -f make_latest="${MAKE_LATEST}" --jq .html_url
 
   publish-updater:
     name: Generate updater manifest
