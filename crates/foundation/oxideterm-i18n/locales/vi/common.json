@@ -2136,7 +2136,10 @@
       "engine": "Động cơ & PRAGMA",
       "no_tables": "Cơ sở dữ liệu này chưa có bảng nào.",
       "integrity_check": "Kiểm tra toàn vẹn",
+      "journal_mode": "Chế độ nhật ký",
       "foreign_keys": "Khóa ngoại",
+      "page_size": "Kích thước trang",
+      "page_count": "Số trang",
       "encoding": "Bảng mã",
       "busy_timeout": "Thời gian chờ khóa",
       "schema_version": "Phiên bản lược đồ"

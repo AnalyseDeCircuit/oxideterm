@@ -2155,7 +2155,10 @@
       "engine": "Moteur et PRAGMA",
       "no_tables": "Cette base de données ne contient encore aucune table.",
       "integrity_check": "Vérification d’intégrité",
+      "journal_mode": "Mode de journalisation",
       "foreign_keys": "Clés étrangères",
+      "page_size": "Taille des pages",
+      "page_count": "Nombre de pages",
       "encoding": "Encodage",
       "busy_timeout": "Délai d’attente",
       "schema_version": "Version du schéma"

@@ -2155,7 +2155,10 @@
       "engine": "Engine & PRAGMA",
       "no_tables": "Diese Datenbank enthält noch keine Tabellen.",
       "integrity_check": "Integritätsprüfung",
+      "journal_mode": "Journalmodus",
       "foreign_keys": "Fremdschlüssel",
+      "page_size": "Seitengröße",
+      "page_count": "Seitenanzahl",
       "encoding": "Kodierung",
       "busy_timeout": "Busy-Timeout",
       "schema_version": "Schemaversion"

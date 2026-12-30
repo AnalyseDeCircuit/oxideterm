@@ -2136,7 +2136,10 @@
       "engine": "Motor ve PRAGMA",
       "no_tables": "Bu veritabanında henüz tablo yok.",
       "integrity_check": "Bütünlük Denetimi",
+      "journal_mode": "Günlük modu",
       "foreign_keys": "Yabancı anahtarlar",
+      "page_size": "Sayfa boyutu",
+      "page_count": "Sayfa sayısı",
       "encoding": "Kodlama",
       "busy_timeout": "Meşgul zaman aşımı",
       "schema_version": "Şema sürümü"
