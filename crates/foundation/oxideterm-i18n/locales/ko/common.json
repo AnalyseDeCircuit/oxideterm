@@ -1787,7 +1787,8 @@
       "empty": "표시할 테이블이 없습니다",
       "tables_count": "테이블 {{count}}개",
       "relations_count": "관계 {{count}}개",
-      "double_click_hint": "테이블을 두 번 클릭하면 열립니다"
+      "double_click_hint": "테이블을 두 번 클릭하면 열립니다",
+      "auto_layout": "자동 정렬"
     },
     "search": {
       "title": "전체 검색",

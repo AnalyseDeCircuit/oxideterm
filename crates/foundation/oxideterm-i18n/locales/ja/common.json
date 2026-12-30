@@ -1787,7 +1787,8 @@
       "empty": "表示するテーブルがありません",
       "tables_count": "テーブル数：{{count}}",
       "relations_count": "リレーション数：{{count}}",
-      "double_click_hint": "テーブルをダブルクリックすると開きます"
+      "double_click_hint": "テーブルをダブルクリックすると開きます",
+      "auto_layout": "自動整列"
     },
     "search": {
       "title": "データベース内を検索",

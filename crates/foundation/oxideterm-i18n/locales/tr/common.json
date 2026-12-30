@@ -1787,7 +1787,8 @@
       "empty": "Gösterilecek tablo yok",
       "tables_count": "{{count}} tablo",
       "relations_count": "{{count}} ilişki",
-      "double_click_hint": "Tabloyu açmak için çift tıklayın"
+      "double_click_hint": "Tabloyu açmak için çift tıklayın",
+      "auto_layout": "Otomatik düzen"
     },
     "search": {
       "title": "Genel arama",

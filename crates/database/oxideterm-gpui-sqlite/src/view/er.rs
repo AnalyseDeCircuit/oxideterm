@@ -94,7 +94,7 @@ fn render_er_canvas_backdrop_and_edges(
                 if pass && selected_table.is_none() {
                     break;
                 }
-                for &(from, from_col, to, to_col) in endpoints.iter() {
+                for (edge_idx, &(from, from_col, to, to_col)) in endpoints.iter().enumerate() {
                     let (a, b) = (&graph.nodes[from], &graph.nodes[to]);
                     let ((ax, ay), (bx, by)) = (positions[from], positions[to]);
                     let is_active = selected_table
@@ -105,21 +105,32 @@ fn render_er_canvas_backdrop_and_edges(
                     }
                     let y0 = column_anchor_y(ay, from_col);
                     let y1 = column_anchor_y(by, to_col);
-                    let (x0, x1, dx0, dx1) = if ax + a.width <= bx {
-                        (ax + a.width, bx, 48.0, -48.0)
+                    // Stagger control handles across parallel edges so curves in the
+                    // same inter-layer channel stay visually distinct.
+                    let stagger = ((edge_idx % 5) as f32 - 2.0) * 8.0;
+                    let (x0, x1, dx0, dx1) = if from == to {
+                        let loop_dx = 52.0 + (edge_idx % 3) as f32 * 10.0;
+                        (ax + a.width, bx + b.width, loop_dx, loop_dx)
+                    } else if ax + a.width <= bx {
+                        let span = ((bx - (ax + a.width)) * 0.44).clamp(36.0, 96.0);
+                        (ax + a.width, bx, span + stagger, -(span - stagger))
                     } else if bx + b.width <= ax {
-                        (ax, bx + b.width, -48.0, 48.0)
+                        let span = ((ax - (bx + b.width)) * 0.44).clamp(36.0, 96.0);
+                        (ax, bx + b.width, -(span + stagger), span - stagger)
                     } else {
-                        (ax + a.width, bx + b.width, 64.0, 64.0)
+                        let bow = 56.0 + (edge_idx % 4) as f32 * 10.0;
+                        (ax + a.width, bx + b.width, bow, bow)
                     };
-                    let bend = if (y0 - y1).abs() < 1.0 && (x0 - x1).abs() < 1.0 {
+                    let bend = if from == to && (y0 - y1).abs() < 4.0 {
+                        28.0
+                    } else if (y0 - y1).abs() < 1.0 && (x0 - x1).abs() < 1.0 {
                         38.0
                     } else {
                         0.0
                     };
 
                     // The curve is inside the hull of its four control points.
-                    let margin = 68.0 * zoom + 16.;
+                    let margin = (dx0.abs().max(dx1.abs()) + 24.0) * zoom + 16.;
                     if x0.max(x1) * zoom + pan.0 < -margin
                         || x0.min(x1) * zoom + pan.0 > width + margin
                         || y0.max(y1) * zoom + pan.1 < -margin
@@ -347,6 +358,24 @@ impl SqliteWorkbenchView {
                                         ),
                                 ),
                         )
+                        .child(toolbar_sep(tokens))
+                        .child({
+                            let layout_entity = entity.clone();
+                            toolbar_action(
+                                tokens,
+                                i18n.t("sqlite.er.auto_layout"),
+                                Some(LucideIcon::Sparkles),
+                                true,
+                                false,
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |_, _, _, cx| {
+                                    layout_entity.update(cx, |s, cx| s.auto_layout_er(tab_id, cx));
+                                    cx.stop_propagation();
+                                }),
+                            )
+                        })
                         .child(toolbar_sep(tokens))
                         .child(
                             toolbar_action(tokens, i18n.t("sqlite.er.refresh"), None, true, false)

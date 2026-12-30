@@ -1787,7 +1787,8 @@
       "empty": "Tidak ada tabel untuk ditampilkan",
       "tables_count": "{{count}} tabel",
       "relations_count": "{{count}} relasi",
-      "double_click_hint": "Klik dua kali untuk membuka tabel"
+      "double_click_hint": "Klik dua kali untuk membuka tabel",
+      "auto_layout": "Tata otomatis"
     },
     "search": {
       "title": "Pencarian global",

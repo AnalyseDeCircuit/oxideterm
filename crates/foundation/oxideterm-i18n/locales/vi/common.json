@@ -1787,7 +1787,8 @@
       "empty": "Không có bảng để hiển thị",
       "tables_count": "{{count}} bảng",
       "relations_count": "{{count}} quan hệ",
-      "double_click_hint": "Nhấp đúp để mở bảng"
+      "double_click_hint": "Nhấp đúp để mở bảng",
+      "auto_layout": "Tự động sắp xếp"
     },
     "search": {
       "title": "Tìm kiếm toàn cục",

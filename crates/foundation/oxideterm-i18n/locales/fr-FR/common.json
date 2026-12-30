@@ -1806,7 +1806,8 @@
       "empty": "Aucune table à afficher",
       "tables_count": "Tables : {{count}}",
       "relations_count": "Relations : {{count}}",
-      "double_click_hint": "Double-cliquez sur une table pour l’ouvrir"
+      "double_click_hint": "Double-cliquez sur une table pour l’ouvrir",
+      "auto_layout": "Disposition auto"
     },
     "search": {
       "title": "Recherche globale",
