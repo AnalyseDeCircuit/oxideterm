@@ -2115,6 +2115,21 @@ fn cd_prompt_target(command: &str, path: &str) -> Option<Zeroizing<String>> {
     resolve_cd_target(Some(path), value, !target.quoted).map(Zeroizing::new)
 }
 
+// Keep the entire directory and bare branch name. Only trailing Git counters
+// such as "!1 ?2" can change without a directory change or an OSC boundary.
+fn without_git_counts(mut path: &str) -> &str {
+    while let Some((prefix, token)) = path.rsplit_once(' ') {
+        let Some(count) = token.strip_prefix(['!', '?', '+', '~']) else {
+            break;
+        };
+        if count.is_empty() || !count.bytes().all(|b| b.is_ascii_digit()) {
+            break;
+        }
+        path = prefix.trim_end();
+    }
+    path
+}
+
 fn ai_prompt_matches(
     expected: &str,
     current: &str,
@@ -2128,13 +2143,17 @@ fn ai_prompt_matches(
         let Some((actual, ending)) = path_prompt(current) else {
             return false;
         };
-        return suffix == ending
-            && (boundary
-                || (path == actual
-                    && (matches!(suffix, '❯' | '➜' | 'λ')
-                        || expected == current
-                        || same_prompt_except_clock(expected, current)))
-                || (target_path == Some(actual) && path != actual));
+        if suffix != ending {
+            return false;
+        }
+        if boundary || (target_path == Some(actual) && path != actual) {
+            return true;
+        }
+        if matches!(suffix, '❯' | '➜' | 'λ') {
+            return path == actual || without_git_counts(path) == without_git_counts(actual);
+        }
+        return path == actual
+            && (expected == current || same_prompt_except_clock(expected, current));
     }
     if let Some(identity) = ai_prompt_identity(expected) {
         return Some(identity) == ai_prompt_identity(current);
@@ -2653,6 +2672,9 @@ mod ai_prompt_return_tests {
                 "dev@box ~/my repo git:(main) [14:05:03]> ",
             ),
             ("~/my repo (main) ❯ ", "~/my repo (dev*) ❯ "),
+            ("~/repo main ❯ ", "~/repo main !1 ❯ "),
+            ("~/my repo main !1 ?2 ➜ ", "~/my repo main ➜ "),
+            ("~/repo main !1 λ ", "~/repo main +2 λ "),
             ("/tmp/a b git:(main) ➜ ", "/tmp/a b git:(feature) 2s ➜ "),
             ("~/project λ ", "~/project [main] λ "),
             ("(14:05:01) user@host ~> ", "(14:05:02) user@host /var> "),
@@ -2701,6 +2723,17 @@ mod ai_prompt_return_tests {
                 quiet,
                 false
             ));
+        }
+        for (before, after) in [
+            ("~/my repo ❯ ", "~/my other ❯ "),
+            ("~/my repo main ❯ ", "~/my other main !1 ❯ "),
+            ("~/repo main ❯ ", "~/repo main !draft ❯ "),
+            ("~/repo main > ", "~/repo main !1 > "),
+        ] {
+            assert!(
+                !tracker(before).returned(&snapshot(after), 2, quiet, false),
+                "{after}"
+            );
         }
         let project = tracker("~/my repo (main) ❯ ");
         for other in [

@@ -141,11 +141,18 @@ impl CommandGrid {
         if !echo.at_right_edge {
             return None;
         }
-        let (left, right) = text.rsplit_once("  ")?;
-        if !is_right_prompt(right) {
-            return None;
-        }
-        left.trim_end().strip_suffix(command).map(str::trim_end)
+        // A bracketed clock can itself contain two spaces between date and time.
+        // Check each padding run once and require the complete clock and echo.
+        text.rmatch_indices("  ").find_map(|(at, gap)| {
+            let right = &text[at + gap.len()..];
+            if right.starts_with(' ') || !is_right_prompt(right) {
+                return None;
+            }
+            text[..at]
+                .trim_end()
+                .strip_suffix(command)
+                .map(str::trim_end)
+        })
     }
 
     pub fn discard_echo(&mut self) {

@@ -9563,7 +9563,7 @@ mod tests {
             let third = pane.send_ai_command_line("false", cx).unwrap().unwrap();
             let no_b_right = format!(
                 "\r(14:05:06) dev@box ~> false{:>width$}\r\n\x1b]133;C\x07\x1b]133;D;1\x07",
-                "[14:05:06]",
+                "[2026-04-12  14:05:06]",
                 width = 80 - "(14:05:06) dev@box ~> false".len()
             );
             // Keep the session locked while matching the actual parser event:
@@ -9631,26 +9631,28 @@ mod tests {
                 assert_eq!((record.command.as_str(), record.exit_code), ("false", None));
             }
 
-            pane.terminal
-                .lock()
-                .feed_recording_output(b"\x1b]133;A\x07(14:05:06) dev@box ~> ");
-            pane.tick(cx);
-            let rejected_other = pane.send_ai_command_line("false", cx).unwrap().unwrap();
-            let other_right = format!(
-                "\r(14:05:07) dev@box ~> echo false{:>width$}\r\n\x1b]133;C\x07\x1b]133;D;0\x07",
-                "[14:05:07]",
-                width = 80 - "(14:05:07) dev@box ~> echo false".len()
-            );
-            pane.terminal
-                .lock()
-                .feed_recording_output(other_right.as_bytes());
-            pane.tick(cx);
-            let rejected_other_record = pane
-                .ai_command_records()
-                .into_iter()
-                .find(|record| record.command_id == rejected_other)
-                .unwrap();
-            assert_eq!(rejected_other_record.exit_code, None);
+            for (echo, clock) in [
+                ("echo false", "[14:05:07]"),
+                ("false  extra", "[2026-04-12  14:05:07]"),
+            ] {
+                pane.terminal
+                    .lock()
+                    .feed_recording_output(b"\x1b]133;A\x07(14:05:06) dev@box ~> ");
+                pane.tick(cx);
+                let rejected_other = pane.send_ai_command_line("false", cx).unwrap().unwrap();
+                let other_right = format!(
+                    "\r(14:05:07) dev@box ~> {echo}{clock:>width$}\r\n\x1b]133;C\x07\x1b]133;D;0\x07",
+                    width = 80 - "(14:05:07) dev@box ~> ".len() - echo.len()
+                );
+                pane.terminal.lock().feed_recording_output(other_right.as_bytes());
+                pane.tick(cx);
+                let record = pane
+                    .ai_command_records()
+                    .into_iter()
+                    .find(|record| record.command_id == rejected_other)
+                    .unwrap();
+                assert_eq!(record.exit_code, None, "{echo}");
+            }
 
             // Scenario C: Authoritative OSC 133;A on a new prompt line after Ctrl+C / Enter
             // recovers even an unrecognized custom prompt without fabricating exit status.
