@@ -1392,7 +1392,16 @@ where
                                     continue;
                                 }
 
-                                if event.readable && self.output_ready() && state.flush_recording()
+                                // Windows completion packets can outlive a disabled read interest.
+                                // Remember only usable packets, even when backpressure skips the read.
+                                #[cfg(windows)]
+                                if event.readable && interest.readable && !self.read_eof {
+                                    self.pty.reader().note_readable_event();
+                                }
+                                if event.readable
+                                    && (!cfg!(windows) || (interest.readable && !self.read_eof))
+                                    && self.output_ready()
+                                    && state.flush_recording()
                                 {
                                     match self.pty_read(
                                         &mut state,
@@ -1497,7 +1506,9 @@ where
                     #[cfg(not(target_os = "macos"))]
                     let needs_read =
                         !self.read_eof && self.output_ready() && state.flush_recording();
-                    if needs_write != interest.writable || needs_read != interest.readable {
+                    let interest_changed =
+                        needs_write != interest.writable || needs_read != interest.readable;
+                    if interest_changed {
                         interest.writable = needs_write;
                         interest.readable = needs_read;
                         if let Err(error) = self.pty.reregister(&self.poll, interest, poll_opts) {
@@ -1507,6 +1518,13 @@ where
                             );
                             break 'event_loop;
                         }
+                    }
+                    // The Windows pipe reader tracks the last real read across ordinary
+                    // events and the child-exit drain. Rearm only once per poll batch:
+                    // reregister already does this when read interest is enabled.
+                    #[cfg(windows)]
+                    if needs_read && !interest_changed {
+                        self.pty.reader().finish_read_batch();
                     }
                 }
 
