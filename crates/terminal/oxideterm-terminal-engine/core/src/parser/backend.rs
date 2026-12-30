@@ -48,8 +48,10 @@ pub struct ByteParser {
     value: u16,
     intermediates: ArrayVec<u8, 3>,
     ignored: bool,
+    csi_padding: bool,
     partial: ArrayVec<u8, 4>,
     string_pending: u8,
+    st_tail: crate::stream::StTail,
     osc: strings::Osc,
 }
 
@@ -83,8 +85,18 @@ impl ByteParser {
         &mut self, sink: &mut impl EventSink, bytes: &[u8], valid: Option<&str>,
     ) -> usize {
         let mut pos = 0;
+        if self.st_tail.pending() {
+            let mut rest = bytes;
+            let Some((prefix, len)) = self.st_tail.resume(&mut rest) else {
+                return bytes.len();
+            };
+            // A resolved suffix contains at most one non-continuation and
+            // cannot itself start a synchronized frame.
+            self.consume::<false>(sink, &prefix[..len], None);
+            pos = bytes.len() - rest.len();
+        }
         if !self.partial.is_empty() && !(STOP && sink.terminated()) {
-            pos = self.resume_utf8(sink, bytes);
+            pos += self.resume_utf8(sink, &bytes[pos..]);
         }
         while pos < bytes.len() && !(STOP && sink.terminated()) {
             let rest = &bytes[pos..];

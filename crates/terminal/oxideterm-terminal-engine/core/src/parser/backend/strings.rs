@@ -4,7 +4,7 @@
 use zeroize::{Zeroize, Zeroizing};
 
 use super::scan::osc_prefix;
-use crate::stream::{raw_st, utf8_continues, utf8_tail_pending};
+use crate::stream::{St, raw_st, utf8_tail_pending};
 use super::{Apc, ArrayVec, ByteParser, EventSink, State};
 
 const FIELD_LIMIT: usize = 16;
@@ -162,7 +162,9 @@ impl ByteParser {
         let mut i = 0;
         loop {
             let end = i + osc_prefix(&bytes[i..]);
-            i = if sink.c1_controls() {
+            i = if sink.c1_controls() && sink.legacy_encoding() {
+                memchr::memchr(0x9c, &bytes[i..end]).map_or(end, |n| n + i)
+            } else if sink.c1_controls() {
                 raw_st(&bytes[i..end], utf8_tail_pending(&self.osc.raw, 0)).map_or(end, |n| n + i)
             } else { end };
             if !self.osc.accepts(&bytes[start..i]) {
@@ -220,7 +222,11 @@ impl ByteParser {
     pub(super) fn discard_osc(&mut self, sink: &mut impl EventSink, bytes: &[u8]) -> usize {
         let end = memchr::memchr3(0x07, 0x18, 0x1b, bytes).unwrap_or(bytes.len());
         let i = memchr::memchr(0x1a, &bytes[..end]).unwrap_or(end);
-        let i = if sink.c1_controls() {raw_st(&bytes[..i],self.string_pending).unwrap_or(i)} else {i};
+        let i = if sink.c1_controls() && sink.legacy_encoding() {
+            memchr::memchr(0x9c, &bytes[..i]).unwrap_or(i)
+        } else if sink.c1_controls() {
+            raw_st(&bytes[..i], self.string_pending).unwrap_or(i)
+        } else { i };
         self.string_pending=if i == bytes.len(){utf8_tail_pending(bytes,self.string_pending)} else {0};
         match bytes.get(i) {
             None => return i,
@@ -232,11 +238,27 @@ impl ByteParser {
 
     pub(super) fn dcs_bytes<S: EventSink>(&mut self, sink: &mut S, bytes: &[u8]) -> usize {
         for (i, &byte) in bytes.iter().enumerate() {
-            match byte {
-                0x9c if S::DISPLAY_STRINGS && (!sink.c1_controls()
-                    || utf8_continues(utf8_tail_pending(&bytes[..i], self.string_pending), byte)) => {
+            if byte == 0x9c && S::DISPLAY_STRINGS {
+                if !sink.c1_controls() {
                     sink.put(byte);
-                },
+                    continue;
+                }
+                if !sink.legacy_encoding() {
+                    let pending = utf8_tail_pending(&bytes[..i], self.string_pending);
+                    match self.st_tail.check(pending, &bytes[i..]) {
+                        St::Data => {
+                            sink.put(byte);
+                            continue;
+                        },
+                        St::Pending => {
+                            self.string_pending = pending;
+                            return bytes.len();
+                        },
+                        St::End => (),
+                    }
+                }
+            }
+            match byte {
                 0x18 | 0x1a | 0x1b | 0x9c => {
                     self.string_pending = 0;
                     sink.unhook();
@@ -268,12 +290,15 @@ impl ByteParser {
     pub(super) fn string_bytes<const APC: bool>(&mut self, sink: &mut impl EventSink, bytes: &[u8]) -> usize {
         let end = memchr::memchr3(0x18, 0x1a, 0x1b, bytes).unwrap_or(bytes.len());
         let i = if sink.c1_controls() {
-            raw_st(&bytes[..end], self.string_pending).unwrap_or(end)
+            crate::stream::string_end(bytes, end, self.string_pending, sink.legacy_encoding(), &mut self.st_tail)
         } else { end };
-        self.string_pending = if i == bytes.len() { utf8_tail_pending(bytes, self.string_pending) } else { 0 };
+        self.string_pending = if i == bytes.len() || self.st_tail.pending() {
+            utf8_tail_pending(&bytes[..i], self.string_pending)
+        } else { 0 };
         if APC && i != 0 {
             sink.apc(Apc::Data(&bytes[..i]));
         }
+        if self.st_tail.pending() { return bytes.len(); }
         let Some(&byte) = bytes.get(i) else { return i };
         if byte == 0x9c {
             if APC { sink.apc(Apc::End); }

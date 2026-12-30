@@ -177,7 +177,8 @@ impl TerminalParser {
             let mut start = 0;
             let mut changed = false;
             for i in memchr::memchr2_iter(0x9d, 0x9c, bytes) {
-                if utf8_continues(utf8_tail_pending(&bytes[..i], pending), bytes[i]) {
+                if !crate::ansi::Handler::legacy_encoding(term)
+                    && utf8_continues(utf8_tail_pending(&bytes[..i], pending), bytes[i]) {
                     continue;
                 }
                 if start < i {
@@ -354,7 +355,10 @@ impl TerminalParser {
         emit: &mut impl FnMut(&Term<T>, ShellEvent<'_>),
     ) {
         if let Some(recordable) = recordable {
-            self.recording.append(input.bytes, recordable);
+            self.recording.append(
+                input.bytes, recordable, crate::ansi::Handler::legacy_encoding(term),
+                crate::ansi::Handler::c1_controls(term),
+            );
         }
         let scrolled_out_before = term.primary_scrolled_out_lines();
         self.advance_observed(term, input, observer);

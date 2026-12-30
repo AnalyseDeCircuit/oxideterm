@@ -2,7 +2,7 @@ use oxideterm_terminal_engine_core::ansi::synchronized::{
     SYNC_BEGIN, SYNC_BUFFER_SIZE as SYNC_LIMIT, SYNC_END, SYNC_UPDATE_TIMEOUT as SYNC_TIMEOUT,
 };
 
-use oxideterm_terminal_engine_core::stream::{Verbatim, utf8_continues};
+use oxideterm_terminal_engine_core::stream::{Verbatim, string_end, utf8_continues};
 
 const UPLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -157,6 +157,7 @@ impl GraphicsIngress {
     /// Discard partial input on screen replacement without revoking transport permissions.
     pub fn clear_pending_stream(&mut self) {
         self.state = ParserState::Ground;
+        self.st_tail = Default::default();
         self.utf8_remaining = 0;
         self.kitty_chunks = None;
         self.iterm_parts = None;
@@ -169,6 +170,7 @@ impl GraphicsIngress {
         Self {
             options,
             utf8_wire: true,
+            st_tail: Default::default(),
             state: ParserState::Ground,
             utf8_remaining: 0,
             opaque_osc: false,
@@ -287,6 +289,7 @@ impl GraphicsIngress {
     ) {
         let state = std::mem::replace(&mut self.state, ParserState::Ground);
         let remaining = std::mem::take(&mut self.utf8_remaining);
+        let st_tail = std::mem::take(&mut self.st_tail);
         let chunks = self.kitty_chunks.take();
         let iterm = self.iterm_parts.take();
         let opaque = std::mem::take(&mut self.opaque_osc);
@@ -297,6 +300,7 @@ impl GraphicsIngress {
         self.commit_synchronized(emit, &mut cursor);
         self.state = state;
         self.utf8_remaining = remaining;
+        self.st_tail = st_tail;
         self.kitty_chunks = chunks;
         self.iterm_parts = iterm;
         self.opaque_osc = opaque;
@@ -359,7 +363,7 @@ impl GraphicsIngress {
 
     fn advance_ordered_inner(
         &mut self,
-        bytes: &[u8],
+        mut bytes: &[u8],
         emit: &mut OrderedEmit<'_>,
         cursor: &mut dyn FnMut() -> GraphicsContext,
         probed: bool,
@@ -372,6 +376,10 @@ impl GraphicsIngress {
         }
 
         self.expire_upload();
+        if self.st_tail.pending() {
+            let Some((prefix, len)) = self.st_tail.resume(&mut bytes) else { return };
+            self.advance_ordered_inner(&prefix[..len], emit, cursor, true, replaying);
+        }
         if self.sync_deadline.is_some_and(|deadline| deadline <= web_time::Instant::now()) {
             self.commit_synchronized(emit, cursor);
         }
@@ -430,7 +438,16 @@ impl GraphicsIngress {
                     end = memchr::memchr(7, &tail[..end]).unwrap_or(end);
                 }
                 if self.utf8_wire && cursor().c1 {
-                    end = raw_st(&tail[..end], pending).unwrap_or(end);
+                    end = string_end(tail, end, pending, cursor().legacy, &mut self.st_tail);
+                    if self.st_tail.pending() {
+                        if forward && end != 0 {
+                            emit(TerminalGraphicsSegment::Terminal(tail[..end].into()), None);
+                        }
+                        let pending = utf8_tail_pending(&tail[..end], pending);
+                        self.state = if forward { ParserState::Forward(pending) }
+                            else { ParserState::DiscardString { osc, pending } };
+                        break;
+                    }
                 }
                 let escape = tail.get(end) == Some(&0x1b);
                 let len = end + usize::from(end < tail.len() && !escape);
@@ -468,8 +485,13 @@ impl GraphicsIngress {
                     end = memchr::memchr(7, &run[..end]).unwrap_or(end);
                 }
                 let len = if self.utf8_wire && cursor().c1 && !(osc && self.opaque_osc) {
-                    raw_st(&run[..end], utf8_tail_pending(data, 0)).unwrap_or(end)
+                    if osc && !cursor().legacy {
+                        raw_st(&run[..end], utf8_tail_pending(data, 0)).unwrap_or(end)
+                    } else {
+                        string_end(&bytes[index..], end, utf8_tail_pending(data, 0), cursor().legacy, &mut self.st_tail)
+                    }
                 } else { end };
+                if self.st_tail.pending() && len == 0 { break; }
                 if len != 0 {
                     // Check the header once, before a malformed command can
                     // allocate an image-sized buffer. The leading G is not a field.
@@ -487,9 +509,11 @@ impl GraphicsIngress {
                         emit(TerminalGraphicsSegment::Event(TerminalGraphicsEvent::Error(
                             GraphicsError::InvalidCommand.to_string(),
                         )), None);
+                        if self.st_tail.pending() { break; }
                         continue;
                     }
                     data.extend_from_slice(&run[..len]);
+                    if self.st_tail.pending() { break; }
                     index += len;
                     continue;
                 }
@@ -535,6 +559,7 @@ impl GraphicsIngress {
                     continue;
                 }
                 if let Some(frame) = Verbatim::scan_osc(tail)
+                    && !(context.legacy && context.c1 && self.utf8_wire && frame.bytes().contains(&0x9c))
                     && let Some(payload) = frame.osc_payload()
                     && payload.len() <= encoded_storage_limit().saturating_sub(2)
                 {
@@ -832,6 +857,7 @@ impl GraphicsIngress {
     }
 
     fn cancel_partial(&mut self, emit: &mut OrderedEmit<'_>) {
+        self.st_tail = Default::default();
         match std::mem::replace(&mut self.state, ParserState::Ground) {
             ParserState::Apc(_) | ParserState::ApcEsc(_) => {
                 self.kitty_chunks = None;
@@ -852,11 +878,11 @@ impl GraphicsIngress {
     ) {
         let state = std::mem::replace(&mut self.state, ParserState::Ground);
         let c1_st = byte == 0x9c && self.utf8_wire && cursor().c1 && match &state {
-            ParserState::Osc(data) => {
+            ParserState::Osc(data) if !cursor().legacy => {
                 if !self.opaque_osc { self.opaque_osc = std::str::from_utf8(data).is_err(); }
                 !self.opaque_osc
             }
-            ParserState::Dcs(data) | ParserState::Apc(data) => !utf8_continues(utf8_tail_pending(data, 0), byte),
+            // Runs already checked the complete scalar before stopping at ST.
             _ => true,
         };
         let osc = matches!(state, ParserState::Osc(_));

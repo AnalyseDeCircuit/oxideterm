@@ -341,6 +341,7 @@ pub enum CharsetIndex {
 }
 
 mod national;
+pub mod wire;
 
 /// Standard or common character sets which can be designated as G0-G3.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

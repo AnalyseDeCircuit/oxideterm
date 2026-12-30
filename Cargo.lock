@@ -9579,6 +9579,7 @@ name = "oxideterm-tmux"
 version = "0.1.0"
 dependencies = [
  "memchr",
+ "oxideterm-terminal-attributes",
  "smallvec",
  "zeroize",
 ]

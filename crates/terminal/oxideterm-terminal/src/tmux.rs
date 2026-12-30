@@ -1590,7 +1590,13 @@ impl TmuxController {
             .map(|&(_, id)| id)
             .collect();
         for pane in due {
-            self.feed_pane(pane, Input::Flush, record_output, &mut emit, &mut outcome);
+            self.feed_pane(
+                pane,
+                Input::flush(eof),
+                record_output,
+                &mut emit,
+                &mut outcome,
+            );
             outcome.changed |= self.visible(pane);
         }
         for (&pane, child) in &mut self.children {
@@ -1651,6 +1657,7 @@ impl TmuxController {
         let record_output = record_output.into();
         let mut outcome = TmuxAdvance::new();
         let mut stream = std::mem::take(&mut self.stream);
+        stream.set_utf8_wire(self.encoding.is_utf8());
         let result = stream.advance(bytes, |event| match event {
             StreamEvent::TerminalOutput(bytes) => terminal_output(bytes.as_ref()),
             StreamEvent::ControlModeEntered => self.enter(&mut outcome),
@@ -2328,21 +2335,22 @@ impl TmuxController {
     ) {
         let visible = self.visible(pane);
         let active = self.foreground && self.display.pane() == Some(pane);
+        let utf8_wire = self.encoding.is_utf8();
         let state = self.ensure_pane_preserving_layout(pane);
         let shown = visible && state.mode_view.is_none();
         let allow = state.passthrough == 2 || (state.passthrough == 1 && visible);
         let mut rejected_depth = false;
         let mut child_changed = false;
-        let Some(mut stream) = state
-            .stream
-            .take()
-            .or_else(|| memchr::memchr(0x1b, bytes).map(|_| Box::new(ControlStream::pane())))
-        else {
+        let Some(mut stream) = state.stream.take().or_else(|| {
+            (memchr::memchr(0x1b, bytes).is_some() || (utf8_wire && !bytes.is_ascii()))
+                .then(|| Box::new(ControlStream::pane()))
+        }) else {
             self.feed_pane(pane, Input::Bytes(bytes), capture, emit, outcome);
             outcome.changed |= shown;
             return;
         };
         let mut nested = TmuxAdvance::new();
+        stream.set_utf8_wire(utf8_wire);
         let result = stream.advance(bytes, |event| match event {
             StreamEvent::TerminalOutput(data) => {
                 outcome.changed |= shown;

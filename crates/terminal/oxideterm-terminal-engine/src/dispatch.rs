@@ -26,8 +26,16 @@ pub enum Input<'a> {
     Local(&'a [u8]),
     Prepared(PreparedText<'a>),
     Ordered(&'a [u8]),
-    /// Publish an outstanding synchronized update on timeout or EOF.
+    /// Service due timers without publishing an unrelated synchronized frame.
     Flush,
+    /// Publish all outstanding frame data before the stream is retired.
+    Finish,
+}
+
+impl Input<'static> {
+    pub fn flush(eof: bool) -> Self {
+        if eof { Self::Finish } else { Self::Flush }
+    }
 }
 
 /// Text may need a transport-specific decoder before it can enter the ANSI
@@ -249,15 +257,14 @@ impl TerminalEngine {
         mut emit: impl FnMut(Dispatch<'_, T>),
     ) -> G {
         let term = &mut *initial;
-        if matches!(input, Input::Flush) && self.ingress.expire_upload() && !self.sync_due(false) {
-            return initial;
-        }
-        if matches!(input, Input::Flush)
-            && self.clipboard_deadline.is_some_and(|d| d <= Instant::now())
-        {
-            term.expire_clipboard();
-            self.clipboard_deadline = term.clipboard_deadline();
-            // An upload timeout must not publish an unrelated DEC 2026 frame.
+        if matches!(input, Input::Flush) {
+            self.ingress.expire_upload();
+            if self.clipboard_deadline.is_some_and(|d| d <= Instant::now()) {
+                term.expire_clipboard();
+                self.clipboard_deadline = term.clipboard_deadline();
+            }
+            // A maintenance wake must not publish a future DEC 2026 frame.
+            // EOF bypasses maintenance and commits the frame unconditionally.
             if !self.sync_due(false) {
                 return initial;
             }
@@ -273,6 +280,7 @@ impl TerminalEngine {
             cursor: graphics_cursor_from_term(term, size),
             vt52: term.vt52(),
             c1: term.c1_controls(),
+            legacy: term.legacy_encoding(),
             substitute: true,
         };
         let cursor = Cell::new(context(term));
@@ -286,7 +294,7 @@ impl TerminalEngine {
             Some(initial)
         };
         let mut pending = Vec::new();
-        let finish_frame = matches!(input, Input::Local(_) | Input::Flush);
+        let finish_frame = matches!(input, Input::Local(_) | Input::Flush | Input::Finish);
         let mut local;
         let parser = if matches!(input, Input::Local(_)) {
             local = TerminalParser::new();
@@ -343,7 +351,7 @@ impl TerminalEngine {
                     advance(TerminalGraphicsSegment::Event(event), None);
                 }
             }
-            Input::Flush => {
+            Input::Flush | Input::Finish => {
                 self.ingress
                     .commit_synchronized(&mut advance, &mut || cursor.get());
             }
@@ -371,5 +379,57 @@ impl TerminalEngine {
             self.display_revision = self.display_revision.wrapping_add(1);
         }
         guard
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oxideterm_terminal_engine_core::{
+        event::VoidListener,
+        index::{Column, Line},
+        screen::Config,
+    };
+
+    #[test]
+    fn only_eof_publishes_the_last_frame_when_maintenance_is_due() {
+        let size = TerminalSize {
+            cols: 20,
+            rows: 3,
+            cell_width: 8,
+            cell_height: 16,
+        };
+        let mut term = Term::new(Config::default(), &size, VoidListener);
+        let mut engine = TerminalEngine::new(GraphicsOptions::default());
+        let mut graphics = TerminalGraphicsState::default();
+        let mut dispatch = |engine: &mut TerminalEngine, term: &mut Term<VoidListener>, input| {
+            engine.dispatch(
+                term,
+                size,
+                input,
+                GraphicsTarget::Direct(&mut graphics),
+                |part| match part {
+                    Dispatch::Text {
+                        parser,
+                        term,
+                        bytes,
+                        ..
+                    } => parser.advance(term, bytes),
+                    Dispatch::Flush { parser, term } => {
+                        parser.stop_sync(term);
+                    }
+                    Dispatch::Reply(_) => panic!("unexpected reply to plain text"),
+                },
+            );
+        };
+        dispatch(&mut engine, &mut term, Input::Bytes(b"\x1b[?2026hEND"));
+        for eof in [false, true] {
+            engine.clipboard_deadline = Some(Instant::now());
+            dispatch(&mut engine, &mut term, Input::flush(eof));
+            let text: String = (0..3)
+                .map(|x| term.grid()[Line(0)].cell(Column(x)).c)
+                .collect();
+            assert_eq!(text, if eof { "END" } else { "   " });
+        }
     }
 }

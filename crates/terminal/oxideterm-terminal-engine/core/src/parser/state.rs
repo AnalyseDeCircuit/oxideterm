@@ -122,11 +122,16 @@ pub(super) struct Recording {
     header: Vec<u8>,
     private: bool,
     pending: u8,
+    st_tail: crate::stream::StTail,
 }
 
 impl Recording {
-    pub(super) fn append(&mut self, bytes: &[u8], out: &mut Vec<u8>) {
-        use crate::stream::{utf8_continues, utf8_tail_pending};
+    pub(super) fn append(&mut self, mut bytes: &[u8], out: &mut Vec<u8>, legacy: bool, c1: bool) {
+        use crate::stream::{St, utf8_continues, utf8_tail_pending};
+        if self.st_tail.pending() {
+            let Some((prefix, len)) = self.st_tail.resume(&mut bytes) else { return };
+            self.append(&prefix[..len], out, legacy, c1);
+        }
         let pending = self.pending;
         self.pending = utf8_tail_pending(bytes, pending);
         let mut i = 0;
@@ -142,8 +147,20 @@ impl Recording {
             let b = bytes[i];
             i += 1;
             if self.private {
+                let mut end = c1 && b == 0x9c;
+                if end && !legacy {
+                    let before = utf8_tail_pending(&bytes[..i - 1], pending);
+                    match self.st_tail.check(before, &bytes[i - 1..]) {
+                        St::Data => end = false,
+                        St::Pending => {
+                            self.pending = before;
+                            return;
+                        },
+                        St::End => (),
+                    }
+                }
                 self.private = !matches!(b, 0x18 | 0x1a)
-                    && (b != 0x9c || utf8_continues(utf8_tail_pending(&bytes[..i - 1], pending), b))
+                    && !end
                     && !(self.esc && b == b'\\');
                 self.esc = b == 27;
             } else if !self.header.is_empty() {
@@ -167,7 +184,7 @@ impl Recording {
                     out.push(27);
                 }
                 self.esc = b == 27;
-                if b == 0x90 && !utf8_continues(utf8_tail_pending(&bytes[..i - 1], pending), b) {
+                if b == 0x90 && (legacy || !utf8_continues(utf8_tail_pending(&bytes[..i - 1], pending), b)) {
                     self.header.push(b);
                 } else if !self.esc {
                     out.push(b);

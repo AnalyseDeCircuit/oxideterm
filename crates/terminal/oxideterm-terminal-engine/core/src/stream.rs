@@ -2,48 +2,19 @@
 
 use crate::parser::{ByteParser, EventSink};
 
-/// Zero means a boundary. Retain the lead byte until its restricted second
-/// byte is checked; other states are counts of unrestricted continuations.
-#[inline]
-pub fn utf8_tail_pending(bytes: &[u8], pending: u8) -> u8 {
-    if bytes.last().is_some_and(u8::is_ascii) {
-        return 0;
-    }
-    let start = bytes.len().saturating_sub(4);
-    let mut left = if start == 0 { pending } else { 0 };
-    for &byte in &bytes[start..] {
-        left = match byte {
-            0x80..=0xbf if utf8_continues(left, byte) => match left {
-                0xe0 | 0xed => 1,
-                0xf0 | 0xf4 => 2,
-                _ => left - 1,
-            },
-            0xc2..=0xdf => 1,
-            0xe0 | 0xed | 0xf0 | 0xf4 => byte,
-            0xe1..=0xec | 0xee..=0xef => 2,
-            0xf1..=0xf3 => 3,
-            _ => 0,
-        };
-    }
-    left
-}
-
-/// A C1 byte is data only when it extends a legal UTF-8 prefix (RFC 3629).
-#[inline]
-pub fn utf8_continues(pending: u8, byte: u8) -> bool {
-    match pending {
-        1..=3 => matches!(byte, 0x80..=0xbf),
-        0xe0 => matches!(byte, 0xa0..=0xbf),
-        0xed => matches!(byte, 0x80..=0x9f),
-        0xf0 => matches!(byte, 0x90..=0xbf),
-        0xf4 => matches!(byte, 0x80..=0x8f),
-        _ => false,
-    }
-}
+pub use crate::attributes::wire::{St, StTail, utf8_continues, utf8_tail_pending};
 
 pub fn raw_st(bytes: &[u8], pending: u8) -> Option<usize> {
     memchr::memchr_iter(0x9c, bytes)
         .find(|&i| !utf8_continues(utf8_tail_pending(&bytes[..i], pending), 0x9c))
+}
+
+/// Scan up to a control, but allow a candidate ST to look ahead to that
+/// control: an ESC or CAN cannot complete the preceding UTF-8 scalar.
+pub fn string_end(bytes: &[u8], limit: usize, pending: u8, legacy: bool, probe: &mut StTail) -> usize {
+    memchr::memchr_iter(0x9c, &bytes[..limit]).find(|&i| {
+        legacy || probe.check(utf8_tail_pending(&bytes[..i], pending), &bytes[i..]) != St::Data
+    }).unwrap_or(limit)
 }
 
 /// Only committed display input reaches this sink. Borrowed spans never

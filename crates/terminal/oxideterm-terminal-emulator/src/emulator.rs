@@ -136,7 +136,7 @@ impl TerminalEmulator {
     /// discard partial controls and file permissions before a new stream.
     pub fn finish_stream(&mut self) {
         if self.engine.sync_due(true) {
-            self.dispatch(Input::Flush, &mut Vec::new());
+            self.dispatch(Input::Finish, &mut Vec::new());
         }
         self.term.finish_peer();
         self.listener.0.borrow_mut().clear();

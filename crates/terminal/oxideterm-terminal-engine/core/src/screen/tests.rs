@@ -82,14 +82,17 @@ fn split_c1_strings_respect_utf8_and_reply_width() {
 
     // A legal continuation stays inside DCS, but E0 9C and F4 9C are
     // impossible UTF-8 prefixes. Their ST must release the following log.
-    let input = b"\x90A\xc3\x9chidden\x9cA\x90A\xe0\x9cB\x90A\xf4\x9cC";
+    let input = b"\x90A\xc3\x9chidden\x9cA\x90A\xe0\x9cB\x90A\xf4\x9cC\
+        \x90A\xe2\x9cD\x90A\xe2\x9c\x93hidden\x9cE\
+        \x90A\xf0\x9c\x80\x80hidden\x9cF\x1b%@\x90A\xc3\x9cG\x1b%G\
+        \x90A\xc3\x9chidden\x9cH";
     for split in 0..=input.len() {
         let mut term = Term::new(Config::default(), &TermSize::new(40, 3), Wire::default());
         let mut parser = crate::TerminalParser::new();
         parser.advance(&mut term, &input[..split]);
         parser.advance(&mut term, &input[split..]);
-        let text: String = (0..3).map(|x| term.grid[Line(0)].cell(Column(x)).c).collect();
-        assert_eq!(text, "ABC", "split {split}");
+        let text: String = (0..8).map(|x| term.grid[Line(0)].cell(Column(x)).c).collect();
+        assert_eq!(text, "ABCDEFGH", "split {split}");
     }
 }
 
@@ -128,6 +131,15 @@ fn downloaded_keys_stay_out_of_recordings_and_soft_glyphs_are_session_local() {
     parser.advance(&mut term, b"\x1bc\x1b( @!");
     assert!(term.grid[Line(0)].cell(Column(0)).raster().is_none());
     assert!(term.function_key(6, true, false).is_none());
+    for byte in b"\x1bP0;1|private\xe2\x9c\x93still-private\xe2\x9cOK" {
+        parser.advance_shell(
+            &mut term,
+            crate::parser::ShellInput::new(std::slice::from_ref(byte), None, None),
+            Some(&mut wire),
+            &mut |_, _| {},
+        );
+    }
+    assert_eq!(wire, b"ABOK");
 }
 
 #[test]
@@ -308,6 +320,15 @@ fn terminal_queries_commit_only_at_st_and_report_current_state() {
         parser.advance(&mut term, std::slice::from_ref(byte));
     }
     assert_eq!(*term.event_proxy.0.borrow(), ["\x1bP2$u\x1b\\"]);
+    term.event_proxy.0.borrow_mut().clear();
+    for byte in b"\x1b[0m\x1b[Hstale\r\x1b[2\x7fK\x1b[1\x7fmOK\x1b[?25\x7fl\x1b[6\x7fn" {
+        parser.advance(&mut term, std::slice::from_ref(byte));
+    }
+    let text: String = (0..5).map(|x| term.grid[Line(0)].cell(Column(x)).c).collect();
+    assert_eq!(text, "OK   ");
+    assert!(term.grid[Line(0)].cell(Column(0)).flags.contains(Flags::BOLD));
+    assert!(!term.mode.contains(TermMode::SHOW_CURSOR));
+    assert!(term.event_proxy.0.borrow().is_empty());
 }
 
 #[test]

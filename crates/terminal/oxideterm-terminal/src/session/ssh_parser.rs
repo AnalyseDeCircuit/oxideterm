@@ -536,7 +536,7 @@ impl SshParser {
         }
         if self.engine.sync_due(eof) {
             changed = true;
-            self.advance_display(Input::Flush, None);
+            self.advance_display(Input::flush(eof), None);
         }
         if let Some(controller) = &mut self.tmux_controller
             && controller

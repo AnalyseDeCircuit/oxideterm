@@ -428,7 +428,7 @@ macro_rules! raw_stream_inherent_methods {
             self.handle_modem_consumer_events(tail);
         }
         if self.engine.sync_due(true) {
-            self.advance_display(Input::Flush);
+            self.advance_display(Input::Finish);
         }
         self.engine.end_stream();
         self.term.lock().finish_peer();
