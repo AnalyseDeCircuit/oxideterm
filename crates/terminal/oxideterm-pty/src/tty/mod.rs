@@ -18,6 +18,8 @@ pub use self::unix::*;
 pub mod windows;
 #[cfg(windows)]
 pub use self::windows::*;
+#[cfg(any(windows, test))]
+mod windows_cmdline;
 
 /// Configuration for the `Pty` interface.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -41,7 +43,7 @@ pub struct Options {
 
     /// Specifies whether the Windows shell arguments should be escaped.
     ///
-    /// - When `true`: Arguments will be escaped according to the standard C runtime rules.
+    /// - When `true`: Use C runtime escaping except for command text after cmd.exe /C or /K.
     /// - When `false`: Arguments will be passed raw without additional escaping.
     #[cfg(target_os = "windows")]
     pub escape_args: bool,

@@ -106,9 +106,9 @@ impl TerminalSession {
                 if term
                     .mode()
                     .intersects(TermMode::ALT_SCREEN | TermMode::MOUSE_MODE)
-                    || *grid != crate::CommandGrid::capture(term)
                     || end.line > term.total_lines()
                     || end.column > term.columns()
+                    || !grid.covers(term, end)
                     || end.line.saturating_sub(mark.command_line) > command.len() + 1
                 {
                     return;

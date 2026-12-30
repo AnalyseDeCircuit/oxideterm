@@ -1,5 +1,84 @@
 use super::*;
 
+#[gpui::test]
+fn selected_command_paints_only_visible_horizontal_edges(cx: &mut gpui::TestAppContext) {
+    use gpui::Styled;
+
+    struct Block;
+    impl gpui::Render for Block {
+        fn render(
+            &mut self,
+            _: &mut Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            gpui::canvas(
+                |_, _, _| (),
+                |_, _, window, _| {
+                    for (row, has_top, has_bottom) in
+                        [(0, true, true), (3, false, true), (6, true, false)]
+                    {
+                        paint_command_mark_overlay(
+                            &TerminalCommandMarkOverlay {
+                                start_row: row,
+                                end_row: row + 2,
+                                has_top,
+                                has_bottom,
+                                selected: true,
+                                hovered: false,
+                                stale: false,
+                                running: false,
+                                exit_code: Some(0),
+                                collapsed: false,
+                                foldable: false,
+                                fold_rotation: 0.0,
+                            },
+                            point(px(0.), px(0.)),
+                            px(80.),
+                            &crate::tests::test_metrics(),
+                            &TerminalUiTheme::default(),
+                            true,
+                            window,
+                        );
+                    }
+                },
+            )
+            .size_full()
+        }
+    }
+
+    let (_, cx) = cx.add_window_view(|_, _| Block);
+    for scale in [1., 2.] {
+        cx.simulate_scale_factor_change(scale);
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let mut borders = Vec::new();
+            for quad in window.painted_quads() {
+                if quad.bounds.right().0 > 80. * scale || quad.bounds.bottom().0 > 90. * scale {
+                    continue;
+                }
+                // GPUI masks rounded strips separately but preserves the original bounds.
+                // A vertical accent would occupy only part of a single character cell.
+                assert!(quad.bounds.size.width.0 > 8. * scale);
+                let edges = quad.border_widths;
+                assert_eq!((edges.left.0, edges.right.0), (0., 0.));
+                if edges.top.0 > 0. || edges.bottom.0 > 0. {
+                    borders.push((quad.bounds.top().0, edges.top.0, edges.bottom.0));
+                }
+            }
+            borders.sort_by(|a, b| a.0.total_cmp(&b.0));
+            borders.dedup();
+            assert_eq!(
+                borders,
+                [
+                    (0., scale, scale),
+                    (30. * scale, 0., scale),
+                    (60. * scale, scale, 0.)
+                ]
+            );
+        });
+    }
+}
+
 #[test]
 fn sixel_clips_partial_cell_rows_without_stretching() {
     let bounds = Bounds::new(point(px(4.0), px(8.0)), size(px(20.0), px(7.0)));

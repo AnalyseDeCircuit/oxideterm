@@ -11,8 +11,25 @@ use oxideterm_ai::{
 
 use crate::conversation::{
     AiConversationController,
-    acp_terminal::{AcpTerminalBridge, AcpTerminalStatus},
+    acp_terminal::{AcpTerminalBridge, AcpTerminalLaunch, AcpTerminalStatus},
 };
+
+fn resolve_terminal_launch(
+    spec: oxideterm_ai::AcpTerminalCreateSpec,
+    cwd: std::path::PathBuf,
+) -> Option<AcpTerminalLaunch> {
+    // ConPTY merges environment names case-insensitively. Unix keeps Path and PATH distinct.
+    let path = spec
+        .env
+        .iter()
+        .find_map(|(key, value)| {
+            (key == "PATH" || (cfg!(windows) && key.eq_ignore_ascii_case("PATH"))).then_some(value)
+        })
+        .cloned()
+        .or_else(oxideterm_terminal::local_terminal_search_path);
+    let program = which::which_in(&spec.command, path, &cwd).ok()?;
+    Some(AcpTerminalLaunch { spec, cwd, program })
+}
 
 impl AcpTerminalBridge<oxideterm_gpui_terminal::SharedTerminalSession> {
     pub fn for_native_terminal(
@@ -24,7 +41,7 @@ impl AcpTerminalBridge<oxideterm_gpui_terminal::SharedTerminalSession> {
         ) -> Option<oxideterm_gpui_terminal::SharedTerminalSession>
         + 'static,
     ) -> Self {
-        use oxideterm_terminal::{LocalPtyConfig, ShellInfo, TerminalLifecycle};
+        use oxideterm_terminal::{LocalCommand, LocalPtyConfig, TerminalLifecycle};
 
         fn status(lifecycle: TerminalLifecycle) -> AcpTerminalStatus {
             match lifecycle {
@@ -35,7 +52,13 @@ impl AcpTerminalBridge<oxideterm_gpui_terminal::SharedTerminalSession> {
         }
 
         Self {
-            launch: Box::new(move |mut spec, cwd, window, cx| {
+            launch: Box::new(move |request, window, cx| {
+                // ACP supplies a complete argv even when the program is a known shell.
+                let AcpTerminalLaunch {
+                    mut spec,
+                    cwd,
+                    program,
+                } = request;
                 let title = std::path::Path::new(&spec.command)
                     .file_name()
                     .and_then(|name| name.to_str())
@@ -43,24 +66,14 @@ impl AcpTerminalBridge<oxideterm_gpui_terminal::SharedTerminalSession> {
                     .unwrap_or("ACP")
                     .to_string();
                 let config = LocalPtyConfig {
-                    program_resume: false,
-                    command: None,
-                    shell: Some(
-                        ShellInfo::new(
-                            title.clone(),
-                            title.clone(),
-                            std::path::PathBuf::from(std::mem::take(&mut spec.command)),
-                        )
-                        .with_args(std::mem::take(&mut spec.args)),
-                    ),
+                    command: Some(LocalCommand {
+                        program,
+                        args: zeroize::Zeroizing::new(std::mem::take(&mut spec.args)),
+                    }),
                     cwd: Some(cwd),
                     env: std::mem::take(&mut spec.env),
-                    remove_env: Vec::new(),
                     load_profile: false,
-                    current_directory_shell_integration: false,
-                    oh_my_posh_enabled: false,
-                    oh_my_posh_theme: None,
-                    unicode_width_policy: Default::default(),
+                    ..Default::default()
                 };
                 launch(config, title, window, cx)
             }),
@@ -92,7 +105,7 @@ where
         match event {
             CreateTerminal {
                 request,
-                response_tx,
+                mut response_tx,
             } => {
                 let session_id = request.session_id.to_string();
                 let Some((root, policy)) =
@@ -115,23 +128,53 @@ where
                     }
                 };
                 let window = window.window_handle();
+                let runtime = self.state.read(cx).task_runtime().clone();
                 self.acp.update(cx, |_, cx| {
                     cx.spawn(async move |acp, cx| {
-                        let cwd =
-                            resolve_acp_terminal_working_directory(&root, spec.cwd.as_deref())
-                                .await;
+                        let cwd = match resolve_acp_terminal_working_directory(
+                            &root,
+                            spec.cwd.as_deref(),
+                        )
+                        .await
+                        {
+                            Ok(cwd) => cwd,
+                            Err(error) => {
+                                let _ = response_tx.send(Err(error));
+                                return;
+                            }
+                        };
+                        // PATH can contain network mounts. The worker only resolves paths;
+                        // it never launches a process after cancellation.
+                        let lookup =
+                            runtime.spawn_blocking(move || resolve_terminal_launch(spec, cwd));
+                        let result = tokio::select! {
+                            _ = response_tx.closed() => return,
+                            result = lookup => result,
+                        };
+                        let Ok(Some(launch)) = result else {
+                            let _ = response_tx.send(Err(acp_internal_error(
+                                "ACP terminal program could not be resolved",
+                            )));
+                            return;
+                        };
                         let _ = cx.update_window(window, |_, window, cx| {
-                            let cwd = match cwd {
-                                Ok(cwd) => cwd,
-                                Err(error) => {
-                                    let _ = response_tx.send(Err(error));
-                                    return;
-                                }
-                            };
-                            let output_limit = spec.output_byte_limit;
-                            let terminal_id = next_acp_terminal_id();
+                            if response_tx.is_closed() {
+                                return;
+                            }
                             let Some(acp) = acp.upgrade() else { return };
-                            let Some(session) = (bridge.launch)(spec, cwd, window, cx) else {
+                            // The session may have closed or changed roots during lookup.
+                            if !acp
+                                .read(cx)
+                                .session_context(&agent_id, &session_id)
+                                .is_some_and(|(current, policy)| current == root && policy.terminal)
+                            {
+                                let _ =
+                                    response_tx.send(Err(acp_method_not_found("terminal/create")));
+                                return;
+                            }
+                            let output_limit = launch.spec.output_byte_limit;
+                            let terminal_id = next_acp_terminal_id();
+                            let Some(session) = (bridge.launch)(launch, window, cx) else {
                                 let _ = response_tx.send(Err(acp_internal_error(
                                     "ACP terminal could not be created",
                                 )));
@@ -240,5 +283,94 @@ where
             }
             _ => unreachable!("non-terminal ACP requests are handled before terminal dispatch"),
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn acp_terminal_resolves_mixed_case_path_before_the_inherited_path() {
+    let cwd = tempfile::tempdir().unwrap();
+    let bin = cwd.path().join("tools");
+    std::fs::create_dir(&bin).unwrap();
+    let expected = bin.join("cmd.exe");
+    std::fs::copy(
+        std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join(r"System32\cmd.exe"),
+        &expected,
+    )
+    .unwrap();
+    for key in ["Path", "PaTh"] {
+        let spec = oxideterm_ai::AcpTerminalCreateSpec {
+            command: "cmd.exe".into(),
+            args: vec![],
+            env: [(key.into(), bin.display().to_string())].into(),
+            cwd: None,
+            output_byte_limit: None,
+        };
+        let launch = resolve_terminal_launch(spec, cwd.path().to_owned()).unwrap();
+        assert_eq!(launch.program, expected);
+    }
+}
+
+#[cfg(all(test, unix))]
+#[gpui::test]
+fn acp_terminal_preserves_shell_named_program_and_arguments(cx: &mut gpui::TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+
+    use oxideterm_gpui_terminal::{TerminalPane, TerminalUiPreferences};
+    use oxideterm_terminal::TerminalCwdIntegrationLaunchState;
+
+    let cwd = tempfile::tempdir().unwrap();
+    let program = cwd.path().join("bash");
+    std::fs::write(&program, "#!/bin/sh\nprintf '<%s>' \"$@\"\n").unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let cx = cx.add_empty_window();
+    for command in ["bash", "./bash", program.to_str().unwrap(), "sh"] {
+        let bridge = AcpTerminalBridge::for_native_terminal(|config, _, _, _| {
+            let preferences = TerminalUiPreferences {
+                current_directory_awareness_enabled: true,
+                command_marks_enabled: true,
+                ..Default::default()
+            };
+            Some(TerminalPane::local_shared_session(config, &preferences).unwrap())
+        });
+        let mut args = vec!["-c".into(), "two words".into(), "".into()];
+        let mut env = std::collections::HashMap::new();
+        if command == "sh" {
+            // Exercise the inherited search path with a real shell and its own argv.
+            env.insert("Path".into(), ".".into());
+            args.splice(
+                0..0,
+                ["-c".into(), "printf '<%s>' \"$@\"".into(), "probe".into()],
+            );
+        } else {
+            env.insert("PATH".into(), ".".into());
+        }
+        let spec = oxideterm_ai::AcpTerminalCreateSpec {
+            command: command.into(),
+            args,
+            env,
+            cwd: None,
+            output_byte_limit: None,
+        };
+        let launch = resolve_terminal_launch(spec, cwd.path().to_owned()).unwrap();
+        let session = cx
+            .update(|window, cx| (bridge.launch)(launch, window, cx))
+            .unwrap();
+        assert_eq!(
+            session.lock().cwd_integration_launch_state(),
+            TerminalCwdIntegrationLaunchState::NotRequested
+        );
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let (output, status) = (bridge.read_output)(&session);
+            if !matches!(status, AcpTerminalStatus::Running) {
+                assert_eq!(output.trim(), "<-c><two words><>");
+                break;
+            }
+            assert!(Instant::now() < deadline, "ACP program did not exit");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        (bridge.stop)(&session);
     }
 }

@@ -1268,11 +1268,7 @@ impl<T: EventListener> Handler for Term<T> {
                 let (start, _) = self.wide_bounds(cursor.line, cursor.column.0, columns);
                 self.erase_sixel(cursor.line.0, cursor.line.0 + 1, start, columns);
                 self.erase_sixel(cursor.line.0 + 1, screen_lines as i32, 0, columns);
-                self.grid.erase_cells(cursor.line, start..columns);
-
-                if (cursor.line.0 as usize) < screen_lines - 1 {
-                    self.grid.reset_region((cursor.line + 1)..);
-                }
+                self.grid.erase_below(cursor.line, start);
 
                 let range = cursor.line..Line(screen_lines as i32);
                 self.selection = self.selection.take().filter(|s| !s.intersects_range(range));

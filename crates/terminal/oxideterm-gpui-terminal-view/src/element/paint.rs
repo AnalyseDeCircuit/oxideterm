@@ -227,9 +227,9 @@ pub(crate) fn paint_command_mark_overlay(
     if overlay.selected {
         let border_widths = gpui::Edges {
             top: if overlay.has_top { px(1.0) } else { px(0.0) },
-            right: px(1.0),
+            right: px(0.0),
             bottom: if overlay.has_bottom { px(1.0) } else { px(0.0) },
-            left: px(1.0),
+            left: px(0.0),
         };
         window.paint_quad(gpui::quad(
             bounds,
@@ -239,22 +239,6 @@ pub(crate) fn paint_command_mark_overlay(
             command_mark_border(overlay, theme),
             gpui::BorderStyle::Solid,
         ));
-        // Paint a calm rounded left accent bar anchored inside the block frame
-        // instead of harsh full-width neon horizontal lines.
-        let bar_top = y + if overlay.has_top { 3.0 } else { 0.0 };
-        let bar_bottom = y + height - if overlay.has_bottom { 3.0 } else { 0.0 };
-        let bar_height = (bar_bottom - bar_top).max(2.0);
-        let bar_w = 2.5_f32;
-        window.paint_quad(
-            fill(
-                Bounds::new(
-                    origin + point(px(inset_x + 1.0), px(bar_top)),
-                    size(px(bar_w), px(bar_height)),
-                ),
-                command_mark_accent(overlay, theme),
-            )
-            .corner_radii(Corners::all(px(bar_w / 2.0))),
-        );
     } else {
         window.paint_quad(fill(bounds, fill_color).corner_radii(corners));
     }
@@ -518,19 +502,6 @@ fn command_mark_base_color(overlay: &TerminalCommandMarkOverlay, theme: &Termina
         Some(_) => theme.tokens.ui.error,
         None => theme.tokens.ui.warning,
     }
-}
-
-fn command_mark_accent(overlay: &TerminalCommandMarkOverlay, theme: &TerminalUiTheme) -> Rgba {
-    let base = command_mark_base_color(overlay, theme);
-    let light = theme.tokens.ui.is_light();
-    let alpha = if overlay.stale {
-        if light { 0x70 } else { 0x80 }
-    } else if light {
-        0xcc
-    } else {
-        0xd8
-    };
-    rgba((base << 8) | alpha)
 }
 
 fn command_mark_border(overlay: &TerminalCommandMarkOverlay, theme: &TerminalUiTheme) -> Rgba {

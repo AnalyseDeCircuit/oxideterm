@@ -1,3 +1,17 @@
+/// Default PATH shared by local PTYs and callers resolving a bare executable name.
+pub fn local_terminal_search_path() -> Option<String> {
+    let mut path = env::var("PATH").ok()?;
+    if cfg!(unix) {
+        for additional in ["/usr/local/bin", "/usr/local/sbin", "/opt/homebrew/bin"] {
+            if !path.contains(additional) && std::path::Path::new(additional).exists() {
+                path.push(':');
+                path.push_str(additional);
+            }
+        }
+    }
+    Some(path)
+}
+
 fn oxideterm_terminal_env(config: &LocalPtyConfig, _shell: &ShellInfo) -> HashMap<String, String> {
     let mut terminal_env = HashMap::from([
         ("OXIDETERM_TERM".to_string(), "true".to_string()),
@@ -33,13 +47,7 @@ fn oxideterm_terminal_env(config: &LocalPtyConfig, _shell: &ShellInfo) -> HashMa
     }
 
     #[cfg(unix)]
-    if let Ok(mut path) = env::var("PATH") {
-        for additional in ["/usr/local/bin", "/usr/local/sbin", "/opt/homebrew/bin"] {
-            if !path.contains(additional) && std::path::Path::new(additional).exists() {
-                path.push(':');
-                path.push_str(additional);
-            }
-        }
+    if let Some(path) = local_terminal_search_path() {
         terminal_env.insert("PATH".to_string(), path);
     }
 

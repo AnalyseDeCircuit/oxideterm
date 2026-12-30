@@ -1202,22 +1202,12 @@ impl TerminalPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Self> {
-        let config = LocalPtyConfig {
-            current_directory_shell_integration: preferences.current_directory_awareness_enabled,
-            unicode_width_policy: preferences.unicode_width_policy,
-            ..LocalPtyConfig::default()
-        };
-        let terminal = Arc::new(Mutex::new(
-            TerminalSession::local_with_config_graphics_and_encoding(
-                DEFAULT_COLS,
-                DEFAULT_ROWS,
-                config,
-                graphics_options_from_preferences(&preferences),
-                preferences.terminal_encoding,
-                preferences.scrollback_lines,
-            )?,
-        ));
-        Self::from_session(terminal, preferences, window, cx)
+        Self::new_local_with_config_and_preferences(
+            LocalPtyConfig::default(),
+            preferences,
+            window,
+            cx,
+        )
     }
 
     pub fn new_local_with_config_and_preferences(
@@ -1247,6 +1237,7 @@ impl TerminalPane {
         grid: Option<(usize, usize)>,
     ) -> impl FnOnce(LocalPtyConfig) -> Result<SharedTerminalSession> + Send + 'static {
         let awareness = preferences.current_directory_awareness_enabled;
+        let command_integration = preferences.command_integration_enabled();
         let width = preferences.unicode_width_policy;
         let graphics = graphics_options_from_preferences(preferences);
         let encoding = preferences.terminal_encoding;
@@ -1254,6 +1245,7 @@ impl TerminalPane {
         let (cols, rows) = grid.unwrap_or((DEFAULT_COLS, DEFAULT_ROWS));
         move |mut config| {
             config.current_directory_shell_integration = awareness;
+            config.command_integration_enabled = command_integration;
             config.unicode_width_policy = width;
             Ok(Arc::new(Mutex::new(
                 TerminalSession::local_with_previous_pty(
@@ -1277,6 +1269,7 @@ impl TerminalPane {
     ) -> Result<SharedTerminalSession> {
         config.current_directory_shell_integration =
             preferences.current_directory_awareness_enabled;
+        config.command_integration_enabled = preferences.command_integration_enabled();
         config.unicode_width_policy = preferences.unicode_width_policy;
         Ok(Arc::new(Mutex::new(
             TerminalSession::local_with_previous_pty(
@@ -5326,7 +5319,7 @@ impl TerminalPane {
 
         // Command mark selection overlays belong to the normal scrollback UI.
         // TUI applications own the active screen and mouse surface instead.
-        self.selected_command_mark_id = None;
+        self.set_selected_command_mark(None);
         self.hovered_command_mark_id = None;
         true
     }
@@ -5591,6 +5584,8 @@ impl TerminalPane {
         if id == self.mux_focus {
             return;
         }
+        self.mark_window.pending_copy = None;
+        self.mark_window.copy_feedback = None;
         let mut previous = PaneShell::default();
         self.swap_shell(&mut previous);
         self.mux_shells.insert(self.mux_focus, previous);
@@ -6181,7 +6176,7 @@ impl TerminalPane {
                         .iter()
                         .any(|mark| mark.command_id == *selected_id)
                 {
-                    self.selected_command_mark_id = None;
+                    self.set_selected_command_mark(None);
                 }
                 if let Some(hovered_id) = &self.hovered_command_mark_id
                     && !self
@@ -9299,9 +9294,21 @@ mod tests {
                 pane.ai_command_input_pending(),
                 "quiet progress output must not free input"
             );
+            // The command echo is now outside the four-row viewport. A draft
+            // belongs to the prompt, not to the open mark's selectable range.
             pane.terminal
                 .lock()
-                .feed_recording_output(b"\r\ninner@host:~$");
+                .feed_recording_output(b"\r\none\r\ntwo\r\nthree\r\ninner@host:~$ draft");
+            pane.tick(cx);
+            let snapshot = pane.terminal.lock().snapshot();
+            pane.snapshot = pane.stamp_snapshot(snapshot);
+            let mark = pane.mark_by_id(&id).unwrap();
+            let cursor = pane.absolute_cursor_line();
+            assert!(mark.command_line < pane.snapshot.scrollback_lines);
+            assert_eq!(pane.selectable_command_mark_end_line(mark), cursor - 1);
+            pane.terminal
+                .lock()
+                .feed_recording_output(b"\r\x1b[2Kinner@host:~$");
             pane.tick(cx);
             // Recording injection bypasses the live PTY drain's activity clock.
             pane.last_terminal_activity = Instant::now();

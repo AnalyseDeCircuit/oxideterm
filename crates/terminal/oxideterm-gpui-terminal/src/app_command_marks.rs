@@ -5,7 +5,10 @@ struct CommandMarkWindow {
     origin: usize,
     index: std::cell::OnceCell<Vec<(usize, usize)>>,
     rendered: Option<(Range<usize>, usize, usize)>,
+    // Only the open provisional mark needs evidence outside the viewport.
+    provisional_prompt: Option<(String, Zeroizing<String>)>,
     pending_copy: Option<(String, render::CommandBlockCopy)>,
+    copy_feedback: Option<(render::CommandCopyFeedback, gpui::Task<()>)>,
 }
 
 impl TerminalPane {
@@ -88,7 +91,7 @@ impl TerminalPane {
             .as_deref()
             .is_some_and(|id| self.mark_by_id(id).is_none())
         {
-            self.selected_command_mark_id = None;
+            self.set_selected_command_mark(None);
         }
         if self
             .hovered_command_mark_id
@@ -321,15 +324,10 @@ impl TerminalPane {
             if !command_mark_ui_available(true, terminal.maintenance_mode()) {
                 return None;
             }
-            (
-                terminal.try_command_boundary(source == TerminalCommandMarkDetectionSource::Ai),
-                terminal.audit_context(),
-            )
+            (terminal.try_command_boundary(true), terminal.audit_context())
         };
         let (grid, start_line, command_line, prompt) = match boundary {
-            Some((grid, start, line, prompt)) => {
-                (Some(grid), start, line, prompt.and_then(checked_ai_prompt))
-            }
+            Some((grid, start, line, prompt)) => (Some(grid), start, line, prompt),
             None => {
                 // A busy producer must not delay dispatch. This provisional
                 // position is display-only until the shell supplies an anchor.
@@ -369,13 +367,24 @@ impl TerminalPane {
             finished_at: None,
         };
         let command_id = mark.command_id.clone();
+        // User submissions can already be echoed; injected commands may still
+        // be at the bare prompt. Never retain the command row or a pending draft.
+        self.mark_window.provisional_prompt = prompt.as_deref().and_then(|row| {
+            let prefix = mark.echo_prompt_prefix(row).or_else(|| {
+                (source != TerminalCommandMarkDetectionSource::UserInputObserved
+                    && is_prompt_candidate(row.trim_end()))
+                    .then_some(row.as_str())
+            })?;
+            (!prefix.trim().is_empty() && prefix.len() <= MAX_PROMPT_BYTES)
+                .then(|| (command_id.clone(), Zeroizing::new(prefix.to_owned())))
+        });
         // Retain only the current AI command's prompt, independently of the exit ledger.
         self.ai_command_prompt = if source == TerminalCommandMarkDetectionSource::Ai {
             Some(AiCommandPrompt {
                 command_id: command_id.clone(),
                 start_line: command_line,
                 start_output_generation: self.terminal_output_generation,
-                prompt,
+                prompt: prompt.and_then(checked_ai_prompt),
             })
         } else {
             None
@@ -431,11 +440,16 @@ impl TerminalPane {
         if let Some(end_line) = mark.end_line {
             return end_line.saturating_sub(self.mark_window.origin).max(start);
         }
-        let cursor = self.absolute_cursor_line();
         if mark.output_start.is_some() {
-            return cursor.max(start);
+            return self.absolute_cursor_line().max(start);
         }
-        self.prompt_block_start_line(cursor)
+        let prefix = self
+            .mark_window
+            .provisional_prompt
+            .as_ref()
+            .filter(|(id, _)| id == &mark.command_id)
+            .map(|(_, prefix)| prefix.as_str());
+        mark.provisional_snapshot_end(&self.snapshot, self.mark_window.origin, prefix)
             .saturating_sub(1)
             .max(start)
     }
@@ -541,17 +555,26 @@ impl TerminalPane {
         }
     }
 
+    fn set_selected_command_mark(&mut self, selected: Option<String>) -> bool {
+        if self.selected_command_mark_id == selected {
+            return false;
+        }
+        // The retry and its feedback timer belong to this selection only.
+        self.mark_window.pending_copy = None;
+        self.mark_window.copy_feedback = None;
+        self.selected_command_mark_id = selected;
+        true
+    }
+
     pub(crate) fn select_command_mark_by_id(
         &mut self,
         command_mark_id: Option<String>,
         cx: &mut Context<Self>,
     ) {
         let selected = command_mark_id.filter(|id| self.mark_by_id(id).is_some());
-        if self.selected_command_mark_id == selected {
-            return;
+        if self.set_selected_command_mark(selected) {
+            cx.notify();
         }
-        self.selected_command_mark_id = selected;
-        cx.notify();
     }
 
     pub(crate) fn jump_to_command_mark_from_context_menu(
@@ -574,7 +597,7 @@ impl TerminalPane {
         let Some(target_line) = self.command_mark_start_line(&target_id) else {
             return;
         };
-        self.selected_command_mark_id = Some(target_id);
+        self.set_selected_command_mark(Some(target_id));
         self.scroll_to_absolute_line(target_line, cx);
     }
 
@@ -763,7 +786,7 @@ impl TerminalPane {
                     .retain(|_, id| id != &removed.command_id);
             }
             if self.selected_command_mark_id.as_ref() == Some(&removed.command_id) {
-                self.selected_command_mark_id = None;
+                self.set_selected_command_mark(None);
             }
             if self.hovered_command_mark_id.as_ref() == Some(&removed.command_id) {
                 self.hovered_command_mark_id = None;
@@ -1818,18 +1841,19 @@ fn empty_ssh_directory_prompt(snapshot: &TerminalSnapshot) -> bool {
         .is_some_and(|path| path.starts_with(['/', '~']))
 }
 
+const MAX_PROMPT_BYTES: usize = 512;
+
+fn is_prompt_candidate(text: &str) -> bool {
+    // Do not mistake continuation prompts or credential/menu questions for a shell.
+    text != ">"
+        && text.len() <= MAX_PROMPT_BYTES
+        && text.ends_with(['$', '#', '%', '>', '❯', '➜', 'λ', '›', '»'])
+}
+
 fn checked_ai_prompt(mut text: zeroize::Zeroizing<String>) -> Option<zeroize::Zeroizing<String>> {
     let len = text.trim_end().len();
     text.truncate(len);
-    // Do not mistake continuation prompts or credential/menu questions for a shell.
-    if text.is_empty()
-        || text.as_str() == ">"
-        || text.len() > 512
-        || !text.ends_with(['$', '#', '%', '>', '❯', '➜', 'λ', '›', '»'])
-    {
-        return None;
-    }
-    Some(text)
+    is_prompt_candidate(&text).then_some(text)
 }
 
 impl TerminalPane {

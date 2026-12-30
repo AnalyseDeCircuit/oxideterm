@@ -252,6 +252,188 @@ fn local_available_shell_integrations_report_initial_cwd() {
 }
 
 #[test]
+fn bash_command_integration_preserves_login_profile_and_first_prompt() {
+    let Some(shell) = find_test_executable("bash") else {
+        return;
+    };
+    for prompt in [
+        r#"PROMPT_COMMAND='PS1="probe> "'$'\n'"$PROMPT_COMMAND""#,
+        r#"PROMPT_COMMAND='count=$((count + 1)); PS1="probe> "'"#,
+        r#"PROMPT_COMMAND="$PROMPT_COMMAND"$'\n''PS1="probe> "'"#,
+    ] {
+        assert_bash_login_prompt(&shell, prompt);
+    }
+}
+
+fn assert_bash_login_prompt(shell: &std::path::Path, prompt: &str) {
+    use oxideterm_terminal::{TerminalCommandMarkEvent, TerminalSession};
+
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(
+        home.path().join(".bash_profile"),
+        format!(
+            r#"shopt -q login_shell && login_count=$((login_count + 1))
+HISTFILE="$HOME/custom.history"
+{prompt}
+trap 'saved=$?; case "$BASH_COMMAND" in echo*) debug=seen;; esac' DEBUG
+"#
+        ),
+    )
+    .unwrap();
+    std::fs::write(home.path().join("custom.history"), "history-probe\n").unwrap();
+    let config = LocalPtyConfig {
+        shell: Some(ShellInfo::new("bash", "Bash", shell)),
+        cwd: Some(home.path().to_owned()),
+        env: HashMap::from([
+            ("HOME".into(), home.path().display().to_string()),
+            ("PROMPT_COMMAND".into(), "count=$((count + 1))".into()),
+        ]),
+        command_integration_enabled: true,
+        ..Default::default()
+    };
+    let mut session = TerminalSession::local_with_config_graphics_and_encoding(
+        80,
+        24,
+        config,
+        GraphicsOptions::default(),
+        TerminalEncoding::Utf8,
+        100,
+    )
+    .unwrap();
+    for (command, output) in [
+        (
+            "echo login=$login_count prompt=$count debug=$debug",
+            "login=1 prompt=1 debug=seen",
+        ),
+        ("false; echo next=$count saved=$saved", "next=2 saved=1"),
+    ] {
+        session.write_text(&format!("{command}\r")).unwrap();
+        assert_eventually(
+            Duration::from_secs(5),
+            || {
+                session.read_pending();
+                session.snapshot().lines.windows(2).any(|rows| {
+                    rows[0].text().trim() == output && rows[1].text().starts_with("probe>")
+                })
+            },
+            "Bash should load one login profile and run each prompt command once",
+        );
+        let mut closed = Vec::new();
+        for event in session.take_events() {
+            match event {
+                TerminalEvent::CwdChanged { .. } => panic!("directory reporting was disabled"),
+                TerminalEvent::CommandMark(TerminalCommandMarkEvent::Closed(mark)) => {
+                    closed.push(mark)
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(closed.len(), 1);
+        assert_eq!(closed[0].copyable_command(), Some(command));
+        assert_eq!(
+            session.try_command_output(&closed[0], None).as_deref(),
+            Some(output)
+        );
+    }
+    assert_eq!(
+        session.take_local_history_file().unwrap().commands(),
+        ["history-probe"]
+    );
+    session.shutdown();
+}
+
+#[test]
+fn zsh_command_integration_captures_output_independently_of_directory_reporting() {
+    use oxideterm_terminal::{
+        TerminalCommandMarkClosedBy, TerminalCommandMarkConfidence, TerminalCommandMarkEvent,
+        TerminalSession,
+    };
+
+    let Some(shell_path) = find_test_executable("zsh") else {
+        return;
+    };
+    let config_dir = tempfile::tempdir().unwrap();
+    std::fs::write(config_dir.path().join(".zshrc"), "PROMPT='probe> '\n").unwrap();
+    for (cwd, commands, expect_mark) in [
+        (false, false, false),
+        (false, true, true),
+        (true, false, true),
+        (true, true, true),
+    ] {
+        let config = LocalPtyConfig {
+            shell: Some(ShellInfo::new("zsh", "Zsh", shell_path.clone())),
+            cwd: Some(config_dir.path().to_path_buf()),
+            env: HashMap::from([("ZDOTDIR".into(), config_dir.path().display().to_string())]),
+            current_directory_shell_integration: cwd,
+            command_integration_enabled: commands,
+            ..Default::default()
+        };
+        let mut session = TerminalSession::local_with_config_graphics_and_encoding(
+            80,
+            24,
+            config,
+            GraphicsOptions::default(),
+            TerminalEncoding::Utf8,
+            100,
+        )
+        .unwrap();
+        session.write_text("printf 'one\\ntwo\\n'\r").unwrap();
+        assert_eventually(
+            Duration::from_secs(5),
+            || {
+                session.read_pending();
+                let snapshot = session.snapshot();
+                snapshot.lines.windows(3).any(|rows| {
+                    rows[0].text().trim() == "one"
+                        && rows[1].text().trim() == "two"
+                        && rows[2].text().starts_with("probe>")
+                })
+            },
+            "Zsh did not return to the test prompt",
+        );
+        let mut reported = None;
+        let mut closed = Vec::new();
+        for event in session.take_events() {
+            match event {
+                TerminalEvent::CwdChanged { cwd, .. } => reported = Some(PathBuf::from(cwd)),
+                TerminalEvent::CommandMark(TerminalCommandMarkEvent::Closed(mark)) => {
+                    closed.push(mark)
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(
+            reported,
+            cwd.then(|| config_dir.path().canonicalize().unwrap())
+        );
+        assert_eq!(
+            closed.len(),
+            usize::from(expect_mark),
+            "cwd={cwd}, commands={commands}"
+        );
+        if expect_mark {
+            let mark = &closed[0];
+            assert_eq!(
+                mark.closed_by,
+                Some(TerminalCommandMarkClosedBy::ShellIntegration)
+            );
+            assert_eq!(mark.output_confidence, TerminalCommandMarkConfidence::High);
+            assert_eq!(mark.exit_code, Some(0));
+            let start = mark.output_start.unwrap();
+            let end = mark.output_end.unwrap();
+            assert_eq!((start.column, end.line - start.line, end.column), (0, 2, 0));
+            assert_eq!(mark.copyable_command(), Some("printf 'one\\ntwo\\n'"));
+            assert_eq!(
+                session.try_command_output(mark, None).as_deref(),
+                Some("one\ntwo"),
+                "copy after Zsh prompt redraw, cwd={cwd}, commands={commands}"
+            );
+        }
+        session.shutdown();
+    }
+}
+
+#[test]
 fn integrated_zsh_loads_history_from_user_config_in_a_real_pty() {
     let Some(shell_path) = find_test_executable("zsh") else {
         return;
