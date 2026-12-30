@@ -4,6 +4,80 @@ Keep the newest beta release entry first. The native package workflow extracts
 the section whose heading matches the release version, so older beta entries can
 remain in this file.
 
+## 2.7.0-beta.4
+
+### 中文
+
+#### ✨ 本版必看亮点
+
+- **主题图库** 可以分别预览应用与终端的配色，直接点色块调整颜色。
+- **命令折叠** 在未配置 Shell 集成的本地和 SSH 终端也可选用命令边界推断（PR [#1069](https://github.com/AnalyseDeCircuit/oxideterm/pull/1069)）。
+- **SQLite 数据查看器** 可以预览图片、格式化 JSON，并查看原始字节。
+- **远程桌面** 可以为每个连接保存启动分辨率。
+
+#### 主题与字体
+
+- 设置新增「主题」页，可按浅色、深色或自定义筛选缩略图。终端可以跟随应用主题，也可以单独选择配色。创建、导入和导出主题的入口集中在图库中。
+- 主题编辑器、高亮规则和快速命令分类图标支持可视化选色，可拖动调整色相、饱和度和明度，也可选择预设色。
+- 字体菜单分组显示内置字体与系统字体，支持按名称搜索和自定义字体栈。内置 JetBrains Mono 从 `JetBrainsMono NFM` 换为 `JetBrainsMono NF`。Meslo 不再随包提供，使用该字体的用户请在系统中安装并重新选择。
+
+#### 终端与会话
+
+- 命令边界推断默认关闭。开启后，本地和 SSH 终端会根据输入、回显与提示符估计命令范围，可点击左侧引导线折叠或展开输出。复杂提示符可能导致误判，内置 tmux 会话不启用推断（PR [#1069](https://github.com/AnalyseDeCircuit/oxideterm/pull/1069)）。
+- 修复了多字节字符和控制序列跨多次读取时的解析问题。切换编码时会先处理旧编码的剩余数据，终端退出时也会处理末尾输出。
+- 修复了 tmux 透传中断时可能误读后续内容的问题，避免将控制字符串内的标记当作新的握手。
+
+#### SQLite 与工作区
+
+- 单元格详情支持格式化 JSON、十六进制与 ASCII 对照、常见图片预览，并将可识别的秒级或毫秒级 Unix 时间戳显示为 UTC 时间。
+- ER 图新增小地图，支持触控板双指平移和捏合缩放。柱状图将横轴标签移到独立行，窄列下更易读。
+- 远程桌面可选择自动适应窗口，或从 1280×720 到 3840×2160 的五档预设中选择启动分辨率。使用所有本地显示器时会忽略该预设。
+- 重启应用和退出安装更新时，确认框会明确说明操作及其对活动会话的影响。文本框获得焦点时，复制、剪切和粘贴快捷键优先作用于文本框。
+
+#### 👥 贡献者
+
+- 感谢 @BilityLeu 为未配置 Shell 集成的终端加入命令边界推断，并完善命令范围显示与折叠交互（PR [#1069](https://github.com/AnalyseDeCircuit/oxideterm/pull/1069)）。
+
+#### 稳定版前的验证重点
+
+请重点试用自定义提示符下的命令折叠、切换字体后的图标对齐，以及远程桌面重连时的分辨率。反馈推断错误时，请注明 Shell 类型和提示符样式。
+
+### English
+
+#### ✨ Key Highlights
+
+- **Themes gallery** added separate app and terminal previews with clickable color swatches.
+- **Command folding** gained optional boundary detection in local and SSH terminals without shell integration (PR [#1069](https://github.com/AnalyseDeCircuit/oxideterm/pull/1069)).
+- **SQLite’s cell inspector** gained image previews, formatted JSON and a raw byte view.
+- **Remote desktop** added a startup resolution setting for each connection.
+
+#### Themes and fonts
+
+- The new Themes page groups previews by light, dark and custom themes. The terminal can follow the app theme or use its own palette. The gallery also brings together theme creation, import and export.
+- The theme editor, highlight rules and quick command category icons gained a visual picker with hue, saturation and brightness controls and preset colors.
+- Font menus now group built-in and system fonts, support searching by name and accept custom font stacks. The bundled JetBrains Mono family changed from `JetBrainsMono NFM` to `JetBrainsMono NF`. Meslo is no longer bundled. To keep using it, install it on your system and select it again.
+
+#### Terminal and sessions
+
+- Command boundary inference is off by default. When enabled, local and SSH terminals use input, echo and prompts to estimate command ranges. Click a guide on the left to fold or expand output. Complex prompts can produce incorrect matches. Built-in tmux sessions skip inference (PR [#1069](https://github.com/AnalyseDeCircuit/oxideterm/pull/1069)).
+- Fixed parsing of multibyte characters and control sequences split across reads. The terminal now processes pending bytes before switching encodings and flushes final output when a session ends.
+- Fixed handling of interrupted tmux passthrough sequences so markers inside control strings no longer start a new handshake.
+
+#### SQLite and workspace
+
+- The cell inspector now formats JSON, shows hexadecimal bytes alongside ASCII, previews common image formats and displays recognized Unix timestamps in seconds or milliseconds as UTC dates.
+- ER diagrams gained a minimap, two-finger trackpad panning and pinch zoom. Bar charts now place horizontal axis labels on a separate row to keep them readable in narrow columns.
+- Remote desktop connections can fit the window automatically or start at one of five presets from 1280×720 to 3840×2160. Using all local displays overrides the preset.
+- Restart and update confirmations now explain what will happen to active sessions. Focused text fields take priority for copy, cut and paste shortcuts.
+
+#### 👥 Contributors
+
+- Thanks to @BilityLeu for adding command boundary inference without shell integration and improving command guides and output folding (PR [#1069](https://github.com/AnalyseDeCircuit/oxideterm/pull/1069)).
+
+#### What to test before stable
+
+Please try folding commands with custom prompts, check icon alignment after switching fonts and verify the resolution when reconnecting to a remote desktop. When reporting an incorrect command range, include the shell and prompt style.
+
 ## 2.7.0-beta.3
 
 ### 中文
