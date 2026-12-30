@@ -432,11 +432,10 @@ impl TerminalPane {
         if let Some(end_line) = mark.end_line {
             return end_line.saturating_sub(self.mark_window.origin).max(start);
         }
-        let cursor = self.absolute_cursor_line();
         if mark.output_start.is_some() {
-            return cursor.max(start);
+            return self.absolute_cursor_line().max(start);
         }
-        self.prompt_block_start_line(cursor)
+        mark.provisional_snapshot_end(&self.snapshot, self.mark_window.origin)
             .saturating_sub(1)
             .max(start)
     }

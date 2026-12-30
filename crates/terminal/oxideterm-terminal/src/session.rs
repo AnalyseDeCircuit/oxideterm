@@ -854,5 +854,34 @@ mod tests {
             TerminalSessionBackend::command_output_text(&session, &running),
             format!("{expected}\n{wrapped}")
         );
+
+        // A blank wrapped head can also belong to a prompt. The draft is
+        // excluded, but a path and progress dots are still command output.
+        let next = format!("\r\ntests/test_a.py ......\r\n{}$ draft", " ".repeat(100));
+        session
+            .parser_state
+            .feed_plain_transport_output_to_terminal(next.as_bytes());
+        assert_eq!(
+            TerminalSessionBackend::command_output_text(&session, &running),
+            format!("{expected}\n{wrapped}\ntests/test_a.py ......")
+        );
+
+        // Only the repeated header belongs to this two-line prompt. Both the
+        // viewport and the live grid must keep the similar-looking last result.
+        let repeated =
+            b"\r\n~/repo ......\r\n$ check\r\ntests/test_b.py ......\r\n~/repo ......\r\n$ draft";
+        session
+            .parser_state
+            .feed_plain_transport_output_to_terminal(repeated);
+        let snapshot = TerminalSessionBackend::snapshot(&session);
+        let cursor = snapshot.scrollback_lines + snapshot.cursor_row;
+        running.start_line = cursor - 4;
+        running.command_line = cursor - 3;
+        running.command = Some("check".into());
+        assert_eq!(running.provisional_snapshot_end(&snapshot, 0), cursor - 1);
+        assert_eq!(
+            TerminalSessionBackend::command_output_text(&session, &running),
+            "tests/test_b.py ......"
+        );
     }
 }

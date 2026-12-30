@@ -4,8 +4,12 @@ use super::Shell;
 // Modified per stdlib implementation.
 // https://github.com/rust-lang/rust/blob/6707bf0f59485cf054ac1095725df43220e4be20/library/std/src/sys/args/windows.rs#L174
 fn push_escaped_arg(cmd: &mut String, arg: &str) {
+    push_crt_arg(cmd, arg, false);
+}
+
+fn push_crt_arg(cmd: &mut String, arg: &str, force_quotes: bool) {
     let arg_bytes = arg.as_bytes();
-    let quote = arg_bytes.iter().any(|c| *c == b' ' || *c == b'\t') || arg_bytes.is_empty();
+    let quote = force_quotes || arg_bytes.iter().any(|c| *c == b' ' || *c == b'\t') || arg_bytes.is_empty();
     if quote {
         cmd.push('"');
     }
@@ -31,6 +35,30 @@ fn push_escaped_arg(cmd: &mut String, arg: &str) {
     }
 }
 
+fn is_cmd(program: &str) -> bool {
+    program.rsplit(['\\', '/']).next().is_some_and(|name| {
+        name.eq_ignore_ascii_case("cmd.exe") || name.eq_ignore_ascii_case("cmd")
+    })
+}
+
+// Built-ins and batch files consume cmd syntax directly. An external executable
+// instead receives a command line that its own runtime will split again.
+fn cmd_parses_arguments(program: &str) -> bool {
+    const BUILTINS: &[&str] = &[
+        "assoc", "break", "call", "cd", "chdir", "cls", "color", "copy", "date", "del",
+        "dir", "echo", "endlocal", "erase", "exit", "for", "ftype", "goto", "if", "md",
+        "mkdir", "mklink", "move", "path", "pause", "popd", "prompt", "pushd", "rd", "rem",
+        "ren", "rename", "rmdir", "set", "setlocal", "shift", "start", "time", "title",
+        "type", "ver", "verify", "vol",
+    ];
+    let program = program.trim_matches('"');
+    is_cmd(program)
+        || program.rsplit_once('.').is_some_and(|(_, ext)| {
+            ext.eq_ignore_ascii_case("bat") || ext.eq_ignore_ascii_case("cmd")
+        })
+        || BUILTINS.iter().any(|name| program.eq_ignore_ascii_case(name))
+}
+
 fn push_cmd_command(cmd: &mut String, args: &[String]) {
     if let [command] = args {
         // A single payload is already cmd.exe syntax, not a CRT argument.
@@ -42,11 +70,13 @@ fn push_cmd_command(cmd: &mut String, args: &[String]) {
     // Preserve argument boundaries for callers supplying a split command.
     // cmd.exe removes the outer pair if the command itself starts with a quote.
     let start = cmd.len();
-    for arg in args {
+    let external = args.first().is_some_and(|program| !cmd_parses_arguments(program));
+    for (index, arg) in args.iter().enumerate() {
         cmd.push(' ');
-        if arg.is_empty()
-            || (!arg.contains('"') && arg.contains([' ', '\t', '&', '|', '<', '>', '(', ')', '^']))
-        {
+        let metachar = arg.contains(['&', '|', '<', '>', '(', ')', '^']);
+        if external && index != 0 {
+            push_crt_arg(cmd, arg, metachar);
+        } else if arg.is_empty() || (!arg.contains('"') && (metachar || arg.contains([' ', '\t']))) {
             cmd.push('"');
             cmd.push_str(arg);
             cmd.push('"');
@@ -68,9 +98,7 @@ pub(super) fn cmdline(shell: &Shell, escape_args: bool) -> String {
         cmd.push_str(&shell.program);
     }
 
-    let is_cmd = shell.program.rsplit(['\\', '/']).next().is_some_and(|name| {
-        name.eq_ignore_ascii_case("cmd.exe") || name.eq_ignore_ascii_case("cmd")
-    });
+    let is_cmd = is_cmd(&shell.program);
     let mut args = shell.args.iter();
     while let Some(arg) = args.next() {
         cmd.push(' ');
@@ -158,5 +186,17 @@ mod test {
             vec!["/s".into(), "/K".into(), r"C:\Program Files\tool.exe".into(), "a&b".into()],
         );
         assert_eq!(cmdline(&quoted, true), r#"cmd /s /K ""C:\Program Files\tool.exe" "a&b"""#);
+        for (switch, target, expected) in [
+            ("/c", "tool.exe", r#"cmd /c tool.exe "C:\folder name\\" NEXT"#),
+            ("/K", "tool", r#"cmd /K tool "C:\folder name\\" NEXT"#),
+            ("/C", "DiR", r#"cmd /C DiR "C:\folder name\" NEXT"#),
+            ("/k", "run.cmd", r#"cmd /k run.cmd "C:\folder name\" NEXT"#),
+        ] {
+            let shell = Shell::new(
+                "cmd".into(),
+                vec![switch.into(), target.into(), r"C:\folder name\".into(), "NEXT".into()],
+            );
+            assert_eq!(cmdline(&shell, true), expected);
+        }
     }
 }

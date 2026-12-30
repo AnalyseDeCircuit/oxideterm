@@ -1480,38 +1480,80 @@ pub(crate) fn provisional_output_end<T: EventListener>(
     term: &Term<T>,
     mark: &TerminalCommandMark,
 ) -> usize {
-    let cursor = cursor_position(term).line;
-    let start = mark.output_start_line();
-    let mut first = cursor;
     let history = term.grid().history_size() as i32;
-    while first > start
-        && term.grid()[Line(first as i32 - history - 1)]
-            .cell(oxideterm_terminal_engine::index::Column(term.columns() - 1))
-            .flags
-            .contains(Flags::WRAPLINE)
-    {
-        first -= 1;
+    mark.provisional_end(
+        cursor_position(term).line,
+        |line| {
+            term.grid()[Line(line as i32 - history)]
+                .cell(oxideterm_terminal_engine::index::Column(term.columns() - 1))
+                .flags
+                .contains(Flags::WRAPLINE)
+        },
+        |line| Some(line_text(term, line)),
+    )
+}
+
+impl TerminalCommandMark {
+    /// Exclusive end for highlighting a provisional mark. Use the same evidence
+    /// as copy, without locking the live terminal on the render path.
+    pub fn provisional_snapshot_end(
+        &self,
+        snapshot: &crate::TerminalSnapshot,
+        origin: usize,
+    ) -> usize {
+        let top = snapshot
+            .scrollback_lines
+            .saturating_sub(snapshot.display_offset)
+            + origin;
+        let row = |line: usize| snapshot.lines.get(line.checked_sub(top)?);
+        self.provisional_end(
+            top + snapshot.cursor_row,
+            |line| row(line).is_some_and(|row| row.wrapped),
+            |line| {
+                let mut text = String::new();
+                for (_, cell) in row(line)?.text_cells() {
+                    text.push(if cell.ch == '\0' { ' ' } else { cell.ch });
+                    text.push_str(cell.zerowidth());
+                }
+                text.truncate(text.trim_end().len());
+                Some(text)
+            },
+        )
+        .saturating_sub(origin)
     }
-    let text = line_text(term, first);
-    if text.is_empty() {
-        // A full row of indentation may wrap before the first printable glyph.
-        // Only discard an empty logical line, not its nonempty continuation.
-        for line in first + 1..=cursor {
-            let row = &term.grid()[Line(line as i32 - history)];
-            if row.iter().take(row.occupied_len()).any(|cell| {
-                (cell.c != '\0' && !cell.c.is_whitespace())
-                    || cell.zerowidth().is_some_and(|chars| !chars.is_empty())
-            }) {
-                return cursor + 1;
-            }
+
+    fn provisional_end(
+        &self,
+        cursor: usize,
+        wrapped: impl Fn(usize) -> bool,
+        text_at: impl Fn(usize) -> Option<String>,
+    ) -> usize {
+        let start = self.output_start_line();
+        if cursor < start {
+            return start;
         }
-        return first.max(start);
-    }
-    if !mark.command_line_clipped {
-        let echo = line_text(term, mark.command_line);
-        // With no reliable command suffix, only reuse a prompt token actually
-        // present on the input row, including its separator (e.g. "$ " vs "$42").
-        let prefix = mark
+        let mut first = cursor;
+        while first > start && wrapped(first - 1) {
+            first -= 1;
+        }
+        // A logical line can begin with entire rows of spaces. Keep its original
+        // boundary, but check the first visible text before classifying it.
+        let Some(text) = (first..=cursor)
+            .filter_map(&text_at)
+            .find(|line| !line.is_empty())
+            .map(Zeroizing::new)
+        else {
+            return first;
+        };
+        if self.command_line_clipped {
+            return cursor + 1;
+        }
+        let Some(echo) = text_at(self.command_line).map(Zeroizing::new) else {
+            return cursor + 1;
+        };
+        // Without a reliable command suffix, require a prompt token with its
+        // original separator so "$42" is not mistaken for "$ " plus input.
+        let prefix = self
             .command
             .as_deref()
             .and_then(|command| echo.strip_suffix(command))
@@ -1520,13 +1562,30 @@ pub(crate) fn provisional_output_end<T: EventListener>(
                     .next()
                     .filter(|token| token.ends_with(' ') && is_likely_prompt_input_line(token))
             });
-        if prefix.is_some_and(|prefix| {
-            !prefix.trim().is_empty() && (text.starts_with(prefix) || text == prefix.trim_end())
+        if !prefix.is_some_and(|prefix| {
+            !prefix.trim().is_empty()
+                && (text.starts_with(prefix) || text.as_str() == prefix.trim_end())
         }) {
-            return prompt_block_start_line(term, first).max(start);
+            return cursor + 1;
         }
+
+        // Never infer a preamble from command output. Only remove an intact
+        // repeat of the header captured above this command's input row.
+        let height = self.command_line.saturating_sub(self.start_line);
+        if height == 0 || height > first - start {
+            return first;
+        }
+        let header = first - height;
+        for offset in 0..height {
+            let Some(saved) = text_at(self.start_line + offset) else {
+                return first;
+            };
+            if saved.is_empty() || text_at(header + offset).as_ref() != Some(&saved) {
+                return first;
+            }
+        }
+        header
     }
-    (cursor + 1).max(start)
 }
 
 pub(crate) fn prompt_block_start_line<T: EventListener>(
