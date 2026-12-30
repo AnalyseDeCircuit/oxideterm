@@ -263,7 +263,7 @@ pub struct TerminalCommandMarksSettings {
     pub enabled: bool,
     #[serde(default)]
     pub folding_enabled: bool,
-    #[serde(default = "default_auto_detect_command_boundaries")]
+    #[serde(default)]
     pub auto_detect_command_boundaries: bool,
     pub user_input_observed: bool,
     pub heuristic_detection: bool,
@@ -272,16 +272,12 @@ pub struct TerminalCommandMarksSettings {
     pub extra: ExtraFields,
 }
 
-fn default_auto_detect_command_boundaries() -> bool {
-    true
-}
-
 impl Default for TerminalCommandMarksSettings {
     fn default() -> Self {
         Self {
             enabled: true,
             folding_enabled: false,
-            auto_detect_command_boundaries: default_auto_detect_command_boundaries(),
+            auto_detect_command_boundaries: false,
             user_input_observed: false,
             heuristic_detection: false,
             show_hover_actions: true,
@@ -1266,7 +1262,8 @@ mod tests {
     fn terminal_settings_preserve_explicit_values_and_legacy_wire_names() {
         let mut settings = TerminalSettings::default();
         settings.semantic_scheme = TerminalSemanticScheme::Conservative;
-        settings.command_marks.auto_detect_command_boundaries = false;
+        assert!(!settings.command_marks.auto_detect_command_boundaries);
+        settings.command_marks.auto_detect_command_boundaries = true;
         settings.selection_highlighting = true;
         settings.free_type_mode = true;
         settings.backspace_sequence = TerminalBackspaceSequence::ControlH;
@@ -1283,7 +1280,7 @@ mod tests {
         assert!(value.get("freeTypeMode").is_none());
         assert_eq!(value["rightClickPaste"], true);
         assert_eq!(value["rightClickPasteRespectsMouseTracking"], true);
-        assert_eq!(value["commandMarks"]["autoDetectCommandBoundaries"], false);
+        assert_eq!(value["commandMarks"]["autoDetectCommandBoundaries"], true);
         let mut legacy = value.clone();
         legacy["commandMarks"]
             .as_object_mut()
@@ -1294,13 +1291,13 @@ mod tests {
             .unwrap()
             .remove("rightClickPasteRespectsMouseTracking");
         let legacy: TerminalSettings = serde_json::from_value(legacy).unwrap();
-        assert!(legacy.command_marks.auto_detect_command_boundaries);
+        assert!(!legacy.command_marks.auto_detect_command_boundaries);
         assert_eq!(
             legacy.right_click_action(),
             TerminalRightClickAction::PasteAlways
         );
         let restored: TerminalSettings = serde_json::from_value(value).unwrap();
-        assert!(!restored.command_marks.auto_detect_command_boundaries);
+        assert!(restored.command_marks.auto_detect_command_boundaries);
         assert_eq!(
             restored.right_click_action(),
             TerminalRightClickAction::PasteWithoutMouseTracking

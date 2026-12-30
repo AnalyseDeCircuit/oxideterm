@@ -697,8 +697,8 @@ mod tests {
         let marks = &mut merged.terminal.command_marks;
         assert!(!marks.enabled && marks.folding_enabled && !marks.show_hover_actions);
         assert!(marks.user_input_observed && marks.heuristic_detection);
-        assert!(marks.auto_detect_command_boundaries);
-        marks.auto_detect_command_boundaries = false;
+        assert!(!marks.auto_detect_command_boundaries);
+        marks.auto_detect_command_boundaries = true;
         assert_eq!(merged.general.language, Language::En);
         assert_eq!(merged.terminal.font_size, current.terminal.font_size);
         assert!(!merged.terminal.highlight_tab_on_new_output);

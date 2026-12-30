@@ -4610,6 +4610,13 @@ mod tests {
         pane
     }
 
+    fn inference_preferences() -> TerminalUiPreferences {
+        TerminalUiPreferences {
+            auto_detect_command_boundaries: true,
+            ..Default::default()
+        }
+    }
+
     fn command_frame(pane: &mut TerminalPane, output: &[u8], cx: &mut Context<TerminalPane>) {
         pane.terminal.lock().feed_recording_output(output);
         pane.tick(cx);
@@ -4627,7 +4634,7 @@ mod tests {
                 let mut pane = ssh_history_pane(
                     TerminalUiPreferences {
                         command_folding_enabled: true,
-                        ..Default::default()
+                        ..inference_preferences()
                     },
                     window,
                     cx,
@@ -4749,8 +4756,9 @@ mod tests {
     #[gpui::test]
     fn command_inference_keeps_folded_output_hidden_between_resize_frames(cx: &mut TestAppContext) {
         let (_, cx) = cx.add_window_view(|_, _| TerminalScrollTestRoot);
-        let pane =
-            cx.update(|window, cx| cx.new(|cx| ssh_history_pane(Default::default(), window, cx)));
+        let pane = cx.update(|window, cx| {
+            cx.new(|cx| ssh_history_pane(inference_preferences(), window, cx))
+        });
         pane.update(cx, |pane, cx| {
             command_frame(pane, b"before-123456789\r\n$ ", cx);
             pane.send_user_protocol_bytes(b"run\r", cx);
@@ -4830,7 +4838,7 @@ mod tests {
                 ssh_history_pane(
                     TerminalUiPreferences {
                         scrollback_lines: 2,
-                        ..Default::default()
+                        ..inference_preferences()
                     },
                     window,
                     cx,
@@ -4920,8 +4928,9 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         let (_, cx) = cx.add_window_view(|_, _| TerminalScrollTestRoot);
-        let pane =
-            cx.update(|window, cx| cx.new(|cx| ssh_history_pane(Default::default(), window, cx)));
+        let pane = cx.update(|window, cx| {
+            cx.new(|cx| ssh_history_pane(inference_preferences(), window, cx))
+        });
         pane.update(cx, |pane, cx| {
             command_frame(pane, b"$ ", cx);
             pane.send_user_protocol_bytes(b"printf x\r", cx);
@@ -4957,8 +4966,9 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         let (_, cx) = cx.add_window_view(|_, _| TerminalScrollTestRoot);
-        let pane =
-            cx.update(|window, cx| cx.new(|cx| ssh_history_pane(Default::default(), window, cx)));
+        let pane = cx.update(|window, cx| {
+            cx.new(|cx| ssh_history_pane(inference_preferences(), window, cx))
+        });
         pane.update(cx, |pane, cx| {
             command_frame(pane, b"~/repo $ ", cx);
             pane.send_user_protocol_bytes(b"pwd\r", cx);
@@ -4993,9 +5003,31 @@ mod tests {
     #[gpui::test]
     fn command_inference_keeps_empty_enters_out_of_ssh_output(cx: &mut TestAppContext) {
         let (_, cx) = cx.add_window_view(|_, _| TerminalScrollTestRoot);
-        for more in [false, true] {
-            let pane = cx
-                .update(|window, cx| cx.new(|cx| ssh_history_pane(Default::default(), window, cx)));
+        for (more, first, rest, expected) in [
+            (false, "run\r\none\r\n$ \r\n$ ", "", "one"),
+            (
+                false,
+                "run\r\none\r\n$ \r\ntwo\r\n$ \r\n$ ",
+                "",
+                "one\n$\ntwo",
+            ),
+            (
+                false,
+                "run\r\none\r\n$ \r\n",
+                "two\r\n$ \r\n$ ",
+                "one\n$\ntwo",
+            ),
+            (true, "run\r\none\r\n$ \r\n$ ", "", "one"),
+            (
+                true,
+                "run\r\none\r\n$ \r\n",
+                "two\r\n$ \r\n$ ",
+                "one\n$\ntwo",
+            ),
+        ] {
+            let pane = cx.update(|window, cx| {
+                cx.new(|cx| ssh_history_pane(inference_preferences(), window, cx))
+            });
             pane.update(cx, |pane, cx| {
                 command_frame(pane, b"$ ", cx);
                 pane.send_user_protocol_bytes(b"run\r", cx);
@@ -5003,7 +5035,12 @@ mod tests {
                 if more {
                     pane.send_user_protocol_bytes(b"echo two\r", cx);
                 }
-                command_frame(pane, b"run\r\none\r\n$ \r\n$ ", cx);
+                command_frame(pane, first.as_bytes(), cx);
+                if !rest.is_empty() {
+                    pane.tick(cx);
+                    assert!(!pane.command_marks[0].can_copy_output());
+                    command_frame(pane, rest.as_bytes(), cx);
+                }
                 command_frame(pane, if more { b"echo two\r\ntwo\r\n$ " } else { b"" }, cx);
                 assert_eq!(pane.command_marks.len(), if more { 2 } else { 1 });
                 let terminal = pane.terminal.lock();
@@ -5011,7 +5048,7 @@ mod tests {
                     terminal
                         .try_command_output(&pane.command_marks[0], None)
                         .as_deref(),
-                    Some("one")
+                    Some(expected)
                 );
                 if more {
                     let second = &pane.command_marks[1];
@@ -5028,8 +5065,9 @@ mod tests {
     #[gpui::test]
     fn command_inference_tracks_only_real_enters_in_bracketed_line_paste(cx: &mut TestAppContext) {
         let (_, cx) = cx.add_window_view(|_, _| TerminalScrollTestRoot);
-        let pane =
-            cx.update(|window, cx| cx.new(|cx| ssh_history_pane(Default::default(), window, cx)));
+        let pane = cx.update(|window, cx| {
+            cx.new(|cx| ssh_history_pane(inference_preferences(), window, cx))
+        });
         pane.update(cx, |pane, cx| {
             command_frame(pane, b"\x1b[?2004h$ ", cx);
             pane.paste_text("draft\n", cx);
@@ -5060,8 +5098,9 @@ mod tests {
     #[gpui::test]
     fn command_inference_excludes_a_right_clock_and_checks_prefixed_cd(cx: &mut TestAppContext) {
         let (_, cx) = cx.add_window_view(|_, _| TerminalScrollTestRoot);
-        let pane =
-            cx.update(|window, cx| cx.new(|cx| ssh_history_pane(Default::default(), window, cx)));
+        let pane = cx.update(|window, cx| {
+            cx.new(|cx| ssh_history_pane(inference_preferences(), window, cx))
+        });
         pane.update(cx, |pane, cx| {
             command_frame(pane, b"(.v) ~$ \x1b[20G12:34\x1b[9G", cx);
             pane.send_user_protocol_bytes(b"\x1b[A\r", cx);
@@ -5107,7 +5146,7 @@ mod tests {
                         command_marks_show_hover_actions: false,
                         command_folding_enabled: false,
                         ssh_client_side_history_fallback: false,
-                        ..Default::default()
+                        ..inference_preferences()
                     },
                     window,
                     cx,
@@ -5224,7 +5263,7 @@ mod tests {
     ) {
         let (_, cx) = cx.add_window_view(|_, _| TerminalScrollTestRoot);
         let pane = cx.update(|window, cx| {
-            cx.new(|cx| ssh_history_pane(TerminalUiPreferences::default(), window, cx))
+            cx.new(|cx| ssh_history_pane(inference_preferences(), window, cx))
         });
         pane.update(cx, |pane, cx| {
             command_frame(pane, b"mysql> ", cx);

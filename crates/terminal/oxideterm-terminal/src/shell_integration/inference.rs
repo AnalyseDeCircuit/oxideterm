@@ -86,6 +86,7 @@ pub struct CommandSubmission {
     start: usize,
     line: usize,
     prompt: Zeroizing<String>,
+    editor_column: usize,
     echo: PendingEcho,
     queued: VecDeque<PendingEcho>,
     seek_prompt: bool,
@@ -119,6 +120,7 @@ impl CommandSubmission {
             start,
             line,
             prompt,
+            editor_column: 0,
             echo: PendingEcho::new(),
             queued: VecDeque::new(),
             seek_prompt: false,
@@ -129,6 +131,7 @@ impl CommandSubmission {
 
     pub(crate) fn with_editor<T: EventListener>(mut self, term: &Term<T>) -> Option<Self> {
         let cursor = cursor_position(term);
+        self.editor_column = cursor.column;
         let row = &term.grid()[term.grid().cursor.point.line];
         let end = row.line_length().0;
         if let Some(offset) = row
@@ -214,6 +217,7 @@ impl CommandSubmission {
     fn verified_echo<T: EventListener>(
         &self,
         term: &Term<T>,
+        expected: &PendingEcho,
         command_line: usize,
         last: usize,
     ) -> Option<VerifiedEcho> {
@@ -221,7 +225,7 @@ impl CommandSubmission {
         // A queued literal needs only one scalar past its expected length
         // to reject longer output. A right prompt still needs its padding.
         let limit = self.prompt.len()
-            + match &self.echo.literal {
+            + match &expected.literal {
                 Some(literal) if self.seek_prompt && self.right_prompt.is_none() => {
                     literal.length.min(MAX_COMMAND_TEXT_LENGTH)
                 }
@@ -254,7 +258,7 @@ impl CommandSubmission {
                 ambiguous_suffix = suffix.key.hash_one(right.as_str()) != suffix.tag;
                 end = column;
             } else {
-                ambiguous_suffix = self.echo.literal.is_none();
+                ambiguous_suffix = expected.literal.is_none();
             }
         }
         let echo = Zeroizing::new(text_between_excluding(
@@ -275,8 +279,7 @@ impl CommandSubmission {
         ));
         // Grid extraction removes the trailing spaces of a bare prompt.
         if self.seek_prompt
-            && self
-                .echo
+            && expected
                 .literal
                 .as_ref()
                 .is_some_and(|literal| literal.length == 0)
@@ -289,8 +292,7 @@ impl CommandSubmission {
             || text.starts_with(char::is_whitespace)
             || text.chars().any(char::is_control)
             || text.ends_with('\\')
-            || self
-                .echo
+            || expected
                 .literal
                 .as_ref()
                 .is_some_and(|literal| !literal.matches(text))
@@ -301,6 +303,57 @@ impl CommandSubmission {
             (!ambiguous_suffix && text.len() <= MAX_COMMAND_TEXT_LENGTH)
                 .then(|| Zeroizing::new(text.to_owned())),
         ))
+    }
+
+    // An empty echo has no literal to distinguish it from printed output.
+    // Follow adjacent empty prompts to a verified queued command or the
+    // live editor. An incomplete frame must leave the candidate pending.
+    fn confirms_empty_boundary<T: EventListener>(
+        &self,
+        term: &Term<T>,
+        mut line: usize,
+        cursor: TerminalCommandPosition,
+        search_end: usize,
+    ) -> Option<bool> {
+        let grid = term.primary_grid();
+        for following in &self.queued {
+            following.submitted?;
+            if following.literal.is_none() {
+                return Some(false);
+            }
+            let mut last = line;
+            loop {
+                if last >= cursor.line {
+                    return None;
+                }
+                if last >= search_end {
+                    return Some(false);
+                }
+                if !reflow::wraps(grid, Line(last as i32 - grid.history_size() as i32)) {
+                    break;
+                }
+                last += 1;
+            }
+            match self.verified_echo(term, following, line, last) {
+                Some(VerifiedEcho::Empty) => line = last + 1,
+                Some(VerifiedEcho::Command(Some(_))) => return Some(true),
+                _ => return Some(false),
+            }
+        }
+        if line != cursor.line {
+            return Some(false);
+        }
+        if cursor.column == 0
+            || cursor.column != self.editor_column
+            || !term.mode().contains(TermMode::SHOW_CURSOR)
+            || !matches!(
+                self.verified_echo(term, &self.echo, line, line),
+                Some(VerifiedEcho::Empty)
+            )
+        {
+            return None;
+        }
+        Some(true)
     }
 
     /// A verified boundary may be an empty Enter, which has no command of its own.
@@ -357,7 +410,10 @@ impl CommandSubmission {
                 }
                 next += 1;
             }
-            if let Some(verified) = input.verified_echo(term, line, next - 1) {
+            if let Some(verified) = input.verified_echo(term, &input.echo, line, next - 1)
+                && (!matches!(verified, VerifiedEcho::Empty)
+                    || input.confirms_empty_boundary(term, next, cursor, search_end)?)
+            {
                 break (line, next, verified);
             }
             if !input.seek_prompt {
@@ -389,6 +445,7 @@ impl CommandSubmission {
         let mut input = pending.take()?;
         if let Some(following) = input.queued.pop_front() {
             let mut queued = Self::new(current.clone(), next, next, input.prompt.clone());
+            queued.editor_column = input.editor_column;
             queued.echo = following;
             queued.queued = input.queued;
             queued.seek_prompt = true;

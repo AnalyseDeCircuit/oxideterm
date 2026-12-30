@@ -378,7 +378,7 @@ impl Default for TerminalUiPreferences {
             command_marks_enabled: TERMINAL_COMMAND_MARKS_ENABLED,
             command_folding_enabled: false,
             command_marks_user_input_observed: false,
-            auto_detect_command_boundaries: true,
+            auto_detect_command_boundaries: false,
             command_marks_show_hover_actions: TERMINAL_COMMAND_MARKS_SHOW_HOVER_ACTIONS,
             command_history: SharedTerminalCommandHistory::default(),
             terminal_encoding: TerminalEncoding::Utf8,
